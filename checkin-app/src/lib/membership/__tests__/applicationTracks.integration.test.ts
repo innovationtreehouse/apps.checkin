@@ -1,0 +1,237 @@
+/**
+ * @jest-environment node
+ */
+import fs from 'fs';
+import path from 'path';
+import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import type { CheckGate, OrgMembershipProcessKind, Prisma } from '@/generated/prisma/client';
+import { deriveStatus, type TrackColumn, type TrackRow } from '@/lib/membership/derivation';
+
+/**
+ * The generated status against the rule table over every combination of track columns,
+ * and the migration's own backfill, extracted between its markers, against rows in the
+ * shapes today's code writes.
+ */
+const MIGRATION_SQL = path.join(__dirname, '../../../../prisma/migrations/20261215100100_application_tracks/migration.sql');
+const TAG = 'application-tracks-test';
+
+const KINDS: readonly OrgMembershipProcessKind[] = ['INITIAL', 'RENEWAL', 'PERSON_BG', 'PERSON_AGREEMENT', 'KEY_VOLUNTEER_AGREEMENT', 'MEMBERSHIP_RESIGN'];
+const GATES: readonly CheckGate[] = ['NOT_STARTED', 'UNDERWAY', 'CLEARED', 'BLOCKED'];
+const COLUMNS: readonly TrackColumn[] = ['archivedAt', 'blockedAt', 'bgClearedAt', 'contractSignedAt', 'refundOwedAt', 'submittedAt', 'paidAt'];
+const AT = new Date('2026-09-01T12:00:00Z');
+const dated = (set: boolean) => (set ? AT : null);
+
+function backfillStatements(): string[] {
+    const block = fs.readFileSync(MIGRATION_SQL, 'utf8').split('-- >>> TRACKS BACKFILL START')[1].split('-- >>> TRACKS BACKFILL END')[0];
+    const code = block.split('\n').filter((line) => !line.trim().startsWith('--')).join('\n');
+    return code.split(';').map((s) => s.trim()).filter((s) => s.length > 0);
+}
+
+async function runBackfill(): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+        for (const stmt of backfillStatements()) await tx.$executeRawUnsafe(stmt);
+    }, { timeout: 60_000 });
+}
+
+let seq = 0;
+
+async function household(membershipStatus: 'NONE' | 'ACTIVE' | 'DENIED' = 'NONE') {
+    const n = seq++;
+    const home = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
+    const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: home.id, status: membershipStatus } });
+    return { householdId: home.id, membershipId: membership.id, personId: lead.id };
+}
+
+async function wipe() {
+    const households = await prisma.household.findMany({ where: { name: { startsWith: TAG } }, select: { id: true } });
+    const ids = households.map((h) => h.id);
+    const people = (await prisma.person.findMany({ where: { email: { contains: TAG } }, select: { id: true } })).map((p) => p.id);
+    const processWhere: Prisma.OrgMembershipProcessWhereInput = {
+        OR: [{ orgMembership: { householdId: { in: ids } } }, { subjectPersonId: { in: people } }, { requestedForHouseholdId: { in: ids } }],
+    };
+    const processIds = (await prisma.orgMembershipProcess.findMany({ where: processWhere, select: { id: true } })).map((p) => p.id);
+    const membershipIds = (await prisma.orgMembership.findMany({ where: { householdId: { in: ids } }, select: { id: true } })).map((m) => m.id);
+    await prisma.auditLog.deleteMany({
+        where: {
+            OR: [
+                { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } },
+                { tableName: 'OrgMembership', affectedEntityId: { in: membershipIds } },
+            ],
+        },
+    });
+    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+    await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+    await prisma.person.deleteMany({ where: { id: { in: people } } });
+    await prisma.household.deleteMany({ where: { id: { in: ids } } });
+}
+
+beforeEach(wipe);
+afterAll(async () => {
+    await wipe();
+    await prisma.$disconnect();
+});
+
+describe('derivedStatus', () => {
+    it('agrees with the rule table on every combination of track columns, gate and kind', async () => {
+        const { membershipId, personId } = await household();
+        const rows: TrackRow[] = [];
+        for (const kind of KINDS) {
+            for (const checkGate of GATES) {
+                for (let mask = 0; mask < 1 << COLUMNS.length; mask++) {
+                    const on = (c: TrackColumn) => (mask & (1 << COLUMNS.indexOf(c))) !== 0;
+                    rows.push({
+                        kind,
+                        checkGate,
+                        archivedAt: on('archivedAt'),
+                        blockedAt: on('blockedAt'),
+                        bgClearedAt: on('bgClearedAt'),
+                        contractSignedAt: on('contractSignedAt'),
+                        refundOwedAt: on('refundOwedAt'),
+                        submittedAt: on('submittedAt'),
+                        paidAt: on('paidAt'),
+                    });
+                }
+            }
+        }
+        const ownerOf = (kind: OrgMembershipProcessKind) =>
+            kind === 'INITIAL' || kind === 'RENEWAL' || kind === 'MEMBERSHIP_RESIGN' ? { orgMembershipId: membershipId } : { subjectPersonId: personId };
+        // Stored as ARCHIVED so no row is in flight for the one-open-application indexes.
+        const data = rows.map((r): Prisma.OrgMembershipProcessCreateManyInput => ({
+            kind: r.kind,
+            status: 'ARCHIVED',
+            membershipYear: 2026,
+            checkGate: r.checkGate,
+            ...ownerOf(r.kind),
+            archivedAt: dated(r.archivedAt),
+            blockedAt: dated(r.blockedAt),
+            bgClearedAt: dated(r.bgClearedAt),
+            contractSignedAt: dated(r.contractSignedAt),
+            refundOwedAt: dated(r.refundOwedAt),
+            submittedAt: dated(r.submittedAt),
+            paidAt: dated(r.paidAt),
+        }));
+        for (let i = 0; i < data.length; i += 500) await prisma.orgMembershipProcess.createMany({ data: data.slice(i, i + 500) });
+        // Ids follow insertion order, so the rows read back in the order they were built.
+        const created = await prisma.orgMembershipProcess.findMany({
+            where: { OR: [{ orgMembershipId: membershipId }, { subjectPersonId: personId }] },
+            orderBy: { id: 'asc' },
+            select: { derivedStatus: true },
+        });
+        const mismatches = rows.filter((r, i) => created[i].derivedStatus !== deriveStatus(r));
+        expect(mismatches).toEqual([]);
+        expect(created).toHaveLength(KINDS.length * GATES.length * (1 << COLUMNS.length));
+    });
+});
+
+describe('the migration backfill', () => {
+    const at = (iso: string) => new Date(`2026-${iso}Z`);
+
+    async function audit(processId: number, actorId: number, timestamp: Date, oldData: Prisma.InputJsonValue, newData: Prisma.InputJsonValue) {
+        await prisma.auditLog.create({ data: { actorId, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: processId, timestamp, oldData, newData } });
+    }
+
+    const tracks = (id: number) =>
+        prisma.orgMembershipProcess.findUniqueOrThrow({
+            where: { id },
+            select: { status: true, derivedStatus: true, submittedAt: true, refundOwedAt: true, checkGate: true, blockedAt: true, archivedAt: true, archivedReason: true, contractSignedAt: true },
+        });
+
+    it('gives a household application its tracks so its derived step matches the stored one', async () => {
+        const h = await household();
+        const paying = await prisma.orgMembershipProcess.create({
+            data: { orgMembershipId: h.membershipId, kind: 'INITIAL', status: 'PENDING_PAYMENT', membershipYear: 2026, contractSignedAt: at('08-03T00:00:00'), createdAt: at('08-01T00:00:00'), stageEnteredAt: at('08-04T00:00:00') },
+        });
+        await audit(paying.id, h.personId, at('08-02T00:00:00'), { status: 'INTAKE' }, { status: 'PENDING_EXTERNAL_ACTION' });
+        const renewal = await household('ACTIVE');
+        const active = await prisma.orgMembershipProcess.create({
+            data: { orgMembershipId: renewal.membershipId, kind: 'RENEWAL', status: 'ACTIVE', membershipYear: 2026, contractSignedAt: AT, paidAt: AT, bgClearedAt: AT, createdAt: at('07-01T00:00:00') },
+        });
+        const fresh = await household();
+        const intake = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: fresh.membershipId, kind: 'INITIAL', status: 'INTAKE', membershipYear: 2026 } });
+
+        await runBackfill();
+
+        expect(await tracks(paying.id)).toMatchObject({ derivedStatus: 'PENDING_PAYMENT', submittedAt: at('08-02T00:00:00'), checkGate: 'UNDERWAY' });
+        expect(await tracks(active.id)).toMatchObject({ derivedStatus: 'ACTIVE', submittedAt: at('07-01T00:00:00'), checkGate: 'CLEARED' });
+        expect(await tracks(intake.id)).toMatchObject({ derivedStatus: 'INTAKE', submittedAt: null, checkGate: 'NOT_STARTED' });
+    });
+
+    it('tells a check review block from a legacy household block', async () => {
+        const byReview = await household();
+        const reviewBlocked = await prisma.orgMembershipProcess.create({
+            data: { orgMembershipId: byReview.membershipId, kind: 'INITIAL', status: 'BLOCKED', membershipYear: 2026, stageEnteredAt: at('08-05T00:00:00') },
+        });
+        await audit(reviewBlocked.id, byReview.personId, at('08-02T00:00:00'), { status: 'INTAKE' }, { status: 'PENDING_EXTERNAL_ACTION' });
+        await audit(reviewBlocked.id, byReview.personId, at('08-05T00:00:00'), { status: 'PENDING_EXTERNAL_ACTION' }, { status: 'BLOCKED', reason: 'check review rejected' });
+        const legacy = await household();
+        const legacyBlocked = await prisma.orgMembershipProcess.create({
+            data: { orgMembershipId: legacy.membershipId, kind: 'INITIAL', status: 'BLOCKED', membershipYear: 2026, stageEnteredAt: at('06-01T00:00:00') },
+        });
+
+        await runBackfill();
+
+        expect(await tracks(reviewBlocked.id)).toMatchObject({ derivedStatus: 'BLOCKED', checkGate: 'BLOCKED', blockedAt: null, submittedAt: at('08-02T00:00:00') });
+        expect(await tracks(legacyBlocked.id)).toMatchObject({ derivedStatus: 'BLOCKED', blockedAt: at('06-01T00:00:00'), submittedAt: null });
+    });
+
+    it('records when and why an application or review closed', async () => {
+        const h = await household();
+        const denied = await prisma.orgMembershipProcess.create({
+            data: { orgMembershipId: h.membershipId, kind: 'INITIAL', status: 'ARCHIVED', archivedFromStatus: 'PENDING_PAYMENT', membershipYear: 2025, stageEnteredAt: at('05-01T00:00:00') },
+        });
+        await audit(denied.id, h.personId, at('05-01T00:00:00'), { status: 'PENDING_PAYMENT' }, { status: 'ARCHIVED', reason: 'household denied' });
+        const byBoard = await prisma.orgMembershipProcess.create({
+            data: { orgMembershipId: h.membershipId, kind: 'RENEWAL', status: 'ARCHIVED', archivedFromStatus: 'PENDING_RENEWAL', membershipYear: 2026, stageEnteredAt: at('05-02T00:00:00') },
+        });
+        await audit(byBoard.id, h.personId, at('05-02T00:00:00'), { status: 'PENDING_RENEWAL' }, { status: 'ARCHIVED' });
+        const wrongPerson = await prisma.orgMembershipProcess.create({
+            data: { kind: 'PERSON_BG', subjectPersonId: h.personId, status: 'ARCHIVED', archivedFromStatus: 'BLOCKED', stageEnteredAt: at('05-03T00:00:00') },
+        });
+        await audit(wrongPerson.id, h.personId, at('05-03T00:00:00'), { status: 'BLOCKED' }, { status: 'ARCHIVED', action: 'closed: opened for the wrong person' });
+
+        await runBackfill();
+
+        expect(await tracks(denied.id)).toMatchObject({ derivedStatus: 'ARCHIVED', archivedAt: at('05-01T00:00:00'), archivedReason: 'DENIAL', submittedAt: expect.any(Date) });
+        expect(await tracks(byBoard.id)).toMatchObject({ derivedStatus: 'ARCHIVED', archivedReason: 'BOARD', submittedAt: null });
+        expect(await tracks(wrongPerson.id)).toMatchObject({ derivedStatus: 'ARCHIVED', archivedReason: 'WRONG_PERSON', blockedAt: expect.any(Date) });
+    });
+
+    it('owes the refund on a denied household paid open application, from the denial', async () => {
+        const h = await household('DENIED');
+        const paid = await prisma.orgMembershipProcess.create({
+            data: { orgMembershipId: h.membershipId, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', membershipYear: 2026, contractSignedAt: AT, paidAt: AT },
+        });
+        await prisma.auditLog.create({
+            data: { actorId: h.personId, action: 'EDIT', tableName: 'OrgMembership', affectedEntityId: h.membershipId, timestamp: at('09-10T00:00:00'), oldData: { status: 'NONE' }, newData: { status: 'DENIED' } },
+        });
+
+        await runBackfill();
+
+        expect(await tracks(paid.id)).toMatchObject({ status: 'PENDING_BG_CLEARANCE', derivedStatus: 'PENDING_REFUND', refundOwedAt: at('09-10T00:00:00') });
+    });
+
+    it('gives a check review its block', async () => {
+        const h = await household();
+        const blocked = await prisma.orgMembershipProcess.create({
+            data: { kind: 'PERSON_BG', subjectPersonId: h.personId, status: 'BLOCKED', stageEnteredAt: at('04-01T00:00:00') },
+        });
+
+        await runBackfill();
+
+        expect(await tracks(blocked.id)).toMatchObject({ derivedStatus: 'BLOCKED', blockedAt: at('04-01T00:00:00') });
+    });
+
+    it('dates a signed agreement from its audit row, and leaves one with none to the drift report', async () => {
+        const h = await household();
+        const dated = await prisma.orgMembershipProcess.create({ data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: h.personId, status: 'ACTIVE' } });
+        await audit(dated.id, h.personId, at('03-01T00:00:00'), { status: 'PENDING_EXTERNAL_ACTION' }, { status: 'ACTIVE' });
+        const undated = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: h.personId, status: 'ACTIVE', membershipYear: 2026 } });
+
+        await runBackfill();
+
+        expect(await tracks(dated.id)).toMatchObject({ derivedStatus: 'ACTIVE', contractSignedAt: at('03-01T00:00:00') });
+        expect(await tracks(undated.id)).toMatchObject({ status: 'ACTIVE', derivedStatus: 'PENDING_EXTERNAL_ACTION', contractSignedAt: null });
+    });
+});
