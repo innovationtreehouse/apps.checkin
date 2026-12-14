@@ -6,7 +6,15 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { prisma, loadDbConfig, loadCutoverDate, injectFile, withSyncRun, SyncKind } from "@checkin/s-ingest-core";
+import {
+  prisma,
+  loadDbConfig,
+  loadCutoverDate,
+  injectFile,
+  withSyncRun,
+  SyncKind,
+  HISTORIC_LOAD_SCOPE,
+} from "@checkin/s-ingest-core";
 
 export interface InjectRequest {
   file: string;
@@ -25,14 +33,15 @@ export interface InjectSummary {
   gids: string[];
 }
 
-export async function runInject(req: InjectRequest): Promise<InjectSummary> {
+/** `objectScope` names the ADMIN sync_run; only HISTORIC_LOAD_SCOPE may write the production copy. */
+export async function runInject(req: InjectRequest, objectScope = "inject"): Promise<InjectSummary> {
   const { storeId } = loadDbConfig();
   const historicCutover = req.historic ? loadCutoverDate() : undefined;
   return withSyncRun(
     prisma,
     storeId,
     SyncKind.ADMIN,
-    "inject",
+    objectScope,
     async (syncRunId) => {
       const results = await injectFile(prisma, req.file, { storeId, test: req.test, syncRunId, historicCutover });
       return {
@@ -96,7 +105,10 @@ export async function runHistoricLoad(
   try {
     const file = join(dir, "fixtures.json");
     await writeFile(file, body, "utf8");
-    const summary = await runInject({ file, test: false, historic: true, actor: env.actor, reason: env.reason });
+    const summary = await runInject(
+      { file, test: false, historic: true, actor: env.actor, reason: env.reason },
+      HISTORIC_LOAD_SCOPE,
+    );
     return { ...summary, file: `s3://${env.bucket}/${env.key}`, actor: env.actor, reason: env.reason };
   } finally {
     await rm(dir, { recursive: true, force: true });
