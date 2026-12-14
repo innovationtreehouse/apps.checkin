@@ -108,7 +108,7 @@ export async function peopleOwingResign(db: DbClient, floor: number): Promise<Pe
             householdId: true,
             household: { select: { name: true } },
             personBgProcesses: {
-                where: { kind: "PERSON_AGREEMENT", status: { in: ["ACTIVE", "PENDING_EXTERNAL_ACTION"] } },
+                where: { OR: [signed, { kind: "PERSON_AGREEMENT", status: "PENDING_EXTERNAL_ACTION" }] },
                 select: { status: true, agreementVersion: true, membershipYear: true },
             },
         },

@@ -70,7 +70,7 @@ async function makeProcess(
 ) {
     const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
     const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: extra.membershipStatus ?? 'NONE' } });
-    const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: extra.kind ?? 'INITIAL', status, paidAt: extra.paidAt ?? null } });
+    const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: extra.kind ?? 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status, paidAt: extra.paidAt ?? null } });
     return { householdId: hh.id, membershipId: m.id, processId: p.id };
 }
 
@@ -414,7 +414,7 @@ describe('Membership application archive API', () => {
         const [boardBefore, sysadminBefore] = [await incomplete(board), await incomplete(sysadmin)];
 
         await makeProcess('IntakeNotRed', 'INTAKE');
-        await makeProcess('RenewalNotRed', 'PENDING_RENEWAL', { kind: 'RENEWAL' , membershipYear: TEST_MEMBERSHIP_YEAR});
+        await makeProcess('RenewalNotRed', 'PENDING_RENEWAL', { kind: 'RENEWAL' });
         await makeProcess('BlockedNotRed', 'BLOCKED');
         await makeProcess('UnsignedRed', 'PENDING_EXTERNAL_ACTION');
         const { processId: unclearedId } = await makeProcess('SignedUnclearedRedForReviewers', 'PENDING_PAYMENT');
@@ -511,7 +511,7 @@ describe('Membership application archive API', () => {
     // --- Board exits: each open household application ends by Board action alone ---
 
     it('closes an unpaid legacy RENEWAL_PENDING_BG renewal', async () => {
-        const { processId } = await makeProcess('ExitUnpaidLegacy', 'RENEWAL_PENDING_BG', { kind: 'RENEWAL' , membershipYear: TEST_MEMBERSHIP_YEAR});
+        const { processId } = await makeProcess('ExitUnpaidLegacy', 'RENEWAL_PENDING_BG', { kind: 'RENEWAL' });
         asBoard(boardId);
         expect((await ARCHIVE(req({ processId }) as never)).status).toBe(200);
         const after = await prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
