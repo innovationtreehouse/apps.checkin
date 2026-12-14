@@ -128,12 +128,26 @@ describe("ToolManagementPanel", () => {
     renderWithProviders(<ToolManagementPanel />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Rename" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    fireEvent.change(await screen.findByLabelText("Tool name"), { target: { value: "Laser Cutter" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
       expect(shown()).toEqual([expect.objectContaining({ color: "red", message: "A tool with that name already exists.", autoClose: false })]),
     );
     expect(screen.getByLabelText("Tool name")).toBeInTheDocument();
+  });
+
+  it.each([["blank", "   "], ["unchanged", " Table Saw "]])("disables Save while the new name is %s", async (_what, value) => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({
+      "/api/shop/tools": [TABLE_SAW],
+      "/api/shop/org-members": { orgMembers: MEMBERS },
+    });
+    renderWithProviders(<ToolManagementPanel />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Rename" }));
+    fireEvent.change(await screen.findByLabelText("Tool name"), { target: { value } });
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
   it("hides Rename from a certifier who is not Board or sysadmin", async () => {
