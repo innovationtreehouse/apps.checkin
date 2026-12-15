@@ -12,6 +12,7 @@ import { Button, Card, Checkbox, Container, Paper, Stack, Text, TextInput } from
 import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { householdLabel } from "@/lib/household/label";
+import { boardContactWarning, type BoardContactWarningFields } from "./boardContactWarning";
 
 import { PageLoader } from "@/components/ui/PageLoader";
 type HouseholdOption = {
@@ -77,7 +78,7 @@ function NewParticipantForm() {
     setFieldErrors({});
 
     try {
-      const data = await api<{ participant: { email: string | null }; warning: { message: string } | null }>('/api/membership-ops/people', {
+      const data = await api<{ participant: { email: string | null }; warning: BoardContactWarningFields | null }>('/api/membership-ops/people', {
         method: 'POST',
         body: JSON.stringify({
           name,
@@ -92,7 +93,7 @@ function NewParticipantForm() {
       });
 
       showSuccess(`Participant ${name || data.participant.email || 'created'} successfully!`);
-      if (data.warning) showWarning(`⚠️ ${data.warning.message}`);
+      if (data.warning) showWarning(`⚠️ ${boardContactWarning(data.warning)}`);
       setName("");
       setEmail("");
       setParentEmail("");
