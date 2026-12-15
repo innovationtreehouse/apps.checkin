@@ -383,6 +383,27 @@ describe('plan requests', () => {
     });
 });
 
+describe('people merged away', () => {
+    it('records no person id whose person row is gone', async () => {
+        const gone = await decider();
+        await prisma.person.delete({ where: { id: gone } });
+        const h = await household();
+        const app = await application(h.membershipId, { status: 'ACTIVE', paidAt: at('12-21T00:00:00'), manualPaymentById: gone, paymentPlanYear: 2026 });
+        await grantSettle(app.id, gone, 2026);
+        await refundAudit(app.id, personActor(gone), at('12-19T00:00:00'), null, 'grant withdrawn', at('12-20T00:00:00'));
+        await audit(app.id, personActor(gone), { paymentPlanDenied: true });
+        await certifySettle(app.id, gone, 2026, { paymentPlanApproved: true }, at('12-21T00:00:00'));
+
+        await runBackfill();
+
+        const payments = await paymentsOf(app.id);
+        expect(payments).toHaveLength(2);
+        for (const p of payments) expect({ recordedById: p.recordedById, refundedById: p.refundedById }).toEqual({ recordedById: null, refundedById: null });
+        const requests = await requestsOf(app.id);
+        expect(requests.map((r) => [r.outcome, r.decidedById])).toEqual([['REFUSED', null], ['APPROVED', null]]);
+    });
+});
+
 describe('a second run', () => {
     it('creates and changes nothing', async () => {
         const financeId = await decider();

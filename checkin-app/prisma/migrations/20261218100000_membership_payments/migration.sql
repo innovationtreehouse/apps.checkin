@@ -80,6 +80,9 @@ ALTER TABLE "MembershipPayment" ADD CONSTRAINT "MembershipPayment_refundedById_f
     FOREIGN KEY ("refundedById") REFERENCES "Person"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- >>> PAYMENT BACKFILL START
+-- Audit actors and the application's certifier have no foreign key, and a merge deletes the
+-- merged-away person without moving them: a person id is copied only while its row exists.
+
 -- Every settle that recorded money on an application. An order without the membership
 -- item settled nothing. A manual settle's row also names who recorded it, the year and the note.
 CREATE TEMP TABLE settle_audit ON COMMIT DROP AS
@@ -87,7 +90,7 @@ SELECT "id", "affectedEntityId" AS process_id,
        CASE WHEN "newData" ->> 'via' = 'payment' THEN 'STORE_ORDER'
             WHEN "newData" ? 'grantedYear' THEN 'BOARD_GRANT'
             ELSE 'PLAN_CERTIFIED' END AS kind,
-       NULLIF("actorId", 0) AS actor_id,
+       (SELECT pr."id" FROM "Person" pr WHERE pr."id" = "AuditLog"."actorId") AS actor_id,
        ("newData" ->> 'appliesToYear')::integer AS year,
        "newData" ->> 'certificationNote' AS note
 FROM "AuditLog"
@@ -102,7 +105,7 @@ CREATE TEMP TABLE refund_audit ON COMMIT DROP AS
 SELECT a."id", a."timestamp", a."affectedEntityId" AS process_id,
        a."oldData" ->> 'shopifyOrderId' AS order_id,
        ((a."oldData" ->> 'paidAt')::timestamptz AT TIME ZONE 'UTC')::timestamp(3) AS paid_at,
-       NULLIF(a."actorId", 0) AS actor_id,
+       (SELECT pr."id" FROM "Person" pr WHERE pr."id" = a."actorId") AS actor_id,
        CASE WHEN a."actorSystem" = 'webhook:shopify-refund' THEN 'STORE' ELSE 'BOARD' END AS source,
        a."newData" ->> 'reason' AS reason,
        COALESCE(s.kind, CASE WHEN a."oldData" ->> 'shopifyOrderId' IS NULL THEN 'PLAN_CERTIFIED' ELSE 'STORE_ORDER' END) AS kind,
@@ -125,7 +128,7 @@ INSERT INTO "MembershipPayment" (
 SELECT p."id", k.kind::"MembershipPaymentKind",
        CASE WHEN k.kind = 'STORE_ORDER' THEN p."shopifyOrderId" END,
        p."appliesToYear", p."paidAt",
-       CASE WHEN k.kind <> 'STORE_ORDER' THEN p."certifiedById" END,
+       CASE WHEN k.kind <> 'STORE_ORDER' THEN (SELECT pr."id" FROM "Person" pr WHERE pr."id" = p."certifiedById") END,
        CASE WHEN k.kind <> 'STORE_ORDER' THEN p."certificationNote" END,
        true, p."refundOwedAt"
 FROM "OrgMembershipProcess" p
@@ -219,7 +222,8 @@ WHERE p."kind" IN ('INITIAL', 'RENEWAL') AND p."isPaymentPlanRequested"
 -- Each decision an audit row records. An approval is its application's settle, and its
 -- row carries the year it certified and the decider's note.
 CREATE TEMP TABLE plan_decision ON COMMIT DROP AS
-SELECT a."id", a."timestamp", a."affectedEntityId" AS process_id, NULLIF(a."actorId", 0) AS actor_id,
+SELECT a."id", a."timestamp", a."affectedEntityId" AS process_id,
+       (SELECT pr."id" FROM "Person" pr WHERE pr."id" = a."actorId") AS actor_id,
        CASE WHEN a."newData" ->> 'paymentPlanApproved' = 'true' THEN 'APPROVED' ELSE 'REFUSED' END AS outcome,
        (a."newData" ->> 'appliesToYear')::integer AS year,
        a."newData" ->> 'certificationNote' AS reason
@@ -239,13 +243,14 @@ JOIN "OrgMembershipProcess" p ON p."id" = d.process_id
 WHERE p."kind" IN ('INITIAL', 'RENEWAL')
   AND NOT EXISTS (SELECT 1 FROM "PaymentPlanRequest" q
                   WHERE q."processId" = d.process_id AND q."outcome" = d.outcome::"PaymentPlanRequestOutcome"
-                    AND q."decidedAt" = d."timestamp");
+                    AND q."decidedAt" = d."timestamp")
+ORDER BY d."id";
 
 -- An approval known only from the application's columns: a certified payment on an
 -- application whose request flag is cleared and whose year or kind a request stamped.
 INSERT INTO "PaymentPlanRequest" ("processId", "year", "requestedAt", "outcome", "decidedById", "decidedAt")
 SELECT p."id", COALESCE(p."paymentPlanYear", p."membershipYear"), COALESCE(p."paidAt", p."createdAt"),
-       'APPROVED', p."certifiedById", p."paidAt"
+       'APPROVED', (SELECT pr."id" FROM "Person" pr WHERE pr."id" = p."certifiedById"), p."paidAt"
 FROM "OrgMembershipProcess" p
 WHERE p."kind" IN ('INITIAL', 'RENEWAL')
   AND p."certifiedById" IS NOT NULL AND NOT p."isPaymentPlanRequested"
