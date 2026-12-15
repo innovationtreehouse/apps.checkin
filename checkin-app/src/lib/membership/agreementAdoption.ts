@@ -19,6 +19,7 @@ import {
 import { householdsOwingResign, peopleOwingResign } from "@/lib/membership/agreementResign";
 import { createKva, KVA_KIND } from "@/lib/membership/keyVolunteerProcess";
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
 import { openPersonAgreement, personLatestPaidYear } from "@/lib/membership/personAgreementTriggers";
 
@@ -386,6 +387,7 @@ async function cancelRequests(tx: TxClient, open: Awaited<ReturnType<typeof requ
                   data: { zohoEnvelopeId: null, zohoActionId: null, zohoSignerPersonId: null, agreementVersion: null, agreementSha256: null, signatureSource: null },
               });
         if (changed !== 1) continue;
+        await copySigningToRequests(tx, [process.id], "SUPERSEDED");
         count++;
         await recordAudit(tx, actor, {
             action: "EDIT",
@@ -445,6 +447,7 @@ async function openHouseholdResigns(tx: TxClient, minimum: number, locked: Reado
         const created = await tx.orgMembershipProcess.create({
             data: { kind: "MEMBERSHIP_RESIGN", orgMembershipId: household.orgMembershipId, status: "PENDING_EXTERNAL_ACTION", membershipYear },
         });
+        await copySigningToRequests(tx, [created.id]);
         await recordAudit(tx, actor, {
             action: "CREATE",
             tableName: "OrgMembershipProcess",

@@ -4,6 +4,7 @@ import { ReviewError, applicantHousehold } from "@/lib/membership/review";
 import { DENY_CLOSE_REASON, fromWhere, refundLandsIn } from "@/lib/membership/lifecycle";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { personActor, systemActor, type AuditActor } from "@/lib/auditActor";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 /**
  * Board "Record refund": records a refund already made in Shopify by clearing
@@ -85,6 +86,7 @@ async function applyRefund(process: OrgMembershipProcess, actor: AuditActor, rea
             },
         });
         if (count !== 1) throw new ReviewError("wrong_phase", "This application changed while you were looking at it. Reload and try again.");
+        if (closes) await copySigningToRequests(tx, [process.id]);
         await tx.auditLog.create({
             data: {
                 ...actor,

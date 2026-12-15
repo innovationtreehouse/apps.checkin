@@ -59,9 +59,9 @@ const below = (version: number | null, floor: number) => version === null || ver
  * Member households whose newest lead signature is below `floor`. Versions only
  * move forward, so the highest signed version is the latest signature.
  */
-export async function householdsOwingResign(db: DbClient, floor: number): Promise<HouseholdOwing[]> {
+export async function householdsOwingResign(db: DbClient, floor: number, orgMembershipId?: number): Promise<HouseholdOwing[]> {
     const memberships = await db.orgMembership.findMany({
-        where: { status: "ACTIVE" },
+        where: { status: "ACTIVE", ...(orgMembershipId === undefined ? {} : { id: orgMembershipId }) },
         select: {
             id: true,
             householdId: true,
@@ -91,6 +91,12 @@ export async function householdsOwingResign(db: DbClient, floor: number): Promis
         });
     }
     return owing;
+}
+
+/** Whether a member household's newest lead signature is below the floor a "re-sign now" adoption set. */
+export async function householdOwesResignNow(db: DbClient, orgMembershipId: number): Promise<boolean> {
+    const floor = await membershipResignNowFloor(db);
+    return floor !== null && (await householdsOwingResign(db, floor, orgMembershipId)).length > 0;
 }
 
 /**
