@@ -102,7 +102,7 @@ async function seedHouseholdStates(prisma: Db, leads: Map<keyof typeof STATE_FAM
         const emails = await withTx(prisma, async (tx) => {
             const membership = await ensureHouseholdMembership(tx, p.householdId!);
             const open = await lockOpenApplications(tx, membership.id);
-            await apply(tx, HOUSEHOLD, membership.id, "deny", { actor, reason: REASON });
+            await apply(tx, HOUSEHOLD, { id: membership.id }, "deny", { actor, reason: REASON });
             await closeHouseholdApplications(tx, open, actor, "deny");
             return notifyBoardOfDenial(tx, p.householdId!);
         });
@@ -110,9 +110,9 @@ async function seedHouseholdStates(prisma: Db, leads: Map<keyof typeof STATE_FAM
     };
     await deny(lead("denied"));
     await deny(lead("restored"));
-    await apply(prisma, HOUSEHOLD, (await membershipOf(lead("restored"))).id, "restore", { actor, reason: REASON });
+    await apply(prisma, HOUSEHOLD, { id: (await membershipOf(lead("restored"))).id }, "restore", { actor, reason: REASON });
 
-    await apply(prisma, HOUSEHOLD, (await membershipOf(lead("revoked"))).id, "revoke", { actor, reason: REASON });
+    await apply(prisma, HOUSEHOLD, { id: (await membershipOf(lead("revoked"))).id }, "revoke", { actor, reason: REASON });
     await archiveHousehold(lead("archived").householdId!, board.id);
 
     const open = async (p: Person) => (await prisma.orgMembershipProcess.findFirstOrThrow({

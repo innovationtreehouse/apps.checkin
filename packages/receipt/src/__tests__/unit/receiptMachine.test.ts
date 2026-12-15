@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createActor } from 'xstate';
-import { receiptMachine } from '../../workflows/receipt.machine';
+import { receiptXstateMachine as receiptMachine } from '../../workflows/receipt.xstate';
 import {
   assertLegalTransition,
   assertExpectedState,

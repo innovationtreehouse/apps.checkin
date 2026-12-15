@@ -17,6 +17,24 @@ datasource db {
   provider = "postgresql"
 }
 
+/// The receipt machine's states, in its order.
+enum ReceiptState {
+  uploaded
+  ocr_queued
+  auto_upload
+  ocr_failed
+  duplicate_flagged
+  validation_failed
+  submitter_review
+  financial_review
+  flow_error
+  receipt_finalized
+  discarded
+  rejected
+
+  @@map("receipt_state")
+}
+
 model ReceiptOrgSettings {
   /// @sensitivity:internal
   orgId                       String  @id @map("org_id")
@@ -147,8 +165,12 @@ model ReceiptDetail {
   /// @sensitivity:internal
   /// @financeMark
   receiptTotalCents          Int?      @map("receipt_total_cents")
+  /// The receipt machine's state. Its CHECK names the machine's states; `stage` takes its place over the next releases.
   /// @sensitivity:internal
   state                      String    @default("uploaded")
+  /// The same state as an enum, written beside `state` until reads move onto it.
+  /// @sensitivity:internal
+  stage                      ReceiptState?
   /// @sensitivity:internal
   ocrStartedAt               DateTime? @map("ocr_started_at")
   // When the receipt last entered `ocr_queued`; the drain reads the oldest first.

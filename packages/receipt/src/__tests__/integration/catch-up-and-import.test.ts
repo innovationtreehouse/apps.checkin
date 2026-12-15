@@ -284,7 +284,7 @@ describeDb("historical import", () => {
       file: textFile(`together ${n}`),
       mimeType: "text/plain",
       core: { intakeSource: "import" },
-      detail: { retailer: `Store ${n}`, receiptDate: "2023-03-01", receiptTotalCents: 500, state: "uploaded" },
+      detail: { retailer: `Store ${n}`, receiptDate: "2023-03-01", receiptTotalCents: 500, state: "uploaded" as const },
       lines: [{ description: "Old thing", quantity: 1, unitPriceCents: 500 }],
       auditAction: "imported",
       afterInsert,

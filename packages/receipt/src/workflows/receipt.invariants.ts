@@ -1,12 +1,12 @@
 import { makeWorkflowInvariants, WorkflowTransitionError } from '@checkin/workflows';
-import { receiptMachine } from './receipt.machine';
+import { receiptXstateMachine } from './receipt.xstate';
 import type { ReceiptEvent } from './receipt.events';
 import type { ReceiptMachineContext } from './receipt.guards';
 import { NEUTRAL_CONTEXT } from './receipt.guards';
 
 export { WorkflowTransitionError, NEUTRAL_CONTEXT };
 
-const invariants = makeWorkflowInvariants<ReceiptMachineContext, ReceiptEvent>(receiptMachine);
+const invariants = makeWorkflowInvariants<ReceiptMachineContext, ReceiptEvent>(receiptXstateMachine);
 
 export const { resolveNextState, assertExpectedState, isLegalTransition, legalEventTypes, isTerminalState } = invariants;
 

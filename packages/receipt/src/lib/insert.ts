@@ -3,6 +3,7 @@ import { db } from "../db";
 import type { Prisma } from "../generated/prisma/client";
 import { audit, type Actor } from "../repositories/receipt";
 import { ServiceError } from "@checkin/component-kit";
+import type { ReceiptStart } from "../workflows/receipt.machine";
 import type { ReceiptLimits } from "./limits";
 import { deleteStoredFiles, receiptFileKey, sha256Hex } from "./fileStorage";
 import { fileStore } from "../runtime";
@@ -48,7 +49,8 @@ export interface NewReceipt {
     Prisma.ReceiptUncheckedCreateInput,
     "id" | "orgId" | "uploadedByUserId" | "fileKey" | "fileSize" | "fileHash" | "mimeType" | "details" | "lineItems" | "auditLogs"
   >;
-  detail: Omit<Prisma.ReceiptDetailUncheckedCreateWithoutReceiptInput, "orgId">;
+  /** The details row; `state` is where the receipt starts, written to `stage` as well. */
+  detail: Omit<Prisma.ReceiptDetailUncheckedCreateWithoutReceiptInput, "orgId" | "state" | "stage"> & { state: ReceiptStart };
   lines: NewLine[];
   auditAction: string;
   /** Enforce the daily upload limits for this insert (every upload; the FINANCE import has its own caps). */
@@ -124,7 +126,7 @@ async function insertInto(tx: Prisma.TransactionClient, id: string, fileKey: str
       fileSize: r.file.length,
       fileHash,
       mimeType: r.mimeType,
-      details: { create: { ...r.detail, orgId: r.orgId } },
+      details: { create: { ...r.detail, stage: r.detail.state, orgId: r.orgId } },
       lineItems: { create: toLineRows(r.lines) },
     },
   });
