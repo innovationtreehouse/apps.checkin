@@ -463,7 +463,7 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
         '(names only to keyholders/board/sysadmins; a household lead sees a count). ' +
         'Keyholder/board/sysadmin: full roster (the pickup/emergency-contact grant). Signed kiosk: display-only ' +
         'roster, no last names or contact fields',
-    'cron/lifecycle-reconcile': 'cron-gated — withCron (shared CRON_SECRET); response is the run summary counts (scanned/violations/healed/reported), no rows or person ids',
+    'cron/lifecycle-reconcile': 'cron-gated — withCron (shared CRON_SECRET); response is the run summary counts (scanned/violations/healed/newViolations/failed), no rows or person ids',
     'cron/nightly': 'cron-gated — withCron, no user-facing response',
     'cron/pending-participants': 'cron-gated — withCron, no user-facing response',
     'cron/post-event': 'cron-gated — withCron (shared CRON_SECRET); response is the run summary counts (processedEvents/emailsSent), no rows or person ids',
@@ -510,7 +510,7 @@ const FIX_3 =
 // anonymous visitor, which is exactly the intended "public read" happy path in
 // prod/dev. On ops-stg that collapse is wrong for a route whose data is real
 // prod-copied content: "undefined" must ALSO mean "deny", not "serve the
-// public view" (see programs/route.ts, attendance/route.ts). Scoped to actual
+// public view" (see attendance/route.ts). Scoped to actual
 // CALLS of getOptionalSessionUser specifically — not authenticateRequest,
 // which programs/[id]/route.ts also calls but only to ADD viewer-only fields
 // on top of an already-registry-gated response (resolveAccess gates it

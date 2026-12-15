@@ -92,7 +92,6 @@ POST /api/programs/[id]/sync-shopify
 POST /api/programs/[id]/volunteers
 PATCH /api/programs/[id]/volunteers
 DELETE /api/programs/[id]/volunteers
-GET /api/programs
 POST /api/programs
 POST /api/safety/trusted-adults/decision
 POST /api/safety/trusted-adults/override

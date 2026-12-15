@@ -8,6 +8,7 @@
  * refunded order leaves it open for the Board.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
 import { activateByProcessId } from '@/lib/membership/payment';
 import { raiseMembershipPaymentOutcome } from '@/lib/finance/reconcile/membership';
@@ -15,6 +16,7 @@ import { recordReversal } from '@/lib/finance/reconcile/exceptions';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import type { OrgMembershipProcessStatus } from '@/generated/prisma/client';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -36,11 +38,11 @@ async function paidWhileBlocked(from: OrgMembershipProcessStatus, leadCleared = 
     const now = new Date();
     const shopifyOrderId = `${TAG}-${n}-${Math.random().toString(36).slice(2)}`;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
-    const lead = await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: leadCleared ? now : null } });
-    const other = await prisma.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: leadCleared ? now : null } });
+    const other = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: membership.id, kind: 'INITIAL', status: from, bgConsentAt: now, contractSignedAt: signed ? now : null },
+        data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: from, bgConsentAt: now, contractSignedAt: signed ? now : null },
     });
     if (!leadCleared) {
         await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: household.id, status: 'PENDING_BG_REVIEW', bgConsentAt: now } });
@@ -65,7 +67,7 @@ type Family = Awaited<ReturnType<typeof paidWhileBlocked>>;
 async function liftBlock(f: Family) {
     const now = new Date();
     await prisma.orgMembershipProcess.update({ where: { id: f.otherReviewId }, data: { status: 'ACTIVE', bgClearedAt: now } });
-    await prisma.person.update({ where: { id: f.otherId }, data: { lastBackgroundCheck: now } });
+    await fixtureClient.person.update({ where: { id: f.otherId }, data: { lastBackgroundCheck: now } });
     return settleHouseholdBg(f.householdId);
 }
 
@@ -122,7 +124,7 @@ describe('PAID_WHILE_BLOCKED when the block lifts', () => {
 
     it('stays open when the household is denied', async () => {
         const f = await paidWhileBlocked('PENDING_PAYMENT');
-        await prisma.orgMembership.update({ where: { id: f.orgMembershipId }, data: { status: 'DENIED' } });
+        await fixtureClient.orgMembership.update({ where: { id: f.orgMembershipId }, data: { status: 'DENIED' } });
         expect(await liftBlock(f)).toEqual(['denied']);
         expect((await problem(f.appId, f.shopifyOrderId)).status).toBe('OPEN');
     });

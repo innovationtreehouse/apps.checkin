@@ -13,12 +13,12 @@ Generated from the machine’s `TRANSITIONS`. Do not hand-edit.
 stateDiagram-v2
     ACTIVE --> DENIED: deny
     ACTIVE --> REVOKED: revoke
-    DENIED --> NONE: restore (undeny)
-    NONE --> ACTIVE: application converges (paid + check cleared)
+    DENIED --> NONE: restore
+    NONE --> ACTIVE: converge
     NONE --> DENIED: deny
-    REVOKED --> ACTIVE: application converges (paid + check cleared)
+    REVOKED --> ACTIVE: converge
     REVOKED --> DENIED: deny
-    [*] --> NONE: ensureHouseholdMembership
+    [*] --> NONE: create
     ACTIVE --> [*]
     DENIED --> [*]
     NONE --> [*]
@@ -29,12 +29,12 @@ stateDiagram-v2
 
 A blank (`—`) cell is a **deliberate** absent edge — a decision to ratify, not an oversight.
 
-| state ╲ event | application converges (paid + check cleared) | deny | ensureHouseholdMembership | restore (undeny) | revoke |
+| state ╲ event | converge | create | deny | restore | revoke |
 | --- | --- | --- | --- | --- | --- |
-| ∅ | — | — | NONE | — | — |
-| NONE | ACTIVE | DENIED | — | — | — |
-| ACTIVE | — | DENIED | — | — | REVOKED |
-| REVOKED | ACTIVE | DENIED | — | — | — |
+| ∅ | — | NONE | — | — | — |
+| NONE | ACTIVE | — | DENIED | — | — |
+| ACTIVE | — | — | DENIED | — | REVOKED |
+| REVOKED | ACTIVE | — | DENIED | — | — |
 | DENIED | — | — | — | NONE | — |
 
 ## Reachability

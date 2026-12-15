@@ -7,10 +7,10 @@
  */
 import { readFileSync } from "fs";
 import { join } from "path";
-import type { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { REGISTRY } from "@/lib/email-templates/registry";
 import { renderTemplate, withDefaults } from "@/lib/email-templates/tokens";
+import type { TxClient } from "@/lib/db-client";
 
 const MIGRATION = join(__dirname, "../../../prisma/migrations/20261201130000_email_template_visit_key/migration.sql");
 const OLD_KEY = "checkin.receipt";
@@ -30,7 +30,7 @@ function migrationStatements(): string[] {
 
 type Row = { key: string; subject: string; body: string };
 
-async function migrate(seed: (tx: Prisma.TransactionClient) => Promise<unknown>): Promise<Row[]> {
+async function migrate(seed: (tx: TxClient) => Promise<unknown>): Promise<Row[]> {
     let after: Row[] = [];
     await expect(
         prisma.$transaction(

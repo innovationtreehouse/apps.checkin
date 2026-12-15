@@ -27,13 +27,29 @@ export async function recordRefund(processId: number, actorId: number, reason: s
 /**
  * A full store refund on a DENIED household's paid application records itself, as
  * "Record refund" would; the caller has checked the refund is full. Returns true
- * when it recorded one; false when the order is
- * not this application's payment, the household is not DENIED, or nothing is left
- * to refund.
+ * when it recorded one; false when the order is not this application's payment,
+ * the household is not DENIED, or nothing is left to refund.
  */
 export async function recordDeniedStoreRefund(processId: number, shopifyOrderId: string): Promise<boolean> {
+    return recordStoreRefund(processId, shopifyOrderId, (p) => p.orgMembership?.status === "DENIED");
+}
+
+/**
+ * A full store refund on a BLOCKED application is the refund the Board asked for:
+ * it records itself and the application stays BLOCKED. Same contract as
+ * `recordDeniedStoreRefund`, for an application that is BLOCKED.
+ */
+export async function recordBlockedStoreRefund(processId: number, shopifyOrderId: string): Promise<boolean> {
+    return recordStoreRefund(processId, shopifyOrderId, (p) => p.status === "BLOCKED");
+}
+
+async function recordStoreRefund(
+    processId: number,
+    shopifyOrderId: string,
+    applies: (p: OrgMembershipProcess & { orgMembership: { status: string } | null }) => boolean,
+): Promise<boolean> {
     const process = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, include: { orgMembership: { select: { status: true } } } });
-    if (!process || process.orgMembership?.status !== "DENIED") return false;
+    if (!process || !applies(process)) return false;
     if (process.shopifyOrderId !== shopifyOrderId || !process.paidAt || !refundLandsIn(process.status)) return false;
     try {
         await applyRefund(process, systemActor("webhook:shopify-refund"), `Store refund on order ${shopifyOrderId}`);
@@ -57,14 +73,15 @@ async function applyRefund(process: OrgMembershipProcess, actor: AuditActor, rea
             : await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "OrgMembership" WHERE id = ${process.orgMembershipId} FOR UPDATE`;
         const closes = membership?.status === "DENIED";
         const landsIn = closes ? "ARCHIVED" as const : to;
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: process.id, ...fromWhere(process.status), paidAt: { not: null } },
             data: {
                 paidAt: null,
                 isPaymentPlanRequested: false,
                 ...(closes
-                    ? { status: "ARCHIVED", archivedFromStatus: to, stageEnteredAt: new Date() }
-                    : to !== process.status && { status: to, stageEnteredAt: new Date() }),
+                    ? { status: "ARCHIVED", archivedFromStatus: to, stageEnteredAt: now, archivedAt: now, archivedReason: "DENIAL" }
+                    : to !== process.status && { status: to, stageEnteredAt: now }),
             },
         });
         if (count !== 1) throw new ReviewError("wrong_phase", "This application changed while you were looking at it. Reload and try again.");

@@ -6,13 +6,14 @@
  *   - the advance to payment passes on a lead's check started or a review the
  *     household asked for still waiting to be named, never on another adult's;
  *   - a lifted block resumes by the same derived input;
- *   - settle opens no review naming nobody for an application without the legacy flag;
+ *   - the application's own bgConsentAt neither passes the gate nor makes settle open a review;
  *   - a second lead marks their own check while the agreement is unsigned (renewal);
  *   - dismissCheckStarted: when it is allowed and refused, what it closes or clears,
  *     who may call it, and that it decides nothing.
  */
 import type { OrgMembershipProcessStatus } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { markCheckStarted } from '@/lib/membership/checkStarted';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { attest, boardResetReview, dismissCheckStarted, undoOwnApproval } from '@/lib/membership/review';
@@ -20,6 +21,7 @@ import { settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
 import { householdCheckStandings } from '@/lib/membership/checkStanding';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
+import { testMembershipYear } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -28,13 +30,16 @@ jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
 jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([]), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
 
 const TAG = 'check-started-integration-test';
+// A boundary a month ahead puts today inside the next year's renewal window.
+const BOUNDARY = new Date(Date.now() + 30 * 86400_000);
+const FIXTURE_YEAR = testMembershipYear(BOUNDARY);
 let seq = 0;
 let restoreBoardSettings: () => Promise<void> = async () => {};
 let revA: number, revB: number, board: number, sysadmin: number;
 
 async function staff(label: string, roles: Record<string, boolean>) {
     const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    return (await prisma.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...roles } })).id;
+    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...roles } })).id;
 }
 
 /** A household with two leads and an adult child, a membership, and an application at `status`. */
@@ -42,13 +47,13 @@ async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACT
     const n = seq++;
     const household = await prisma.household.create({ data: { name: `${TAG} family ${n}` } });
     const person = (label: string, lead: boolean) =>
-        prisma.person.create({ data: { name: `${label} ${n}`, email: `${label}-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: lead, isDeclaredAdult: true } });
+        fixtureClient.person.create({ data: { name: `${label} ${n}`, email: `${label}-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: lead, isDeclaredAdult: true } });
     const lead = await person('lead', true);
     const lead2 = await person('lead2', true);
     const adult = await person('adult', false);
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: membership.id, kind: opts.kind ?? 'INITIAL', status, contractSignedAt: opts.signed === false ? null : new Date() },
+        data: { orgMembershipId: membership.id, kind: opts.kind ?? 'INITIAL', membershipYear: FIXTURE_YEAR, status, contractSignedAt: opts.signed === false ? null : new Date() },
     });
     return { householdId: household.id, leadId: lead.id, lead2Id: lead2.id, adultId: adult.id, appId: app.id };
 }
@@ -76,7 +81,7 @@ async function wipe() {
 
 beforeAll(async () => {
     restoreBoardSettings = await snapshotBoardSettings();
-    const data = { bgRecheckMonths: 29, orgMembershipYearBoundary: new Date(Date.now() + 30 * 86400_000) };
+    const data = { bgRecheckMonths: 29, orgMembershipYearBoundary: BOUNDARY };
     await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data });
     await wipe();
     revA = await staff('RevA', { isBackgroundCheckReviewer: true });
@@ -114,17 +119,19 @@ describe('the advance gate reads the household from its people', () => {
         expect((await row(f.appId)).status).toBe('PENDING_PAYMENT');
     });
 
-    it('the legacy household flag still passes', async () => {
+    it("does not pass on the application's own bgConsentAt", async () => {
         const f = await family();
         await prisma.orgMembershipProcess.update({ where: { id: f.appId }, data: { bgConsentAt: new Date() } });
         await advanceExternalIfComplete(f.appId);
-        expect((await row(f.appId)).status).toBe('PENDING_PAYMENT');
+        expect((await row(f.appId)).status).toBe('PENDING_EXTERNAL_ACTION');
     });
 });
 
 describe('settle', () => {
-    it('opens no review naming nobody for an application without the legacy flag', async () => {
+    it("opens no review naming nobody, with or without the application's own bgConsentAt", async () => {
         const f = await family();
+        await settleHouseholdBg(f.householdId);
+        await prisma.orgMembershipProcess.update({ where: { id: f.appId }, data: { bgConsentAt: new Date() } });
         await settleHouseholdBg(f.householdId);
         expect(await prisma.orgMembershipProcess.count({ where: { kind: 'PERSON_BG', requestedForHouseholdId: f.householdId } })).toBe(0);
     });

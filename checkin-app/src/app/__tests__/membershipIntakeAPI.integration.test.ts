@@ -11,6 +11,7 @@ import { PATCH } from '@/app/api/membership/intake/route';
 import { POST as SUBMIT } from '@/app/api/membership/intake/submit/route';
 import { createRenewalProcess, beginRenewal } from '@/lib/membership/renewal';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
@@ -62,19 +63,19 @@ describe('Membership Intake API', () => {
         await wipe();
         restoreBoardSettings = await setMembershipYearBoundary();
 
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead Parent', household: { create: { name: 'Intake Flow HH' } } },
         });
         leadId = lead.id;
         leadHouseholdId = lead.householdId!;
         await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true, isDeclaredAdult: true } });
 
-        const nonLead = await prisma.person.create({
+        const nonLead = await fixtureClient.person.create({
             data: { email: `nonlead-${TAG}@example.com`, name: 'Non Lead', isDeclaredAdult: true, householdId: leadHouseholdId },
         });
         nonLeadId = nonLead.id;
 
-        const activeLead = await prisma.person.create({
+        const activeLead = await fixtureClient.person.create({
             data: {
                 email: `active-${TAG}@example.com`,
                 name: 'Active Lead',
@@ -189,7 +190,7 @@ describe('Membership Intake API', () => {
     });
 
     it('intake start writes a CREATE audit and submit an EDIT audit, both bound to the lead', async () => {
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `audit-lead-${TAG}@example.com`, name: 'Audit Lead', isDeclaredAdult: true, household: { create: { name: 'Audit Intake HH' } } },
         });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
@@ -222,7 +223,7 @@ describe('Membership Intake API', () => {
     });
 
     it('createRenewalProcess writes a SYSTEM_ACTOR CREATE; beginRenewal a person-actor EDIT', async () => {
-        const owner = await prisma.person.create({
+        const owner = await fixtureClient.person.create({
             data: {
                 email: `renew-lead-${TAG}@example.com`, name: 'Renew Lead',
                 household: { create: { name: 'Renew HH', orgMembership: { create: { status: 'ACTIVE' } } } },

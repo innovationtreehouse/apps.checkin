@@ -12,9 +12,11 @@ import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/se
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { EMAIL_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
+import { readdressUnsentEmails } from "@/lib/emailOutbox";
 import { personActor } from "@/lib/auditActor";
 import { isYouth } from "@/lib/time";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { HouseholdLeadEmailError, refuseLeavingNoLeadWithEmail } from "@/lib/household/leads";
 import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { leaderEmailClearRefusal } from "@/lib/programs/leaderEligibility";
 
@@ -114,6 +116,8 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
             }
             updateData.emailVerified = null;
             updateData.googleId = null;
+            // A corrected address is sent to again.
+            updateData.emailUndeliverableAt = null;
         }
 
         // A new address gets its own first sign-in, and a youth stays where they were added:
@@ -124,6 +128,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
 
         const updatedParticipant = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholds(tx, [householdId]);
+            if (emailChanged) await refuseLeavingNoLeadWithEmail(tx, householdId, id, { email: updateData.email });
             if (emailChanged && await refusesTreehouseSignIn(tx, { id, householdId }, updateData.email)) throw new TreehouseSignInError();
             if (emailChanged && body.email) await removeAliasesForSignInEmail(tx, body.email, personActor(auth.user.id), "board_email_change");
             const unlinked = emailChanged ? (await tx.account.deleteMany({ where: { userId: id } })).count : 0;
@@ -134,6 +139,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
                     household: true
                 }
             });
+            if (emailChanged) await readdressUnsentEmails(tx, prior.email, updated.email);
             await tx.auditLog.create({
                 data: {
                     actorId: auth.user.id,
@@ -180,7 +186,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
 
         return NextResponse.json({ participant: formatted });
     } catch (error) {
-        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseSignInError) return apiError(error.message, error.status);
+        if (error instanceof ArchivedHouseholdError || error instanceof TreehouseSignInError || error instanceof HouseholdLeadEmailError) return apiError(error.message, error.status);
         if (isEmailInUseError(error, requestedEmail)) {
             return apiError(EMAIL_IN_USE_REFUSAL, 400);
         }

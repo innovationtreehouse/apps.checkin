@@ -4,6 +4,7 @@ import ReceiptDetailPage from "@checkin/receipt/pages/detail";
 
 let mockUserId = 1;
 let mockReceipt: Record<string, unknown> = {};
+let mockNotice: { failureReason: string | null } | null = null;
 const mockSend = jest.fn<Promise<boolean>, unknown[]>();
 
 jest.mock("next/navigation", () => ({
@@ -18,7 +19,7 @@ jest.mock("@checkin/receipt/components/ReceiptFile", () => ({ __esModule: true, 
 jest.mock("@checkin/receipt/components/ReceiptEditor", () => ({ __esModule: true, default: () => <div /> }));
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
-  useLoad: (path: string | null) => ({ data: path === "/r1" ? mockReceipt : path === null ? null : [], error: null, reload: jest.fn() }),
+  useLoad: (path: string | null) => ({ data: path === "/r1" ? { ReceiptView: mockReceipt, ReceiptOutcomeNoticeView: mockNotice } : path === null ? null : [], error: null, reload: jest.fn() }),
   useRoles: () => ({ isFinance: false, isBoard: false }),
   send: (...args: unknown[]) => mockSend(...args),
 }));
@@ -36,11 +37,27 @@ beforeAll(() => {
 
 beforeEach(() => {
   mockUserId = 1;
+  mockNotice = null;
   mockSend.mockReset();
   mockSend.mockResolvedValue(true);
 });
 
 const wrap = () => render(<MantineProvider><ReceiptDetailPage /></MantineProvider>);
+
+describe("a receipt whose outcome email is stuck", () => {
+  it("shows why when the read carries the notice", () => {
+    mockReceipt = { ...receipt, state: "rejected", validationNotes: "Personal purchase" };
+    mockNotice = { failureReason: "Not handed to the email outbox: outbox down" };
+    wrap();
+    expect(screen.getByText("Outcome email not sent: Not handed to the email outbox: outbox down")).toBeInTheDocument();
+  });
+
+  it("shows nothing when the read carries no notice", () => {
+    mockReceipt = { ...receipt, state: "rejected", validationNotes: "Personal purchase" };
+    wrap();
+    expect(screen.queryByText(/Outcome email not sent/)).not.toBeInTheDocument();
+  });
+});
 
 describe("a rejected receipt's detail page", () => {
   it("shows the uploader finance's reason and acknowledges it with Got it", () => {

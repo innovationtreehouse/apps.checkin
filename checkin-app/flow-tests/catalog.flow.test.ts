@@ -33,11 +33,11 @@ describe("global catalog", () => {
   it("serves an item count for pagination and pages the list", async () => {
     // The list can't carry a total (the stripper drops non-model scalars),
     // so the count rides the synthetic CatalogItemCount model at a dedicated
-    // endpoint. Two items seeded → total 2; limit=1 pages one row at a time.
+    // endpoint. Ten items seeded → total 10; limit=1 pages one row at a time.
     const viewer = await loginAs("boardmember@example.com");
     const count = await api<{ total: number }>(viewer, "/api/catalog/items/count");
     expect(count.status).toBe(200);
-    expect(count.json.total).toBe(2);
+    expect(count.json.total).toBe(10);
 
     const p1 = await api<ItemRow[]>(viewer, "/api/catalog/items?limit=1&page=1&sortBy=name&sortDir=asc");
     const p2 = await api<ItemRow[]>(viewer, "/api/catalog/items?limit=1&page=2&sortBy=name&sortDir=asc");

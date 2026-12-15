@@ -52,8 +52,8 @@ const VIEWS = [
   },
   {
     value: "qb_pending",
-    label: "QB pending",
-    description: "Approved expenses waiting on their last signatures or on posting to QuickBooks.",
+    label: "Sign-off & posting",
+    description: "Approved expenses on their way to QuickBooks. Each names the sign-off it awaits, or reads Ready to post when nobody needs to act.",
   },
 ];
 

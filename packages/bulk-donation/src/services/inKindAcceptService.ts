@@ -629,12 +629,12 @@ const DONOR_SELECT = { donorFirstName: true, donorLastName: true, donorCompanyNa
  */
 async function readPageExtras(orgId: string, source: InKindSource, id: number) {
   if (source === "receipt") {
-    const donor = await db.inKindDonation.findFirstOrThrow({ where: { id, orgId }, select: DONOR_SELECT });
+    const donor = await db.inKindDonation.findFirstOrThrow({ where: { id, orgId }, select: { ...DONOR_SELECT, capitalLastError: true } });
     return { ...donor, recordedAt: null, recordedByUsername: null, inventoryLoadedAt: null, inventoryLoadFailureReason: null };
   }
   const row = await db.manualInKindDonation.findFirstOrThrow({
     where: { id, orgId },
-    select: { ...DONOR_SELECT, recordedAt: true, recordedByUsername: true, inventoryLoadedAt: true },
+    select: { ...DONOR_SELECT, recordedAt: true, recordedByUsername: true, inventoryLoadedAt: true, capitalLastError: true },
   });
   const inventoryLoadFailureReason = row.inventoryLoadedAt ? null : await readLoadFailure(id);
   return { ...row, inventoryLoadFailureReason };
@@ -703,6 +703,7 @@ async function getGift(orgId: string, source: InKindSource, id: number) {
     bucketAssignedAt: gift.bucketAssignedAt,
     totalValueCents: totalValueCents(gift),
     capitalReviewNeeded: gift.capitalReviewNeeded,
+    capitalLastError: extras.capitalLastError,
     state: waits[0] ?? null,
     waitingOn: waits,
     revenueBooking: bookedSide(sides, "revenue"),

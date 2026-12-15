@@ -45,11 +45,17 @@ const incomeDeposits: IncomeDeposits = {
     return (await import("@checkin/income")).depositStatus(orgId, "benevity", disbursementIds);
   },
   async handOverFailing(failures) {
-    const { emailAlert } = await import("@/lib/emailRecipients");
-    return emailAlert("finance.donationDepositHandOver", {
-      batches: failures.map((f) => `${f.disbursementId}: ${f.reason}`).join("; "),
-      actionLink: `${config.baseUrl()}/donations/events`,
-    });
+    const { postToList } = await import("@/lib/emailOutbox");
+    try {
+      await postToList("finance", "finance.donationDepositHandOver", {
+        batches: failures.map((f) => `${f.disbursementId}: ${f.reason}`).join("; "),
+        actionLink: `${config.baseUrl()}/donations/events`,
+      });
+      return true;
+    } catch (err) {
+      console.error("[bulk-donation] deposit hand-over alert could not be written:", err);
+      return false;
+    }
   },
 };
 
@@ -71,12 +77,11 @@ function inKindQbPosting(): InKindQbPosting | undefined {
     client: quickBooks,
     booksMap,
     async sweepIncomplete({ since }) {
-      const { emailAlert } = await import("@/lib/emailRecipients");
-      const sent = await emailAlert("finance.inKindSweepIncomplete", {
+      const { postToList } = await import("@/lib/emailOutbox");
+      await postToList("finance", "finance.inKindSweepIncomplete", {
         since: since.toISOString().slice(0, 10),
         actionLink: `${config.baseUrl()}/donations/in-kind`,
       });
-      if (!sent) throw new Error("In-kind sweep alert was not sent");
     },
   };
 }

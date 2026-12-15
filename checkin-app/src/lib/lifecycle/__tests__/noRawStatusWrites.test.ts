@@ -5,14 +5,13 @@ import { TRANSITIONS as PROCESS_TX } from '../../membership/lifecycle';
 /**
  * Ratchet: no machine-column write outside the declared helpers, flag-only writes included.
  *
- * Scans src/ for every Prisma write that sets a machine column on ProgramParticipant,
- * OrgMembership, OrgMembershipProcess or Program, or whose data the scan cannot read (a variable
- * or a spread), and fails on any (file, table) whose count isn't what ALLOWLIST says.
+ * Scans src/ for every Prisma write that sets a machine column on OrgMembershipProcess or
+ * Program, or whose data the scan cannot read (a variable or a spread), and fails on any
+ * (file, table) whose count isn't what ALLOWLIST says. Raw SQL updates of OrgMembership and
+ * ProgramParticipant count too: the sealed client refuses their machine columns through
+ * Prisma's model methods, and `$executeRaw` is the one path it leaves open.
  *
  * Declared, so not counted:
- * - ProgramParticipant: a write taking both `where` and `data` from one ENROLLMENT_WRITES
- *   entry, named or picked into a const by a ternary, with no machine column written beside it.
- * - OrgMembership: `setHouseholdStatus`, its one status writer.
  * - OrgMembershipProcess: a status write that is a CAS on the table (`...fromWhere(<from>)`
  *   or a StateSet's `...x.where`), or a create landing on a ∅-entry state.
  * - Program: the program PATCH writer and the daily sale sweep, the sale lifecycle's guard sites,
@@ -27,12 +26,12 @@ import { TRANSITIONS as PROCESS_TX } from '../../membership/lifecycle';
 
 const SRC = join(__dirname, '../../..'); // .../src
 
-type Table = 'ProgramParticipant' | 'OrgMembership' | 'OrgMembershipProcess' | 'Program';
+/** Tables whose model-method writes the scan reads. */
+type ScannedTable = 'OrgMembershipProcess' | 'Program';
+type Table = ScannedTable | 'OrgMembership' | 'ProgramParticipant';
 type Entry = { file: string; table: Table; count: number; reason: string };
 
-const MACHINE_COLUMNS: Record<Table, readonly string[]> = {
-    ProgramParticipant: ['status', 'inventoryHeldAt', 'isPaymentPlanRequested', 'paymentPlanDeniedAt'],
-    OrgMembership: ['status'],
+const MACHINE_COLUMNS: Record<ScannedTable, readonly string[]> = {
     OrgMembershipProcess: ['status', 'contractSignedAt', 'bgConsentAt', 'bgClearedAt', 'paidAt'],
     Program: ['phase', 'enrollmentStatus', 'offSaleAt', 'saleEndedAt'],
 };
@@ -43,26 +42,24 @@ const programWriterKey = (key: string) => key.endsWith('|Program') && key.slice(
 
 /** Files that own status writes by design, or never run in prod. */
 const EXEMPT = new Set([
-    'lib/membership/householdStatus.ts', // the household-status writer itself
     'lib/dev/seed-helpers.ts', // dev seed macros
+    'lib/dev/seedScenario.ts', // dev seed scenario
+    'lib/dev/seedStates.ts', // dev seed states
 ]);
 
 const ALLOWLIST: Entry[] = [
     { file: 'app/api/membership/request-payment-plan/route.ts', table: 'OrgMembershipProcess', count: 1, reason: 'data spread; slice 2 declares it' },
     { file: 'app/api/programs/[id]/sync-shopify/route.ts', table: 'Program', count: 1, reason: 'spread of Shopify ids and stock bookkeeping; no sale column' },
-    { file: 'app/api/programs/[id]/participants/route.ts', table: 'ProgramParticipant', count: 1, reason: 'T1/T2 create at the entry status' },
     { file: 'app/api/programs/route.ts', table: 'Program', count: 2, reason: 'create spreads the name fields, then stores Shopify ids; the sale starts at its schema defaults' },
-    { file: 'lib/lifecycleDrift.ts', table: 'ProgramParticipant', count: 1, reason: 'repairs an off-diagram ACTIVE row, which no guard admits' },
     { file: 'lib/programs/nextRun.ts', table: 'Program', count: 1, reason: 'next-run create spreads the name fields; the sale starts at its schema defaults' },
-    { file: 'lib/programs/reservations.ts', table: 'ProgramParticipant', count: 1, reason: 'T17 create at the RESERVED entry status' },
     { file: 'lib/membership/checkStarted.ts', table: 'OrgMembershipProcess', count: 1, reason: 'flag-only bgConsentAt stamp on a waiting check review' },
     { file: 'lib/membership/payment.ts', table: 'OrgMembershipProcess', count: 1, reason: 'flag-only or unreadable write; slice 2 declares it' },
     { file: 'lib/membership/settleHouseholdBg.ts', table: 'OrgMembershipProcess', count: 1, reason: 'flag-only bgClearedAt stamp on a waiting step' },
     { file: 'lib/shopify/stock.ts', table: 'Program', count: 2, reason: 'stock bookkeeping passed as data; no sale column' },
 ];
 
-const CALL = /\b(programParticipant|orgMembership|orgMembershipProcess|program)\.(update|updateMany|upsert|create|createMany)\s*\(/g;
-const NESTED = /\b(programParticipants?|program|orgMembership|orgMembershipProcess|processes)\s*:\s*\{\s*(create|createMany|upsert|update|updateMany|connectOrCreate)\s*:/g;
+const CALL = /\b(orgMembershipProcess|program)\.(update|updateMany|upsert|create|createMany)\s*\(/g;
+const NESTED = /\b(program|orgMembershipProcess|processes)\s*:\s*\{\s*(create|createMany|upsert|update|updateMany|connectOrCreate)\s*:/g;
 const RAW = /UPDATE\s+"(ProgramParticipant|OrgMembership|OrgMembershipProcess|Program)"/g;
 
 /** The balanced `(...)`/`{...}` block opening at `open`, exclusive of the delimiters. */
@@ -100,16 +97,7 @@ const opaqueData = (args: string) => {
     return /\.\.\./.test(write) || /\b(data|create|update)\s*(?:[,}]|:\s*[^\s{])/.test(write);
 };
 
-const touchesMachine = (args: string, table: Table) => setsColumn(args, MACHINE_COLUMNS[table]) || opaqueData(args);
-
-/** Both halves from one ENROLLMENT_WRITES entry, and no machine column written beside it. */
-function declaredEnrollmentWrite(args: string, src = ''): boolean {
-    if (setsColumn(args, MACHINE_COLUMNS.ProgramParticipant)) return false;
-    const name = /ENROLLMENT_WRITES\.(\w+)\.where\b/.exec(args)?.[1];
-    if (name !== undefined) return args.includes(`ENROLLMENT_WRITES.${name}.data(`);
-    const picked = /\.\.\.(\w+)\.where\b/.exec(args)?.[1];
-    return picked !== undefined && args.includes(`...${picked}.data(`) && new RegExp(`const ${picked} = [^;?]+\\? ENROLLMENT_WRITES\\.\\w+ : ENROLLMENT_WRITES\\.\\w+;`).test(src);
-}
+const touchesMachine = (args: string, table: ScannedTable) => setsColumn(args, MACHINE_COLUMNS[table]) || opaqueData(args);
 
 /** Statuses an OrgMembershipProcess may be created at: the ∅-edges' targets. */
 const PROCESS_ENTRY = new Set<string>(PROCESS_TX.filter((t) => t.from === '∅').map((t) => t.to));
@@ -121,10 +109,7 @@ function declaredProcessWrite(method: string, args: string): boolean {
     const status = /\bstatus\s*:\s*["'](\w+)["']/.exec(writePart(args))?.[1];
     return method === 'create' && status !== undefined && PROCESS_ENTRY.has(status);
 }
-const tableOf = (name: string): Table =>
-    name.startsWith('programParticipant') ? 'ProgramParticipant'
-        : name === 'program' ? 'Program'
-        : name === 'orgMembership' ? 'OrgMembership' : 'OrgMembershipProcess';
+const tableOf = (name: string): ScannedTable => (name === 'program' ? 'Program' : 'OrgMembershipProcess');
 
 function files(dir: string): string[] {
     return readdirSync(dir).flatMap((name) => {
@@ -146,7 +131,6 @@ function scan(): Map<string, number> {
         for (const m of src.matchAll(CALL)) {
             const args = block(src, m.index! + m[0].length - 1);
             const table = tableOf(m[1]);
-            if (table === 'ProgramParticipant' && declaredEnrollmentWrite(args, src)) continue;
             if (table === 'OrgMembershipProcess' && declaredProcessWrite(m[2], args)) continue;
             if (touchesMachine(args, table)) bump(file, table);
         }
@@ -182,31 +166,17 @@ describe('no raw machine-column writes', () => {
     });
 
     it('the scanner counts a flag-only write and data it cannot read', () => {
-        const flagOnly = `{ where: { programId, isPaymentPlanRequested: true }, data: { isPaymentPlanRequested: false, paymentPlanDeniedAt: now } }`;
-        expect(touchesMachine(flagOnly, 'ProgramParticipant')).toBe(true);
-        expect(declaredEnrollmentWrite(flagOnly)).toBe(false);
-        expect(touchesMachine(`{ where: { id }, data }`, 'ProgramParticipant')).toBe(true);
-        expect(touchesMachine(`{ where: { id }, data: heldData }`, 'ProgramParticipant')).toBe(true);
-        expect(touchesMachine(`{ where: { id }, data: { ...x } }`, 'ProgramParticipant')).toBe(true);
-        expect(touchesMachine(`{ where: { id }, data: { personId: keepId } }`, 'ProgramParticipant')).toBe(false);
+        const flagOnly = `{ where: { id, paidAt: null }, data: { paidAt: now } }`;
+        expect(touchesMachine(flagOnly, 'OrgMembershipProcess')).toBe(true);
+        expect(declaredProcessWrite('updateMany', flagOnly)).toBe(false);
+        expect(touchesMachine(`{ where: { id }, data }`, 'OrgMembershipProcess')).toBe(true);
+        expect(touchesMachine(`{ where: { id }, data: paidData }`, 'OrgMembershipProcess')).toBe(true);
+        expect(touchesMachine(`{ where: { id }, data: { ...x } }`, 'OrgMembershipProcess')).toBe(true);
+        expect(touchesMachine(`{ where: { id }, data: { orgMembershipId: keepId } }`, 'OrgMembershipProcess')).toBe(false);
     });
 
-    it('a declared enrollment write takes both halves from one entry and writes no machine column beside it', () => {
-        const declared = (data: string) => declaredEnrollmentWrite(`{ where: { programId, ...ENROLLMENT_WRITES.denyHeld.where }, data: ${data} }`);
-        expect(declared(`ENROLLMENT_WRITES.denyHeld.data(now)`)).toBe(true);
-        expect(declared(`{ ...ENROLLMENT_WRITES.denyHeld.data(now), pendingSince: null }`)).toBe(true);
-        expect(declared(`ENROLLMENT_WRITES.takeHold.data(now)`)).toBe(false);
-        expect(declared(`{ ...ENROLLMENT_WRITES.denyHeld.data(now), status: "ACTIVE" }`)).toBe(false);
-    });
-
-    it('a picked enrollment write takes both halves from the const a ternary picks between entries', () => {
-        const pick = `const w = comp ? ENROLLMENT_WRITES.reenrollComp : ENROLLMENT_WRITES.reenrollPaid;`;
-        const write = `{ where: { id, ...w.where }, data: { ...w.data(), endedAt: null } }`;
-        expect(declaredEnrollmentWrite(write, pick)).toBe(true);
-        expect(declaredEnrollmentWrite(write, `const w = comp ? ENROLLMENT_WRITES.reenrollComp : rawWrite;`)).toBe(false);
-        expect(declaredEnrollmentWrite(write)).toBe(false);
-        expect(declaredEnrollmentWrite(`{ where: { id, ...w.where }, data: { ...x.data() } }`, pick)).toBe(false);
-        expect(declaredEnrollmentWrite(`{ where: { id, ...w.where }, data: { ...w.data(), status: "ACTIVE" } }`, pick)).toBe(false);
+    it('the scanner counts a raw SQL update of a sealed table', () => {
+        expect([...'await tx.$executeRaw`UPDATE "ProgramParticipant" SET status = \'ACTIVE\'`'.matchAll(RAW)].map((m) => m[1])).toEqual(['ProgramParticipant']);
     });
 
     it('each declared sale writer makes exactly its pinned number of Program writes', () => {
@@ -214,9 +184,4 @@ describe('no raw machine-column writes', () => {
         expect(found).toEqual(PROGRAM_WRITERS);
     });
 
-    it('the household-status helper is the one OrgMembership status writer it claims to be', () => {
-        const src = readFileSync(join(SRC, 'lib/membership/householdStatus.ts'), 'utf8');
-        const writes = [...src.matchAll(CALL)].filter((m) => m[1] === 'orgMembership' && setsColumn(block(src, m.index! + m[0].length - 1), ['status']));
-        expect(writes).toHaveLength(1);
-    });
 });

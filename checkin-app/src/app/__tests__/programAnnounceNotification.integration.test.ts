@@ -17,6 +17,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { notifyNewProgramAnnounced } from '@/lib/notifications';
 import { maybeAnnounceOnOpen } from '@/lib/programAnnounce';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -54,11 +55,11 @@ describe('New-program announce notification trigger', () => {
         await prisma.auditLog.deleteMany({ where: { actorId: { in: existingUserIds } } });
         await prisma.person.deleteMany({ where: { id: { in: existingUserIds } } });
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-announce-notify-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: 'lead-announce-notify-test@example.com', name: 'Lead', household: { create: { name: "Test HH" } } },
         });
         leadId = lead.id;

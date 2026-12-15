@@ -119,10 +119,12 @@ describe("complianceReport", () => {
         expect(db.household.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [7] } } }));
     });
 
-    it("hands upcomingCheckLapses the settings it read, and null with no settings row", async () => {
-        await report(fakeDb({ orgMembershipYearBoundary: BOUNDARY, bgRecheckMonths: 24 }));
-        expect(upcomingCheckLapses).toHaveBeenLastCalledWith({ orgMembershipYearBoundary: BOUNDARY, bgRecheckMonths: 24 }, TODAY);
-        await report(fakeDb(null));
-        expect(upcomingCheckLapses).toHaveBeenLastCalledWith(null, TODAY);
+    it("hands upcomingCheckLapses its client and the settings it read, and null with no settings row", async () => {
+        const withSettings = fakeDb({ orgMembershipYearBoundary: BOUNDARY, bgRecheckMonths: 24 });
+        await report(withSettings);
+        expect(upcomingCheckLapses).toHaveBeenLastCalledWith(withSettings, { orgMembershipYearBoundary: BOUNDARY, bgRecheckMonths: 24 }, TODAY);
+        const withoutSettings = fakeDb(null);
+        await report(withoutSettings);
+        expect(upcomingCheckLapses).toHaveBeenLastCalledWith(withoutSettings, null, TODAY);
     });
 });

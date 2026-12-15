@@ -12,6 +12,7 @@
  * (getFullAttendance).
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getFullAttendance } from '@/lib/getFullAttendance';
 import { processCheckin, processCheckout, type ScanOutcome } from '@/lib/attendance/scan';
 import { toResponse } from '@/app/api/scan/scanResponse';
@@ -40,7 +41,7 @@ describe('supervising adults (integration)', () => {
 
     /** A cleared adult of their own ACTIVE member household. */
     async function makeAdult(key: string, opts: { isKeyholder?: boolean; cleared?: boolean } = {}) {
-        const person = await prisma.person.create({
+        const person = await fixtureClient.person.create({
             data: {
                 name: key,
                 email: `${key}-${TAG}@example.com`,
@@ -50,7 +51,7 @@ describe('supervising adults (integration)', () => {
                 household: { create: { name: `${key} HH ${TAG}` } },
             },
         });
-        await prisma.orgMembership.create({ data: { householdId: person.householdId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { householdId: person.householdId, status: 'ACTIVE' } });
         householdIds.push(person.householdId);
         people[key] = person;
         return person;
@@ -58,7 +59,7 @@ describe('supervising adults (integration)', () => {
 
     /** A second adult inside an existing person's household. */
     async function makeHouseholdMate(key: string, ofKey: string) {
-        people[key] = await prisma.person.create({
+        people[key] = await fixtureClient.person.create({
             data: {
                 name: key,
                 email: `${key}-${TAG}@example.com`,
@@ -71,7 +72,7 @@ describe('supervising adults (integration)', () => {
     }
 
     async function enrol(key: string, programId: number) {
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: people[key].id, status: 'ACTIVE', pendingSince: null },
         });
     }
@@ -92,7 +93,7 @@ describe('supervising adults (integration)', () => {
         await makeAdult('gil');
         await makeAdult('eve', { cleared: false });
 
-        people.fay = await prisma.person.create({
+        people.fay = await fixtureClient.person.create({
             data: {
                 name: 'fay',
                 email: `fay-${TAG}@example.com`,
@@ -147,7 +148,7 @@ describe('supervising adults (integration)', () => {
     afterAll(async () => {
         const ids = ownIds();
         await prisma.visit.deleteMany({ where: { personId: { in: ids } } });
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.event.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.program.deleteMany({ where: { id: { in: programIds } } });
         await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });

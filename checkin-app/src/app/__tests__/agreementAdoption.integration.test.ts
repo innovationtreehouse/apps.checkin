@@ -11,6 +11,7 @@
  * The file read is mocked; S3 is not reached.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { adoptAgreementVersion, AgreementAdoptionError, changeAgreementMinimum } from '@/lib/membership/agreementAdoption';
 import { agreementMinimum } from '@/lib/membership/agreementVersions';
 import { listAgreementResign } from '@/lib/membership/agreementResign';
@@ -22,7 +23,9 @@ import { liveMembershipYear } from '@/lib/programYear';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { readAgreementFile, readAgreementObject } from '@/lib/membership/contract/agreementVersionFile';
 import { agreementVersionChecks, checkAgreementFiles, currentAgreementFileFailures, AGREEMENT_FILE_SOURCE } from '@/lib/membership/agreementFileCheck';
+import type { PersonRoleKind } from '@/generated/prisma/client';
 import { Client } from 'pg';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 
 jest.mock('@/lib/membership/contract/agreementVersionFile', () => ({
     ...jest.requireActual('@/lib/membership/contract/agreementVersionFile'),
@@ -33,6 +36,11 @@ jest.mock('@/lib/membership/contract/agreementVersionFile', () => ({
 const TAG = 'agreement-adoption-test';
 const readFile = readAgreementFile as jest.Mock;
 const fileWith = (sha256: string) => ({ ok: true, facts: { sha256, byteSize: 1234, pageCount: 3 } });
+// The two Key Volunteers also hold other roles, which a KVA raise must leave alone.
+const KVA_SIGNED_FLAGS = { isKeyholder: true, isBackgroundCheckReviewer: true };
+const KVA_SIGNED_ROLES: PersonRoleKind[] = ['KEY_VOLUNTEER', 'KEYHOLDER', 'BG_REVIEWER'];
+const KVA_OPEN_FLAGS = { isKeyholder: true };
+const KVA_OPEN_ROLES: PersonRoleKind[] = ['KEY_VOLUNTEER', 'KEYHOLDER'];
 
 describe('adopting an agreement version', () => {
     let boardId: number;
@@ -44,7 +52,6 @@ describe('adopting an agreement version', () => {
     let membershipAId: number;
     let membershipBId: number;
     let renewalBId: number;
-    let kvaVersionBefore: number;
     let restoreBoardSettings: () => Promise<void> = async () => {};
     // A re-sign is for a membership year: the live one, which household A has paid for.
     let liveYear: number;
@@ -52,8 +59,7 @@ describe('adopting an agreement version', () => {
     beforeAll(async () => {
         restoreBoardSettings = await setMembershipYearBoundary();
         liveYear = liveMembershipYear(new Date('2000-09-01T00:00:00Z'), new Date()) ?? 0;
-        kvaVersionBefore = (await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} })).keyVolunteerAgreementVersion;
-        const person = (name: string, data: Record<string, unknown> = {}, roles: ('BOARD' | 'KEY_VOLUNTEER')[] = []) => prisma.person.create({
+        const person = (name: string, data: Record<string, unknown> = {}, roles: PersonRoleKind[] = []) => fixtureClient.person.create({
             data: {
                 email: `${name}-${TAG}@example.com`, name, isBoardMember: roles.includes('BOARD'),
                 household: { create: { name: `${TAG} ${name}` } },
@@ -62,8 +68,8 @@ describe('adopting an agreement version', () => {
             },
         });
         boardId = (await person('board', {}, ['BOARD'])).id;
-        kvaSignedId = (await person('kva-signed', {}, ['KEY_VOLUNTEER'])).id;
-        kvaOpenId = (await person('kva-open', {}, ['KEY_VOLUNTEER'])).id;
+        kvaSignedId = (await person('kva-signed', KVA_SIGNED_FLAGS, KVA_SIGNED_ROLES)).id;
+        kvaOpenId = (await person('kva-open', KVA_OPEN_FLAGS, KVA_OPEN_ROLES)).id;
         await prisma.orgMembershipProcess.create({
             data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaSignedId, status: 'ACTIVE', agreementVersion: 2, contractSignedAt: new Date() },
         });
@@ -74,11 +80,11 @@ describe('adopting an agreement version', () => {
         // Household A: signed its renewal at 7; an adult child signed their own at 7.
         const leadA = await person('lead-a', { isHouseholdLead: true });
         leadAId = leadA.id;
-        membershipAId = (await prisma.orgMembership.create({ data: { householdId: leadA.householdId, status: 'ACTIVE' } })).id;
+        membershipAId = (await fixtureClient.orgMembership.create({ data: { householdId: leadA.householdId, status: 'ACTIVE' } })).id;
         await prisma.orgMembershipProcess.create({
             data: { kind: 'RENEWAL', orgMembershipId: membershipAId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
         });
-        childAId = (await prisma.person.create({
+        childAId = (await fixtureClient.person.create({
             data: { email: `child-a-${TAG}@example.com`, name: 'child-a', householdId: leadA.householdId, isDeclaredAdult: true },
         })).id;
         await prisma.orgMembershipProcess.create({
@@ -87,12 +93,12 @@ describe('adopting an agreement version', () => {
 
         // Household B: signed at 7 when it joined, now mid-renewal with a request at 7.
         const leadB = await person('lead-b', { isHouseholdLead: true });
-        membershipBId = (await prisma.orgMembership.create({ data: { householdId: leadB.householdId, status: 'ACTIVE' } })).id;
+        membershipBId = (await fixtureClient.orgMembership.create({ data: { householdId: leadB.householdId, status: 'ACTIVE' } })).id;
         await prisma.orgMembershipProcess.create({
-            data: { kind: 'INITIAL', orgMembershipId: membershipBId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date() },
+            data: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: membershipBId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date() },
         });
         renewalBId = (await prisma.orgMembershipProcess.create({
-            data: { kind: 'RENEWAL', orgMembershipId: membershipBId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 7, zohoEnvelopeId: `renewal-env-${TAG}`, zohoActionId: 'action' },
+            data: { kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: membershipBId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 7, zohoEnvelopeId: `renewal-env-${TAG}`, zohoActionId: 'action' },
         })).id;
     });
 
@@ -110,7 +116,6 @@ describe('adopting an agreement version', () => {
         await prisma.agreementDocumentVersion.deleteMany({ where: { adoptedById: { in: ids } } });
         await prisma.agreementMinimumChange.deleteMany({ where: { changedById: { in: ids } } });
         await prisma.integrationErrorLog.deleteMany({ where: { source: AGREEMENT_FILE_SOURCE } });
-        await prisma.boardSettings.update({ where: { id: 1 }, data: { keyVolunteerAgreementVersion: kvaVersionBefore } });
         await prisma.orgMembership.deleteMany({ where: { id: { in: [membershipAId, membershipBId] } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId) } } });
@@ -156,9 +161,18 @@ describe('adopting an agreement version', () => {
         for (const personId of [kvaSignedId, kvaOpenId]) {
             expect(await prisma.orgMembershipProcess.count({ where: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: personId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 3 } })).toBe(1);
         }
-        expect((await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } })).keyVolunteerAgreementVersion).toBe(3);
         const row = await prisma.agreementDocumentVersion.findUniqueOrThrow({ where: { document_version: { document: 'KEY_VOLUNTEER', version: 3 } } });
         expect(await prisma.auditLog.count({ where: { actorId: boardId, tableName: 'AgreementDocumentVersion', affectedEntityId: row.id } })).toBe(2);
+    });
+
+    it('a raised KVA minimum leaves each Key Volunteer below it a keyholder, with every other role they held', async () => {
+        const held = async (id: number) => {
+            const p = await prisma.person.findUniqueOrThrow({ where: { id }, select: { isKeyholder: true, isBackgroundCheckReviewer: true, isBoardMember: true, isSysadmin: true, roles: { select: { role: true } } } });
+            return { ...p, roles: p.roles.map((r) => r.role).sort() };
+        };
+        const unflagged = { isKeyholder: false, isBackgroundCheckReviewer: false, isBoardMember: false, isSysadmin: false };
+        expect(await held(kvaSignedId)).toEqual({ ...unflagged, ...KVA_SIGNED_FLAGS, roles: [...KVA_SIGNED_ROLES].sort() });
+        expect(await held(kvaOpenId)).toEqual({ ...unflagged, ...KVA_OPEN_FLAGS, roles: [...KVA_OPEN_ROLES].sort() });
     });
 
     it('a raised membership minimum with "re-sign now" asks households and adults below it, and lists them', async () => {
@@ -183,6 +197,49 @@ describe('adopting an agreement version', () => {
             expect.objectContaining({ kind: 'PERSON', personId: childAId, signedVersion: 7, requestOpen: true }),
         ]));
     });
+
+    it('a household owing the "re-sign now" stays a member, its renewal untouched and nothing blocked', async () => {
+        expect(await prisma.orgMembership.findUniqueOrThrow({ where: { id: membershipAId }, select: { status: true } })).toEqual({ status: 'ACTIVE' });
+        const processes = await prisma.orgMembershipProcess.findMany({
+            where: { orgMembershipId: membershipAId },
+            orderBy: { id: 'asc' },
+            select: { kind: true, status: true, agreementVersion: true, contractSignedAt: true, paidAt: true },
+        });
+        expect(processes).toEqual([
+            { kind: 'RENEWAL', status: 'ACTIVE', agreementVersion: 7, contractSignedAt: expect.any(Date), paidAt: expect.any(Date) },
+            { kind: 'MEMBERSHIP_RESIGN', status: 'PENDING_EXTERNAL_ACTION', agreementVersion: null, contractSignedAt: null, paidAt: null },
+        ]);
+        expect(await prisma.orgMembershipProcess.count({
+            where: { status: 'BLOCKED', OR: [{ orgMembershipId: membershipAId }, { subjectPersonId: { in: [leadAId, childAId] } }] },
+        })).toBe(0);
+    });
+
+    it('leaves off the list an adult whose household signed this year and then lapsed, as the fan-out asks no one there', async () => {
+        const leadC = await fixtureClient.person.create({
+            data: { email: `lead-c-${TAG}@example.com`, name: 'lead-c', isHouseholdLead: true, household: { create: { name: `${TAG} lead-c` } } },
+        });
+        const membershipC = await fixtureClient.orgMembership.create({ data: { householdId: leadC.householdId, status: 'ACTIVE' } });
+        try {
+            // Its paid renewal for this year was closed, so the household has no paid year.
+            await prisma.orgMembershipProcess.create({
+                data: { kind: 'RENEWAL', orgMembershipId: membershipC.id, status: 'ARCHIVED', agreementVersion: 7, contractSignedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
+            });
+            const childC = await fixtureClient.person.create({
+                data: { email: `child-c-${TAG}@example.com`, name: 'child-c', householdId: leadC.householdId, isDeclaredAdult: true },
+            });
+            await prisma.orgMembershipProcess.create({
+                data: { kind: 'PERSON_AGREEMENT', subjectPersonId: childC.id, status: 'ACTIVE', agreementVersion: 7, membershipYear: liveYear, contractSignedAt: new Date(), stageEnteredAt: new Date() },
+            });
+
+            const people = (await listAgreementResign()).filter((r) => r.kind === 'PERSON').map((r) => r.personId);
+            expect(people).toContain(childAId);
+            expect(people).not.toContain(childC.id);
+        } finally {
+            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: membershipC.id } });
+            await prisma.orgMembership.delete({ where: { id: membershipC.id } });
+        }
+    });
+
 
     it('a lead signing the re-sign settles it on the signature alone and drops the household from the list', async () => {
         const resign = await prisma.orgMembershipProcess.findFirstOrThrow({ where: { orgMembershipId: membershipAId, kind: 'MEMBERSHIP_RESIGN' } });
@@ -231,7 +288,7 @@ describe('adopting an agreement version', () => {
     });
 
     it('a KVA request recording no version counts as version 2: kept by a minimum of 2, cancelled by 3', async () => {
-        const kvaUnstampedId = (await prisma.person.create({
+        const kvaUnstampedId = (await fixtureClient.person.create({
             data: {
                 email: `kva-unstamped-${TAG}@example.com`, name: 'kva-unstamped',
                 household: { create: { name: `${TAG} kva-unstamped` } },
@@ -256,7 +313,6 @@ describe('adopting an agreement version', () => {
         expect(await prisma.orgMembershipProcess.count({
             where: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaUnstampedId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 4 },
         })).toBe(1);
-        expect((await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } })).keyVolunteerAgreementVersion).toBe(3);
 
         const change = await prisma.agreementMinimumChange.findFirstOrThrow({ where: { document: 'KEY_VOLUNTEER', minimumVersion: 3 } });
         expect(await prisma.auditLog.count({ where: { actorId: boardId, tableName: 'AgreementMinimumChange', affectedEntityId: change.id } })).toBe(2);
@@ -341,7 +397,7 @@ describe('adopting an agreement version', () => {
 
     it('a raise for the next renewal leaves an adult who signed this year at the re-sign-now floor alone', async () => {
         const lead = await prisma.person.findUniqueOrThrow({ where: { id: leadAId }, select: { householdId: true } });
-        const adultId = (await prisma.person.create({
+        const adultId = (await fixtureClient.person.create({
             data: { email: `adult-d-${TAG}@example.com`, name: 'adult-d', householdId: lead.householdId, isDeclaredAdult: true },
         })).id;
         await prisma.orgMembershipProcess.create({

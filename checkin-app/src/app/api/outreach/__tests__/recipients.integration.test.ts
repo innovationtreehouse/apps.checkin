@@ -9,11 +9,14 @@
  * shape, not a mocked approximation of it.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { computeRecipientSnapshot } from '@/lib/outreach/recipients';
 
+import { testMembershipYear } from '@/test-helpers/membershipYear';
 const TAG = 'outreach-recipients-test';
 const BOUNDARY = new Date(Date.UTC(2000, 7, 1)); // Aug 1 (year is irrelevant — nextBoundary rolls it forward)
+const FIXTURE_YEAR = testMembershipYear(BOUNDARY);
 const IN_SEASON_NOW = new Date(Date.UTC(2026, 6, 15)); // Jul 15 — inside the 2-month renewal window before Aug 1
 const PAST_BOUNDARY_NOW = new Date(Date.UTC(2026, 8, 15)); // Sep 15 — six weeks past the Aug 1 boundary
 
@@ -41,7 +44,7 @@ async function makeHousehold(label: string) {
 }
 
 async function makeLead(householdId: number, email: string | null) {
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: { name: email ?? 'no-email', email, householdId, isHouseholdLead: true },
     });
 }
@@ -49,7 +52,7 @@ async function makeLead(householdId: number, email: string | null) {
 /** A household whose membership is ACTIVE, with one lead; returns the membership id. */
 async function makeMember(label: string, email: string | null) {
     const hh = await makeHousehold(label);
-    const membership = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
     await makeLead(hh.id, email);
     return membership.id;
 }
@@ -75,12 +78,12 @@ describe('outreach recipient snapshot', () => {
         const none = await makeHousehold('NonMember');
         await makeLead(none.id, `nonmember-${TAG}@example.com`);
         const revoked = await makeHousehold('Revoked');
-        await prisma.orgMembership.create({ data: { householdId: revoked.id, status: 'REVOKED' } });
+        await fixtureClient.orgMembership.create({ data: { householdId: revoked.id, status: 'REVOKED' } });
         await makeLead(revoked.id, `revoked-${TAG}@example.com`);
         const applying = await makeHousehold('Applying');
-        const applyingMembership = await prisma.orgMembership.create({ data: { householdId: applying.id, status: 'NONE' } });
+        const applyingMembership = await fixtureClient.orgMembership.create({ data: { householdId: applying.id, status: 'NONE' } });
         await makeLead(applying.id, `applying-${TAG}@example.com`);
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: applyingMembership.id, kind: 'INITIAL', status: 'INTAKE' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: applyingMembership.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status: 'INTAKE' } });
 
         for (const type of ['opening', 'reminder'] as const) {
             const got = emails(await computeRecipientSnapshot(type, IN_SEASON_NOW));
@@ -123,10 +126,10 @@ describe('outreach recipient snapshot', () => {
         await makeMember('OpenUnrenewed', `open-unrenewed-${TAG}@example.com`);
         const renewedId = await makeMember('OpenRenewed', `open-renewed-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: renewedId, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
+            data: { orgMembershipId: renewedId, kind: 'RENEWAL', membershipYear: 2026, status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
         });
         const hh = await prisma.orgMembership.findUniqueOrThrow({ where: { id: renewedId } });
-        await prisma.person.create({ data: { name: 'Second adult', email: `open-nonlead-${TAG}@example.com`, householdId: hh.householdId, isHouseholdLead: false } });
+        await fixtureClient.person.create({ data: { name: 'Second adult', email: `open-nonlead-${TAG}@example.com`, householdId: hh.householdId, isHouseholdLead: false } });
 
         const got = emails(await computeRecipientSnapshot('opening', IN_SEASON_NOW));
         expect(got).toContain(`open-unrenewed-${TAG}@example.com`);
@@ -138,11 +141,11 @@ describe('outreach recipient snapshot', () => {
         await setBoundary(BOUNDARY);
         const id = await makeMember('Renewed', `renewed-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: id, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
+            data: { orgMembershipId: id, kind: 'RENEWAL', membershipYear: 2026, status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
         });
         const joinedId = await makeMember('JoinedInWindow', `joined-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: joinedId, kind: 'INITIAL', status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
+            data: { orgMembershipId: joinedId, kind: 'INITIAL', membershipYear: 2026, status: 'ACTIVE', stageEnteredAt: IN_SEASON_NOW, appliesToYear: 2026 },
         });
 
         const inSeason = emails(await computeRecipientSnapshot('reminder', IN_SEASON_NOW));
@@ -152,7 +155,7 @@ describe('outreach recipient snapshot', () => {
         // After the boundary the email is about 2027, which neither has renewed for.
         const nextId = await makeMember('RenewedNext', `renewed-next-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: nextId, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: PAST_BOUNDARY_NOW, appliesToYear: 2027 },
+            data: { orgMembershipId: nextId, kind: 'RENEWAL', membershipYear: 2027, status: 'ACTIVE', stageEnteredAt: PAST_BOUNDARY_NOW, appliesToYear: 2027 },
         });
         const pastBoundary = emails(await computeRecipientSnapshot('reminder', PAST_BOUNDARY_NOW));
         expect(pastBoundary).toContain(`renewed-${TAG}@example.com`);
@@ -162,15 +165,15 @@ describe('outreach recipient snapshot', () => {
     it('reminder still goes to a household whose renewal is in progress, or settled only for the prior year', async () => {
         await setBoundary(BOUNDARY);
         const openedId = await makeMember('RenewalOpened', `renewal-opened-${TAG}@example.com`);
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: openedId, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: openedId, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_RENEWAL' } });
         // Paid, waiting on the background check: renewal has not completed.
         const paidId = await makeMember('RenewalPaid', `renewal-paid-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: paidId, kind: 'RENEWAL', status: 'PENDING_BG_CLEARANCE', paidAt: IN_SEASON_NOW, appliesToYear: 2026 },
+            data: { orgMembershipId: paidId, kind: 'RENEWAL', membershipYear: 2026, status: 'PENDING_BG_CLEARANCE', paidAt: IN_SEASON_NOW, appliesToYear: 2026 },
         });
         const priorId = await makeMember('SettledPriorYear', `settled-prior-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: priorId, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: new Date(Date.UTC(2025, 6, 15)), appliesToYear: 2025 },
+            data: { orgMembershipId: priorId, kind: 'RENEWAL', membershipYear: 2025, status: 'ACTIVE', stageEnteredAt: new Date(Date.UTC(2025, 6, 15)), appliesToYear: 2025 },
         });
 
         const got = emails(await computeRecipientSnapshot('reminder', IN_SEASON_NOW));
@@ -182,7 +185,7 @@ describe('outreach recipient snapshot', () => {
     it('leaves out denied and archived households', async () => {
         await setBoundary(BOUNDARY);
         const denied = await makeHousehold('Denied');
-        await prisma.orgMembership.create({ data: { householdId: denied.id, status: 'DENIED' } });
+        await fixtureClient.orgMembership.create({ data: { householdId: denied.id, status: 'DENIED' } });
         await makeLead(denied.id, `denied-${TAG}@example.com`);
         const archivedId = await makeMember('Archived', `archived-${TAG}@example.com`);
         const archived = await prisma.orgMembership.findUniqueOrThrow({ where: { id: archivedId } });

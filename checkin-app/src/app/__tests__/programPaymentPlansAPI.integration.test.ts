@@ -11,12 +11,14 @@
  * (an unrelated authenticated user requesting on someone else's enrollment),
  * and the successful state transitions.
  */
+import { sentMail } from '@/test-helpers/sentMail';
 import { GET as PlansGet, POST as PlansPost } from '@/app/api/finance-ops/payment-plans/route';
 import { POST as RefusePost } from '@/app/api/finance-ops/payment-plans/refuse/route';
 import { POST as ManualHoldPost } from '@/app/api/finance-ops/payment-plans/manual-hold/route';
 import { POST as RequestPost } from '@/app/api/programs/[id]/request-payment-plan/route';
 import { POST as ParticipantsPost, DELETE as ParticipantsDelete } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import * as shopify from '@/lib/shopify/stock';
 import { Client } from 'pg';
 
@@ -40,12 +42,10 @@ jest.mock('@/lib/email');
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const mockSession = require('next-auth/next').getServerSession;
-// `@/lib/email`'s real module has no __getSentEmails/__clearSentEmails — those
-// only exist on the manual mock (src/lib/__mocks__/email.ts) that jest.mock
-// above swaps in. jest.requireMock (not a direct import) fetches that swapped
-// instance so this typechecks against the mock's own shape.
-const { __getSentEmails, __clearSentEmails } =
-    jest.requireMock<typeof import('@/lib/__mocks__/email')>('@/lib/email');
+// The manual mock (src/lib/__mocks__/email.ts) records direct sends; the scholarship
+// emails go through the email outbox. `mail` reads both. jest.requireMock fetches the
+// swapped-in mock so this typechecks against its own shape.
+const mail = sentMail(jest.requireMock<typeof import('@/lib/__mocks__/email')>('@/lib/email'));
 
 const TAG = 'payment-plans-test';
 
@@ -68,7 +68,7 @@ describe('Program payment-plan routes', () => {
     const householdIds: number[] = [];
 
     beforeAll(async () => {
-        const mentor = await prisma.person.create({
+        const mentor = await fixtureClient.person.create({
             data: { name: 'PP Mentor', email: `mentor-${TAG}@example.com`, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
         });
         mentorId = mentor.id;
@@ -79,7 +79,7 @@ describe('Program payment-plan routes', () => {
         });
         programId = program.id;
 
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { name: 'PP Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
         });
         boardId = board.id;
@@ -88,19 +88,19 @@ describe('Program payment-plan routes', () => {
         // A second board member in a DIFFERENT household — the non-conflicted
         // approver, and (since finance-ops excludes sysadmins) the
         // remedy when the first board member has a household conflict.
-        const board2 = await prisma.person.create({
+        const board2 = await fixtureClient.person.create({
             data: { name: 'PP Board Two', email: `board2-${TAG}@example.com`, isBoardMember: true, household: { create: { name: "Test HH2", ...WITH_EMERGENCY_CONTACT } } },
         });
         board2Id = board2.id;
         householdIds.push(board2.householdId);
 
         // A household-mate of the board member — the conflict-of-interest target.
-        const boardKin = await prisma.person.create({
+        const boardKin = await fixtureClient.person.create({
             data: { name: 'PP Board Kin', email: `boardkin-${TAG}@example.com`, householdId: board.householdId },
         });
         boardKinId = boardKin.id;
 
-        const self = await prisma.person.create({
+        const self = await fixtureClient.person.create({
             // Adult DOB: this persona requests its OWN payment plan, and only a
             // known adult may.
             data: {
@@ -114,7 +114,7 @@ describe('Program payment-plan routes', () => {
         selfId = self.id;
         householdIds.push(self.householdId);
 
-        const other = await prisma.person.create({
+        const other = await fixtureClient.person.create({
             // Adult DOB: this persona self-enrolls and self-requests in tests whose
             // subject is capacity / ACK copy, not the youth gate.
             data: {
@@ -128,27 +128,28 @@ describe('Program payment-plan routes', () => {
         otherId = other.id;
         householdIds.push(other.householdId);
 
-        const noise = await prisma.person.create({
+        const noise = await fixtureClient.person.create({
             data: { name: 'PP Noise', email: `noise-${TAG}@example.com`, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
         });
         noiseId = noise.id;
         householdIds.push(noise.householdId);
 
         // Household with an ACTIVE org membership, for the point-in-time snapshot tests.
-        const member = await prisma.person.create({
+        const member = await fixtureClient.person.create({
             data: { name: 'PP Member', email: `member-${TAG}@example.com`, household: { create: { name: "Member HH", orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } } },
         });
         memberId = member.id;
         householdIds.push(member.householdId);
     });
 
-    beforeEach(() => {
+    beforeEach(async () => {
         jest.clearAllMocks();
-        __clearSentEmails();
+        await mail.clear();
     });
 
     afterAll(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await mail.discard();
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         await prisma.person.deleteMany({
             where: { id: { in: [mentorId, boardId, board2Id, boardKinId, selfId, otherId, noiseId, memberId] } },
@@ -163,11 +164,11 @@ describe('Program payment-plan routes', () => {
     // PENDING_HOLD_FAILED row (the failed-apply state — reconciliation queue).
     async function enroll(participantId: number, opts: { requested: boolean; held?: boolean }) {
         const held = (opts.held ?? opts.requested) ? new Date() : null;
-        await prisma.programParticipant.upsert({
+        await fixtureClient.programParticipant.upsert({
             where: { programId_personId: { programId, personId: participantId } },
             // scholarshipRequestKind resets too: the row is reused across cases, and a
             // kind left over from a previous one would read as this request's own.
-            update: { status: 'PENDING', isPaymentPlanRequested: opts.requested, pendingSince: new Date(), inventoryHeldAt: held, paymentPlanDeniedAt: null, scholarshipRequestKind: null },
+            update: { status: 'PENDING', isPaymentPlanRequested: opts.requested, pendingSince: new Date(), inventoryHeldAt: held, paymentPlanDeniedAt: null, feeHelpRequest: opts.requested ? 'OPEN' : 'NONE', scholarshipRequestKind: null },
             create: { programId, personId: participantId, status: 'PENDING', isPaymentPlanRequested: opts.requested, pendingSince: new Date(), inventoryHeldAt: held },
         });
     }
@@ -303,7 +304,7 @@ describe('Program payment-plan routes', () => {
             });
             const inventoryHeldAt = held ? new Date() : null;
             try {
-                await prisma.programParticipant.upsert({
+                await fixtureClient.programParticipant.upsert({
                     where: { programId_personId: { programId: shopifyProgram.id, personId: selfId } },
                     update: { status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt },
                     create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt },
@@ -341,7 +342,7 @@ describe('Program payment-plan routes', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -440,7 +441,7 @@ describe('Program payment-plan routes', () => {
         });
 
         it('404 when the participant is not enrolled in the program', async () => {
-            await prisma.programParticipant.deleteMany({ where: { programId, personId: otherId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId, personId: otherId } });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
             const res = await RequestPost(requestReq({ personId: otherId }), params(programId));
             expect(res.status).toBe(404);
@@ -479,13 +480,13 @@ describe('Program payment-plan routes', () => {
 
             beforeAll(async () => {
                 const { householdId } = await prisma.person.findUniqueOrThrow({ where: { id: selfId }, select: { householdId: true } });
-                selfLeadId = (await prisma.person.create({
+                selfLeadId = (await fixtureClient.person.create({
                     data: { name: 'PP Self Lead', email: `selflead-${TAG}@example.com`, dateOfBirth: ADULT_DOB, isHouseholdLead: true, householdId },
                 })).id;
-                selfKinId = (await prisma.person.create({
+                selfKinId = (await fixtureClient.person.create({
                     data: { name: 'PP Self Kin', email: `selfkin-${TAG}@example.com`, dateOfBirth: ADULT_DOB, householdId },
                 })).id;
-                const otherLead = await prisma.person.create({
+                const otherLead = await fixtureClient.person.create({
                     data: {
                         name: 'PP Other Lead', email: `otherlead-${TAG}@example.com`, dateOfBirth: ADULT_DOB, isHouseholdLead: true,
                         household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
@@ -573,7 +574,7 @@ describe('Program payment-plan routes', () => {
         });
 
         it('409 when the enrollment is not awaiting payment (already ACTIVE)', async () => {
-            await prisma.programParticipant.upsert({
+            await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId, personId: selfId } },
                 update: { status: 'ACTIVE', isPaymentPlanRequested: false },
                 create: { programId, personId: selfId, status: 'ACTIVE', isPaymentPlanRequested: false },
@@ -601,7 +602,7 @@ describe('Program payment-plan routes', () => {
             });
 
             afterAll(async () => {
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgramId } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgramId } });
                 await prisma.program.delete({ where: { id: shopifyProgramId } });
             });
 
@@ -610,7 +611,7 @@ describe('Program payment-plan routes', () => {
                 process.env.CHECKIN_ENV = 'local';
                 const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
                 try {
-                    await prisma.programParticipant.upsert({
+                    await fixtureClient.programParticipant.upsert({
                         where: { programId_personId: { programId: shopifyProgramId, personId: selfId } },
                         update: { status: 'PENDING', isPaymentPlanRequested: false, pendingSince: new Date() },
                         create: { programId: shopifyProgramId, personId: selfId, status: 'PENDING', isPaymentPlanRequested: false, pendingSince: new Date() },
@@ -644,7 +645,7 @@ describe('Program payment-plan routes', () => {
                 process.env.CHECKIN_ENV = 'local';
                 const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
                 try {
-                    await prisma.programParticipant.update({
+                    await fixtureClient.programParticipant.update({
                         where: { programId_personId: { programId: shopifyProgramId, personId: selfId } },
                         data: { isPaymentPlanRequested: true },
                     });
@@ -714,7 +715,7 @@ describe('Program payment-plan routes', () => {
             });
             try {
                 // inventoryHeldAt set, as APPLICATION would have stamped it.
-                await prisma.programParticipant.upsert({
+                await fixtureClient.programParticipant.upsert({
                     where: { programId_personId: { programId: shopifyProgram.id, personId: selfId } },
                     update: { status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
                     create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
@@ -747,7 +748,7 @@ describe('Program payment-plan routes', () => {
                 expect(fetchSpy).not.toHaveBeenCalled();
             } finally {
                 fetchSpy.mockRestore();
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -761,7 +762,7 @@ describe('Program payment-plan routes', () => {
             });
             const reqParams = (id: string | number) => ({ params: Promise.resolve({ id: String(id) }) });
             try {
-                await prisma.programParticipant.upsert({
+                await fixtureClient.programParticipant.upsert({
                     where: { programId_personId: { programId: shopifyProgram.id, personId: selfId } },
                     update: { status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
                     create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
@@ -802,7 +803,7 @@ describe('Program payment-plan routes', () => {
             } finally {
                 logSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: shopifyProgram.id } });
                 await prisma.program.delete({ where: { id: shopifyProgram.id } });
             }
         });
@@ -886,7 +887,7 @@ describe('Program payment-plan routes', () => {
             } finally {
                 fetchSpy.mockRestore();
                 process.env.CHECKIN_ENV = prevCheckinEnv;
-                await prisma.programParticipant.deleteMany({ where: { programId: scholarshipProgram.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: scholarshipProgram.id } });
                 await prisma.program.delete({ where: { id: scholarshipProgram.id } });
             }
         });
@@ -936,7 +937,7 @@ describe('Program payment-plan routes', () => {
                 data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `PP Rollback Shopify Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-rollback-pp' },
             });
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: p.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: false, pendingSince: new Date() },
                 });
                 mockSession.mockResolvedValue({ user: { id: selfId } });
@@ -962,7 +963,7 @@ describe('Program payment-plan routes', () => {
                 expect(program.shopifyStockCarry).toBe(-1);
                 expect(program.shopifyStockPushNeededAt).not.toBeNull();
             } finally {
-                await prisma.programParticipant.deleteMany({ where: { programId: p.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: p.id } });
                 await prisma.program.delete({ where: { id: p.id } });
             }
         });
@@ -1085,7 +1086,7 @@ describe('Program payment-plan routes', () => {
             await enroll(selfId, { requested: true, held: false }); // PENDING_HOLD_FAILED
             const auditsBefore = await prisma.auditLog.count({ where: { tableName: 'ProgramParticipant', affectedEntityId: selfId, secondaryAffectedEntity: programId } });
             // The hold is written, uncommitted, on a connection outside the app's pool: the
-            // deny's held step skips the row, and its unheld step waits on the row lock.
+            // deny sees no committed hold, so it tries only its unheld step, which waits on the row lock.
             const holder = new Client({ connectionString: process.env.DATABASE_URL });
             await holder.connect();
             let deny!: Promise<Response>;
@@ -1108,7 +1109,7 @@ describe('Program payment-plan routes', () => {
                     const { rows } = await holder.query<{ n: number }>(
                         `SELECT count(*)::int AS n FROM pg_stat_activity
                          WHERE datname = current_database() AND pid <> pg_backend_pid()
-                           AND wait_event_type = 'Lock' AND query LIKE '%UPDATE%"ProgramParticipant"%'`,
+                           AND wait_event_type = 'Lock' AND query LIKE '%"ProgramParticipant"%'`,
                     );
                     waiting = rows[0].n;
                     if (waiting === 0) await new Promise((r) => setTimeout(r, 50));
@@ -1154,7 +1155,7 @@ describe('Program payment-plan routes', () => {
             opts: { isHouseholdLead?: boolean } = {},
         ): Promise<{ id: number; email: string }> {
             const email = `email-${label}-${TAG}@example.com`;
-            const p = await prisma.person.create({
+            const p = await fixtureClient.person.create({
                 data: {
                     name: `Email ${label}`,
                     email,
@@ -1181,7 +1182,7 @@ describe('Program payment-plan routes', () => {
 
         afterAll(async () => {
             await restoreBoardSettings();
-            await prisma.programParticipant.deleteMany({ where: { programId: emailProgramId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: emailProgramId } });
             await prisma.person.deleteMany({ where: { id: { in: createdPersonIds } } });
             await prisma.household.deleteMany({ where: { id: { in: createdHouseholdIds } } });
             await prisma.program.delete({ where: { id: emailProgramId } });
@@ -1190,7 +1191,7 @@ describe('Program payment-plan routes', () => {
         it('a fresh request (PENDING_UNPAID → HELD) sends the review-team notify and the household ack, each once', async () => {
             const householdId = await makeHousehold('fresh');
             const participant = await makePerson('fresh-participant', householdId);
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: false, pendingSince: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
@@ -1198,7 +1199,7 @@ describe('Program payment-plan routes', () => {
             const res = await RequestPost(requestReq({ personId: participant.id }), params(emailProgramId));
             expect(res.status).toBe(200);
 
-            const sent = __getSentEmails();
+            const sent = (await mail.sent());
             const review = sent.filter((e) => e.subject.startsWith('New scholarship / payment-plan request'));
             expect(review.map((e) => e.to).sort()).toEqual(REVIEW_TEAM_EMAILS);
             const ack = sent.filter((e) => e.subject === 'We received your scholarship / payment-plan request');
@@ -1208,7 +1209,7 @@ describe('Program payment-plan routes', () => {
         it('a double-submitted request sends the review-team notify and the ack once', async () => {
             const householdId = await makeHousehold('double');
             const participant = await makePerson('double-participant', householdId);
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: false, pendingSince: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
@@ -1219,7 +1220,7 @@ describe('Program payment-plan routes', () => {
             ]);
             expect([a.status, b.status]).toEqual([200, 200]);
 
-            const sent = __getSentEmails();
+            const sent = (await mail.sent());
             const review = sent.filter((e) => e.subject.startsWith('New scholarship / payment-plan request'));
             expect(review.map((e) => e.to).sort()).toEqual(REVIEW_TEAM_EMAILS);
             const ack = sent.filter((e) => e.subject === 'We received your scholarship / payment-plan request');
@@ -1229,20 +1230,20 @@ describe('Program payment-plan routes', () => {
         it('a no-op re-POST (already PENDING_HELD) sends zero emails', async () => {
             const householdId = await makeHousehold('noop');
             const participant = await makePerson('noop-participant', householdId);
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
 
             const res = await RequestPost(requestReq({ personId: participant.id }), params(emailProgramId));
             expect(res.status).toBe(200);
-            expect(__getSentEmails()).toHaveLength(0);
+            expect((await mail.sent())).toHaveLength(0);
         });
 
         it('a refused re-request after denial sends zero emails', async () => {
             const householdId = await makeHousehold('redeny');
             const participant = await makePerson('redeny-participant', householdId);
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: {
                     programId: emailProgramId, personId: participant.id, status: 'PENDING',
                     isPaymentPlanRequested: false, pendingSince: new Date(),
@@ -1253,7 +1254,7 @@ describe('Program payment-plan routes', () => {
 
             const res = await RequestPost(requestReq({ personId: participant.id }), params(emailProgramId));
             expect(res.status).toBe(409);
-            expect(__getSentEmails()).toHaveLength(0);
+            expect((await mail.sent())).toHaveLength(0);
         });
 
         // User decision: an applicant receives EXACTLY ONE automatic email (the
@@ -1264,35 +1265,35 @@ describe('Program payment-plan routes', () => {
             const householdId = await makeHousehold('approve');
             await makePerson('approve-lead', householdId, { isHouseholdLead: true });
             const participant = await makePerson('approve-participant', householdId);
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
-            __clearSentEmails();
+            await mail.clear();
             const res = await PlansPost(nextReq('http://localhost', {
                 method: 'POST',
                 body: JSON.stringify({ programId: emailProgramId, personId: participant.id }),
             }));
             expect(res.status).toBe(200);
 
-            expect(__getSentEmails()).toHaveLength(0);
+            expect((await mail.sent())).toHaveLength(0);
         });
 
         it('deny sends no automatic email', async () => {
             const householdId = await makeHousehold('deny');
             await makePerson('deny-lead', householdId, { isHouseholdLead: true });
             const participant = await makePerson('deny-participant', householdId);
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
-            __clearSentEmails();
+            await mail.clear();
             const res = await RefusePost(refuseReq({ programId: emailProgramId, personId: participant.id }));
             expect(res.status).toBe(200);
 
-            expect(__getSentEmails()).toHaveLength(0);
+            expect((await mail.sent())).toHaveLength(0);
         });
     });
 
@@ -1315,7 +1316,7 @@ describe('Program payment-plan routes', () => {
             const res = await RequestPost(requestReq({ personId: selfId }), params(programId));
             expect(res.status).toBe(200);
 
-            const ack = __getSentEmails().find((e) => e.subject === 'Custom Program ACK Subject');
+            const ack = (await mail.sent()).find((e) => e.subject === 'Custom Program ACK Subject');
             expect(ack).toBeTruthy();
             expect(ack!.html).toContain(`<p>Thanks for applying to ${PROGRAM_NAME}!</p>`);
         });
@@ -1327,7 +1328,7 @@ describe('Program payment-plan routes', () => {
             const res = await RequestPost(requestReq({ personId: otherId }), params(programId));
             expect(res.status).toBe(200);
 
-            const ack = __getSentEmails().find((e) => e.subject === REGISTRY['scholarship.ackProgram'].defaultSubject);
+            const ack = (await mail.sent()).find((e) => e.subject === REGISTRY['scholarship.ackProgram'].defaultSubject);
             expect(ack).toBeTruthy();
             expect(ack!.html).toContain(`request for ${PROGRAM_NAME}. The Scholarship Review Team`);
         });
@@ -1345,7 +1346,7 @@ describe('Program payment-plan routes', () => {
             // Only a −1 the stock writer could not even record takes the failure branch.
             jest.mocked(shopify.changeProgramStockWith).mockRejectedValueOnce(new shopify.StockNotRecordedError('stock carry could not be written'));
             try {
-                await prisma.programParticipant.create({
+                await fixtureClient.programParticipant.create({
                     data: { programId: p.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: false, pendingSince: new Date() },
                 });
                 mockSession.mockResolvedValue({ user: { id: selfId } });
@@ -1361,12 +1362,12 @@ describe('Program payment-plan routes', () => {
                 const body = await res.json();
                 expect(body.warning).toMatch(/board/i); // the hard-coded operational-incident copy
 
-                const ack = __getSentEmails().find((e) => e.subject === 'Custom Failure Subject');
+                const ack = (await mail.sent()).find((e) => e.subject === 'Custom Failure Subject');
                 expect(ack).toBeTruthy();
                 expect(ack!.html).toContain('<p>Your request is recorded; a board member will finish the seat hold.</p>');
-                expect(__getSentEmails().some((e) => e.html.includes('must NOT appear'))).toBe(false);
+                expect((await mail.sent()).some((e) => e.html.includes('must NOT appear'))).toBe(false);
             } finally {
-                await prisma.programParticipant.deleteMany({ where: { programId: p.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: p.id } });
                 await prisma.program.delete({ where: { id: p.id } });
             }
         });

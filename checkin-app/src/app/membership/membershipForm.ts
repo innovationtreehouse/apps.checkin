@@ -121,6 +121,13 @@ export function validateIntake(v: FormValues): Record<string, string> {
 // Map the server's field keys (from an `incomplete` submit) onto form inputs —
 // covers cases the client can't detect locally (e.g. an emergency contact that
 // is itself a household member).
+/** What an intake save answers beside its state. */
+export interface IntakeSaveAnswer {
+  rejections?: { message: string }[];
+  /** An emergency contact the save flagged because it matches a household member. */
+  warning?: { message: string; hasValidContact: boolean } | null;
+}
+
 export function mapServerFields(fields?: string[]): Record<string, string> {
   const errs: Record<string, string> = {};
   for (const f of fields ?? []) {

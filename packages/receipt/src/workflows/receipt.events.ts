@@ -13,6 +13,7 @@ export type OcrRetryEvent     = { type: 'OCR_RETRY' };
 export type OcrStartedEvent   = { type: 'OCR_STARTED' };
 export type OcrSucceededEvent = { type: 'OCR_SUCCEEDED' };
 export type OcrFailedEvent    = { type: 'OCR_FAILED' };
+export type OcrDelayedEvent   = { type: 'OCR_DELAYED' };
 
 // ── Universal ─────────────────────────────────────────────────────────────────
 
@@ -48,5 +49,6 @@ export type ReceiptEvent =
   | OcrStartedEvent
   | OcrSucceededEvent
   | OcrFailedEvent
+  | OcrDelayedEvent
   | DiscardEvent
   | RejectEvent;

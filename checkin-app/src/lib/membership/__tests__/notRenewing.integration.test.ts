@@ -6,9 +6,11 @@
  * note is set with its audit row, and confirming clears it in the same step.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { clearNotRenewing, markNotRenewing, notRenewingTargetYear } from '@/lib/membership/notRenewing';
 import { beginRenewal } from '@/lib/membership/renewal';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 
@@ -17,11 +19,11 @@ let restoreSettings: () => Promise<void> = async () => {};
 
 async function renewingFamily() {
     const household = await prisma.household.create({ data: { name: `${TAG} household` } });
-    const lead = await prisma.person.create({
+    const lead = await fixtureClient.person.create({
         data: { name: 'Lead', email: `lead-${TAG}-${household.id}@example.com`, householdId: household.id, isHouseholdLead: true, dateOfBirth: new Date('1980-01-01T00:00:00Z') },
     });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'ACTIVE' } });
-    const renewal = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'ACTIVE' } });
+    const renewal = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_RENEWAL' } });
     return { leadId: lead.id, orgMembershipId: membership.id, renewalId: renewal.id };
 }
 

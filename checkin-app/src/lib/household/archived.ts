@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import type { TxClient } from "@/lib/db-client";
 import prisma from "@/lib/prisma";
 
 /**
@@ -29,7 +30,7 @@ export function householdWithMembership(id: number) {
  * it cannot leak onto a pooled connection.
  */
 export function withArchivedHouseholds<T>(
-    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+    fn: (tx: TxClient) => Promise<T>,
 ): Promise<T> {
     return prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SET LOCAL app.include_archived = 'on'`;

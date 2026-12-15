@@ -1,7 +1,7 @@
 import type { DbClient } from "@/lib/db-client";
 import { isAdultAsOf } from "@/lib/household/secondLead";
 import { fromWhere } from "@/lib/membership/lifecycle";
-import { AGREEMENT_OWED_WHERE, agreementYear, householdsLatestPaidYears, membershipYearAt } from "@/lib/membership/personAgreementTriggers";
+import { AGREEMENT_OWED_WHERE, householdsLatestPaidYears, membershipYearAt } from "@/lib/membership/personAgreementTriggers";
 import { LIVE_VISIT } from "@/lib/visit/filters";
 import type { CompliancePersonRow } from "./people";
 import type { CompliancePolicy } from "./policy";
@@ -75,7 +75,7 @@ export async function peopleFreeTimeWithoutAgreement(
         select: { subjectPersonId: true, membershipYear: true },
     }) : [];
     const signedFor = (personId: number, householdId: number) =>
-        signedAgreements.some((a) => a.subjectPersonId === personId && agreementYear(a.membershipYear) === paidYears.get(householdId));
+        signedAgreements.some((a) => a.subjectPersonId === personId && a.membershipYear === paidYears.get(householdId));
     const unsigned = freeTimeVisits.filter((v) => !signedFor(v.person.id, v.person.householdId));
     return latestAdultFreeVisits(unsigned, policy.today).map((v) => ({
         personId: v.person.id,

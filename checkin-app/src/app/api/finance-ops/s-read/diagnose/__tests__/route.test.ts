@@ -198,12 +198,22 @@ describe('latest-run + clock steps', () => {
         expect(steps.get('later-repair')!.detail).toContain('ADMIN COMPLETED');
     });
 
+    it.each(['FAILED', 'ABANDONED'])('a %s repair after the daily read shows red', async (status) => {
+        const repair = { ...failedDaily, status, kind: 'ADMIN', startedAt: new Date(Date.now() - 5 * 60000), finishedAt: new Date(Date.now() - 4 * 60000), error: 'Shopify 500' };
+        syncStatusMock.mockResolvedValue({ scheduled: failedDaily, running: null, laterRepair: repair });
+        latestSyncRunMock.mockResolvedValue(repair);
+        asBoard();
+        const steps = await stepsOf(await GET(req()));
+        expect(steps.get('later-repair')!.ok).toBe(false);
+        expect(steps.get('later-repair')!.detail).toContain(`ADMIN ${status}`);
+    });
+
     it('no finished daily read yet → the daily-read step fails, saying so', async () => {
         syncStatusMock.mockResolvedValue({ scheduled: null, running: null, laterRepair: null });
         asBoard();
         const steps = await stepsOf(await GET(req()));
         expect(steps.get('latest-run')!.ok).toBe(false);
-        expect(steps.get('latest-run')!.detail).toMatch(/no daily read has finished/i);
+        expect(steps.get('latest-run')!.detail).toBe('No daily read has finished yet.');
     });
 
     it('a future startedAt fails the clock step as a timezone regression', async () => {

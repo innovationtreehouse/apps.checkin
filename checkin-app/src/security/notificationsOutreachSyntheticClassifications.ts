@@ -24,7 +24,10 @@
  * its `counts`.
  *
  * OutreachSendCounts — the send's items per BulkSendItem status, and their
- * total. Aggregates over BulkSendItem's `internal` status.
+ * total. A message handed to the email outbox counts by its outbox row:
+ * `stuck` (failed or unconfirmed, waiting on the Problems list) and
+ * `dismissed` (dismissed there). Aggregates over BulkSendItem's and
+ * EmailOutbox's `internal` status.
  *
  * None of these models is row-scoped: the views that read them grant
  * `everyones` tokens or none.
@@ -59,6 +62,8 @@ export const classifications = {
     skipped_not_member: "internal",
     skipped_not_audience: "internal",
     sending: "internal",
+    stuck: "internal",
+    dismissed: "internal",
     total: "internal",
   },
 } as const;

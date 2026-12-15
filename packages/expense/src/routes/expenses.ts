@@ -10,6 +10,7 @@ import { db } from "../db";
 import type { ExpensePrincipal, ExpenseRouteHandler } from "../contract";
 import { getExpenseRuntime, getOrgId } from "../runtime";
 import { callerId } from "../lib/caller";
+import { stuckNoticeReason } from "../lib/outcome-notices";
 import { liveIdOf, withLiveParties, withLiveParty } from "../lib/livePeople";
 import { APPROVABLE_STATUSES, CLOSED_STATES, SEATS, type FilledSeat } from "../lib/signoff";
 import {
@@ -163,6 +164,7 @@ export const detail: ExpenseRouteHandler = async ({ params, principal }) => {
     Expense: await withLiveParty(stored),
     ExpenseQueueReason: scope.all ? await expenseReasons(principal, params.id) : [],
     ExpenseWaitingOn: stored ? await waitingOnLabels([stored]) : [],
+    ExpenseOutcomeNoticeView: scope.all ? await stuckNoticeReason(params.id) : null,
   };
 };
 

@@ -10,6 +10,7 @@ import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { variantSlotYears } from "@/lib/programYear";
 import { closeProgramStore, openProgramStore, storeSwitchRefusalMessage } from "@/lib/programs/storeSwitch";
 import { settleApplicationsAwaitingCheck } from "@/lib/membership/settleHouseholdBg";
+import { refreshAllCheckGates } from "@/lib/membership/checkGate";
 
 export const dynamic = "force-dynamic";
 
@@ -179,7 +180,10 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
     try {
         const { settings, checkYardstickChanged } = await save;
         // The recheck window and the year boundary decide whose check is current, so every waiting application is settled again.
-        if (checkYardstickChanged) await settleApplicationsAwaitingCheck("a Board settings change");
+        if (checkYardstickChanged) {
+            await refreshAllCheckGates();
+            await settleApplicationsAwaitingCheck("a Board settings change");
+        }
         return NextResponse.json({ settings });
     } catch (err) {
         if (isPrismaError(err, "P2002")) return apiError("Another membership year already holds that variant", 409);

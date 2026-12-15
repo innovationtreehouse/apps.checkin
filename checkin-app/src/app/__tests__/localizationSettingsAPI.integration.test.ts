@@ -11,6 +11,7 @@ import { PUT } from '@/app/api/admin/settings/localization/route';
 import { normalizeAuditData } from '@/lib/auditPayload';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -35,10 +36,10 @@ describe('Localization settings API', () => {
         const existing = await prisma.appSettings.findUnique({ where: { id: 1 } });
         prevSettings = existing ? { timezone: existing.timezone, locale: existing.locale } : null;
 
-        adminId = (await prisma.person.create({
+        adminId = (await fixtureClient.person.create({
             data: { email: 'admin-loc-test@example.com', name: 'Loc Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
         })).id;
-        plainId = (await prisma.person.create({
+        plainId = (await fixtureClient.person.create({
             data: { email: 'plain-loc-test@example.com', name: 'Loc Plain', household: { create: { name: "Test HH" } } },
         })).id;
     });

@@ -2,8 +2,10 @@ import fs from 'fs';
 import path from 'path';
 import type { Prisma } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { membershipYearCycleForLabel } from '@/lib/membership/renewal';
 import { membershipYearLabel } from '@/lib/programYear';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 
 /** Runs the migration's own fill, extracted between its markers. */
 const MIGRATION_SQL = path.join(
@@ -28,7 +30,7 @@ async function setBoundary(boundary: Date | null): Promise<void> {
 
 async function newMembership(): Promise<number> {
     const household = await prisma.household.create({ data: { name: `${TAG} household` } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'ACTIVE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'ACTIVE' } });
     return membership.id;
 }
 
@@ -47,7 +49,7 @@ describe('membership year fill', () => {
     let boundaryBefore: Date | null = null;
     // One membership per row: a membership holds only one in-flight application.
     const add = async (data: Omit<Prisma.OrgMembershipProcessUncheckedCreateInput, 'orgMembershipId'>) =>
-        prisma.orgMembershipProcess.create({ data: { orgMembershipId: await newMembership(), ...data } });
+        fixtureClient.orgMembershipProcess.create({ data: { membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: await newMembership(), ...data } });
     const yearOf = async (id: number) =>
         (await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id } })).appliesToYear;
 
@@ -91,6 +93,7 @@ describe('membership year fill', () => {
             data: moments.map((stageEnteredAt) => ({
                 orgMembershipId: membershipId,
                 kind: 'RENEWAL' as const,
+                membershipYear: TEST_MEMBERSHIP_YEAR,
                 status: 'ACTIVE' as const,
                 stageEnteredAt,
             })),
@@ -119,7 +122,12 @@ describe('membership year fill', () => {
             await add({ kind: 'RENEWAL', status: 'BLOCKED', stageEnteredAt, paidAt }),
             await add({ kind: 'RENEWAL', status: 'ARCHIVED', stageEnteredAt, paidAt }),
             await add({ kind: 'RENEWAL', status: 'PENDING_PAYMENT', stageEnteredAt }),
-            await add({ kind: 'PERSON_BG', status: 'ACTIVE', stageEnteredAt }),
+            await add({
+                kind: 'PERSON_BG',
+                status: 'ACTIVE',
+                stageEnteredAt,
+                requestedForHouseholdId: (await prisma.household.create({ data: { name: `${TAG} household` } })).id,
+            }),
         ];
 
         await runFill();

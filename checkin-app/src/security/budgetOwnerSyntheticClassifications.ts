@@ -44,6 +44,13 @@
  * matched, the cap that stopped it, throttle yields in a row). Lane names,
  * times and counts only, every field `internal`.
  *
+ * QuickBooksPostingAging — the records waiting to post to QuickBooks longer
+ * than the org's warning threshold (GET /api/finance/quickbooks/aging): the
+ * threshold in days (`thresholdDays`) and the records, oldest first (`aged`,
+ * each a lane name, the lane's record id, when it became ready to post and its
+ * age in whole days). Lane names, record ids, times and counts only, every
+ * field `internal`.
+ *
  * Hand-authored, not generated: this describes an API response, not a table.
  * This is a security-boundary artifact — changes ship in a boundary PR.
  */
@@ -91,6 +98,10 @@ export const classifications = {
     queued: "internal",
     pausedUntil: "internal",
     lastRuns: "internal",
+  },
+  QuickBooksPostingAging: {
+    thresholdDays: "internal",
+    aged: "internal",
   },
 } as const;
 

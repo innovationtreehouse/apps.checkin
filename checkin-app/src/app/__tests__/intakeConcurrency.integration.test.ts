@@ -23,6 +23,7 @@ import { ensureHouseholdMembership } from '@/lib/membership/householdStatus';
 import { startIntake } from '@/lib/membership/intake';
 import { IN_FLIGHT_INITIAL_STATUSES } from '@/lib/membership/phases';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 
 const TAG = 'intake-concurrency-test';
@@ -63,7 +64,7 @@ describe('intake start concurrency', () => {
         restoreBoardSettings = await setMembershipYearBoundary();
         const hh = await prisma.household.create({ data: { name: `Family ${TAG}` } });
         householdId = hh.id;
-        const lead = await prisma.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
         leadId = lead.id;
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true, isDeclaredAdult: true } });
     });
@@ -117,7 +118,7 @@ describe('intake start concurrency', () => {
 
     it('returns an existing row unchanged', async () => {
         const hh = await prisma.household.create({ data: { name: `Existing ${TAG}` } });
-        const existing = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'DENIED' } });
+        const existing = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'DENIED' } });
 
         await expect(ensureHouseholdMembership(prisma, hh.id)).resolves.toEqual({ id: existing.id, status: 'DENIED' });
         await expect(prisma.orgMembership.findUniqueOrThrow({ where: { id: existing.id } })).resolves.toEqual(existing);

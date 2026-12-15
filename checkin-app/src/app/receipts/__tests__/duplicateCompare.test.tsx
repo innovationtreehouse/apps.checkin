@@ -28,12 +28,12 @@ jest.mock("@checkin/receipt/components/ReceiptFile", () => ({
 }));
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
-  useLoad: (path: string | null) => ({ data: path === null ? null : mockLoads[path] ?? null, error: path === null ? null : mockErrors[path] ?? null, reload: mockReload }),
+  useLoad: (path: string | null) => ({ data: path === null ? null : path === "/r1" ? { ReceiptView: mockLoads[path] } : mockLoads[path] ?? null, error: path === null ? null : mockErrors[path] ?? null, reload: mockReload }),
   useRoles: () => mockRoles,
   send: (...args: unknown[]) => mockSend(...args),
   api: (path: string) => {
     if (mockErrors[path]) return Promise.reject(new Error(mockErrors[path]));
-    return mockLoads[path] ? Promise.resolve(mockLoads[path]) : new Promise(() => {});
+    return mockLoads[path] ? Promise.resolve({ ReceiptView: mockLoads[path] }) : new Promise(() => {});
   },
 }));
 

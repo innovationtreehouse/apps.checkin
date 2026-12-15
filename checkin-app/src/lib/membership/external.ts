@@ -95,10 +95,10 @@ export async function getExternalStatus(process: {
 }
 
 /** `householdCheckStarted` for the household a household application belongs to. */
-async function applicationCheckStarted(process: { orgMembershipId: number | null; bgConsentAt: Date | null }): Promise<boolean> {
+async function applicationCheckStarted(process: { orgMembershipId: number | null }): Promise<boolean> {
     if (process.orgMembershipId === null) return false;
     const membership = await prisma.orgMembership.findUnique({ where: { id: process.orgMembershipId }, select: { householdId: true } });
-    return !!membership && householdCheckStarted(prisma, membership.householdId, process);
+    return !!membership && householdCheckStarted(prisma, membership.householdId);
 }
 
 /**
@@ -282,9 +282,10 @@ async function closeOpenResigns(tx: TxClient, orgMembershipId: number, signedPro
     });
     const requestIds: string[] = [];
     for (const resign of open) {
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: resign.id, contractSignedAt: null, ...fromWhere("PENDING_EXTERNAL_ACTION") },
-            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
         });
         if (count !== 1) continue;
         await recordAudit(tx, actor, {
@@ -357,9 +358,10 @@ export async function closeEndedPersonAgreement(process: Pick<OrgMembershipProce
     }
     const year = process.membershipYear === null ? "its year" : membershipYearLabel(process.membershipYear);
     return prisma.$transaction(async (tx) => {
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: process.id, kind: "PERSON_AGREEMENT", contractSignedAt: null, zohoEnvelopeId: requestId, ...fromWhere("PENDING_EXTERNAL_ACTION") },
-            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
         });
         if (count !== 1) return "unchanged" as const;
         await tx.auditLog.create({

@@ -11,8 +11,10 @@ import { attest } from '@/lib/membership/review';
 import { markContractSigned } from '@/lib/membership/external';
 import { markCheckStarted } from '@/lib/membership/checkStarted';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
+import { testMembershipYear } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 
 const TAG = 'renewal-test';
@@ -30,9 +32,9 @@ describe('Membership renewal', () => {
     async function makeActiveMembership(label: string, parentBg: Date | null, leadEmail?: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         // The guardian is a household lead (drives the 3-yr BG-freshness check).
-        const parent = await prisma.person.create({ data: { name: `${label} Parent`, householdId: hh.id, email: leadEmail, lastBackgroundCheck: parentBg ?? undefined } });
+        const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, householdId: hh.id, email: leadEmail, lastBackgroundCheck: parentBg ?? undefined } });
         await prisma.person.update({ where: { id: parent.id }, data: { isHouseholdLead: true } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
         return { householdId: hh.id, orgMembershipId: m.id, leadEmail, leadId: parent.id };
     }
 
@@ -72,9 +74,9 @@ describe('Membership renewal', () => {
             update: { shopifyVariantId: '990000000002655' },
         });
         await wipe();
-        const r1 = await prisma.person.create({ data: { email: `rev1-${TAG}@example.com`, name: 'Rev1', isBackgroundCheckReviewer: true, household: { create: { name: `Rev1 HH ${TAG}` } } } });
+        const r1 = await fixtureClient.person.create({ data: { email: `rev1-${TAG}@example.com`, name: 'Rev1', isBackgroundCheckReviewer: true, household: { create: { name: `Rev1 HH ${TAG}` } } } });
         rev1 = r1.id;
-        rev2 = (await prisma.person.create({ data: { email: `rev2-${TAG}@example.com`, name: 'Rev2', isBackgroundCheckReviewer: true, household: { create: { name: `Rev2 HH ${TAG}` } } } })).id;
+        rev2 = (await fixtureClient.person.create({ data: { email: `rev2-${TAG}@example.com`, name: 'Rev2', isBackgroundCheckReviewer: true, household: { create: { name: `Rev2 HH ${TAG}` } } } })).id;
     });
 
     afterAll(async () => {
@@ -130,7 +132,7 @@ describe('Membership renewal', () => {
         // A completed renewal this cycle (early finisher, or the admin coming-year
         // override): terminal ACTIVE RENEWAL recording the live year.
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: now, appliesToYear: 2026 },
+            data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: 2026, status: 'ACTIVE', stageEnteredAt: now, appliesToYear: 2026 },
         });
 
         await runRenewalSweep(now);
@@ -152,7 +154,7 @@ describe('Membership renewal', () => {
         const now = new Date(Date.UTC(2026, 6, 1)); // Jul 1 — within the window
         const m = await makeActiveMembership(`Cleared ${appliesToYear}`, null, `cleared-${appliesToYear}-lead-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.orgMembershipId, kind: 'INITIAL', status: 'ACTIVE', stageEnteredAt: now, appliesToYear },
+            data: { orgMembershipId: m.orgMembershipId, kind: 'INITIAL', membershipYear: testMembershipYear(new Date(Date.UTC(2000, 7, 1))), status: 'ACTIVE', stageEnteredAt: now, appliesToYear },
         });
 
         await runRenewalSweep(now);
@@ -166,7 +168,7 @@ describe('Membership renewal', () => {
     it('beginRenewal with a valid parent background check: re-sign only — bgClearedAt stamped, signature opens payment', async () => {
         await setBoundary(new Date(Date.UTC(2000, 7, 1)));
         const m = await makeActiveMembership('Fresh', new Date()); // recent background check
-        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } });
+        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: testMembershipYear(new Date(Date.UTC(2000, 7, 1))), status: 'PENDING_RENEWAL' } });
         const out = await beginRenewal(proc.id, m.leadId);
         // A fresh agreement is signed every cycle; the still-valid background check is
         // pre-cleared, so the signature alone opens payment.
@@ -180,7 +182,7 @@ describe('Membership renewal', () => {
     it('beginRenewal with an expired background check requires signature + a lead\'s check started; payment opens; review clears in parallel', async () => {
         await setBoundary(new Date(Date.UTC(2000, 7, 1)));
         const m = await makeActiveMembership('Stale', null); // no background check on record
-        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } });
+        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: testMembershipYear(new Date(Date.UTC(2000, 7, 1))), status: 'PENDING_RENEWAL' } });
         const out = await beginRenewal(proc.id, m.leadId);
         // Same external step as a new applicant — the member must sign a fresh
         // agreement AND start their check; nothing sits in the review queue yet.
@@ -217,7 +219,7 @@ describe('Membership renewal', () => {
         const checkedOn = new Date(monthsBefore(passed, BG_RECHECK_MONTHS).getTime() + 5 * day);
         const m = await makeActiveMembership('Late', checkedOn);
         const proc = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', status: 'PENDING_RENEWAL', createdAt: new Date(passed.getTime() - 10 * day) },
+            data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: passed.getUTCFullYear(), status: 'PENDING_RENEWAL', createdAt: new Date(passed.getTime() - 10 * day) },
         });
         const out = await beginRenewal(proc.id, m.leadId);
         expect(out.status).toBe('PENDING_EXTERNAL_ACTION');

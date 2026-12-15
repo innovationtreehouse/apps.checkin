@@ -101,7 +101,7 @@ Per-program Slack bot tokens live in their own table, never as a column on `Prog
 
 ### 2.6 Runs, carry-over and ongoing programs (#1248)
 
-**Runs and carry-over are the #1248 design's** (`PROGRAM_ROLLOVER.md`); this section states only what the sync reads from it and decides on top of it [Decision — owner, 2026-11-20].
+**Runs and carry-over are #1248's** (`docs/architecture/PROGRAM_ROLLOVER.md`); this section states only what the sync reads from it and decides on top of it [Decision — owner, 2026-11-20].
 
 What the sync reads from #1248:
 
@@ -117,6 +117,8 @@ What the sync decides on top:
 - **A decline or release takes effect at the hand-over, not the day it happens [Decision — owner, 2026-11-20].** A family that declines Fall Training 2027 in July while still `ACTIVE` on Summer 2026 stays on the list through Summer, and comes off when Summer ends (or, if Summer is ongoing, when Fall Training starts). It no longer counts on the next run; it still counts on the run it is on.
 - **A missed carry-over removes no one.** If the next run starts with no carry-over done (no reservations from the previous roster), the ended run's people stay; the leader gets a `CARRY_OVER_MISSED` follow-up.
 - **A run not marked ongoing** comes off the list when it ends.
+- **Program administrators are staff on the lists.** A program's administrators are on its full team list and, once it exists, its mentors-only list, as its leader and core volunteers are. Someone who is an administrator and also a parent of an enrolled child appears on a list once.
+- **Which lists the carry-over rule governs.** The participant and family side of every list: the team list's participants and household leads, or the participants and parents lists if the sync splits it. A child carried over and still `RESERVED` keeps their household lead on the parents list. Staff are not carried over: the mentors list, and the staff on the team list, follow who is the program's leader, core volunteer or administrator in the app right now, and someone removed from the staff leaves at the next sync. The external list holds addresses typed in by hand, not people on a run, so the rule does not apply to it.
 
 **Dependency — development is gated on #1248.** `previousRunId`, `RESERVED`, the carry-over screen and the ongoing checkbox are #1248's. No PR in §11 starts until it ships.
 

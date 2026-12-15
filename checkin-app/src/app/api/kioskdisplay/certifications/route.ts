@@ -4,15 +4,18 @@ import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { getKioskCertifications } from "@/lib/getKioskCertifications";
 import { buildingLink } from "@/lib/kioskSeen";
-import { CERTIFICATION_GRID_ROLES } from "@/lib/nav/sections/personal";
+import { seesCertificationGrid } from "@/lib/nav/sections/personal";
 
 // Serves the participant roster for the tool-certification grid: id, the kiosk label
 // (getKioskDisplayNames — never a whole last name, never an address), and tool certs. Same data class
-// as /api/attendance, so the same gate: a valid kiosk signature, or a privileged session (CERTIFICATION_GRID_ROLES). A plain member session gets
-// 403 — withAuth handles the kiosk path, role check, denied-household, and local dev.
+// as /api/attendance. Admits a valid kiosk signature, or a session the grid's nav gate admits
+// (seesCertificationGrid: sysadmin, Board, keyholder, or a certifier in an active member household). A plain member gets 403.
 export const GET = withAuth(
-    { roles: [...CERTIFICATION_GRID_ROLES], allowKiosk: true },
-    async (req: NextRequest) => {
+    { allowKiosk: true },
+    async (req: NextRequest, auth) => {
+    if (auth.type === "session" && !seesCertificationGrid(auth.user, null)) {
+        return apiError("Forbidden", 403);
+    }
     try {
         const url = new URL(req.url);
         const limitToPresent = url.searchParams.get("limit_to_present") !== "false";

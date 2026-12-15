@@ -23,6 +23,7 @@ import { POST } from '@/app/api/scan/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { AuthenticatedUser } from '@/types/auth';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Keep notification / logging side effects out of the DB assertions.
 jest.mock('@/lib/notifications', () => ({
@@ -100,7 +101,7 @@ describe('POST /api/scan — REAL auth wiring (no @/lib/auth mock)', () => {
         beforeAll(async () => {
             // A isKeyholder so a valid kiosk check-in opens the facility → always 200,
             // independent of facility state.
-            const k = await prisma.person.create({
+            const k = await fixtureClient.person.create({
                 data: {
                     name: 'Kiosk Keyholder',
                     email: `kiosk-${TAG}@example.com`,
@@ -236,7 +237,7 @@ describe('POST /api/scan — REAL auth wiring (no @/lib/auth mock)', () => {
         it('a signed-in person is refused with 403, and nothing is recorded', async () => {
             process.env.CHECKIN_ENV = 'dev'; // non-local: no keyless-kiosk fallback
             delete process.env.KIOSK_PUBLIC_KEY;
-            const p = await prisma.person.create({
+            const p = await fixtureClient.person.create({
                 data: { name: 'Session Caller', email: `session-${TAG}@example.com`, isKeyholder: true, household: { create: { name: 'Test HH' } } },
             });
             try {

@@ -113,7 +113,6 @@ const TABS: Record<string, string[][]> = {
     ["/membership-ops/households"],
     ["/membership-ops/volunteer-memberships"],
     ["/membership-ops/applications"],
-    ["/membership-ops/applications-with-no-year"],
     ["/membership-ops/review"],
     ["/membership-ops/roles"],
   ],
@@ -264,6 +263,15 @@ describe("the Receipts split", () => {
     expect(review?.badge?.(counts)).toBeNull();
   });
 
+  it("Books map carries a red pill for the records waiting to post to QuickBooks past the org's threshold", () => {
+    const booksMap = FINANCE.links.find((l) => l.href === "/books-map");
+    const aged = (qbPostingAged: number): TodoCounts => ({ ...counts, finance: { paymentPlanPending: 0, membershipPaymentPlanPending: 0, qbPostingAged, qbWaitWarningDays: 10 } });
+    expect(booksMap?.badge?.(aged(3))).toEqual({ count: 3, color: "red", label: "3 records have waited more than 10 days to post to QuickBooks" });
+    expect(booksMap?.badge?.(aged(1))).toMatchObject({ label: "1 record has waited more than 10 days to post to QuickBooks" });
+    expect(booksMap?.badge?.(aged(0))).toBeNull();
+    expect(booksMap?.badge?.(counts)).toBeNull();
+  });
+
   it("Inventory has no Flow status tab: the flow status page lives in Finance", () => {
     for (const u of [PERSONAS.inventoryManager, PERSONAS.keyholder, PERSONAS.finance, PERSONAS.board]) {
       expect(visibleLinks(INVENTORY, u, counts).flatMap(tabHrefs)).not.toContain("/receipt-flow");
@@ -290,7 +298,7 @@ describe("tab badge sources", () => {
       membership: 1, applicationsTotal: 1, applicationsIncomplete: 0, applicationsAwaitingRefund: 1, trustedAdults: 1, householdsMissingContact: 1,
       unclaimedHouseholds: 1, brokenHouseholds: 1, brokenEmails: 1, settingsMisconfig: 1, programsMisconfig: 1, openPaymentExceptions: 1,
     },
-    finance: { paymentPlanPending: 1, membershipPaymentPlanPending: 1 },
+    finance: { paymentPlanPending: 1, membershipPaymentPlanPending: 1, qbPostingAged: 1, qbWaitWarningDays: 7 },
   };
 
   it("no tab or sub-tab has both a tabBadgeFor case and its own badge function", () => {

@@ -10,12 +10,14 @@
  * on payment or settle: it waits at the agreement step until signed.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
 import { markContractSigned } from '@/lib/membership/external';
 import { activateByProcessId } from '@/lib/membership/payment';
 import { recordReversal } from '@/lib/finance/reconcile/exceptions';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -33,11 +35,11 @@ async function blockedUnsignedFamily() {
     const now = new Date();
     const shopifyOrderId = `${TAG}-${n}-${Math.random().toString(36).slice(2)}`;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
-    const lead = await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true } });
-    const other = await prisma.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true } });
+    const other = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' },
+        data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION' },
     });
     const leadReview = await prisma.orgMembershipProcess.create({
         data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: household.id, status: 'PENDING_BG_REVIEW', bgConsentAt: now },
@@ -69,7 +71,7 @@ async function liftBlock(f: Family) {
 async function clearChecks(f: Family) {
     const now = new Date();
     await prisma.orgMembershipProcess.updateMany({ where: { id: { in: [f.leadReviewId, f.otherReviewId] } }, data: { status: 'ACTIVE', bgClearedAt: now } });
-    await prisma.person.updateMany({ where: { id: { in: [f.leadId, f.otherId] } }, data: { lastBackgroundCheck: now } });
+    await fixtureClient.person.updateMany({ where: { id: { in: [f.leadId, f.otherId] } }, data: { lastBackgroundCheck: now } });
     return settleHouseholdBg(f.householdId);
 }
 
@@ -79,10 +81,10 @@ async function clearedUnsignedFamily(status: 'PENDING_PAYMENT' | 'PENDING_BG_CLE
     const now = new Date();
     const shopifyOrderId = `${TAG}-${n}-${Math.random().toString(36).slice(2)}`;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
-    const lead = await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: now } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: now } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: membership.id, kind: 'INITIAL', status, bgConsentAt: now, bgClearedAt: bgCleared ? now : null },
+        data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status, bgConsentAt: now, bgClearedAt: bgCleared ? now : null },
     });
     await prisma.orgMembershipProcess.create({
         data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: household.id, status: 'ACTIVE', bgConsentAt: now, bgClearedAt: now },

@@ -2,6 +2,7 @@
  * A line's signatures in order (C′.9) against the real database: the Treasurer after the approval,
  * the Board after the Treasurer, and clearing a step clears every later one, audited, returning
  * an expense past owner approval to it with every step after owner approval cleared and done again.
+ * A fully signed line is frozen: clearing keeps it.
  */
 import { it, expect } from "vitest";
 import { describeDb } from "../helpers/db";
@@ -59,7 +60,8 @@ describeDb("signatures in order", () => {
 
 describeDb("clearing a step clears every later one", () => {
   // A non-member reimbursement: submitter 1 is reimbursed and not a member, so the line takes the
-  // Board seat; owner 2 approved, 3 signed as Treasurer, 5 for the Board. Two lines; only `a` is cleared.
+  // Board seat; owner 2 approved both lines and 3 signed both as Treasurer. Line `a` waits for the
+  // Board seat; line `b` is fully signed, 5 for the Board.
   async function signedLine(state = "qb_pending") {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3], board: [5], nonMembers: [1] }) });
     const id = await seedExpense({ state, needsReimbursement: true, reimburseePersonId: 1 });
@@ -67,15 +69,14 @@ describeDb("clearing a step clears every later one", () => {
     const [a, b] = [await seedLineItem(id), await seedLineItem(id)];
     for (const li of [a, b]) {
       await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
-      await db.expenseLineSignoff.createMany({
-        data: [["SUBMITTER", 1], ["TREASURER", 3], ["BOARD", 5]].map(([seat, signerUserId]) => ({ expenseId: id, lineItemId: li, seat: seat as string, signerUserId: signerUserId as number })),
-      });
+      const seats: [string, number][] = li === a ? [["SUBMITTER", 1], ["TREASURER", 3]] : [["SUBMITTER", 1], ["TREASURER", 3], ["BOARD", 5]];
+      await db.expenseLineSignoff.createMany({ data: seats.map(([seat, signerUserId]) => ({ expenseId: id, lineItemId: li, seat, signerUserId })) });
       await db.expenseLineItem.update({ where: { id: li }, data: { signedGtin13: "0000000000017", signedCategory: "Hardware" } });
     }
     return { id, a, b };
   }
   const clear = (id: string, li: number, from: ClearedStep) =>
-    db.$transaction((tx) => clearFrom(tx, { userId: 3, username: "fin" }, id, [li], from, "finance changed the receipt"));
+    db.$transaction((tx) => clearFrom(tx, { userId: 3, username: "fin" }, id, [li], from, "test"));
   const seatsOf = async (li: number) => (await db.expenseLineSignoff.findMany({ where: { lineItemId: li }, orderBy: { id: "asc" } })).map((s) => s.seat);
   const approvalOf = (li: number) => db.lineItemOwnerApproval.findFirstOrThrow({ where: { lineItemId: li } });
   const stateOf = async (id: string) => (await db.expense.findUniqueOrThrow({ where: { id } })).state;
@@ -90,6 +91,28 @@ describeDb("clearing a step clears every later one", () => {
     expect(await approvalOf(b)).toMatchObject({ status: "approved", decidedByUserId: 2 });
   });
 
+  it("a fully signed line is frozen: no step clears it, and the first attempt is audited naming the seats kept", async () => {
+    const { id, b } = await signedLine();
+    for (const from of ["SUBMITTER", "APPROVAL", "TREASURER"] as const) await clear(id, b, from);
+
+    expect(await seatsOf(b)).toEqual(["SUBMITTER", "TREASURER", "BOARD"]);
+    expect(await approvalOf(b)).toMatchObject({ status: "approved", decidedByUserId: 2 });
+    expect(await db.expenseLineItem.findUniqueOrThrow({ where: { id: b } })).toMatchObject({ signedGtin13: "0000000000017", signedCategory: "Hardware" });
+    expect(await stateOf(id)).toBe("qb_pending");
+    const audit = await db.expenseAuditLog.findMany({ where: { expenseId: id }, orderBy: { id: "asc" } });
+    expect(audit.map((r) => [r.action, r.lineItemId, r.valueBefore])).toEqual([["signoff_kept_frozen", b, "BOARD,SUBMITTER,TREASURER"]]);
+  });
+
+  it("a frozen line whose latest kept row names other seats is audited again", async () => {
+    const { id, b } = await signedLine();
+    await db.expenseAuditLog.create({ data: { expenseId: id, userId: 0, action: "signoff_kept_frozen", lineItemId: b, valueBefore: "SUBMITTER,TREASURER" } });
+    await clear(id, b, "APPROVAL");
+    await clear(id, b, "APPROVAL");
+
+    const audit = await db.expenseAuditLog.findMany({ where: { expenseId: id, action: "signoff_kept_frozen" }, orderBy: { id: "asc" } });
+    expect(audit.map((r) => r.valueBefore)).toEqual(["SUBMITTER,TREASURER", "BOARD,SUBMITTER,TREASURER"]);
+  });
+
   it("reopening an approval keeps the submitter seat, deletes the later seats, and audits each one", async () => {
     const { id, a } = await signedLine();
     await clear(id, a, "APPROVAL");
@@ -98,9 +121,8 @@ describeDb("clearing a step clears every later one", () => {
     expect(await approvalOf(a)).toMatchObject({ status: "pending" });
     const audit = await db.expenseAuditLog.findMany({ where: { expenseId: id, lineItemId: a }, orderBy: { id: "asc" } });
     expect(audit.map((r) => [r.action, r.valueBefore, r.notes])).toEqual([
-      ["approval_cleared", "approved", "approver 2: finance changed the receipt"],
-      ["signoff_voided", "TREASURER", "signer 3: finance changed the receipt"],
-      ["signoff_voided", "BOARD", "signer 5: finance changed the receipt"],
+      ["approval_cleared", "approved", "approver 2: test"],
+      ["signoff_voided", "TREASURER", "signer 3: test"],
     ]);
     expect(await db.expenseLineItem.findUniqueOrThrow({ where: { id: a } })).toMatchObject({ signedGtin13: null, signedCategory: null });
   });
@@ -111,7 +133,7 @@ describeDb("clearing a step clears every later one", () => {
 
     expect(await stateOf(id)).toBe("owner_approval");
     const moved = await db.expenseAuditLog.findFirstOrThrow({ where: { expenseId: id, action: "state_transition" } });
-    expect(moved).toMatchObject({ valueBefore: "qb_on_hold", valueAfter: "owner_approval", notes: "finance changed the receipt" });
+    expect(moved).toMatchObject({ valueBefore: "qb_on_hold", valueAfter: "owner_approval", notes: "test" });
     expect((await db.expense.findUniqueOrThrow({ where: { id } })).boardAuthorization).toBe("Board minutes, item 2");
   });
 
@@ -143,13 +165,14 @@ describeDb("clearing a step clears every later one", () => {
 });
 
 describeDb("going back clears every later step of the expense", () => {
-  // A card charge in the QuickBooks step: a hold was raised and an outbox row written; owner 2
-  // approved, 1 and 3 signed. With `capital`, its line was designated and its asset minted.
+  // A non-member reimbursement in the QuickBooks step: a hold was raised and an outbox row written;
+  // owner 2 approved, 1 and 3 signed, and the Board seat is open. With `capital`, its line was
+  // designated and its asset minted.
   async function postedExpense(qbMatchState = "POST_FAILED", capital = false) {
-    bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3], board: [5] }) });
+    bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3], board: [5], nonMembers: [1] }) });
     await db.expenseOrgSettings.deleteMany();
     await seedOrgSettings({ capitalReviewEnabled: false });
-    const id = await seedExpense({ state: "qb_pending", receiptTotalCents: 9000 });
+    const id = await seedExpense({ state: "qb_pending", receiptTotalCents: 9000, needsReimbursement: true, reimburseePersonId: 1 });
     await db.expense.update({ where: { id }, data: { receiptDate: "2026-09-10", qbMatchState, qbFirstFailedAt: new Date(), qbLastError: "timeout" } });
     const li = await seedLineItem(id, { unitPriceCents: 9000, totalPriceCents: 9000, isCapital: capital, partNumber: null, manualQbAccount: "5000" });
     const approvalId = await seedApproval(id, li, { budgetOwnerId: 100, status: "approved", decidedByUserId: 2 });
@@ -163,7 +186,7 @@ describeDb("going back clears every later step of the expense", () => {
     return { id, li, approvalId };
   }
   const reopen = (id: string, li: number) =>
-    db.$transaction((tx) => clearFrom(tx, { userId: 3 }, id, [li], "APPROVAL", "finance changed the receipt"));
+    db.$transaction((tx) => clearFrom(tx, { userId: 3 }, id, [li], "APPROVAL", "test"));
 
   it("a qb_error expense, which has no outbox row, leaves its failed step when it goes back", async () => {
     const { id, li } = await postedExpense();

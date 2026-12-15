@@ -17,7 +17,6 @@ import {
     openPersonAgreementForNewMember,
     openPersonAgreementForBoard,
     findOpenPersonAgreement,
-    UNSTAMPED_AGREEMENT_YEAR,
     membershipYearAt,
     previousMembershipYear,
     type DayWindow,
@@ -26,6 +25,7 @@ import { orgToday } from '@/lib/appSettings';
 import { addHouseholdLead } from '@/lib/household/leads';
 import { markContractSigned } from '@/lib/membership/external';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -54,7 +54,7 @@ let TWO_YEARS_AGO: Span;
 
 async function makeMemberHousehold(slug: string, membershipStatus: 'ACTIVE' | 'NONE' = 'ACTIVE') {
     const hh = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
-    const membership = await prisma.orgMembership.create({ data: { householdId: hh.id, status: membershipStatus } });
+    const membership = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: membershipStatus } });
     if (membershipStatus === 'ACTIVE') await payFor(membership.id, PAID_YEAR);
     return hh;
 }
@@ -79,7 +79,7 @@ async function makePerson(
     householdId: number,
     data: Partial<{ dateOfBirth: Date | null; isDeclaredAdult: boolean; isHouseholdLead: boolean }> = {},
 ) {
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: {
             email: `${slug}-${TAG}@example.com`,
             name: slug,
@@ -95,7 +95,7 @@ async function attachToProgram(slug: string, personId: number, dates: Span = IN_
     const program = await prisma.program.create({
         data: { appliesToYear: dates.startAt.getUTCFullYear(), name: `${TAG} ${slug} program`, startAt: dates.startAt, endAt: dates.endAt },
     });
-    await prisma.programParticipant.create({ data: { programId: program.id, personId } });
+    await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
     return program.id;
 }
 
@@ -114,7 +114,7 @@ async function cleanup() {
             select: { id: true },
         });
         const pids = procs.map((p) => p.id);
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
         await prisma.programVolunteer.deleteMany({ where: { programId: { in: progIds } } });
         await prisma.program.deleteMany({ where: { id: { in: progIds } } });
         await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: pids } } });
@@ -268,28 +268,13 @@ describe('PERSON_AGREEMENT triggers', () => {
 
         it('opens nothing for a member household that has paid for no year', async () => {
             const hh = await prisma.household.create({ data: { name: `${TAG} unpaid` } });
-            await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+            await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
             const person = await makePerson('unpaid-child', hh.id, CHILD);
             await attachToProgram('unpaid', person.id);
 
             await runPersonAgreementSweep(NOW);
 
             expect(await agreementCountFor(person.id)).toBe(0);
-        });
-
-        it('an agreement signed with no year counts as 2026, so a household paid for 2026 is not asked again', async () => {
-            const hh = await prisma.household.create({ data: { name: `${TAG} unstamped` } });
-            const membership = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
-            await payFor(membership.id, UNSTAMPED_AGREEMENT_YEAR);
-            const person = await makePerson('unstamped-child', hh.id, CHILD);
-            await attachToProgram('unstamped', person.id, IN_THIS_YEAR);
-            await prisma.orgMembershipProcess.create({
-                data: { kind: 'PERSON_AGREEMENT', subjectPersonId: person.id, status: 'ACTIVE', membershipYear: null, contractSignedAt: new Date() },
-            });
-
-            await runPersonAgreementSweep(NOW);
-
-            expect(await agreementCountFor(person.id)).toBe(1);
         });
 
         it('a signature for an earlier year does not count for the paid year', async () => {

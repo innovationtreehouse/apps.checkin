@@ -12,6 +12,7 @@ import { authenticateRequest } from "@/lib/auth";
 import { PresenceClass } from "@/lib/presence/events";
 import { SCAN_PROTOCOL_VERSION } from "@/lib/scanProtocol";
 import type { Person } from "@/generated/prisma/client";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("@/lib/auth", () => ({ authenticateRequest: jest.fn() }));
 jest.mock("@/lib/notifications", () => ({
@@ -39,11 +40,11 @@ describe("Scan intent — Stage-2 projection (real DB)", () => {
 
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: "kiosk" });
-        keyholder = await prisma.person.create({
+        keyholder = await fixtureClient.person.create({
             data: { name: "Intent Key", email: `key-${TAG}@example.com`, isKeyholder: true, household: { create: { name: "Test HH" } } },
         });
         householdIds.push(keyholder.householdId);
-        member = await prisma.person.create({
+        member = await fixtureClient.person.create({
             data: { name: "Intent Member", email: `member-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         householdIds.push(member.householdId);

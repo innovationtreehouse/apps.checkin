@@ -13,7 +13,9 @@
 import { attest, eligibleReviewProcessIds, ReviewError } from '@/lib/membership/review';
 import { activate } from '@/lib/membership/payment';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 // Congrats/reviewer pings must not hit Resend.
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 
@@ -30,7 +32,7 @@ async function makeHousehold(slug: string) {
 }
 
 async function makePerson(slug: string, householdId: number, data: Partial<{ dateOfBirth: Date | null; lastBackgroundCheck: Date | null; isBackgroundCheckReviewer: boolean }> = {}) {
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: {
             email: `${slug}-${TAG}@example.com`,
             name: slug,
@@ -45,7 +47,7 @@ async function makePerson(slug: string, householdId: number, data: Partial<{ dat
 /** Attach a person to a fresh program as a participant so they count as program-attached. */
 async function attachToProgram(slug: string, personId: number) {
     const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `${TAG} ${slug} program` } });
-    await prisma.programParticipant.create({ data: { programId: program.id, personId } });
+    await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
     return program.id;
 }
 
@@ -65,7 +67,7 @@ async function cleanup() {
         });
         const pids = procs.map((p) => p.id);
         await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: pids } } });
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
         await prisma.programVolunteer.deleteMany({ where: { programId: { in: progIds } } });
         await prisma.program.deleteMany({ where: { id: { in: progIds } } });
         await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: pids } } });
@@ -117,9 +119,9 @@ describe('PERSON_BG triggers + subject-scoped clear + gate', () => {
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         const joiner = await makePerson('joiner-adult', hh.id, { dateOfBirth: ADULT_DOB });
         await attachToProgram('joiner', joiner.id);
-        const membership = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
+            data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
         });
 
         await activate(proc.id, { via: 'manual', actorId: lead.id });
@@ -180,9 +182,9 @@ describe('PERSON_BG triggers + subject-scoped clear + gate', () => {
         const appHh = await makeHousehold('queueAppHh');
         const appLead = await makePerson('queue-app-lead', appHh.id);
         await prisma.person.update({ where: { id: appLead.id }, data: { isHouseholdLead: true } });
-        const appMembership = await prisma.orgMembership.create({ data: { householdId: appHh.id, status: 'NONE' } });
+        const appMembership = await fixtureClient.orgMembership.create({ data: { householdId: appHh.id, status: 'NONE' } });
         const household = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: appMembership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() },
+            data: { orgMembershipId: appMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() },
         });
 
         expect(await eligibleReviewProcessIds(rev1)).not.toContain(personBg.id); // not submitted yet
@@ -208,9 +210,9 @@ describe('PERSON_BG triggers + subject-scoped clear + gate', () => {
         await attachToProgram('secondlead-program-adult', programAdult.id);
         const programLead = await makeLead('secondlead-program-lead', hh.id, { dateOfBirth: ADULT_DOB });
         await attachToProgram('secondlead-program-lead', programLead.id);
-        const membership = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
+            data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
         });
 
         await activate(proc.id, { via: 'manual', actorId: named.id });

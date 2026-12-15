@@ -10,7 +10,9 @@
 import { POST as ApprovePost } from '@/app/api/finance-ops/membership-payment-plans/route';
 import { POST as DenyPost } from '@/app/api/finance-ops/membership-payment-plans/refuse/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 
@@ -93,11 +95,13 @@ describe('payment-plan approve and deny race', () => {
 
     async function makeRequest(bgCleared: boolean) {
         const household = await prisma.household.create({ data: { name: `Race-${seq++} ${TAG}` } });
-        const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+        await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${household.id}-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
         const process = await prisma.orgMembershipProcess.create({
             data: {
                 orgMembershipId: membership.id,
                 kind: 'INITIAL',
+                membershipYear: TEST_MEMBERSHIP_YEAR,
                 status: 'PENDING_PAYMENT',
                 contractSignedAt: new Date(),
                 bgClearedAt: bgCleared ? new Date() : null,
@@ -135,7 +139,7 @@ describe('payment-plan approve and deny race', () => {
     beforeAll(async () => {
         await wipe();
         const make = (label: string) =>
-            prisma.person.create({
+            fixtureClient.person.create({
                 data: { name: label, email: `${label}-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `${label} ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
             });
         boardX = (await make('board-x')).id;

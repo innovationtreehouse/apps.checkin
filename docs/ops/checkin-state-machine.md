@@ -94,6 +94,12 @@ flowchart TD
    changing roles) prevents or undoes a close confirmed at the kiosk, live or queued.
 6. **Arrivals after a close** start a new visit. A close never departs a visit
    that began after its time t (allowing small clock skew).
+7. **The nightly close** departs each visit still open at the first scheduled
+   nightly close after its arrival (the `nightly` entry of `CRON_SCHEDULES`,
+   set by infrastructure), or at the run's time if that is earlier. A missed or
+   late run still stamps the close that should have ended the visit. With no
+   schedule, it departs them at the run's time. Its close row records the run.
+   Owner ruling 2026-12-13.
 
 ## The kiosk
 
