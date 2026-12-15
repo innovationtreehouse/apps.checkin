@@ -10,6 +10,8 @@ jest.mock('@/lib/prisma', () => ({
     default: { $transaction: jest.fn(), tool: { findUnique: jest.fn() } },
 }));
 jest.mock('@/lib/logger', () => ({ logBackendError: jest.fn() }));
+jest.mock('@/lib/auditActor', () => ({ personActor: jest.fn(), recordAudit: jest.fn() }));
+jest.mock('@/lib/getKioskCertifications', () => ({ invalidateKioskCertificationsCache: jest.fn() }));
 
 import { POST } from '../route';
 import { PATCH } from '../[id]/route';
@@ -63,6 +65,19 @@ describe('tool names', () => {
         const res = await edit({ name: 'TABLE SAW' });
         expect(res.status).toBe(409);
         expect((await res.json()).error).toBe('A tool named "Table Saw" already exists.');
+    });
+
+    it.each([
+        ['create', () => create({ name: '  Band Saw ' }), 'create'],
+        ['rename', () => edit({ name: '  Band Saw ' }), 'update'],
+    ] as const)('%s writes the name with its key', async (_label, send, method) => {
+        const tx = { tool: { create: jest.fn(), update: jest.fn() } };
+        tx.tool[method].mockImplementation(({ data }) => ({ id: 4, ...data }));
+        transaction.mockReset().mockImplementation((cb: (t: typeof tx) => unknown) => cb(tx));
+        expect((await send()).status).toBe(200);
+        expect(tx.tool[method]).toHaveBeenCalledWith(
+            expect.objectContaining({ data: expect.objectContaining({ name: 'Band Saw', nameKey: 'band saw' }) }),
+        );
     });
 
     it('stores the trimmed name with its key', () => {
