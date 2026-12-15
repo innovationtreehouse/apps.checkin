@@ -311,7 +311,7 @@ export async function createRenewalProcess(orgMembershipId: number, membershipYe
     try {
         process = await prisma.$transaction(async (tx) => {
             // Lock the membership row so overlapping opens serialize here, not at the INSERT.
-            const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "OrgMembership" WHERE id = ${orgMembershipId} FOR UPDATE`;
+            const [locked] = await tx.$queryRaw<{ status: string; householdId: number }[]>`SELECT status, "householdId" FROM "OrgMembership" WHERE id = ${orgMembershipId} FOR UPDATE`;
             if (locked?.status !== "ACTIVE") return null;
             if (opts.closeRenewalsOpenedBefore && !(await closeEarlierRenewals(tx, orgMembershipId, opts.closeRenewalsOpenedBefore))) return null;
             const existing = await tx.orgMembershipProcess.findFirst({
@@ -322,10 +322,9 @@ export async function createRenewalProcess(orgMembershipId: number, membershipYe
             const created = await tx.orgMembershipProcess.create({
                 data: { orgMembershipId, kind: "RENEWAL", status: "PENDING_RENEWAL", membershipYear },
             });
-            const membership = await tx.orgMembership.findUnique({ where: { id: orgMembershipId }, select: { householdId: true } });
             // Lazy: checkStanding, which the gate reads, imports this module.
             const { refreshCheckGates } = await import("@/lib/membership/checkGate");
-            await refreshCheckGates(tx, [membership?.householdId ?? null]);
+            await refreshCheckGates(tx, [locked.householdId]);
             await tx.auditLog.create({
                 data: { ...systemActor("system:renewal-open"), action: "CREATE", tableName: "OrgMembershipProcess", affectedEntityId: created.id, newData: { kind: "RENEWAL", status: "PENDING_RENEWAL", membershipYear } },
             });
