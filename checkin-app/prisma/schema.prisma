@@ -744,9 +744,10 @@ model OrgMembershipProcess {
 /// One request for a signature on one version of one agreement: a household's, which
 /// any of its leads may sign, or one person's. Nothing reads it yet.
 model SigningRequest {
-  /// Drawn from OrgMembershipProcess's sequence, so no id names a row in both tables.
+  /// Drawn from OrgMembershipProcess's sequence, so no id names a row in both tables. The
+  /// migration sets that default by hand; Prisma reads any sequence default as autoincrement.
   /// @sensitivity:public
-  id               Int                       @id @default(dbgenerated("nextval('\"OrgMembershipProcess_id_seq\"'::regclass)"))
+  id               Int                       @id @default(autoincrement())
   /// @sensitivity:public
   document         AgreementDocument
   /// Set when any lead of this household may sign.
