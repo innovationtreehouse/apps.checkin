@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import type { OrgMembershipProcess } from "@/generated/prisma/client";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { personActor } from "@/lib/auditActor";
@@ -102,6 +103,7 @@ async function openUnderLock(orgMembershipId: number, householdId: number, userI
             if (open.some((p) => p.status === "BLOCKED")) return "blocked";
             if (open.length > 0) return "open";
             const process = await tx.orgMembershipProcess.create({ data: { orgMembershipId, kind: "RENEWAL", status: "PENDING_RENEWAL", membershipYear } });
+            await refreshCheckGates(tx, [householdId]);
             await tx.auditLog.create({
                 data: {
                     ...personActor(userId),

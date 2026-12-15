@@ -50,6 +50,7 @@ jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().m
 jest.mock('@/lib/household/leads', () => ({ ...jest.requireActual('@/lib/household/leads'), hasLeadWithEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/checkStanding', () => ({ householdHasDisputedCheck: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
+jest.mock('@/lib/membership/checkGate', () => ({ refreshCheckGates: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/householdStatus', () => ({
     ...jest.requireActual('@/lib/membership/householdStatus'),
     raiseDeniedHouseholdActivity: jest.fn().mockResolvedValue(undefined),

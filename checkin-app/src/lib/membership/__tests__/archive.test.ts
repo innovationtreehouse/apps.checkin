@@ -11,6 +11,8 @@ import { pickUpMissedSignature } from '@/lib/membership/external';
 import { reviewHouseholds, throwIfMoved } from '@/lib/membership/review';
 import { hasHouseholdConflict } from '@/lib/conflictOfInterest';
 import { reviewHoldsRejection } from '@/lib/membership/checkStanding';
+import { refreshCheckGates } from '@/lib/membership/checkGate';
+import { lockAndFindDeniedHousehold } from '@/lib/membership/householdStatus';
 
 const tx = {
     $queryRaw: jest.fn(),
@@ -38,6 +40,8 @@ jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.
 jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/checkStanding', () => ({ reviewHoldsRejection: jest.fn().mockResolvedValue(false) }));
+jest.mock('@/lib/membership/checkGate', () => ({ refreshCheckGates: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/householdStatus', () => ({ lockAndFindDeniedHousehold: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/membership/external', () => ({
     advanceExternalIfComplete: jest.fn().mockResolvedValue(null),
     pickUpMissedSignature: jest.fn().mockResolvedValue(undefined),
@@ -190,6 +194,17 @@ describe('archiveApplication (Close application)', () => {
             expect(settleAfterEvent).toHaveBeenCalledTimes(2);
             expect(settleAfterEvent).toHaveBeenCalledWith(5, 'close', {}, { processId: 1 });
             expect(settleAfterEvent).toHaveBeenCalledWith(7, 'close', {}, { processId: 1 });
+        });
+
+        it('locks the membership rows of every household it touches before their household rows, and refreshes their gates', async () => {
+            findUnique.mockResolvedValue(review);
+            jest.mocked(reviewHouseholds).mockResolvedValue([5, 7]);
+            tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+            await archiveApplication(1, 2);
+            expect(lockAndFindDeniedHousehold).toHaveBeenCalledWith(tx, [5, 7]);
+            const householdLock = tx.$queryRaw.mock.calls.findIndex(([sql]) => String(sql).includes('"Household"'));
+            expect(jest.mocked(lockAndFindDeniedHousehold).mock.invocationCallOrder[0]).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[householdLock]);
+            expect(refreshCheckGates).toHaveBeenCalledWith(tx, [5, 7]);
         });
 
         it('refuses an actor in the household the review was requested for, not only the applicant household', async () => {

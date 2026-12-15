@@ -141,7 +141,7 @@ describe('applyHouseholdDenial — check reviews', () => {
         expect(outcome.closedCheckReviewIds).toEqual([31]);
         expect(tx.orgMembershipProcess.updateMany).toHaveBeenCalledWith({
             where: { id: 31, status: 'PENDING_BG_REVIEW', attestations: { none: { result: 'REJECT' } } },
-            data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_BG_REVIEW', stageEnteredAt: expect.any(Date) },
+            data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_BG_REVIEW', stageEnteredAt: expect.any(Date), archivedAt: expect.any(Date), archivedReason: 'DENIAL' },
         });
         expect(tx.auditLog.create).toHaveBeenCalledWith({
             data: expect.objectContaining({

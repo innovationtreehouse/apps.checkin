@@ -5,6 +5,7 @@ import { personActor } from "@/lib/auditActor";
 import { calculateAge } from "@/lib/time";
 import { backgroundCheckProvider } from "@/lib/membership/background-check/manual-adapter";
 import { checkValidForApplication, checkValidForLiveYear } from "@/lib/membership/checkStanding";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { advanceExternalIfComplete, ExternalError } from "@/lib/membership/external";
 import { fromWhere, openProcess, personBgOpen } from "@/lib/membership/lifecycle";
 import { notifyReviewers } from "@/lib/membership/review";
@@ -94,6 +95,7 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
                 },
             });
             emails.push(...await notifyReviewers(tx));
+            await refreshCheckGates(tx, [subject.householdId]);
             return { processId: created.id, stamped: true, settles: true };
         }
 
@@ -116,6 +118,7 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
         } else if (fillsHousehold) {
             await tx.orgMembershipProcess.updateMany({ where: { id: review.id, requestedForHouseholdId: null }, data: { requestedForHouseholdId: subject.householdId } });
         }
+        await refreshCheckGates(tx, [subject.householdId]);
         return { processId: review.id, stamped: count === 1, settles: true };
     });
 

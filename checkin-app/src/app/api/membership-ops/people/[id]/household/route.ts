@@ -9,6 +9,7 @@ import type { DbClient } from "@/lib/db-client";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { lockBoardRoles } from "@/lib/roles";
 import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { TreehouseHouseholdError, isTreehouseHousehold } from "@/lib/household/treehouseAccount";
 import { personActor, recordAudit } from "@/lib/auditActor";
@@ -174,6 +175,8 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
             if (participant.householdId !== targetHouseholdId) {
                 await reconcileHouseholdConflicts(tx, participant.householdId);
                 await reconcileHouseholdConflicts(tx, targetHouseholdId);
+                // A lead whose check carried a household may have just left it.
+                await refreshCheckGates(tx, [participant.householdId, targetHouseholdId]);
             }
 
             if (!createNew) return { updatedParticipant: updated, targetHouseholdId };

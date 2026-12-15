@@ -19,7 +19,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const MIGRATION_SQL = path.join(
     __dirname,
-    '../../../prisma/migrations/20261215120000_membership_process_year_check/migration.sql',
+    '../../../prisma/migrations/20261217120000_membership_process_year_check/migration.sql',
 );
 
 function migrationStatements(): string[] {

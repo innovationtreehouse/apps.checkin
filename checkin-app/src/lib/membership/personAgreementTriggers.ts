@@ -328,9 +328,10 @@ export async function closePersonAgreementOnLead(tx: TxClient, personId: number)
         select: { id: true },
     });
     for (const { id } of open) {
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id, contractSignedAt: null, ...fromWhere("PENDING_EXTERNAL_ACTION") },
-            data: { status: "ARCHIVED", stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", stageEnteredAt: now, archivedAt: now },
         });
         if (count === 0) continue;
         await tx.auditLog.create({
