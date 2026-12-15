@@ -82,7 +82,7 @@ export async function answerHouseholdQuestion(personId: number, join: boolean): 
 
         // Conditional on the question still being open: a second answer that read it open
         // before the first committed lands on no row.
-        const close = async (data: Prisma.PersonUpdateManyMutationInput) => {
+        const close = async (data: Pick<Prisma.PersonUpdateManyMutationInput, "email" | "emailVerified" | "googleId" | "image">) => {
             const { count } = await tx.person.updateMany({ where: { id: personId, householdJoinPending: true }, data: { ...data, householdJoinPending: false } });
             if (count !== 1) throw new JoinQuestionError("not_pending");
         };

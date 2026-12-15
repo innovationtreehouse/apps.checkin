@@ -8,9 +8,9 @@ import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { type EmergencyContactWarning, reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { AGE_REQUIRED_REFUSAL, normalizeAdultDob } from "@/lib/person/adultDob";
-import { mintPersonId } from "@/lib/person/mintId";
 import { nameWrite } from "@/lib/person/name";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
+import { createPersonInHousehold } from "@/lib/person/householdCommands";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { type DbClient, type TxClient, withTx } from "@/lib/db-client";
@@ -55,9 +55,23 @@ async function auditAdd<T extends AddedPerson>(tx: TxClient, actorId: number, pe
     return person;
 }
 
+/** The person the Board adds, as the request sends it. */
+type AddPersonBody = {
+    name?: unknown;
+    email?: string;
+    parentEmail?: string;
+    parentName?: string;
+    parentDob?: string;
+    parentOver25?: boolean;
+    dob?: string;
+    over25?: boolean;
+    householdId?: number;
+    alreadyMember?: unknown;
+};
+
 export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (req, auth) => {
     try {
-        const body = await req.json();
+        const body: AddPersonBody = await req.json();
         const { name, email, parentEmail, parentName, parentDob, parentOver25, dob, over25, householdId } = body;
 
         // Creating a participant never creates an OrgMembership: membership comes
@@ -71,7 +85,8 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
             return apiError("Email, Parent Email, or Household assignment is required", 400);
         }
 
-        if (!nameWrite(name)) {
+        const personName = nameWrite(name);
+        if (!personName) {
             return apiError("Name is required", 400);
         }
 
@@ -147,7 +162,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
 
         // Adding someone to the actor's own household would get around the own-household
         // rule on grants, since an active household's members are members.
-        const joinAttempt = { table: "Person" as const, attempted: { householdId: householdIdToAssign, name: nameWrite(name) ?? null } };
+        const joinAttempt = { table: "Person" as const, attempted: { householdId: householdIdToAssign, name: personName } };
         const ownHouseholdRefusal = (db: DbClient, householdId: number) =>
             joinsExistingHousehold ? findSelfGrantRefusal(db, auth.user.id, { householdId }, joinAttempt) : Promise.resolve(null);
         const selfGrant = householdIdToAssign ? await ownHouseholdRefusal(prisma, householdIdToAssign) : null;
@@ -177,14 +192,10 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                     throw new LeaderlessHouseholdAddError();
                 }
                 if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");
-                const person = await auditAdd(tx, auth.user.id, await tx.person.create({
-                    data: {
-                        id: await mintPersonId(tx),
-                        name: nameWrite(name),
-                        ...(email && { email }),
-                        ...normalizeAdultDob(dob, today, !!over25),
-                        householdId: targetHouseholdId
-                    }
+                const person = await auditAdd(tx, auth.user.id, await createPersonInHousehold(tx, targetHouseholdId, {
+                    name: personName,
+                    ...(email && { email }),
+                    ...normalizeAdultDob(dob, today, !!over25),
                 }));
                 // The new person may be one of the household's emergency contacts: flag that contact and warn.
                 return { person, warning: await reconcileAndWarn(tx, targetHouseholdId) };
@@ -193,7 +204,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
             newParticipant = await withTx(prisma, async (tx) => {
                 if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");
                 return auditAdd(tx, auth.user.id, await createInOwnHousehold(tx, {
-                    name: nameWrite(name)!,
+                    name: personName,
                     ...(email && { email }),
                     ...normalizeAdultDob(dob, today, !!over25),
                 }));

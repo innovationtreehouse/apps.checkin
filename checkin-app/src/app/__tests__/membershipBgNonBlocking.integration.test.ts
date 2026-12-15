@@ -484,7 +484,7 @@ describe('background check is non-blocking', () => {
             const reviewId = await reviewOf(processId);
             await attest(revA, reviewId, { result: 'REJECT', note: 'concern', subjectPersonIds: [leadId] });
             const elsewhere = await prisma.household.create({ data: { name: `Moved ${TAG} ${Math.random()}` } });
-            await prisma.person.update({ where: { id: leadId }, data: { householdId: elsewhere.id } });
+            await fixtureClient.person.update({ where: { id: leadId }, data: { householdId: elsewhere.id } });
             await fixtureClient.orgMembership.update({ where: { id: orgMembershipId }, data: { status: 'DENIED' } });
             return { reviewId, leadId };
         }

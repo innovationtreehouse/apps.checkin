@@ -184,20 +184,34 @@ type MachineTable<Row> = {
 type Transacting<Tx> = { $transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> };
 
 /**
- * Runs `fn` in a transaction on `db` (a savepoint when `db` is already one) with
- * the delegate for `model`. The only place the engine leaves the sealed types: a
- * sealed client's writes cannot set a machine column, and Prisma's delegates are
- * typed per model, so reaching one by a model name held in a type parameter takes
- * a cast. Prisma names every delegate after its model with a lower-case first letter.
+ * The delegate for `model` on `db`, typed `T`. The only place the engine leaves the
+ * sealed types: a sealed client's writes cannot set a machine column, and Prisma's
+ * delegates are typed per model, so reaching one by a model name held in a type
+ * parameter takes a cast. Prisma names every delegate after its model with a
+ * lower-case first letter.
  */
+function delegateOf<T>(db: object, model: string): T {
+    const key = model.charAt(0).toLowerCase() + model.slice(1);
+    return (db as unknown as Record<string, T>)[key];
+}
+
+/** Runs `fn` in a transaction on `db` (a savepoint when `db` is already one) with the delegate for `model`. */
 function withTable<X extends EngineTypes, N extends ModelName<TM<X>>, T>(
     db: object,
     model: N,
     fn: (tx: X["tx"], table: MachineTable<Scalars<TM<X>, N>>) => Promise<T>,
 ): Promise<T> {
-    const key = model.charAt(0).toLowerCase() + model.slice(1);
-    const run = (tx: X["tx"]) => fn(tx, (tx as unknown as Record<string, MachineTable<Scalars<TM<X>, N>>>)[key]);
+    const run = (tx: X["tx"]) => fn(tx, delegateOf<MachineTable<Scalars<TM<X>, N>>>(tx, model));
     return "$transaction" in db ? (db as Transacting<X["tx"]>).$transaction(run) : run(db as X["tx"]);
+}
+
+/**
+ * Model `N`'s delegate on `db` with `Client`'s own types, so its sealed columns are
+ * writable. Held only by the command module that owns columns no status machine
+ * moves; it runs on `db` as given and opens no transaction.
+ */
+export function ownedDelegate<Client, N extends string>(db: object, model: N): Client[Uncapitalize<N> & keyof Client] {
+    return delegateOf<Client[Uncapitalize<N> & keyof Client]>(db, model);
 }
 
 /**
