@@ -109,9 +109,10 @@ export async function archiveOpenKvas(
     });
     const requestIds: string[] = [];
     for (const process of open) {
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: process.id, contractSignedAt: null, ...fromWhere("PENDING_EXTERNAL_ACTION") },
-            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
         });
         if (count !== 1) continue;
         await tx.auditLog.create({

@@ -126,15 +126,18 @@ describe('a settle that fails after its event', () => {
     });
 
     it('stays stuck when a paid application advances on Retry and its own settle fails', async () => {
-        const realCheck = jest.requireActual<typeof import('@/lib/membership/checkStanding')>('@/lib/membership/checkStanding').checkValidForApplication;
+        const realAdvance = jest.requireActual<typeof import('@/lib/membership/external')>('@/lib/membership/external').advanceExternalIfComplete;
         const f = await waitingFamily({ contractSignedAt: new Date(), paidAt: new Date() });
         jest.mocked(advanceExternalIfComplete).mockRejectedValueOnce(new Error('advance lost'));
         await settleAfterEvent(f.householdId, 'intake');
         const first = await row(f.appId);
         expect(first.bgSettleFailedAt).not.toBeNull();
 
-        // The Retry's own settle reads the yardstick first; the paid advance's settle fails on the second read.
-        jest.mocked(checkValidForApplication).mockImplementationOnce(realCheck).mockRejectedValueOnce(new Error('nested settle lost'));
+        // The paid advance's own settle fails on its first yardstick read, after the Retry's settle has made all of its reads.
+        jest.mocked(advanceExternalIfComplete).mockImplementationOnce((...args) => {
+            jest.mocked(checkValidForApplication).mockRejectedValueOnce(new Error('nested settle lost'));
+            return realAdvance(...args);
+        });
         await expect(retryStuckSettle({ id: String(f.appId), step: 'background-check settle' })).rejects.toMatchObject({ status: 409 });
         expect(await row(f.appId)).toMatchObject({ status: 'PENDING_BG_CLEARANCE', bgClearedAt: null, bgSettleFailedAt: first.bgSettleFailedAt, bgSettleError: 'nested settle lost' });
         expect((await stuckSettles()).map((i) => i.id)).toContain(String(f.appId));

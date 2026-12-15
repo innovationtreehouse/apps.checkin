@@ -73,14 +73,15 @@ async function applyRefund(process: OrgMembershipProcess, actor: AuditActor, rea
             : await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "OrgMembership" WHERE id = ${process.orgMembershipId} FOR UPDATE`;
         const closes = membership?.status === "DENIED";
         const landsIn = closes ? "ARCHIVED" as const : to;
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: process.id, ...fromWhere(process.status), paidAt: { not: null } },
             data: {
                 paidAt: null,
                 isPaymentPlanRequested: false,
                 ...(closes
-                    ? { status: "ARCHIVED", archivedFromStatus: to, stageEnteredAt: new Date() }
-                    : to !== process.status && { status: to, stageEnteredAt: new Date() }),
+                    ? { status: "ARCHIVED", archivedFromStatus: to, stageEnteredAt: now, archivedAt: now, archivedReason: "DENIAL" }
+                    : to !== process.status && { status: to, stageEnteredAt: now }),
             },
         });
         if (count !== 1) throw new ReviewError("wrong_phase", "This application changed while you were looking at it. Reload and try again.");

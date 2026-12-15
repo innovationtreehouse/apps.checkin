@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { orgToday } from "@/lib/appSettings";
 import { logger, logBackendError } from "@/lib/logger";
 import { personActor } from "@/lib/auditActor";
@@ -262,6 +263,7 @@ export async function startIntake(userId: number) {
             const process = await tx.orgMembershipProcess.create({
                 data: { orgMembershipId: membership.id, kind: "INITIAL", status: "INTAKE", membershipYear },
             });
+            await refreshCheckGates(tx, [householdId]);
 
             await tx.auditLog.create({
                 data: {
@@ -625,9 +627,10 @@ export async function submitIntake(userId: number) {
                 ? new IntakeError("no_adult_lead", NO_ADULT_LEAD_REFUSAL)
                 : new IntakeError("own_age_unknown", ADD_OWN_AGE_TO_APPLY, ["primaryParent"]);
         }
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: process.id, ...fromWhere("INTAKE") },
-            data: { status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+            data: { status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, submittedAt: now },
         });
         if (count !== 1) throw new IntakeError("no_process", "No application is awaiting your information.");
 

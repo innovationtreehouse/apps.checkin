@@ -71,9 +71,10 @@ async function closeUnjudgedCheckReviews(tx: TxClient, householdId: number, memb
     const closed: number[] = [];
     for (const { id } of reviews) {
         if (await reviewHoldsRejection(tx, id)) continue;
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id, ...fromWhere("PENDING_BG_REVIEW"), attestations: { none: { result: "REJECT" } } },
-            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_BG_REVIEW", stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_BG_REVIEW", stageEnteredAt: now, archivedAt: now, archivedReason: "DENIAL" },
         });
         if (count !== 1) continue;
         await tx.auditLog.create({

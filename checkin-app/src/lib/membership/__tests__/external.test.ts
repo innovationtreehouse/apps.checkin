@@ -890,7 +890,7 @@ describe('markContractSigned', () => {
         }));
         expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith({
             where: { id: 57, contractSignedAt: null, status: 'PENDING_EXTERNAL_ACTION' },
-            data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', stageEnteredAt: expect.any(Date) },
+            data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', stageEnteredAt: expect.any(Date), archivedAt: expect.any(Date) },
         });
         expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ affectedEntityId: 57, newData: expect.objectContaining({ status: 'ARCHIVED' }) }) });
     });
