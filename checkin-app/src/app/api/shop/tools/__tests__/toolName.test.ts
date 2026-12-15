@@ -71,7 +71,7 @@ describe('tool names', () => {
         ['create', () => create({ name: '  Band Saw ' }), 'create'],
         ['rename', () => edit({ name: '  Band Saw ' }), 'update'],
     ] as const)('%s writes the name with its key', async (_label, send, method) => {
-        const tx = { tool: { create: jest.fn(), update: jest.fn() } };
+        const tx = { tool: { create: jest.fn(), update: jest.fn(), findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 4, name: 'Saw', safetyGuide: null }) } };
         tx.tool[method].mockImplementation(({ data }) => ({ id: 4, ...data }));
         transaction.mockReset().mockImplementation((cb: (t: typeof tx) => unknown) => cb(tx));
         expect((await send()).status).toBe(200);

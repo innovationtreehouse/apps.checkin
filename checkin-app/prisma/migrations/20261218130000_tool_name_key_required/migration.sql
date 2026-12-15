@@ -22,8 +22,13 @@ BEGIN
     END IF;
 END $$;
 
+-- Postgres checks a NOT VALID constraint on every updated row, so the blank-name check is lifted for this backfill and restored NOT VALID.
+ALTER TABLE "Tool" DROP CONSTRAINT "Tool_name_not_blank";
+
 -- A tab then the id: unique, and no trimmed name can produce it, so it never blocks a real name.
 UPDATE "Tool" SET "nameKey" = E'\t' || "id" WHERE "nameKey" IS NULL;
+
+ALTER TABLE "Tool" ADD CONSTRAINT "Tool_name_not_blank" CHECK (regexp_replace("name", '^[\t\n\v\f\r    -     　﻿]+|[\t\n\v\f\r    -     　﻿]+$', '', 'g') <> '') NOT VALID;
 
 ALTER TABLE "Tool" ALTER COLUMN "nameKey" SET NOT NULL;
 
