@@ -17,6 +17,8 @@ import { activateByProcessId } from '@/lib/membership/payment';
 import { recordReversal } from '@/lib/finance/reconcile/exceptions';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -38,7 +40,7 @@ async function blockedUnsignedFamily() {
     const other = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
     const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' },
+        data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION' },
     });
     const leadReview = await prisma.orgMembershipProcess.create({
         data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: household.id, status: 'PENDING_BG_REVIEW', bgConsentAt: now },
@@ -83,7 +85,7 @@ async function clearedUnsignedFamily(status: 'PENDING_PAYMENT' | 'PENDING_BG_CLE
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: now } });
     const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: membership.id, kind: 'INITIAL', status, bgConsentAt: now, bgClearedAt: bgCleared ? now : null },
+        data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status, bgConsentAt: now, bgClearedAt: bgCleared ? now : null },
     });
     await prisma.orgMembershipProcess.create({
         data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: household.id, status: 'ACTIVE', bgConsentAt: now, bgClearedAt: now },
@@ -108,7 +110,7 @@ async function wipe() {
     await prisma.auditLog.deleteMany({ where: { OR: [{ tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } }, { tableName: 'OrgMembership', affectedEntityId: { in: memberships.map((m) => m.id) } }] } });
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }

@@ -17,6 +17,7 @@ import { getServerSession } from 'next-auth/next';
 import * as shopify from '@/lib/shopify/discounts';
 import { verifyCheckout } from '@/lib/programs/checkoutSignature';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -71,7 +72,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         if (householdIds.length) {
             const memberships = await prisma.orgMembership.findMany({ where: { householdId: { in: householdIds } }, select: { id: true } });
             await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: { in: memberships.map((m) => m.id) } } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         }
         await fixtureClient.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
@@ -117,7 +118,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         settledHouseholdId = settled.householdId;
         const settledMembership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: settledHouseholdId } });
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: settledMembership.id, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: boundary.getUTCFullYear() },
+            data: { orgMembershipId: settledMembership.id, kind: 'RENEWAL', membershipYear: boundary.getUTCFullYear(), status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: boundary.getUTCFullYear() },
         });
 
         // A youth in the settled household — not its lead.

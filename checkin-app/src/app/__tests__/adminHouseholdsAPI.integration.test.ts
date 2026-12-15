@@ -14,6 +14,8 @@ import { getServerSession } from 'next-auth/next';
 import { bgValidUntilBoundary } from '@/lib/membership/renewal';
 import { membershipYearOf } from '@/lib/programYear';
 
+import { testMembershipYear } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -62,7 +64,7 @@ describe('Admin Households API Integration Tests', () => {
         await prisma.program.deleteMany({
             where: { name: { contains: 'Households API Test' } }
         });
-        await prisma.orgMembership.deleteMany({});
+        await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
             where: { email: { contains: 'households-api-test' } }
         });
@@ -143,9 +145,7 @@ describe('Admin Households API Integration Tests', () => {
         await prisma.orgMembershipProcess.deleteMany({
             where: { orgMembership: { householdId: { in: [testHousehold1Id, testHousehold2Id] } } }
         });
-        await prisma.orgMembership.deleteMany({
-            where: { householdId: { in: [testHousehold1Id, testHousehold2Id] } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: [testHousehold1Id, testHousehold2Id] } });
         await prisma.person.deleteMany({
             where: { id: { in: [testAdminId, testUserId, testLead1Id] } }
         });
@@ -390,7 +390,7 @@ describe('Admin Households API Integration Tests', () => {
         it('refuses a certifying grant from a sysadmin who is not on the Board (403, nothing certified)', async () => {
             const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: testHousehold2Id } });
             const renewal = await prisma.orgMembershipProcess.create({
-                data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
+                data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: testMembershipYear(bgBoundary), status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
             });
             (getServerSession as jest.Mock).mockResolvedValue({
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }

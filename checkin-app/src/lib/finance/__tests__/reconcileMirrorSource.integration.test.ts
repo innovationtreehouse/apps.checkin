@@ -17,6 +17,8 @@ import { runReconcile } from "@/lib/finance/reconcile";
 import { signCheckout } from "@/lib/programs/checkoutSignature";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 
+import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
+import { deleteMembershipsWithDependents } from "@/test-helpers/membershipCleanup";
 jest.mock("@/lib/email", () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -89,6 +91,7 @@ async function applicant(email: string, status: "PENDING_PAYMENT" | "ACTIVE", sh
         data: {
             orgMembershipId: m.id,
             kind: "INITIAL",
+            membershipYear: TEST_MEMBERSHIP_YEAR,
             status,
             contractSignedAt: new Date(),
             bgClearedAt: new Date(),
@@ -143,7 +146,7 @@ afterAll(async () => {
     const programIds = programs.map((p) => p.id);
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
     await prisma.program.deleteMany({ where: { id: { in: programIds } } });
     await prisma.person.deleteMany({ where: { householdId: { in: ids } } });

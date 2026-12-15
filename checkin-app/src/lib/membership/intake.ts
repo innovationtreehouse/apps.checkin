@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { orgToday } from "@/lib/appSettings";
 import { logger, logBackendError } from "@/lib/logger";
 import { personActor } from "@/lib/auditActor";
@@ -26,7 +27,7 @@ import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/li
 import { INTAKE_PROFILES, missingRequiredFields } from "@/lib/intake/profiles";
 import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown, normalizeAdultDob, replacesUnder18Date, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
 import { isYouth } from "@/lib/time";
-import { mintPersonId } from "@/lib/person/mintId";
+import { createPersonInHousehold } from "@/lib/person/householdCommands";
 import { nameWrite } from "@/lib/person/name";
 import type { TxClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
@@ -262,6 +263,7 @@ export async function startIntake(userId: number) {
             const process = await tx.orgMembershipProcess.create({
                 data: { orgMembershipId: membership.id, kind: "INITIAL", status: "INTAKE", membershipYear },
             });
+            await refreshCheckGates(tx, [householdId]);
 
             await tx.auditLog.create({
                 data: {
@@ -482,15 +484,11 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     await refuseTreehouseAdd();
                     if (joinsWithTreehouseSignIn(sp.email)) throw new IntakeError("treehouse_account", TREEHOUSE_SIGN_IN_REFUSAL, ["secondaryParent"]);
                     if (sp.email) await removeAliasesForSignInEmail(tx, sp.email, personActor(userId), "intake_add_member");
-                    const created = await tx.person.create({
-                        data: {
-                            id: await mintPersonId(tx),
-                            householdId,
-                            name: newSpName,
-                            ...(sp.email && { email: sp.email.toLowerCase() }),
-                            ...normalizeAdultDob(sp.dob, today, sp.over25),
-                            allergies: sp.allergies ?? null,
-                        },
+                    const created = await createPersonInHousehold(tx, householdId, {
+                        name: newSpName,
+                        ...(sp.email && { email: sp.email.toLowerCase() }),
+                        ...normalizeAdultDob(sp.dob, today, sp.over25),
+                        allergies: sp.allergies ?? null,
                     });
                     await addLead(tx, created.id);
                 } else if (sp.email) {
@@ -527,15 +525,11 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     await refuseTreehouseAdd();
                     if (joinsWithTreehouseSignIn(child.email)) throw new IntakeError("treehouse_account", TREEHOUSE_SIGN_IN_REFUSAL, ["children"]);
                     if (child.email) await removeAliasesForSignInEmail(tx, child.email, personActor(userId), "intake_add_member");
-                    await tx.person.create({
-                        data: {
-                            id: await mintPersonId(tx),
-                            householdId,
-                            name: newChildName,
-                            ...(child.email && { email: child.email.toLowerCase() }),
-                            ...normalizeAdultDob(child.dob, today),
-                            allergies: child.allergies ?? null,
-                        },
+                    await createPersonInHousehold(tx, householdId, {
+                        name: newChildName,
+                        ...(child.email && { email: child.email.toLowerCase() }),
+                        ...normalizeAdultDob(child.dob, today),
+                        allergies: child.allergies ?? null,
                     });
                 }
             }
@@ -625,9 +619,10 @@ export async function submitIntake(userId: number) {
                 ? new IntakeError("no_adult_lead", NO_ADULT_LEAD_REFUSAL)
                 : new IntakeError("own_age_unknown", ADD_OWN_AGE_TO_APPLY, ["primaryParent"]);
         }
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: process.id, ...fromWhere("INTAKE") },
-            data: { status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+            data: { status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, submittedAt: now },
         });
         if (count !== 1) throw new IntakeError("no_process", "No application is awaiting your information.");
 

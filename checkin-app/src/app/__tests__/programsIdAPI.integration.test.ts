@@ -14,6 +14,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings, setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { ORG_DOMAIN } from '@/lib/config';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
 
@@ -58,9 +59,7 @@ describe('Individual Program API Integration Tests', () => {
         const existingUserIds = existingUsers.map(u => u.id);
         const existingHouseholdIds = existingUsers.map(u => u.householdId);
 
-        await prisma.orgMembership.deleteMany({
-            where: { householdId: { in: existingHouseholdIds } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: existingHouseholdIds } });
 
         await fixtureClient.programParticipant.deleteMany({
             where: { personId: { in: existingUserIds } }
@@ -179,9 +178,7 @@ describe('Individual Program API Integration Tests', () => {
         const existingUserIds = [adminId, leadId, commonId, memberId, enrolledId, parentId, siblingId];
 
         if (memberHouseholdId) {
-            await prisma.orgMembership.deleteMany({
-                where: { householdId: memberHouseholdId }
-            });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: memberHouseholdId });
         }
 
         const validProgramIds = [publicProgramId, orgMemberOnlyProgramId, publicMemberOnlyProgramId].filter(id => id !== undefined);
@@ -650,7 +647,7 @@ describe('Individual Program API Integration Tests', () => {
                                 orgMembership: {
                                     create: {
                                         status: 'NONE',
-                                        processes: { create: { kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', paidAt: paidBeforeWindow, stageEnteredAt: paidBeforeWindow, appliesToYear: boundary.getUTCFullYear() - 1 } },
+                                        processes: { create: { kind: 'INITIAL', membershipYear: boundary.getUTCFullYear() - 1, status: 'PENDING_BG_CLEARANCE', paidAt: paidBeforeWindow, stageEnteredAt: paidBeforeWindow, appliesToYear: boundary.getUTCFullYear() - 1 } },
                                     },
                                 },
                             },
@@ -664,7 +661,7 @@ describe('Individual Program API Integration Tests', () => {
 
             afterAll(async () => {
                 await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: paidPendingHouseholdId } } });
-                await prisma.orgMembership.deleteMany({ where: { householdId: paidPendingHouseholdId } });
+                await deleteMembershipsWithDependents(fixtureClient, { householdId: paidPendingHouseholdId });
                 await prisma.person.deleteMany({ where: { id: paidPendingId } });
             });
 

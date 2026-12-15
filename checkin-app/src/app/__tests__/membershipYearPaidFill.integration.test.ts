@@ -5,6 +5,8 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { membershipYearLabel } from '@/lib/programYear';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 /** Runs the migration's own fill, extracted between its markers. */
 const MIGRATION_SQL = path.join(
@@ -52,7 +54,7 @@ describe('membership year fill for paid rows', () => {
     let boundaryBefore: Date | null = null;
     // One membership per row: a membership holds only one in-flight application.
     const add = async (data: Omit<Prisma.OrgMembershipProcessUncheckedCreateInput, 'orgMembershipId'>) =>
-        fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: await newMembership(), ...data } });
+        fixtureClient.orgMembershipProcess.create({ data: { membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: await newMembership(), ...data } });
     const yearOf = async (id: number) =>
         (await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id } })).appliesToYear;
 
@@ -67,7 +69,7 @@ describe('membership year fill for paid rows', () => {
 
     afterEach(async () => {
         await prisma.orgMembershipProcess.deleteMany({ where: taggedWhere });
-        await prisma.orgMembership.deleteMany({ where: { household: { name: { startsWith: TAG } } } });
+        await deleteMembershipsWithDependents(fixtureClient, { household: { name: { startsWith: TAG } } });
         await prisma.household.deleteMany({ where: { name: { startsWith: TAG } } });
     });
 
@@ -93,6 +95,7 @@ describe('membership year fill for paid rows', () => {
             data: moments.map((paidAt) => ({
                 orgMembershipId: membershipId,
                 kind: 'RENEWAL' as const,
+                membershipYear: TEST_MEMBERSHIP_YEAR,
                 status: 'BLOCKED' as const,
                 stageEnteredAt: new Date(Date.UTC(2020, 5, 15)),
                 paidAt,

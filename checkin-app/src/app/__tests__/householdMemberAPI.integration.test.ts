@@ -11,6 +11,7 @@ import prisma from '@/lib/prisma';
 import { AGE_REQUIRED_REFUSAL } from '@/lib/person/adultDob';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -34,9 +35,7 @@ describe('Household Member API Integration Tests', () => {
         const existingUserIds = existingUsers.map(u => u.id);
         const existingHouseholdIds = existingUsers.map(u => u.householdId).filter(id => id !== null) as number[];
 
-        await prisma.orgMembership.deleteMany({
-            where: { householdId: { in: existingHouseholdIds } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: existingHouseholdIds } });
         
         await prisma.auditLog.deleteMany({
             where: { actorId: { in: existingUserIds } }
@@ -89,9 +88,7 @@ describe('Household Member API Integration Tests', () => {
         const currentIds = [testLeadId, testMemberId, testNonLeadId, testOtherMemberId];
         const validHouseholdIds = [householdId, otherHouseholdId];
 
-        await prisma.orgMembership.deleteMany({
-            where: { householdId: { in: validHouseholdIds } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: validHouseholdIds } });
         
         await prisma.auditLog.deleteMany({
             where: { actorId: { in: currentIds } }

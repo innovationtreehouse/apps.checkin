@@ -13,6 +13,8 @@ export const TOOL_SELECT = { id: true, name: true, safetyGuide: true } as const;
 
 export const TOOL_NAME_REQUIRED = "Tool name is required";
 
+export const TOOL_UNNAMED = "This tool has no name; rename it first";
+
 /** True for a name a tool may carry: a string with something besides spaces. */
 export const isToolName = (name: unknown): name is string => typeof name === "string" && name.trim() !== "";
 

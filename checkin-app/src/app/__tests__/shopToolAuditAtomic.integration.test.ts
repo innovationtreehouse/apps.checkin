@@ -97,6 +97,7 @@ describe('tool writes commit with their audit row', () => {
                 actorId,
                 actorSystem: null,
                 action: 'EDIT',
+                oldData: { name: TOOL_NAME },
                 newData: { id: toolId, name: `${TOOL_NAME} edited`, safetyGuide: null },
             }),
         ]);

@@ -19,11 +19,12 @@ import { join, relative, sep } from 'node:path';
  * that notices.
  *
  * WHAT COUNTS AS A SITE:
- *   1. `prisma|tx|db . person . create|upsert (` whose `data:` (for upsert, its
+ *   1. `prisma|tx|db . person . create|upsert (`, or the household commands'
+ *      `people(tx) . create|upsert (` (lib/person/householdCommands.ts), whose `data:` (for upsert, its
  *      `create:`) object does not mention `mintPersonId`. Asserting on the
  *      HELPER NAME rather than on the presence of an `id:` key is the same cost
  *      and also catches `id: someOtherNumber`.
- *   2. `prisma|tx|db . person . createMany|createManyAndReturn (` — ALWAYS a
+ *   2. The same receivers' `createMany|createManyAndReturn (` — ALWAYS a
  *      violation, payload unexamined. One `data:` array, one statement, no
  *      per-row hook: there is no way to give each row its own minted id in
  *      place, so the call shape itself is the finding and the fix is to convert
@@ -143,7 +144,7 @@ function captureObject(s: string, from: number): { text: string; end: number } |
     return null;
 }
 
-const CREATE_RE = /\b(?:prisma|tx|db)\.person\.(create|createMany|createManyAndReturn|upsert)\s*\(/g;
+const CREATE_RE = /\b(?:(?:prisma|tx|db)\.person|people\(\w+\))\.(create|createMany|createManyAndReturn|upsert)\s*\(/g;
 // The one nesting through which a Person could be created without person.create.
 const NESTED_RE = /\bhouseholdMembers\s*:\s*\{\s*create\b/g;
 const MINTED_RE = /mintPersonId/;
@@ -223,6 +224,8 @@ describe('Person id mint guard', () => {
             ['an unminted upsert create-branch is a violation', 'await tx.person.upsert({ where: { email }, update: {}, create: { name } });', true],
             ['a nested householdMembers create is a violation', 'await tx.household.create({ data: { householdMembers: { create: { name } } } });', true],
             ['a minted create is clean', 'await tx.person.create({ data: { id: await mintPersonId(tx), name } });', false],
+            ["an unminted create through the household commands' writer is a violation", 'return people(tx).create({ data: { ...data, householdId } });', true],
+            ["a minted create through the household commands' writer is clean", 'return people(tx).create({ data: { ...data, id: await mintPersonId(tx), householdId } });', false],
             ['a minted upsert is clean', 'await tx.person.upsert({ where: { email }, update: {}, create: { id: await mintPersonId(tx) } });', false],
             ['a createMany in a COMMENT is not a site', '// await tx.person.createMany({ data: rows });', false],
         ];

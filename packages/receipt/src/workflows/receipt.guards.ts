@@ -1,5 +1,3 @@
-import type { ReceiptEvent } from './receipt.events';
-
 export type ReceiptMachineContext = {
   detailsMissing: boolean;
   isDuplicate: boolean;
@@ -24,16 +22,15 @@ export const NEUTRAL_CONTEXT: ReceiptMachineContext = {
   needsFinancialReview: false,
 };
 
-type GuardArgs = { context: ReceiptMachineContext; event: ReceiptEvent };
-
+/** The checks `RUN_PIPELINE` runs, in its order: pure predicates over the facts the flow gathers. */
 export const receiptGuards = {
   // A receipt without its retailer, date or total goes back to its submitter before any other check.
-  detailsMissing:       ({ context }: GuardArgs) => context.detailsMissing,
-  isDuplicate:         ({ context }: GuardArgs) => context.isDuplicate,
-  mathInvalid:          ({ context }: GuardArgs) => !context.mathValid,
+  detailsMissing:       (context: ReceiptMachineContext) => context.detailsMissing,
+  isDuplicate:          (context: ReceiptMachineContext) => context.isDuplicate,
+  mathInvalid:          (context: ReceiptMachineContext) => !context.mathValid,
   // Email cannot carry reimbursement, in-kind or donor, and OCR output is a proposal, so a mailed
   // or machine-read receipt waits for its uploader to confirm it.
-  needsSubmitterReview: ({ context }: GuardArgs) =>
+  needsSubmitterReview: (context: ReceiptMachineContext) =>
     (context.cameByEmail || context.readByOcr || context.needsReimbursement) && !context.submitterReviewed,
-  needsFinancialReview: ({ context }: GuardArgs) => !context.financialApproved && context.needsFinancialReview,
+  needsFinancialReview: (context: ReceiptMachineContext) => !context.financialApproved && context.needsFinancialReview,
 };

@@ -24,6 +24,7 @@ import { outreachOutboxKey } from '@/lib/outreach/outbox';
 import { retryProblem } from '@/lib/problems';
 import { notRenewingTargetYear } from '@/lib/membership/notRenewing';
 import { unfinishedSends, UNFINISHED_IDLE_MS } from '@/lib/outreach/unfinished';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn() }));
@@ -78,7 +79,7 @@ async function wipeHouseholds() {
     const ids = hhs.map((h) => h.id);
     if (ids.length) {
         await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
     }
@@ -513,7 +514,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         await prisma.orgMembership.update({ where: { householdId: noted.id }, data: { notRenewingYear: year } });
         const renewedMembership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: renewed.id } });
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: renewedMembership.id, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: year },
+            data: { orgMembershipId: renewedMembership.id, kind: 'RENEWAL', membershipYear: year, status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: year },
         });
         await prisma.person.updateMany({ where: { householdId: unled.id }, data: { isHouseholdLead: false } });
 

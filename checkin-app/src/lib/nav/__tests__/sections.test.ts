@@ -113,7 +113,6 @@ const TABS: Record<string, string[][]> = {
     ["/membership-ops/households"],
     ["/membership-ops/volunteer-memberships"],
     ["/membership-ops/applications"],
-    ["/membership-ops/applications-with-no-year"],
     ["/membership-ops/review"],
     ["/membership-ops/roles"],
   ],

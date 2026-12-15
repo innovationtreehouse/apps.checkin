@@ -2,8 +2,8 @@ import type { Prisma } from "@/generated/prisma/client";
 import { personActor } from "@/lib/auditActor";
 import { withTx, type DbClient } from "@/lib/db-client";
 import { addFoundingHouseholdLead } from "@/lib/household/leads";
-import { mintPersonId } from "@/lib/person/mintId";
 import { familyName } from "@/lib/person/name";
+import { createPersonInHousehold } from "@/lib/person/householdCommands";
 
 export type OwnHouseholdPerson = Omit<Prisma.PersonCreateManyInput, "id" | "householdId">;
 
@@ -19,7 +19,7 @@ export async function createInOwnHousehold(db: DbClient, data: OwnHouseholdPerso
         const household = await tx.household.create({
             data: { name: family ? `${family} Household` : "Household" },
         });
-        return tx.person.create({ data: { ...data, id: await mintPersonId(tx), householdId: household.id } });
+        return createPersonInHousehold(tx, household.id, data);
     });
     await addFoundingHouseholdLead(db, person.householdId, person.id);
     return person;

@@ -2,6 +2,7 @@ import prisma from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
 import { GET } from "../api/cron/post-event/route";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
+import { deleteMembershipsWithDependents } from "@/test-helpers/membershipCleanup";
 
 jest.mock("@/lib/email", () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -22,7 +23,7 @@ describe("GET /api/cron/post-event", () => {
         // households first or Membership_householdId_fkey (RESTRICT) blocks the delete.
         await prisma.backgroundCheckAttestation.deleteMany({ where: { process: { orgMembership: { household: { householdMembers: { none: {} } } } } } });
         await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { household: { householdMembers: { none: {} } } } } });
-        await prisma.orgMembership.deleteMany({ where: { household: { householdMembers: { none: {} } } } });
+        await deleteMembershipsWithDependents(fixtureClient, { household: { householdMembers: { none: {} } } });
         await prisma.household.deleteMany({ where: { householdMembers: { none: {} } } });
         jest.clearAllMocks();
     });

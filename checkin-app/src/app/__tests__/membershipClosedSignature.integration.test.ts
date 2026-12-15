@@ -20,6 +20,8 @@ import { createRequest, getEmbeddedSignUrl, getRequestStatus } from '@/lib/membe
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/contract/zohoClient', () => ({
     getAccessToken: jest.fn().mockResolvedValue('test-token'),
@@ -50,6 +52,7 @@ async function closedApplication(data: Record<string, unknown> = {}) {
         data: {
             orgMembershipId: membership.id,
             kind: 'INITIAL',
+            membershipYear: TEST_MEMBERSHIP_YEAR,
             status: 'PENDING_EXTERNAL_ACTION',
             zohoEnvelopeId: requestId,
             zohoActionId: `act-${requestId}`,
@@ -69,7 +72,7 @@ async function openApplication(data: Record<string, unknown> = {}) {
     const lead = await makePerson('lead', { householdId: household.id, isHouseholdLead: true });
     const requestId = `zoho-${crypto.randomUUID()}`;
     const process = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: requestId, zohoActionId: `act-${requestId}`, zohoSignerPersonId: lead.id, ...data },
+        data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: requestId, zohoActionId: `act-${requestId}`, zohoSignerPersonId: lead.id, ...data },
     });
     const board = await makePerson('board');
     return { processId: process.id, requestId, leadId: lead.id, boardId: board.id, membershipId: membership.id };
@@ -80,7 +83,7 @@ async function deny(membershipId: number, boardId: number) {
     const actor = personActor(boardId);
     await prisma.$transaction(async (tx) => {
         const open = await lockOpenApplications(tx, membershipId);
-        await apply(tx, HOUSEHOLD, membershipId, 'deny', { actor, reason: 'test deny' });
+        await apply(tx, HOUSEHOLD, { id: membershipId }, 'deny', { actor, reason: 'test deny' });
         await closeHouseholdApplications(tx, open, actor, 'deny');
     });
 }
@@ -88,7 +91,7 @@ async function deny(membershipId: number, boardId: number) {
 /** The board's deny, then its restore, which closes nothing. */
 async function denyThenRestore(membershipId: number, boardId: number) {
     await deny(membershipId, boardId);
-    await apply(prisma, HOUSEHOLD, membershipId, 'restore', { actor: personActor(boardId), reason: 'test restore' });
+    await apply(prisma, HOUSEHOLD, { id: membershipId }, 'restore', { actor: personActor(boardId), reason: 'test restore' });
 }
 
 const deniedActivity = (processId: number) => prisma.paymentException.count({ where: { kind: 'DENIED_HOUSEHOLD_ACTIVITY', processId } });
@@ -111,7 +114,7 @@ async function wipe() {
     await prisma.orgMembershipProcess.deleteMany({
         where: { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }, { subjectPerson: { email: { contains: TAG } } }] },
     });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }
@@ -203,7 +206,7 @@ describe('a signature that lands while the application is closed', () => {
         const board = await makePerson('board');
         const requestId = `zoho-${crypto.randomUUID()}`;
         const process = await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', status: 'PENDING_EXTERNAL_ACTION', subjectPersonId: subject.id, zohoEnvelopeId: requestId, zohoActionId: `act-${requestId}` },
+            data: { kind: 'PERSON_AGREEMENT', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', subjectPersonId: subject.id, zohoEnvelopeId: requestId, zohoActionId: `act-${requestId}` },
         });
         await archiveApplication(process.id, board.id);
         mockGetRequestStatus.mockResolvedValue('completed');
@@ -294,7 +297,7 @@ describe('a signature that lands while the application is closed', () => {
             const refundClose = await prisma.auditLog.findFirst({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: processId }, orderBy: { id: 'desc' } });
             expect(normalizeAuditData(refundClose?.newData)).toMatchObject({ status: 'ARCHIVED', refundRecorded: true, closeReason: 'household denied' });
 
-            await apply(prisma, HOUSEHOLD, membershipId, 'restore', { actor: personActor(boardId), reason: 'test restore' });
+            await apply(prisma, HOUSEHOLD, { id: membershipId }, 'restore', { actor: personActor(boardId), reason: 'test restore' });
             mockGetRequestStatus.mockResolvedValue('completed');
             await expect(unarchiveApplication(processId, boardId)).resolves.toEqual({ status: 'PENDING_EXTERNAL_ACTION' });
 

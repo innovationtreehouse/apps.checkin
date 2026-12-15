@@ -13,6 +13,8 @@ import { peopleOwingCheck, peopleWithDisputedCheck } from '@/lib/membership/comp
 import { loadCompliancePolicy, type CompliancePolicy } from '@/lib/membership/compliance/policy';
 import { blanketStampedChecks, mergeInheritedChecks } from '@/lib/membership/compliance/unnamedChecks';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 const TAG = 'compliance-report-lib-test';
 const TODAY = new Date('2026-11-30T00:00:00.000Z');
@@ -57,7 +59,7 @@ async function cleanup() {
     await prisma.program.deleteMany({ where: programs });
     await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: hhIds } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
 }
@@ -87,7 +89,7 @@ describe('compliance report library', () => {
         id.revokedHh = (await makeHousehold('revoked', 'REVOKED')).householdId;
         const stuck = await makeHousehold('stuck', 'NONE');
         id.stuckHh = stuck.householdId;
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: stuck.membershipId, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: stuck.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE' } });
 
         // Program people in a non-member household: unchecked, no DOB, and fresh.
         const programHh = await makeHousehold('program');
@@ -109,7 +111,7 @@ describe('compliance report library', () => {
         id.alex = await makePerson('alex', stamped.householdId, { lead: true, lastBackgroundCheck: CLEARED_AT });
         id.sam = await makePerson('sam', stamped.householdId, { lead: true, lastBackgroundCheck: CLEARED_AT });
         const cleared = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: stamped.membershipId, kind: 'INITIAL', status: 'PENDING_PAYMENT', bgConsentAt: CLEARED_AT, bgClearedAt: CLEARED_AT },
+            data: { orgMembershipId: stamped.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', bgConsentAt: CLEARED_AT, bgClearedAt: CLEARED_AT },
         });
         id.clearedProcess = cleared.id;
         await prisma.auditLog.create({ data: { actorId: id.alex, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: cleared.id, newData: { bgConsentAt: true } } });

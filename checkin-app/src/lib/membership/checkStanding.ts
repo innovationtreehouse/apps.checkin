@@ -2,9 +2,9 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import prisma from "@/lib/prisma";
 import { householdLeadsWhere } from "@/lib/household/leads";
-import { personBgOpen, type ProcessStatus } from "@/lib/membership/lifecycle";
+import { householdYear, personBgOpen, type ProcessStatus } from "@/lib/membership/lifecycle";
 import { bgThresholdForYear } from "@/lib/membership/renewal";
-import { applicationYear } from "@/lib/programYear";
+import { liveMembershipYear } from "@/lib/programYear";
 
 /**
  * A person's background-check standing, derived from their own check reviews
@@ -115,13 +115,18 @@ export async function checkValidFor(year: number | null, db: DbClient = prisma):
  * the year it was opened for.
  */
 export async function checkValidForApplication(
-    app: { appliesToYear: number | null; membershipYear: number | null; createdAt: Date },
+    app: { id: number; kind: string; appliesToYear: number | null; membershipYear: number | null },
     db: DbClient = prisma,
 ): Promise<Date | null> {
     const settings = await bgPolicy(db);
+    return bgThresholdForYear(settings?.orgMembershipYearBoundary ?? null, settings?.bgRecheckMonths, app.appliesToYear ?? householdYear(app));
+}
+
+/** checkValidFor the live year on `today`, an org calendar day: for a household with no open application. */
+export async function checkValidForLiveYear(today: Date, db: DbClient = prisma): Promise<Date | null> {
+    const settings = await bgPolicy(db);
     const boundary = settings?.orgMembershipYearBoundary ?? null;
-    const year = app.appliesToYear ?? applicationYear(app, boundary);
-    return bgThresholdForYear(boundary, settings?.bgRecheckMonths, year);
+    return bgThresholdForYear(boundary, settings?.bgRecheckMonths, liveMembershipYear(boundary, today));
 }
 
 /** Each open or blocked check review naming one of `personIds`, keyed by subject. */

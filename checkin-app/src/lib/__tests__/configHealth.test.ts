@@ -174,8 +174,19 @@ describe("emailAddressChecks", () => {
         return check;
     };
 
-    it("selects exactly the five addresses", () => {
-        expect(Object.keys(REQUIRED_EMAIL_SELECT).sort()).toEqual(FIELDS.map(([, field]) => field).sort());
+    const BOUNCED = ["financeAlertEmailBouncedAt", "boardEmailBouncedAt", "sysadminEmailBouncedAt", "bgReviewerEmailBouncedAt"];
+
+    it("selects exactly the five addresses and the four lists' bounced marks", () => {
+        expect(Object.keys(REQUIRED_EMAIL_SELECT).sort()).toEqual([...FIELDS.map(([, field]) => field), ...BOUNCED].sort());
+    });
+
+    it.each(FIELDS.slice(0, 4).map(([id, , label], i) => [id, BOUNCED[i], label] as const))("%s fails while %s is set, naming it bounced", (id, bounced, label) => {
+        const check = emailAddressChecks({ ...ALL_SET, [bounced]: new Date() }).find((c) => c.id === id);
+        expect(check?.ok).toBe(false);
+        expect(check?.detail).toContain("BOUNCED");
+        expect(check?.detail).toContain(label);
+        expect(check?.href).toBe("/settings/email");
+        expect(emailAddressChecks({ ...ALL_SET, [bounced]: new Date() }).filter((c) => !c.ok)).toHaveLength(1);
     });
 
     it.each(FIELDS)("%s fails when %s is unset, naming the field and linking to Settings → Email", (id, field, label) => {

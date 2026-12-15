@@ -95,7 +95,7 @@ describe('household events', () => {
     it.each(cases)('$event from $state', async ({ event, state }) => {
         seed(state);
         const to = HOUSEHOLD.events[event].to;
-        const result = await apply(prisma, HOUSEHOLD, 1, event, { actor, reason: 'test' });
+        const result = await apply(prisma, HOUSEHOLD, { id: 1 }, event, { actor, reason: 'test' });
 
         const outcome = OUTCOMES[event][state];
         if (outcome === 'refused') {
@@ -114,7 +114,7 @@ describe('household events', () => {
 
     it("an ACTIVE household's renewal converging is a success that writes nothing", async () => {
         seed('ACTIVE');
-        const result = await apply(prisma, HOUSEHOLD, 1, 'converge', { actor, reason: 'renewal' });
+        const result = await apply(prisma, HOUSEHOLD, { id: 1 }, 'converge', { actor, reason: 'renewal' });
         expect(result).toEqual({ applied: true, moved: false, from: 'ACTIVE', to: 'ACTIVE' });
         expect(mockTable.audit).toHaveLength(0);
         expect(applyDenial).not.toHaveBeenCalled();
@@ -125,14 +125,14 @@ describe('household events', () => {
         mockTable.beforeUpdate = (row) => {
             row.status = 'DENIED';
         };
-        const result = await apply(prisma, HOUSEHOLD, 1, 'revoke', { actor, reason: 'test' });
+        const result = await apply(prisma, HOUSEHOLD, { id: 1 }, 'revoke', { actor, reason: 'test' });
         expect(result).toEqual({ applied: false, at: 'DENIED' });
         expect(mockTable.audit).toHaveLength(0);
     });
 
     it('writes the audit row with the old and new status and the reason, under the household', async () => {
         seed('ACTIVE');
-        await apply(prisma, HOUSEHOLD, 1, 'revoke', { actor, reason: 'payment lapsed' });
+        await apply(prisma, HOUSEHOLD, { id: 1 }, 'revoke', { actor, reason: 'payment lapsed' });
         expect(mockTable.audit).toEqual([
             {
                 ...actor,
@@ -150,7 +150,7 @@ describe('household events', () => {
 describe('entering DENIED', () => {
     it.each<HouseholdStatus>(['NONE', 'ACTIVE', 'REVOKED'])('applies the denial inside the same transaction, from %s', async (from) => {
         seed(from);
-        await apply(prisma, HOUSEHOLD, 1, 'deny', { actor, reason: 'test' });
+        await apply(prisma, HOUSEHOLD, { id: 1 }, 'deny', { actor, reason: 'test' });
         expect(applyDenial).toHaveBeenCalledTimes(1);
         expect(applyDenial).toHaveBeenCalledWith(mockTable.tx, 7, actor);
     });
@@ -161,13 +161,13 @@ describe('entering DENIED', () => {
         ['restore', 'DENIED'],
     ])('applies no denial on %s from %s', async (event, from) => {
         seed(from);
-        await apply(prisma, HOUSEHOLD, 1, event, { actor, reason: 'test' });
+        await apply(prisma, HOUSEHOLD, { id: 1 }, event, { actor, reason: 'test' });
         expect(applyDenial).not.toHaveBeenCalled();
     });
 
     it('writes only the status on restore, so check reviews the denial closed stay closed', async () => {
         seed('DENIED');
-        await apply(prisma, HOUSEHOLD, 1, 'restore', { actor, reason: 'test' });
+        await apply(prisma, HOUSEHOLD, { id: 1 }, 'restore', { actor, reason: 'test' });
         expect(mockTable.audit.map((a) => a.tableName)).toEqual(['OrgMembership']);
     });
 
@@ -176,7 +176,7 @@ describe('entering DENIED', () => {
         mockTable.beforeUpdate = (row) => {
             row.status = 'REVOKED';
         };
-        expect(await apply(prisma, HOUSEHOLD, 1, 'deny', { actor, reason: 'test' })).toEqual({ applied: false, at: 'REVOKED' });
+        expect(await apply(prisma, HOUSEHOLD, { id: 1 }, 'deny', { actor, reason: 'test' })).toEqual({ applied: false, at: 'REVOKED' });
         expect(applyDenial).not.toHaveBeenCalled();
     });
 });

@@ -108,12 +108,6 @@ describe("agreementHandledForYearWhere — what the guard counts as handled for 
             ],
         });
     });
-
-    it("counts an agreement stored without a year as 2026", () => {
-        expect(agreementHandledForYearWhere(5, 2026).OR).toContainEqual(
-            { status: { in: ["ACTIVE", "ARCHIVED"] }, OR: [{ membershipYear: 2026 }, { membershipYear: null }] },
-        );
-    });
 });
 
 describe("closePersonAgreementOnLead — a new lead signs the household agreement instead", () => {

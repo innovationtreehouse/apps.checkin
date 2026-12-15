@@ -128,8 +128,8 @@ _**But payment-reconciliation is NOT a gap** — V5 found checkin already ships 
 
 ### A10. Receipt intake  (receipt-app)
 1. ✅ Upload receipt jpg/gif/pdf/text + blob store (#1265) — `packages/receipt/src/services/receiptService.ts:960`, `packages/receipt/src/lib/insert.ts:92`
-2. ✅ **Duplicate detection** (file-hash) → `duplicate_flagged` → **human-clear queue** (exception screen) (#1265, #2461) — `packages/receipt/src/lib/receipt-flow.ts:102`, `packages/receipt/src/workflows/receipt.machine.ts:65`
-3. ✅ OCR extract lines/price/qty/supplier/tax/shipping (ocr-function; interim = manual entry) → exception: **retry-OCR** (#1266) — `packages/receipt/src/workflows/receipt.machine.ts:58`, `packages/receipt/src/services/receiptService.ts:1145`
+2. ✅ **Duplicate detection** (file-hash) → `duplicate_flagged` → **human-clear queue** (exception screen) (#1265, #2461) — `packages/receipt/src/lib/receipt-flow.ts:102`, `packages/receipt/src/workflows/receipt.machine.ts`
+3. ✅ OCR extract lines/price/qty/supplier/tax/shipping (ocr-function; interim = manual entry) → exception: **retry-OCR** (#1266) — `packages/receipt/src/workflows/receipt.machine.ts`, `packages/receipt/src/services/receiptService.ts:1145`
 4. ✅ Financial approve/reject queue + submitter review + reimbursement + discard/resubmit/restart-flow (#1267, #2543) — `packages/receipt/src/services/receiptService.ts:1176` approve, `:1192` reject, `:1320` submitter confirm, `:1398` reimbursement, `:1165` discard, `:1310` resubmit, `:1470` restart; `/finance/review`
 5. 🟡 Carried Inventory-UNFINISHED gaps: manager-notify on new receipt (#3) is a nav count only (`packages/receipt/src/services/receiptService.ts:1649`), no email; no INDEX row · upload size / line-count cap ✅ (#7) — 10 MB file (`packages/receipt/src/lib/file-type.ts:2`), 413 past 11 MB body (`packages/receipt/src/routes/_shared.ts:7`), 200 lines (`packages/receipt/src/lib/schemas.ts:9`)
 6. ❌ **Card-statement ↔ receipt reconciliation** — "which transactions still lack a receipt" chase list (`FR8`, NOT in the port; today by hand + QB reconcile)

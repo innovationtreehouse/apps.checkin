@@ -1,5 +1,6 @@
 import { Prisma, type OrgMembershipProcess, type OrgMembershipProcessStatus } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
+import { recordBackgroundCheck } from "@/lib/person/backgroundCheckCommands";
 import { ServiceError } from "@checkin/component-kit";
 import { REVIEW_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { deliverOutbox, enqueueToHouseholdLeads, enqueueToList, withdrawOutbox } from "@/lib/emailOutbox";
@@ -19,6 +20,7 @@ import { householdLeadsWhere } from "@/lib/household/leads";
 import { lockPersonRows, lockProcessRows } from "@/lib/lockOrder";
 import { SIGN_IN_VERIFIED_PERSON } from "@/lib/person/filters";
 import { householdCheckStarted, jsonField, reviewHoldsRejection } from "@/lib/membership/checkStanding";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE, type GrantSubject, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
@@ -291,7 +293,8 @@ export async function attest(reviewerId: number, processId: number, input: Attes
         });
 
         if (input.result === "REJECT") {
-            const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...awaitingBgReview.where }, data: { status: "BLOCKED", stageEnteredAt: new Date() } });
+            const now = new Date();
+            const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...awaitingBgReview.where }, data: { status: "BLOCKED", stageEnteredAt: now, blockedAt: now } });
             if (!count) throw movedOn();
             await audit(tx, personActor(reviewerId), processId, { status: process.status }, { status: "BLOCKED", reason: "reviewer reject", subjectPersonId, ...(input.note ? { note: input.note } : {}) });
             return { status: "BLOCKED" as const, rejected: true as const, households };
@@ -312,6 +315,7 @@ export async function attest(reviewerId: number, processId: number, input: Attes
     const rejectedEmails: number[] = [];
     const result = await reviewTransaction(async (tx) => {
         const outcome = await decide(tx);
+        await refreshCheckGates(tx, outcome.households);
         if (outcome.reopened) reviewerEmails.push(...await notifyReviewers(tx));
         if (outcome.rejected) rejectedEmails.push(...await notifyBoardCheckRejected(tx, processId));
         return outcome;
@@ -381,9 +385,10 @@ async function nameSubject(tx: TxClient, reviewerId: number, processId: number, 
             throw new ReviewError("invalid_subject", `This person already has a background-check review of their own (#${other.id}). Review them there.`);
         }
         await tx.$queryRaw`SELECT id FROM "OrgMembershipProcess" WHERE id = ${other.id} FOR UPDATE`;
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: other.id, ...fromWhere("PENDING_BG_REVIEW"), attestations: { none: {} } },
-            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_BG_REVIEW", stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_BG_REVIEW", stageEnteredAt: now, archivedAt: now, archivedReason: "REVIEW_CLOSED" },
         });
         if (!count) throw movedOn();
         await audit(tx, personActor(reviewerId), other.id, { status: "PENDING_BG_REVIEW" }, { status: "ARCHIVED", action: "replaced by a check review", replacedByReviewId: processId });
@@ -459,7 +464,7 @@ async function switchRejectionToApprove(
     await tx.backgroundCheckAttestation.deleteMany({ where: { processId } });
     const { count } = await tx.orgMembershipProcess.updateMany({
         where: { id: processId, ...fromWhere("BLOCKED") },
-        data: { status: reviewStatus, bgClearedAt: null, stageEnteredAt: new Date() },
+        data: { status: reviewStatus, bgClearedAt: null, blockedAt: null, stageEnteredAt: new Date() },
     });
     if (!count) throw movedOn();
     await tx.backgroundCheckAttestation.create({
@@ -525,10 +530,17 @@ export async function dismissCheckStarted(processId: number, actorId: number, ra
     const actor = await loadReviewer(actorId);
     if (!actor || !canReviewBackgroundChecks(actor)) throw new ReviewError("not_reviewer", "Only a background-check reviewer or board member can dismiss a check review.");
 
+    const before = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, select: { orgMembershipId: true, subjectPersonId: true, requestedForHouseholdId: true } });
+    if (!before) throw new ReviewError("not_found", "Check review not found.");
+    const lockedHouseholds = await reviewHouseholds(prisma, before);
+
     const households = await reviewTransaction(async (tx) => {
+        // The households' membership rows before the review: the gate's writer below takes them.
+        await lockAndFindDeniedHousehold(tx, lockedHouseholds);
         await tx.$queryRaw`SELECT id FROM "OrgMembershipProcess" WHERE id = ${processId} FOR UPDATE`;
         const process = await tx.orgMembershipProcess.findUnique({ where: { id: processId }, include: { _count: { select: { attestations: true } } } });
         if (!process || process.kind !== "PERSON_BG") throw new ReviewError("not_found", "Check review not found.");
+        await throwIfMoved(tx, process, before.subjectPersonId, lockedHouseholds);
         if (!awaitingBgReview.has({ kind: process.kind, status: process.status, bgConsentAt: !!process.bgConsentAt, bgClearedAt: !!process.bgClearedAt })) {
             throw new ReviewError("wrong_phase", "Only a check review waiting with the check started can be dismissed.");
         }
@@ -541,10 +553,11 @@ export async function dismissCheckStarted(processId: number, actorId: number, ra
             select: { newData: true },
         });
         const closes = process.subjectPersonId === null || jsonField(created?.newData ?? null, "checkStarted") === true;
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...awaitingBgReview.where },
             data: closes
-                ? { status: "ARCHIVED", archivedFromStatus: "PENDING_BG_REVIEW", stageEnteredAt: new Date() }
+                ? { status: "ARCHIVED", archivedFromStatus: "PENDING_BG_REVIEW", stageEnteredAt: now, archivedAt: now, archivedReason: "REVIEW_CLOSED" }
                 : { bgConsentAt: null },
         });
         if (!count) throw movedOn();
@@ -555,7 +568,8 @@ export async function dismissCheckStarted(processId: number, actorId: number, ra
             { status: process.status, checkStarted: true },
             { checkStarted: false, action: "dismissed: opened by mistake", reason, ...(closes ? { status: "ARCHIVED" } : {}) },
         );
-        return reviewHouseholds(tx, process);
+        await refreshCheckGates(tx, lockedHouseholds);
+        return lockedHouseholds;
     });
     await settleAfterReview(households);
 }
@@ -583,7 +597,7 @@ export async function clearBackgroundCheck(
     const now = new Date();
     const subject = { personId: process.subjectPersonId, householdId: await applicantHousehold(tx, process) };
     await throwIfOwnHousehold(tx, actorId, subject, { lastBackgroundCheck: now.toISOString() });
-    await tx.person.update({ where: { id: process.subjectPersonId }, data: { lastBackgroundCheck: now } });
+    await recordBackgroundCheck(tx, process.subjectPersonId, now);
     const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...expected.where }, data: { bgClearedAt: now, status: "ACTIVE", stageEnteredAt: now } });
     if (!count) throw movedOn();
     await audit(tx, personActor(actorId), processId, { status: process.status }, { status: "ACTIVE", bgCleared: true, subjectPersonId: process.subjectPersonId });
@@ -739,9 +753,10 @@ export async function boardResetReview(processId: number, actorId: number, opts:
         await tx.backgroundCheckAttestation.deleteMany({ where: { processId } });
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...(blocked ? fromWhere("BLOCKED") : awaitingBgReview.where) },
-            data: { status: reviewStatus, bgClearedAt: null, stageEnteredAt: new Date(), ...(clearsSubject ? { subjectPersonId: null } : {}) },
+            data: { status: reviewStatus, bgClearedAt: null, blockedAt: null, stageEnteredAt: new Date(), ...(clearsSubject ? { subjectPersonId: null } : {}) },
         });
         if (!count) throw movedOn();
+        await refreshCheckGates(tx, households);
         await audit(
             tx,
             personActor(actorId),
@@ -823,11 +838,13 @@ async function closeAsWrongPerson(process: OrgMembershipProcess, actorId: number
         await throwIfDenied(tx, fresh, households, "closed");
         await throwIfActorJoined(tx, actorId, households, "close");
         if (!personBgOpen.has({ status: fresh.status })) throw new ReviewError("wrong_phase", "Only an open check review can be closed as opened for the wrong person.");
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere(fresh.status) },
-            data: { status: "ARCHIVED", archivedFromStatus: fresh.status, stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: fresh.status, stageEnteredAt: now, archivedAt: now, archivedReason: "WRONG_PERSON" },
         });
         if (!count) throw movedOn();
+        await refreshCheckGates(tx, households);
         await audit(tx, personActor(actorId), processId, { status: fresh.status }, { status: "ARCHIVED", action: WRONG_PERSON_CLOSE, reason });
     });
     await settleAfterReview(households);
@@ -896,9 +913,10 @@ export async function boardReopenWrongPersonClose(processId: number, actorId: nu
         }
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("ARCHIVED") },
-            data: { status: target, archivedFromStatus: null, stageEnteredAt: new Date() },
+            data: { status: target, archivedFromStatus: null, stageEnteredAt: new Date(), archivedAt: null, archivedReason: null },
         });
         if (!count) throw movedOn();
+        await refreshCheckGates(tx, households);
         await audit(tx, personActor(actorId), processId, { status: "ARCHIVED" }, { status: target, unarchived: true, action: WRONG_PERSON_REOPEN, reason });
         return target;
     });
