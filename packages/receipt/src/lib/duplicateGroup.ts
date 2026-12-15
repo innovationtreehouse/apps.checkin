@@ -1,4 +1,4 @@
-import { db, type Db } from "../db";
+import { db, type Db, type Tx } from "../db";
 import { Prisma } from "../generated/prisma/client";
 import { day, describeKept, describeReceipt, REJECTED_AS_COPY } from "./describeReceipt";
 import { BODY_COPY_DISCARDED } from "./receipt-flow";
@@ -10,7 +10,7 @@ export type DuplicateMember = { id: string; state: string; label: string; copyOf
 export type DuplicateGroup = { members: DuplicateMember[]; dismissed: string[] };
 
 type Node = { id: string; state: string; uploadedAt: Date; pushedAt: Date | null };
-type Client = Db | Prisma.TransactionClient;
+type Client = Db | Tx;
 
 const isLive = (n: Pick<Node, "state">) => n.state !== "discarded";
 const byUpload = (a: Node, b: Node) => a.uploadedAt.getTime() - b.uploadedAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

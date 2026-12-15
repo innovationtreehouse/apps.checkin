@@ -4,8 +4,7 @@
 // deferred one as its sender now, or discards it with a reason. Finance also keeps the ignore
 // list of files intake skips. Every view of a held file and every action is audited.
 import { z } from "zod";
-import { db } from "../db";
-import type { Prisma } from "../generated/prisma/client";
+import { db, type Db, type Tx } from "../db";
 import type { ReceiptPrincipal } from "../contract";
 import { getOrgId, ports, rawMailRetentionDays, requireActor } from "../runtime";
 import { copyExpired, intakeDeferred, isRefusalNote, MAIL_CATCH_UP_BUDGET_MS, MAIL_CATCH_UP_CAP, mailRunState, processCapturedMessage, startMailRun, STORED_STATUSES, type CapturedOutcome, type DmarcVerdict } from "./mailIntake";
@@ -32,20 +31,20 @@ const IGNORED_FIELDS = { id: true, orgId: true, fileHash: true, reason: true, ad
 export const CANNOT_ASSIGN = "This receipt can't be assigned to that email";
 export const CANNOT_REMEMBER = "Only mail whose sender check passed can be remembered as the assignee's address";
 
-type Tx = Prisma.TransactionClient | typeof db;
+type Client = Tx | Db;
 
 /** One audit row about a mail item; it belongs to no receipt, so the item id rides in valueBefore. A null actor is a system step. */
-export const auditItem = (tx: Tx, actor: ReceiptPrincipal | null, itemId: number, action: string, valueAfter: string | null = null) =>
+export const auditItem = (tx: Client, actor: ReceiptPrincipal | null, itemId: number, action: string, valueAfter: string | null = null) =>
   tx.receiptAuditLog.create({
     data: { receiptId: null, userId: actor?.id ?? null, username: actor?.name ?? null, action, fieldChanged: "mail_item", valueBefore: String(itemId), valueAfter },
   });
 
 /** One audit row about the ignore list; it belongs to no receipt, so no receipt's audit view returns it. */
-const auditIgnored = (tx: Tx, actor: ReceiptPrincipal, action: string, fieldChanged: string, valueBefore: string, valueAfter: string) =>
+const auditIgnored = (tx: Client, actor: ReceiptPrincipal, action: string, fieldChanged: string, valueBefore: string, valueAfter: string) =>
   tx.receiptAuditLog.create({ data: { receiptId: null, userId: actor.id, username: actor.name, action, fieldChanged, valueBefore, valueAfter } });
 
 /** Lists the file unless it already is; a new entry is audited against its source, `kind` and `sourceId`. */
-async function addIgnored(tx: Prisma.TransactionClient, actor: ReceiptPrincipal, fileHash: string, reason: string, kind: string, sourceId: string) {
+async function addIgnored(tx: Tx, actor: ReceiptPrincipal, fileHash: string, reason: string, kind: string, sourceId: string) {
   const orgId = await getOrgId();
   const added = await tx.receiptIgnoredFile.createMany({ data: [{ orgId, fileHash, reason, addedByUserId: actor.id }], skipDuplicates: true });
   if (added.count === 1) await auditIgnored(tx, actor, "file_ignored", kind, sourceId, reason);
@@ -143,7 +142,7 @@ export const mailQueueService = {
       await auditItem(db, actor, id, "mail_assign_refused");
       throw new ServiceError(403, "You cannot assign a receipt to yourself or your household");
     }
-    const auditClaim = (tx: Prisma.TransactionClient, newId: string) =>
+    const auditClaim = (tx: Tx, newId: string) =>
       tx.receiptAuditLog.create({
         data: { receiptId: newId, userId: actor.id, username: actor.name, action: release ? "mail_released" : "mail_assigned", fieldChanged: "mail_item", valueBefore: String(id) },
       });

@@ -6,16 +6,12 @@ const routed: ReadonlySet<string> = routedEvents(runPipeline);
 
 /**
  * The receipt machine's review artifact. The events `RUN_PIPELINE` picks among are drawn through
- * its choice points, not as edges of their own. A receipt is created in `uploaded`, or in
- * `ocr_queued` to be read.
+ * its choice points, not as edges of their own.
  */
 export const RECEIPT_SPEC: MachineSpec = {
   name: "receipt",
   title: "Receipt (ReceiptDetail.state)",
-  transitions: [
-    ...transitionsOf(receiptMachine).filter((t) => !routed.has(t.event)),
-    { from: "∅", to: "ocr_queued", event: "create", actor: "submitter", guardSite: "insertReceipt" },
-  ],
+  transitions: transitionsOf(receiptMachine).filter((t) => !routed.has(t.event)),
   allStates: ["∅", ...RECEIPT_STATES],
   initials: ["∅"],
   accepting: ["receipt_finalized", "discarded", "rejected"],

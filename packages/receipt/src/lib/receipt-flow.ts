@@ -1,7 +1,7 @@
 import { kindOf } from "@checkin/component-kit";
 import { CompletedReceiptSchema, type FinancialReviewReason } from "@checkin/receipt-types";
-import { db, type Db } from "../db";
-import type { Prisma, ReceiptOrgSettings } from "../generated/prisma/client";
+import { db, type Db, type Tx } from "../db";
+import type { ReceiptOrgSettings } from "../generated/prisma/client";
 import { ingestResultSchema } from "../contract";
 import { audit, CLEARED, logUnrecorded, ReceiptStateConflictError, receiptRepo, recordFailure, type Actor, type AuditEntry, type ReceiptMove, type ReceiptRow } from "../repositories/receipt";
 import { getOrgId, ports } from "../runtime";
@@ -88,7 +88,7 @@ export async function financialReviewReasons(row: ReceiptRow, settings: ReceiptO
  * The org's settings, created with defaults on first read. ON CONFLICT DO NOTHING (skipDuplicates)
  * lets concurrent first reads all succeed, where an upsert's find-then-create would race.
  */
-export async function getOrgSettings(orgId: string, client: Db | Prisma.TransactionClient = db): Promise<ReceiptOrgSettings> {
+export async function getOrgSettings(orgId: string, client: Db | Tx = db): Promise<ReceiptOrgSettings> {
   await client.receiptOrgSettings.createMany({ data: [{ orgId }], skipDuplicates: true });
   return client.receiptOrgSettings.findUniqueOrThrow({ where: { orgId } });
 }
@@ -168,7 +168,7 @@ export async function pushReceipt(receiptId: string, actor: Actor | null): Promi
 const pushFailed = (err: unknown) => ({ action: "push_failed", valueBefore: kindOf(err), valueAfter: err instanceof Error ? err.message : String(err) });
 
 /** Records a failed push inside its transaction; a write that fails here rolls back to the outer catch. */
-async function recordPushFailure(tx: Prisma.TransactionClient, receiptId: string, actor: Actor | null, err: unknown): Promise<void> {
+async function recordPushFailure(tx: Tx, receiptId: string, actor: Actor | null, err: unknown): Promise<void> {
   console.error(`[receipt] push failed for receipt ${receiptId}:`, err);
   await audit(tx, receiptId, actor, pushFailed(err));
   await recordFailure(tx, receiptId, err);
@@ -178,7 +178,7 @@ async function recordPushFailure(tx: Prisma.TransactionClient, receiptId: string
 const PUSH_LOCK_MS = 2 * 60_000;
 
 /** Sends the claimed receipt and stamps `pushedAt` in the claim's transaction. Throws on any failure. */
-async function deliver(tx: Prisma.TransactionClient, receiptId: string, orgId: string, actor: Actor | null): Promise<boolean> {
+async function deliver(tx: Tx, receiptId: string, orgId: string, actor: Actor | null): Promise<boolean> {
   await sendDonorSync(receiptId, actor);
   const row = await receiptRepo.find(receiptId, orgId);
   if (!row) throw new Error(`receipt ${receiptId} not found`);

@@ -5,9 +5,8 @@
 // key is fixed, so a second hand-over writes nothing, and a send that fails is the outbox's stuck
 // item. The host decides whether a copy reaches anyone.
 import { ServiceError } from "@checkin/component-kit";
-import { db } from "../db";
+import { db, type Tx } from "../db";
 import type { OutcomeMail, OutcomeNotice } from "../contract";
-import type { Prisma } from "../generated/prisma/client";
 import { withLivePeople } from "../lib/livePeople";
 import { getOrgId, outcomeMail } from "../runtime";
 
@@ -33,7 +32,7 @@ type Counts = { handedOver: number; failed: number };
 export const outcomeKey = (notice: Pick<OutcomeNotice, "receiptId" | "outcome">, to: Recipient): string => `receipt-outcome-${notice.receiptId}-${notice.outcome}-${to}`;
 
 /** Records the outcome's email as owed, inside the transition's transaction; a replay records nothing more. */
-export async function oweOutcomeNotice(tx: Prisma.TransactionClient, orgId: string, receiptId: string, outcome: OutcomeNotice["outcome"]): Promise<void> {
+export async function oweOutcomeNotice(tx: Tx, orgId: string, receiptId: string, outcome: OutcomeNotice["outcome"]): Promise<void> {
   await tx.receiptOutcomeNotice.createMany({ data: [{ orgId, receiptId, event: outcome }], skipDuplicates: true });
 }
 

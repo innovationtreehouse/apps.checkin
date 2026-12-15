@@ -8,10 +8,11 @@ import * as lifecycle from "@checkin/lifecycle";
 import type { Equal, Expect } from "@checkin/lifecycle";
 import type { ReceiptState } from "@checkin/receipt-types";
 import type { $Enums, Prisma } from "../generated/prisma/client";
+import type { Tx } from "../db";
 import type { Actor, AuditEntry } from "../repositories/receipt";
 
 /** The receipt client as the engine sees it. A receipt's moves word their own audit rows. */
-export type ReceiptEngine = { typeMap: Prisma.TypeMap; tx: Prisma.TransactionClient; actor: Actor | null; audit: never; record: AuditEntry };
+export type ReceiptEngine = { typeMap: Prisma.TypeMap; tx: Tx; actor: Actor | null; audit: never; record: AuditEntry };
 
 /** Every state, in the machine's order. */
 export const RECEIPT_STATES = [
@@ -51,7 +52,7 @@ const PIPELINE = ["uploaded", "flow_error"] as const satisfies readonly ReceiptS
 export type ReceiptStart = Extract<ReceiptState, "uploaded" | "ocr_queued">;
 
 /** Writes a move's audit row: the caller's wording, or the event and the states it left and entered. */
-async function writeReceiptAudit(tx: Prisma.TransactionClient, move: lifecycle.Move<ReceiptEngine>): Promise<void> {
+async function writeReceiptAudit(tx: Tx, move: lifecycle.Move<ReceiptEngine>): Promise<void> {
   if (typeof move.entity !== "string") throw new Error(`A receipt is keyed by its string id, not ${move.entity}.`);
   const entry: AuditEntry = move.record ?? { action: move.event, fieldChanged: "state", valueBefore: move.from, valueAfter: move.to };
   await tx.receiptAuditLog.create({ data: { receiptId: move.entity, userId: move.actor?.id ?? null, username: move.actor?.name ?? null, ...entry } });
@@ -64,7 +65,7 @@ const declaration = {
   scope: "orgId",
   mirror: "stage",
   states: RECEIPT_STATES,
-  create: { to: "uploaded", actor: "submitter" },
+  create: { to: ["uploaded", "ocr_queued"], actor: "submitter" },
   events: {
     // RUN_PIPELINE's destinations; the router picks one.
     routeToSubmitter:   { from: PIPELINE, to: "submitter_review", actor: "system" },

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { defineRouter, route } from '@checkin/lifecycle';
+import { create, defineRouter, route, transitionsOf } from '@checkin/lifecycle';
 import type { ReceiptState } from '@checkin/receipt-types';
 import { receiptMachine, type ReceiptEvent } from '../../workflows/receipt.machine';
 import { runPipeline } from '../../workflows/receipt.routing';
@@ -230,5 +230,16 @@ describe('email intake', () => {
 
   it('an uploaded receipt that owes nothing skips submitter_review', () => {
     expect(transition('uploaded', 'RUN_PIPELINE', { ...NEUTRAL_CONTEXT, cameByEmail: false })).toBe('receipt_finalized');
+  });
+});
+
+describe('creating a receipt', () => {
+  it('starts in uploaded, or in ocr_queued to be read', () => {
+    const starts = transitionsOf(receiptMachine).filter((t) => t.event === 'create').map((t) => t.to);
+    expect(starts).toEqual(['uploaded', 'ocr_queued']);
+  });
+
+  it('refuses any other start before touching the database', async () => {
+    await expect(create({}, receiptMachine, { id: 'r', orgId: 'o' }, 'submitter_review')).rejects.toThrow('ReceiptDetail is not created in submitter_review');
   });
 });

@@ -111,8 +111,8 @@ export type MachineDeclaration<
     readonly scope?: Sc;
     readonly mirror?: M;
     readonly states: readonly S[];
-    /** The state `create` makes a row in. */
-    readonly create: { readonly to: S; readonly actor: string };
+    /** The state `create` makes a row in, or the states it may, the first by default. */
+    readonly create: { readonly to: S | readonly S[]; readonly actor: string };
     readonly events: { readonly [Name in E]: EventSpec<S> };
     /** A column of the row recorded as the audit row's secondary entity and passed to hooks. */
     readonly secondary?: K;
@@ -146,12 +146,10 @@ export type AllStates<T extends TypeMapShape, N extends MachineModel<T, C>, S ex
  * a no-op, not an edge.
  */
 export function transitionsOf<S extends string, E extends string>(machine: {
-    readonly create: { readonly to: S; readonly actor: string };
+    readonly create: { readonly to: S | readonly S[]; readonly actor: string };
     readonly events: { readonly [Name in E]: EventSpec<S> };
 }): Transition<S | Origin, E | "create">[] {
-    const edges: Transition<S | Origin, E | "create">[] = [
-        { from: "∅", to: machine.create.to, event: "create", actor: machine.create.actor, guardSite: "create" },
-    ];
+    const edges: Transition<S | Origin, E | "create">[] = startsOf(machine).map((to) => ({ from: "∅", to, event: "create", actor: machine.create.actor, guardSite: "create" }));
     for (const event of Object.keys(machine.events) as E[]) {
         const { from, to, actor } = machine.events[event];
         for (const source of from) {
@@ -159,6 +157,12 @@ export function transitionsOf<S extends string, E extends string>(machine: {
         }
     }
     return edges;
+}
+
+/** The states `create` may make a row in, the default first. */
+export function startsOf<S extends string>(machine: { readonly create: { readonly to: S | readonly S[] } }): readonly S[] {
+    const { to } = machine.create;
+    return typeof to === "string" ? [to] : to;
 }
 
 type Op = "create" | "updateMany";
@@ -347,7 +351,10 @@ export async function apply<
     });
 }
 
-/** Creates a row of the machine's model in its create state, and returns its key. Writes no audit row. */
+/**
+ * Creates a row of the machine's model in `start`, one of its create states (the
+ * first unless named), and returns its key. Writes no audit row.
+ */
 export async function create<
     X extends EngineTypes,
     N extends MachineModel<TM<X>, C>,
@@ -358,10 +365,16 @@ export async function create<
     KC extends string,
     Sc extends string,
     M extends string,
->(db: object, machine: Machine<X, N, S, E, K, C, KC, Sc, M>, data: MachineData<TM<X>, N, "create", C | M>): Promise<RowKey<TM<X>, N, KC>> {
+>(
+    db: object,
+    machine: Machine<X, N, S, E, K, C, KC, Sc, M>,
+    data: MachineData<TM<X>, N, "create", C | M>,
+    start: NoInfer<S> = startsOf(machine)[0],
+): Promise<RowKey<TM<X>, N, KC>> {
+    if (!startsOf(machine).includes(start)) throw new Error(`${machine.model} is not created in ${start}`);
     const select = Object.fromEntries((machine.key ?? ["id"]).map((column): [string, true] => [column, true]));
     const created = await withTable<X, N, Record<string, unknown>>(db, machine.model, (_tx, table) =>
-        table.create({ data: { ...data, ...stateData(machine, machine.create.to) }, select }),
+        table.create({ data: { ...data, ...stateData(machine, start) }, select }),
     );
     return created as RowKey<TM<X>, N, KC>;
 }

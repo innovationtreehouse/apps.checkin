@@ -1,18 +1,19 @@
 /** The receipt machine on the lifecycle engine, against Postgres: its scope, its two state columns, and the database's copy of its states. */
+import type { ReceiptState } from "@checkin/receipt-types";
 import { randomUUID } from "node:crypto";
 import { apply } from "@checkin/lifecycle";
 import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import { RECEIPT_STATES, receiptMachine } from "../../workflows/receipt.machine";
-import { describeDb } from "../helpers/db";
+import { describeDb, unsealed } from "../helpers/db";
 import { ALICE, TEST_ORG_ID, actions, clearAll, configure } from "../helpers/setup";
 
 const OTHER_ORG_ID = "00000000-0000-0000-0000-000000000099";
 
-async function makeReceipt(state: string, orgId = TEST_ORG_ID): Promise<string> {
+async function makeReceipt(state: ReceiptState, orgId = TEST_ORG_ID): Promise<string> {
   const id = randomUUID();
-  await db.receipt.create({
-    data: { id, orgId, uploadedByUserId: ALICE.id, fileHash: randomUUID(), mimeType: "text/plain", details: { create: { orgId, state } } },
+  await unsealed().receipt.create({
+    data: { id, orgId, uploadedByUserId: ALICE.id, fileHash: randomUUID(), mimeType: "text/plain", details: { create: { orgId, state, stage: state } } },
   });
   return id;
 }
@@ -49,7 +50,8 @@ describeDb("receipt machine on the engine", () => {
   });
 
   it("the database refuses a state the machine does not name", async () => {
-    await expect(makeReceipt("archived")).rejects.toThrow(/receipt_details_state_check|check constraint/);
+    const id = await makeReceipt("uploaded");
+    await expect(db.$executeRaw`UPDATE receipt_details SET state = 'archived' WHERE id = ${id}`).rejects.toThrow(/receipt_details_state_check|check constraint/);
   });
 
   it("the state CHECK and the stage enum name the machine's states", async () => {

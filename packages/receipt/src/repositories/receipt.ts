@@ -1,11 +1,11 @@
 import { apply, type ApplyOptions } from "@checkin/lifecycle";
 import type { ReceiptState } from "@checkin/receipt-types";
 import type { Prisma, Receipt, ReceiptDetail } from "../generated/prisma/client";
-import { db, type Db } from "../db";
+import { db, type Db, type Tx, type ReceiptUpdate } from "../db";
 import { liveIds, withLivePeople } from "../lib/livePeople";
 import { receiptMachine, type ReceiptEngine, type ReceiptEvent } from "../workflows/receipt.machine";
 
-type Tx = Db | Prisma.TransactionClient;
+type Client = Db | Tx;
 
 /** A move the receipt machine has no edge for from the state the receipt was read in. */
 export class ReceiptMoveRefusedError extends Error {
@@ -44,13 +44,13 @@ function flatten(r: Omit<Receipt, OmittedColumns> & { details: ReceiptDetail | n
 /** What a move writes beside the state: the details columns, the receipt's own columns, and its audit row. */
 export interface ReceiptMove {
   detail?: ApplyOptions<ReceiptEngine, "ReceiptDetail", "state" | "stage">["with"];
-  core?: Prisma.ReceiptUncheckedUpdateInput;
+  core?: ReceiptUpdate;
   /** The move's audit row; null writes none. */
   audit: AuditEntry | null;
 }
 
 /** Marks the receipt stuck: keeps its first failure's time, and records this failure's error. */
-export async function recordFailure(client: Tx, receiptId: string, err: unknown): Promise<void> {
+export async function recordFailure(client: Client, receiptId: string, err: unknown): Promise<void> {
   const lastError = err instanceof Error ? err.message : String(err);
   await client.$executeRaw`UPDATE "receipts" SET "first_failed_at" = COALESCE("first_failed_at", NOW()), "last_error" = ${lastError} WHERE "id" = ${receiptId}`;
 }
@@ -95,7 +95,7 @@ export const logUnrecorded = (receiptId: string) => (err: unknown) =>
 
 export const receiptRepo = {
   /** Org-scoped. Like every read here, it answers with the live people, not the stored ids. */
-  async find(id: string, orgId: string, tx?: Prisma.TransactionClient): Promise<ReceiptRow | undefined> {
+  async find(id: string, orgId: string, tx?: Tx): Promise<ReceiptRow | undefined> {
     const r = await (tx ?? db).receipt.findFirst({ where: { id, orgId }, ...listShape });
     return r ? (await withLivePeople([flatten(r)]))[0] : undefined;
   },
@@ -122,9 +122,9 @@ export const receiptRepo = {
    * no such move from that state, and ReceiptStateConflictError when the receipt has moved since,
    * in which case nothing is written.
    */
-  async move(row: Pick<ReceiptRow, "id" | "orgId" | "state">, event: ReceiptEvent, set: ReceiptMove, actor: Actor | null, tx?: Prisma.TransactionClient): Promise<void> {
+  async move(row: Pick<ReceiptRow, "id" | "orgId" | "state">, event: ReceiptEvent, set: ReceiptMove, actor: Actor | null, tx?: Tx): Promise<void> {
     if (!receiptMachine.events[event].from.includes(row.state)) throw new ReceiptMoveRefusedError(row.state, event);
-    const write = async (client: Prisma.TransactionClient) => {
+    const write = async (client: Tx) => {
       const { audit: entry } = set;
       const moved = await apply(client, receiptMachine, { id: row.id, orgId: row.orgId }, event, {
         actor,
@@ -163,7 +163,7 @@ export interface AuditEntry {
 }
 
 /** One audit row. A null actor is a system step. */
-export async function audit(tx: Tx, receiptId: string, actor: Actor | null, entry: AuditEntry): Promise<void> {
+export async function audit(tx: Client, receiptId: string, actor: Actor | null, entry: AuditEntry): Promise<void> {
   await tx.receiptAuditLog.create({
     data: { receiptId, userId: actor?.id ?? null, username: actor?.name ?? null, ...entry },
   });

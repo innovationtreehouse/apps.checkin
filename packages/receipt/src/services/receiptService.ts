@@ -1,7 +1,7 @@
 import { isServiceError, ServiceError } from "@checkin/component-kit";
 import { DEFAULT_CURRENCY, DONOR_NAME_MAX, InKindDonorSchema } from "@checkin/receipt-types";
 import { z } from "zod";
-import { db } from "../db";
+import { db, type ReceiptUpdate, type Tx } from "../db";
 import type { Prisma } from "../generated/prisma/client";
 import {
   OcrDataSchema,
@@ -163,7 +163,7 @@ const EDIT_STATE_MESSAGE = "Receipt can only be edited in ocr_queued, ocr_failed
  * earlier can predate an edit this one queued behind.
  */
 async function lockForEdit(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   { id, orgId }: Pick<ReceiptRow, "id" | "orgId">,
   states: ReadonlySet<string>,
   message: string,
@@ -182,7 +182,7 @@ async function step(
   actor: Actor | null,
   action: string,
   valueAfter: string | null = null,
-  tx?: Prisma.TransactionClient,
+  tx?: Tx,
 ): Promise<void> {
   try {
     await receiptRepo.move(row, event, { ...set, audit: { action, valueAfter } }, actor, tx);
@@ -244,7 +244,7 @@ function recordFinanceReview(
   actor: ReceiptPrincipal,
   note: string | null,
   decidedAt: Date,
-): Prisma.ReceiptUncheckedUpdateInput {
+): ReceiptUpdate {
   const review = { outcome, reasons, decidedByUserId: actor.id, note, taxCents: row.taxCents, decidedAt };
   return { financeReview: { upsert: { create: review, update: review } } };
 }
@@ -276,7 +276,7 @@ const CLAIM_FIELDS: ReadonlySet<string> = new Set(["receiptDate", "currency", "s
  * naming the fields.
  */
 async function voidConfirmation(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   row: ReceiptRow,
   actor: ReceiptPrincipal,
   fields: string[],
@@ -326,7 +326,7 @@ function ocrDetail(data: OcrData) {
 type ReadDetail = ReturnType<typeof ocrDetail>;
 
 /** The details and lines a person typed or corrected, from the receipt's audited edits. */
-async function handEdited(tx: Prisma.TransactionClient, id: string): Promise<{ fields: ReadonlySet<string>; lines: boolean }> {
+async function handEdited(tx: Tx, id: string): Promise<{ fields: ReadonlySet<string>; lines: boolean }> {
   const edits = await tx.receiptAuditLog.findMany({
     where: { receiptId: id, action: { in: ["field_edit", "line_added", "line_deleted"] } },
     select: { action: true, fieldChanged: true, lineItemId: true },
@@ -627,7 +627,7 @@ export async function intakeMailedReceipt(
   actor: ReceiptPrincipal,
   file: Buffer,
   mimeType: string,
-  ledger: (tx: Prisma.TransactionClient, receiptId: string) => Promise<unknown>,
+  ledger: (tx: Tx, receiptId: string) => Promise<unknown>,
   {
     uploadLimits = true,
     mailAllowance = true,
@@ -829,7 +829,7 @@ async function runFlowLogged(id: string, actor: Actor | null): Promise<void> {
 }
 
 /** Finance refuses an open receipt with a reason, recorded as its finance review, and owes its outcome email. */
-async function rejectAsFinance(row: ReceiptRow, note: string, actor: ReceiptPrincipal, tx: Prisma.TransactionClient): Promise<void> {
+async function rejectAsFinance(row: ReceiptRow, note: string, actor: ReceiptPrincipal, tx: Tx): Promise<void> {
   const reasons = row.state === "financial_review" ? await financialReviewReasons(row, await getOrgSettings(row.orgId)) : [];
   const set = { core: recordFinanceReview("rejected", row, reasons, actor, note, new Date()), detail: { validationNotes: note } };
   await step(row, "reject", set, actor, "reject_financial", note, tx);
@@ -849,7 +849,7 @@ const pairOf = (a: string, b: string) => (a < b ? { receiptId: a, otherReceiptId
  * Records one pair decision, replacing any earlier one for the pair. The pair table keeps only
  * the latest, so each decision is also audited on both receipts.
  */
-async function decidePair(tx: Prisma.TransactionClient, orgId: string, a: string, b: string, kind: PairKind, actor: ReceiptPrincipal, copyReceiptId: string | null = null): Promise<void> {
+async function decidePair(tx: Tx, orgId: string, a: string, b: string, kind: PairKind, actor: ReceiptPrincipal, copyReceiptId: string | null = null): Promise<void> {
   const pair = pairOf(a, b);
   const decision = { kind, copyReceiptId, decidedByUserId: actor.id, decidedAt: new Date() };
   await tx.receiptPairDecision.upsert({ where: { receipt_pair_decisions_pair_unique: pair }, create: { orgId, ...pair, ...decision }, update: decision });
@@ -859,7 +859,7 @@ async function decidePair(tx: Prisma.TransactionClient, orgId: string, a: string
 }
 
 /** Row locks on the receipts a decision covers, in id order so two deciders never deadlock. */
-async function lockReceipts(tx: Prisma.TransactionClient, orgId: string, ids: string[]): Promise<void> {
+async function lockReceipts(tx: Tx, orgId: string, ids: string[]): Promise<void> {
   await tx.$queryRaw`SELECT id FROM receipt_details WHERE org_id = ${orgId} AND id = ANY(${[...new Set(ids)].sort()}) ORDER BY id FOR UPDATE`;
 }
 
@@ -872,7 +872,7 @@ async function refuseConflictedMember(row: ReceiptRow, memberIds: string[], acto
 }
 
 /** The 409 for a group that changed after the panel was drawn, naming the change. */
-async function staleGroup(tx: Prisma.TransactionClient, shown: string[], current: string[]): Promise<ServiceError> {
+async function staleGroup(tx: Tx, shown: string[], current: string[]): Promise<ServiceError> {
   const added = current.filter((id) => !shown.includes(id));
   const gone = shown.filter((id) => !current.includes(id));
   const named = await describeReceipts(tx, [...added, ...gone]);
@@ -920,7 +920,7 @@ async function decideGroup(
   shownIds: string[],
   attempted: string,
   done: string,
-  decide: (tx: Prisma.TransactionClient, viewed: ReceiptRow, members: DuplicateMember[], actor: ReceiptPrincipal) => Promise<void>,
+  decide: (tx: Tx, viewed: ReceiptRow, members: DuplicateMember[], actor: ReceiptPrincipal) => Promise<void>,
 ) {
   const shown = parse(z.array(z.string().min(1)).min(1), shownIds);
   const actor = await requireActor();

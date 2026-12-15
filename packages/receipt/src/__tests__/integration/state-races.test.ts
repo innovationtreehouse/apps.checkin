@@ -1,10 +1,11 @@
+import type { ReceiptState } from "@checkin/receipt-types";
 import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import { Prisma } from "../../generated/prisma/client";
 import { pushReceipt, runFullFlow } from "../../lib/receipt-flow";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, FINANCE, actAs, actions, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
@@ -17,10 +18,10 @@ beforeEach(async () => {
 });
 
 /** ALICE's balanced receipt, never delivered, moved straight to `state`. */
-async function receiptIn(state: string, detail: Prisma.ReceiptDetailUncheckedUpdateInput = {}): Promise<string> {
+async function receiptIn(state: ReceiptState, detail: Prisma.ReceiptDetailUncheckedUpdateInput = {}): Promise<string> {
   const r = await uploadRead(textFile(), "text/plain", { details: manualDetails() });
   await db.receipt.update({ where: { id: r.id }, data: { pushedAt: null } });
-  await db.receiptDetail.update({ where: { id: r.id }, data: { state, ...detail } });
+  await placeIn({ id: r.id }, state, { ...detail });
   ports.calls.pushes.length = 0;
   return r.id;
 }
