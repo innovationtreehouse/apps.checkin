@@ -65,6 +65,29 @@ describe("request-payment-plan on a denied place", () => {
         expect(prisma.programParticipant.updateMany).not.toHaveBeenCalled();
     });
 
+    it("refuses with 409 a place refused without a hold, writing nothing", async () => {
+        jest.mocked(prisma.programParticipant.findUnique)
+            .mockResolvedValue({ ...deniedRow, inventoryHeldAt: null, paymentPlanDeniedAt: null, feeHelpRequest: "DENIED" } as never);
+        jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null as never);
+
+        const res = await post();
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toMatch(/was not approved/);
+        expect(changeProgramStockWith).not.toHaveBeenCalled();
+    });
+
+    it("refuses with 409 when a denial without a hold commits after the route read the row", async () => {
+        jest.mocked(prisma.programParticipant.findUnique)
+            .mockResolvedValueOnce({ ...deniedRow, inventoryHeldAt: null, isPaymentPlanRequested: true, paymentPlanDeniedAt: null, feeHelpRequest: "OPEN" } as never)
+            .mockResolvedValueOnce({ paymentPlanDeniedAt: null, feeHelpRequest: "DENIED" } as never);
+        jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null as never);
+        jest.mocked(changeProgramStockWith).mockResolvedValue(null as never);
+
+        const res = await post();
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toMatch(/was not approved/);
+    });
+
     it("refuses with 409 when the denial commits after the route read the row", async () => {
         jest.mocked(prisma.programParticipant.findUnique)
             .mockResolvedValueOnce({ ...deniedRow, isPaymentPlanRequested: true, paymentPlanDeniedAt: null } as never)

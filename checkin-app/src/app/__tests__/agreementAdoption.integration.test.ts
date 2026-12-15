@@ -52,7 +52,6 @@ describe('adopting an agreement version', () => {
     let membershipAId: number;
     let membershipBId: number;
     let renewalBId: number;
-    let kvaVersionBefore: number;
     let restoreBoardSettings: () => Promise<void> = async () => {};
     // A re-sign is for a membership year: the live one, which household A has paid for.
     let liveYear: number;
@@ -60,7 +59,6 @@ describe('adopting an agreement version', () => {
     beforeAll(async () => {
         restoreBoardSettings = await setMembershipYearBoundary();
         liveYear = liveMembershipYear(new Date('2000-09-01T00:00:00Z'), new Date()) ?? 0;
-        kvaVersionBefore = (await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} })).keyVolunteerAgreementVersion;
         const person = (name: string, data: Record<string, unknown> = {}, roles: PersonRoleKind[] = []) => fixtureClient.person.create({
             data: {
                 email: `${name}-${TAG}@example.com`, name, isBoardMember: roles.includes('BOARD'),
@@ -118,7 +116,6 @@ describe('adopting an agreement version', () => {
         await prisma.agreementDocumentVersion.deleteMany({ where: { adoptedById: { in: ids } } });
         await prisma.agreementMinimumChange.deleteMany({ where: { changedById: { in: ids } } });
         await prisma.integrationErrorLog.deleteMany({ where: { source: AGREEMENT_FILE_SOURCE } });
-        await prisma.boardSettings.update({ where: { id: 1 }, data: { keyVolunteerAgreementVersion: kvaVersionBefore } });
         await prisma.orgMembership.deleteMany({ where: { id: { in: [membershipAId, membershipBId] } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId) } } });
@@ -164,7 +161,6 @@ describe('adopting an agreement version', () => {
         for (const personId of [kvaSignedId, kvaOpenId]) {
             expect(await prisma.orgMembershipProcess.count({ where: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: personId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 3 } })).toBe(1);
         }
-        expect((await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } })).keyVolunteerAgreementVersion).toBe(3);
         const row = await prisma.agreementDocumentVersion.findUniqueOrThrow({ where: { document_version: { document: 'KEY_VOLUNTEER', version: 3 } } });
         expect(await prisma.auditLog.count({ where: { actorId: boardId, tableName: 'AgreementDocumentVersion', affectedEntityId: row.id } })).toBe(2);
     });
@@ -317,7 +313,6 @@ describe('adopting an agreement version', () => {
         expect(await prisma.orgMembershipProcess.count({
             where: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaUnstampedId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 4 },
         })).toBe(1);
-        expect((await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } })).keyVolunteerAgreementVersion).toBe(3);
 
         const change = await prisma.agreementMinimumChange.findFirstOrThrow({ where: { document: 'KEY_VOLUNTEER', minimumVersion: 3 } });
         expect(await prisma.auditLog.count({ where: { actorId: boardId, tableName: 'AgreementMinimumChange', affectedEntityId: change.id } })).toBe(2);

@@ -42,8 +42,7 @@ describe('Key Volunteer Agreement service', () => {
     let versionBefore: number;
 
     beforeAll(async () => {
-        const settings = await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
-        versionBefore = settings.keyVolunteerAgreementVersion;
+        versionBefore = await currentKvaVersion(prisma);
         const person = (name: string, roles: ('BOARD' | 'SYSADMIN' | 'KEY_VOLUNTEER')[] = []) => fixtureClient.person.create({
             data: {
                 email: `${name}-${TAG}@example.com`, name, isBoardMember: roles.includes('BOARD'), isSysadmin: roles.includes('SYSADMIN'),

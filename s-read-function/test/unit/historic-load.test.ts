@@ -11,6 +11,8 @@ const m = vi.hoisted(() => ({
   send: vi.fn(),
   withSyncRun: vi.fn(),
   loadCutoverDate: vi.fn(),
+  storeId: "dev-store.myshopify.com",
+  runScope: "",
 }));
 
 vi.mock("@aws-sdk/client-s3", () => ({
@@ -39,21 +41,22 @@ vi.mock("@checkin/s-ingest-core", async (importOriginal) => {
     ...actual,
     prisma: {
       store: { findUnique: async () => null },
+      syncRun: { findUnique: async () => ({ kind: actual.SyncKind.ADMIN, objectScope: m.runScope }) },
       shopOrder: { findMany: none },
       shopPayout: { findMany: none },
       shopBalanceTransaction: { findMany: none },
       shopRefund: { findMany: none },
     },
-    loadDbConfig: () => ({ storeId: "dev-store.myshopify.com" }),
+    loadDbConfig: () => ({ storeId: m.storeId }),
     loadCutoverDate: m.loadCutoverDate,
     withSyncRun: m.withSyncRun,
     injectFile: vi.fn(actual.injectFile),
   };
 });
 
-import { injectFile, SyncKind } from "@checkin/s-ingest-core";
+import { injectFile, SyncKind, PROD_STORE_DOMAIN } from "@checkin/s-ingest-core";
 import { ingestNode } from "../../../packages/s-ingest-core/src/ingest/ingestNode.js";
-import { loadHistoricLoadEnv, runHistoricLoad, type HistoricLoadEnv } from "../../src/inject.js";
+import { loadHistoricLoadEnv, runHistoricLoad, runInject, type HistoricLoadEnv } from "../../src/inject.js";
 
 // One payout issued 2026-02-05T00:00:00Z and two balance transactions dated before it.
 const FIXTURE = fileURLToPath(new URL("../../../packages/s-ingest-core/test/fixtures/payout-with-refund.json", import.meta.url));
@@ -71,7 +74,11 @@ beforeEach(async () => {
   vi.clearAllMocks();
   const body = await readFile(FIXTURE, "utf8");
   m.send.mockResolvedValue({ Body: { transformToString: async () => body } });
-  m.withSyncRun.mockImplementation((_p, _s, _k, _scope, fn) => fn(77n));
+  m.storeId = "dev-store.myshopify.com";
+  m.withSyncRun.mockImplementation((_p, _s, _k, scope, fn) => {
+    m.runScope = scope;
+    return fn(77n);
+  });
   m.loadCutoverDate.mockReturnValue(new Date("2026-03-01T00:00:00Z"));
 });
 
@@ -98,13 +105,13 @@ describe("runHistoricLoad", () => {
     expect(m.send.mock.calls[0][0].input).toEqual({ Bucket: "historic-bucket", Key: "exports/fixtures.json" });
   });
 
-  it("injects through the CLI's core: an attributed ADMIN inject run, historic, never a test load", async () => {
+  it("injects through the CLI's core: an attributed ADMIN historic-load run, historic, never a test load", async () => {
     const cutover = new Date("2026-03-01T00:00:00Z");
     m.loadCutoverDate.mockReturnValue(cutover);
 
     const summary = await runHistoricLoad(LOAD);
 
-    expect(m.withSyncRun).toHaveBeenCalledWith(expect.anything(), "dev-store.myshopify.com", SyncKind.ADMIN, "inject", expect.any(Function), {
+    expect(m.withSyncRun).toHaveBeenCalledWith(expect.anything(), "dev-store.myshopify.com", SyncKind.ADMIN, "historic-load", expect.any(Function), {
       actor: "owner",
       reason: "historic CSV load",
     });
@@ -136,5 +143,23 @@ describe("runHistoricLoad", () => {
 
     await expect(runHistoricLoad(LOAD)).rejects.toThrow(/has no body/);
     expect(m.withSyncRun).not.toHaveBeenCalled();
+  });
+});
+
+describe("the production copy", () => {
+  beforeEach(() => {
+    m.storeId = PROD_STORE_DOMAIN;
+  });
+
+  it("accepts the historic load", async () => {
+    const summary = await runHistoricLoad(LOAD);
+    expect(summary).toMatchObject({ count: 3, historic: true });
+  });
+
+  it("refuses CLI inject --historic, though every record predates the cutover", async () => {
+    await expect(
+      runInject({ file: FIXTURE, test: false, historic: true, actor: "cli:op", reason: "pre-cutover fix" }),
+    ).rejects.toThrow("inject refused: hand-loading is not allowed into the production copy");
+    expect(ingestNode).not.toHaveBeenCalled();
   });
 });

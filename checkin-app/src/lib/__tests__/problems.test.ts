@@ -1135,7 +1135,7 @@ describe("sendProblemsDigest", () => {
 
         expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org"]);
         expect(logBackendError).toHaveBeenCalledWith(
-            expect.objectContaining({ message: "Email not sent: the Board address is not set" }),
+            expect.objectContaining({ message: "Email not sent: The Board address is not set (Settings → Email)" }),
             "emailList",
             { list: "board", key: "ops.problemsDigest" },
         );

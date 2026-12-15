@@ -78,15 +78,15 @@ describe('GET /api/system-status/config-health — auth gate', () => {
         }
     });
 
-    it('lists the per-agreement version rows beside the two fixed agreement PDF rows', async () => {
+    it('lists the per-agreement version rows beside the agreement bucket row', async () => {
         const res = await call({ type: 'session', user: { isSysadmin: false, isBoardMember: true } });
         const ids = (await res.json()).checks.map((c: { id: string }) => c.id);
         expect(ids).toEqual(expect.arrayContaining([
             'agreement-versions-membership',
             'agreement-versions-key-volunteer',
             'agreement-pdf-s3',
-            'kva-pdf-s3',
         ]));
+        expect(ids).not.toContain('kva-pdf-s3');
     });
 
     it('200 for a sysadmin', async () => {

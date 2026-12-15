@@ -48,6 +48,7 @@ export const classifications = {
     Tool: {
         id: 'public',
         name: 'public',
+        nameKey: 'internal',
         safetyGuide: 'public',
     },
     ToolStatus: {
@@ -122,6 +123,13 @@ export const classifications = {
         isPaymentPlanRequested: 'hardship',
         scholarshipRequestKind: 'hardship',
         paymentPlanYear: 'hardship',
+        submittedAt: 'internal',
+        refundOwedAt: 'internal',
+        checkGate: 'internal',
+        blockedAt: 'internal',
+        archivedAt: 'internal',
+        archivedReason: 'internal',
+        derivedStatus: 'internal',
     },
     ClearanceStepFailure: {
         id: 'public',
@@ -190,6 +198,10 @@ export const classifications = {
         financeAlertEmailAddress: 'internal',
         sysadminEmailAddress: 'internal',
         bgReviewerEmailAddress: 'internal',
+        financeAlertEmailBouncedAt: 'internal',
+        boardEmailBouncedAt: 'internal',
+        sysadminEmailBouncedAt: 'internal',
+        bgReviewerEmailBouncedAt: 'internal',
         shopifyOrgMembershipProductId: 'internal',
         shopifyPriceSyncedAt: 'internal',
         shopifyReconcileCursorAt: 'internal',
