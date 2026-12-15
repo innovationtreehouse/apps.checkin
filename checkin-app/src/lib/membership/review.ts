@@ -1,5 +1,6 @@
 import { Prisma, type OrgMembershipProcess, type OrgMembershipProcessStatus } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
+import { recordBackgroundCheck } from "@/lib/person/backgroundCheckCommands";
 import { ServiceError } from "@checkin/component-kit";
 import { REVIEW_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { deliverOutbox, enqueueToHouseholdLeads, enqueueToList, withdrawOutbox } from "@/lib/emailOutbox";
@@ -596,7 +597,7 @@ export async function clearBackgroundCheck(
     const now = new Date();
     const subject = { personId: process.subjectPersonId, householdId: await applicantHousehold(tx, process) };
     await throwIfOwnHousehold(tx, actorId, subject, { lastBackgroundCheck: now.toISOString() });
-    await tx.person.update({ where: { id: process.subjectPersonId }, data: { lastBackgroundCheck: now } });
+    await recordBackgroundCheck(tx, process.subjectPersonId, now);
     const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...expected.where }, data: { bgClearedAt: now, status: "ACTIVE", stageEnteredAt: now } });
     if (!count) throw movedOn();
     await audit(tx, personActor(actorId), processId, { status: process.status }, { status: "ACTIVE", bgCleared: true, subjectPersonId: process.subjectPersonId });

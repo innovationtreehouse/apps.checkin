@@ -186,3 +186,8 @@ export function remove<
 ): Promise<{ row: Scalars<N>; from: S | null }> {
     return lifecycle.remove(db, machine, key, removal, opts);
 }
+
+/** {@link lifecycle.ownedDelegate} on the app's clients, with Prisma's own types for model `N`. */
+export function ownedDelegate<N extends ModelName>(db: EngineClient, model: N) {
+    return lifecycle.ownedDelegate<Prisma.TransactionClient, N>(db, model);
+}
