@@ -6,7 +6,7 @@ import { apiError } from "@/lib/api-response";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
 import { isSafetyGuideUrl, SAFETY_GUIDE_URL_ERROR } from "@/lib/safetyGuide";
-import { isToolName, isToolNameTaken, TOOL_NAME_REQUIRED, TOOL_SELECT, toolNameFields, toolNameTakenResponse } from "@/lib/shop/toolName";
+import { isToolName, isToolNameTaken, TOOL_NAME_REQUIRED, TOOL_SELECT, TOOL_UNNAMED, toolNameFields, toolNameTakenResponse } from "@/lib/shop/toolName";
 
 export const PATCH = withAuth(
     { roles: ['isSysadmin', 'isBoardMember'] },
@@ -34,6 +34,9 @@ export const PATCH = withAuth(
         if (safetyGuide !== undefined) data.safetyGuide = safetyGuide || null;
 
         const tool = await prisma.$transaction(async (tx) => {
+            const old = await tx.tool.findUniqueOrThrow({ where: { id: toolId }, select: TOOL_SELECT });
+            // The name check refuses any edit to a row whose stored name is blank.
+            if (data.name === undefined && !isToolName(old.name)) return null;
             const updated = await tx.tool.update({
                 where: { id: toolId },
                 data,
@@ -43,10 +46,15 @@ export const PATCH = withAuth(
                 action: 'EDIT',
                 tableName: 'Tool',
                 affectedEntityId: toolId,
+                oldData: {
+                    name: old.name,
+                    ...(data.safetyGuide !== undefined && { safetyGuide: old.safetyGuide }),
+                },
                 newData: updated,
             });
             return updated;
         });
+        if (!tool) return apiError(TOOL_UNNAMED, 400);
 
         invalidateKioskCertificationsCache();
         return NextResponse.json({ success: true, tool });
