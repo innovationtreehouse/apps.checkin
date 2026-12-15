@@ -10,6 +10,7 @@
 import { GET } from '@/app/api/profile/onboarding-status/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -41,7 +42,7 @@ describe('Onboarding Status API Integration Tests', () => {
         await prisma.person.deleteMany({ where: { id: { in: existingUserIds } } });
         await prisma.household.deleteMany({ where: { id: { in: existingHouseholdIds } } });
 
-        const adult = await prisma.person.create({
+        const adult = await fixtureClient.person.create({
             data: {
                 email: 'adult-onboarding-status-test@example.com',
                 name: 'Adult No Phone',
@@ -52,7 +53,7 @@ describe('Onboarding Status API Integration Tests', () => {
         adultId = adult.id;
         householdIds.push(adult.householdId);
 
-        const youth = await prisma.person.create({
+        const youth = await fixtureClient.person.create({
             data: {
                 email: 'youth-onboarding-status-test@example.com',
                 name: 'Youth No Phone',
@@ -63,7 +64,7 @@ describe('Onboarding Status API Integration Tests', () => {
         youthId = youth.id;
         householdIds.push(youth.householdId);
 
-        const noDob = await prisma.person.create({
+        const noDob = await fixtureClient.person.create({
             data: {
                 email: 'nodob-onboarding-status-test@example.com',
                 name: 'No DOB No Phone',

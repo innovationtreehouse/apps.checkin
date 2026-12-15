@@ -54,21 +54,21 @@ export type Entitlement =
  * Matched per person, so siblings paying on separate orders never trip it.
  * Inventory is never adjusted.
  */
-export async function orderEntitlesEnrollment(order: EntitlementOrder, programId: number, personIds: number[]): Promise<Entitlement> {
-    const awaiting = await prisma.programParticipant.count({ where: { programId, personId: { in: personIds }, ...fromWhere("PENDING_UNPAID") } });
+export async function orderEntitlesEnrollment(order: EntitlementOrder, programId: number, personIds: number[], db: DbClient = prisma): Promise<Entitlement> {
+    const awaiting = await db.programParticipant.count({ where: { programId, personId: { in: personIds }, ...fromWhere("PENDING_UNPAID") } });
     if (awaiting === 0 && !isPaid(order)) return { ok: false, kind: null, nothingAwaiting: true };
     if (isReversed(order)) return { ok: false, kind: "REVERSED_BEFORE_ACTIVATION" };
     if (!isPaid(order)) return { ok: false, kind: null };
-    const households = await householdsOf(personIds);
+    const households = await householdsOf(db, personIds);
     if (households.length > 1) return { ok: false, kind: "MIXED_HOUSEHOLDS", why: { cause: "mixed_households", households: households.length } };
 
-    const program = await prisma.program.findUnique({ where: { id: programId }, select: { shopifyVariantId: true, claimantShopifyVariantId: true } });
+    const program = await db.program.findUnique({ where: { id: programId }, select: { shopifyVariantId: true, claimantShopifyVariantId: true } });
     const variantIds = new Set(program ? programVariantIds(program) : []);
     const seats = order.lines.filter((l) => variantIds.has(l.variantId)).reduce((n, l) => n + l.currentQuantity, 0);
-    const used = Math.min(seats, order.legacyId ? await seatsSpentBy(prisma, order.legacyId, programId) : 0);
+    const used = Math.min(seats, order.legacyId ? await seatsSpentBy(db, order.legacyId, programId) : 0);
     const unspent = seats - used;
     if (awaiting === 0) {
-        const surplus = await surplusSeats(prisma, order.legacyId, programId, personIds, { seats, used, waiting: 0 });
+        const surplus = await surplusSeats(db, order.legacyId, programId, personIds, { seats, used, waiting: 0 });
         return { ok: false, kind: surplus?.kind ?? null, personId: surplus?.personId, nothingAwaiting: true, why: surplus?.why ?? { cause: "nothing_awaiting" } };
     }
     if (seats === 0) return { ok: false, kind: "NO_ITEM", why: { cause: "no_program_item" } };
@@ -76,7 +76,7 @@ export async function orderEntitlesEnrollment(order: EntitlementOrder, programId
     const unmatched = checkoutMismatch(programId, personIds, households, order.checkoutSig);
     if (unmatched) return { ok: false, kind: "UNMATCHED_ORDER", why: unmatched };
     if (unspent < awaiting) return { ok: false, kind: "AMOUNT_MISMATCH", why: { cause: "seat_shortfall", facts: { seats, used, waiting: awaiting } } };
-    return { ok: true, surplus: await surplusSeats(prisma, order.legacyId, programId, personIds, { seats, used, waiting: awaiting }) };
+    return { ok: true, surplus: await surplusSeats(db, order.legacyId, programId, personIds, { seats, used, waiting: awaiting }) };
 }
 
 /** Why the order's checkout signature does not tie it to these people, or null when it does. */
@@ -87,8 +87,8 @@ function checkoutMismatch(programId: number, personIds: number[], households: nu
 }
 
 /** The households the people an order names live in; one order pays for one household. */
-async function householdsOf(personIds: number[]): Promise<number[]> {
-    const rows = await prisma.person.findMany({
+async function householdsOf(db: DbClient, personIds: number[]): Promise<number[]> {
+    const rows = await db.person.findMany({
         where: { id: { in: personIds } },
         select: { householdId: true },
         distinct: ["householdId"],
@@ -278,7 +278,7 @@ async function activateProgramFromOrder(order: MirrorOrder, programId: number, p
         return true;
     }
 
-    const res = await activateProgramEnrollment({ programId, personIds, shopifyOrderId: order.legacyId ?? "", lines });
+    const res = await activateProgramEnrollment({ programId, personIds, shopifyOrderId: order.legacyId ?? "", lines, order: { ...order, lines, checkoutSig } });
     if (res.reversed) logger.warn(`[reconcile] program order ${order.legacyId} was reversed (program ${programId}) — NOT activated, raised to the board`);
     else logger.info(`[reconcile] recovered program payment: program ${programId} ← order ${order.legacyId} (${res.activatedCount} activated)`);
     return true;

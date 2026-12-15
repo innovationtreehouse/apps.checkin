@@ -8,11 +8,13 @@
 
 import { GET, POST } from '@/app/api/programs/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { classifications } from '@/security/generated/classifications';
 import { ORG_DOMAIN } from '@/lib/config';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 // Mock NextAuth
@@ -56,19 +58,19 @@ describe('Programs API Integration Tests', () => {
         });
 
         // Create Admin
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-programs-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         adminId = admin.id;
 
         // Create Lead
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: 'lead-programs-api-test@example.com', name: 'Lead', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
         });
         leadId = lead.id;
 
         // Create Common User
-        const commonUser = await prisma.person.create({
+        const commonUser = await fixtureClient.person.create({
             data: { email: 'common-programs-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
         });
         commonId = commonUser.id;
@@ -165,7 +167,7 @@ describe('Programs API Integration Tests', () => {
         // Membership fee paid, background check still with the board — the catalog
         // shows them members-only programs, same as an ACTIVE household.
         it('reveals member-only programs to a household that has paid but is awaiting background clearance', async () => {
-             const paidPending = await prisma.person.create({
+             const paidPending = await fixtureClient.person.create({
                  data: {
                      email: 'paid-pending-programs-api-test@example.com',
                      name: 'Paid Pending',
@@ -175,7 +177,7 @@ describe('Programs API Integration Tests', () => {
                              orgMembership: {
                                  create: {
                                      status: 'NONE',
-                                     processes: { create: { kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', paidAt: new Date() } },
+                                     processes: { create: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', paidAt: new Date() } },
                                  },
                              },
                          },
@@ -235,13 +237,9 @@ describe('Programs API Integration Tests', () => {
     });
 
     // ── ops-stg ACCESS GATE ─────────────────────────────────────────────────────
-    // This route is a bare `export async function GET` — no withAuth, no
-    // handler()/registry entry — that calls getOptionalSessionUser directly and
-    // treats "no session" as the public-catalog happy path (correct in prod/dev).
-    // getOptionalSessionUser collapses a staging-gate-rejected caller to the SAME
-    // `undefined` shape as a genuinely anonymous visitor, so without an explicit
-    // check an anonymous curl would read the full prod-copied catalog (names,
-    // dates, prices, Shopify ids, live enrollment counts) straight through.
+    // The catalog is registered `authorize: 'public'`, so anonymous callers read
+    // it in prod and dev. On staging the data is a copy of prod, and resolveAccess
+    // refuses an anonymous or gate-rejected caller before the route reads anything.
     describe('GET /api/programs — ops-stg access gate', () => {
         const CHECKIN_ENV_BEFORE = process.env.CHECKIN_ENV;
 

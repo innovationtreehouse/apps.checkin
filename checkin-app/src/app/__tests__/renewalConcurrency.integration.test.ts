@@ -20,6 +20,7 @@
 
 import { createRenewalProcess } from '@/lib/membership/renewal';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const sendEmail = jest.fn().mockResolvedValue(true);
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: (...a: unknown[]) => sendEmail(...a) }));
@@ -43,9 +44,9 @@ describe('renewal opening concurrency', () => {
     beforeAll(async () => {
         await wipe();
         const hh = await prisma.household.create({ data: { name: `Family ${TAG}` } });
-        const lead = await prisma.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
-        orgMembershipId = (await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } })).id;
+        orgMembershipId = (await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } })).id;
     });
 
     afterAll(wipe);

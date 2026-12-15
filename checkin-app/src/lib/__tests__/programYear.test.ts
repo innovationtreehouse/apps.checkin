@@ -1,4 +1,4 @@
-import { nextBoundary, upcomingBoundary, renewalWindow, membershipYearCycle, liveMembershipYear, landsNextYear, memberYearStarts, birthCutoff, membershipYearOf, membershipYearLabel, programYearsTouched, variantSlotYears, applicationYear, reopenYearRefusal, membershipYearEnded } from '@/lib/programYear';
+import { nextBoundary, upcomingBoundary, renewalWindow, membershipYearCycle, liveMembershipYear, landsNextYear, memberYearStarts, birthCutoff, membershipYearOf, membershipYearLabel, programYearsTouched, variantSlotYears, reopenYearRefusal, membershipYearEnded } from '@/lib/programYear';
 import { calculateAge, calendarDayIn } from '@/lib/time';
 
 // Anchor "now" so the rollover branch is deterministic.
@@ -153,19 +153,9 @@ describe('variantSlotYears', () => {
     });
 });
 
-describe("an application's stored year", () => {
+describe("reopening an application for its stored year", () => {
     const b = new Date(Date.UTC(2000, 8, 1));
     const d = (s: string) => new Date(`${s}T00:00:00Z`);
-
-    it('reads the stored year, whatever the creation date', () => {
-        expect(applicationYear({ membershipYear: 2025, createdAt: d('2026-07-10') }, b)).toBe(2025);
-    });
-
-    it('falls back to the live year at creation for a row stored without one', () => {
-        expect(applicationYear({ membershipYear: null, createdAt: d('2026-07-10') }, b)).toBe(2026);
-        expect(applicationYear({ membershipYear: null, createdAt: '2026-06-20T00:00:00.000Z' }, b)).toBe(2025);
-        expect(applicationYear({ membershipYear: null, createdAt: d('2026-07-10') }, null)).toBeNull();
-    });
 
     it('refuses a reopen once the next renewal window opens, from the stored year', () => {
         expect(reopenYearRefusal('INITIAL', 2025, b, d('2026-06-30'))).toBeNull();

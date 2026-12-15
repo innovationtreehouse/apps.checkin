@@ -3,6 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import { systemActor } from "@/lib/auditActor";
 import { config } from "@/lib/config";
+import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
 import { message, type ConfigCheck } from "@/lib/configHealth";
 import { logger } from "@/lib/logger";
 import type { SavedClass } from "@/lib/finance/quickBooksLists";
@@ -53,7 +54,8 @@ function classIssue(bucketName: string, classId: string, classes: SavedClass[]):
 
 /**
  * Checks every live bucket's Class against `classes` and every archived bucket for unfinished work,
- * records each new finding and each cleared one, and emails finance once per new finding after the commit.
+ * records each new finding and each cleared one, and writes finance one email per new finding with
+ * the record; they are sent after the commit, and a failed send is the outbox's stuck item.
  * A library that can't be read leaves the archived-work findings as they stand.
  */
 export async function checkBucketClasses(classes: SavedClass[]): Promise<void> {
@@ -84,7 +86,7 @@ export async function checkBucketClasses(classes: SavedClass[]): Promise<void> {
     const cleared = [...before.values()].filter((f) => checked.has(f.problem) && !now.has(keyOf(f)));
     if (fresh.length === 0 && cleared.length === 0) return;
 
-    const recorded = await prisma.$transaction(async (tx) => {
+    const emails = await prisma.$transaction(async (tx) => {
         // Two refreshes at once: only one records, and so only one emails, each finding.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('bucket-class-check'))`;
         const open = await openFindings(tx);
@@ -98,13 +100,13 @@ export async function checkBucketClasses(classes: SavedClass[]): Promise<void> {
             newData: { check, problem: f.problem, bucketName: f.bucketName, issue: f.issue },
         });
         await tx.auditLog.createMany({ data: [...newly.map(row(UNUSABLE)), ...gone.map(row(USABLE))] });
-        return newly;
+        const ids: number[] = [];
+        for (const f of newly) {
+            ids.push(await enqueueToList(tx, "finance", "finance.bucketClassUnusable", { bucketName: f.bucketName, issue: f.issue, actionLink: `${config.baseUrl()}/budgets` }));
+        }
+        return ids;
     });
-    // After the commit: a failed send loses that one email and never doubles it.
-    const { emailAlert } = await import("@/lib/emailRecipients");
-    for (const f of recorded) {
-        await emailAlert("finance.bucketClassUnusable", { bucketName: f.bucketName, issue: f.issue, actionLink: `${config.baseUrl()}/budgets` });
-    }
+    await deliverOutbox(emails);
 }
 
 const id = "budget-bucket-classes";

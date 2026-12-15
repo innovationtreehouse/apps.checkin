@@ -20,7 +20,7 @@ import { householdsOwingResign, peopleOwingResign } from "@/lib/membership/agree
 import { createKva, KVA_KIND } from "@/lib/membership/keyVolunteerProcess";
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
-import { currentAgreementSince, openPersonAgreement, personLatestPaidYear } from "@/lib/membership/personAgreementTriggers";
+import { openPersonAgreement, personLatestPaidYear } from "@/lib/membership/personAgreementTriggers";
 
 /**
  * The Board adopts the next version of an agreement, or changes the minimum version
@@ -309,7 +309,6 @@ async function applyMinimum(tx: TxClient, change: {
             newData: { document, minimumVersion },
         });
     }
-    if (document === "KEY_VOLUNTEER") await mirrorKvaMinimum(tx, minimumVersion, actor);
     if (minimumVersion <= previousMinimumVersion) return { requestsCancelled: 0, agreementsOpened: 0, recallRequestIds: [] };
 
     // Every row the raise writes is locked first, in lib/lockOrder.ts order, so a concurrent person merge can't deadlock it.
@@ -331,24 +330,6 @@ async function applyMinimum(tx: TxClient, change: {
 async function afterMinimumCommit(effects: RaiseEffects, minimumVersion: number, resignTiming: AgreementResignTiming | null, actorId: number) {
     await recallSigningRequests(effects.recallRequestIds);
     return resignTiming === "NOW" ? openPersonAgreementsBelow(minimumVersion, actorId) : 0;
-}
-
-/** Keeps the Board setting the older code compares a KVA signature against equal to the minimum. */
-async function mirrorKvaMinimum(tx: TxClient, minimumVersion: number, actor: AuditActor) {
-    const settings = await tx.boardSettings.findUnique({ where: { id: 1 }, select: { keyVolunteerAgreementVersion: true } });
-    if (settings?.keyVolunteerAgreementVersion === minimumVersion) return;
-    await tx.boardSettings.upsert({
-        where: { id: 1 },
-        create: { id: 1, keyVolunteerAgreementVersion: minimumVersion },
-        update: { keyVolunteerAgreementVersion: minimumVersion },
-    });
-    await recordAudit(tx, actor, {
-        action: "EDIT",
-        tableName: "BoardSettings",
-        affectedEntityId: 1,
-        oldData: { keyVolunteerAgreementVersion: settings?.keyVolunteerAgreementVersion ?? null },
-        newData: { keyVolunteerAgreementVersion: minimumVersion },
-    });
 }
 
 /** A KVA carries its version from when it opens, so a cancelled one closes and is reopened at the current version. */
@@ -394,10 +375,11 @@ async function cancelRequests(tx: TxClient, open: Awaited<ReturnType<typeof requ
         const closes = CLOSES_ON_CANCEL.includes(process.kind);
         if (closes && process.status !== "PENDING_EXTERNAL_ACTION") continue;
         const where = { id: process.id, contractSignedAt: null, zohoEnvelopeId: process.zohoEnvelopeId, agreementVersion: process.agreementVersion };
+        const now = new Date();
         const { count: changed } = closes
             ? await tx.orgMembershipProcess.updateMany({
                   where: { ...where, ...fromWhere("PENDING_EXTERNAL_ACTION") },
-                  data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+                  data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
               })
             : await tx.orgMembershipProcess.updateMany({
                   where,
@@ -475,15 +457,14 @@ async function openHouseholdResigns(tx: TxClient, minimum: number, locked: Reado
 }
 
 /**
- * Opens a fresh agreement for each adult whose own signature this membership year is
- * below `minimum`, through the same guard the nightly trigger uses. Runs after the
+ * Opens a fresh agreement for each adult whose own signature for their household's
+ * latest paid year is below `minimum`, through the same guard the nightly trigger uses. Runs after the
  * adoption commits; anyone it misses is opened by the nightly trigger.
  */
 async function openPersonAgreementsBelow(minimum: number, actorId: number): Promise<number> {
     const today = await orgToday(new Date());
-    const since = await currentAgreementSince(today);
     let opened = 0;
-    for (const person of await peopleOwingResign(prisma, minimum, since)) {
+    for (const person of await peopleOwingResign(prisma, minimum)) {
         if (person.requestOpen) continue;
         try {
             const year = await personLatestPaidYear(person.personId);

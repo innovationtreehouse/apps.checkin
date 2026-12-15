@@ -3,8 +3,8 @@ import { withCron } from "@/lib/cronAuth";
 import prisma from "@/lib/prisma";
 import { STATES } from "@/lib/programs/enrollmentState";
 import { resolveHouseholdRecipients } from "@/lib/emailRecipients";
-import { emailListDecision } from "@/lib/emailOutbox";
-import { sendTemplated } from "@/lib/email-templates/send";
+import { deliverOutbox, emailListDecision, enqueueToEach } from "@/lib/emailOutbox";
+import { logger } from "@/lib/logger";
 
 /**
  * Non-payment sweep for PENDING_UNPAID enrollments: warns the household at day
@@ -19,15 +19,22 @@ import { sendTemplated } from "@/lib/email-templates/send";
 
 type PendingWarningKey = "participant.pendingWarning.day1" | "participant.pendingWarning.day3" | "participant.pendingWarning.day6";
 
-/** Resolve household leads ∪ participant and fan out. No household → nothing to email
- *  (person.householdId is a required column, but stays defensive here since this is
- *  the warning path, not a place to let a missing recipient throw). */
-async function notifyHousehold(householdId: number | null | undefined, personId: number, key: PendingWarningKey, programName: string): Promise<void> {
-    if (!householdId) return;
-    const recipients = await resolveHouseholdRecipients(householdId, personId);
-    // sendTemplated never rejects (failures resolve to `false` and are logged internally) —
-    // fire-and-forget fan-out, nothing left to catch here.
-    await Promise.all(recipients.map((r) => sendTemplated(key, r.email, { programName })));
+/**
+ * Writes the warning to the household leads ∪ participant through the email outbox and sends it;
+ * a failed send is a stuck item on the Problems list. No household → nothing to email. A warning
+ * that could not be written is logged and returns false, and the run goes on to the next household.
+ */
+async function notifyHousehold(householdId: number | null | undefined, personId: number, personName: string, key: PendingWarningKey, programName: string): Promise<boolean> {
+    if (!householdId) return true;
+    try {
+        const recipients = await resolveHouseholdRecipients(householdId, personId);
+        const whom = `the household of ${personName} for ${programName}`;
+        await deliverOutbox(await enqueueToEach(prisma, recipients.map((r) => r.email), key, { programName }, whom));
+        return true;
+    } catch (err) {
+        logger.error(`[pending-participants] ${key} for person ${personId} could not be written:`, err);
+        return false;
+    }
 }
 
 interface DigestRow { name: string; programName: string; diffDays: number; }
@@ -69,6 +76,7 @@ export const GET = withCron(async () => {
 
         let overdueCount = 0;
         let warnedCount = 0;
+        let failed = 0;
         const approachingDigest: DigestRow[] = [];
         const overdueDigest: DigestRow[] = [];
 
@@ -84,13 +92,13 @@ export const GET = withCron(async () => {
                 overdueDigest.push({ name: record.person.name ?? "(no name on file)", programName: record.program.name, diffDays });
             } else if (record.program.phase !== "FINISHED" && (diffDays === 6 || diffDays === 3 || diffDays === 1)) {
                 // An ended program offers no payment, so its families get no reminder to pay.
-                warnedCount++;
                 const key = diffDays === 6
                     ? "participant.pendingWarning.day6"
                     : diffDays === 3
                         ? "participant.pendingWarning.day3"
                         : "participant.pendingWarning.day1";
-                await notifyHousehold(record.person.householdId, record.personId, key, record.program.name);
+                if (await notifyHousehold(record.person.householdId, record.personId, record.person.name ?? `person #${record.personId}`, key, record.program.name)) warnedCount++;
+                else failed++;
                 if (diffDays === 3) {
                     approachingDigest.push({ name: record.person.name ?? "(no name on file)", programName: record.program.name, diffDays });
                 }
@@ -99,5 +107,5 @@ export const GET = withCron(async () => {
 
         await sendLeadershipDigest(approachingDigest, overdueDigest);
 
-        return NextResponse.json({ success: true, processed: pendingParticipants.length, warned: warnedCount, overdue: overdueCount });
+        return NextResponse.json({ success: true, processed: pendingParticipants.length, warned: warnedCount, overdue: overdueCount, failed });
 });

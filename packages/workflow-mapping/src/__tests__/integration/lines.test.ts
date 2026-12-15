@@ -137,6 +137,30 @@ describeDb("associate (CI3, optimistic)", () => {
   });
 });
 
+describeDb("associate to a local-only part", () => {
+  it("writes the line and sends no new proposal to the catalog", async () => {
+    const LOCAL_ONLY = "0200002701237";
+    const { catalogReader, catalogSubmissions } = catalog();
+    configure({
+      ...sinks,
+      catalogSubmissions,
+      catalogReader: { ...catalogReader, getOrgProvisionalItem: async () => ({ status: "rejected", proposedName: "Shop-made jig", resolvedToGtin13: null }) },
+    });
+    const { r, lines } = await pendingWithLines(2);
+    await lineItemService.associateGtin(r.id, lines[0].id, { gtin13: LOCAL_ONLY, conversionFactor: 2 });
+    expect(await db.receivedReceiptLineStatus.findUniqueOrThrow({ where: { id: lines[0].id } })).toMatchObject({
+      recognitionStatus: "provisional",
+      provisionalItemGtin13: LOCAL_ONLY,
+      assignedGtin13: null,
+      proposedName: "Shop-made jig",
+      conversionFactor: 2,
+    });
+    expect(submitted).toEqual({ proposals: [], conflicts: [], provisionals: [] });
+    expect(await db.workflowAuditLog.count({ where: { eventType: "line_associated" } })).toBe(1);
+    expect(await db.workflowAuditLog.count({ where: { eventType: "line_proposed" } })).toBe(0);
+  });
+});
+
 describeDb("propose", () => {
   it("allocates a provisional GTIN, proposes it, and marks the line provisional", async () => {
     const { r, lines } = await pendingWithLines(2);

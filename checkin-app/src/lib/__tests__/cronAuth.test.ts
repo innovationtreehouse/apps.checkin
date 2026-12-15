@@ -10,6 +10,9 @@
 import { NextResponse } from 'next/server';
 import { requireCronSecret, withCron } from '@/lib/cronAuth';
 import prisma from '@/lib/prisma';
+import { retryDueEmails } from '@/lib/emailOutbox';
+
+jest.mock('@/lib/emailOutbox', () => ({ retryDueEmails: jest.fn().mockResolvedValue(0) }));
 
 const SECRET = 'unit-cron-secret';
 
@@ -71,6 +74,7 @@ describe('withCron run ledger', () => {
     beforeEach(() => {
         process.env.CRON_SECRET = SECRET;
         create = jest.fn().mockResolvedValue({});
+        (retryDueEmails as jest.Mock).mockClear();
         prisma.cronRunLog.create = create;
         prisma.cronRunLog.deleteMany = jest.fn().mockResolvedValue({ count: 0 });
     });
@@ -188,5 +192,17 @@ describe('withCron run ledger', () => {
         expect(res.status).toBe(401);
         expect(handler).not.toHaveBeenCalled();
         expect(create).not.toHaveBeenCalled();
+        expect(retryDueEmails).not.toHaveBeenCalled();
+    });
+
+    it('sends the due automatic email retries after the handler, before the run is recorded', async () => {
+        const order: string[] = [];
+        (retryDueEmails as jest.Mock).mockImplementationOnce(async () => { order.push('retry'); return 0; });
+        create.mockImplementationOnce(async () => { order.push('record'); return {}; });
+        const handler = jest.fn(async () => { order.push('handler'); return NextResponse.json({ success: true }); });
+
+        await withCron(handler)(authed());
+
+        expect(order).toEqual(['handler', 'retry', 'record']);
     });
 });

@@ -12,13 +12,17 @@
 import { POST as ATTEST } from '@/app/api/membership/reviews/route';
 import { POST as OVERRIDE } from '@/app/api/membership-ops/applications/review-override/route';
 import { GET as COMPLIANCE } from '@/app/api/membership-audit/compliance/route';
+import { orgToday } from '@/lib/appSettings';
+import { complianceReport } from '@/lib/membership/compliance/report';
 import { eligibleReviewProcessIds } from '@/lib/membership/review';
 import { bgFreshThreshold, personBgVerdict } from '@/lib/membership/personBgCheck';
 import { householdCheckStandings, householdQualifies } from '@/lib/membership/checkStanding';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -48,18 +52,20 @@ describe('Per-adult background-check subjects', () => {
     async function twoLeadHousehold(label: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         const mkLead = async (name: string) => {
-            const p = await prisma.person.create({ data: { name: `${name} ${label}`, email: `${name}-${label}-${TAG}@example.com`, householdId: hh.id, isDeclaredAdult: true } });
+            const p = await fixtureClient.person.create({ data: { name: `${name} ${label}`, email: `${name}-${label}-${TAG}@example.com`, householdId: hh.id, isDeclaredAdult: true } });
             await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
             return p.id;
         };
         const alex = await mkLead('Alex');
         const sam = await mkLead('Sam');
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const now = new Date();
-        const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: now, bgConsentAt: now } });
+        const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: now, bgConsentAt: now } });
         const review = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: now } });
         return { householdId: hh.id, orgMembershipId: m.id, appId: app.id, processId: review.id, alex, sam };
     }
+
+    const report = async () => complianceReport(prisma, { today: await orgToday(new Date()), bgClearedSince: null });
 
     const bgDate = (id: number) => prisma.person.findUnique({ where: { id }, select: { lastBackgroundCheck: true } }).then((p) => p?.lastBackgroundCheck ?? null);
 
@@ -85,7 +91,7 @@ describe('Per-adult background-check subjects', () => {
         await wipe();
         restorePolicy = await setBgRecheckPolicy();
         const mk = async (slug: string, role: object) =>
-            prisma.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: slug, household: { create: { name: `${slug} HH ${TAG}` } }, ...role } });
+            fixtureClient.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: slug, household: { create: { name: `${slug} HH ${TAG}` } }, ...role } });
         rev1 = (await mk('sub-rev1', { isBackgroundCheckReviewer: true })).id;
         rev2 = (await mk('sub-rev2', { isBackgroundCheckReviewer: true })).id;
         board = (await mk('sub-board', { isBoardMember: true })).id;
@@ -310,7 +316,7 @@ describe('Per-adult background-check subjects', () => {
          *  process's own bgClearedAt, to the millisecond. */
         async function blanketStamped(label: string, opts: { consentBy?: 'lead' | 'board'; namedAttestation?: boolean } = {}) {
             const hh = await twoLeadHousehold(label);
-            await prisma.person.updateMany({ where: { id: { in: [hh.alex, hh.sam] } }, data: { lastBackgroundCheck: CLEARED_AT } });
+            await fixtureClient.person.updateMany({ where: { id: { in: [hh.alex, hh.sam] } }, data: { lastBackgroundCheck: CLEARED_AT } });
             await prisma.orgMembershipProcess.update({ where: { id: hh.appId }, data: { bgClearedAt: CLEARED_AT, status: 'PENDING_PAYMENT' } });
             if (opts.namedAttestation) {
                 await prisma.backgroundCheckAttestation.create({ data: { processId: hh.appId, reviewerId: rev1, result: 'APPROVE', subjectPersonId: hh.alex } });
@@ -325,31 +331,25 @@ describe('Per-adult background-check subjects', () => {
 
         it('lists a blanket-stamped household and labels the likely subject', async () => {
             const hh = await blanketStamped('SelfConsent', { consentBy: 'lead' });
-            as(board, { isBoardMember: true });
-            const data = await (await COMPLIANCE(get('http://localhost:4000/api/membership-audit/compliance') as never)).json();
-
-            const row = data.blanketStamped.find((r: { processId: number }) => r.processId === hh.processId);
+            const row = (await report()).blanketStamped.find((r) => r.processId === hh.processId);
             expect(row).toBeDefined();
-            expect(row.leads).toHaveLength(2);
-            expect(row.leads.find((l: { personId: number }) => l.personId === hh.alex).likelySubject).toBe(true);
-            expect(row.leads.find((l: { personId: number }) => l.personId === hh.sam).likelySubject).toBe(false);
+            expect(row?.leads).toHaveLength(2);
+            expect(row?.leads.find((l) => l.personId === hh.alex)?.likelySubject).toBe(true);
+            expect(row?.leads.find((l) => l.personId === hh.sam)?.likelySubject).toBe(false);
         });
 
         it('labels a board-recorded consent as telling us nothing about who was checked', async () => {
             const hh = await blanketStamped('BoardConsent', { consentBy: 'board' });
-            as(board, { isBoardMember: true });
-            const data = await (await COMPLIANCE(get('http://localhost:4000/api/membership-audit/compliance') as never)).json();
-
-            const row = data.blanketStamped.find((r: { processId: number }) => r.processId === hh.processId);
-            expect(row.consentRecorded).toBe(true);
-            expect(row.leads.every((l: { likelySubject: boolean }) => !l.likelySubject)).toBe(true);
+            const row = (await report()).blanketStamped.find((r) => r.processId === hh.processId);
+            expect(row?.consentRecorded).toBe(true);
+            expect(row?.leads.every((l) => !l.likelySubject)).toBe(true);
         });
 
         it('skips a single-lead household, a fresh-check shortcut, and a per-adult clearance', async () => {
             // Single lead: only ever one stamp, so nothing to disambiguate.
             const single = await twoLeadHousehold('SingleLead');
             await prisma.person.update({ where: { id: single.sam }, data: { isHouseholdLead: false } });
-            await prisma.person.update({ where: { id: single.alex }, data: { lastBackgroundCheck: CLEARED_AT } });
+            await fixtureClient.person.update({ where: { id: single.alex }, data: { lastBackgroundCheck: CLEARED_AT } });
             await prisma.orgMembershipProcess.update({ where: { id: single.appId }, data: { bgClearedAt: CLEARED_AT } });
 
             // Fresh-check shortcut: bgClearedAt set, no Person ever stamped.
@@ -359,15 +359,13 @@ describe('Per-adult background-check subjects', () => {
             // Cleared under per-adult rules: both named, both stamped — correct data.
             const named = await blanketStamped('PerAdult', { namedAttestation: true });
 
-            as(board, { isBoardMember: true });
-            const data = await (await COMPLIANCE(get('http://localhost:4000/api/membership-audit/compliance') as never)).json();
-            const ids = data.blanketStamped.map((r: { processId: number }) => r.processId);
+            const ids = (await report()).blanketStamped.map((r) => r.processId);
             expect(ids).not.toContain(single.appId);
             expect(ids).not.toContain(shortcut.appId);
             expect(ids).not.toContain(named.processId);
         });
 
-        it('narrows to the cleared-since cutoff', async () => {
+        it('narrows to the cleared-since cutoff, through the route', async () => {
             const hh = await blanketStamped('Cutoff');
             as(board, { isBoardMember: true });
 
@@ -381,10 +379,10 @@ describe('Per-adult background-check subjects', () => {
 
     // The merge rule takes the later date unconditionally, recording nothing about whose
     // check it was; the PersonMerge snapshot is the only record of the merged-away person.
-    it('flags a merge-inherited background-check date and names its source', async () => {
+    it('flags a merge-inherited background-check date and names its source, through the route', async () => {
         const hh = await twoLeadHousehold('MergeArchived');
         const checkedAt = new Date('2026-06-01T00:00:00.000Z');
-        await prisma.person.update({ where: { id: hh.alex }, data: { lastBackgroundCheck: checkedAt } });
+        await fixtureClient.person.update({ where: { id: hh.alex }, data: { lastBackgroundCheck: checkedAt } });
         await prisma.personMerge.create({
             data: {
                 fromId: hh.sam,
@@ -409,8 +407,8 @@ describe('Per-adult background-check subjects', () => {
 
         async function chain(label: string, merged: { a: Date; b: Date }) {
             const hh = await twoLeadHousehold(label);
-            const a = (await prisma.person.create({ data: { name: `A ${label}`, email: `a-${label}-${TAG}@example.com`, householdId: hh.householdId } })).id;
-            await prisma.person.update({ where: { id: hh.alex }, data: { lastBackgroundCheck: checkedAt } });
+            const a = (await fixtureClient.person.create({ data: { name: `A ${label}`, email: `a-${label}-${TAG}@example.com`, householdId: hh.householdId } })).id;
+            await fixtureClient.person.update({ where: { id: hh.alex }, data: { lastBackgroundCheck: checkedAt } });
             const snapshot = (name: string) => ({ name, email: null, lastBackgroundCheck: checkedAt.toISOString() });
             // B's row goes in first, so insertion order alone would name B.
             await prisma.personMerge.create({ data: { fromId: hh.sam, toId: hh.alex, mergedAt: merged.b, snapshot: snapshot('B Merged') } });
@@ -431,9 +429,7 @@ describe('Per-adult background-check subjects', () => {
         }
 
         async function fromName(survivor: number) {
-            as(board, { isBoardMember: true });
-            const data = await (await COMPLIANCE(get('http://localhost:4000/api/membership-audit/compliance') as never)).json();
-            return data.mergeInheritedBgChecks.find((r: { personId: number }) => r.personId === survivor)?.fromName;
+            return (await report()).mergeInheritedBgChecks.find((r) => r.personId === survivor)?.fromName;
         }
 
         const clearanceRows = (processId: number) => ({ tableName: 'OrgMembershipProcess', affectedEntityId: processId });

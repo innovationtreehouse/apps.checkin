@@ -30,6 +30,7 @@ jest.mock('@/lib/prisma', () => ({
         orgMembership: { findUnique: jest.fn() },
         orgMembershipProcess: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn(), findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn(), count: jest.fn() },
         auditLog: { create: jest.fn() },
+        integrationErrorLog: { findFirst: jest.fn(), findMany: jest.fn(), count: jest.fn() },
         $queryRaw: jest.fn(),
         // signingMockActive reads the dev signing-target radio; null = default ('zoho').
         boardSettings: { findUnique: jest.fn().mockResolvedValue(null) },
@@ -195,13 +196,14 @@ describe('advanceExternalIfComplete', () => {
         orgMembershipId: 42,
         status: 'PENDING_EXTERNAL_ACTION',
         contractSignedAt: new Date(),
-        bgConsentAt: new Date(),
+        bgConsentAt: null,
         bgClearedAt: null,
     };
 
     beforeEach(() => {
         prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma));
         prisma.orgMembership.findUnique.mockResolvedValue({ householdId: 7 });
+        prisma.orgMembershipProcess.count.mockResolvedValue(1); // a lead's check is started
     });
 
     it('winner: applies the volunteer allowlist at the PENDING_PAYMENT transition; the check review pings reviewers, not this', async () => {
@@ -221,7 +223,7 @@ describe('advanceExternalIfComplete', () => {
     });
 
     it('winner with a prior valid check (bgClearedAt) still applies the allowlist but does not ping reviewers', async () => {
-        const cleared = { ...readyProcess, bgConsentAt: null, bgClearedAt: new Date() };
+        const cleared = { ...readyProcess, bgClearedAt: new Date() };
         prisma.orgMembershipProcess.findUnique
             .mockResolvedValueOnce(cleared)
             .mockResolvedValueOnce({ ...cleared, status: 'PENDING_PAYMENT' });
@@ -267,11 +269,8 @@ describe('advanceExternalIfComplete', () => {
     });
 
     describe('check started, read from the people', () => {
-        const unflagged = { ...readyProcess, bgConsentAt: null };
-
         it("advances when a lead's review has the check started, with no bgClearedAt clause in the CAS", async () => {
-            prisma.orgMembershipProcess.findUnique.mockResolvedValueOnce(unflagged).mockResolvedValueOnce({ ...unflagged, status: 'PENDING_PAYMENT' });
-            prisma.orgMembershipProcess.count.mockResolvedValue(1);
+            prisma.orgMembershipProcess.findUnique.mockResolvedValueOnce(readyProcess).mockResolvedValueOnce({ ...readyProcess, status: 'PENDING_PAYMENT' });
             prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
 
             await advanceExternalIfComplete(20);
@@ -285,23 +284,15 @@ describe('advanceExternalIfComplete', () => {
             expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
         });
 
-        it('stays put when no lead is started, no review waits to be named and there is no legacy flag', async () => {
-            prisma.orgMembershipProcess.findUnique.mockResolvedValueOnce(unflagged);
-            prisma.orgMembershipProcess.count.mockResolvedValue(0);
+        it("stays put when no lead is started and no review waits to be named, whatever the application's own bgConsentAt", async () => {
+            for (const bgConsentAt of [null, new Date()]) {
+                prisma.orgMembershipProcess.findUnique.mockResolvedValueOnce({ ...readyProcess, bgConsentAt });
+                prisma.orgMembershipProcess.count.mockResolvedValue(0);
 
-            await advanceExternalIfComplete(20);
+                await advanceExternalIfComplete(20);
 
-            expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
-        });
-
-        it('the legacy household flag advances without reading the people', async () => {
-            prisma.orgMembershipProcess.findUnique.mockResolvedValueOnce(readyProcess).mockResolvedValueOnce({ ...readyProcess, status: 'PENDING_PAYMENT' });
-            prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
-
-            await advanceExternalIfComplete(20);
-
-            expect(prisma.orgMembershipProcess.count).not.toHaveBeenCalled();
-            expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledTimes(1);
+                expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+            }
         });
     });
 
@@ -323,7 +314,7 @@ describe('advanceExternalIfComplete', () => {
         });
 
         it('a cleared paid row drops its stamp for settle to set again, and the audit row says so', async () => {
-            const cleared = { ...paidProcess, bgConsentAt: null, bgClearedAt: new Date() };
+            const cleared = { ...paidProcess, bgClearedAt: new Date() };
             prisma.orgMembershipProcess.findUnique.mockResolvedValueOnce(cleared).mockResolvedValueOnce(cleared);
             prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
 
@@ -548,6 +539,35 @@ describe('getOrCreateContractSigningUrl', () => {
             data: { zohoEnvelopeId: 'req-1', zohoActionId: 'act-1', ...sent },
         }));
         expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ newData: expect.objectContaining(sent) }) });
+    });
+
+    it('a failed file check on the current version does not stop signing', async () => {
+        config.zohoMockActive.mockReturnValue(false);
+        config.isProd.mockReturnValue(true);
+        prisma.person.findUnique.mockResolvedValue(leadUser);
+        const failure = {
+            source: 'agreement-file', resolvedAt: null,
+            context: { document: 'MEMBERSHIP', version: 8, s3Key: MEMBERSHIP_8.s3Key, problem: 'changed', detail: 'no longer matches' },
+        };
+        prisma.integrationErrorLog.findFirst.mockResolvedValue(failure);
+        prisma.integrationErrorLog.findMany.mockResolvedValue([failure]);
+        prisma.integrationErrorLog.count.mockResolvedValue(1);
+        const pdf = Buffer.from('version-8-bytes');
+        loadCurrentAgreementVersion.mockResolvedValue({ pdf, version: 8, lastPageNo: 1, pageWidth: 612, pageHeight: 792 });
+        zohoSign.getAccessToken.mockResolvedValue('token-1');
+        zohoSign.createRequest.mockResolvedValue({ requestId: 'req-1', actionId: 'act-1', documentId: 'doc-1' });
+        zohoSign.submitRequest.mockResolvedValue(undefined);
+        zohoSign.getEmbeddedSignUrl.mockResolvedValue('https://sign.example/embed');
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+
+        await expect(getOrCreateContractSigningUrl(1)).resolves.toBe('https://sign.example/embed');
+
+        expect(zohoSign.createRequest).toHaveBeenCalledWith(expect.objectContaining({ pdf }));
+        expect(zohoSign.submitRequest).toHaveBeenCalledTimes(1);
+        expect(zohoSign.getEmbeddedSignUrl).toHaveBeenCalledWith(expect.objectContaining({ requestId: 'req-1', actionId: 'act-1' }));
+        expect(prisma.integrationErrorLog.findFirst).not.toHaveBeenCalled();
+        expect(prisma.integrationErrorLog.findMany).not.toHaveBeenCalled();
+        expect(prisma.integrationErrorLog.count).not.toHaveBeenCalled();
     });
 
     it('already claimed ids → skips create/submit and goes straight to the embed URL', async () => {
@@ -870,7 +890,7 @@ describe('markContractSigned', () => {
         }));
         expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith({
             where: { id: 57, contractSignedAt: null, status: 'PENDING_EXTERNAL_ACTION' },
-            data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', stageEnteredAt: expect.any(Date) },
+            data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', stageEnteredAt: expect.any(Date), archivedAt: expect.any(Date) },
         });
         expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ affectedEntityId: 57, newData: expect.objectContaining({ status: 'ARCHIVED' }) }) });
     });

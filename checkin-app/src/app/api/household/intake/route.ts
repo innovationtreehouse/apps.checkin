@@ -34,8 +34,8 @@ export const GET = handler('GET /api/household/intake', async ({ auth }) => {
 export const POST = withAuth({}, async (req, auth) => {
     try {
         const body = await req.json();
-        const { state, rejections } = await saveIntake(auth.user.id, body);
-        return NextResponse.json({ state, rejections });
+        const { state, rejections, warning } = await saveIntake(auth.user.id, body);
+        return NextResponse.json({ state, rejections, warning });
     } catch (error) {
         return intakeErrorResponse(error, "Household intake save error");
     }

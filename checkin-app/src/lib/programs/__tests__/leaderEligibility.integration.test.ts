@@ -6,6 +6,7 @@
  * year, against a real database.
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { programLeaderIneligibility } from '@/lib/programs/leaderEligibility';
 import { liveMembershipYear, monthsBefore } from '@/lib/membership/renewal';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
@@ -31,8 +32,8 @@ describe('programLeaderIneligibility, mid-year', () => {
 
     async function memberCheckedOn(lastBackgroundCheck: Date) {
         const hh = await prisma.household.create({ data: { name: `Leader ${TAG}` } });
-        await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
-        return prisma.person.create({ data: { name: `Leader ${TAG}`, householdId: hh.id, isHouseholdLead: true, lastBackgroundCheck } });
+        await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+        return fixtureClient.person.create({ data: { name: `Leader ${TAG}`, householdId: hh.id, isHouseholdLead: true, lastBackgroundCheck } });
     }
 
     beforeAll(async () => {

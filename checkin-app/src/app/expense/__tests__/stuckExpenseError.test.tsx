@@ -29,14 +29,15 @@ beforeAll(() => {
 
 const ERROR = "QBO create Purchase failed: socket hang up";
 
-function show(fields: Record<string, unknown>, roles = { isFinance: true, isBoard: false }) {
+function show(fields: Record<string, unknown>, roles = { isFinance: true, isBoard: false }, notice?: { failureReason: string | null }) {
   mockRoles = roles;
+  const expense = {
+    id: "e1", vendorName: "Acme", receiptDate: "2026-10-01", receiptTotalCents: 1000, taxCents: 0, shippingCents: 0,
+    discountCents: 0, currency: "USD", submittedAt: "2026-10-02T15:30:00Z", state: "closed",
+    needsReimbursement: false, backfill: false, lineItems: [], approvals: [], ...fields,
+  };
   mockLoads = {
-    "/expenses/e1": {
-      id: "e1", vendorName: "Acme", receiptDate: "2026-10-01", receiptTotalCents: 1000, taxCents: 0, shippingCents: 0,
-      discountCents: 0, currency: "USD", submittedAt: "2026-10-02T15:30:00Z", state: "closed",
-      needsReimbursement: false, backfill: false, lineItems: [], approvals: [], ...fields,
-    },
+    "/expenses/e1": notice ? { Expense: expense, ExpenseOutcomeNoticeView: notice } : expense,
     "/expenses/e1/line-item-approvals": [],
     "/expenses/e1/signoffs": [],
   };
@@ -62,6 +63,16 @@ describe("a stuck expense's last error", () => {
   it("shows a bucket approver no error line", () => {
     show({ ...STUCK, qbLastError: ERROR }, { isFinance: false, isBoard: false });
     expect(screen.queryByText(/Last error/)).not.toBeInTheDocument();
+  });
+
+  it("shows why the outcome email is stuck when the detail carries it, and nothing when it does not", () => {
+    show({}, { isFinance: true, isBoard: false }, { failureReason: "Not handed to the email outbox: outbox down" });
+    expect(screen.getByText("Outcome email not sent: Not handed to the email outbox: outbox down")).toBeInTheDocument();
+  });
+
+  it("shows no outcome email line when the detail carries no notice", () => {
+    show({});
+    expect(screen.queryByText(/Outcome email not sent/)).not.toBeInTheDocument();
   });
 
   it("shows no error line once the expense is no longer stuck", () => {

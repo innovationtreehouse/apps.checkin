@@ -100,6 +100,8 @@ test.describe("membership renewal in the browser", () => {
     const granted = await send(await loginAs(BOARD), "POST", "/api/membership-ops/households", {
       householdId: json.household.id,
       year: yearInProgress.year,
+      // A joining family stays NONE until its first payment.
+      expectedStatus: "NONE",
       reason: "Paid for the year in progress.",
       // The application opened inside the renewal window, so it is for the coming year.
       acknowledgeYearMismatch: true,

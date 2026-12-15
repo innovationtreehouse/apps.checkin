@@ -8,7 +8,7 @@ import { MEMBERSHIP_OPS_ADMIN_ROLES } from "@/lib/nav/sections/membershipOps";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { api, useLoad } from "@/lib/api";
 import { errorMessage, HttpError, LoadError, showError } from "@checkin/component-ui";
-import { activityScore, CONFLICT_FIELDS, hasIdentity, type ConflictField, type MergeAnalysis, type PersonMergeView } from "./mergeView";
+import { activityScore, CONFLICT_FIELDS, emptiedHousehold, hasIdentity, type ConflictField, type MergeAnalysis, type PersonMergeView } from "./mergeView";
 import { PersonPicker, usePeopleSearch } from "./PersonPicker";
 import { PersonStatsCard } from "./PersonStatsCard";
 import { ConflictResolver } from "./ConflictResolver";
@@ -17,7 +17,7 @@ import { MergePreview } from "./MergePreview";
 import { MergeSuccess } from "./MergeSuccess";
 
 export default function MergeParticipants() {
-  const { ready, loading: authLoading } = useRequireRole(MEMBERSHIP_OPS_ADMIN_ROLES);
+  const { ready, loading: authLoading, user } = useRequireRole(MEMBERSHIP_OPS_ADMIN_ROLES);
   const router = useRouter();
   const [searchA, setSearchA] = useState("");
   const [searchB, setSearchB] = useState("");
@@ -49,7 +49,7 @@ export default function MergeParticipants() {
   const keepId = keepOverride ?? recommendedKeepId;
 
   const [merging, setMerging] = useState(false);
-  const [success, setSuccess] = useState(false);
+  const [success, setSuccess] = useState<{ emptied: { id: number; name: string } | null } | null>(null);
 
   const [previewMode, setPreviewMode] = useState(false);
 
@@ -126,7 +126,9 @@ export default function MergeParticipants() {
           ...(emailChangeReason.trim() && { emailChangeReason }),
         })
       });
-      setSuccess(true);
+      // Archiving is the Board's alone, so only a Board member is offered it.
+      const canArchive = user?.isBoardMember && keepParticipant && mergeParticipant;
+      setSuccess({ emptied: canArchive ? emptiedHousehold(keepParticipant, mergeParticipant) : null });
     } catch (e) {
       showError(errorMessage(e));
       // Clear the stale analyzed selection so the user re-picks against current household state.
@@ -139,8 +141,9 @@ export default function MergeParticipants() {
   if (success) {
     return (
       <MergeSuccess
+        emptied={success.emptied}
         onMergeMore={() => {
-          setSuccess(false);
+          setSuccess(null);
           pick(null, null);
           setSearchA(""); setSearchB("");
         }}

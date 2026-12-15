@@ -52,7 +52,7 @@ describe("expense sweeps", () => {
 
   it("names only the part that failed, and none when counts or unbound come back", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const stranded = { checked: 1, failed: 1 };
+    const stranded = { checked: 1, failed: 0 };
     vi.mocked(recoverStrandedQbExpenses).mockResolvedValue(stranded);
     vi.mocked(drainExpenseOutbox).mockRejectedValue(new Error("drain"));
     vi.mocked(checkQbDrift).mockResolvedValue("unbound");
@@ -62,6 +62,15 @@ describe("expense sweeps", () => {
 
     vi.mocked(drainExpenseOutbox).mockResolvedValue("unbound");
     expect((await runExpenseQbPosting()).failedParts).toEqual([]);
+  });
+
+  it("names the recovery and drift parts when either could not handle an expense", async () => {
+    vi.mocked(recoverStrandedQbExpenses).mockResolvedValue({ checked: 2, failed: 1 });
+    vi.mocked(drainExpenseOutbox).mockResolvedValue("unbound");
+    vi.mocked(checkQbDrift).mockResolvedValue({ checked: 3, drifted: 0, resolved: 0, failed: 2 });
+    vi.mocked(sweepOutcomeNotices).mockResolvedValue({ handedOver: 0, failed: 0 });
+
+    expect((await runExpenseQbPosting()).failedParts).toEqual(["stranded", "qbDrift"]);
   });
 
   it("names the outcome-notice part when a hand-over left a notice stuck", async () => {

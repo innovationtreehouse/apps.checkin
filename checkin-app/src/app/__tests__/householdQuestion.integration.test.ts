@@ -11,6 +11,7 @@ import { GET as householdGET } from '@/app/api/household/route';
 import { GET as profileGET } from '@/app/api/profile/route';
 import { PUT as boardEdit } from '@/app/api/membership-ops/people/[id]/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -44,7 +45,7 @@ let seq = 0;
 const householdIds: number[] = [];
 
 async function household(status?: 'DENIED') {
-    const h = await prisma.household.create({
+    const h = await fixtureClient.household.create({
         data: { name: `${TAG} household`, ...(status && { orgMembership: { create: { status } } }) },
     });
     householdIds.push(h.id);
@@ -53,7 +54,7 @@ async function household(status?: 'DENIED') {
 
 const addPerson = (householdId: number, data: { dateOfBirth?: Date; isHouseholdLead?: boolean } = {}) => {
     seq += 1;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: { email: `p${seq}-${TAG}@example.com`, name: 'Name the household typed', householdId, ...data },
     });
 };

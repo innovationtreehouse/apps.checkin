@@ -591,6 +591,9 @@ model InKindPosting {
   claimedAt           DateTime? @map("claimed_at")
   /// @sensitivity:internal
   qbCreateAttemptedAt DateTime? @map("qb_create_attempted_at")
+  // Timeouts, network errors and 5xx answers since the last post that did not fail; one is retried on the next run.
+  /// @sensitivity:internal
+  qbTransientFailures Int       @default(0) @map("qb_transient_failures")
   // When the gift's post first failed; set while null, cleared when a post settles without failing. Set means stuck.
   /// @sensitivity:internal
   qbFirstFailedAt     DateTime? @map("qb_first_failed_at")

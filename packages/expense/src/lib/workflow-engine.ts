@@ -1,5 +1,5 @@
 import type { PrismaClient } from "../generated/prisma/client";
-import { resolveNextState } from "../workflows/expense.invariants";
+import { assertLegalTransition, resolveNextState } from "../workflows/expense.invariants";
 import type { ExpenseEvent } from "../workflows/expense.events";
 import type { ExpenseMachineContext } from "../workflows/expense.guards";
 import { NEUTRAL_CONTEXT } from "../workflows/expense.guards";
@@ -67,6 +67,7 @@ export async function advanceWorkflowInTx(
     auditNotes = null,
   } = opts;
 
+  assertLegalTransition(currentState, event, context);
   const nextState = resolveNextState(currentState, event, context);
 
   const moved = await tx.expense.updateMany({ where: { id: expenseId, state: currentState }, data: { state: nextState } });

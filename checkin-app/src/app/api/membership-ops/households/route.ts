@@ -7,12 +7,12 @@ import { apiError } from "@/lib/api-response";
 import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { membershipYearCycle, bgValidUntilBoundary, grantableYears, lastSettledYears, validThroughShown } from "@/lib/membership/renewal";
-import { applicationYear } from "@/lib/programYear";
 import { grantableApplicationWhere, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import { yearVariantId, PaymentError } from "@/lib/membership/payment";
 import { grantInFlightWhere, grantMembership, grantMessage } from "@/lib/membership/grant";
 import { liveMembershipYear, membershipYearLabel } from "@/lib/programYear";
-import { ensureHouseholdMembership, setHouseholdStatus } from "@/lib/membership/householdStatus";
+import { ensureHouseholdMembership, HOUSEHOLD, isHouseholdStatus } from "@/lib/membership/householdStatus";
+import { apply } from "@/lib/lifecycle/machine";
 import { notifyBoardOfDenial } from "@/lib/membership/denial";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { personActor } from "@/lib/auditActor";
@@ -217,7 +217,7 @@ export const GET = handler(
                                         settledThisCycleWhere(cycle?.cycleStart.getUTCFullYear() ?? null),
                                     ],
                                 },
-                                select: { id: true, status: true, membershipYear: true, createdAt: true },
+                                select: { id: true, status: true, membershipYear: true },
                             },
                         },
                     },
@@ -261,7 +261,7 @@ export const GET = handler(
                     orgMembership: h.orgMembership ? orgMembership : null,
                     awaitingPayment,
                     // The year the application awaiting payment was opened for.
-                    awaitingPaymentYear: awaiting ? applicationYear(awaiting, settings?.orgMembershipYearBoundary) : null,
+                    awaitingPaymentYear: awaiting?.membershipYear ?? null,
                     applicationStep: (membershipId !== undefined && applicationStep.get(membershipId)) || null,
                     settledForComingYear,
                     bgValidUntil,
@@ -329,7 +329,7 @@ export const POST = withAuth(
     async (req, auth) => {
         try {
             const body = await req.json();
-            const { householdId, active, deny, year, reason, acknowledgeYearMismatch } = body;
+            const { householdId, active, deny, year, reason, acknowledgeYearMismatch, expectedStatus } = body;
 
             if (!householdId) {
                 return apiError("Household ID is required", 400);
@@ -367,7 +367,7 @@ export const POST = withAuth(
                     if (deny) {
                         const membership = await ensureHouseholdMembership(tx, householdId);
                         const openApplications = await lockOpenApplications(tx, membership.id);
-                        const applied = await setHouseholdStatus(tx, membership.id, { from: ["NONE", "ACTIVE", "REVOKED"], to: "DENIED", actor, reason: trimmedReason });
+                        const { applied } = await apply(tx, HOUSEHOLD, membership.id, "deny", { actor, reason: trimmedReason });
                         if (!applied) return "notApplied" as const;
                         await closeHouseholdApplications(tx, openApplications, actor, "deny");
                         emails.push(...await notifyBoardOfDenial(tx, householdId));
@@ -379,7 +379,7 @@ export const POST = withAuth(
                     const membership = await tx.orgMembership.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, status: true } });
                     if (membership.status !== "DENIED") return "notApplied" as const;
                     if (openApplications.some((p) => p.paidAt)) return "refundOwed" as const;
-                    const applied = await setHouseholdStatus(tx, membership.id, { from: ["DENIED"], to: "NONE", actor, reason: trimmedReason });
+                    const { applied } = await apply(tx, HOUSEHOLD, membership.id, "restore", { actor, reason: trimmedReason });
                     return applied ? membership.id : "notApplied" as const;
                 }).catch((e: unknown) => {
                     if (e instanceof ReviewError) return e;
@@ -402,12 +402,14 @@ export const POST = withAuth(
             // The year's control: pays an application awaiting payment, or opens a renewal or joining application.
             if (year !== undefined) {
                 if (!trimmedReason) return apiError("A reason is required to grant a year or open an application.", 400);
+                // The grant applies only to the status the Board saw, so a page that doesn't send it is refused.
+                if (!isHouseholdStatus(expectedStatus)) return apiError("Reload the page and try again.", 400);
                 const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
                 if (!grantableYears(settings?.orgMembershipYearBoundary, await orgToday()).some((y) => y.year === year)) {
                     return apiError("That membership year can't be granted now. Reload the page and try again.", 400);
                 }
                 try {
-                    const result = await grantMembership(householdId, { actorId: auth.user.id, reason: trimmedReason }, year, acknowledgeYearMismatch === true);
+                    const result = await grantMembership(householdId, { actorId: auth.user.id, reason: trimmedReason }, year, expectedStatus, acknowledgeYearMismatch === true);
                     return NextResponse.json({
                         success: true,
                         ...result,
@@ -428,7 +430,7 @@ export const POST = withAuth(
 
             // Revoke: only a household that is still ACTIVE at write time.
             const existingMembership = await prisma.orgMembership.findUnique({ where: { householdId } });
-            if (existingMembership && await setHouseholdStatus(prisma, existingMembership.id, { from: ["ACTIVE"], to: "REVOKED", actor, reason: trimmedReason })) {
+            if (existingMembership && (await apply(prisma, HOUSEHOLD, existingMembership.id, "revoke", { actor, reason: trimmedReason })).applied) {
                 return NextResponse.json({ success: true, message: "Membership deactivated" });
             }
 

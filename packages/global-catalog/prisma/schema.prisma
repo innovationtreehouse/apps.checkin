@@ -24,7 +24,7 @@ model Category {
   /// @sensitivity:public
   name       String
   /// @sensitivity:public
-  letter     String
+  letter     String    @unique
   /// @sensitivity:public
   archivedAt DateTime? @map("archived_at")
 
@@ -51,6 +51,11 @@ model Subcategory {
   items            Item[]
   provisionalItems ProvisionalItem[]
 
+  // Partial unique indexes "subcategories_active_number_key" and
+  // "subcategories_active_name_key": no two active subcategories of one
+  // category share a number or a name. Prisma's DSL can't express a partial
+  // unique index, so they live in raw SQL
+  // (20261213000001_unique_category_letter_and_active_subcategory).
   @@map("subcategories")
 }
 
@@ -88,6 +93,9 @@ model Item {
   itemReferenceProposals ItemReferenceProposal[]
   provisionalResults     ProvisionalItem[] @relation("ResultItem")
 
+  // Partial unique index "items_active_name_key": no two active items share a
+  // name. Prisma's DSL can't express a partial unique index, so it lives in raw
+  // SQL (20261213000002_unique_active_item_name).
   @@map("items")
 }
 

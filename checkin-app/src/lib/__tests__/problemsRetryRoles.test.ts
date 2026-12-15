@@ -14,6 +14,7 @@ describe("mayRetry", () => {
     it.each([
         ["expense", "expense", 2],
         ["gifts", "bulk-donation", 1],
+        ["income", "income", 2],
     ])("keeps every QuickBooks step the %s library declares from a sysadmin", (library, pkg, count) => {
         const steps = quickBooksSteps(pkg);
         expect(steps).toHaveLength(count);

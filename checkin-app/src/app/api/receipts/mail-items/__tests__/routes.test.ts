@@ -57,6 +57,7 @@ const ITEM = {
   mimeType: "application/pdf",
   receiptId: null,
   refusal: null,
+  heldAt: "2026-10-15T00:00:00.000Z",
 };
 
 beforeEach(() => {
@@ -92,9 +93,9 @@ describe("mail queue routes admit FINANCE only", () => {
     expect(service.catchUpState).not.toHaveBeenCalled();
   });
 
-  it("lists held items with their sender for FINANCE", async () => {
+  it("lists held items with their sender and hold date for FINANCE", async () => {
     signIn({ isFinance: true });
-    service.listHeld.mockResolvedValue([{ ...ITEM, receivedAt: new Date(ITEM.receivedAt) }]);
+    service.listHeld.mockResolvedValue([{ ...ITEM, receivedAt: new Date(ITEM.receivedAt), heldAt: new Date(ITEM.heldAt) }]);
     const res = await list(req(""), noParams);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual([ITEM]);
@@ -103,7 +104,7 @@ describe("mail queue routes admit FINANCE only", () => {
   it("shows FINANCE the refused file a file-less held item names", async () => {
     signIn({ isFinance: true });
     const refused = { ...ITEM, mimeType: null, refusal: [{ file: "invoice.docx", reason: "wrong_type" }, { file: "receipt.eml", reason: "forwarded" }] };
-    service.listHeld.mockResolvedValue([{ ...refused, receivedAt: new Date(ITEM.receivedAt) }]);
+    service.listHeld.mockResolvedValue([{ ...refused, receivedAt: new Date(ITEM.receivedAt), heldAt: new Date(ITEM.heldAt) }]);
     const res = await list(req(""), noParams);
     expect(await res.json()).toEqual([refused]);
   });

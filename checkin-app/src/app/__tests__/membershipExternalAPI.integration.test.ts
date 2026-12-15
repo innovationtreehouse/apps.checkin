@@ -12,8 +12,10 @@ import { POST as BOARD_MARK_STARTED } from '@/app/api/membership-audit/person-bg
 import { GET as ADMIN_LIST } from '@/app/api/membership-ops/applications/route';
 import { GET as MEMBERSHIP_GET } from '@/app/api/membership/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // Advancing to PENDING_BG_REVIEW pings reviewers; don't hit Resend in tests.
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -68,10 +70,10 @@ describe('Membership EXTERNAL phase API', () => {
 
     async function makeProcess(name: string, envelopeId: string) {
         const hh = await prisma.household.create({ data: { name } });
-        const lead = await prisma.person.create({ data: { name: `Lead ${name}`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const lead = await fixtureClient.person.create({ data: { name: `Lead ${name}`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const p = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: envelopeId },
+            data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: envelopeId },
         });
         return { householdId: hh.id, processId: p.id, leadId: lead.id };
     }
@@ -92,9 +94,9 @@ describe('Membership EXTERNAL phase API', () => {
         process.env.ZOHO_WEBHOOK_SECRET = SECRET;
         await wipe();
 
-        const board = await prisma.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: "Test HH" } } } });
+        const board = await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: "Test HH" } } } });
         boardId = board.id;
-        const user = await prisma.person.create({ data: { email: `user-${TAG}@example.com`, name: 'User', household: { create: { name: "Test HH" } } } });
+        const user = await fixtureClient.person.create({ data: { email: `user-${TAG}@example.com`, name: 'User', household: { create: { name: "Test HH" } } } });
         plainUserId = user.id;
 
         const a = await makeProcess(`A ${TAG}`, 'zoho-A');
@@ -118,7 +120,7 @@ describe('Membership EXTERNAL phase API', () => {
     it('rejects a board member acting on their OWN household application (COI), with no mutation', async () => {
         // A board member inside the applicant household: marking the contract would
         // advance it with no Zoho envelope and no signature behind it.
-        const insider = await prisma.person.create({
+        const insider = await fixtureClient.person.create({
             data: { email: `insider-${TAG}@example.com`, name: 'Insider Board', isBoardMember: true, householdId: hhB },
         });
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: insider.id, isSysadmin: true, isBoardMember: true } });
@@ -331,18 +333,18 @@ describe('Membership EXTERNAL phase — background-check step', () => {
         process.env.AVERITY_CONSENT_URL = AVERITY_URL;
         await wipe2();
 
-        const board = await prisma.person.create({ data: { email: `board-${TAG2}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: "Test HH" } } } });
+        const board = await fixtureClient.person.create({ data: { email: `board-${TAG2}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: "Test HH" } } } });
         boardId2 = board.id;
 
         // Applicant household with an in-flight process already past the contract:
         // the lead's check started is the ONLY remaining external action, so marking it
         // is what advances the process — isolating the step under test.
         const hh = await prisma.household.create({ data: { name: `Applicant ${TAG2}` } });
-        const applicant = await prisma.person.create({ data: { email: `applicant-${TAG2}@example.com`, name: 'Applicant', householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
+        const applicant = await fixtureClient.person.create({ data: { email: `applicant-${TAG2}@example.com`, name: 'Applicant', householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
         applicantId = applicant.id;
-        const m = await prisma.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
         const p = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', contractSignedAt: new Date() },
+            data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', contractSignedAt: new Date() },
         });
         procId = p.id;
     });

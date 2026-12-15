@@ -4,6 +4,7 @@ import { centsToDecimalString, dollarsToCentsOrNull } from "@checkin/money";
 import { config } from "@/lib/config";
 import { logIntegrationError } from "@/lib/logger";
 import { getAccessToken, reportShopifyFailure, shopifyFetch, SHOPIFY_API_VERSION } from "@/lib/shopify/client";
+import { programProductSlug } from "@/lib/shopify/productSlug";
 import { outboundCall } from "@/security/outbound";
 
 /** Thrown by lookupProductVariantsByUrl; status maps straight onto the API response. */
@@ -146,11 +147,6 @@ export async function lookupProductVariantsByUrl(productUrl: string): Promise<{ 
 /** Stable Shopify handle for a program's product, so a retried sync finds what an earlier run created. */
 export function programProductHandle(program: { id: number; name: string }, kind: "public" | "claimant"): string {
     return `checkin-program-${program.id}-${programProductSlug(program.name)}${kind === "claimant" ? "-reserved-seat" : ""}`;
-}
-
-/** A program name as a handle segment: lower-case letters, digits and hyphens, at most 60 characters. */
-export function programProductSlug(name: string): string {
-    return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 }
 
 /** The Program fields a product create sends, as outboundCall hands them back after stripping. */

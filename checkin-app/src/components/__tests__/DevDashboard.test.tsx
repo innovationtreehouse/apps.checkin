@@ -12,12 +12,13 @@ jest.mock("@/lib/dev/actions", () => ({
 }));
 
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { getRecentActivity } from "@/lib/dev/actions";
+import { getRecentActivity, resetDevInstance } from "@/lib/dev/actions";
 import { renderWithProviders, resetRtl, setCheckinEnv, setSession } from "@/test-helpers/rtl";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import DevDashboard from "../DevDashboard";
 
 const activity = getRecentActivity as jest.Mock;
+const reset = resetDevInstance as jest.Mock;
 
 beforeEach(() => {
   resetRtl();
@@ -62,5 +63,20 @@ describe("DevDashboard failed loads", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getAllByText(/sam@example.com signed in/).length).toBeGreaterThan(0));
     expect(screen.queryByText("Couldn't load the recent activity")).not.toBeInTheDocument();
+  });
+});
+
+describe("DevDashboard reset", () => {
+  it("shows which databases a reset skipped, in the toast and on the activity line", async () => {
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200, ...jsonBody({ personas: [] }) }) as Response) as unknown as typeof fetch;
+    activity.mockResolvedValue([{ action: "reset", realActor: "sam@example.com", detail: "not configured: receipt", createdAt: new Date().toISOString() }]);
+    reset.mockResolvedValue({ ok: true, summary: "Dev instance reset to baseline. Skipped databases (not configured: receipt)." });
+    renderWithProviders(<DevDashboard />);
+    openPanel();
+
+    expect(await screen.findByText(/sam@example.com reset \(not configured: receipt\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Reset dev instance/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, reset" }));
+    expect(await screen.findByText(/Skipped databases \(not configured: receipt\)\. Signing out/)).toBeInTheDocument();
   });
 });

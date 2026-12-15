@@ -3,7 +3,7 @@ import { orgToday } from "@/lib/appSettings";
 import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
-import { addHouseholdLead, removeHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError } from "@/lib/household/leads";
+import { addHouseholdLead, removeHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, HouseholdLeadEmailError, refuseLeavingNoLeadWithEmail } from "@/lib/household/leads";
 import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { HOUSEHOLD_PEER_SELECT } from "@/lib/household/participantProjection";
@@ -25,7 +25,8 @@ import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
-import { deliverOutbox } from "@/lib/emailOutbox";
+import { deliverOutbox, readdressUnsentEmails } from "@/lib/emailOutbox";
+import { clearFlagOnNewAddress } from "@/lib/emailUndeliverable";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
@@ -125,6 +126,7 @@ export const PATCH = withAuth(
 
             const { updatedHouseholdMember, leadRejection, deniedLead, warning, promoted, emails } = await prisma.$transaction(async (tx) => {
                 await lockLiveHouseholds(tx, [householdId]);
+                if (email !== undefined && !holdsGrant) await refuseLeavingNoLeadWithEmail(tx, householdId, personId, { email });
                 if (emailChanged && await refusesTreehouseSignIn(tx, { id: personId, householdId }, email)) throw new TreehouseSignInError();
                 if (email && !holdsGrant && email.toLowerCase() !== targetHouseholdMember.email?.toLowerCase()) {
                     await removeAliasesForSignInEmail(tx, email, personActor(userId), "household_card_edit");
@@ -135,6 +137,7 @@ export const PATCH = withAuth(
                         name: nameWrite(name),
                         nickname: nicknameWrite(nickname),
                         email: email !== undefined && !holdsGrant ? (email === "" ? null : normalizeEmail(email)) : undefined,
+                        ...(email !== undefined && !holdsGrant && clearFlagOnNewAddress(targetHouseholdMember.email, email)),
                         phone: phone !== undefined ? (phone === "" ? null : formatPhone(phone)) : undefined,
                         ...age,
                         allergies: allergies !== undefined ? (allergies === "" ? null : allergies) : undefined,
@@ -147,6 +150,7 @@ export const PATCH = withAuth(
                 if (email !== undefined && !holdsGrant && (await trustStatus(tx, personId)).isTrusted) {
                     throw new BecameTrustedError();
                 }
+                if (email !== undefined && !holdsGrant) await readdressUnsentEmails(tx, targetHouseholdMember.email, email);
 
                 // Set when the field edits saved but the requested promotion to lead
                 // was refused (lead cap, youth, no age, or denied household). Reported back
@@ -187,8 +191,8 @@ export const PATCH = withAuth(
                         }
                     } else if (!isLead && currentLead) {
                         // Locked demote (shared with the lead route). Silently a
-                        // no-op if this is the household's last lead — the member
-                        // edit still saves; leadership just isn't dropped.
+                        // no-op for the household's last lead, or its only lead with
+                        // an email: the member edit still saves; leadership stays.
                         const result = await removeHouseholdLead(tx, householdId, personId);
                         if (result.removed) {
                             await tx.auditLog.create({
@@ -244,7 +248,7 @@ export const PATCH = withAuth(
             }, { status: 200 });
 
         } catch (error: unknown) {
-            if (error instanceof ArchivedHouseholdError || error instanceof TreehouseSignInError) return apiError(error.message, error.status);
+            if (error instanceof ArchivedHouseholdError || error instanceof TreehouseSignInError || error instanceof HouseholdLeadEmailError) return apiError(error.message, error.status);
             if (error instanceof HouseholdLeadLimitError) {
                 return apiError(error.message, 400);
             }

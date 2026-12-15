@@ -22,6 +22,7 @@ import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
 import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
 import { visitSubject } from "@/lib/visit/scope";
 import { correctCloseTime } from "@/lib/attendance/close";
+import { lockFacility } from "@/lib/facilityLock";
 import { logBackendError } from "@/lib/logger";
 import { PATCH, DELETE } from "@/app/api/attendance/manual/[id]/route";
 
@@ -43,6 +44,8 @@ jest.mock("@/lib/attendance/close", () => ({
     ...jest.requireActual("@/lib/attendance/close"),
     correctCloseTime: jest.fn().mockResolvedValue(undefined),
 }));
+
+jest.mock("@/lib/facilityLock", () => ({ lockFacility: jest.fn().mockResolvedValue(undefined) }));
 
 const tx = {
     $executeRaw: jest.fn(),
@@ -304,11 +307,31 @@ describe("PATCH /api/attendance/manual/[id]", () => {
         expect(correctCloseTime).toHaveBeenCalledWith(tx, close, OWN_ID, new Date("2026-07-20T15:00:00Z"));
     });
 
+    it("takes the facility lock after the person lock and before writing the closer's visit", async () => {
+        visitFindUnique.mockResolvedValue(baseVisit);
+        tx.facilityClose.findFirst.mockResolvedValue({ id: 5, closedAt: baseVisit.departedAt });
+
+        expect((await PATCH(req("PATCH", { departedAt: "2026-07-20T15:00:00Z" }), ctx as never)).status).toBe(200);
+
+        const [personLock] = tx.$executeRaw.mock.invocationCallOrder;
+        const [facility] = jest.mocked(lockFacility).mock.invocationCallOrder;
+        const [visitWrite] = tx.visit.update.mock.invocationCallOrder;
+        expect(personLock).toBeLessThan(facility);
+        expect(facility).toBeLessThan(visitWrite);
+    });
+
+    it("an edit of a visit that closed nothing takes no facility lock", async () => {
+        visitFindUnique.mockResolvedValue(baseVisit);
+        expect((await PATCH(req("PATCH", { departedAt: "2026-07-20T15:00:00Z" }), ctx as never)).status).toBe(200);
+        expect(lockFacility).not.toHaveBeenCalled();
+    });
+
     it("an arrival-only edit never corrects a close", async () => {
         visitFindUnique.mockResolvedValue(baseVisit);
         await PATCH(req("PATCH", { arrivedAt: "2026-07-20T14:30:00Z" }), ctx as never);
         expect(tx.facilityClose.findFirst).not.toHaveBeenCalled();
         expect(correctCloseTime).not.toHaveBeenCalled();
+        expect(lockFacility).not.toHaveBeenCalled();
     });
 
 });

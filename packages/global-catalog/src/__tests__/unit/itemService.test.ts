@@ -3,6 +3,9 @@ import { describeDb } from "../helpers/db";
 import { initDb, prisma } from "../../db";
 import { resetDb } from "../helpers/db";
 import { resolveItemContext, createItem } from "../../services/itemService";
+import { allocateNextProvisionalGtin, approveProvisionalProposal, createProvisionalItem } from "../../services/provisionalGtinService";
+import { unarchive } from "../../routes/subcategories";
+import { buildGtin13 } from "../../lib/gtin";
 
 beforeAll(async () => { await initDb(); });
 
@@ -146,5 +149,60 @@ describeDb("allocateAndInsertItem: sequence limit guard", () => {
     await expect(
       createItem({ name: "Over Limit", categoryId: cat.id, subcategoryId: sub.id, usageBehavior: "Durable" })
     ).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/sequence number limit/i) });
+  });
+});
+
+// ── reused number of an archived subcategory ──────────────────────────────────
+
+describeDb("a subcategory reusing an archived subcategory's number", () => {
+  async function seedArchivedWithItems() {
+    const cat = await seedCategory("Reuse Cat", "R");
+    const archived = await seedSubcategory(cat.id, "Old Sub", 4);
+    await createItem({ name: "Old One", categoryId: cat.id, subcategoryId: archived.id, usageBehavior: "Durable" });
+    await createItem({ name: "Old Two", categoryId: cat.id, subcategoryId: archived.id, usageBehavior: "Durable" });
+    await prisma.subcategory.update({ where: { id: archived.id }, data: { archivedAt: new Date() } });
+    const fresh = await seedSubcategory(cat.id, "New Sub", 4);
+    return { cat, archived, fresh };
+  }
+
+  it("gives the new subcategory's first item the next free sequence and a unique Part ID", async () => {
+    await resetDb();
+    const { cat, fresh } = await seedArchivedWithItems();
+
+    const created = await createItem({ name: "New One", categoryId: cat.id, subcategoryId: fresh.id, usageBehavior: "Durable" });
+
+    expect(created.sequence).toBe(3);
+    expect(created.gtin13).toBe(buildGtin13("R", 4, 3));
+    expect(await prisma.item.count({ where: { gtin13: created.gtin13 } })).toBe(1);
+  });
+
+  it("approves a provisional item into the new subcategory", async () => {
+    await resetDb();
+    const { cat, fresh } = await seedArchivedWithItems();
+    const { gtin13 } = await allocateNextProvisionalGtin();
+    const proposal = await createProvisionalItem({
+      orgId: "org-test-1",
+      orgName: "Test Org",
+      provisionalGtin13: gtin13,
+      localUserId: 1,
+      proposedName: "Provisional New",
+      proposedCategoryId: cat.id,
+      proposedSubcategoryId: fresh.id,
+      proposedUsageBehavior: "Durable",
+    });
+
+    await approveProvisionalProposal(proposal.id, 1, {});
+
+    const approved = await prisma.provisionalItem.findUniqueOrThrow({ where: { id: proposal.id } });
+    expect(approved.status).not.toBe("pending");
+    expect(approved.resultGtin13).toBe(buildGtin13("R", 4, 3));
+  });
+
+  it("still refuses to unarchive the old subcategory while the new one holds its number", async () => {
+    await resetDb();
+    const { archived } = await seedArchivedWithItems();
+
+    await expect(unarchive({ req: new Request("http://test/subcategories"), params: { id: String(archived.id) } }))
+      .rejects.toMatchObject({ status: 409, message: expect.stringMatching(/uses this number/i) });
   });
 });

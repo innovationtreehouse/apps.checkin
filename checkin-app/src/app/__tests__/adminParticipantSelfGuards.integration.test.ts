@@ -13,6 +13,7 @@ import { POST as PARTICIPANT_POST } from '@/app/api/membership-ops/people/route'
 import { POST as LEAD_POST } from '@/app/api/household/lead/route';
 import { PATCH as MEMBER_PATCH } from '@/app/api/household/member/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { saveIntake } from '@/lib/membership/intake';
@@ -52,18 +53,18 @@ describe('admin participant routes keep the own-household and denied rules', () 
 
     beforeAll(async () => {
         await wipe();
-        const own = await prisma.household.create({ data: { name: `Own ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
-        const other = await prisma.household.create({ data: { name: `Other ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
-        const denied = await prisma.household.create({ data: { name: `Denied ${TAG}`, orgMembership: { create: { status: 'DENIED' } } } });
+        const own = await fixtureClient.household.create({ data: { name: `Own ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
+        const other = await fixtureClient.household.create({ data: { name: `Other ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
+        const denied = await fixtureClient.household.create({ data: { name: `Denied ${TAG}`, orgMembership: { create: { status: 'DENIED' } } } });
         const sysadminHh = await prisma.household.create({ data: { name: `Sysadmin ${TAG}` } });
         ownHouseholdId = own.id;
         otherHouseholdId = other.id;
         deniedHouseholdId = denied.id;
-        boardId = (await prisma.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isSysadmin: true, isDeclaredAdult: true, householdId: own.id } })).id;
-        spouseId = (await prisma.person.create({ data: { email: `spouse-${TAG}@example.com`, name: 'Spouse', isDeclaredAdult: true, householdId: own.id } })).id;
-        outsiderId = (await prisma.person.create({ data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', isDeclaredAdult: true, householdId: other.id } })).id;
-        deniedMemberId = (await prisma.person.create({ data: { email: `denied-${TAG}@example.com`, name: 'Denied', isDeclaredAdult: true, householdId: denied.id } })).id;
-        sysadminId = (await prisma.person.create({ data: { email: `sysadmin-${TAG}@example.com`, name: 'Sysadmin', isSysadmin: true, householdId: sysadminHh.id } })).id;
+        boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isSysadmin: true, isDeclaredAdult: true, householdId: own.id } })).id;
+        spouseId = (await fixtureClient.person.create({ data: { email: `spouse-${TAG}@example.com`, name: 'Spouse', isDeclaredAdult: true, householdId: own.id } })).id;
+        outsiderId = (await fixtureClient.person.create({ data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', isDeclaredAdult: true, householdId: other.id } })).id;
+        deniedMemberId = (await fixtureClient.person.create({ data: { email: `denied-${TAG}@example.com`, name: 'Denied', isDeclaredAdult: true, householdId: denied.id } })).id;
+        sysadminId = (await fixtureClient.person.create({ data: { email: `sysadmin-${TAG}@example.com`, name: 'Sysadmin', isSysadmin: true, householdId: sysadminHh.id } })).id;
     });
 
     afterAll(async () => {
@@ -140,6 +141,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
         });
 
         it('adds a person to another household', async () => {
+            await fixtureClient.person.create({ data: { email: `other-lead-${TAG}@example.com`, name: 'Other Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: otherHouseholdId } });
             const res = await PARTICIPANT_POST(jsonReq('POST', { name: `Joined ${TAG}`, householdId: otherHouseholdId, over25: true }));
             expect(res.status).toBe(200);
             expect((await prisma.person.findFirst({ where: { name: `Joined ${TAG}` } }))?.householdId).toBe(otherHouseholdId);
@@ -155,7 +157,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
         });
 
         it('saves the edit but makes nobody a lead of a DENIED household', async () => {
-            const lead = await prisma.person.create({ data: { email: `denied-lead-${TAG}@example.com`, name: 'Denied Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: deniedHouseholdId } });
+            const lead = await fixtureClient.person.create({ data: { email: `denied-lead-${TAG}@example.com`, name: 'Denied Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: deniedHouseholdId } });
             actAs(lead.id, {});
             const res = await MEMBER_PATCH(jsonReq('PATCH', { personId: deniedMemberId, isLead: true, name: 'Denied Renamed' }));
             expect(res.status).toBe(200);
@@ -168,9 +170,9 @@ describe('admin participant routes keep the own-household and denied rules', () 
 
     describe('intake save', () => {
         it('a DENIED household re-saving its standing second guardian gets no rejection and no board alert', async () => {
-            const household = await prisma.household.create({ data: { name: `Denied intake ${TAG}`, orgMembership: { create: { status: 'DENIED' } } } });
-            const first = await prisma.person.create({ data: { email: `intake-first-${TAG}@example.com`, name: 'First Guardian', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id } });
-            const second = await prisma.person.create({ data: { email: `intake-second-${TAG}@example.com`, name: 'Second Guardian', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id } });
+            const household = await fixtureClient.household.create({ data: { name: `Denied intake ${TAG}`, orgMembership: { create: { status: 'DENIED' } } } });
+            const first = await fixtureClient.person.create({ data: { email: `intake-first-${TAG}@example.com`, name: 'First Guardian', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id } });
+            const second = await fixtureClient.person.create({ data: { email: `intake-second-${TAG}@example.com`, name: 'Second Guardian', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id } });
 
             const { rejections } = await saveIntake(first.id, { secondaryParent: { id: second.id, name: 'Second Guardian' } });
 
@@ -196,7 +198,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
         });
 
         it('treats an existing lead of a DENIED household as already a lead, with no board alert', async () => {
-            const lead = await prisma.person.create({ data: { email: `standing-lead-${TAG}@example.com`, name: 'Standing Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: deniedHouseholdId } });
+            const lead = await fixtureClient.person.create({ data: { email: `standing-lead-${TAG}@example.com`, name: 'Standing Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: deniedHouseholdId } });
             const alertsBefore = await prisma.paymentException.count({ where: { kind: 'DENIED_HOUSEHOLD_ACTIVITY', personId: lead.id } });
             actAs(sysadminId, { isSysadmin: true });
             const res = await LEAD_POST(jsonReq('POST', { personId: lead.id }));

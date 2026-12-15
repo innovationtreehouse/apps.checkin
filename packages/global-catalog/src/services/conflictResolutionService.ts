@@ -11,7 +11,7 @@ import { formatGtinDisplay } from "../lib/gtin";
 import { reviewTransitionError } from "./categoryService";
 import { assertConflictResolutionTransition } from "../workflows/conflict-resolution.machine";
 import { recordTransition } from "./orgEventService";
-import { assertNoReferenceConflict } from "./referenceMatchingService";
+import { assertNoReferenceConflict, isItemArchived } from "./referenceMatchingService";
 
 export interface ReportConflictParams {
   orgId: string;
@@ -90,6 +90,9 @@ export async function resolveConflict(
     }
 
     if (nextState === "use_proposed" && ref.gtin13 !== conflict.proposedGtin13) {
+      if (await isItemArchived(tx, conflict.proposedGtin13)) {
+        throw new ServiceError(409, "The proposed item is archived, so the part can't move to it");
+      }
       if (!ref.archivedAt) {
         await assertNoReferenceConflict(
           tx,

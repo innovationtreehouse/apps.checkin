@@ -15,6 +15,7 @@
  */
 import prisma from '@/lib/prisma';
 import { mintPersonId } from '@/lib/person/mintId';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const TAG = 'mint-id-test';
 
@@ -41,7 +42,7 @@ afterAll(async () => {
 
 /** Mint and create in one transaction — the shape every converted site uses. */
 const mintAndCreate = (label: string) =>
-    prisma.$transaction(async (tx) =>
+    fixtureClient.$transaction(async (tx) =>
         tx.person.create({ data: { id: await mintPersonId(tx), name: `${label} ${TAG}`, householdId } }),
     );
 
@@ -95,7 +96,7 @@ describe('mintPersonId (integration)', () => {
 
     test('5. absorbs a foreign high-water mark written straight to the sequence', async () => {
         const far = (await maxPersonId()) + 10_000;
-        await prisma.person.create({ data: { id: far, name: `foreign ${TAG}`, householdId } });
+        await fixtureClient.person.create({ data: { id: far, name: `foreign ${TAG}`, householdId } });
         const minted = await prisma.$transaction(async (tx) => mintPersonId(tx));
         expect(minted).toBeGreaterThan(far);
     });
@@ -119,7 +120,7 @@ describe('mintPersonId (integration)', () => {
         const anchor = await mintAndCreate('anchor');
         await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"Person"', 'id'), ${anchor.id}::bigint)`;
         const minted = await mintAndCreate('amendment');
-        const bySequence = await prisma.person.create({ data: { name: `fixture ${TAG}`, householdId } });
+        const bySequence = await fixtureClient.person.create({ data: { name: `fixture ${TAG}`, householdId } });
         expect(bySequence.id).toBe(minted.id + 1);
     });
 });

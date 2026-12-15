@@ -21,6 +21,7 @@ import {
     withdrawTrustedAdult,
 } from '@/lib/trusted-adult/service';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 const sendEmail = jest.fn().mockResolvedValue(true);
 jest.mock('@/lib/email', () => ({
@@ -83,11 +84,11 @@ describe('Trusted Adults — mutation + audit are atomic', () => {
         await wipe();
         const hh = await prisma.household.create({ data: { name: `Family HH ${TAG}` } });
         householdId = hh.id;
-        const lead = await prisma.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
         leadId = lead.id;
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         const boardHh = await prisma.household.create({ data: { name: `Board HH ${TAG}` } });
-        boardId = (await prisma.person.create({ data: { name: 'Boardie', isBoardMember: true, householdId: boardHh.id } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Boardie', isBoardMember: true, householdId: boardHh.id } })).id;
     });
 
     afterAll(async () => {
@@ -190,7 +191,7 @@ describe('Trusted Adults — mutation + audit are atomic', () => {
         const auditBefore = await prisma.auditLog.count();
 
         const spy = breakAuditInTransaction();
-        await expect(runExpirySweep(new Date())).rejects.toThrow('forced audit failure');
+        expect(await runExpirySweep(new Date())).toMatchObject({ expired: 0, failed: 1 });
         spy.mockRestore();
 
         const after = await prisma.trustedAdultReview.findUnique({ where: { id: reviewId } });

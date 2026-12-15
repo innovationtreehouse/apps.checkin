@@ -69,6 +69,17 @@ describe("POST /api/household/intake", () => {
         expect(intake.submitIntake).not.toHaveBeenCalled();
     });
 
+    it("returns the save's emergency-contact warning", async () => {
+        mockSession.mockResolvedValue({ user: { id: 7 } });
+        const warning = { code: "EMERGENCY_CONTACT_CONFLICT", householdId: 3, conflictedContactIds: [31], hasValidContact: false, message: "Please add one." };
+        (intake.saveIntake as jest.Mock).mockResolvedValue({ state: { ok: true }, rejections: [], warning });
+
+        const res = await POST(jsonReq({ children: [{ name: "Aunt May" }] }));
+
+        expect(res.status).toBe(200);
+        expect((await res.json()).warning).toEqual(warning);
+    });
+
     it("rejects an unauthenticated caller with 401", async () => {
         mockSession.mockResolvedValue(null);
         const res = await POST(jsonReq({ primaryParent: { name: "Me" } }));

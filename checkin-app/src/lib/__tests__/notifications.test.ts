@@ -1,5 +1,6 @@
-import { sendNotification, notifyNewProgramAnnounced, notifyLeaderChange } from '../notifications';
+import { sendNotification, notifyNewProgramAnnounced, notifyLeaderChange, sendCheckinNotifications } from '../notifications';
 import { sendEmail } from '../email';
+import { logIntegrationError } from '../logger';
 import { isActiveOrgMemberThrough } from '../orgMembership';
 import prisma from '../prisma';
 
@@ -12,6 +13,7 @@ jest.mock('../orgMembership', () => ({
     programCoverageDate: () => new Date('2026-12-01'),
     isActiveOrgMemberThrough: jest.fn(),
 }));
+jest.mock('../logger', () => ({ ...jest.requireActual('../logger'), logIntegrationError: jest.fn() }));
 jest.mock('../prisma', () => ({
     __esModule: true,
     default: { person: { findUnique: jest.fn(), findMany: jest.fn() } },
@@ -156,5 +158,20 @@ describe('notifyNewProgramAnnounced opt-in filtering', () => {
         const recipients = mockSendEmail.mock.calls.map(c => c[0]);
         expect(recipients).toEqual(['covered@b.com']);
         expect(mockIsActiveOrgMemberThrough).toHaveBeenCalledWith(2, new Date('2026-12-01'));
+    });
+});
+
+describe('sendCheckinNotifications', () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it('logs a lookup that fails before the send as a failed email on Link Status, and does not retry', async () => {
+        mockFindUnique.mockRejectedValue(new Error('connection reset'));
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        await sendCheckinNotifications(7, 'checkin');
+
+        expect(logIntegrationError).toHaveBeenCalledTimes(1);
+        expect(logIntegrationError).toHaveBeenCalledWith('email', 'Check-in email for person 7 not sent: connection reset', { personId: 7, type: 'checkin' });
+        expect(mockSendEmail).not.toHaveBeenCalled();
     });
 });

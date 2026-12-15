@@ -8,6 +8,7 @@
  */
 import { GET as queueGet } from '@/app/api/finance-ops/membership-payment-plans/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { activateByProcessId } from '@/lib/membership/payment';
 import { grantMembership } from '@/lib/membership/grant';
 import { recordRefund } from '@/lib/membership/refund';
@@ -15,6 +16,7 @@ import { attest, boardResetReview } from '@/lib/membership/review';
 import { archiveApplication, closeHouseholdApplications, lockOpenApplications, unarchiveApplication } from '@/lib/membership/archive';
 import { personActor } from '@/lib/auditActor';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
@@ -34,11 +36,11 @@ describe('payment-plan request ends when the application moves on', () => {
 
     async function requestedProcess(fields: { bgConsentAt?: Date; bgClearedAt?: Date } = { bgConsentAt: new Date() }) {
         const household = await prisma.household.create({ data: { name: `Family ${seq++} ${TAG}` } });
-        const adult = await prisma.person.create({ data: { name: 'Adult', email: `adult-${seq}-${TAG}@example.com`, householdId: household.id } });
+        const adult = await fixtureClient.person.create({ data: { name: 'Adult', email: `adult-${seq}-${TAG}@example.com`, householdId: household.id } });
         await prisma.person.update({ where: { id: adult.id }, data: { isHouseholdLead: true } });
-        const membership = await prisma.orgMembership.create({ data: { householdId: household.id, status: 'NONE', isVolunteerFamily: false } });
+        const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE', isVolunteerFamily: false } });
         const process = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), isPaymentPlanRequested: true, ...fields },
+            data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), isPaymentPlanRequested: true, ...fields },
         });
         return { processId: process.id, householdId: household.id, orgMembershipId: membership.id, adultId: adult.id };
     }
@@ -78,11 +80,11 @@ describe('payment-plan request ends when the application moves on', () => {
 
     beforeAll(async () => {
         await wipe();
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { name: 'Flag Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board ${TAG}` } } },
         });
         boardId = board.id;
-        const secondBoard = await prisma.person.create({
+        const secondBoard = await fixtureClient.person.create({
             data: { name: 'Flag Board Two', email: `board2-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board Two ${TAG}` } } },
         });
         secondBoardId = secondBoard.id;
@@ -103,7 +105,7 @@ describe('payment-plan request ends when the application moves on', () => {
 
     it('Board grant, then refund: no request returns', async () => {
         const { processId, householdId } = await requestedProcess();
-        await grantMembership(householdId, { actorId: boardId, reason: 'grant' }, 2026);
+        await grantMembership(householdId, { actorId: boardId, reason: 'grant' }, 2026, 'NONE');
         await recordRefund(processId, boardId, 'grant undone');
         await expectNoOpenRequest(processId);
     });

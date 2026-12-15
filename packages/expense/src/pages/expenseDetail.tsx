@@ -107,12 +107,14 @@ interface Bucket {
 }
 
 /** The detail response: the bag, or the expense alone when the reasons were stripped. */
-type Detail = Expense | { Expense: Expense; ExpenseQueueReason?: QueueReason[]; ExpenseWaitingOn?: ExpenseWaitingOn[] };
+type Detail = Expense | { Expense: Expense; ExpenseQueueReason?: QueueReason[]; ExpenseWaitingOn?: ExpenseWaitingOn[]; ExpenseOutcomeNoticeView?: { failureReason: string | null } | null };
 const expenseOf = (d: Detail | null) => (d && "Expense" in d ? d.Expense : d);
 /** The state label the route derived; null when the response carried none. */
 const waitingOnOf = (d: Detail | null) => (d && "Expense" in d ? (d.ExpenseWaitingOn?.[0]?.label ?? null) : null);
 /** The open reasons; null when the response carried none, so nothing is known about them. */
 const reasonsOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseQueueReason ?? null : null);
+/** Why the outcome email is stuck; null when it is not, or the viewer may not see it. */
+const stuckNoticeOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseOutcomeNoticeView ?? null : null);
 
 const REVIEW_LABEL: Record<ReviewKind, { title: string; act: string }> = {
   QB_DUPLICATE_TO_VOID: { title: "Duplicate entry in QuickBooks needs voiding", act: "I voided it" },
@@ -483,6 +485,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
   };
   const e = expenseOf(expense.data);
   const reasons = reasonsOf(expense.data) ?? [];
+  const stuckNotice = stuckNoticeOf(expense.data);
   const open = (code: ReasonCode) => reasons.some((r) => r.code === code);
   const approvalBag = approvals.data;
   const approvalRows = Array.isArray(approvalBag) ? approvalBag : approvalBag?.LineItemOwnerApproval ?? [];
@@ -571,6 +574,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
       <ReasonsAlert reasons={reasons} currency={e.currency} />
       {(isFinance || isBoard) && e.qbFirstFailedAt && <Text size="sm" c="red">Last error: {e.qbLastError ?? "no error recorded"}</Text>}
       {isFinance && e.qbFirstFailedAt && e.qbFaultText && <Text size="sm" c="red">QuickBooks said: {e.qbFaultText}</Text>}
+      {stuckNotice && <Text size="sm" c="red">Outcome email not sent: {stuckNotice.failureReason ?? "no error recorded"}</Text>}
       {e.qbMatchState && NOT_SENT[e.qbMatchState] && <Text size="sm" c="orange">{NOT_SENT[e.qbMatchState]}</Text>}
       {isFinance && (e.qbMatchState === "NEEDS_FINANCE" || open("QB_AWAITING_MATCH") || open("QB_VENDOR_MISSING") || open("QB_UNBOOKED")) && (
         <Paper withBorder p="sm">

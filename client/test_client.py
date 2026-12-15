@@ -45,7 +45,7 @@ from client import (
     building_known_empty,
     skip_roster_get,
 )
-from outbox import Outbox, in_closed_window
+from outbox import Outbox, in_closed_window, replay_drain
 
 
 class _StopLoop(Exception):
@@ -537,6 +537,118 @@ class TestKioskClose(unittest.TestCase):
         self.assertIn(5, restarted.present_ids, "a restart keeps the stopped departure inside")
         handle_scan(backend, state, Outbox(":memory:"), 5)
         self.assertEqual(backend.post_scan.call_args.kwargs["intent"], "OUT", "the confirm is a departure")
+
+    def _drain_once(self, outbox, send_fn, push_fn):
+        def stop(_secs):
+            raise _StopLoop()
+        with self.assertRaises(_StopLoop):
+            replay_drain(outbox, send_fn, push_fn, sleep_fn=stop)
+
+    def test_offline_youth_arrival_shows_no_supervision_warning_now_or_after_the_drain(self):
+        state = self._state()
+        events = []
+        state.push_event = events.append
+        ob = Outbox(":memory:")
+
+        handle_scan(self._offline(), state, ob, 7)
+        self.assertIn("banner-saved", events[-1]["html"])
+        self.assertIn("CHECKED IN", events[-1]["html"])
+        self.assertNotIn("banner-warning", events[-1]["html"])
+
+        shown = len(events)
+        warned = {"type": "checkin", "message": "Checked in successfully", "participant": {"id": 7, "name": "Lee"},
+                  "warning": "Warning: fewer than 2 supervising adults are in the building."}
+        self._drain_once(ob, lambda pid, **kw: (warned, 200, None), events.append)
+        self.assertEqual(ob.pending_rows(), [])
+        self.assertEqual([e["html"] for e in events[shown:]], [""], "the drain shows nothing for the warning")
+
+    def test_last_keyholder_stopped_by_supervision_is_not_offered_the_close(self):
+        state = self._state()
+        events = []
+        state.push_event = events.append
+        backend = self._backend({"type": "warning", "error": "Badge again within 15 seconds to confirm."}, 400)
+
+        handle_scan(backend, state, Outbox(":memory:"), 9)
+        self.assertEqual(backend.post_scan.call_args.kwargs["intent"], "OUT")
+        self.assertIsNone(state.local_close_participant, "no close prompt is armed")
+        self.assertIn("banner-warning", events[-1]["html"])
+        self.assertNotIn("Scan again to close", events[-1]["html"])
+
+        backend.post_scan.return_value = ({"type": "checkout", "participant": {"id": 9, "name": "Kim"}}, 200, None)
+        handle_scan(backend, state, Outbox(":memory:"), 9)
+        self.assertEqual(backend.post_scan.call_args.kwargs["intent"], "OUT", "the confirm departs them")
+        self.assertIsNone(backend.post_scan.call_args.kwargs["close"])
+        self.assertEqual(state.local_close_participant, 9, "the close is offered after the departure")
+        self.assertIn("Scan again to close", events[-1]["html"])
+
+    def test_a_roster_refresh_puts_a_stopped_adult_back(self):
+        adult = {"participant": {"id": 6, "name": "Ari", "isKeyholder": False}}
+        roster = dict(self.ROSTER, attendance=self.ROSTER["attendance"] + [adult])
+        state = self._state(roster=roster)
+        state.push_event = lambda e: None
+        ob = Outbox(":memory:")
+
+        handle_scan(self._offline(), state, ob, 6)
+        self.assertNotIn(6, state.present_ids)
+        stop = {"type": "warning", "error": "Badge again within 15 seconds to confirm."}
+        self._drain_once(ob, lambda pid, **kw: (stop, 400, None), None)
+        self.assertEqual(ob.pending_rows(), [])
+
+        state.seed_from_attendance(roster, ob.pending_rows())
+        self.assertIn(6, state.present_ids, "the roster puts the adult back inside")
+
+    def _assert_refusal_leaves_view(self, roster, badge, body, status, poll_during_post=False):
+        state = self._state(roster=roster)
+        state.push_event = lambda e: None
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "outbox.db")
+        state.snapshot_store = Outbox(path)
+        state.save_view_if_changed()
+        present, arrivals = set(state.present_ids), dict(state.local_arrivals)
+        saved = self._presence_saved(state.snapshot_store.load_snapshot())
+
+        backend = self._backend(body, status)
+        if poll_during_post:
+            def post_scan(*args, **kwargs):
+                state.seed_from_attendance(dict(roster or self.ROSTER), state.snapshot_store.pending_rows())
+                return body, status, None
+            backend.post_scan.side_effect = post_scan
+
+        handle_scan(backend, state, state.snapshot_store, badge)
+
+        self.assertEqual(state.present_ids, present)
+        self.assertEqual(state.local_arrivals, arrivals, "a refused arrival leaves no arrival time")
+        self.assertEqual(self._presence_saved(Outbox(path).load_snapshot()), saved,
+                         "a restart restores the view from before the scan")
+        return state
+
+    @staticmethod
+    def _presence_saved(snapshot):
+        view = json.loads(snapshot)
+        return view["presentIds"], view["arrivals"]
+
+    def test_refused_unknown_badge_is_not_shown_inside(self):
+        self._assert_refusal_leaves_view(None, 42, {"error": "Unknown badge"}, 404)
+
+    def test_refused_departure_stays_inside(self):
+        state = self._assert_refusal_leaves_view(None, 5, {"error": "Conflict"}, 409)
+        self.assertIn(5, state.present_ids)
+
+    def test_refused_close_keeps_everyone_shown_inside(self):
+        roster = {"attendance": [{"participant": {"id": 9, "name": "Kim", "isKeyholder": True}}],
+                  "counts": {"total": 1}}
+        state = self._assert_refusal_leaves_view(roster, 9, {"error": "Close refused"}, 400)
+        self.assertEqual(state.present_ids, {9})
+
+    def test_a_roster_seeded_during_the_post_does_not_keep_a_refused_arrival(self):
+        self._assert_refusal_leaves_view(None, 42, {"error": "Unknown badge"}, 404, poll_during_post=True)
+
+    def test_a_roster_seeded_during_the_post_does_not_keep_a_refused_close(self):
+        roster = {"attendance": [{"participant": {"id": 9, "name": "Kim", "isKeyholder": True}}],
+                  "counts": {"total": 1}}
+        state = self._assert_refusal_leaves_view(roster, 9, {"error": "Close refused"}, 400, poll_during_post=True)
+        self.assertEqual(state.present_ids, {9})
 
     def test_another_badge_cancels_the_prompt_and_scans_normally(self):
         state = self._state()

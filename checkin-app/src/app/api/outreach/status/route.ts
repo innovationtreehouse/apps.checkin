@@ -3,6 +3,8 @@ import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { handler } from "@/security/handler";
+import { outboxStatesByKey, type OutboxState } from "@/lib/emailOutbox";
+import { outreachOutboxKey } from "@/lib/outreach/outbox";
 import type { BusinessRole } from "@/types/auth";
 import type { BulkSend } from "@/generated/prisma/client";
 
@@ -11,15 +13,23 @@ export const dynamic = "force-dynamic";
 const ROLES: BusinessRole[] = ["isBoardMember", "isSysadmin", "isOperations"];
 const STATUSES = ["queued", "sent", "failed", "skipped_denied", "skipped_not_member", "skipped_not_audience", "sending"] as const;
 
-async function countsFor(bulkSendId: number) {
+type Counts = Record<(typeof STATUSES)[number] | OutboxState, number> & { total: number };
+
+/** The send's items per status; a "sending" item counts by its outbox row: sent, stuck, dismissed, or still sending. */
+async function countsFor(bulkSendId: number): Promise<Counts> {
     const groups = await prisma.bulkSendItem.groupBy({ by: ["status"], where: { bulkSendId }, _count: { _all: true } });
-    const counts: Record<(typeof STATUSES)[number], number> = { queued: 0, sent: 0, failed: 0, skipped_denied: 0, skipped_not_member: 0, skipped_not_audience: 0, sending: 0 };
-    let total = 0;
+    const counts: Counts = { queued: 0, sent: 0, failed: 0, skipped_denied: 0, skipped_not_member: 0, skipped_not_audience: 0, sending: 0, stuck: 0, dismissed: 0, total: 0 };
     for (const g of groups) {
         if ((STATUSES as readonly string[]).includes(g.status)) counts[g.status as (typeof STATUSES)[number]] = g._count._all;
-        total += g._count._all;
+        counts.total += g._count._all;
     }
-    return { ...counts, total };
+    if (counts.sending === 0) return counts;
+
+    const handedOver = await prisma.bulkSendItem.findMany({ where: { bulkSendId, status: "sending" }, select: { id: true } });
+    const states = await outboxStatesByKey(handedOver.map((i) => outreachOutboxKey(i.id)));
+    counts.sending = 0;
+    for (const i of handedOver) counts[states.get(outreachOutboxKey(i.id)) ?? "sending"]++;
+    return counts;
 }
 
 async function summarize(bulkSend: BulkSend) {
@@ -39,7 +49,9 @@ export const GET = handler("GET /api/outreach/status", async () => {
 });
 
 /** POST /api/outreach/status — `{ action: "retry", bulkSendId }` re-queues that send's
- * `failed` items (status failed → queued) and reopens it for draining if it had completed. */
+ * `failed` items (status failed → queued) and reopens it for draining if it had completed.
+ * Only an item never handed to the email outbox is `failed`; a message on the outbox is
+ * retried from the Problems list. */
 export const POST = withAuth({ roles: ROLES }, async (req) => {
     let body: { action?: string; bulkSendId?: number };
     try {

@@ -38,8 +38,8 @@ const review = { CapitalReviewSchema: {}, SetDepreciationCycleSchema: {}, design
 jest.mock("@checkin/expense", () => ({ getExpenseSettings, resolveDonatedPartAccounts, giftCapitalReviewNeeded, registerGiftLineAssets, ...review }));
 const booksMap = { accounts: jest.fn(), classes: jest.fn() };
 jest.mock("@/lib/finance/booksMap", () => ({ booksMap }));
-const emailAlert = jest.fn().mockResolvedValue(true);
-jest.mock("@/lib/emailRecipients", () => ({ emailAlert }));
+const postToList = jest.fn().mockResolvedValue(undefined);
+jest.mock("@/lib/emailOutbox", () => ({ postToList }));
 
 async function config(): Promise<BulkDonationConfig> {
   await jest.isolateModulesAsync(async () => {
@@ -178,16 +178,18 @@ describe("bulk-donation wiring", () => {
     expect(expectDeposit).toHaveBeenCalledWith(ORG.id, "benevity", "D1", expected);
     expect(depositStatus).toHaveBeenCalledWith(ORG.id, "benevity", ["D1"]);
 
-    await deposits!.handOverFailing([{ disbursementId: "D1", reason: "it has no disbursement date" }, { disbursementId: "D2", reason: "it nets to zero or less, so no deposit is due" }]);
-    expect(emailAlert.mock.calls[0][0]).toBe("finance.donationDepositHandOver");
-    expect(emailAlert.mock.calls[0][1].batches).toBe("D1: it has no disbursement date; D2: it nets to zero or less, so no deposit is due");
+    await expect(deposits!.handOverFailing([{ disbursementId: "D1", reason: "it has no disbursement date" }, { disbursementId: "D2", reason: "it nets to zero or less, so no deposit is due" }])).resolves.toBe(true);
+    expect(postToList.mock.calls[0].slice(0, 2)).toEqual(["finance", "finance.donationDepositHandOver"]);
+    expect(postToList.mock.calls[0][2].batches).toBe("D1: it has no disbursement date; D2: it nets to zero or less, so no deposit is due");
   });
 
-  it("returns false when the hand-over alert was not sent, so the failures stay unraised and are alerted again", async () => {
+  it("returns false when the hand-over alert could not be written, so the failures stay unraised and are alerted again", async () => {
     process.env.QBO_REALM_ID = "123";
     const { deposits } = await config();
-    emailAlert.mockResolvedValueOnce(false);
+    postToList.mockRejectedValueOnce(new Error("db down"));
+    const quiet = jest.spyOn(console, "error").mockImplementation(() => {});
     await expect(deposits!.handOverFailing([{ disbursementId: "D1", reason: "it has no disbursement date" }])).resolves.toBe(false);
+    quiet.mockRestore();
   });
 
   it("binds the in-kind drain to the guarded client and the books map wherever a realm is set", async () => {
@@ -205,8 +207,8 @@ describe("bulk-donation wiring", () => {
     await expect(inKindQb!.booksMap.accounts()).resolves.toEqual({ INKIND_INCOME: "400" });
     await expect(inKindQb!.booksMap.classes()).resolves.toEqual(new Map([[1, "7"]]));
     await inKindQb!.sweepIncomplete({ orgId: ORG.id, since: new Date("2026-10-01T08:00:00Z") });
-    expect(emailAlert.mock.calls[0][0]).toBe("finance.inKindSweepIncomplete");
-    expect(emailAlert.mock.calls[0][1].since).toBe("2026-10-01");
+    expect(postToList.mock.calls[0].slice(0, 2)).toEqual(["finance", "finance.inKindSweepIncomplete"]);
+    expect(postToList.mock.calls[0][2].since).toBe("2026-10-01");
   });
 
   it("binds a gift's capital review to the expense library's one review module", async () => {

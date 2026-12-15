@@ -23,7 +23,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
-import { deadlineMoveWarnings, parseReminderDays, REMINDERS_FIRST } from "@/lib/programs/reservationRules";
+import { deadlineMoveWarnings, parseReminderDays, passedReminderDays, REMINDERS_FIRST } from "@/lib/programs/reservationRules";
 
 export interface ProgramEditor {
     id: number;
@@ -151,6 +151,8 @@ export async function authorizeProgramEdit(programId: number, actor: ProgramEdit
     return { ok: true, program };
 }
 
+const SALE_ENDED_REOPEN = "Sales for this program have ended. To reopen enrollment, move the off-sale date later.";
+
 /**
  * Apply an edit to a program the actor may edit (see authorizeProgramEdit),
  * then propagate it: audit row, age re-check board email, announce-on-open,
@@ -162,7 +164,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     const today = await orgToday();
 
     const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, orgMemberPrice, nonOrgMemberPrice, shopifyProductId, shopifyVariantId } = patch;
-    const reservation = parseReservationPatch(patch, currentProgram, isSysAdminOrBoard);
+    const reservation = parseReservationPatch(patch, currentProgram, isSysAdminOrBoard, today);
     if (!reservation.ok) return reservation;
     let leadMentorId: number | undefined;
     let namedLeader: { lastBackgroundCheck: Date | null } | undefined;
@@ -328,20 +330,24 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     // later: that re-arms the sweep. Enrollment stays closed unless this save opens it.
     const rearmSale = actor.isBoardMember && saleEndedNow && offSaleAt !== undefined
         && !isSaleEnded({ startAt: newStartAt ?? currentProgram.startAt, offSaleAt: newOffSaleAt ?? null, saleEndedAt: null }, today);
-    if (enrollmentStatus === 'OPEN' && currentProgram.enrollmentStatus !== 'OPEN' && saleEndedNow && !rearmSale) {
-        return refuse("conflict", "Sales for this program have ended. To reopen enrollment, move the off-sale date later.");
+    const opensEnrollment = enrollmentStatus === 'OPEN' && currentProgram.enrollmentStatus !== 'OPEN';
+    if (opensEnrollment && saleEndedNow && !rearmSale) {
+        return refuse("conflict", SALE_ENDED_REOPEN);
     }
     const effPhase = phase ?? currentProgram.phase;
     if (rearmSale && effPhase === 'FINISHED') {
         return refuse("conflict", "This program has ended, so its sale can't be reopened.");
     }
     // A program ends only once nothing is on sale: its sale has ended or enrollment is closed (saleState TRANSITIONS).
-    const saleAfterSave = classify({
-        phase: currentProgram.phase,
-        enrollmentStatus: enrollmentStatus ?? currentProgram.enrollmentStatus,
+    const saleDatesAfterSave = {
         startAt: effStartAt,
         offSaleAt: newOffSaleAt !== undefined ? newOffSaleAt : currentProgram.offSaleAt,
         saleEndedAt: rearmSale ? null : currentProgram.saleEndedAt,
+    };
+    const saleAfterSave = classify({
+        phase: currentProgram.phase,
+        enrollmentStatus: enrollmentStatus ?? currentProgram.enrollmentStatus,
+        ...saleDatesAfterSave,
     }, today);
     if (phase === 'FINISHED' && currentProgram.phase !== 'FINISHED' && saleAfterSave === 'ON_SALE') {
         return refuse("conflict", "This program is still on sale. Close enrollment or end the sale before ending the program.");
@@ -454,6 +460,10 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
             // The refusals, re-arm and variant reset above were decided on the caller's read.
             if (before && decisionInputsDrifted(currentProgram, before)) {
                 throw new ServiceError(409, "This program changed while you were editing. Reload and try again.");
+            }
+            // The off-sale date can arrive while this save waits for the lock.
+            if (opensEnrollment && isSaleEnded(saleDatesAfterSave, await orgToday(new Date(), tx))) {
+                throw new ServiceError(409, SALE_ENDED_REOPEN);
             }
             // Counted under the lock a reservation also takes.
             if (reservation.data.reservationsEnabled === false || reservation.deadlineMoved) {
@@ -590,10 +600,11 @@ type ReservationPatch =
  * The reservation settings a patch changes. The switch, the deadline and the
  * ongoing checkbox are the Board's or a sysadmin's; the reminder schedule is also
  * the leader's. A form that resends a stored value unchanged is not refused.
- * Saving the schedule marks it set; changing it or moving the deadline clears the
- * reminders already sent, so reminders count back from the current settings.
+ * Saving the schedule marks it set; changing it or moving the deadline resets the
+ * reminders sent to the days already past, so reminders count back from the
+ * current settings and a day before today is not sent late.
  */
-function parseReservationPatch(patch: ProgramPatch, current: Program, isSysAdminOrBoard: boolean): ReservationPatch {
+function parseReservationPatch(patch: ProgramPatch, current: Program, isSysAdminOrBoard: boolean, today: Date): ReservationPatch {
     const data: ReservationData = {};
     const boardOnly = (field: string) => refuse("forbidden", `Forbidden: Only the Board can change ${field}`);
 
@@ -631,6 +642,13 @@ function parseReservationPatch(patch: ProgramPatch, current: Program, isSysAdmin
             data.confirmationReminderDays = parsed.days;
             data.confirmationRemindersSent = [];
         }
+    }
+    if (data.confirmationRemindersSent !== undefined) {
+        const days = data.confirmationReminderDays ?? current.confirmationReminderDays;
+        const deadline = data.confirmationDeadline !== undefined ? data.confirmationDeadline : current.confirmationDeadline;
+        // Under an unchanged deadline a day already sent keeps its date, so it stays sent.
+        const stillSent = deadlineMoved ? [] : current.confirmationRemindersSent.filter((d) => days.includes(d));
+        data.confirmationRemindersSent = [...new Set([...stillSent, ...passedReminderDays(deadline, days, today)])].sort((a, b) => b - a);
     }
     return { ok: true, data, deadlineMoved };
 }

@@ -37,7 +37,7 @@ function services() {
   return {
     inventory: createInventoryService({ inventoryRepo, db }),
     provisional: provisionalItemService,
-    receipts: createReceiptService({ provisionalItemService, inventoryRepo, receiveQueueRepo, db }),
+    receipts: createReceiptService({ provisionalItemService, inventoryRepo, db }),
     queue: createReceiveQueueService({ receiveQueueRepo, db }),
   };
 }

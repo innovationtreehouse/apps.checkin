@@ -124,6 +124,19 @@ check on every already-migrated database and needs the same
 `DELETE FROM "_prisma_migrations"` + `resolve --applied <baseline>` treatment
 on each one — that's expected, not a sign something's broken.
 
+### 10. Does the migration refuse to run on bad rows?
+A `DO $$ ... RAISE EXCEPTION` check that counts rows in a bad state and
+aborts needs one of these, per the deploy doc's rule 10:
+- a backfill that fixes those rows and runs before the check (same
+  migration, or an earlier one in the same release), or
+- a page that lists those rows for the owner to fix one by one, already in
+  prod before the release that brings the check.
+
+A "run this SQL before the deploy" line in the release notes is not a gate:
+agents cannot query prod. If the check fires, prod refuses every later
+deploy until the migration is marked rolled back (step 9), and prod has no
+workflow for that.
+
 ## Done criteria
 - [ ] Destructive change, if any, is either split into a follow-up release
       (its PR unopened or in draft until the earlier one is in prod) or
@@ -137,3 +150,5 @@ on each one — that's expected, not a sign something's broken.
 - [ ] Cross-PR migration timestamp ordering checked if another schema PR is open
 - [ ] `@sensitivity` + regenerated `classifications.ts` if fields changed
 - [ ] `migration-safety.yml` green — understood as necessary, not sufficient
+- [ ] A check that refuses bad rows ships with a backfill before it, or
+      follows a release that put a page for fixing those rows in prod

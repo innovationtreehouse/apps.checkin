@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
-import { nextBoundary } from "@/lib/membership/renewal";
 import { membershipYearStart } from "@/lib/programYear";
+import { householdYear } from "@/lib/membership/lifecycle";
 import { orgToday } from "@/lib/appSettings";
 import { isNotRenewingRenewal } from "@/lib/membership/notRenewing";
 import { logBackendError } from "@/lib/logger";
@@ -35,17 +35,15 @@ async function renewalStatus(callerId: number) {
 
     const open = await prisma.orgMembershipProcess.findFirst({
         where: { kind: "RENEWAL", status: "PENDING_RENEWAL", orgMembership: { householdId: user.householdId } },
-        select: { kind: true, membershipYear: true, createdAt: true, orgMembership: { select: { notRenewingYear: true } } },
+        select: { id: true, kind: true, membershipYear: true, orgMembership: { select: { notRenewingYear: true } } },
     });
     if (!open) return { renewalDue: false };
 
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
     const boundary = settings?.orgMembershipYearBoundary;
-    const due = !boundary ? null
-        : open.membershipYear != null ? membershipYearStart(boundary, open.membershipYear)
-        : nextBoundary(boundary, open.createdAt);
+    const due = boundary ? membershipYearStart(boundary, householdYear(open)) : null;
     const wasDue = due ? due.getTime() < (await orgToday()).getTime() : false;
-    const notRenewing = isNotRenewingRenewal(open, open.orgMembership?.notRenewingYear ?? null, boundary);
+    const notRenewing = isNotRenewingRenewal(open, open.orgMembership?.notRenewingYear ?? null);
 
     return { renewalDue: true, dueDate: due ? due.toISOString().slice(0, 10) : null, wasDue, notRenewing };
 }

@@ -22,6 +22,7 @@ import { POST as mergeParticipants } from '@/app/api/membership-ops/people/merge
 import { PATCH as updateHousehold } from '@/app/api/membership-ops/households/[id]/route';
 import { PATCH as updateVisit } from '@/app/api/facility/visits/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
@@ -59,7 +60,7 @@ describe('AuditLog Integration Tests', () => {
     const createdVisitIds: number[] = [];
 
     async function makeParticipant(suffix: string) {
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             // 'audit-test' substring also matches the beforeAll backstop sweep.
             data: { email: `${TAG}-${suffix}-audit-test@example.com`, name: `${TAG} ${suffix}`, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
             select: { id: true, householdId: true },
@@ -74,7 +75,7 @@ describe('AuditLog Integration Tests', () => {
         await prisma.auditLog.deleteMany({});
         await prisma.visit.deleteMany({});
         await prisma.rSVP.deleteMany({});
-        await prisma.programParticipant.deleteMany({});
+        await fixtureClient.programParticipant.deleteMany({});
         await prisma.programVolunteer.deleteMany({});
         await prisma.event.deleteMany({});
         await prisma.programInstance.deleteMany({});
@@ -84,17 +85,17 @@ describe('AuditLog Integration Tests', () => {
         });
 
         // Setup mock database records
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-audit-test@example.com', name: 'Admin Test', isSysadmin: true, isDeclaredAdult: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         testAdminId = admin.id;
 
-        const participant = await prisma.person.create({
+        const participant = await fixtureClient.person.create({
             data: { email: 'participant-audit-test@example.com', name: 'Participant Test', household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         testParticipantId = participant.id;
 
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: 'lead-audit-test@example.com', name: 'Lead Test', isDeclaredAdult: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         testLeadId = lead.id;
@@ -124,7 +125,7 @@ describe('AuditLog Integration Tests', () => {
 
         if (testProgramId !== undefined) {
             await prisma.event.deleteMany({ where: { programId: testProgramId } });
-            await prisma.programParticipant.deleteMany({ where: { programId: testProgramId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: testProgramId } });
             await prisma.programInstance.deleteMany({ where: { programId: testProgramId } });
             await prisma.program.deleteMany({ where: { id: testProgramId } });
         }
@@ -321,6 +322,11 @@ describe('AuditLog Integration Tests', () => {
         await prisma.auditLog.deleteMany({ where: { tableName: 'Person' } });
 
         const newHousehold = await prisma.household.create({ data: { name: 'Audit Target Household', ...WITH_EMERGENCY_CONTACT } });
+        const targetLead = await fixtureClient.person.create({
+            data: { email: `${TAG}-target-lead-audit-test@example.com`, name: `${TAG} target lead`, isDeclaredAdult: true, isHouseholdLead: true, householdId: newHousehold.id },
+            select: { id: true },
+        });
+        createdParticipantIds.push(targetLead.id);
 
         const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
             method: 'POST',
