@@ -10,6 +10,7 @@ import { setZohoEnvelope } from '@/lib/membership/external';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 const TAG = 'set-envelope-audit-test';
 
@@ -49,7 +50,7 @@ describe('setZohoEnvelope and its audit row', () => {
         const processes = await prisma.orgMembershipProcess.findMany({ where: ours, select: { id: true } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processes.map((p) => p.id) } } });
         await prisma.orgMembershipProcess.deleteMany({ where: ours });
-        await prisma.orgMembership.deleteMany({ where: { household: { name: { endsWith: TAG } } } });
+        await deleteMembershipsWithDependents(fixtureClient, { household: { name: { endsWith: TAG } } });
         await prisma.person.deleteMany({ where: { householdId } });
         await prisma.household.deleteMany({ where: { name: { endsWith: TAG } } });
     });

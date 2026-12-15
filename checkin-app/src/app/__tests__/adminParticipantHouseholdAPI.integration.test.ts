@@ -7,6 +7,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -21,7 +22,7 @@ describe('Admin Participant Household API Integration Tests', () => {
 
     beforeAll(async () => {
         // Clean up any leaked state
-        await prisma.orgMembership.deleteMany({});
+        await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
             where: { email: { contains: 'household-api-test' } }
         });
@@ -50,7 +51,7 @@ describe('Admin Participant Household API Integration Tests', () => {
     });
 
     afterAll(async () => {
-        await prisma.orgMembership.deleteMany({});
+        await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
             where: { email: { contains: 'household-api-test' } }
         });
@@ -76,7 +77,7 @@ describe('Admin Participant Household API Integration Tests', () => {
     });
 
     afterEach(async () => {
-        await prisma.orgMembership.deleteMany({});
+        await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
             where: { name: 'Subject Test' }
         });

@@ -10,6 +10,7 @@ import { GET, PATCH } from '@/app/api/household/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -32,9 +33,7 @@ describe('Household API Integration Tests', () => {
         const existingUserIds = existingUsers.map(u => u.id);
         const existingHouseholdIds = existingUsers.map(u => u.householdId).filter(id => id !== null) as number[];
 
-        await prisma.orgMembership.deleteMany({
-            where: { householdId: { in: existingHouseholdIds } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: existingHouseholdIds } });
 
         await prisma.auditLog.deleteMany({
             where: { actorId: { in: existingUserIds } }
@@ -97,9 +96,7 @@ describe('Household API Integration Tests', () => {
             ...participants.map(p => p.householdId)
         ])].filter((id): id is number => id !== undefined && id !== null);
 
-        await prisma.orgMembership.deleteMany({
-            where: { householdId: { in: validHouseholdIds } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: validHouseholdIds } });
 
         await prisma.auditLog.deleteMany({
             where: { actorId: { in: currentIds } }

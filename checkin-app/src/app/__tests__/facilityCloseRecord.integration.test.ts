@@ -21,6 +21,7 @@ import { SCAN_PROTOCOL_VERSION } from '@/lib/scanProtocol';
 import { lockFacility } from '@/lib/facilityLock';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/generated/prisma/client';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('@/lib/auth', () => ({
     ...jest.requireActual('@/lib/auth'),
@@ -275,7 +276,7 @@ describe('facility close record and departure log (real DB)', () => {
                 expect(await prisma.facilityClose.count({ where: { id: { gt: closeIdFloor } } })).toBe(0);
                 expect((await visitOf(member)).departedAt).toBeNull();
             } finally {
-                await prisma.orgMembership.delete({ where: { id: denial.id } });
+                await deleteMembershipsWithDependents(fixtureClient, { id: denial.id });
             }
         });
 

@@ -23,6 +23,7 @@ import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -80,7 +81,7 @@ describe('Per-adult background-check subjects', () => {
             await prisma.backgroundCheckAttestation.deleteMany({ where: { process: processes } });
             await prisma.programVolunteer.deleteMany({ where: { person: { householdId: { in: ids } } } });
             await prisma.orgMembershipProcess.deleteMany({ where: processes });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }

@@ -19,6 +19,7 @@ import { membershipYearCycle, liveMembershipYear } from '@/lib/membership/renewa
 import { sendEmail } from '@/lib/email';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 const mockSendEmail = sendEmail as jest.Mock;
 const TAG = 'announce-recip-test';
@@ -36,7 +37,7 @@ describe('notifyNewProgramAnnounced recipient set (covered-member audience)', ()
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
             await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }

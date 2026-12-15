@@ -24,6 +24,7 @@ import { PROGRAM_DECISION_AUDIT } from '@/lib/finance/paymentPlanHistory';
 import type { Prisma } from '@/generated/prisma/client';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 
@@ -60,7 +61,7 @@ async function wipe() {
     await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programs.map((p) => p.id) } } });
     await prisma.program.deleteMany({ where: { id: { in: programs.map((p) => p.id) } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: hhIds } } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: hhIds } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
     await prisma.person.deleteMany({ where: { id: { in: ids } } });
     await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
 }

@@ -14,6 +14,7 @@ import { GET as getCerts, POST as postCerts } from '@/app/api/shop/certification
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -49,9 +50,7 @@ describe('Shop API Integration Tests', () => {
             where: { id: { in: existingUserIds } }
         });
         // Memberships belong to the household; remove them before deleting households.
-        await prisma.orgMembership.deleteMany({
-            where: { householdId: { in: existingHouseholdIds } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: existingHouseholdIds } });
         await prisma.household.deleteMany({
             where: { id: { in: existingHouseholdIds } }
         });
@@ -130,9 +129,7 @@ describe('Shop API Integration Tests', () => {
             });
             if (householdIds.length > 0) {
                 // Memberships belong to the household; remove them before deleting households.
-                await prisma.orgMembership.deleteMany({
-                    where: { householdId: { in: householdIds } }
-                });
+                await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
                 await prisma.household.deleteMany({
                     where: { id: { in: householdIds } }
                 });
@@ -395,7 +392,7 @@ describe('Shop API Integration Tests', () => {
                 await prisma.tool.deleteMany({ where: { id: tool.id } });
                 const hhIds = [nonMemberTarget.householdId, memberCertifier.householdId].filter((id): id is number => id !== null);
                 await prisma.person.deleteMany({ where: { id: { in: [nonMemberTarget.id, memberCertifier.id] } } });
-                await prisma.orgMembership.deleteMany({ where: { householdId: { in: hhIds } } });
+                await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
                 await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
             }
         });
@@ -459,7 +456,7 @@ describe('Shop API Integration Tests', () => {
                 await prisma.tool.deleteMany({ where: { id: tool.id } });
                 const hhIds = [reCertifier.householdId, target.householdId].filter((id): id is number => id !== null);
                 await prisma.person.deleteMany({ where: { id: { in: [reCertifier.id, target.id] } } });
-                await prisma.orgMembership.deleteMany({ where: { householdId: { in: hhIds } } });
+                await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
                 await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
             }
         });
@@ -511,7 +508,7 @@ describe('Shop API Integration Tests', () => {
             await prisma.toolStatus.deleteMany({ where: { toolId: tool.id } });
             await prisma.tool.deleteMany({ where: { id: tool.id } });
             await prisma.person.deleteMany({ where: { id: { in: ids } } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: hhIds } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
             await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
         });
 

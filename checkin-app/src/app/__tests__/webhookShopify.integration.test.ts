@@ -23,6 +23,7 @@ import { activateByProcessId } from '@/lib/membership/payment';
 import { DEV_MOCK_SHOPIFY_WEBHOOK_SECRET } from '@/lib/config';
 import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { liveMembershipYear } from '@/lib/programYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
 
@@ -508,7 +509,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             expect((await prisma.paymentException.findMany({ where: { shopifyOrderId: '555' } })).map((e) => e.kind)).toEqual(['MIXED_HOUSEHOLDS']);
         } finally {
             await prisma.paymentException.deleteMany({ where: { shopifyOrderId: '555' } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: outsider.householdId } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: outsider.householdId });
             await prisma.person.delete({ where: { id: outsider.id } });
             await prisma.household.delete({ where: { id: outsider.householdId } });
         }
@@ -530,7 +531,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             expect(row?.status).toBe('ACTIVE');
             expect(await prisma.paymentException.count({ where: { kind: 'DISCOUNT_UNAUTHORIZED', shopifyOrderId: '555' } })).toBe(0);
         } finally {
-            await prisma.orgMembership.delete({ where: { id: membership.id } });
+            await deleteMembershipsWithDependents(fixtureClient, { id: membership.id });
         }
     });
 
@@ -576,7 +577,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             } finally {
                 await prisma.paymentException.deleteMany({ where: { shopifyOrderId: '555' } });
                 await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: membership.id } });
-                await prisma.orgMembership.delete({ where: { id: membership.id } });
+                await deleteMembershipsWithDependents(fixtureClient, { id: membership.id });
                 await prisma.program.update({ where: { id: programId }, data: { appliesToYear: fixtureYear } });
             }
         }
@@ -600,7 +601,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             expect(row?.status).toBe('ACTIVE');
             expect(await prisma.paymentException.count({ where: { shopifyOrderId: '555' } })).toBe(0);
         } finally {
-            await prisma.orgMembership.delete({ where: { id: membership.id } });
+            await deleteMembershipsWithDependents(fixtureClient, { id: membership.id });
         }
     });
 
@@ -615,7 +616,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             expect((await prisma.paymentException.findMany({ where: { shopifyOrderId: '555' } })).map((e) => e.kind)).toEqual(['DISCOUNT_UNAUTHORIZED']);
         } finally {
             await prisma.paymentException.deleteMany({ where: { shopifyOrderId: '555' } });
-            await prisma.orgMembership.delete({ where: { id: membership.id } });
+            await deleteMembershipsWithDependents(fixtureClient, { id: membership.id });
         }
     });
 

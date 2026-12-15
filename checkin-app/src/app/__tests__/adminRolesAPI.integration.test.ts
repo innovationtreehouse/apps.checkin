@@ -24,6 +24,7 @@ import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
 import { markContractSigned } from '@/lib/membership/external';
 import { currentKvaVersion } from '@/lib/membership/keyVolunteerProcess';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 /** Does this person hold OPERATIONS in the table? isOperations has no Person column. */
 async function hasOperationsRow(personId: number): Promise<boolean> {
@@ -400,7 +401,7 @@ describe('Admin Roles API Integration Tests', () => {
             if (deniedPersonId === undefined) return;
             await prisma.orgMembershipProcess.deleteMany({ where: { subjectPersonId: deniedPersonId } });
             await prisma.auditLog.deleteMany({ where: { affectedEntityId: deniedPersonId } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: deniedHouseholdId } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: deniedHouseholdId });
             await prisma.person.deleteMany({ where: { id: deniedPersonId } });
         });
 
