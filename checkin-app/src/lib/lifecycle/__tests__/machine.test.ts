@@ -150,7 +150,7 @@ describe("apply", () => {
         const { from, to } = GATE.events[event];
         const { db, rows, audit } = fakeDb([{ id: 1, status: state, householdId: 9, isVolunteerFamily: false }]);
 
-        const result = await apply(db, GATE, 1, event, { actor, reason: "test" });
+        const result = await apply(db, GATE, { id: 1 }, event, { actor, reason: "test" });
 
         if (!from.includes(state)) {
             expect(result).toEqual({ applied: false, at: state });
@@ -168,7 +168,7 @@ describe("apply", () => {
 
     it("is a no-op success when the row is already at the destination", async () => {
         const { db, rows, audit } = fakeDb([{ id: 1, status: "ACTIVE", householdId: 9, isVolunteerFamily: false }]);
-        const result = await apply(db, GATE, 1, "open", { actor, reason: "renewal", with: { isVolunteerFamily: true } });
+        const result = await apply(db, GATE, { id: 1 }, "open", { actor, reason: "renewal", with: { isVolunteerFamily: true } });
         expect(result).toEqual({ applied: true, moved: false, from: "ACTIVE", to: "ACTIVE" });
         expect(rows[0].isVolunteerFamily).toBe(false);
         expect(audit).toHaveLength(0);
@@ -177,12 +177,12 @@ describe("apply", () => {
     it("throws on an event the machine does not declare", async () => {
         const { db } = fakeDb([{ id: 1, status: "NONE", householdId: 9, isVolunteerFamily: false }]);
         const undeclared: string = "reopen";
-        await expect(apply(db, GATE, 1, undeclared as GateEvent, { actor, reason: "x" })).rejects.toThrow('OrgMembership has no event "reopen"');
+        await expect(apply(db, GATE, { id: 1 }, undeclared as GateEvent, { actor, reason: "x" })).rejects.toThrow('OrgMembership has no event "reopen"');
     });
 
     it("refuses a missing row", async () => {
         const { db } = fakeDb([]);
-        expect(await apply(db, GATE, 1, "open", { actor, reason: "x" })).toEqual({ applied: false, at: null });
+        expect(await apply(db, GATE, { id: 1 }, "open", { actor, reason: "x" })).toEqual({ applied: false, at: null });
     });
 
     it("refuses when a concurrent write wins the compare-and-set, reporting the state it left", async () => {
@@ -191,27 +191,27 @@ describe("apply", () => {
                 row.status = "DENIED";
             },
         });
-        const result = await apply(db, GATE, 1, "close", { actor, reason: "x" });
+        const result = await apply(db, GATE, { id: 1 }, "close", { actor, reason: "x" });
         expect(result).toEqual({ applied: false, at: "DENIED" });
         expect(audit).toHaveLength(0);
     });
 
     it("refuses when an extra compare-and-set condition does not hold", async () => {
         const { db, rows } = fakeDb([{ id: 1, status: "ACTIVE", householdId: 9, isVolunteerFamily: false }]);
-        const result = await apply(db, GATE, 1, "close", { actor, reason: "x", where: { householdId: 8 } });
+        const result = await apply(db, GATE, { id: 1 }, "close", { actor, reason: "x", where: { householdId: 8 } });
         expect(result).toEqual({ applied: false, at: "ACTIVE" });
         expect(rows[0].status).toBe("ACTIVE");
     });
 
     it("writes the other columns in the same statement as the move", async () => {
         const { db, rows } = fakeDb([{ id: 1, status: "NONE", householdId: 9, isVolunteerFamily: false }]);
-        await apply(db, GATE, 1, "open", { actor, reason: "x", with: { isVolunteerFamily: true } });
+        await apply(db, GATE, { id: 1 }, "open", { actor, reason: "x", with: { isVolunteerFamily: true } });
         expect(rows[0]).toMatchObject({ status: "ACTIVE", isVolunteerFamily: true });
     });
 
     it("writes the audit row with the old and new state, the reason and the extras", async () => {
         const { db, audit } = fakeDb([{ id: 1, status: "ACTIVE", householdId: 9, isVolunteerFamily: false }]);
-        await apply(db, GATE, 1, "close", { actor, reason: "board revoked", audit: { decisionId: 4 } });
+        await apply(db, GATE, { id: 1 }, "close", { actor, reason: "board revoked", audit: { decisionId: 4 } });
         expect(audit).toEqual([
             {
                 ...actor,
@@ -227,7 +227,7 @@ describe("apply", () => {
 
     it("writes the caller's audit row, for the row as the move left it", async () => {
         const { db, audit } = fakeDb([{ id: 1, status: "NONE", householdId: 9, isVolunteerFamily: false }]);
-        await apply(db, GATE, 1, "open", {
+        await apply(db, GATE, { id: 1 }, "open", {
             actor,
             with: { isVolunteerFamily: true },
             record: (row) => ({ action: "CREATE", newData: { status: row.status, volunteer: row.isVolunteerFamily } }),
@@ -246,7 +246,7 @@ describe("apply", () => {
 
     it("writes no audit row when the caller asks for none, and still runs the hook", async () => {
         const { db, rows, audit } = fakeDb([{ id: 1, status: "ACTIVE", householdId: 9, isVolunteerFamily: false }]);
-        await apply(db, GATE, 1, "bar", { actor, record: "none" });
+        await apply(db, GATE, { id: 1 }, "bar", { actor, record: "none" });
         expect(rows[0].status).toBe("DENIED");
         expect(audit).toHaveLength(0);
         expect(entered).toEqual([{ id: 1, householdId: 9 }]);
@@ -254,14 +254,14 @@ describe("apply", () => {
 
     it("runs the on-enter hook for the destination, with the secondary column", async () => {
         const { db } = fakeDb([{ id: 1, status: "REVOKED", householdId: 9, isVolunteerFamily: false }]);
-        await apply(db, GATE, 1, "bar", { actor, reason: "x" });
+        await apply(db, GATE, { id: 1 }, "bar", { actor, reason: "x" });
         expect(entered).toEqual([{ id: 1, householdId: 9 }]);
     });
 
     it("runs no hook on a refusal or a move into a state without one", async () => {
         const { db } = fakeDb([{ id: 1, status: "DENIED", householdId: 9, isVolunteerFamily: false }]);
-        await apply(db, GATE, 1, "bar", { actor, reason: "x" });
-        await apply(db, GATE, 1, "lift", { actor, reason: "x" });
+        await apply(db, GATE, { id: 1 }, "bar", { actor, reason: "x" });
+        await apply(db, GATE, { id: 1 }, "lift", { actor, reason: "x" });
         expect(entered).toEqual([]);
     });
 });

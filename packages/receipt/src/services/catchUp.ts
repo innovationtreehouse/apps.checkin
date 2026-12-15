@@ -1,10 +1,12 @@
 // Sweeps for the host's existing daily cron handler. Each moves stranded receipts to a state a
 // person acts on; none retries a step. Each is idempotent, capped, and returns counts only.
 // Nothing here runs at boot or on its own schedule.
+import { apply } from "@checkin/lifecycle";
 import { db } from "../db";
 import { bodyWaits } from "../lib/mailLedger";
-import { audit, recordFailure } from "../repositories/receipt";
+import { recordFailure } from "../repositories/receipt";
 import { getOrgId } from "../runtime";
+import { receiptMachine } from "../workflows/receipt.machine";
 
 export const OCR_INTERRUPTED_AFTER_MS = 10 * 60 * 1000;
 export const CATCH_UP_CAP = 50;
@@ -22,15 +24,13 @@ export async function sweepInterruptedOcr(now = new Date()): Promise<{ swept: nu
   let failed = 0;
   for (const { id } of stuck) {
     // One row failing leaves it for the next run; the rest still move.
-    await db
-      .$transaction(async (tx) => {
-        const moved = await tx.receiptDetail.updateMany({
-          where: { id, state: "auto_upload" },
-          data: { state: "ocr_failed", validationNotes: 'Automatic reading was interrupted. Press "Read it again", or type the details.' },
-        });
-        if (moved.count === 0) return;
-        await audit(tx, id, null, { action: "ocr_failed", valueAfter: "interrupted" });
-        swept++;
+    await apply(db, receiptMachine, { id, orgId }, "ocrInterrupted", {
+      actor: null,
+      with: { validationNotes: 'Automatic reading was interrupted. Press "Read it again", or type the details.' },
+      record: () => ({ action: "ocr_failed", valueAfter: "interrupted" }),
+    })
+      .then((moved) => {
+        if (moved.applied) swept++;
       })
       .catch((err) => {
         failed++;
@@ -49,8 +49,9 @@ export const STUCK_UPLOADED_AFTER_MS = 60 * 60 * 1000;
  */
 export async function sweepStuckUploaded(now = new Date()): Promise<{ swept: number; failed: number }> {
   const cutoff = new Date(now.getTime() - STUCK_UPLOADED_AFTER_MS);
+  const orgId = await getOrgId();
   const rows = await db.receipt.findMany({
-    where: { orgId: await getOrgId(), details: { state: "uploaded" } },
+    where: { orgId, details: { state: "uploaded" } },
     select: { id: true, uploadedAt: true, auditLogs: { select: { changedAt: true }, orderBy: { id: "desc" }, take: 1 } },
   });
   const old = rows.filter((r) => (r.auditLogs[0]?.changedAt ?? r.uploadedAt) < cutoff);
@@ -65,12 +66,12 @@ export async function sweepStuckUploaded(now = new Date()): Promise<{ swept: num
     // One row failing leaves it for the next run; the rest still move.
     await db
       .$transaction(async (tx) => {
-        const moved = await tx.receiptDetail.updateMany({
-          where: { id, state: "uploaded" },
-          data: { state: "flow_error", validationNotes: "The automatic checks stopped before finishing. Restart the flow." },
+        const moved = await apply(tx, receiptMachine, { id, orgId }, "uploadStalled", {
+          actor: null,
+          with: { validationNotes: "The automatic checks stopped before finishing. Restart the flow." },
+          record: () => ({ action: "pipeline_failed", fieldChanged: "state", valueBefore: "uploaded", valueAfter: "stuck in uploaded" }),
         });
-        if (moved.count === 0) return;
-        await audit(tx, id, null, { action: "pipeline_failed", fieldChanged: "state", valueBefore: "uploaded", valueAfter: "stuck in uploaded" });
+        if (!moved.applied) return;
         await recordFailure(tx, id, "stuck in uploaded");
         swept++;
       })

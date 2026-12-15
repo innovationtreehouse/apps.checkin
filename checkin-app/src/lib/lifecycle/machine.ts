@@ -19,6 +19,12 @@ export type AuditShape = { action?: AuditAction; oldData?: Prisma.InputJsonValue
 /** The app's client as the engine sees it. */
 type App = { typeMap: TM; tx: TxClient; actor: AuditActor; audit: Record<string, Prisma.InputJsonValue>; record: AuditShape };
 
+/** The app's machines key on integer ids, so an audit row's entity is one. */
+function appEntity(entity: number | string): number {
+    if (typeof entity !== "number") throw new Error(`An app machine's row key is an integer id, not "${entity}".`);
+    return entity;
+}
+
 /**
  * Writes a move to the app's `auditLog`: the caller's wording, or the engine's own
  * row of the state left and entered with the reason and extra fields.
@@ -29,7 +35,7 @@ function recordMove(tx: TxClient, move: lifecycle.Move<App>) {
         ...shape,
         action: shape.action ?? (move.to === null ? "DELETE" : "EDIT"),
         tableName: move.model,
-        affectedEntityId: move.entity,
+        affectedEntityId: appEntity(move.entity),
         secondaryAffectedEntity: move.secondary,
     });
 }
@@ -106,11 +112,11 @@ export function defineStepMachine<N extends MachineModel>(model: N) {
 export function apply<N extends MachineModel, S extends StatusOf<N>, E extends string, K extends IntColumn<N>>(
     db: EngineClient,
     machine: Machine<N, S, E, K>,
-    id: number,
+    row: lifecycle.RowKey<TM, N, "id">,
     event: NoInfer<E>,
     opts: ApplyOptions<N>,
 ): Promise<lifecycle.Applied<S>> {
-    return lifecycle.apply(db, machine, id, event, opts);
+    return lifecycle.apply<App, N, S, E, K, "status", "id", never, never>(db, machine, row, event, opts);
 }
 
 /** {@link lifecycle.create} on the app's clients. */
@@ -118,8 +124,8 @@ export function create<N extends MachineModel, S extends StatusOf<N>, E extends 
     db: EngineClient,
     machine: Machine<N, S, E, K>,
     data: MachineData<N, "create">,
-): Promise<{ id: number }> {
-    return lifecycle.create(db, machine, data);
+): Promise<lifecycle.RowKey<TM, N, "id">> {
+    return lifecycle.create<App, N, S, E, K, "status", "id", never, never>(db, machine, data);
 }
 
 /** {@link lifecycle.applySteps} on the app's clients. */

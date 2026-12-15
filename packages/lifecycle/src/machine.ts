@@ -1,9 +1,9 @@
 /**
  * The state-machine engine. A machine declares its events (the states each
  * leaves from, the state it lands in, who performs it); its transition table is
- * derived from them. `apply` is the one runtime writer of a machine's `status`:
- * a compare-and-set from the event's source states and the audit row, in one
- * transaction. A step machine, whose state spans several columns, moves by
+ * derived from them. `apply` is the one runtime writer of a machine's state
+ * column: a compare-and-set from the event's source states and the audit row, in
+ * one transaction. A step machine, whose state spans several columns, moves by
  * `applySteps`, is created by `createAs` and deleted by `remove`. The caller keeps
  * every reason a move is allowed now (roles, conflict-of-interest checks, locks
  * taken before the read).
@@ -13,7 +13,6 @@
  * the artifact generator; the engine takes the client as a parameter.
  */
 import type { ArgsOf, ModelName, Scalars, TypeMapShape } from "./sealed";
-import { fromStatusWhere } from "./stateSet";
 import type { Transition } from "./transitions";
 
 /**
@@ -31,18 +30,21 @@ export type EngineTypes = {
 
 type TM<X extends EngineTypes> = X["typeMap"];
 
-/** Models with a string-valued `status` column, the column a machine moves. */
-export type MachineModel<T extends TypeMapShape> = {
-    [N in ModelName<T>]: Scalars<T, N> extends { status: string } ? N : never;
+/** Models with a string-valued column `C`, the column a machine moves. */
+export type MachineModel<T extends TypeMapShape, C extends string = "status"> = {
+    [N in ModelName<T>]: Scalars<T, N> extends { [P in C]: string } ? N : never;
 }[ModelName<T>];
 
-export type StatusOf<T extends TypeMapShape, N extends ModelName<T>> = Scalars<T, N>["status" & keyof Scalars<T, N>] & string;
+export type StatusOf<T extends TypeMapShape, N extends ModelName<T>, C extends string = "status"> = Scalars<T, N>[C & keyof Scalars<T, N>] & string;
 
 /** Integer columns of `N`, one of which a machine may name to go on its audit rows and hooks. */
 export type IntColumn<T extends TypeMapShape, N extends ModelName<T>> = {
     [P in keyof Scalars<T, N>]: Scalars<T, N>[P] extends number ? P : never;
 }[keyof Scalars<T, N>] &
     string;
+
+/** The columns that name one row of `N`, with their values: its key, and its tenant scope when it has one. */
+export type RowKey<T extends TypeMapShape, N extends ModelName<T>, P extends string> = { readonly [Q in P]: Scalars<T, N>[Q & keyof Scalars<T, N>] };
 
 export type EventSpec<S extends string> = {
     readonly from: readonly S[];
@@ -64,7 +66,8 @@ export type OnEnter<X extends EngineTypes, N extends ModelName<TM<X>>, K extends
 
 type MoveFacts = {
     readonly model: string;
-    readonly entity: number;
+    /** The row's first key column's value. */
+    readonly entity: number | string;
     readonly secondary: number | null;
     readonly from: string | null;
     readonly to: string | null;
@@ -85,12 +88,31 @@ export type Move<X extends EngineTypes> = MoveFacts & { readonly actor: X["actor
 /** Writes a move's audit row inside the move's transaction. */
 export type AuditWriter<X extends EngineTypes> = (tx: X["tx"], move: Move<X>) => Promise<unknown>;
 
-/** A machine as its client declares it, before its audit writer is bound. */
-export type MachineDeclaration<X extends EngineTypes, N extends MachineModel<TM<X>>, S extends StatusOf<TM<X>, N>, E extends string, K extends IntColumn<TM<X>, N> = never> = {
+/**
+ * A machine as its client declares it, before its audit writer is bound. `C` is
+ * the state column (`status` unless named), `KC` the key columns (`id` unless
+ * named), `Sc` the tenant column every read and compare-and-set also filters on,
+ * and `M` a second column the engine writes the same state to.
+ */
+export type MachineDeclaration<
+    X extends EngineTypes,
+    N extends MachineModel<TM<X>, C>,
+    S extends StatusOf<TM<X>, N, C>,
+    E extends string,
+    K extends IntColumn<TM<X>, N> = never,
+    C extends string = "status",
+    KC extends string = "id",
+    Sc extends string = never,
+    M extends string = never,
+> = {
     readonly model: N;
+    readonly column?: C;
+    readonly key?: readonly KC[];
+    readonly scope?: Sc;
+    readonly mirror?: M;
     readonly states: readonly S[];
-    /** The state `create` makes a row in. */
-    readonly create: { readonly to: S; readonly actor: string };
+    /** The state `create` makes a row in, or the states it may, the first by default. */
+    readonly create: { readonly to: S | readonly S[]; readonly actor: string };
     readonly events: { readonly [Name in E]: EventSpec<S> };
     /** A column of the row recorded as the audit row's secondary entity and passed to hooks. */
     readonly secondary?: K;
@@ -98,21 +120,25 @@ export type MachineDeclaration<X extends EngineTypes, N extends MachineModel<TM<
     readonly onEnter?: { readonly [State in S]?: OnEnter<X, N, K> };
 };
 
-export type Machine<X extends EngineTypes, N extends MachineModel<TM<X>>, S extends StatusOf<TM<X>, N>, E extends string, K extends IntColumn<TM<X>, N> = never> = MachineDeclaration<
-    X,
-    N,
-    S,
-    E,
-    K
-> & { readonly audit: AuditWriter<X> };
+export type Machine<
+    X extends EngineTypes,
+    N extends MachineModel<TM<X>, C>,
+    S extends StatusOf<TM<X>, N, C>,
+    E extends string,
+    K extends IntColumn<TM<X>, N> = never,
+    C extends string = "status",
+    KC extends string = "id",
+    Sc extends string = never,
+    M extends string = never,
+> = MachineDeclaration<X, N, S, E, K, C, KC, Sc, M> & { readonly audit: AuditWriter<X> };
 
 /** The pseudo-state a row is in before `create`. */
 export type Origin = "∅";
 
-/** The states list a machine must give: every value of its model's status enum. */
-export type AllStates<T extends TypeMapShape, N extends MachineModel<T>, S extends string> = [Exclude<StatusOf<T, N>, S>] extends [never]
+/** The states list a machine must give: every value of its model's column `C`, when that column is an enum. */
+export type AllStates<T extends TypeMapShape, N extends MachineModel<T, C>, S extends string, C extends string = "status"> = [Exclude<StatusOf<T, N, C>, S>] extends [never]
     ? readonly S[]
-    : { readonly missingStates: Exclude<StatusOf<T, N>, S> };
+    : { readonly missingStates: Exclude<StatusOf<T, N, C>, S> };
 
 /**
  * The transition table a machine's events imply: one edge per source state of
@@ -120,12 +146,10 @@ export type AllStates<T extends TypeMapShape, N extends MachineModel<T>, S exten
  * a no-op, not an edge.
  */
 export function transitionsOf<S extends string, E extends string>(machine: {
-    readonly create: { readonly to: S; readonly actor: string };
+    readonly create: { readonly to: S | readonly S[]; readonly actor: string };
     readonly events: { readonly [Name in E]: EventSpec<S> };
 }): Transition<S | Origin, E | "create">[] {
-    const edges: Transition<S | Origin, E | "create">[] = [
-        { from: "∅", to: machine.create.to, event: "create", actor: machine.create.actor, guardSite: "create" },
-    ];
+    const edges: Transition<S | Origin, E | "create">[] = startsOf(machine).map((to) => ({ from: "∅", to, event: "create", actor: machine.create.actor, guardSite: "create" }));
     for (const event of Object.keys(machine.events) as E[]) {
         const { from, to, actor } = machine.events[event];
         for (const source of from) {
@@ -135,13 +159,21 @@ export function transitionsOf<S extends string, E extends string>(machine: {
     return edges;
 }
 
+/** The states `create` may make a row in, the default first. */
+export function startsOf<S extends string>(machine: { readonly create: { readonly to: S | readonly S[] } }): readonly S[] {
+    const { to } = machine.create;
+    return typeof to === "string" ? [to] : to;
+}
+
 type Op = "create" | "updateMany";
 type DataOf<T extends TypeMapShape, N extends ModelName<T>, O extends Op> = ArgsOf<T, N, O> extends { data: infer D } ? D : never;
+type WithoutColumns<D, Col extends PropertyKey> = D extends unknown ? Omit<D, Col> & { [P in Col]?: undefined } : never;
 
-type WithoutStatus<D> = D extends unknown ? Omit<D, "status"> & { status?: undefined } : never;
-
-/** Write data for a machine's row, without the `status` the engine sets. */
-export type MachineData<T extends TypeMapShape, N extends ModelName<T>, O extends Op> = WithoutStatus<Exclude<DataOf<T, N, O>, readonly unknown[]>>;
+/** Write data for a machine's row, without the state columns `Col` the engine sets. */
+export type MachineData<T extends TypeMapShape, N extends ModelName<T>, O extends Op, Col extends PropertyKey = "status"> = WithoutColumns<
+    Exclude<DataOf<T, N, O>, readonly unknown[]>,
+    Col
+>;
 
 /** A filter on model `N`'s rows, as its bulk writes take it. */
 export type WhereOf<T extends TypeMapShape, N extends ModelName<T>> = ArgsOf<T, N, "updateMany"> extends { where?: infer W } ? W : never;
@@ -158,11 +190,11 @@ export type AuditChoice<X extends EngineTypes, Row> =
     | { actor: X["actor"]; record: (row: Row) => X["record"]; reason?: undefined; audit?: undefined }
     | { actor?: X["actor"]; record: "none"; reason?: undefined; audit?: undefined };
 
-export type ApplyOptions<X extends EngineTypes, N extends MachineModel<TM<X>>> = {
+export type ApplyOptions<X extends EngineTypes, N extends ModelName<TM<X>>, Col extends PropertyKey = "status"> = {
     /** Further compare-and-set conditions, e.g. `{ paidAt: null }`. */
     where?: WhereOf<TM<X>, N>;
     /** Columns the machine does not own, written in the same statement as the move. */
-    with?: MachineData<TM<X>, N, "updateMany">;
+    with?: MachineData<TM<X>, N, "updateMany", Col>;
 } & AuditChoice<X, Scalars<TM<X>, N>>;
 
 /**
@@ -173,10 +205,10 @@ export type Applied<S extends string> = { applied: true; moved: boolean; from: S
 
 /** The operations the engine runs on a machine's table, whose full row is `Row`. */
 type MachineTable<Row> = {
-    findUnique(args: { where: { id: number }; select: Record<string, true> }): Promise<Record<string, unknown> | null>;
+    findUnique(args: { where: Record<string, unknown>; select: Record<string, true> }): Promise<Record<string, unknown> | null>;
     findFirst(args: { where: Record<string, unknown> }): Promise<Row | null>;
     updateMany(args: { where: Record<string, unknown>; data: object }): Promise<{ count: number }>;
-    create(args: { data: object; select: { id: true } }): Promise<{ id: number }>;
+    create(args: { data: object; select: Record<string, true> }): Promise<Record<string, unknown>>;
     create(args: { data: object }): Promise<Row>;
     delete(args: { where: Record<string, unknown> }): Promise<Row>;
 };
@@ -212,67 +244,139 @@ async function auditedMove<X extends EngineTypes, Row>(opts: AuditChoice<X, Row>
     return { ...facts, actor: opts.actor, record: opts.record(row) };
 }
 
-/** The state of a row the engine read, or null when there is no row. */
-function stateOf<S extends string>(machine: { states: readonly S[] }, row: Record<string, unknown> | null): S | null {
-    return machine.states.find((state) => state === row?.status) ?? null;
+/** What the engine reads of a machine to find and write its rows. */
+type Layout<S extends string> = {
+    readonly states: readonly S[];
+    readonly column?: string;
+    readonly key?: readonly string[];
+    readonly scope?: string;
+    readonly mirror?: string;
+};
+
+const columnOf = (machine: Layout<string>): string => machine.column ?? "status";
+
+/** The `where` naming the row `row` gives: its key columns, and its scope column when the machine has one. */
+function rowWhere(machine: Layout<string>, row: Record<string, unknown>): Record<string, unknown> {
+    const columns = [...(machine.key ?? ["id"]), ...(machine.scope ? [machine.scope] : [])];
+    return Object.fromEntries(columns.map((column) => [column, row[column]]));
 }
 
 /**
- * Moves row `id` by `event`, inside one transaction (a savepoint when `db` is
- * already one). Refuses, with the state it found, only when the row is not in
- * one of the event's source states or a concurrent write won the compare-and-set.
- * A row already at the destination is a successful no-op (`moved: false`):
- * nothing is written, `opts.where` is not checked and no hook runs.
+ * The same row as `findUnique` takes it: a compound key under the name Prisma
+ * gives it, and the scope beside it, as `findUnique` accepts non-unique columns.
  */
-export async function apply<X extends EngineTypes, N extends MachineModel<TM<X>>, S extends StatusOf<TM<X>, N>, E extends string, K extends IntColumn<TM<X>, N>>(
+function uniqueRowWhere(machine: Layout<string>, row: Record<string, unknown>): Record<string, unknown> {
+    const key = machine.key ?? ["id"];
+    const scope = machine.scope ? { [machine.scope]: row[machine.scope] } : {};
+    return { ...scope, ...uniqueWhere(key, rowWhere({ states: [], key }, row)) };
+}
+
+/** The first key column's value, recorded as the audit row's entity. */
+function entityOf(machine: Layout<string>, row: Record<string, unknown>): number | string {
+    const value = row[(machine.key ?? ["id"])[0]];
+    if (typeof value !== "number" && typeof value !== "string") throw new Error("A machine's first key column must hold a number or a string.");
+    return value;
+}
+
+/** The state columns a move to `to` writes: the state column, and the mirror column when the machine has one. */
+function stateData(machine: Layout<string>, to: string): Record<string, string> {
+    return machine.mirror ? { [columnOf(machine)]: to, [machine.mirror]: to } : { [columnOf(machine)]: to };
+}
+
+/** The state of a row the engine read, or null when there is no row. */
+function stateOf<S extends string>(machine: Layout<S>, row: Record<string, unknown> | null): S | null {
+    const at = row?.[columnOf(machine)];
+    return machine.states.find((state) => state === at) ?? null;
+}
+
+/**
+ * Moves the row `row` names by `event`, inside one transaction (a savepoint when
+ * `db` is already one). Refuses, with the state it found, only when the row is
+ * not in one of the event's source states (or not in the scope `row` names) or a
+ * concurrent write won the compare-and-set. A row already at the destination is
+ * a successful no-op (`moved: false`): nothing is written, `opts.where` is not
+ * checked and no hook runs.
+ */
+export async function apply<
+    X extends EngineTypes,
+    N extends MachineModel<TM<X>, C>,
+    S extends StatusOf<TM<X>, N, C>,
+    E extends string,
+    K extends IntColumn<TM<X>, N>,
+    C extends string,
+    KC extends string,
+    Sc extends string,
+    M extends string,
+>(
     db: object,
-    machine: Machine<X, N, S, E, K>,
-    id: number,
+    machine: Machine<X, N, S, E, K, C, KC, Sc, M>,
+    row: RowKey<TM<X>, N, KC | Sc>,
     event: NoInfer<E>,
-    opts: ApplyOptions<X, N>,
+    opts: ApplyOptions<X, N, C | M>,
 ): Promise<Applied<S>> {
     const spec: EventSpec<S> | undefined = machine.events[event];
     if (!spec) throw new Error(`${machine.model} has no event "${event}"`);
     const { from, to } = spec;
     const secondary = machine.secondary;
+    const column = columnOf(machine);
+    const one = rowWhere(machine, row);
+    const unique = uniqueRowWhere(machine, row);
     return withTable<X, N, Applied<S>>(db, machine.model, async (tx, table) => {
-        const select: Record<string, true> = secondary ? { status: true, [secondary]: true } : { status: true };
-        const row = await table.findUnique({ where: { id }, select });
-        const at = stateOf(machine, row);
+        const select: Record<string, true> = secondary ? { [column]: true, [secondary]: true } : { [column]: true };
+        const found = await table.findUnique({ where: unique, select });
+        const at = stateOf(machine, found);
         if (at === null || !from.includes(at)) return { applied: false, at };
         if (at === to) return { applied: true, moved: false, from: at, to };
 
         const { count } = await table.updateMany({
-            where: { id, ...fromStatusWhere<Record<string, unknown>>([at]), AND: [opts.where ?? {}] },
-            data: { ...opts.with, status: to },
+            where: { ...one, [column]: at, AND: [opts.where ?? {}] },
+            data: { ...opts.with, ...stateData(machine, to) },
         });
         if (count !== 1) {
-            const now = await table.findUnique({ where: { id }, select: { status: true } });
+            const now = await table.findUnique({ where: unique, select: { [column]: true } });
             return { applied: false, at: stateOf(machine, now) };
         }
 
-        const secondaryId = secondary && row ? Number(row[secondary]) : null;
-        const move = await auditedMove(opts, { model: machine.model, entity: id, secondary: secondaryId, from: at, to, event }, () => table.findFirst({ where: { id } }));
+        const secondaryId = secondary && found ? Number(found[secondary]) : null;
+        const facts = { model: machine.model, entity: entityOf(machine, one), secondary: secondaryId, from: at, to, event };
+        const move = await auditedMove(opts, facts, () => table.findFirst({ where: one }));
         if (move) await machine.audit(tx, move);
         const hook = machine.onEnter?.[to];
         if (hook) {
             if (!opts.actor) throw new Error(`${machine.model} runs a hook on entering ${to}, so the move needs an actor.`);
-            const hookRow = (secondary ? { id, [secondary]: secondaryId } : { id }) as MachineRow<TM<X>, N, K>;
+            const hookRow = (secondary ? { ...one, [secondary]: secondaryId } : one) as MachineRow<TM<X>, N, K>;
             await hook(tx, hookRow, opts.actor);
         }
         return { applied: true, moved: true, from: at, to };
     });
 }
 
-/** Creates a row of the machine's model in its create state. Writes no audit row. */
-export function create<X extends EngineTypes, N extends MachineModel<TM<X>>, S extends StatusOf<TM<X>, N>, E extends string, K extends IntColumn<TM<X>, N>>(
+/**
+ * Creates a row of the machine's model in `start`, one of its create states (the
+ * first unless named), and returns its key. Writes no audit row.
+ */
+export async function create<
+    X extends EngineTypes,
+    N extends MachineModel<TM<X>, C>,
+    S extends StatusOf<TM<X>, N, C>,
+    E extends string,
+    K extends IntColumn<TM<X>, N>,
+    C extends string,
+    KC extends string,
+    Sc extends string,
+    M extends string,
+>(
     db: object,
-    machine: Machine<X, N, S, E, K>,
-    data: MachineData<TM<X>, N, "create">,
-): Promise<{ id: number }> {
-    return withTable<X, N, { id: number }>(db, machine.model, (_tx, table) =>
-        table.create({ data: { ...data, status: machine.create.to }, select: { id: true } }),
+    machine: Machine<X, N, S, E, K, C, KC, Sc, M>,
+    data: MachineData<TM<X>, N, "create", C | M>,
+    start: NoInfer<S> = startsOf(machine)[0],
+): Promise<RowKey<TM<X>, N, KC>> {
+    if (!startsOf(machine).includes(start)) throw new Error(`${machine.model} is not created in ${start}`);
+    const select = Object.fromEntries((machine.key ?? ["id"]).map((column): [string, true] => [column, true]));
+    const created = await withTable<X, N, Record<string, unknown>>(db, machine.model, (_tx, table) =>
+        table.create({ data: { ...data, ...stateData(machine, start) }, select }),
     );
+    return created as RowKey<TM<X>, N, KC>;
 }
 
 /** A machine's state columns, as the engine reads them to name the state. */
@@ -280,7 +384,6 @@ type Columns<T extends TypeMapShape, N extends ModelName<T>, Col extends keyof S
 
 /** Write data for model `N` as Prisma takes it, one row at a time. */
 type FullData<T extends TypeMapShape, N extends ModelName<T>, O extends Op> = Exclude<DataOf<T, N, O>, readonly unknown[]> & object;
-type WithoutColumns<D, Col extends PropertyKey> = D extends unknown ? Omit<D, Col> & { [P in Col]?: undefined } : never;
 
 /** Write data for creating a step machine's row, without the state columns its creation sets. */
 export type StepCreateData<T extends TypeMapShape, N extends ModelName<T>, Col extends PropertyKey> = WithoutColumns<FullData<T, N, "create">, Col>;
@@ -394,12 +497,12 @@ export type StepsApplied<S extends string, St extends string> = { readonly match
 );
 
 /** The `where` that names one row by its primary key. */
-function keyWhere<KC extends string>(key: readonly KC[], value: KeyOf<KC>): Record<string, unknown> {
+function keyWhere<KC extends string>(key: readonly KC[], value: { readonly [P in KC]: unknown }): Record<string, unknown> {
     return Object.fromEntries(key.map((column) => [column, value[column]]));
 }
 
 /** The unique `where` Prisma's single-row methods take: the key column, or the compound key Prisma names by its columns. */
-function uniqueWhere<KC extends string>(key: readonly KC[], value: KeyOf<KC>): Record<string, unknown> {
+function uniqueWhere<KC extends string>(key: readonly KC[], value: { readonly [P in KC]: unknown }): Record<string, unknown> {
     return key.length === 1 ? keyWhere(key, value) : { [key.join("_")]: keyWhere(key, value) };
 }
 

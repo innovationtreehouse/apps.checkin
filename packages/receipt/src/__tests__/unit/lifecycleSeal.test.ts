@@ -3,24 +3,28 @@
  * beside the app's. Type assertions that run under tsc; the single case only keeps
  * this file a valid suite.
  */
-import type { Equal, Expect, SealedClientOf, SealedModels, SealedTxOf, SealedWriteArgs, WrittenOnlyByItsMachine } from "@checkin/lifecycle";
+import type { Equal, Expect, SealedModels, SealedWriteArgs, WrittenOnlyByItsMachine } from "@checkin/lifecycle";
 import { describe, expect, it } from "vitest";
+import type { Db as Client, Governed, Tx } from "../../db";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client";
+import type { receiptMachine } from "../../workflows/receipt.machine";
 
 type TM = Prisma.TypeMap;
-type Governed = { ReceiptDetail: "state" };
-type Client = SealedClientOf<TM, PrismaClient, Governed>;
-type Tx = SealedTxOf<TM, PrismaClient, Governed>;
 type Assignable<A, B> = [A] extends [B] ? true : false;
 
 type DetailArgs = SealedWriteArgs<TM, "ReceiptDetail", Governed>;
 type ReceiptArgs = SealedWriteArgs<TM, "Receipt", Governed>;
 
+// Every column the receipt machine writes is sealed.
+type MachineColumns = NonNullable<(typeof receiptMachine)["column"] | (typeof receiptMachine)["mirror"]>;
+export type _MachineColumnsGoverned = Expect<Equal<MachineColumns, Governed["ReceiptDetail"]>>;
+
 // The governed model, and the receipt that writes it through a nested relation, are sealed.
 export type _ModelsSealed = Expect<Equal<Assignable<"ReceiptDetail" | "Receipt", SealedModels<TM, Governed>>, true>>;
 
-// Every write method takes only the brand for the stage column, in every arm of its data union.
+// Every write method takes only the brand for each state column, in every arm of its data union.
 type Brand = WrittenOnlyByItsMachine | undefined;
+export type _StageBrand = Expect<Equal<[DetailArgs["update"]["data"]["stage"], DetailArgs["create"]["data"]["stage"]], [Brand, Brand]>>;
 export type _UpdateBrand = Expect<Equal<DetailArgs["update"]["data"]["state"], Brand>>;
 export type _UpdateManyBrand = Expect<Equal<DetailArgs["updateMany"]["data"]["state"], Brand>>;
 export type _CreateBrand = Expect<Equal<DetailArgs["create"]["data"]["state"], Brand>>;

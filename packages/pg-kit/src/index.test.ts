@@ -51,6 +51,12 @@ describe("createLazyPrisma", () => {
     expect((globalThis as Record<string, unknown>)[KEY]).toBe(c);
   });
 
+  it("answers `in` for the client's own properties", () => {
+    process.env[ENV] = "postgresql://env-host/db";
+    const { prisma } = createLazyPrisma(ENV, (url) => new FakeClient(url), KEY);
+    expect(["ping" in prisma, "url" in prisma, "$transaction" in prisma]).toEqual([true, true, false]);
+  });
+
   it("throws naming the env var when no URL is available", () => {
     const { getPrisma } = createLazyPrisma(ENV, (url) => new FakeClient(url), KEY);
     expect(() => getPrisma()).toThrow(new RegExp(ENV));

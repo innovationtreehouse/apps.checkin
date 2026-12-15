@@ -185,8 +185,15 @@ the key is set in the infra repo and cannot be read from this one.
 
 ## State machine
 
-`src/workflows/receipt.machine.ts` is the source of truth, with its guards in
-`receipt.guards.ts`. `RUN_PIPELINE`, from `uploaded` or `flow_error`, takes the
+`src/workflows/receipt.machine.ts` is the source of truth: the receipt machine on
+`@checkin/lifecycle`'s engine, whose `apply` makes every move, scoped to the
+receipt's organisation. Its diagram is generated into
+`docs/generated/lifecycle/receipt.md`. The engine's `create` makes every receipt, in
+`uploaded` or `ocr_queued`. The receipt client (`src/db`) is sealed: no model write
+outside the engine can set `state` or its enum copy `stage`, and a scan test refuses
+raw SQL that does. The database refuses a `state` the machine does not name.
+`RUN_PIPELINE` is a router (`receipt.routing.ts`, guards in
+`receipt.guards.ts`): from `uploaded` or `flow_error` it picks the event of the
 first match:
 
 1. retailer, date or total missing: `submitter_review`
@@ -200,17 +207,18 @@ Each stop returns to `uploaded` when resolved, and the pipeline runs again.
 Reading comes before the chain:
 
 ```
-ocr_queued ──OCR_STARTED──▶ auto_upload ──OCR_SUCCEEDED──▶ uploaded ─▶ (the chain above)
-    │                            ├────────OCR_FAILED─────▶ ocr_failed   (a failed reading, file missing)
-    │                            └────────OCR_DELAYED────▶ ocr_queued   (allowance used up)
-    ├──DISCARD──▶ discarded
-    └──REJECT───▶ rejected
-ocr_failed ──OCR_RETRY──▶ ocr_queued
+ocr_queued ──startOcr──▶ auto_upload ──ocrSucceeded──▶ uploaded ─▶ (the chain above)
+    │                         ├───────ocrFailed──────▶ ocr_failed   (a failed reading, file missing)
+    │                         ├───────ocrInterrupted─▶ ocr_failed   (the sweep: the reading's process died)
+    │                         └───────delayOcr───────▶ ocr_queued   (allowance used up)
+    ├──discard──▶ discarded
+    └──reject───▶ rejected
+ocr_failed ──retryOcr──▶ ocr_queued
 ```
 
 `ocr_queued` is labelled "Waiting to be read" and `auto_upload` is a reading in
 progress. The submitter may discard a receipt in either, and finance may reject it. `flow_error` catches a
-pipeline that threw or never ran, and finance can restart it. `receipt_finalized`,
+pipeline that threw (`failFlow`) or never ran (`uploadStalled`, the sweep), and finance can restart it. `receipt_finalized`,
 `discarded` and `rejected` are terminal.
 
 ## Mail

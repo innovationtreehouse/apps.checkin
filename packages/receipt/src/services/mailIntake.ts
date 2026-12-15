@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { isServiceError, KindedError, kindOf, ServiceError } from "@checkin/component-kit";
 import { isUniqueConstraintError } from "@checkin/pg-kit";
-import { db } from "../db";
+import { db, type Db, type Tx } from "../db";
 import { isNoticeMessageId, MailMessageGone, type MailboxReader, type MailHistoryRecord, type MailMessage, type MailPart, type MailRefusal, type MailRefusalReason, type ReceiptPrincipal } from "../contract";
 import type { Prisma } from "../generated/prisma/client";
 import { ACCEPTED_TYPES, checkReceiptFile, MAX_FILE_BYTES } from "../lib/file-type";
@@ -442,7 +442,7 @@ const SENDER_CAP_REASON: MailRefusalReason = "sender_cap";
 export async function intakeDeferred(
   item: { id: number; fileBlob: Uint8Array; fileKey: string | null; mimeType: string },
   sender: ReceiptPrincipal,
-  { uploadLimits, onClaim, deadline }: { uploadLimits: boolean; onClaim?: (tx: Prisma.TransactionClient, receiptId: string) => Promise<unknown>; deadline?: number },
+  { uploadLimits, onClaim, deadline }: { uploadLimits: boolean; onClaim?: (tx: Tx, receiptId: string) => Promise<unknown>; deadline?: number },
 ): Promise<string> {
   const receiptId = await intakeMailedReceipt(
     sender,
@@ -712,7 +712,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
     const holdReason: HoldReason = aligned ? "not_a_submitter" : "unverified_sender";
     // Owed in the same transaction as each stored file, so a reply is owed exactly when the message has one.
     const reply = { orgId, gmailMessageId: msg.id, senderAddress: address ?? "", receivedAt: new Date(Number(msg.internalDate)), replyToSender: aligned && !isAutomated(msg.payload, address) };
-    const oweReply = (tx: Prisma.TransactionClient | typeof db) => tx.receiptMailReply.createMany({ data: [reply], skipDuplicates: true });
+    const oweReply = (tx: Tx | Db) => tx.receiptMailReply.createMany({ data: [reply], skipDuplicates: true });
     /**
      * Adds this pass's refused files to the row until the sender's copy is handed over, so a message
      * whose copy expires before a pass finishes it still names what was refused. Reopens a row

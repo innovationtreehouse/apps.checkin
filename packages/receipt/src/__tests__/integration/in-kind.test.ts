@@ -6,7 +6,7 @@ import { sendDonorSync } from "../../lib/donor-sync";
 import { importReceipts } from "../../services/importService";
 import { receiptRepo } from "../../repositories/receipt";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, FINANCE, TEST_ORG_ID, actAs, clearAll, configure, manualDetails, okOcr, recordingPorts, textFile, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
@@ -321,7 +321,7 @@ describeDb("stale donor sends (in-kind findings K2–K4)", () => {
     const find = receiptRepo.find.bind(receiptRepo);
     vi.spyOn(receiptRepo, "find").mockImplementationOnce(async (id, orgId, uploadedByUserId) => {
       const row = await find(id, orgId, uploadedByUserId);
-      await db.receiptDetail.update({ where: { id: r.id }, data: { state: "receipt_finalized" } });
+      await placeIn({ id: r.id }, "receipt_finalized");
       return row;
     });
     await expect(receiptService.setInKind(r.id, { isInKind: false })).rejects.toMatchObject({ status: 400 });

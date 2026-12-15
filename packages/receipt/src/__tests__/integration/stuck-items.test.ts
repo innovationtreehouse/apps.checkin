@@ -1,4 +1,5 @@
 /** The Problems list's read and retry ports: receipts stuck in the flow or on a failed push, timed by their first failure. */
+import type { ReceiptState } from "@checkin/receipt-types";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,15 +9,15 @@ import { db } from "../../db";
 import { PUSH_GRACE_MS, receiptRepo } from "../../repositories/receipt";
 import { receiptService } from "../../services/receiptService";
 import { READING_FAILURES_NOTICE_AT, STILL_STUCK, problemNotices, retryStuckItem, stuckItems } from "../../stuckItems";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn, unsealed } from "../helpers/db";
 import { ALICE, FINANCE, TEST_ORG_ID, actAs, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
-async function makeReceipt(state: string, opts: { orgId?: string; pushed?: boolean; firstFailedAt?: Date } = {}): Promise<string> {
+async function makeReceipt(state: ReceiptState, opts: { orgId?: string; pushed?: boolean; firstFailedAt?: Date } = {}): Promise<string> {
   const orgId = opts.orgId ?? TEST_ORG_ID;
   const id = randomUUID();
-  await db.receipt.create({
+  await unsealed().receipt.create({
     data: {
       id,
       orgId,
@@ -27,7 +28,7 @@ async function makeReceipt(state: string, opts: { orgId?: string; pushed?: boole
       pushedAt: opts.pushed ? new Date() : null,
       firstFailedAt: opts.firstFailedAt ?? null,
       lastError: opts.firstFailedAt ? "failure text" : null,
-      details: { create: { orgId, state } },
+      details: { create: { orgId, state, stage: state } },
     },
   });
   return id;
@@ -105,7 +106,7 @@ describeDb("stuckItems", () => {
 
   it("a flow retry reruns the checks, and the receipt leaves flow_error with its failure cleared", async () => {
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails() });
-    await db.receiptDetail.update({ where: { id: r.id }, data: { state: "flow_error" } });
+    await placeIn({ id: r.id }, "flow_error");
     await db.receipt.update({ where: { id: r.id }, data: { pushedAt: null, firstFailedAt: new Date(), lastError: "boom" } });
 
     await retryStuckItem({ id: r.id, step: "flow" });
