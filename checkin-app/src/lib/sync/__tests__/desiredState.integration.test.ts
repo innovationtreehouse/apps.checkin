@@ -24,7 +24,7 @@ describe("computeDesiredState", () => {
         households.push(hh.id);
         if (o.status) {
             const ms = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: o.status } });
-            if (o.settled) await prisma.orgMembershipProcess.create({ data: { orgMembershipId: ms.id, kind: "RENEWAL", status: "ACTIVE", appliesToYear: 2026 } });
+            if (o.settled) await prisma.orgMembershipProcess.create({ data: { orgMembershipId: ms.id, kind: "RENEWAL", status: "ACTIVE", membershipYear: 2026, appliesToYear: 2026 } });
         }
         return hh.id;
     }
