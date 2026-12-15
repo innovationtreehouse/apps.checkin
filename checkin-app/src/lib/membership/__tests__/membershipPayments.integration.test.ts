@@ -221,21 +221,43 @@ describe('recorded refunds', () => {
         expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: app.id } })).toEqual(before);
     });
 
-    it('records a refunded grant or certified payment, with no order', async () => {
+    it('records each refunded grant or certified payment once, beside the payment that replaced it', async () => {
         const deciderId = await decider();
+        const refunderId = await decider();
         const h = await household();
-        const app = await application(h.membershipId, { status: 'PENDING_PAYMENT' });
+        // The refunds cleared paidAt; a third, certified payment holds the slot now.
+        const app = await application(h.membershipId, { status: 'ACTIVE', paidAt: at('07-05T00:00:00'), appliesToYear: 2027, manualPaymentById: deciderId, certificationNote: 'certified' });
         await grantSettle(app.id, deciderId, 2026);
-        await refundAudit(app.id, personActor(deciderId), at('07-01T00:00:00'), null, 'grant withdrawn', at('07-02T00:00:00'));
+        await refundAudit(app.id, personActor(refunderId), at('07-01T00:00:00'), null, 'grant withdrawn', at('07-02T00:00:00'));
         await certifySettle(app.id, deciderId, 2026);
-        await refundAudit(app.id, personActor(deciderId), at('07-03T00:00:00'), null, 'plan ended', at('07-04T00:00:00'));
+        await refundAudit(app.id, personActor(refunderId), at('07-03T00:00:00'), null, 'plan ended', at('07-04T00:00:00'));
+        await certifySettle(app.id, deciderId, 2027);
 
         await runBackfill();
 
+        const manual = { shopifyOrderId: null, recordedById: deciderId, refundedById: refunderId, refundSource: 'BOARD' };
         expect(await paymentsOf(app.id)).toEqual([
-            expect.objectContaining({ ...refunded, kind: 'BOARD_GRANT', shopifyOrderId: null, recordedAt: at('07-01T00:00:00'), refundedAt: at('07-02T00:00:00'), refundReason: 'grant withdrawn' }),
-            expect.objectContaining({ ...refunded, kind: 'PLAN_CERTIFIED', shopifyOrderId: null, recordedAt: at('07-03T00:00:00'), refundedAt: at('07-04T00:00:00'), refundReason: 'plan ended' }),
+            expect.objectContaining({ kind: 'PLAN_CERTIFIED', paying: true, state: 'PAID', recordedAt: at('07-05T00:00:00'), membershipYear: 2027 }),
+            expect.objectContaining({
+                ...refunded, ...manual, kind: 'BOARD_GRANT', membershipYear: 2026, certificationNote: null,
+                recordedAt: at('07-01T00:00:00'), refundedAt: at('07-02T00:00:00'), refundReason: 'grant withdrawn',
+            }),
+            expect.objectContaining({
+                ...refunded, ...manual, kind: 'PLAN_CERTIFIED', membershipYear: 2026, certificationNote: 'certified',
+                recordedAt: at('07-03T00:00:00'), refundedAt: at('07-04T00:00:00'), refundReason: 'plan ended',
+            }),
         ]);
+    });
+
+    it('takes a refunded payment with no settle audit row and no order as certified', async () => {
+        const deciderId = await decider();
+        const h = await household();
+        const app = await application(h.membershipId, { status: 'PENDING_PAYMENT' });
+        await refundAudit(app.id, personActor(deciderId), at('07-06T00:00:00'), null, 'legacy refund', at('07-07T00:00:00'));
+
+        await runBackfill();
+
+        expect(await paymentsOf(app.id)).toEqual([expect.objectContaining({ ...refunded, kind: 'PLAN_CERTIFIED', recordedById: null, membershipYear: null })]);
     });
 
     it('times an order named by two refunds by the earliest', async () => {

@@ -58,6 +58,8 @@ const HARDSHIP_FIELDS = {
     ],
     ProgramPaymentPlanDecision: ['outcome', 'decidedAt'],
     MembershipPaymentPlanDecision: ['outcome', 'decidedAt'],
+    PaymentPlanRequest: ['processId', 'kind', 'year', 'requestedById', 'requestedAt', 'outcome', 'decidedById', 'decidedAt', 'reason', 'state'],
+    MembershipPayment: ['planRequestId'],
 } as const;
 
 // The Board and finance are the only staff audiences.
@@ -113,6 +115,8 @@ describe('hardship tier: which fields carry it', () => {
             ProgramParticipant: [...HARDSHIP_FIELDS.ProgramParticipant].sort(),
             ProgramPaymentPlanDecision: [...HARDSHIP_FIELDS.ProgramPaymentPlanDecision].sort(),
             MembershipPaymentPlanDecision: [...HARDSHIP_FIELDS.MembershipPaymentPlanDecision].sort(),
+            PaymentPlanRequest: [...HARDSHIP_FIELDS.PaymentPlanRequest].sort(),
+            MembershipPayment: [...HARDSHIP_FIELDS.MembershipPayment].sort(),
             MyProgramEnrollment: ['isPaymentPlanRequested'],
             IntakeProcess: ['isPaymentPlanRequested'],
         });

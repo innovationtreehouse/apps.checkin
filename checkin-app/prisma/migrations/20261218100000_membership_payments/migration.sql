@@ -81,19 +81,23 @@ ALTER TABLE "MembershipPayment" ADD CONSTRAINT "MembershipPayment_refundedById_f
 
 -- >>> PAYMENT BACKFILL START
 -- Every settle that recorded money on an application. An order without the membership
--- item settled nothing.
+-- item settled nothing. A manual settle's row also names who recorded it, the year and the note.
 CREATE TEMP TABLE settle_audit ON COMMIT DROP AS
 SELECT "id", "affectedEntityId" AS process_id,
        CASE WHEN "newData" ->> 'via' = 'payment' THEN 'STORE_ORDER'
             WHEN "newData" ? 'grantedYear' THEN 'BOARD_GRANT'
-            ELSE 'PLAN_CERTIFIED' END AS kind
+            ELSE 'PLAN_CERTIFIED' END AS kind,
+       NULLIF("actorId", 0) AS actor_id,
+       ("newData" ->> 'appliesToYear')::integer AS year,
+       "newData" ->> 'certificationNote' AS note
 FROM "AuditLog"
 WHERE "tableName" = 'OrgMembershipProcess'
   AND "newData" ->> 'via' IN ('payment', 'manual')
   AND NOT "newData" ? 'noMembershipItem';
 CREATE INDEX ON settle_audit (process_id, "id");
 
--- Every recorded refund, the kind of the payment it refunded, and who recorded it.
+-- Every recorded refund, who recorded it, and the settle before it, which made the payment
+-- it refunded. With no settle audit row, an order id makes it a store payment.
 CREATE TEMP TABLE refund_audit ON COMMIT DROP AS
 SELECT a."id", a."timestamp", a."affectedEntityId" AS process_id,
        a."oldData" ->> 'shopifyOrderId' AS order_id,
@@ -101,10 +105,14 @@ SELECT a."id", a."timestamp", a."affectedEntityId" AS process_id,
        NULLIF(a."actorId", 0) AS actor_id,
        CASE WHEN a."actorSystem" = 'webhook:shopify-refund' THEN 'STORE' ELSE 'BOARD' END AS source,
        a."newData" ->> 'reason' AS reason,
-       COALESCE((SELECT s.kind FROM settle_audit s WHERE s.process_id = a."affectedEntityId" AND s."id" < a."id"
-                 ORDER BY s."id" DESC LIMIT 1),
-                CASE WHEN a."oldData" ->> 'shopifyOrderId' IS NULL THEN 'PLAN_CERTIFIED' ELSE 'STORE_ORDER' END) AS kind
+       COALESCE(s.kind, CASE WHEN a."oldData" ->> 'shopifyOrderId' IS NULL THEN 'PLAN_CERTIFIED' ELSE 'STORE_ORDER' END) AS kind,
+       s.actor_id AS settled_by, s.year AS settled_year, s.note AS settled_note
 FROM "AuditLog" a
+LEFT JOIN LATERAL (
+    SELECT s.kind, s.actor_id, s.year, s.note FROM settle_audit s
+    WHERE s.process_id = a."affectedEntityId" AND s."id" < a."id"
+    ORDER BY s."id" DESC LIMIT 1
+) s ON true
 WHERE a."tableName" = 'OrgMembershipProcess' AND a."newData" ->> 'refundRecorded' = 'true';
 CREATE INDEX ON refund_audit (order_id);
 
@@ -157,18 +165,23 @@ WHERE EXISTS (SELECT 1 FROM "OrgMembershipProcess" p WHERE p."id" = r.process_id
   AND NOT EXISTS (SELECT 1 FROM "MembershipPayment" m WHERE m."shopifyOrderId" = r.order_id);
 
 -- A refunded board grant or certified payment, or a refunded store payment that named no order.
+-- A manual payment's recorder, year and note come from its settle's audit row.
 INSERT INTO "MembershipPayment" (
-    "processId", "kind", "recordedAt", "paying",
+    "processId", "kind", "membershipYear", "recordedAt", "recordedById", "certificationNote", "paying",
     "refundedAt", "refundedById", "refundSource", "refundReason"
 )
-SELECT r.process_id, r.kind::"MembershipPaymentKind", r.paid_at, true,
+SELECT r.process_id, r.kind::"MembershipPaymentKind",
+       CASE WHEN r.kind <> 'STORE_ORDER' THEN r.settled_year END, r.paid_at,
+       CASE WHEN r.kind <> 'STORE_ORDER' THEN r.settled_by END,
+       CASE WHEN r.kind <> 'STORE_ORDER' THEN r.settled_note END, true,
        r."timestamp", r.actor_id, r.source::"RefundSource", r.reason
 FROM refund_audit r
 WHERE (r.kind <> 'STORE_ORDER' OR r.order_id IS NULL)
   AND EXISTS (SELECT 1 FROM "OrgMembershipProcess" p WHERE p."id" = r.process_id)
   AND NOT EXISTS (SELECT 1 FROM "MembershipPayment" m
                   WHERE m."processId" = r.process_id AND m."shopifyOrderId" IS NULL
-                    AND m."refundSource" IS NOT NULL AND m."recordedAt" IS NOT DISTINCT FROM r.paid_at);
+                    AND m."refundSource" IS NOT NULL AND m."recordedAt" IS NOT DISTINCT FROM r.paid_at)
+ORDER BY r."id";
 
 -- An order id left on an application, or named by a manual payment's refund, with no
 -- row yet: a refund nobody dated, so the order is never recorded again.
