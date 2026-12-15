@@ -219,6 +219,9 @@ model Person {
   bgAttestationsAsSubject BackgroundCheckAttestation[] @relation("BgAttestationSubject")
   personBgProcesses   OrgMembershipProcess[]       @relation("PersonBgSubject")
   zohoSigningRequests OrgMembershipProcess[]       @relation("ZohoSigner")
+  signingRequestsAsSubject SigningRequest[]        @relation("SigningRequestSubject")
+  signingRequestsClaimed   SigningRequest[]        @relation("SigningRequestClaimedBy")
+  signingRequestsSigned    SigningRequest[]        @relation("SigningRequestSignedBy")
   agreementVersionsAdopted AgreementDocumentVersion[] @relation("AgreementVersionAdopter")
   agreementMinimumChanges  AgreementMinimumChange[]   @relation("AgreementMinimumChanger")
   corporationLeads    CorporationLead[]
@@ -499,6 +502,15 @@ enum CloseReason {
   RECALL
   LEAD
   APPLICATION_CLOSED
+  // An adult's agreement left unsigned when its membership year ended.
+  YEAR_ENDED
+}
+
+/// A signing request's step, generated from its columns.
+enum SigningRequestStatus {
+  PENDING_EXTERNAL_ACTION
+  ACTIVE
+  ARCHIVED
 }
 
 enum AttestationResult {
@@ -561,7 +573,8 @@ model OrgMembership {
   householdId Int       @unique
   household   Household @relation(fields: [householdId], references: [id])
 
-  processes OrgMembershipProcess[]
+  processes       OrgMembershipProcess[]
+  signingRequests SigningRequest[]
 
   @@index([status])
 }
@@ -713,6 +726,11 @@ model OrgMembershipProcess {
   /// the generation expression as Postgres reports it, so migrate diff finds no change.
   /// @sensitivity:internal
   derivedStatus         OrgMembershipProcessStatus @default(dbgenerated("\nCASE\n    WHEN (\"archivedAt\" IS NOT NULL) THEN 'ARCHIVED'::\"OrgMembershipProcessStatus\"\n    WHEN ((kind = 'PERSON_BG'::\"OrgMembershipProcessKind\") AND (\"blockedAt\" IS NOT NULL)) THEN 'BLOCKED'::\"OrgMembershipProcessStatus\"\n    WHEN ((kind = 'PERSON_BG'::\"OrgMembershipProcessKind\") AND (\"bgClearedAt\" IS NOT NULL)) THEN 'ACTIVE'::\"OrgMembershipProcessStatus\"\n    WHEN (kind = 'PERSON_BG'::\"OrgMembershipProcessKind\") THEN 'PENDING_BG_REVIEW'::\"OrgMembershipProcessStatus\"\n    WHEN ((kind = ANY (ARRAY['PERSON_AGREEMENT'::\"OrgMembershipProcessKind\", 'KEY_VOLUNTEER_AGREEMENT'::\"OrgMembershipProcessKind\", 'MEMBERSHIP_RESIGN'::\"OrgMembershipProcessKind\"])) AND (\"contractSignedAt\" IS NOT NULL)) THEN 'ACTIVE'::\"OrgMembershipProcessStatus\"\n    WHEN (kind = ANY (ARRAY['PERSON_AGREEMENT'::\"OrgMembershipProcessKind\", 'KEY_VOLUNTEER_AGREEMENT'::\"OrgMembershipProcessKind\", 'MEMBERSHIP_RESIGN'::\"OrgMembershipProcessKind\"])) THEN 'PENDING_EXTERNAL_ACTION'::\"OrgMembershipProcessStatus\"\n    WHEN (\"refundOwedAt\" IS NOT NULL) THEN 'PENDING_REFUND'::\"OrgMembershipProcessStatus\"\n    WHEN ((\"blockedAt\" IS NOT NULL) OR (\"checkGate\" = 'BLOCKED'::\"CheckGate\")) THEN 'BLOCKED'::\"OrgMembershipProcessStatus\"\n    WHEN ((\"submittedAt\" IS NULL) AND (kind = 'RENEWAL'::\"OrgMembershipProcessKind\")) THEN 'PENDING_RENEWAL'::\"OrgMembershipProcessStatus\"\n    WHEN (\"submittedAt\" IS NULL) THEN 'INTAKE'::\"OrgMembershipProcessStatus\"\n    WHEN ((\"paidAt\" IS NOT NULL) AND (\"contractSignedAt\" IS NOT NULL) AND (\"checkGate\" = 'CLEARED'::\"CheckGate\")) THEN 'ACTIVE'::\"OrgMembershipProcessStatus\"\n    WHEN ((\"contractSignedAt\" IS NULL) OR (\"checkGate\" = 'NOT_STARTED'::\"CheckGate\")) THEN 'PENDING_EXTERNAL_ACTION'::\"OrgMembershipProcessStatus\"\n    WHEN (\"paidAt\" IS NULL) THEN 'PENDING_PAYMENT'::\"OrgMembershipProcessStatus\"\n    ELSE 'PENDING_BG_CLEARANCE'::\"OrgMembershipProcessStatus\"\nEND"))
+  /// The household signing request this application waits on.
+  /// @sensitivity:internal
+  signingRequestId      Int?
+  // Restrict: a request is closed, never deleted.
+  signingRequest        SigningRequest?         @relation(fields: [signingRequestId], references: [id], onDelete: Restrict)
 
   attestations BackgroundCheckAttestation[]
   clearanceStepFailures ClearanceStepFailure[]
@@ -720,6 +738,68 @@ model OrgMembershipProcess {
   @@index([orgMembershipId])
   @@index([requestedForHouseholdId])
   @@index([status])
+  @@index([signingRequestId])
+}
+
+/// One request for a signature on one version of one agreement: a household's, which
+/// any of its leads may sign, or one person's. Nothing reads it yet.
+model SigningRequest {
+  /// Drawn from OrgMembershipProcess's sequence, so no id names a row in both tables. The
+  /// migration sets that default by hand; Prisma reads any sequence default as autoincrement.
+  /// @sensitivity:public
+  id               Int                       @id @default(autoincrement())
+  /// @sensitivity:public
+  document         AgreementDocument
+  /// Set when any lead of this household may sign.
+  /// @sensitivity:public
+  orgMembershipId  Int?
+  orgMembership    OrgMembership?            @relation(fields: [orgMembershipId], references: [id], onDelete: Restrict)
+  /// Set when only this person may sign.
+  /// @sensitivity:public
+  subjectPersonId  Int?
+  subjectPerson    Person?                   @relation("SigningRequestSubject", fields: [subjectPersonId], references: [id], onDelete: SetNull)
+  /// The version the request was sent at.
+  /// @sensitivity:internal
+  agreementVersion Int?
+  /// Hex SHA-256 of the PDF sent to the signing service.
+  /// @sensitivity:internal
+  agreementSha256  String?
+  /// @sensitivity:internal
+  zohoEnvelopeId   String?
+  /// @sensitivity:internal
+  zohoActionId     String?
+  /// When claimedById last claimed this request to send it.
+  /// @sensitivity:internal
+  zohoClaimedAt    DateTime?
+  /// The person the open request at the signing service is addressed to.
+  /// @sensitivity:internal
+  claimedById      Int?
+  claimedBy        Person?                   @relation("SigningRequestClaimedBy", fields: [claimedById], references: [id], onDelete: SetNull)
+  /// @sensitivity:internal
+  contractSignedAt DateTime?
+  /// Who signed through the signing service; null for a signature the Board recorded.
+  /// @sensitivity:internal
+  signedById       Int?
+  signedBy         Person?                   @relation("SigningRequestSignedBy", fields: [signedById], references: [id], onDelete: SetNull)
+  /// @sensitivity:internal
+  signatureSource  AgreementSignatureSource?
+  /// @sensitivity:internal
+  archivedAt       DateTime?
+  /// @sensitivity:internal
+  archivedReason   CloseReason?
+  /// @sensitivity:public
+  createdAt        DateTime                  @default(now())
+  /// @sensitivity:internal
+  stageEnteredAt   DateTime?                 @default(now())
+  /// Generated by the database; never written. The default is the generation expression
+  /// as Postgres reports it, so migrate diff finds no change.
+  /// @sensitivity:internal
+  status           SigningRequestStatus      @default(dbgenerated("\nCASE\n    WHEN (\"archivedAt\" IS NOT NULL) THEN 'ARCHIVED'::\"SigningRequestStatus\"\n    WHEN (\"contractSignedAt\" IS NOT NULL) THEN 'ACTIVE'::\"SigningRequestStatus\"\n    ELSE 'PENDING_EXTERNAL_ACTION'::\"SigningRequestStatus\"\nEND"))
+
+  applications OrgMembershipProcess[]
+
+  @@index([orgMembershipId])
+  @@index([subjectPersonId])
 }
 
 /// A step owed after a clearance committed that failed: listed on the Problems list,
