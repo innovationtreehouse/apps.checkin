@@ -15,6 +15,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // beginRenewal -> notifyReviewers sends email when re-review is needed; mock it out.
@@ -51,7 +52,7 @@ describe('Membership Intake API', () => {
         const allIds = inHh.map((p) => p.id);
         await prisma.backgroundCheckAttestation.deleteMany({ where: { process: { orgMembership: { householdId: { in: hhIds } } } } });
         await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: hhIds } } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: hhIds } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: allIds } } });
         await prisma.person.deleteMany({ where: { householdId: { in: hhIds } } });
         await prisma.household.deleteMany({ where: { id: { in: hhIds } } });

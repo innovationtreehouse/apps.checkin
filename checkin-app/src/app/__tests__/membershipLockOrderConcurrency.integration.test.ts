@@ -20,6 +20,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { Client } from 'pg';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([]), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]), notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([]) }));
@@ -128,7 +129,7 @@ async function wipe() {
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
     await prisma.personMerge.deleteMany({ where: { OR: [{ toId: { in: personIds } }, { fromId: { in: personIds } }] } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }

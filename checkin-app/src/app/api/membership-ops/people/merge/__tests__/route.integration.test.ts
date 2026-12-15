@@ -51,6 +51,7 @@ import { executeMerge, prepareMerge } from "@/lib/person/merge/execute";
 import type { OrgMembershipProcessStatus, OrgMembershipStatus } from "@/generated/prisma/client";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { TEST_MEMBERSHIP_YEAR, testMembershipYear } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 // Base fixture participants differ on name+email by design (realistic collision
 // data for the field-picker tests below). name is a per-field conflict and both
@@ -178,7 +179,7 @@ describe("Merge Participants API", () => {
         if (createdToolId) await prisma.tool.deleteMany({ where: { id: createdToolId } });
         if (createdProgramId) await prisma.program.deleteMany({ where: { id: createdProgramId } });
         if (createdCorporationId) await prisma.corporation.deleteMany({ where: { id: createdCorporationId } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: [householdId, ...extraHouseholdIds] } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: [householdId, ...extraHouseholdIds] } });
         if (householdId) await prisma.household.deleteMany({ where: { id: householdId } });
         if (extraHouseholdIds.length) await prisma.household.deleteMany({ where: { id: { in: extraHouseholdIds } } });
     });

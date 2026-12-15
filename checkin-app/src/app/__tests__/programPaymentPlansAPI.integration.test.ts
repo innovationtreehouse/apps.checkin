@@ -31,6 +31,7 @@ jest.mock('@/lib/shopify/stock', () => {
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { REGISTRY } from '@/lib/email-templates/registry';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -154,7 +155,7 @@ describe('Program payment-plan routes', () => {
         await prisma.person.deleteMany({
             where: { id: { in: [mentorId, boardId, board2Id, boardKinId, selfId, otherId, noiseId, memberId] } },
         });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
     });
 

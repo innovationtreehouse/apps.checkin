@@ -10,6 +10,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { programLeaderIneligibility } from '@/lib/programs/leaderEligibility';
 import { liveMembershipYear, monthsBefore } from '@/lib/membership/renewal';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 const TAG = 'leader-eligibility-it';
 const RECHECK_MONTHS = 27;
@@ -25,7 +26,7 @@ describe('programLeaderIneligibility, mid-year', () => {
     async function wipe() {
         const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const ids = hhs.map((h) => h.id);
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
     }

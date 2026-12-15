@@ -15,6 +15,7 @@ import { bgValidUntilBoundary } from '@/lib/membership/renewal';
 import { membershipYearOf } from '@/lib/programYear';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -63,7 +64,7 @@ describe('Admin Households API Integration Tests', () => {
         await prisma.program.deleteMany({
             where: { name: { contains: 'Households API Test' } }
         });
-        await prisma.orgMembership.deleteMany({});
+        await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
             where: { email: { contains: 'households-api-test' } }
         });
@@ -144,9 +145,7 @@ describe('Admin Households API Integration Tests', () => {
         await prisma.orgMembershipProcess.deleteMany({
             where: { orgMembership: { householdId: { in: [testHousehold1Id, testHousehold2Id] } } }
         });
-        await prisma.orgMembership.deleteMany({
-            where: { householdId: { in: [testHousehold1Id, testHousehold2Id] } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: [testHousehold1Id, testHousehold2Id] } });
         await prisma.person.deleteMany({
             where: { id: { in: [testAdminId, testUserId, testLead1Id] } }
         });

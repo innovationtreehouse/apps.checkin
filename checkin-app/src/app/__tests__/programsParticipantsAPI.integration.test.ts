@@ -14,6 +14,7 @@ import { checkoutVariantId } from '@/lib/programs/variants';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -56,9 +57,7 @@ describe('Program Participants API Integration Tests', () => {
             where: { personId: { in: existingUserIds } }
         });
 
-        await prisma.orgMembership.deleteMany({
-            where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { household: { householdMembers: { some: { id: { in: existingUserIds } } } } });
 
         await prisma.program.deleteMany({
             where: { name: { contains: 'Partic API Test' } }
@@ -277,7 +276,7 @@ describe('Program Participants API Integration Tests', () => {
         }
 
         if (memberHouseholdId !== undefined) {
-            await prisma.orgMembership.deleteMany({ where: { householdId: memberHouseholdId } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: memberHouseholdId });
         }
     });
 
@@ -732,7 +731,7 @@ describe('Program Participants API Integration Tests', () => {
              } finally {
                  await fixtureClient.programParticipant.deleteMany({ where: { personId: paidPending.id } });
                  await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: paidPending.householdId } } });
-                 await prisma.orgMembership.deleteMany({ where: { householdId: paidPending.householdId } });
+                 await deleteMembershipsWithDependents(fixtureClient, { householdId: paidPending.householdId });
                  await prisma.person.delete({ where: { id: paidPending.id } });
              }
         });

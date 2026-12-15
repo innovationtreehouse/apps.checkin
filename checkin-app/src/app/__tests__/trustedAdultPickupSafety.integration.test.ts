@@ -23,6 +23,7 @@ import {
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 const sendEmail = jest.fn().mockResolvedValue(true);
@@ -55,7 +56,7 @@ describe('trusted-adult pickup list safety', () => {
         if (ids.length) {
             await prisma.trustedAdultReview.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.trustedAdult.deleteMany({ where: { householdId: { in: ids } } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
@@ -85,7 +86,7 @@ describe('trusted-adult pickup list safety', () => {
         sendEmail.mockClear();
         await prisma.trustedAdultReview.deleteMany({ where: { householdId } });
         await prisma.trustedAdult.deleteMany({ where: { householdId } });
-        await prisma.orgMembership.deleteMany({ where: { householdId } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId });
     });
 
     const disclose = () =>

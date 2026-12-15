@@ -19,6 +19,7 @@ import { toResponse } from '@/app/api/scan/scanResponse';
 import { supervisingAdultCount, supervisingAdultVisits } from '@/lib/supervision';
 import type { Person } from '@/generated/prisma/client';
 import { orgToday } from '@/lib/appSettings';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 /** A scan service's outcome as the kiosk receives it. */
 const wire = async (outcome: Promise<ScanOutcome>) => toResponse(await outcome, { signedRequest: true });
@@ -151,7 +152,7 @@ describe('supervising adults (integration)', () => {
         await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.event.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.program.deleteMany({ where: { id: { in: programIds } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
         // A row this suite created must go, or its policy leaks into suites that expect none.
