@@ -92,6 +92,9 @@ function expectedCopy(p: OrgMembershipProcess) {
 
 const requestOf = (id: number) => prisma.signingRequest.findUniqueOrThrow({ where: { id } });
 
+/** An adult agreement and a household re-sign carry the year they are for; a Key Volunteer agreement carries none. */
+const yearFor = (kind: OrgMembershipProcessKind) => (kind === 'KEY_VOLUNTEER_AGREEMENT' ? {} : { membershipYear: 2026 });
+
 describe('the agreement copy', () => {
     it('copies every agreement row under its own id, column for column', async () => {
         const h = await household();
@@ -135,7 +138,7 @@ describe('the agreement copy', () => {
         const created = [];
         for (const c of cases) {
             const row = await prisma.orgMembershipProcess.create({
-                data: { kind: c.kind, ...owner(c.kind), status: c.status, contractSignedAt: c.signed ? at('04-01T00:00:00') : null, ...(c.status === 'ARCHIVED' ? { archivedFromStatus: 'PENDING_EXTERNAL_ACTION' } : {}) },
+                data: { kind: c.kind, ...owner(c.kind), ...yearFor(c.kind), status: c.status, contractSignedAt: c.signed ? at('04-01T00:00:00') : null, ...(c.status === 'ARCHIVED' ? { archivedFromStatus: 'PENDING_EXTERNAL_ACTION' } : {}) },
             });
             created.push(row);
         }
@@ -164,7 +167,7 @@ describe('the agreement copy', () => {
         const closed = async (kind: OrgMembershipProcessKind, audit: Prisma.InputJsonObject, actor: AuditActor = personActor(h.leadId)) => {
             const owner = kind === 'MEMBERSHIP_RESIGN' ? { orgMembershipId: h.membershipId } : { subjectPersonId: h.adultId };
             const row = await prisma.orgMembershipProcess.create({
-                data: { kind, ...owner, status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', stageEnteredAt: at('05-01T00:00:00') },
+                data: { kind, ...owner, ...yearFor(kind), status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', stageEnteredAt: at('05-01T00:00:00') },
             });
             await closeAudit(row.id, audit, actor);
             return row.id;
@@ -179,7 +182,7 @@ describe('the agreement copy', () => {
         const yearEnd = await closed('PERSON_AGREEMENT', { membershipYear: 2025, reason: 'closed unsigned at the end of 2025-2026' });
         const board = await closed('PERSON_AGREEMENT', {});
         const noAudit = await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: h.adultId, status: 'ARCHIVED', stageEnteredAt: at('05-02T00:00:00') },
+            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: h.adultId, status: 'ARCHIVED', membershipYear: 2026, stageEnteredAt: at('05-02T00:00:00') },
         });
 
         await runBackfill();

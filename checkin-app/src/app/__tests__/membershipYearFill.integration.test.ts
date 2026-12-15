@@ -5,6 +5,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { membershipYearCycleForLabel } from '@/lib/membership/renewal';
 import { membershipYearLabel } from '@/lib/programYear';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 
 /** Runs the migration's own fill, extracted between its markers. */
 const MIGRATION_SQL = path.join(
@@ -48,7 +49,7 @@ describe('membership year fill', () => {
     let boundaryBefore: Date | null = null;
     // One membership per row: a membership holds only one in-flight application.
     const add = async (data: Omit<Prisma.OrgMembershipProcessUncheckedCreateInput, 'orgMembershipId'>) =>
-        fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: await newMembership(), ...data } });
+        fixtureClient.orgMembershipProcess.create({ data: { membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: await newMembership(), ...data } });
     const yearOf = async (id: number) =>
         (await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id } })).appliesToYear;
 
@@ -92,6 +93,7 @@ describe('membership year fill', () => {
             data: moments.map((stageEnteredAt) => ({
                 orgMembershipId: membershipId,
                 kind: 'RENEWAL' as const,
+                membershipYear: TEST_MEMBERSHIP_YEAR,
                 status: 'ACTIVE' as const,
                 stageEnteredAt,
             })),

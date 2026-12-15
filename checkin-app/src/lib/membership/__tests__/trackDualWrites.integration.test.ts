@@ -10,7 +10,8 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { systemActor } from '@/lib/auditActor';
-import { applicationYear } from '@/lib/programYear';
+import { householdYear } from '@/lib/membership/lifecycle';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { startIntake, submitIntake } from '@/lib/membership/intake';
 import { markCheckStarted } from '@/lib/membership/checkStarted';
 import { markContractSigned } from '@/lib/membership/external';
@@ -78,11 +79,7 @@ async function submitted(leadId: number): Promise<number> {
 }
 
 async function yearOf(processId: number): Promise<number> {
-    const [row, settings] = await Promise.all([
-        prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId }, select: { membershipYear: true, createdAt: true } }),
-        prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } }),
-    ]);
-    return applicationYear(row, settings?.orgMembershipYearBoundary) ?? new Date().getUTCFullYear();
+    return householdYear(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId }, select: { id: true, kind: true, membershipYear: true } }));
 }
 
 /** The lead's own check review, opened by marking their check started. */
@@ -277,7 +274,7 @@ describe('the track columns follow every status write', () => {
         await prisma.$transaction((tx) => archiveOpenKvas(tx, { subjectPersonId: adultId }, ACTOR, 'role removed'));
         expect(await agreed(kva.id)).toEqual(['ARCHIVED']);
 
-        const own = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, status: 'PENDING_EXTERNAL_ACTION' } });
+        const own = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, status: 'PENDING_EXTERNAL_ACTION', membershipYear: TEST_MEMBERSHIP_YEAR } });
         await prisma.$transaction((tx) => closePersonAgreementOnLead(tx, adultId));
         expect(await agreed(own.id)).toEqual(['ARCHIVED']);
         expect((await row(own.id)).archivedReason).toBeNull();

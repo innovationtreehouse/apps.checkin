@@ -7,6 +7,7 @@
  */
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { orgToday } from '@/lib/appSettings';
 import { programAttachedWhere } from '@/lib/person/filters';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
@@ -44,7 +45,7 @@ async function family(
     await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
     const isMember = fields.status === 'ACTIVE' || kind === 'RENEWAL';
     const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: isMember ? 'ACTIVE' : 'NONE' } });
-    const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind, ...fields } });
+    const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind, membershipYear: TEST_MEMBERSHIP_YEAR, ...fields } });
     return { householdId: household.id, appId: app.id };
 }
 

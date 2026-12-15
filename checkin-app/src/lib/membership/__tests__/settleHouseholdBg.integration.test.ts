@@ -19,6 +19,7 @@ import { notRenewingTargetYear } from '@/lib/membership/notRenewing';
 import { computeRecipientSnapshot } from '@/lib/outreach/recipients';
 import { Client } from 'pg';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -47,7 +48,7 @@ const UNSIGNED_STEPS: readonly OrgMembershipProcessStatus[] = ['INTAKE', 'PENDIN
 
 async function application(orgMembershipId: number, status: OrgMembershipProcessStatus, extra: { paidAt?: Date; kind?: 'INITIAL' | 'RENEWAL' } = {}) {
     const contractSignedAt = UNSIGNED_STEPS.includes(status) ? null : new Date();
-    const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: extra.kind ?? 'INITIAL', status, contractSignedAt, bgConsentAt: new Date(), paidAt: extra.paidAt ?? null } });
+    const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: extra.kind ?? 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status, contractSignedAt, bgConsentAt: new Date(), paidAt: extra.paidAt ?? null } });
     return p.id;
 }
 

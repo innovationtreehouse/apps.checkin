@@ -19,6 +19,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // Advancing to PENDING_PAYMENT pings reviewers; don't hit Resend in tests.
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -49,6 +50,7 @@ async function makeApplicant(data: Record<string, unknown> = {}, opts: { checkSt
         data: {
             orgMembershipId: m.id,
             kind: 'INITIAL',
+            membershipYear: TEST_MEMBERSHIP_YEAR,
             status: 'PENDING_EXTERNAL_ACTION',
             zohoEnvelopeId: `zoho-${TAG}`,
             ...data,

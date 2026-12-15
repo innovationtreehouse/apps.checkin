@@ -19,11 +19,15 @@ import { getServerSession } from 'next-auth/next';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { Client } from 'pg';
 
+import { testMembershipYear } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([]), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]), notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([]) }));
 
 const TAG = 'review-lock-order-test';
+// A boundary a month ahead puts today inside the next year's renewal window.
+const BOUNDARY = new Date(Date.now() + 30 * 86400_000);
+const FIXTURE_YEAR = testMembershipYear(BOUNDARY);
 let seq = 0;
 let restoreBoardSettings: () => Promise<void> = async () => {};
 let board: number;
@@ -102,7 +106,7 @@ async function fixture() {
 /** A household application at `status` on the family's membership. */
 async function application(householdId: number, status: 'BLOCKED' | 'PENDING_EXTERNAL_ACTION') {
     const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId } });
-    return (await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', status, contractSignedAt: new Date() } })).id;
+    return (await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status, contractSignedAt: new Date() } })).id;
 }
 
 function moveReq(personId: number, householdId: number) {
@@ -131,7 +135,7 @@ async function wipe() {
 
 beforeAll(async () => {
     restoreBoardSettings = await snapshotBoardSettings();
-    const data = { bgRecheckMonths: 29, orgMembershipYearBoundary: new Date(Date.now() + 30 * 86400_000) };
+    const data = { bgRecheckMonths: 29, orgMembershipYearBoundary: BOUNDARY };
     await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data });
     await wipe();
     board = await staff('Board', { isBoardMember: true });

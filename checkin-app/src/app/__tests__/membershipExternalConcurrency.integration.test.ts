@@ -19,6 +19,7 @@ import { notifyReviewers } from '@/lib/membership/review';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 // Bare stubs, deliberately NOT a requireActual spread: review.ts sits on an
 // import cycle (review → payment → personBgTriggers → renewal → review), so an
@@ -43,7 +44,7 @@ async function makeApplicant(data: Record<string, unknown> = {}) {
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
     const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION', ...data },
+        data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', ...data },
     });
     return { processId: proc.id, householdId: hh.id, leadId: lead.id };
 }

@@ -13,6 +13,7 @@ import { DUPLICATE_MEMBERSHIP_EVIDENCE, DUPLICATE_MEMBERSHIP_WORDING, raiseMembe
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -31,7 +32,7 @@ async function makeApplicant(status: 'PENDING_PAYMENT' | 'PENDING_BG_REVIEW') {
     const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
     const now = new Date();
     const proc = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: m.id, kind: 'INITIAL', status, contractSignedAt: now, bgConsentAt: now },
+        data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status, contractSignedAt: now, bgConsentAt: now },
     });
     return { processId: proc.id, householdId: hh.id, leadId: lead.id };
 }

@@ -12,7 +12,7 @@ import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { lockProcessRows } from "@/lib/lockOrder";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
-import { applicationYear, liveMembershipYear, membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
+import { membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
@@ -223,7 +223,7 @@ export async function closeHouseholdApplications(
 async function reopenRefusal(tx: TxClient, process: OrgMembershipProcess, householdId: number | null, boundary: Date | null | undefined, today: Date): Promise<string | null> {
     const yearRefusal = process.kind === "PERSON_AGREEMENT"
         ? agreementYearRefusal(process.membershipYear, boundary, today)
-        : reopenYearRefusal(process.kind, applicationYear(process, boundary), boundary, today);
+        : reopenYearRefusal(process.kind, process.membershipYear, boundary, today);
     if (yearRefusal) return yearRefusal;
 
     const membership = householdId == null ? null : await tx.orgMembership.findUnique({ where: { householdId }, select: { status: true } });
@@ -325,15 +325,9 @@ export async function unarchiveApplication(processId: number, actorId: number) {
             if (refusal) throw new ReviewError("wrong_phase", refusal);
             const forgotRequest = householdId != null && process.zohoEnvelopeId != null && process.contractSignedAt == null
                 && await deniedSinceClose(tx, processId, householdId);
-            // A row closed with a payment and no year gets the year its payment falls in, as a payment stamps it.
-            const paidYear = process.paidAt && process.appliesToYear == null && (HOUSEHOLD_KINDS as readonly string[]).includes(process.kind)
-                ? liveMembershipYear(settings?.orgMembershipYearBoundary, process.paidAt)
-                : null;
-            const yearFill = paidYear == null ? {} : { appliesToYear: paidYear };
-
             const { count } = await tx.orgMembershipProcess.updateMany({
                 where: { id: processId, ...fromWhere("ARCHIVED") },
-                data: { status: target, archivedFromStatus: null, stageEnteredAt: new Date(), archivedAt: null, archivedReason: null, ...yearFill, ...(forgotRequest ? FORGET_SIGNING_REQUEST : {}) },
+                data: { status: target, archivedFromStatus: null, stageEnteredAt: new Date(), archivedAt: null, archivedReason: null, ...(forgotRequest ? FORGET_SIGNING_REQUEST : {}) },
             });
             if (count !== 1) return null; // a concurrent reopen won; it wrote the audit row
             await refreshCheckGates(tx, [householdId]);
@@ -344,7 +338,7 @@ export async function unarchiveApplication(processId: number, actorId: number) {
                     tableName: "OrgMembershipProcess",
                     affectedEntityId: processId,
                     oldData: { status: "ARCHIVED", ...(forgotRequest ? { zohoEnvelopeId: process.zohoEnvelopeId, zohoActionId: process.zohoActionId, zohoSignerPersonId: process.zohoSignerPersonId } : {}) },
-                    newData: { status: target, unarchived: true, ...yearFill, ...(forgotRequest ? { ...FORGET_SIGNING_REQUEST, reason: "household denied since close" } : {}) },
+                    newData: { status: target, unarchived: true, ...(forgotRequest ? { ...FORGET_SIGNING_REQUEST, reason: "household denied since close" } : {}) },
                 },
             });
             return { forgotRequest };

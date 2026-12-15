@@ -18,7 +18,7 @@ export const BLOCK_REASON = "check review rejected";
 
 const HOUSEHOLD_KINDS = ["INITIAL", "RENEWAL"] as const;
 
-type GateApplication = { id: number; status: ProcessStatus; appliesToYear: number | null; membershipYear: number | null; createdAt: Date };
+type GateApplication = { id: number; kind: string; status: ProcessStatus; appliesToYear: number | null; membershipYear: number | null };
 
 /**
  * The gate of one open household application:
@@ -64,7 +64,7 @@ export async function refreshCheckGates(tx: TxClient, householdIds: readonly (nu
     await lockProcessRows(tx, open.map((a) => a.id));
     const apps = await tx.orgMembershipProcess.findMany({
         where: { id: { in: open.map((a) => a.id) }, ...openProcess.where },
-        select: { id: true, status: true, appliesToYear: true, membershipYear: true, createdAt: true, checkGate: true, orgMembership: { select: { householdId: true } } },
+        select: { id: true, kind: true, status: true, appliesToYear: true, membershipYear: true, checkGate: true, orgMembership: { select: { householdId: true } } },
     });
     for (const app of apps) {
         if (!app.orgMembership) continue;

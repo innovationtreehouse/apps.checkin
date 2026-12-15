@@ -21,6 +21,7 @@ import { settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
 import { householdCheckStandings } from '@/lib/membership/checkStanding';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
+import { testMembershipYear } from '@/test-helpers/membershipYear';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -29,6 +30,9 @@ jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
 jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([]), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
 
 const TAG = 'check-started-integration-test';
+// A boundary a month ahead puts today inside the next year's renewal window.
+const BOUNDARY = new Date(Date.now() + 30 * 86400_000);
+const FIXTURE_YEAR = testMembershipYear(BOUNDARY);
 let seq = 0;
 let restoreBoardSettings: () => Promise<void> = async () => {};
 let revA: number, revB: number, board: number, sysadmin: number;
@@ -49,7 +53,7 @@ async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACT
     const adult = await person('adult', false);
     const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: membership.id, kind: opts.kind ?? 'INITIAL', status, contractSignedAt: opts.signed === false ? null : new Date() },
+        data: { orgMembershipId: membership.id, kind: opts.kind ?? 'INITIAL', membershipYear: FIXTURE_YEAR, status, contractSignedAt: opts.signed === false ? null : new Date() },
     });
     return { householdId: household.id, leadId: lead.id, lead2Id: lead2.id, adultId: adult.id, appId: app.id };
 }
@@ -77,7 +81,7 @@ async function wipe() {
 
 beforeAll(async () => {
     restoreBoardSettings = await snapshotBoardSettings();
-    const data = { bgRecheckMonths: 29, orgMembershipYearBoundary: new Date(Date.now() + 30 * 86400_000) };
+    const data = { bgRecheckMonths: 29, orgMembershipYearBoundary: BOUNDARY };
     await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data });
     await wipe();
     revA = await staff('RevA', { isBackgroundCheckReviewer: true });

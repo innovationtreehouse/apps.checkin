@@ -16,6 +16,7 @@ import { attest, boardResetReview } from '@/lib/membership/review';
 import { archiveApplication, closeHouseholdApplications, lockOpenApplications, unarchiveApplication } from '@/lib/membership/archive';
 import { personActor } from '@/lib/auditActor';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
@@ -39,7 +40,7 @@ describe('payment-plan request ends when the application moves on', () => {
         await prisma.person.update({ where: { id: adult.id }, data: { isHouseholdLead: true } });
         const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE', isVolunteerFamily: false } });
         const process = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), isPaymentPlanRequested: true, ...fields },
+            data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), isPaymentPlanRequested: true, ...fields },
         });
         return { processId: process.id, householdId: household.id, orgMembershipId: membership.id, adultId: adult.id };
     }
