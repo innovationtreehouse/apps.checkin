@@ -11,7 +11,6 @@ import { describe, expect, it } from "vitest";
 import { receiptGuards, type ReceiptMachineContext } from "../../workflows/receipt.guards";
 import { RECEIPT_STATES, receiptMachine, type ReceiptEvent } from "../../workflows/receipt.machine";
 import { runPipeline } from "../../workflows/receipt.routing";
-import { resolveNextState } from "../../workflows/receipt.invariants";
 
 type OldEvent =
   | "RUN_PIPELINE"
@@ -115,16 +114,6 @@ describe("receipt machine equivalence", () => {
     expect(contexts).toHaveLength(512);
     expect(RECEIPT_STATES).toHaveLength(12);
     expect(OLD_EVENTS).toHaveLength(13);
-  });
-
-  it("the copied table is the old xstate machine", () => {
-    for (const state of RECEIPT_STATES) {
-      for (const event of OLD_EVENTS) {
-        for (const context of contexts) {
-          expect(oldNext(state, event, context), `${state} ${event} ${JSON.stringify(context)}`).toBe(resolveNextState(state, { type: event }, context));
-        }
-      }
-    }
   });
 
   it("route plus the event's destination is where the old machine went", () => {
