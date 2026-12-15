@@ -518,14 +518,14 @@ describe('certifyPaymentPlan checks under the row lock', () => {
     });
 
     it('refuses a DENIED household', async () => {
-        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID });
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, kind: 'INITIAL', status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, membershipYear: 2026 });
         household.status = 'DENIED';
         await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026 })).rejects.toMatchObject({ code: 'wrong_phase' });
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
     });
 
     it('refuses a household that left the status the Board saw, read under the lock', async () => {
-        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID });
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, kind: 'INITIAL', status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, membershipYear: 2026 });
         household.status = 'REVOKED';
         await expect(certifyPaymentPlan(PROCESS_ID, 1, { year: 2026, grant: true, expectedHouseholdStatus: 'ACTIVE' }))
             .rejects.toMatchObject({ code: 'wrong_phase', message: HOUSEHOLD_CHANGED });
@@ -534,7 +534,7 @@ describe('certifyPaymentPlan checks under the row lock', () => {
     });
 
     it('certifies while the household is still in the status the Board saw', async () => {
-        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID });
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: PROCESS_ID, kind: 'INITIAL', status: 'PENDING_PAYMENT', paidAt: null, contractSignedAt: new Date(), orgMembershipId: MEMBERSHIP_ID, membershipYear: 2026 });
         await certifyPaymentPlan(PROCESS_ID, 1, { year: 2026, grant: true, expectedHouseholdStatus: 'NONE' });
         expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalled();
     });

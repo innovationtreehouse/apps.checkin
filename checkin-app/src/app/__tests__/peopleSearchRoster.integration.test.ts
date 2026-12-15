@@ -18,7 +18,6 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { getServerSession } from 'next-auth/next';
 
-import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const TAG = 'roster-1625';
@@ -90,7 +89,7 @@ describe('GET /api/people/search?roster=active', () => {
                 household: {
                     create: {
                         name: `HH ${slug} ${TAG}`,
-                        orgMembership: { create: { status, ...(process ? { processes: { create: { membershipYear: process.appliesToYear ?? TEST_MEMBERSHIP_YEAR, ...process } } } : {}) } },
+                        orgMembership: { create: { status, ...(process ? { processes: { create: { membershipYear: process.appliesToYear ?? LIVE_YEAR, ...process } } } : {}) } },
                     },
                 },
             },

@@ -50,7 +50,7 @@ import { canReviewBackgroundChecks } from "@/lib/membership/review";
 import { executeMerge, prepareMerge } from "@/lib/person/merge/execute";
 import type { OrgMembershipProcessStatus, OrgMembershipStatus } from "@/generated/prisma/client";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
-import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { TEST_MEMBERSHIP_YEAR, testMembershipYear } from '@/test-helpers/membershipYear';
 
 // Base fixture participants differ on name+email by design (realistic collision
 // data for the field-picker tests below). name is a per-field conflict and both
@@ -1701,7 +1701,7 @@ describe("Merge Participants API", () => {
                 data: { householdId, trustedAdultName: "Grandma", trustedAdultPhone: "555-0199", disclosedById: actorId, familyContext: "context" },
             });
             const review = await prisma.trustedAdultReview.create({
-                data: { trustedAdultId: adult.id, householdId, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, decidedById: pMergeId },
+                data: { trustedAdultId: adult.id, householdId, kind: "INITIAL", decidedById: pMergeId },
             });
 
             const res = await POST(mergeReq(pKeepId, pMergeId));
@@ -2368,7 +2368,7 @@ describe("Merge Participants API", () => {
 
         async function makeApplication(status: OrgMembershipProcessStatus, extra: Record<string, unknown> = {}, orgMembershipId = membershipId) {
             const process = await prisma.orgMembershipProcess.create({
-                data: { orgMembershipId, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, status, ...extra },
+                data: { orgMembershipId, kind: "INITIAL", membershipYear: testMembershipYear(BOUNDARY_SEED), status, ...extra },
             });
             createdProcessIds.push(process.id);
             return process;
@@ -2529,7 +2529,7 @@ describe("Merge Participants API", () => {
 
         it("never touches a PERSON_AGREEMENT re-pointed onto the survivor", async () => {
             const agreement = await prisma.orgMembershipProcess.create({
-                data: { kind: "PERSON_AGREEMENT", membershipYear: TEST_MEMBERSHIP_YEAR, subjectPersonId: pMergeId, status: "PENDING_EXTERNAL_ACTION" },
+                data: { kind: "PERSON_AGREEMENT", membershipYear: testMembershipYear(BOUNDARY_SEED), subjectPersonId: pMergeId, status: "PENDING_EXTERNAL_ACTION" },
             });
             createdProcessIds.push(agreement.id);
             await makeApplication("PENDING_BG_CLEARANCE", { contractSignedAt: new Date(), bgConsentAt: new Date(), paidAt: new Date() });

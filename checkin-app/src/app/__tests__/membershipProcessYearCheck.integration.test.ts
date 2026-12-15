@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import type { Prisma } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 /**
  * The membership-year check migration, run statement by statement inside a
@@ -40,7 +41,7 @@ describe('membership year check migration', () => {
     const refused: Record<string, boolean> = {};
 
     beforeAll(async () => {
-        await prisma.$transaction(async (tx) => {
+        await fixtureClient.$transaction(async (tx) => {
             await tx.$executeRawUnsafe('ALTER TABLE "OrgMembershipProcess" DROP CONSTRAINT "process_has_year"');
 
             const household = await tx.household.create({ data: { name: `${TAG} household` } });

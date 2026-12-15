@@ -13,9 +13,10 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { computeRecipientSnapshot } from '@/lib/outreach/recipients';
 
-import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { testMembershipYear } from '@/test-helpers/membershipYear';
 const TAG = 'outreach-recipients-test';
 const BOUNDARY = new Date(Date.UTC(2000, 7, 1)); // Aug 1 (year is irrelevant — nextBoundary rolls it forward)
+const FIXTURE_YEAR = testMembershipYear(BOUNDARY);
 const IN_SEASON_NOW = new Date(Date.UTC(2026, 6, 15)); // Jul 15 — inside the 2-month renewal window before Aug 1
 const PAST_BOUNDARY_NOW = new Date(Date.UTC(2026, 8, 15)); // Sep 15 — six weeks past the Aug 1 boundary
 
@@ -82,7 +83,7 @@ describe('outreach recipient snapshot', () => {
         const applying = await makeHousehold('Applying');
         const applyingMembership = await fixtureClient.orgMembership.create({ data: { householdId: applying.id, status: 'NONE' } });
         await makeLead(applying.id, `applying-${TAG}@example.com`);
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: applyingMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'INTAKE' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: applyingMembership.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status: 'INTAKE' } });
 
         for (const type of ['opening', 'reminder'] as const) {
             const got = emails(await computeRecipientSnapshot(type, IN_SEASON_NOW));
@@ -164,7 +165,7 @@ describe('outreach recipient snapshot', () => {
     it('reminder still goes to a household whose renewal is in progress, or settled only for the prior year', async () => {
         await setBoundary(BOUNDARY);
         const openedId = await makeMember('RenewalOpened', `renewal-opened-${TAG}@example.com`);
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: openedId, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_RENEWAL' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: openedId, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_RENEWAL' } });
         // Paid, waiting on the background check: renewal has not completed.
         const paidId = await makeMember('RenewalPaid', `renewal-paid-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({

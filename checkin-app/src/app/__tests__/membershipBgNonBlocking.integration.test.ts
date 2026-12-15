@@ -26,7 +26,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { sendEmail } from '@/lib/email';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/generated/prisma/client';
-import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { testMembershipYear } from '@/test-helpers/membershipYear';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -38,6 +38,9 @@ const holder = new PrismaClient({ adapter: new PrismaPg({ connectionString: proc
 afterAll(() => holder.$disconnect());
 
 const TAG = 'bg-nonblocking-test';
+// A boundary a month ahead puts today inside the next year's renewal window.
+const BOUNDARY = new Date(Date.now() + 30 * 86400_000);
+const FIXTURE_YEAR = testMembershipYear(BOUNDARY);
 
 /** The year an application was opened for, which a Board certify here records. */
 async function yearOf(processId: number): Promise<number> {
@@ -73,7 +76,7 @@ async function makeFreshRenewal() {
     });
     await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
-    const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_RENEWAL' } });
+    const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_RENEWAL' } });
     return { orgMembershipId: m.id, processId: proc.id, leadId: lead.id, leadEmail: lead.email! };
 }
 
@@ -85,7 +88,7 @@ async function makeApplicant(status: 'PENDING_EXTERNAL_ACTION', extra: { lastBac
     });
     await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
-    const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status } });
+    const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status } });
     return { householdId: hh.id, orgMembershipId: m.id, processId: proc.id, leadId: lead.id };
 }
 
@@ -132,7 +135,7 @@ const isVolunteerOf = async (id: number) => (await prisma.orgMembership.findUniq
  * stamped today counts as fresh.
  */
 async function setBgPolicy() {
-    const data = { bgRecheckMonths: 12, orgMembershipYearBoundary: new Date(Date.now() + 30 * 86400_000) };
+    const data = { bgRecheckMonths: 12, orgMembershipYearBoundary: BOUNDARY };
     await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data });
 }
 

@@ -20,7 +20,7 @@ import { liveMembershipYear } from '@/lib/membership/renewal';
 import { membershipYearStart } from '@/lib/programYear';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
-import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { testMembershipYear } from '@/test-helpers/membershipYear';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -29,6 +29,7 @@ jest.mock('next-auth/next', () => ({
 const TAG = 'compliance-api-test';
 const RECHECK_MONTHS = 12;
 const BOUNDARY = new Date('2000-06-01');
+const FIXTURE_YEAR = testMembershipYear(BOUNDARY);
 const DAY = 86_400_000;
 
 function get() {
@@ -127,7 +128,7 @@ describe('membership compliance report', () => {
         stuckId = await makeHousehold('stuck', new Date());
         const stuckMembership = await fixtureClient.orgMembership.create({ data: { householdId: stuckId, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: stuckMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE' },
+            data: { orgMembershipId: stuckMembership.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_BG_CLEARANCE' },
         });
     });
 

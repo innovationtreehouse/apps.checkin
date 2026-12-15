@@ -206,8 +206,8 @@ describe('adopting an agreement version', () => {
             select: { kind: true, status: true, agreementVersion: true, contractSignedAt: true, paidAt: true },
         });
         expect(processes).toEqual([
-            { kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: expect.any(Date), paidAt: expect.any(Date) },
-            { kind: 'MEMBERSHIP_RESIGN', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: null, contractSignedAt: null, paidAt: null },
+            { kind: 'RENEWAL', status: 'ACTIVE', agreementVersion: 7, contractSignedAt: expect.any(Date), paidAt: expect.any(Date) },
+            { kind: 'MEMBERSHIP_RESIGN', status: 'PENDING_EXTERNAL_ACTION', agreementVersion: null, contractSignedAt: null, paidAt: null },
         ]);
         expect(await prisma.orgMembershipProcess.count({
             where: { status: 'BLOCKED', OR: [{ orgMembershipId: membershipAId }, { subjectPersonId: { in: [leadAId, childAId] } }] },

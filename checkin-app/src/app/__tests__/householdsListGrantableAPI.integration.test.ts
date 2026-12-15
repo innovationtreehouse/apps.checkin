@@ -14,7 +14,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { nextBoundary, membershipYearCycle, coveredThrough, grantableYears, liveMembershipYear } from '@/lib/membership/renewal';
 import { getServerSession } from 'next-auth/next';
-import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { testMembershipYear } from '@/test-helpers/membershipYear';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -31,6 +31,7 @@ async function get(url = 'http://localhost:4000/api/membership-ops/households') 
 }
 
 describe('GET /api/membership-ops/households — awaitingPayment + dates', () => {
+    const AWAITING_YEAR = testMembershipYear(new Date(Date.UTC(2000, 11, 25)));
     let adminId: number;
     let restoreBoardSettings: () => Promise<void> = async () => {};
 
@@ -72,7 +73,7 @@ describe('GET /api/membership-ops/households — awaitingPayment + dates', () =>
         });
         notStartedHouseholdId = notStarted.householdId;
         const notStartedMembership = await fixtureClient.orgMembership.create({ data: { householdId: notStartedHouseholdId, status: 'ACTIVE' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: notStartedMembership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_RENEWAL' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: notStartedMembership.id, kind: 'RENEWAL', membershipYear: AWAITING_YEAR, status: 'PENDING_RENEWAL' } });
 
         // Button-shown case: PENDING_PAYMENT + bgClearedAt set + a lead with a fresh check.
         const grantable = await fixtureClient.person.create({
@@ -80,7 +81,7 @@ describe('GET /api/membership-ops/households — awaitingPayment + dates', () =>
         });
         grantableHouseholdId = grantable.householdId;
         const grantableMembership = await fixtureClient.orgMembership.create({ data: { householdId: grantableHouseholdId, status: 'ACTIVE' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: grantableMembership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: grantableMembership.id, kind: 'RENEWAL', membershipYear: AWAITING_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() } });
 
         // Stale-lead-BG case: PENDING_PAYMENT + bgClearedAt set, but the lead's own
         // check is stale. Grant comps payment and BG (already cleared on the process)
@@ -91,7 +92,7 @@ describe('GET /api/membership-ops/households — awaitingPayment + dates', () =>
         });
         staleBgHouseholdId = staleBg.householdId;
         const staleBgMembership = await fixtureClient.orgMembership.create({ data: { householdId: staleBgHouseholdId, status: 'ACTIVE' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: staleBgMembership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: staleBgMembership.id, kind: 'RENEWAL', membershipYear: AWAITING_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() } });
 
         // Parallel-track case: PENDING_PAYMENT with bgClearedAt NULL (BG still in review,
         // consent recorded). Under (a) the button shows — grant comps payment and the row
@@ -101,7 +102,7 @@ describe('GET /api/membership-ops/households — awaitingPayment + dates', () =>
         });
         parallelTrackHouseholdId = parallel.householdId;
         const parallelMembership = await fixtureClient.orgMembership.create({ data: { householdId: parallelTrackHouseholdId, status: 'ACTIVE' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: parallelMembership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: null, bgConsentAt: new Date() } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: parallelMembership.id, kind: 'RENEWAL', membershipYear: AWAITING_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: null, bgConsentAt: new Date() } });
     });
 
     afterAll(async () => {
@@ -153,7 +154,7 @@ describe('GET /api/membership-ops/households — awaitingPayment + dates', () =>
             data: { email: `joining-${TAG}@example.com`, name: 'Joining Lead', isHouseholdLead: true, household: { create: { name: `Joining HH ${TAG}` } } },
         });
         const m = await prisma.orgMembership.create({ data: { householdId: lead.householdId } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: AWAITING_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() } });
 
         const data = await (await get()).json();
         expect(data.households.find((x: { id: number }) => x.id === lead.householdId).awaitingPayment).toBe(true);
@@ -241,7 +242,7 @@ describe('GET /api/membership-ops/households — settledForComingYear', () => {
         });
         archivedRenewalHouseholdId = b.householdId;
         const bm = await fixtureClient.orgMembership.create({ data: { householdId: archivedRenewalHouseholdId, status: 'ACTIVE' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: bm.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'ARCHIVED', stageEnteredAt: now } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: bm.id, kind: 'RENEWAL', membershipYear: testMembershipYear(boundaryConfig), status: 'ARCHIVED', stageEnteredAt: now } });
 
         // Control: a finished RENEWAL (ACTIVE) in-window is settled.
         const c = await fixtureClient.person.create({
