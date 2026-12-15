@@ -5,6 +5,8 @@ import { withAuth } from "@/lib/auth";
 import { logBackendError } from "@/lib/logger";
 import { HouseholdLeadLimitError, householdLeadsWhere } from "@/lib/household/leads";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
+import { type EmergencyContactWarning, reconcileAndWarn } from "@/lib/emergencyContacts/service";
+import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { AGE_REQUIRED_REFUSAL, normalizeAdultDob } from "@/lib/person/adultDob";
 import { mintPersonId } from "@/lib/person/mintId";
 import { nameWrite } from "@/lib/person/name";
@@ -155,9 +157,10 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         }
 
         let newParticipant;
+        let warning: EmergencyContactWarning | null = null;
         if (householdIdToAssign) {
             const targetHouseholdId = householdIdToAssign;
-            newParticipant = await withTx(prisma, async (tx) => {
+            ({ person: newParticipant, warning } = await withTx(prisma, async (tx) => {
                 // Nobody joins a DENIED household. The BOARD lock comes first, as a deny
                 // takes it, so a deny of this household serializes with the add.
                 await lockBoardRoles(tx);
@@ -174,7 +177,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                     throw new LeaderlessHouseholdAddError();
                 }
                 if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");
-                return auditAdd(tx, auth.user.id, await tx.person.create({
+                const person = await auditAdd(tx, auth.user.id, await tx.person.create({
                     data: {
                         id: await mintPersonId(tx),
                         name: nameWrite(name),
@@ -183,7 +186,9 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                         householdId: targetHouseholdId
                     }
                 }));
-            });
+                // The new person may be one of the household's emergency contacts: flag that contact and warn.
+                return { person, warning: await reconcileAndWarn(tx, targetHouseholdId) };
+            }));
         } else {
             newParticipant = await withTx(prisma, async (tx) => {
                 if (email) await removeAliasesForSignInEmail(tx, email, personActor(auth.user.id), "participant_add");
@@ -195,7 +200,9 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
             });
         }
 
-        return NextResponse.json({ success: true, participant: newParticipant });
+        invalidateAttendanceCache();
+
+        return NextResponse.json({ success: true, participant: newParticipant, warning });
     } catch (error: unknown) {
         if (error instanceof SelfGrantAddError) {
             await recordSelfGrantRefusal(prisma, error.refusal);

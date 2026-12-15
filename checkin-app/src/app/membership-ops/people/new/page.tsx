@@ -9,7 +9,7 @@ import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { EntityPicker } from '@/components/admin/EntityPicker';
 import { isYouth } from '@/lib/time';
 import { Button, Card, Checkbox, Container, Paper, Stack, Text, TextInput } from '@mantine/core';
-import { errorMessage, HttpError, LoadError, showError, showSuccess } from '@checkin/component-ui';
+import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { householdLabel } from "@/lib/household/label";
 
@@ -77,7 +77,7 @@ function NewParticipantForm() {
     setFieldErrors({});
 
     try {
-      const data = await api<{ participant: { email: string | null } }>('/api/membership-ops/people', {
+      const data = await api<{ participant: { email: string | null }; warning: { message: string } | null }>('/api/membership-ops/people', {
         method: 'POST',
         body: JSON.stringify({
           name,
@@ -92,6 +92,7 @@ function NewParticipantForm() {
       });
 
       showSuccess(`Participant ${name || data.participant.email || 'created'} successfully!`);
+      if (data.warning) showWarning(`⚠️ ${data.warning.message}`);
       setName("");
       setEmail("");
       setParentEmail("");
