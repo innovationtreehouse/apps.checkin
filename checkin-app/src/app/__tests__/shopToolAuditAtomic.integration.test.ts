@@ -12,6 +12,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { toolNameFields } from '@/lib/shop/toolName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -43,7 +44,7 @@ describe('tool writes commit with their audit row', () => {
     beforeAll(async () => {
         refusedId = (await board('refused')).id;
         actorId = (await board('actor')).id;
-        toolId = (await prisma.tool.create({ data: { name: TOOL_NAME } })).id;
+        toolId = (await prisma.tool.create({ data: toolNameFields(TOOL_NAME) })).id;
 
         await prisma.$executeRawUnsafe(`
             CREATE OR REPLACE FUNCTION shop_tool_audit_atomic_refuse() RETURNS trigger AS $$
