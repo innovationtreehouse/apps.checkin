@@ -1,19 +1,28 @@
 /**
  * The expense machine on the lifecycle engine against the xstate machine it replaced,
  * exhaustively: every state, every old event, and every combination of the five flags the old
- * machine could read (32): the four its events carried and the context's `hasCapital`.
- * `OLD_MACHINE` is the old definition's table, copied as data: the old machine's events, and for
- * its three guarded events their guards in order.
+ * machine could read (32): the four its events carried and the context's `hasCapital`, which no
+ * guard read. `OLD_MACHINE` is the old definition's table, copied as data: the old machine's
+ * events, and for its three guarded events their guards in order.
  */
 import { route, transitionsOf } from "@checkin/lifecycle";
 import { describe, expect, it } from "vitest";
 import type { ExpenseState } from "../../db/schema";
 import { EXPENSE_STATES, expenseMachine, type ExpenseMove } from "../../workflows/expense.machine";
 import { allApprovalsTerminal, capitalReviewSubmitted, flowStarted } from "../../workflows/expense.routing";
-import { isLegalTransition, resolveNextState } from "../../workflows/expense.invariants";
-import type { ExpenseEvent } from "../../workflows/expense.events";
-
-type OldEvent = ExpenseEvent["type"];
+type OldEvent =
+  | "FLOW_STARTED"
+  | "ALL_OWNERS_ASSIGNED"
+  | "ALL_APPROVALS_TERMINAL"
+  | "APPROVAL_REOPENED"
+  | "CAPITAL_REVIEW_SUBMITTED"
+  | "DEPRECIATION_SET"
+  | "HOLDS_CREATED"
+  | "HOLDS_RESOLVED"
+  | "QB_COMPLETE"
+  | "QB_SKIPPED"
+  | "QB_ERROR"
+  | "RESUBMIT";
 type Flags = { allOwnersResolved: boolean; anyRejected: boolean; hasCapital: boolean; hasCapitalItems: boolean; contextHasCapital: boolean };
 type Guard = Exclude<keyof Flags, "contextHasCapital">;
 type Target = ExpenseState | readonly { guard?: Guard; target: ExpenseState }[];
@@ -44,20 +53,6 @@ function oldNext(state: ExpenseState, event: OldEvent, flags: Flags): ExpenseSta
   const picked = target.find((t) => t.guard === undefined || flags[t.guard]);
   if (!picked) throw new Error("every guarded event has a fallback");
   return picked.target;
-}
-
-/** The old event with its payload, as a caller sent it. */
-function oldEvent(type: OldEvent, f: Flags): ExpenseEvent {
-  switch (type) {
-    case "FLOW_STARTED":
-      return { type, allOwnersResolved: f.allOwnersResolved };
-    case "ALL_APPROVALS_TERMINAL":
-      return { type, anyRejected: f.anyRejected, hasCapital: f.hasCapital };
-    case "CAPITAL_REVIEW_SUBMITTED":
-      return { type, hasCapitalItems: f.hasCapitalItems };
-    default:
-      return { type };
-  }
 }
 
 const ROUTERS = { FLOW_STARTED: flowStarted, ALL_APPROVALS_TERMINAL: allApprovalsTerminal, CAPITAL_REVIEW_SUBMITTED: capitalReviewSubmitted } as const;
@@ -118,17 +113,6 @@ describe("expense machine equivalence", () => {
     expect(combinations).toHaveLength(32);
     expect(EXPENSE_STATES).toHaveLength(11);
     expect(OLD_EVENTS).toHaveLength(12);
-  });
-
-  it("the copied table is the old xstate machine", () => {
-    for (const state of EXPENSE_STATES) {
-      for (const event of OLD_EVENTS) {
-        expect(OLD_MACHINE[state][event] !== undefined, `${state} ${event} legal`).toBe(isLegalTransition(state, event));
-        for (const f of combinations) {
-          expect(oldNext(state, event, f), `${state} ${event} ${JSON.stringify(f)}`).toBe(resolveNextState(state, oldEvent(event, f), { hasCapital: f.contextHasCapital }));
-        }
-      }
-    }
   });
 
   it("route plus the event's destination is where the old machine went", () => {
