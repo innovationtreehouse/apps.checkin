@@ -206,6 +206,7 @@ model ReceiptDetail {
 
   @@unique([orgId, importSourceId], name: "receipt_details_org_import_source_unique")
   @@index([orgId, state])
+  @@index([orgId, stage])
   @@map("receipt_details")
 }
 

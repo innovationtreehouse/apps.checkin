@@ -26,7 +26,7 @@ async function receiptIn(state: ReceiptState, detail: Prisma.ReceiptDetailUnchec
   return r.id;
 }
 
-const setState = (id: string, state: string) => Prisma.sql`UPDATE receipt_details SET state = ${state} WHERE id = ${id}`;
+const setState = (id: string, state: string) => Prisma.sql`UPDATE receipt_details SET state = ${state}, stage = ${state}::receipt_state WHERE id = ${id}`;
 
 /**
  * Runs `action` while another transaction holds `statements` uncommitted, and commits them once
