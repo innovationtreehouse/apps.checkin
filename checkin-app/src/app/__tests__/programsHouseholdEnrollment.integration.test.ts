@@ -23,6 +23,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -90,13 +91,13 @@ describe('Multi-select household enrollment (integration)', () => {
         });
 
         const free = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Household Enroll Test Free', phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), orgMemberPriceCents: null, nonOrgMemberPriceCents: null }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Free'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), orgMemberPriceCents: null, nonOrgMemberPriceCents: null }
         });
         freeProgramId = free.id;
 
         // Cap = 2: the lead will try to enroll 3 members.
         const capped = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Household Enroll Test Capped', phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 2 }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Capped'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 2 }
         });
         cappedProgramId = capped.id;
     });
@@ -192,7 +193,7 @@ describe('Multi-select household enrollment (integration)', () => {
 
         beforeAll(async () => {
             pricedProgramId = (await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Household Enroll Test Priced', phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), nonOrgMemberPriceCents: 5000 }
+                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Priced'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), nonOrgMemberPriceCents: 5000 }
             })).id;
             await fixtureClient.programParticipant.create({ data: { programId: pricedProgramId, personId: depBId, status: 'PENDING', pendingSince: new Date() } });
             await prisma.person.update({ where: { id: leadId }, data: { dateOfBirth: null, isDeclaredAdult: false } });

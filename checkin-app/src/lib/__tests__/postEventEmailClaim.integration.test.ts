@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
 import { processPostEventEmails, POST_EVENT_EMAIL_MAX_ATTEMPTS } from "@/lib/postEventEmails";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock("@/lib/email", () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -19,7 +20,7 @@ async function createEndedEvent(data: { postEventEmailClaimedAt?: Date; postEven
         data: { email: leadEmail, name: `${TAG} Lead`, household: { create: { name: `${TAG} HH` } } },
     });
     const program = await prisma.program.create({
-        data: { appliesToYear: 2026, startAt: new Date("2026-01-01"), endAt: new Date("2026-12-31"), name: `${TAG} Program`, leadMentorId: lead.id },
+        data: { appliesToYear: 2026, startAt: new Date("2026-01-01"), endAt: new Date("2026-12-31"), ...fixtureProgramName(`${TAG} Program`), leadMentorId: lead.id },
     });
     const now = Date.now();
     return prisma.event.create({

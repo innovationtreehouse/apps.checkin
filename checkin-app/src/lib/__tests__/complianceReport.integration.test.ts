@@ -15,6 +15,7 @@ import { blanketStampedChecks, mergeInheritedChecks } from '@/lib/membership/com
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 const TAG = 'compliance-report-lib-test';
 const TODAY = new Date('2026-11-30T00:00:00.000Z');
@@ -96,7 +97,7 @@ describe('compliance report library', () => {
         id.unchecked = await makePerson('unchecked', programHh.householdId);
         id.noDob = await makePerson('nodob', programHh.householdId, { dateOfBirth: null });
         id.checked = await makePerson('checked', programHh.householdId, { lastBackgroundCheck: FRESH_CHECK });
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `${TAG} program` } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} program`) } });
         id.program = program.id;
         for (const personId of [id.unchecked, id.noDob, id.checked]) await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
 

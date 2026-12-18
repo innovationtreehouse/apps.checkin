@@ -1453,7 +1453,7 @@ model Program {
   name                           String
   /// Trimmed, lower-cased name; unique per appliesToYear. Written by lib/programs/nameKey.ts.
   /// @sensitivity:internal
-  nameKey                        String?
+  nameKey                        String
   /// @sensitivity:public
   leadMentorId                   Int?
   leadMentor                     Person?     @relation("ProgramLeadMentor", fields: [leadMentorId], references: [id])

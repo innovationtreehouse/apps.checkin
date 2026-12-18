@@ -19,6 +19,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import type * as FixtureClientModule from '@/lib/dev/fixtureClient';
 import { PrismaClient } from '@/generated/prisma/client';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
@@ -67,7 +68,7 @@ async function archivedHousehold() {
 async function program() {
     const now = new Date();
     const p = await prisma.program.create({
-        data: { name: `Program ${TAG}`, startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), enrollmentStatus: 'OPEN' },
+        data: { ...fixtureProgramName(`Program ${TAG}`), startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), enrollmentStatus: 'OPEN' },
     });
     programIds.push(p.id);
     return p;

@@ -16,6 +16,7 @@ import type * as BoardSettingsHelpers from '@/test-helpers/boardSettings';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 process.env.DATABASE_URL = process.env.DML_DATABASE_URL;
@@ -56,7 +57,7 @@ async function household(status?: 'NONE' | 'ACTIVE' | 'DENIED' | 'REVOKED') {
 async function program(data: { phase?: 'FINISHED'; leadMentorId?: number; appliesToYear?: number } = {}) {
     const now = new Date();
     return prisma.program.create({
-        data: { name: `Program ${TAG}`, startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), ...data },
+        data: { ...fixtureProgramName(`Program ${TAG}`), startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), ...data },
     });
 }
 

@@ -35,6 +35,7 @@ jest.mock('@/lib/shopify/stock', () => ({
     changeProgramStockWith: jest.fn((...a: unknown[]) => jest.requireActual('@/test-helpers/stockWith').forwardStockWith(...a)),
 }));
 import { adjustProgramInventory } from '@/lib/shopify/stock';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
 
@@ -99,7 +100,7 @@ describe('enroll by hand', () => {
         boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;
         programId = (await prisma.program.create({
             data: {
-                appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Program ${TAG}`,
+                appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`),
                 phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 20,
                 orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 1000, shopifyVariantId: VARIANT,
             },
