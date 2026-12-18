@@ -3,10 +3,11 @@
  * the two machines' `validate()` oracles.
  *
  * `scanLifecycleViolations` runs each machine's OWN `validate` over every live
- * row and returns the off-diagram set — read-only, shared by the System Status
- * surface (§6.2) and the reconciler cron. `runLifecycleReconcile` adds the one
- * safe auto-heal (enrollment I1) and records the rest, which the Problems list
- * shows as alerts (`driftProblemItems`).
+ * row, adds the application-track findings (`scanTrackDrift`), and returns them —
+ * read-only, shared by the System Status surface and the reconciler cron.
+ * `runLifecycleReconcile` adds the one safe auto-heal (enrollment I1) and records
+ * the findings the Problems list carries (`onProblems`), which it shows as alerts
+ * (`driftProblemItems`).
  *
  * This module NEVER re-derives an invariant: it calls the machines' `validate`,
  * so picture, panel, and reconciler cannot disagree with the guards.
@@ -23,6 +24,8 @@ import { releaseStrandedHold } from "@/lib/programs/enrollmentCommands";
 import { changeProgramStockWith } from "@/lib/shopify/stock";
 import { isSaleEnded } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
+import { scanTrackDrift } from "@/lib/membership/trackDrift";
+import { TRACK_DRIFT_CLASSES, driftClass, onProblems, type DriftTier } from "@/lib/lifecycleDriftClasses";
 
 /** The Problems list's name for recorded off-diagram rows. */
 export const DRIFT_LIBRARY = "lifecycle";
@@ -30,14 +33,17 @@ const DRIFT_HREF = "/system-status/lifecycle";
 
 export type LifecycleModel = "ProgramParticipant" | "OrgMembershipProcess";
 
-/** One off-diagram row: which model, a human key, the status, and the broken invariant. */
+/** One finding: which model, a human key, the status, the broken invariant or class, and how it counts. */
 export type LifecycleViolation = {
     model: LifecycleModel;
     /** Human-readable row key (composite for ProgramParticipant, id for the process). */
     key: string;
     status: string;
-    /** The invariant name `validate` returned (e.g. "I1", "active-is-bg-cleared"). */
+    /** The invariant name `validate` returned (e.g. "I1", "active-is-bg-cleared"), or the drift class. */
     invariant: string;
+    tier: DriftTier;
+    /** A plain-words name for the finding. */
+    title: string;
 };
 
 /**
@@ -69,6 +75,8 @@ export async function scanLifecycleViolations(): Promise<{
                 key: `program ${e.programId} / person ${e.personId}`,
                 status: e.status,
                 invariant: bad.invariant,
+                tier: "invariant",
+                title: bad.invariant,
             });
         }
     }
@@ -101,8 +109,16 @@ export async function scanLifecycleViolations(): Promise<{
                 key: `process ${p.id}`,
                 status: p.status,
                 invariant: bad.invariant,
+                tier: "invariant",
+                title: bad.invariant,
             });
         }
+    }
+
+    const { findings } = await scanTrackDrift(prisma);
+    for (const f of findings) {
+        const { tier, title } = TRACK_DRIFT_CLASSES[f.cls];
+        violations.push({ model: "OrgMembershipProcess", key: `process ${f.processId}`, status: f.status, invariant: f.cls, tier, title });
     }
 
     return { violations, scanned: enrollments.length + processes.length };
@@ -111,7 +127,12 @@ export async function scanLifecycleViolations(): Promise<{
 /** Summary returned by the reconciler cron. */
 export type ReconcileSummary = {
     scanned: number;
+    /** Findings the Problems list carries, healed ones included. */
     violations: number;
+    /** Findings the next status release waits on. */
+    gateItems: number;
+    /** Accepted, known and information-only findings: listed on System Status, never counted. */
+    listed: number;
     healed: number;
     /** Off-diagram rows not recorded by an earlier run. */
     newViolations: number;
@@ -203,19 +224,28 @@ async function recordDrift(violations: LifecycleViolation[]): Promise<number> {
     return fresh.length;
 }
 
+/** The Problems line for one recorded finding. */
+function driftDetail(r: { model: string; key: string; invariant: string }): string {
+    const cls = driftClass(r.invariant);
+    if (cls) return `Lifecycle drift: ${r.model} ${r.key}: ${cls.title}. ${cls.action} The line clears after the next nightly run once the record agrees, or Dismiss to acknowledge it until then`;
+    return `Lifecycle drift: ${r.model} ${r.key} breaks invariant ${r.invariant}. Fix the record and the line clears after the next nightly run, or Dismiss to acknowledge it until the next nightly run`;
+}
+
+type DriftProblemItem = StuckItem & { detail: string; alert: true };
+
 /** Each recorded off-diagram row as a Problems alert raised when first reported; Dismiss acknowledges it until the next nightly run. */
-export async function driftProblemItems(): Promise<(StuckItem & { detail: string; alert: true })[]> {
+export async function driftProblemItems(): Promise<DriftProblemItem[]> {
     const rows = await prisma.lifecycleDriftReport.findMany({
         select: { model: true, key: true, invariant: true, firstReportedAt: true },
         orderBy: { firstReportedAt: "asc" },
     });
-    return rows.map((r) => ({
+    return rows.map((r): DriftProblemItem => ({
         id: r.key,
         step: r.invariant,
         href: DRIFT_HREF,
         failedAt: r.firstReportedAt,
-        alert: true as const,
-        detail: `Lifecycle drift: ${r.model} ${r.key} breaks invariant ${r.invariant}. Fix the record and the line clears after the next nightly run, or Dismiss to acknowledge it until the next nightly run`,
+        alert: true,
+        detail: driftDetail(r),
     }));
 }
 
@@ -263,19 +293,22 @@ export async function withAcknowledgements(
 
 /**
  * The reconciler sweep: heal the one safe, unambiguous case (enrollment I1),
- * record every remaining violation for the Problems list, return a summary. Complementary
+ * record every remaining finding the Problems list carries, return a summary. Complementary
  * to the order-driven `lib/finance/reconcile/` — this one is invariant-driven.
  */
 export async function runLifecycleReconcile(): Promise<ReconcileSummary> {
     // Heal first, so the post-heal scan doesn't re-report a row we just fixed.
     const { healed, failed: healFailures } = await healEnrollmentI1();
 
-    const { violations, scanned } = await scanLifecycleViolations();
+    const { violations: all, scanned } = await scanLifecycleViolations();
+    const violations = all.filter((v) => onProblems(v.tier));
     const newViolations = await recordDrift(violations);
 
     return {
         scanned,
         violations: healed + violations.length,
+        gateItems: violations.filter((v) => v.tier === "gate").length,
+        listed: all.length - violations.length,
         healed,
         newViolations,
         failed: healFailures,

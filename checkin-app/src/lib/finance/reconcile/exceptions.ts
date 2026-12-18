@@ -158,7 +158,7 @@ export async function recordSettledPaymentException(kind: PaymentExceptionKind, 
 }
 
 /** Problems that mean the order's money went back to the payer. */
-const REVERSAL_KINDS: PaymentExceptionKind[] = ["REFUND", "CANCELLED", "CHARGEBACK", "REVERSED_BEFORE_ACTIVATION"];
+export const REVERSAL_KINDS: PaymentExceptionKind[] = ["REFUND", "CANCELLED", "CHARGEBACK", "REVERSED_BEFORE_ACTIVATION"];
 
 /** Two-argument advisory-lock class, apart from FACILITY_ADVISORY_CLASS. */
 export const ORDER_REVERSAL_ADVISORY_CLASS = 3;
