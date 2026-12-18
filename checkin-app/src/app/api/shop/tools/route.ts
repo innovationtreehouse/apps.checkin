@@ -7,6 +7,7 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
 import { isSafetyGuideUrl, SAFETY_GUIDE_URL_ERROR } from "@/lib/safetyGuide";
 import { isToolName, isToolNameTaken, TOOL_NAME_REQUIRED, TOOL_SELECT, toolNameFields, toolNameTakenResponse } from "@/lib/shop/toolName";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 // withAuth funnels the denied-household check (auth.ts) and rejects kiosk —
 // a raw getServerSession would let a board-denied member keep reading shop data.
@@ -33,7 +34,7 @@ export const GET = withAuth({}, async () => {
 export const POST = withAuth({}, async (req, auth) => {
     const session = { user: auth.user };
 
-    const isAuthorized = session.user?.isSysadmin || session.user?.isBoardMember;
+    const isAuthorized = hasAnyRole(session.user, SYSADMIN_OR_BOARD);
 
     if (!isAuthorized) {
         return apiError("Forbidden: Only admins and board members can create tools", 403);

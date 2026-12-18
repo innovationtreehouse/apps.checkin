@@ -16,6 +16,7 @@ import { DEADLINE_ACKNOWLEDGEMENT_CODE } from "@/lib/programs/reservationRules";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
 import { calculateAge } from "@/lib/time";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 // ORDER MATTERS: this export sits ABOVE getProgram so the routeAuthDrift
 // guard attributes getProgram's edge-model reads to the nearest preceding
@@ -228,7 +229,7 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
 
     const isSessionUser = auth.type === 'session';
     const sessionUser = isSessionUser ? auth.user : undefined;
-    const isSysAdminOrBoard = !!(sessionUser?.isSysadmin || sessionUser?.isBoardMember);
+    const isSysAdminOrBoard = hasAnyRole(sessionUser, SYSADMIN_OR_BOARD);
     const isLeadMentor = !!sessionUser && sessionUser.id === program.leadMentorId;
     const isCoreVolunteer = !!sessionUser && !!rosterBag?.volunteers.some(v => v.personId === sessionUser.id && v.isCore);
     const isAdministrator = role === 'programAdministrator';
@@ -237,13 +238,13 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
         && (await prisma.programAdministrator.findMany({ where: { programId, personId: sessionUser.id }, select: { programId: true } })).length > 0;
     const setup = { programId: program.id, remindersSaved: confirmationRemindersSetAt !== null, viewerAdministers: isAdministrator || alsoAdministers };
     // Finance reads the roster to enroll places paid outside the store; administrators chase unconfirmed and unpaid places.
-    const isPrivileged = isSysAdminOrBoard || !!sessionUser?.isFinance || isLeadMentor || isCoreVolunteer || isAdministrator;
+    const seesWholeProgram = isSysAdminOrBoard || !!sessionUser?.isFinance || isLeadMentor || isCoreVolunteer || isAdministrator;
 
     // A members-only program is hidden unless its leader opted it into the public
     // catalogue (publiclyVisible) — then anyone may view its detail, but the
     // enrollment route still gates joining on a settled membership. The membership fee is settled,
     // not "is a member": a paid household awaiting background clearance is admitted.
-    if (program.orgMemberOnly && !program.publiclyVisible && !isPrivileged) {
+    if (program.orgMemberOnly && !program.publiclyVisible && !seesWholeProgram) {
         if (!sessionUser) throw notFound('Program not found');
         const membershipFeeSettled = await isMembershipFeeSettled(sessionUser.id);
         if (!membershipFeeSettled) throw forbidden('Forbidden: Treehouse Members-only program');
@@ -264,7 +265,7 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
         person: { ...rosterPerson(adultPhoneOnly(p.person, program.startAt), viewerIsLeader, today), household: rosterHousehold(p.person.household, emailWithheldFrom) },
     }));
 
-    if (isPrivileged) {
+    if (seesWholeProgram) {
         const volunteers = rosterBag.volunteers.map(v => ({ ...v, person: withholdEmail(v.person, emailWithheldFrom) }));
         return { Program: { ...run, volunteers, participants: roster }, ProgramRosterAge: ages, ProgramReservationSetup: setup };
     }

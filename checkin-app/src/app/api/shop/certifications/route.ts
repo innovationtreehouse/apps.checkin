@@ -9,6 +9,7 @@ import { apiError } from "@/lib/api-response";
 import { isActiveOrgMember } from "@/lib/orgMembership";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 const CERTIFIER_LEVEL = ToolLevel.MAY_CERTIFY_OTHERS;
 const NOT_A_CERTIFIER_MESSAGE = "Forbidden: You are not authorized to certify users on this tool";
@@ -121,7 +122,7 @@ export const POST = withAuth({}, async (req, auth) => {
         }
 
         const currentUserId = session.user.id;
-        const isSysAdminOrBoard = session.user?.isSysadmin || session.user?.isBoardMember;
+        const isSysAdminOrBoard = hasAnyRole(session.user, SYSADMIN_OR_BOARD);
         const tId = parseInt(toolId, 10);
         const pId = parseInt(personId, 10);
 

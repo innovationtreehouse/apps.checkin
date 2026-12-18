@@ -11,6 +11,7 @@ import { fromWhere, openProcess, personBgOpen } from "@/lib/membership/lifecycle
 import { notifyReviewers } from "@/lib/membership/review";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 /**
  * "Check started": someone marks that a person's background check was started in
@@ -56,11 +57,11 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
         prisma.person.findUnique({ where: { id: subjectPersonId }, select: { id: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true } }),
     ]);
     if (!actor) throw new ExternalError("not_found", "Person not found.");
-    const privileged = actor.isSysadmin || actor.isBoardMember;
+    const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
     // Only the Board and sysadmins learn whether an id exists; anyone else is told only that they may not mark it.
-    if (!subject) throw privileged ? new ExternalError("not_found", "Person not found.") : notAllowed();
+    if (!subject) throw isSysAdminOrBoard ? new ExternalError("not_found", "Person not found.") : notAllowed();
     const leadsSubjectHousehold = actor.isHouseholdLead && actor.householdId !== null && actor.householdId === subject.householdId;
-    if (actor.id !== subject.id && !leadsSubjectHousehold && !privileged) throw notAllowed();
+    if (actor.id !== subject.id && !leadsSubjectHousehold && !isSysAdminOrBoard) throw notAllowed();
     const now = new Date();
     if (isKnownMinor(subject, await orgToday(now))) throw new ExternalError("wrong_phase", "A person under 18 is never background-checked.");
 

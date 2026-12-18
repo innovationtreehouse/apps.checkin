@@ -11,6 +11,7 @@ import { useLoad } from "@/lib/api";
 import { isProgramCheckoutBroken } from "@/lib/programCheckout";
 import { useProgramStoreClosed } from "../useProgramStoreClosed";
 import { formatDateOnly } from "@/lib/time";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 type Program = {
   id: number;
@@ -55,7 +56,7 @@ export default function AdminProgramsIndex() {
   const [publicOnly, setPublicOnly] = useState(false);
   const router = useRouter();
   const { data: session } = useSession();
-  const storeClosed = useProgramStoreClosed(!!(session?.user?.isSysadmin || session?.user?.isBoardMember));
+  const storeClosed = useProgramStoreClosed(hasAnyRole(session?.user, SYSADMIN_OR_BOARD));
 
   const visiblePrograms = programs.filter(
     (p) =>

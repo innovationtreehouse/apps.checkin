@@ -11,6 +11,7 @@ import { PageContainer } from '@/components/ui/PageContainer';
 import type { EnrollmentClosedBy } from '@/lib/programs/saleState';
 
 import { PageLoader } from "@/components/ui/PageLoader";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 type ProgramSummary = {
   id: number;
   name: string;
@@ -33,7 +34,7 @@ type ProgramSummary = {
 export default function PublicProgramsDirectory() {
   const { data: session } = useSession();
   const [activeOnly, setActiveOnly] = useState(true);
-  const isAuthorized = session && (session.user?.isSysadmin || session.user?.isBoardMember);
+  const isAuthorized = hasAnyRole(session?.user, SYSADMIN_OR_BOARD);
   const { data, error, reload } = useLoad<ProgramSummary[]>(`/api/programs${(isAuthorized && !activeOnly) ? '' : '?active=true'}`);
   const programs = data ?? [];
   // Retries keep data and error both null, so they count as loading, never as an empty directory.

@@ -14,6 +14,7 @@ import StickerDocument from "@/components/admin/StickerDocument";
 import { computeDisplayNames } from "@/components/admin/badgeNames";
 import { goesBy } from "@/lib/person/name";
 import { ParticipantTable, type ParticipantRow } from "./ParticipantTable";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 type SavedNickname = { id: number; nickname: string | null };
 type RosterMember = { id: number; name: string; nickname: string | null; year: string | null };
@@ -42,7 +43,7 @@ export default function PrintBadgesPage() {
   // Printing is board-or-operations, but a nickname is a write to the person's record
   // and rides the participant-edit gate. So operations prints badges and reads the
   // names; only board/sysadmin can change one.
-  const canEditNickname = !!user?.isSysadmin || !!user?.isBoardMember;
+  const canEditNickname = hasAnyRole(user, SYSADMIN_OR_BOARD);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());

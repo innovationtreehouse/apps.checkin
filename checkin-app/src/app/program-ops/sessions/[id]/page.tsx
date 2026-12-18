@@ -20,6 +20,7 @@ import { ManageEventCard } from './ManageEventCard';
 import { ManualAttendanceModal } from './ManualAttendanceModal';
 import { RsvpList } from './RsvpList';
 import type { EventData, RosterMember, Visit } from './eventDetail';
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 export default function EventAdminPage({ params }: { params: Promise<{ id: string }> }) {
   const { formatDateTime } = useOrgTime();
@@ -160,7 +161,7 @@ export default function EventAdminPage({ params }: { params: Promise<{ id: strin
 
   const user = sessionUser as unknown as { id: number; isSysadmin?: boolean; isBoardMember?: boolean };
   const userId = user?.id;
-  const isSysAdminOrBoard = user?.isSysadmin || user?.isBoardMember;
+  const isSysAdminOrBoard = hasAnyRole(user, SYSADMIN_OR_BOARD);
   const isLeadMentor = eventData.program?.leadMentorId === userId;
   const isCoreVolunteer = eventData.program?.volunteers?.some(v => v.personId === userId && v.isCore) || false;
 
