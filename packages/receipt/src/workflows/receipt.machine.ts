@@ -1,127 +1,111 @@
-import { setup } from 'xstate';
-import type { ReceiptEvent } from './receipt.events';
-import type { ReceiptMachineContext } from './receipt.guards';
-import { NEUTRAL_CONTEXT, receiptGuards } from './receipt.guards';
+/**
+ * The receipt machine on `@checkin/lifecycle`'s engine. `apply` moves a receipt's
+ * details row by one of these events, scoped to its organisation, and writes the
+ * state to both `state` and its enum copy `stage`. The choice `RUN_PIPELINE`
+ * makes among five destinations is the router in `receipt.routing.ts`.
+ */
+import * as lifecycle from "@checkin/lifecycle";
+import type { Equal, Expect } from "@checkin/lifecycle";
+import type { ReceiptState } from "@checkin/receipt-types";
+import type { $Enums, Prisma } from "../generated/prisma/client";
+import type { Tx } from "../db";
+import type { Actor, AuditEntry } from "../repositories/receipt";
 
-export const receiptMachine = setup({
-  types: {
-    context: {} as ReceiptMachineContext,
-    events: {} as ReceiptEvent,
+/** The receipt client as the engine sees it. A receipt's moves word their own audit rows. */
+export type ReceiptEngine = { typeMap: Prisma.TypeMap; tx: Tx; actor: Actor | null; audit: never; record: AuditEntry };
+
+/** Every state, in the machine's order. */
+export const RECEIPT_STATES = [
+  "uploaded",
+  "ocr_queued",
+  "auto_upload",
+  "ocr_failed",
+  "duplicate_flagged",
+  "validation_failed",
+  "submitter_review",
+  "financial_review",
+  "flow_error",
+  "receipt_finalized",
+  "discarded",
+  "rejected",
+] as const satisfies readonly ReceiptState[];
+
+export type _StatesAreTheEnum = Expect<Equal<(typeof RECEIPT_STATES)[number], $Enums.ReceiptState>>;
+export type _StatesAreTheSharedType = Expect<Equal<(typeof RECEIPT_STATES)[number], ReceiptState>>;
+
+/** The states a receipt can still leave by being discarded or rejected. */
+const OPEN = [
+  "uploaded",
+  "ocr_queued",
+  "auto_upload",
+  "ocr_failed",
+  "duplicate_flagged",
+  "validation_failed",
+  "submitter_review",
+  "financial_review",
+  "flow_error",
+] as const satisfies readonly ReceiptState[];
+
+const PIPELINE = ["uploaded", "flow_error"] as const satisfies readonly ReceiptState[];
+
+/** The states a new receipt starts in: `uploaded` with its details typed, `ocr_queued` to be read. */
+export type ReceiptStart = Extract<ReceiptState, "uploaded" | "ocr_queued">;
+
+/** Writes a move's audit row: the caller's wording, or the event and the states it left and entered. */
+async function writeReceiptAudit(tx: Tx, move: lifecycle.Move<ReceiptEngine>): Promise<void> {
+  if (typeof move.entity !== "string") throw new Error(`A receipt is keyed by its string id, not ${move.entity}.`);
+  const entry: AuditEntry = move.record ?? { action: move.event, fieldChanged: "state", valueBefore: move.from, valueAfter: move.to };
+  await tx.receiptAuditLog.create({ data: { receiptId: move.entity, userId: move.actor?.id ?? null, username: move.actor?.name ?? null, ...entry } });
+}
+
+const declaration = {
+  model: "ReceiptDetail",
+  column: "state",
+  key: ["id"],
+  scope: "orgId",
+  mirror: "stage",
+  states: RECEIPT_STATES,
+  create: { to: ["uploaded", "ocr_queued"], actor: "submitter" },
+  events: {
+    // RUN_PIPELINE's destinations; the router picks one.
+    routeToSubmitter:   { from: PIPELINE, to: "submitter_review", actor: "system" },
+    flagDuplicate:      { from: PIPELINE, to: "duplicate_flagged", actor: "system" },
+    failValidation:     { from: PIPELINE, to: "validation_failed", actor: "system" },
+    routeToFinance:     { from: PIPELINE, to: "financial_review", actor: "system" },
+    finalize:           { from: PIPELINE, to: "receipt_finalized", actor: "system" },
+    // The checks threw. A receipt already in flow_error stays there and the flow audits the failure itself.
+    failFlow:           { from: ["uploaded"], to: "flow_error", actor: "system" },
+    // The stuck sweep: a receipt whose checks never ran.
+    uploadStalled:      { from: ["uploaded"], to: "flow_error", actor: "system" },
+
+    startOcr:           { from: ["ocr_queued"], to: "auto_upload", actor: "system" },
+    ocrSucceeded:       { from: ["auto_upload"], to: "uploaded", actor: "system" },
+    ocrFailed:          { from: ["auto_upload"], to: "ocr_failed", actor: "system" },
+    // The reader's daily allowance is used up: the receipt waits for a later reading.
+    delayOcr:           { from: ["auto_upload"], to: "ocr_queued", actor: "system" },
+    // The sweep: a reading whose process died.
+    ocrInterrupted:     { from: ["auto_upload"], to: "ocr_failed", actor: "system" },
+    retryOcr:           { from: ["ocr_failed"], to: "ocr_queued", actor: "submitter" },
+
+    resubmit:           { from: ["ocr_failed", "validation_failed"], to: "uploaded", actor: "submitter" },
+    clearDuplicate:     { from: ["duplicate_flagged"], to: "uploaded", actor: "finance" },
+    confirmBySubmitter: { from: ["submitter_review"], to: "uploaded", actor: "submitter" },
+    discardBySubmitter: { from: ["submitter_review"], to: "discarded", actor: "submitter" },
+    approveFinancial:   { from: ["financial_review"], to: "uploaded", actor: "finance" },
+
+    discard:            { from: OPEN, to: "discarded", actor: "submitter" },
+    reject:             { from: OPEN, to: "rejected", actor: "finance" },
   },
-  guards: receiptGuards,
-}).createMachine({
-  id: 'receipt',
-  initial: 'uploaded',
-  context: NEUTRAL_CONTEXT,
+} as const;
 
-  states: {
+export type ReceiptEvent = keyof typeof declaration.events;
 
-    // ── Intake pipeline ─────────────────────────────────────────────────────
+export const receiptMachine: lifecycle.Machine<ReceiptEngine, "ReceiptDetail", ReceiptState, ReceiptEvent, never, "state", "id", "orgId", "stage"> = {
+  ...declaration,
+  audit: writeReceiptAudit,
+};
 
-    uploaded: {
-      on: {
-        // Guards evaluated in priority order — first match wins.
-        RUN_PIPELINE: [
-          { guard: 'detailsMissing',       target: 'submitter_review'  },
-          { guard: 'isDuplicate',          target: 'duplicate_flagged' },
-          { guard: 'mathInvalid',          target: 'validation_failed' },
-          { guard: 'needsSubmitterReview', target: 'submitter_review'  },
-          { guard: 'needsFinancialReview', target: 'financial_review'  },
-          {                                target: 'receipt_finalized' },
-        ],
-        DISCARD: { target: 'discarded' },
-        REJECT:  { target: 'rejected'  },
-      },
-    },
-
-    ocr_queued: {
-      on: {
-        OCR_STARTED: { target: 'auto_upload' },
-        DISCARD:     { target: 'discarded'   },
-        REJECT:      { target: 'rejected'    },
-      },
-    },
-
-    auto_upload: {
-      on: {
-        OCR_SUCCEEDED: { target: 'uploaded'   },
-        OCR_FAILED:    { target: 'ocr_failed' },
-        // The uploader's daily allowance is used up: the receipt waits for a later reading.
-        OCR_DELAYED:   { target: 'ocr_queued' },
-        DISCARD:       { target: 'discarded'  },
-        REJECT:        { target: 'rejected'   },
-      },
-    },
-
-    ocr_failed: {
-      on: {
-        OCR_RETRY: { target: 'ocr_queued'  },
-        RESUBMIT:  { target: 'uploaded'    },
-        DISCARD:   { target: 'discarded'   },
-        REJECT:    { target: 'rejected'    },
-      },
-    },
-
-    duplicate_flagged: {
-      on: {
-        DUPLICATE_CLEARED: { target: 'uploaded'  },
-        DISCARD:           { target: 'discarded' },
-        REJECT:            { target: 'rejected'  },
-      },
-    },
-
-    validation_failed: {
-      on: {
-        RESUBMIT: { target: 'uploaded'  },
-        DISCARD:  { target: 'discarded' },
-        REJECT:   { target: 'rejected'  },
-      },
-    },
-
-    submitter_review: {
-      on: {
-        SUBMITTER_CONFIRMED: { target: 'uploaded'  },
-        SUBMITTER_DISCARDED: { target: 'discarded' },
-        DISCARD:             { target: 'discarded' },
-        REJECT:              { target: 'rejected'  },
-      },
-    },
-
-    financial_review: {
-      on: {
-        FINANCIAL_APPROVED: { target: 'uploaded'  },
-        REJECT:             { target: 'rejected'  },
-        DISCARD:            { target: 'discarded' },
-      },
-    },
-
-    flow_error: {
-      on: {
-        RUN_PIPELINE: [
-          { guard: 'detailsMissing',       target: 'submitter_review'  },
-          { guard: 'isDuplicate',          target: 'duplicate_flagged' },
-          { guard: 'mathInvalid',          target: 'validation_failed' },
-          { guard: 'needsSubmitterReview', target: 'submitter_review'  },
-          { guard: 'needsFinancialReview', target: 'financial_review'  },
-          {                                target: 'receipt_finalized' },
-        ],
-        DISCARD: { target: 'discarded' },
-        REJECT:  { target: 'rejected'  },
-      },
-    },
-
-    // ── Terminal states ─────────────────────────────────────────────────────
-
-    receipt_finalized: {
-      type: 'final' as const,
-    },
-
-    discarded: {
-      type: 'final' as const,
-    },
-
-    rejected: {
-      type: 'final' as const,
-    },
-  },
-});
+/** The receipt's state, read from a stored value; null for a value the machine does not name. */
+export function receiptState(value: string): ReceiptState | null {
+  return RECEIPT_STATES.find((state) => state === value) ?? null;
+}

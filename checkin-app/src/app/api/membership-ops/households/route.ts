@@ -367,7 +367,7 @@ export const POST = withAuth(
                     if (deny) {
                         const membership = await ensureHouseholdMembership(tx, householdId);
                         const openApplications = await lockOpenApplications(tx, membership.id);
-                        const { applied } = await apply(tx, HOUSEHOLD, membership.id, "deny", { actor, reason: trimmedReason });
+                        const { applied } = await apply(tx, HOUSEHOLD, { id: membership.id }, "deny", { actor, reason: trimmedReason });
                         if (!applied) return "notApplied" as const;
                         await closeHouseholdApplications(tx, openApplications, actor, "deny");
                         emails.push(...await notifyBoardOfDenial(tx, householdId));
@@ -379,7 +379,7 @@ export const POST = withAuth(
                     const membership = await tx.orgMembership.findUniqueOrThrow({ where: { id: found.id }, select: { id: true, status: true } });
                     if (membership.status !== "DENIED") return "notApplied" as const;
                     if (openApplications.some((p) => p.paidAt)) return "refundOwed" as const;
-                    const { applied } = await apply(tx, HOUSEHOLD, membership.id, "restore", { actor, reason: trimmedReason });
+                    const { applied } = await apply(tx, HOUSEHOLD, { id: membership.id }, "restore", { actor, reason: trimmedReason });
                     return applied ? membership.id : "notApplied" as const;
                 }).catch((e: unknown) => {
                     if (e instanceof ReviewError) return e;
@@ -430,7 +430,7 @@ export const POST = withAuth(
 
             // Revoke: only a household that is still ACTIVE at write time.
             const existingMembership = await prisma.orgMembership.findUnique({ where: { householdId } });
-            if (existingMembership && (await apply(prisma, HOUSEHOLD, existingMembership.id, "revoke", { actor, reason: trimmedReason })).applied) {
+            if (existingMembership && (await apply(prisma, HOUSEHOLD, { id: existingMembership.id }, "revoke", { actor, reason: trimmedReason })).applied) {
                 return NextResponse.json({ success: true, message: "Membership deactivated" });
             }
 

@@ -14,6 +14,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { computeRecipientSnapshot } from '@/lib/outreach/recipients';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 const TAG = 'outreach-recipients-test';
 const BOUNDARY = new Date(Date.UTC(2000, 7, 1)); // Aug 1 (year is irrelevant — nextBoundary rolls it forward)
 const FIXTURE_YEAR = testMembershipYear(BOUNDARY);
@@ -33,7 +34,7 @@ async function wipe() {
     const ids = hhs.map((h) => h.id);
     if (ids.length) {
         await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
     }

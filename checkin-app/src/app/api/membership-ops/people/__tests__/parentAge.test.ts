@@ -33,6 +33,8 @@ jest.mock("@/lib/membership/selfGrantGuard", () => ({ ...jest.requireActual("@/l
 jest.mock("@/lib/person/mailAliases", () => ({ removeAliasesForSignInEmail: jest.fn() }));
 jest.mock("@/lib/person/mintId", () => ({ mintPersonId: jest.fn().mockResolvedValue(500) }));
 jest.mock("@/lib/person/ownHousehold", () => ({ createInOwnHousehold: jest.fn() }));
+jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileAndWarn: jest.fn().mockResolvedValue(null) }));
+jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
 
 const findPerson = prisma.person.findUnique as jest.Mock;
 const tx = { person: { create: jest.fn(), count: jest.fn().mockResolvedValue(1) }, auditLog: { create: jest.fn() } };

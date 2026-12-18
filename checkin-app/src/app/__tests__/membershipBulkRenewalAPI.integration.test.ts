@@ -16,6 +16,7 @@ import { sendEmail } from '@/lib/email';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { liveMembershipYear, membershipYearCycle } from '@/lib/membership/renewal';
 import { membershipYearLabel } from '@/lib/programYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -73,7 +74,7 @@ describe('Bulk renewal migration', () => {
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
             await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }

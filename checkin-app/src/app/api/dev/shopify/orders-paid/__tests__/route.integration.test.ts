@@ -23,6 +23,7 @@ import { getServerSession } from 'next-auth/next';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const TAG = 'dev-shopify-route-test';
@@ -59,7 +60,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
             await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await fixtureClient.programParticipant.deleteMany({ where: { person: { householdId: { in: ids } } } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });

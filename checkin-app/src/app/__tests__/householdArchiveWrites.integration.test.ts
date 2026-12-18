@@ -18,6 +18,7 @@ import type * as Guard from '@/lib/household/archiveGuard';
 import { PrismaPg } from '@prisma/adapter-pg';
 import type * as FixtureClientModule from '@/lib/dev/fixtureClient';
 import { PrismaClient } from '@/generated/prisma/client';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
@@ -117,7 +118,7 @@ afterAll(async () => {
     await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.program.deleteMany({ where: { id: { in: programIds } } });
     await prisma.personRole.deleteMany({ where: { personId: { in: personIds } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await withArchivedHouseholds((tx) => tx.household.deleteMany({ where: { id: { in: householdIds } } }));
     await restoreBoardSettings();

@@ -50,7 +50,9 @@ import { canReviewBackgroundChecks } from "@/lib/membership/review";
 import { executeMerge, prepareMerge } from "@/lib/person/merge/execute";
 import type { OrgMembershipProcessStatus, OrgMembershipStatus } from "@/generated/prisma/client";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
+import { toolNameFields } from "@/lib/shop/toolName";
 import { TEST_MEMBERSHIP_YEAR, testMembershipYear } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 // Base fixture participants differ on name+email by design (realistic collision
 // data for the field-picker tests below). name is a per-field conflict and both
@@ -178,7 +180,7 @@ describe("Merge Participants API", () => {
         if (createdToolId) await prisma.tool.deleteMany({ where: { id: createdToolId } });
         if (createdProgramId) await prisma.program.deleteMany({ where: { id: createdProgramId } });
         if (createdCorporationId) await prisma.corporation.deleteMany({ where: { id: createdCorporationId } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: [householdId, ...extraHouseholdIds] } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: [householdId, ...extraHouseholdIds] } });
         if (householdId) await prisma.household.deleteMany({ where: { id: householdId } });
         if (extraHouseholdIds.length) await prisma.household.deleteMany({ where: { id: { in: extraHouseholdIds } } });
     });
@@ -494,7 +496,7 @@ describe("Merge Participants API", () => {
 
         // A level change between the in-lock recheck and the dedupe leaves the row behind.
         it("refuses with 409 before archiving when a same-level tool pair changes level after the recheck", async () => {
-            const tool = await prisma.tool.create({ data: { name: "Merge Raced Level Tool" } });
+            const tool = await prisma.tool.create({ data: toolNameFields("Merge Raced Level Tool") });
             createdToolId = tool.id;
             await prisma.toolStatus.create({ data: { toolId: tool.id, personId: pKeepId, level: "CERTIFIED" } });
             await prisma.toolStatus.create({ data: { toolId: tool.id, personId: pMergeId, level: "CERTIFIED" } });
@@ -642,7 +644,7 @@ describe("Merge Participants API", () => {
     it("409s on decision-bearing collisions, naming every collision in the response", async () => {
         const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Merge Conflict Program" } });
         createdProgramId = program.id;
-        const tool = await prisma.tool.create({ data: { name: "Conflict Tool" } });
+        const tool = await prisma.tool.create({ data: toolNameFields("Conflict Tool") });
         createdToolId = tool.id;
         const futureEvent = await prisma.event.create({
             data: { programId: program.id, name: "Future Event", startAt: new Date(Date.now() + 86400000), endAt: new Date(Date.now() + 90000000) },
@@ -707,7 +709,7 @@ describe("Merge Participants API", () => {
     });
 
     it("dedupes a same-tool, same-level certification pair onto the keeper", async () => {
-        const tool = await prisma.tool.create({ data: { name: "Same Level Tool" } });
+        const tool = await prisma.tool.create({ data: toolNameFields("Same Level Tool") });
         createdToolId = tool.id;
         await prisma.toolStatus.create({ data: { toolId: tool.id, personId: pKeepId, level: "CERTIFIED" } });
         await prisma.toolStatus.create({ data: { toolId: tool.id, personId: pMergeId, level: "CERTIFIED" } });
@@ -848,7 +850,7 @@ describe("Merge Participants API", () => {
     it("moves a merged-away-only enrollment/tool/rsvp to the keeper (no collision)", async () => {
         const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Non-Collision Program" } });
         createdProgramId = program.id;
-        const tool = await prisma.tool.create({ data: { name: "Tool" } });
+        const tool = await prisma.tool.create({ data: toolNameFields("Tool") });
         createdToolId = tool.id;
         const event = await prisma.event.create({
             data: { programId: program.id, name: "Event", startAt: new Date(), endAt: new Date(Date.now() + 3600000) },
@@ -1253,7 +1255,7 @@ describe("Merge Participants API", () => {
     it("analyze returns collisions for decision-bearing overlaps", async () => {
         const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Collision Analysis Program" } });
         createdProgramId = program.id;
-        const tool = await prisma.tool.create({ data: { name: "Collision Analysis Tool" } });
+        const tool = await prisma.tool.create({ data: toolNameFields("Collision Analysis Tool") });
         createdToolId = tool.id;
 
         await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pKeepId } });

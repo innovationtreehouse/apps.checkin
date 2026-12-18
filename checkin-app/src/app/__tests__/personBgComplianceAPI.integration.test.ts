@@ -20,6 +20,7 @@ import { loadCompliancePolicy } from '@/lib/membership/compliance/policy';
 import { peopleOwingCheck } from '@/lib/membership/compliance/people';
 import { complianceReport } from '@/lib/membership/compliance/report';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -89,7 +90,7 @@ describe('compliance report — person BG buckets', () => {
         await prisma.budgetOwner.deleteMany({ where: { name: { contains: TAG } } });
         const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const hhIds = hhs.map(h => h.id);
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: hhIds } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
         await prisma.person.deleteMany({ where: { OR: [{ email: { contains: TAG } }, { householdId: { in: hhIds } }] } });
         await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
     };

@@ -17,6 +17,7 @@ import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/generated/prisma/client';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -75,7 +76,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: ids.map(u => u.id) } } });
         await prisma.orgMembershipProcess.deleteMany({ where: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: { in: ids.map(u => u.id) } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids.map(u => u.householdId) } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids.map(u => u.householdId) } });
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
         await prisma.household.deleteMany({ where: { id: { in: ids.map(u => u.householdId) } } });
     });

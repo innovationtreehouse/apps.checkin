@@ -25,7 +25,7 @@ import { createGmailReader } from "../../lib/gmail";
 import { mailQueueService } from "../../services/mailQueueService";
 import { OCR_INTERRUPTED_AFTER_MS, sweepInterruptedOcr } from "../../services/catchUp";
 import { DRAIN_BUDGET_MS, drainOcrQueue } from "../../services/ocrDrain";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { HistoryMailbox } from "../helpers/mailHistory";
 import { runMail } from "../helpers/mailRun";
 import { toRaw } from "../helpers/mime";
@@ -305,7 +305,7 @@ describeDb("mail intake", () => {
     await runMail();
     const [[pdfId], [bodyId]] = await messageReceipts();
     heal();
-    await db.receiptDetail.update({ where: { id: pdfId as string }, data: { state: "ocr_queued", ocrQueuedAt: new Date() } });
+    await placeIn({ id: pdfId as string }, "ocr_queued", { ocrQueuedAt: new Date() });
     actAs(ALICE);
     await retryRead(bodyId as string, "submitter");
     expect(await stateOf(bodyId as string)).toBe("uploaded");
@@ -1650,7 +1650,7 @@ describeDb("mail intake per-sender cap and held-ceiling pause", () => {
     expect(await capRefusals()).toHaveLength(3);
 
     // The sender submits their receipts, which now wait on finance and stop counting.
-    await db.receiptDetail.updateMany({ data: { state: "financial_review" } });
+    await placeIn({}, "financial_review");
     send("m5");
     send("m6");
     expect(await runMail()).toMatchObject({ receipts: 1, rejected: 1 });

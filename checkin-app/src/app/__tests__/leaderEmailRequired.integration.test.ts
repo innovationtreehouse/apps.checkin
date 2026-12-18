@@ -18,6 +18,7 @@ import type { NextRequest } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -79,7 +80,7 @@ afterAll(async () => {
     await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: ids } }, { affectedEntityId: { in: ids }, tableName: 'Person' }] } });
     await prisma.account.deleteMany({ where: { userId: { in: ids } } });
     await prisma.person.deleteMany({ where: { id: { in: ids } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: households } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: households } });
     await prisma.household.deleteMany({ where: { id: { in: households } } });
 });
 

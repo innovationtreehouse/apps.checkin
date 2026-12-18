@@ -17,6 +17,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { saveIntake } from '@/lib/membership/intake';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -41,7 +42,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
         const allHouseholdIds = [...new Set([...ids, ...people.map((p) => p.householdId)])];
         await prisma.paymentException.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: personIds } }, { affectedEntityId: { in: personIds } }] } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: allHouseholdIds } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: allHouseholdIds } });
         await prisma.person.deleteMany({ where: { id: { in: personIds } } });
         await prisma.household.deleteMany({ where: { id: { in: allHouseholdIds } } });
     }

@@ -1,8 +1,9 @@
+import type { ReceiptState } from "@checkin/receipt-types";
 import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import { orgSettingsService } from "../../services/orgSettingsService";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import type { ReceiptPrincipal } from "../../contract";
 import { ALICE, FINANCE, TEST_ORG_ID, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
@@ -16,7 +17,7 @@ beforeEach(async () => {
 
 /** A receipt that hit a flow error before workflow-mapping received it: the restart case. */
 async function stuckBeforeDelivery(id: string) {
-  await db.receiptDetail.update({ where: { id }, data: { state: "flow_error" } });
+  await placeIn({ id }, "flow_error");
   await db.receipt.update({ where: { id }, data: { pushedAt: null } });
 }
 
@@ -50,10 +51,10 @@ describeDb("finance decisions on one's own receipt", () => {
 });
 
 describeDb("a receipt already sent to part mapping", () => {
-  async function pushedThenReopened(state: string) {
+  async function pushedThenReopened(state: ReceiptState) {
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails() });
     expect(ports.calls.pushes).toHaveLength(1);
-    await db.receiptDetail.update({ where: { id: r.id }, data: { state } });
+    await placeIn({ id: r.id }, state);
     return r.id;
   }
 

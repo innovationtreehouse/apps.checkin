@@ -1,10 +1,11 @@
+import type { ReceiptState } from "@checkin/receipt-types";
 import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import type { OutcomeNotice, ReceiptConfig, ReceiptPrincipal } from "../../contract";
 import { inertReimbursees } from "../../runtime";
 import { sendOutcomeNotices } from "../../services/outcomeNotices";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, recordingPorts, textFile, uploadRead } from "../helpers/setup";
 
 /** ALICE merged into SURVIVOR; GONE names nobody. */
@@ -57,13 +58,13 @@ async function aliceUploads(input: Record<string, unknown> = {}): Promise<string
 /** A receipt open for finance to decide. */
 async function aliceOpenReceipt(): Promise<string> {
   const id = await aliceUploads({ needsReimbursement: true });
-  await db.receiptDetail.update({ where: { id }, data: { state: "financial_review" } });
+  await placeIn({ id }, "financial_review");
   return id;
 }
 
-async function aliceIn(state: string, input: Record<string, unknown> = {}): Promise<string> {
+async function aliceIn(state: ReceiptState, input: Record<string, unknown> = {}): Promise<string> {
   const id = await aliceUploads(input);
-  await db.receiptDetail.update({ where: { id }, data: { state } });
+  await placeIn({ id }, state);
   return id;
 }
 
@@ -149,7 +150,7 @@ describeDb("after merging A into B", () => {
   it("once the expense exists, B confirms and expense is told the id it knows", async () => {
     const id = await aliceUploads({ needsReimbursement: true });
     await db.receipt.update({ where: { id }, data: { uploadedByUserId: BOB.id, pushedAt: new Date() } });
-    await db.receiptDetail.update({ where: { id }, data: { state: "receipt_finalized" } });
+    await placeIn({ id }, "receipt_finalized");
     awaiting = [{ receiptId: id, reimburseePersonId: ALICE.id, changedFields: [] }];
     afterMerge();
     actAs(SURVIVOR);
@@ -175,7 +176,7 @@ describeDb("after merging A into B", () => {
   ])("an approval travels naming %s, and the push goes through", async (_label, stored, pushed) => {
     const id = await aliceUploads();
     await db.receipt.update({ where: { id }, data: { uploadedByUserId: BOB.id, pushedAt: null } });
-    await db.receiptDetail.update({ where: { id }, data: { state: "receipt_finalized" } });
+    await placeIn({ id }, "receipt_finalized");
     await db.receiptFinanceReview.create({ data: { receiptId: id, outcome: "approved", reasons: ["tax"], decidedByUserId: stored } });
     ports.calls.pushes.length = 0;
     afterMerge();
@@ -189,7 +190,7 @@ describeDb("after merging A into B", () => {
   it("an outcome notice names the survivor, once when they are both uploader and reimbursee", async () => {
     const id = await aliceUploads({ needsReimbursement: true });
     await db.receipt.update({ where: { id }, data: { reimburseePersonId: SURVIVOR.id } });
-    await db.receiptDetail.update({ where: { id }, data: { state: "submitter_review" } });
+    await placeIn({ id }, "submitter_review");
     const sent: Array<{ notice: OutcomeNotice; to: string }> = [];
     afterMerge({ outcomeMail: { post: async (notice, to) => void sent.push({ notice, to }) } });
     actAs(FINANCE);

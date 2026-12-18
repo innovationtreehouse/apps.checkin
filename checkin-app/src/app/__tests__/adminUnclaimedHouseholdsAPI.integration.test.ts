@@ -13,6 +13,7 @@ import { GET } from '@/app/api/membership-audit/unclaimed-households/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -26,7 +27,7 @@ describe('Admin Unclaimed Households API Integration Tests', () => {
     let testClaimedHouseholdId: number;
 
     const cleanup = async () => {
-        await prisma.orgMembership.deleteMany({});
+        await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
             where: { email: { contains: 'unclaimed-api-test' } }
         });

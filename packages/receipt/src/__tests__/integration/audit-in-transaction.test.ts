@@ -1,8 +1,9 @@
+import type { ReceiptState } from "@checkin/receipt-types";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import { runFullFlow } from "../../lib/receipt-flow";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, BOB, FINANCE, actAs, actions, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 /** Makes Postgres refuse every audit row with one of these actions, whichever client writes it. */
@@ -29,10 +30,10 @@ afterEach(async () => {
 });
 
 /** ALICE's receipt, never pushed, moved straight to `state`. */
-async function aliceReceiptIn(state: string): Promise<string> {
+async function aliceReceiptIn(state: ReceiptState): Promise<string> {
   actAs(ALICE);
   const r = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptTotal: "25.00" }) });
-  await db.receiptDetail.update({ where: { id: r.id }, data: { state } });
+  await placeIn({ id: r.id }, state);
   return r.id;
 }
 

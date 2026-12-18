@@ -26,6 +26,7 @@ import { agreementVersionChecks, checkAgreementFiles, currentAgreementFileFailur
 import type { PersonRoleKind } from '@/generated/prisma/client';
 import { Client } from 'pg';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('@/lib/membership/contract/agreementVersionFile', () => ({
     ...jest.requireActual('@/lib/membership/contract/agreementVersionFile'),
@@ -116,7 +117,7 @@ describe('adopting an agreement version', () => {
         await prisma.agreementDocumentVersion.deleteMany({ where: { adoptedById: { in: ids } } });
         await prisma.agreementMinimumChange.deleteMany({ where: { changedById: { in: ids } } });
         await prisma.integrationErrorLog.deleteMany({ where: { source: AGREEMENT_FILE_SOURCE } });
-        await prisma.orgMembership.deleteMany({ where: { id: { in: [membershipAId, membershipBId] } } });
+        await deleteMembershipsWithDependents(fixtureClient, { id: { in: [membershipAId, membershipBId] } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId) } } });
         await restoreBoardSettings();
@@ -236,7 +237,7 @@ describe('adopting an agreement version', () => {
             expect(people).not.toContain(childC.id);
         } finally {
             await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: membershipC.id } });
-            await prisma.orgMembership.delete({ where: { id: membershipC.id } });
+            await deleteMembershipsWithDependents(fixtureClient, { id: membershipC.id });
         }
     });
 

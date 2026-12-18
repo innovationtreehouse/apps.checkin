@@ -17,6 +17,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -66,7 +67,7 @@ describe('GET /api/people/search?roster=active', () => {
             await prisma.orgMembershipProcess.deleteMany({
                 where: { orgMembership: { householdId: { in: householdIds } } },
             });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         }
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
         if (householdIds.length) {
