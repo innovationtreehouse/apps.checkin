@@ -1,19 +1,23 @@
 /**
- * The sealed client type: a Prisma client with each state machine's columns
- * removed from the data of every model write method, nested writes included. A
- * machine's columns are written only by the engine in `./machine.ts`;
- * anywhere else, setting one through a model method is a compile error naming
- * {@link WrittenOnlyByItsMachine}. A model in {@link Removed} has no `delete` or
- * `deleteMany`, and a nested delete of its rows takes only
- * {@link RemovedOnlyByItsMachine}: its rows are deleted only by `remove`. `$extends`, which would return a client with
- * Prisma's full delegates, is absent. Raw SQL (`$executeRaw`, `$executeRawUnsafe`)
- * keeps Prisma's types and can still write one.
+ * The sealed client type: a Prisma client with each registry's columns removed
+ * from the data of every model write method, nested writes included. A registered
+ * column is written only by the engine in `./machine.ts`, or by the one command
+ * module handed its model's full delegate through `ownedDelegate`; anywhere else,
+ * setting one through a model method is a compile error naming
+ * {@link WrittenOnlyByItsMachine}. A registered relation field is sealed the same
+ * way, whatever the nested write (`connect`, `create`, `disconnect`, …), so the
+ * relation that sets a foreign-key column cannot write it past the seal. A model
+ * in {@link Removed} has no `delete` or `deleteMany`, and a nested delete of its
+ * rows takes only {@link RemovedOnlyByItsMachine}: its rows are deleted only by
+ * `remove`. `$extends`, which would return a client with Prisma's full delegates,
+ * is absent. Raw SQL (`$executeRaw`, `$executeRawUnsafe`) keeps Prisma's types and
+ * can still write one.
  *
  * Type-only, and generic over the generated client: `TM` is its `Prisma.TypeMap`
- * and `Client` its `PrismaClient`. Each client names its own registries: `G`, each
- * machine's columns, and `X`, the models only `remove` deletes. A model from which
- * no chain of nested writes reaches a governed or removed model keeps Prisma's own
- * delegate unchanged.
+ * and `Client` its `PrismaClient`. Each client names its own registries: `G`, the
+ * sealed columns and relation fields of each model, and `X`, the models only
+ * `remove` deletes. A model from which no chain of nested writes reaches a governed
+ * or removed model keeps Prisma's own delegate unchanged.
  */
 import type * as runtime from "@prisma/client/runtime/client";
 
@@ -29,17 +33,22 @@ type Ops<TM extends TypeMapShape, N extends ModelName<TM>> = Models<TM>[N]["oper
 type Payload<TM extends TypeMapShape, N extends ModelName<TM>> = Models<TM>[N]["payload"];
 export type Scalars<TM extends TypeMapShape, N extends ModelName<TM>> = Payload<TM, N>["scalars"];
 
-/** Each governed model and the columns its machine owns. */
-export type Registry<TM extends TypeMapShape> = { readonly [N in ModelName<TM>]?: keyof Scalars<TM, N> & string };
+type Objects<TM extends TypeMapShape, N extends ModelName<TM>> = Payload<TM, N>["objects"];
+
+/**
+ * Each governed model and the fields only its writer sets: scalar columns, and
+ * relation fields. Sealing a foreign-key column takes its relation field too, on
+ * both sides of the relation, since a nested write through either sets the column.
+ */
+export type Registry<TM extends TypeMapShape> = { readonly [N in ModelName<TM>]?: (keyof Scalars<TM, N> | keyof Objects<TM, N>) & string };
 
 declare const sealed: unique symbol;
-/** What a sealed column accepts outside its machine: nothing a caller can construct. */
+/** What a sealed column or relation field accepts outside its writer: nothing a caller can construct. */
 export type WrittenOnlyByItsMachine = { readonly [sealed]: true };
 declare const removed: unique symbol;
 /** What a nested delete of a removed model's rows accepts: nothing a caller can construct. */
 export type RemovedOnlyByItsMachine = { readonly [removed]: true };
 type Elem<V> = V extends readonly (infer E)[] ? E : V;
-type Objects<TM extends TypeMapShape, N extends ModelName<TM>> = Payload<TM, N>["objects"];
 type PayloadName<TM extends TypeMapShape, E> = E extends { name: infer Target extends ModelName<TM> } ? Target : never;
 type TargetOf<TM extends TypeMapShape, P> = PayloadName<TM, Elem<NonNullable<P>>>;
 /** The model a relation field of `N` leads to. */
@@ -64,12 +73,12 @@ export type SealedModels<TM extends TypeMapShape, G extends Registry<TM>, X exte
     ? never
     : Closure<TM, (keyof G & ModelName<TM>) | X>;
 
-/** The columns of `N` that `G` gives to a machine. */
+/** The columns and relation fields of `N` that `G` seals. */
 export type OwnColumns<N extends string, G> = N extends keyof G ? NonNullable<G[N]> : never;
 
 /**
- * Write data for model `N` with every machine column `G` names typed as the
- * brand, at this level and in every nested write through a relation that leads
+ * Write data for model `N` with every column and relation field `G` names typed
+ * as the brand, at this level and in every nested write through a relation that leads
  * to a sealed model, where a nested delete of a model in `X` takes only its own
  * brand. Distributes over the arms of Prisma's data unions.
  */
@@ -152,7 +161,7 @@ type SealedWrites = "create" | "createMany" | "createManyAndReturn" | "update" |
 type Deletes<N extends string, X extends string> = N extends X ? "delete" | "deleteMany" : never;
 
 /**
- * A delegate whose writes cannot set the machine columns of `G`, and which cannot
+ * A delegate whose writes cannot set the fields `G` seals, and which cannot
  * delete when `N` is in `X`. The write methods are function-typed properties, which
  * TypeScript checks contravariantly, so a sealed delegate is not assignable to
  * Prisma's full one. The `…AndReturn` writes are absent.
