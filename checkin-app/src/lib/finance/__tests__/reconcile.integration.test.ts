@@ -59,6 +59,7 @@ import { adjustProgramInventory } from "@/lib/shopify/stock";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
+import { deleteMembershipsWithDependents } from "@/test-helpers/membershipCleanup";
 const TAG = "reconcile-matrix-test";
 // A membership variant id the board has configured; the mirror copies it onto order lines.
 const MEMBERSHIP_VARIANT = "variant-normal-1";
@@ -211,7 +212,7 @@ afterAll(async () => {
         await prisma.paymentException.deleteMany({ where: { processId: { in: procs.map((p) => p.id) } } });
         await prisma.auditLog.deleteMany({ where: { tableName: "OrgMembershipProcess", affectedEntityId: { in: procs.map((p) => p.id) } } });
         await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     }
 
     const programs = await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } });

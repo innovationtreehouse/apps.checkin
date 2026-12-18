@@ -17,7 +17,9 @@ import { POST } from '@/app/api/shop/certifications/route';
 import { PrismaClient } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { toolNameFields } from '@/lib/shop/toolName';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -44,7 +46,7 @@ describe('certification level change racing a certifier grant (real DB)', () => 
     const householdIds: number[] = [];
 
     beforeAll(async () => {
-        toolId = (await prisma.tool.create({ data: { name: `Tool ${TAG}` } })).id;
+        toolId = (await prisma.tool.create({ data: toolNameFields(`Tool ${TAG}`) })).id;
         const certifier = await fixtureClient.person.create({
             data: {
                 email: `certifier-${TAG}@example.com`, name: 'Race Certifier',
@@ -70,7 +72,7 @@ describe('certification level change racing a certifier grant (real DB)', () => 
         await prisma.toolStatus.deleteMany({ where: { toolId } });
         await prisma.tool.deleteMany({ where: { id: toolId } });
         await prisma.person.deleteMany({ where: { id: { in: [certifierId, targetId] } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
     });
 

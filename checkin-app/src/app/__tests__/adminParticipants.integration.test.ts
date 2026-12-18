@@ -12,6 +12,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -47,7 +48,7 @@ describe('Admin Participants API Integration Tests', () => {
         const rows = await prisma.person.findMany({ where: { OR: filters }, select: { householdId: true } });
         const householdIds = [...new Set(rows.map((r) => r.householdId).filter((id): id is number => id != null))];
         if (householdIds.length) {
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         }
         await prisma.person.deleteMany({ where: { OR: filters } });
         // Only sweep households the deletion above emptied — a household this file
@@ -334,6 +335,7 @@ describe('Admin Participants API Integration Tests', () => {
             });
 
             afterEach(async () => {
+                await prisma.emergencyContact.deleteMany({ where: { householdId } });
                 await wipe([{ householdId }]);
                 await prisma.household.deleteMany({ where: { id: householdId } });
             });
@@ -365,6 +367,34 @@ describe('Admin Participants API Integration Tests', () => {
                 const added = await prisma.person.findUnique({ where: { email: 'new-lone-participants-test-join@example.com' } });
                 expect(added?.householdId).toBe(householdId);
                 expect(added?.isHouseholdLead).toBe(false);
+            });
+
+            describe('the household emergency contacts', () => {
+                beforeEach(() => fixtureClient.person.create({ data: { email: 'new-lone-participants-test-lead@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId } }));
+
+                it('marks a contact who is the added person invalid and returns the warning', async () => {
+                    const contact = await prisma.emergencyContact.create({
+                        data: { householdId, name: 'Contact Elsewhere', phone: '555-0100', phoneDigits: '5550100', email: 'new-lone-participants-test-join@example.com', priority: 0 },
+                    });
+
+                    const res = await add();
+                    expect(res.status).toBe(200);
+                    const added = await prisma.person.findUnique({ where: { email: 'new-lone-participants-test-join@example.com' } });
+                    const { warning } = await res.json();
+                    expect(warning).toEqual(expect.objectContaining({ code: 'EMERGENCY_CONTACT_CONFLICT', householdId, conflictedContactIds: [contact.id], hasValidContact: false }));
+                    expect((await prisma.emergencyContact.findUnique({ where: { id: contact.id } }))?.conflictParticipantId).toBe(added?.id);
+                });
+
+                it('returns no warning and leaves a contact who is not the added person valid', async () => {
+                    const contact = await prisma.emergencyContact.create({
+                        data: { householdId, name: 'Someone Else', phone: '555-0101', phoneDigits: '5550101', email: 'someone-else-participants-test@example.com', priority: 0 },
+                    });
+
+                    const res = await add();
+                    expect(res.status).toBe(200);
+                    expect((await res.json()).warning).toBeNull();
+                    expect((await prisma.emergencyContact.findUnique({ where: { id: contact.id } }))?.conflictParticipantId).toBeNull();
+                });
             });
         });
     });

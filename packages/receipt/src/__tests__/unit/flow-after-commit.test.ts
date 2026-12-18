@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../../db";
-import { audit, ReceiptStateConflictError, receiptRepo, recordFailure } from "../../repositories/receipt";
+import { ReceiptStateConflictError, receiptRepo, recordFailure } from "../../repositories/receipt";
 import { receiptService } from "../../services/receiptService";
 
 const tx = {};
@@ -12,7 +12,7 @@ vi.mock("../../runtime", async (importOriginal) => ({
 }));
 vi.mock("../../repositories/receipt", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../repositories/receipt")>()),
-  receiptRepo: { find: vi.fn(), update: vi.fn(), listLineItems: vi.fn() },
+  receiptRepo: { find: vi.fn(), move: vi.fn(), listLineItems: vi.fn() },
   audit: vi.fn(),
   recordFailure: vi.fn(),
 }));
@@ -48,9 +48,19 @@ describe("a step that has committed answers as done when the flow after it fails
 
     await expect(receiptService.resubmit("r-1", "submitter")).resolves.toMatchObject({ id: "r-1", state: "flow_error" });
 
-    expect(audit).toHaveBeenCalledWith(tx, "r-1", { id: 7 }, expect.objectContaining({ action: "resubmitted" }));
-    expect(receiptRepo.update).toHaveBeenCalledWith("r-1", { detail: { state: "flow_error" } }, "uploaded", tx);
-    expect(audit).toHaveBeenCalledWith(tx, "r-1", { id: 7 }, expect.objectContaining({ action: "pipeline_failed", valueAfter: outage.message }));
+    expect(receiptRepo.move).toHaveBeenCalledWith(
+      expect.objectContaining({ state: "validation_failed" }),
+      "resubmit",
+      expect.objectContaining({ audit: expect.objectContaining({ action: "resubmitted" }) }),
+      { id: 7 },
+      undefined,
+    );
+    expect(receiptRepo.move).toHaveBeenCalledWith(
+      expect.objectContaining({ state: "uploaded" }),
+      "failFlow",
+      { audit: expect.objectContaining({ action: "pipeline_failed", valueAfter: outage.message }) },
+      { id: 7 },
+    );
     expect(recordFailure).toHaveBeenCalledWith(db, "r-1", outage);
   });
 
@@ -62,7 +72,13 @@ describe("a step that has committed answers as done when the flow after it fails
 
     await expect(receiptService.submitterConfirm("r-1")).resolves.toMatchObject({ id: "r-1", state: "flow_error" });
 
-    expect(audit).toHaveBeenCalledWith(tx, "r-1", { id: 7 }, expect.objectContaining({ action: "submitter_review_confirmed" }));
+    expect(receiptRepo.move).toHaveBeenCalledWith(
+      expect.objectContaining({ state: "submitter_review" }),
+      "confirmBySubmitter",
+      expect.objectContaining({ audit: expect.objectContaining({ action: "submitter_review_confirmed" }) }),
+      { id: 7 },
+      undefined,
+    );
     expect(recordFailure).toHaveBeenCalledWith(db, "r-1", outage);
   });
 });
@@ -70,7 +86,7 @@ describe("a step that has committed answers as done when the flow after it fails
 describe("a step that fails before it commits", () => {
   it("answers with its error and runs no flow", async () => {
     vi.mocked(receiptRepo.find).mockResolvedValueOnce(inState("validation_failed"));
-    vi.mocked(receiptRepo.update).mockRejectedValueOnce(new ReceiptStateConflictError("validation_failed", "discarded"));
+    vi.mocked(receiptRepo.move).mockRejectedValueOnce(new ReceiptStateConflictError("validation_failed", "discarded"));
 
     await expect(receiptService.resubmit("r-1", "submitter")).rejects.toMatchObject({ status: 409 });
 

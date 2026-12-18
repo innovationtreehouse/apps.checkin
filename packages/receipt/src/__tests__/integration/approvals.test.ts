@@ -2,7 +2,7 @@ import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import { orgSettingsService } from "../../services/orgSettingsService";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import type { ReceiptPrincipal } from "../../contract";
 import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
@@ -144,7 +144,7 @@ describeDb("receipts awaiting finance", () => {
     const off = await uploadRead(textFile("C"), "text/plain", { details: manualDetails({ receiptTotal: "1" }) });
     expect(off.state).toBe("validation_failed");
     const stuck = await uploadRead(textFile("D"), "text/plain", { details: manualDetails({ retailer: "Stuck", receiptDate: "2999-01-01" }) });
-    await db.receiptDetail.update({ where: { id: stuck.id }, data: { state: "flow_error" } });
+    await placeIn({ id: stuck.id }, "flow_error");
     expect(await receiptService.countAwaitingFinance(FINANCE.id)).toEqual({
       total: 3,
       byState: { financial_review: 1, duplicate_flagged: 1, flow_error: 1 },

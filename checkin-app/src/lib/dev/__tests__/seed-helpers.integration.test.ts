@@ -8,6 +8,7 @@ import {
     createCheckins,
 } from "@/lib/dev/seed-helpers";
 import { truncateDevDatabases } from "@/lib/dev/reset";
+import { toolNameKey } from "@/lib/shop/toolName";
 import { classify, effectiveOffSaleAt, enrollmentClosedBy } from "@/lib/programs/saleState";
 import { membershipYearOf, nextBoundary } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
@@ -55,6 +56,12 @@ describe("dev seed-helpers (integration)", () => {
         expect(personas).toBeGreaterThanOrEqual(9);
         expect(await prisma.program.count()).toBeGreaterThanOrEqual(1);
         expect(await prisma.person.findUnique({ where: { email: "boardmember@example.com" } })).not.toBeNull();
+    });
+
+    it("keys every seeded tool by its name", async () => {
+        const tools = await prisma.tool.findMany({ select: { name: true, nameKey: true } });
+        expect(tools.length).toBeGreaterThan(0);
+        for (const t of tools) expect(t.nameKey).toBe(toolNameKey(t.name));
     });
 
     it("seeded Board, BG reviewer and Finance holders are Key Volunteers with a signed agreement", async () => {

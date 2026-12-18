@@ -14,6 +14,7 @@ import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/arch
 import { TreehouseHouseholdError, isTreehouseHousehold } from "@/lib/household/treehouseAccount";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
+import { moveToHousehold } from "@/lib/person/householdCommands";
 
 /** The person's row was deleted, by a merge or otherwise, between the pre-check and the write. */
 class PersonGoneError extends Error {}
@@ -151,14 +152,7 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
 
             // Conditional on the person still being in the household locked above, so a
             // merge or another move that lands after the pre-check is refused.
-            const { count } = await tx.person.updateMany({
-                where: { id: personId, householdId: participant.householdId },
-                data: {
-                    householdId: targetHouseholdId,
-                    ...(participant.householdId !== targetHouseholdId ? { isHouseholdLead: false } : {}),
-                },
-            });
-            if (count !== 1) {
+            if (await moveToHousehold(tx, personId, participant.householdId, targetHouseholdId) !== 1) {
                 const now = await tx.person.findUnique({ where: { id: personId }, select: { id: true } });
                 throw now === null ? new PersonGoneError() : new StaleSourceHouseholdError();
             }

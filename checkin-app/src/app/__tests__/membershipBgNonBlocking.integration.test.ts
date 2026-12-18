@@ -27,6 +27,7 @@ import { sendEmail } from '@/lib/email';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/generated/prisma/client';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -112,7 +113,7 @@ async function wipe() {
         const processes = { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] };
         await prisma.backgroundCheckAttestation.deleteMany({ where: { process: processes } });
         await prisma.orgMembershipProcess.deleteMany({ where: processes });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.emergencyContact.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -483,7 +484,7 @@ describe('background check is non-blocking', () => {
             const reviewId = await reviewOf(processId);
             await attest(revA, reviewId, { result: 'REJECT', note: 'concern', subjectPersonIds: [leadId] });
             const elsewhere = await prisma.household.create({ data: { name: `Moved ${TAG} ${Math.random()}` } });
-            await prisma.person.update({ where: { id: leadId }, data: { householdId: elsewhere.id } });
+            await fixtureClient.person.update({ where: { id: leadId }, data: { householdId: elsewhere.id } });
             await fixtureClient.orgMembership.update({ where: { id: orgMembershipId }, data: { status: 'DENIED' } });
             return { reviewId, leadId };
         }

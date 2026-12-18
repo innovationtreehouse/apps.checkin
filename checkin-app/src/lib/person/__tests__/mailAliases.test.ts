@@ -7,7 +7,7 @@ import path from "path";
  */
 describe("sign-in email writers", () => {
     const srcRoot = path.join(__dirname, "../../..");
-    const PERSON_WRITE = /\.person\.(create|createMany|createManyAndReturn|update|updateMany|upsert)\(/g;
+    const PERSON_WRITE = /\.person\.(create|createMany|createManyAndReturn|update|updateMany|upsert)\(|\bcreatePersonInHousehold(Selecting)?\(/g;
 
     function sourceFiles(dir: string): string[] {
         return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -33,7 +33,7 @@ describe("sign-in email writers", () => {
         if (/\bupdateData\.email\s*=/.test(src)) return true;
         return [...src.matchAll(PERSON_WRITE)].some((m) => {
             const call = callText(src, m.index + m[0].length).replace(/(where|select):\s*\{[^}]*\}/g, "");
-            return /(^|[\s{,])email\s*[:,}]|\.\.\.data\b/.test(call);
+            return /(^|[\s{,])email\s*[:,}]|\.\.\.data\b|,\s*data\)/.test(call);
         });
     }
 

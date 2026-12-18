@@ -220,7 +220,7 @@ it('activates a PENDING_PAYMENT process when the order contains the membership i
             data: expect.objectContaining({ status: 'ACTIVE' }),
         }),
     );
-    expect(householdMove).toHaveBeenCalledWith(prisma, HOUSEHOLD, MEMBERSHIP_ID, 'converge', expect.objectContaining({ actor: expect.anything() }));
+    expect(householdMove).toHaveBeenCalledWith(prisma, HOUSEHOLD, { id: MEMBERSHIP_ID }, 'converge', expect.objectContaining({ actor: expect.anything() }));
     expect(notifyBoardPaidReject).not.toHaveBeenCalled();
 });
 

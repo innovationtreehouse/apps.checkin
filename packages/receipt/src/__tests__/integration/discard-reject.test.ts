@@ -1,7 +1,8 @@
+import type { ReceiptState } from "@checkin/receipt-types";
 import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 const OPEN_STATES = [
@@ -16,10 +17,10 @@ beforeEach(async () => {
 });
 
 /** ALICE's receipt, never pushed, moved straight to `state`. */
-async function aliceReceiptIn(state: string): Promise<string> {
+async function aliceReceiptIn(state: ReceiptState): Promise<string> {
   actAs(ALICE);
   const r = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptTotal: "25.00" }) });
-  await db.receiptDetail.update({ where: { id: r.id }, data: { state } });
+  await placeIn({ id: r.id }, state);
   return r.id;
 }
 
@@ -69,7 +70,7 @@ describeDb("who discards and who rejects", () => {
     expect(await stateOf(id)).toBe("submitter_review");
   });
 
-  it.each(["receipt_finalized", "discarded", "rejected"])("refuses a reject from %s", async (state) => {
+  it.each<ReceiptState>(["receipt_finalized", "discarded", "rejected"])("refuses a reject from %s", async (state) => {
     const id = await aliceReceiptIn(state);
     actAs(FINANCE);
     await expect(receiptService.rejectFinancial(id, "late")).rejects.toMatchObject({ status: 400 });

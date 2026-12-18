@@ -12,7 +12,7 @@ import { householdLeadship } from "@/lib/household/leads";
 import { isEmailLocked } from "@/lib/person/emailLock";
 import { EMAIL_IN_USE_REFUSAL } from "@/lib/household/emailInUse";
 import { normalizeAdultDob } from "@/lib/person/adultDob";
-import { mintPersonId } from "@/lib/person/mintId";
+import { createPersonInHouseholdSelecting } from "@/lib/person/householdCommands";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { getEmailSenderIdentity } from "@/lib/emailIdentity";
 import { membershipValidThrough } from "@/lib/orgMembership";
@@ -95,6 +95,9 @@ function peerNameOnly(m: { id: number; householdId: number | null; name: string 
     return { id: m.id, householdId: m.householdId, name: m.name, nickname: m.nickname, isHouseholdLead: m.isHouseholdLead };
 }
 
+/** The member a household lead adds, as the request sends it. */
+type AddMemberBody = { memberName?: string; memberEmail?: string; memberDob?: string; memberPhone?: string; memberOver25?: boolean; memberAllergies?: string };
+
 export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
     if (auth.type !== 'session') throw unauthorized();
     const userId = auth.user.id;
@@ -104,7 +107,7 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
         throw forbidden("Staff accounts cannot add household members.");
     }
 
-    const body = (await req.json().catch(() => null)) ?? {};
+    const body: AddMemberBody = (await req.json().catch(() => null)) ?? {};
     const { memberName, memberEmail, memberDob, memberPhone, memberOver25, memberAllergies } = body;
 
     const hh = await householdLeadship(userId);
@@ -143,18 +146,13 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
             // email. Real account linking happens at Google sign-in via
             // allowDangerousEmailAccountLinking (see lib/auth-options.ts). Attaching
             // here would let any lead absorb a known/guessed email into their household.
-            const member = await tx.person.create({
-                data: {
-                    id: await mintPersonId(tx),
-                    name: memberName,
-                    ...(memberEmail && { email: memberEmail.toLowerCase() }),
-                    ...normalizeAdultDob(memberDob, today, memberOver25),
-                    ...(memberPhone && { phone: formatPhone(memberPhone) }),
-                    allergies: memberAllergies || null,
-                    householdId,
-                },
-                select: { ...HOUSEHOLD_PEER_SELECT, householdId: true },
-            });
+            const member = await createPersonInHouseholdSelecting(tx, householdId, {
+                name: memberName,
+                ...(memberEmail && { email: memberEmail.toLowerCase() }),
+                ...normalizeAdultDob(memberDob, today, memberOver25),
+                ...(memberPhone && { phone: formatPhone(memberPhone) }),
+                allergies: memberAllergies || null,
+            }, { ...HOUSEHOLD_PEER_SELECT, householdId: true });
 
             await tx.auditLog.create({
                 data: {

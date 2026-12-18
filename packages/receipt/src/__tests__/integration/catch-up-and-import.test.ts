@@ -8,7 +8,7 @@ import { DEFAULT_LIMITS } from "../../lib/limits";
 import { importReceipts } from "../../services/importService";
 import { inertPersonIds } from "../../runtime";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, FINANCE, TEST_ORG_ID, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
@@ -93,7 +93,7 @@ describeDb("catch-up steps", () => {
       ocr: {
         extract: async (...args) => {
           id = (await db.receipt.findFirstOrThrow({ select: { id: true } })).id;
-          await db.receiptDetail.update({ where: { id }, data: { state: "discarded" } });
+          await placeIn({ id }, "discarded");
           return okOcr().extract(...args);
         },
       },
@@ -110,7 +110,7 @@ describeDb("catch-up steps", () => {
     const started = new Date(Date.now() - 11 * 60_000);
     for (let i = 0; i <= CATCH_UP_CAP; i++) {
       const { id } = await uploadRead(textFile(), "text/plain", { details: manualDetails({ retailer: `Store ${i}` }) });
-      await db.receiptDetail.update({ where: { id }, data: { state: "auto_upload", ocrStartedAt: started } });
+      await placeIn({ id }, "auto_upload", { ocrStartedAt: started });
     }
     expect(await sweepInterruptedOcr()).toEqual({ swept: CATCH_UP_CAP, failed: 0 });
     expect(await sweepInterruptedOcr()).toEqual({ swept: 1, failed: 0 });
@@ -118,9 +118,9 @@ describeDb("catch-up steps", () => {
 
   it("moves a receipt stuck in OCR for over ten minutes to ocr_failed", async () => {
     const stuck = await uploadRead(textFile(), "text/plain", {});
-    await db.receiptDetail.update({ where: { id: stuck.id }, data: { state: "auto_upload", ocrStartedAt: new Date(Date.now() - 11 * 60_000) } });
+    await placeIn({ id: stuck.id }, "auto_upload", { ocrStartedAt: new Date(Date.now() - 11 * 60_000) });
     const fresh = await uploadRead(textFile(), "text/plain", {});
-    await db.receiptDetail.update({ where: { id: fresh.id }, data: { state: "auto_upload", ocrStartedAt: new Date() } });
+    await placeIn({ id: fresh.id }, "auto_upload", { ocrStartedAt: new Date() });
 
     expect(await sweepInterruptedOcr()).toEqual({ swept: 1, failed: 0 });
     expect(await stateOf(stuck.id)).toBe("ocr_failed");
@@ -130,8 +130,8 @@ describeDb("catch-up steps", () => {
   it("keeps sweeping interrupted OCR when the oldest row's move fails", async () => {
     const oldest = await uploadRead(textFile(), "text/plain", {});
     const newer = await uploadRead(textFile(), "text/plain", {});
-    await db.receiptDetail.update({ where: { id: oldest.id }, data: { state: "auto_upload", ocrStartedAt: new Date(Date.now() - 12 * 60_000) } });
-    await db.receiptDetail.update({ where: { id: newer.id }, data: { state: "auto_upload", ocrStartedAt: new Date(Date.now() - 11 * 60_000) } });
+    await placeIn({ id: oldest.id }, "auto_upload", { ocrStartedAt: new Date(Date.now() - 12 * 60_000) });
+    await placeIn({ id: newer.id }, "auto_upload", { ocrStartedAt: new Date(Date.now() - 11 * 60_000) });
     const tx = vi.spyOn(getPrisma(), "$transaction").mockRejectedValueOnce(new Error("row lock timeout"));
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -145,11 +145,11 @@ describeDb("catch-up steps", () => {
 
   it("moves a receipt resting in uploaded for over an hour to flow_error, once", async () => {
     const stuck = await uploadRead(textFile(), "text/plain", {});
-    await db.receiptDetail.update({ where: { id: stuck.id }, data: { state: "uploaded" } });
+    await placeIn({ id: stuck.id }, "uploaded");
     const fresh = await uploadRead(textFile(), "text/plain", {});
-    await db.receiptDetail.update({ where: { id: fresh.id }, data: { state: "uploaded" } });
+    await placeIn({ id: fresh.id }, "uploaded");
     const ocr = await uploadRead(textFile(), "text/plain", {});
-    await db.receiptDetail.update({ where: { id: ocr.id }, data: { state: "auto_upload", ocrStartedAt: new Date() } });
+    await placeIn({ id: ocr.id }, "auto_upload", { ocrStartedAt: new Date() });
     const later = new Date(Date.now() + 61 * 60_000);
     await db.receiptAuditLog.create({ data: { receiptId: fresh.id, action: "submitter_confirmed", changedAt: new Date(Date.now() + 30 * 60_000) } });
 
@@ -163,7 +163,7 @@ describeDb("catch-up steps", () => {
   describe("the restart note", () => {
     const future = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
     const restarted = async (id: string, detail: Record<string, unknown> = {}) => {
-      await db.receiptDetail.update({ where: { id }, data: { state: "uploaded", ...detail } });
+      await placeIn({ id }, "uploaded", { ...detail });
       await sweepStuckUploaded(new Date(Date.now() + 61 * 60_000));
       expect((await receiptService.get(id, "submitter")).validationNotes).toMatch(/Restart the flow/);
       actAs(FINANCE);
@@ -190,7 +190,7 @@ describeDb("catch-up steps", () => {
   it("keeps sweeping stuck receipts when one row's move fails", async () => {
     const first = await uploadRead(textFile(), "text/plain", {});
     const second = await uploadRead(textFile(), "text/plain", {});
-    await db.receiptDetail.updateMany({ where: { id: { in: [first.id, second.id] } }, data: { state: "uploaded" } });
+    await placeIn({ id: { in: [first.id, second.id] } }, "uploaded");
     const tx = vi.spyOn(getPrisma(), "$transaction").mockRejectedValueOnce(new Error("row lock timeout"));
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -284,7 +284,7 @@ describeDb("historical import", () => {
       file: textFile(`together ${n}`),
       mimeType: "text/plain",
       core: { intakeSource: "import" },
-      detail: { retailer: `Store ${n}`, receiptDate: "2023-03-01", receiptTotalCents: 500, state: "uploaded" },
+      detail: { retailer: `Store ${n}`, receiptDate: "2023-03-01", receiptTotalCents: 500, state: "uploaded" as const },
       lines: [{ description: "Old thing", quantity: 1, unitPriceCents: 500 }],
       auditAction: "imported",
       afterInsert,
@@ -311,7 +311,7 @@ describeDb("historical import", () => {
     const first = await importReceipts([importRow("p1")]);
     const [{ id }] = first.results;
     if (!id) throw new Error("the import returned no receipt id");
-    await db.receiptDetail.update({ where: { id }, data: { state: "uploaded" } });
+    await placeIn({ id }, "uploaded");
     await db.receipt.update({ where: { id }, data: { pushedAt: null } });
     const again = await importReceipts([importRow("p1")]);
     expect(again.results).toEqual([expect.objectContaining({ importSourceId: "p1", status: "processed", id, state: "receipt_finalized" })]);

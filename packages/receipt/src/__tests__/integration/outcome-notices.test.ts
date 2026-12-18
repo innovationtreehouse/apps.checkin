@@ -1,10 +1,11 @@
+import type { ReceiptState } from "@checkin/receipt-types";
 import { beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
 import type { OutcomeNotice } from "../../contract";
 import { oweOutcomeNotice, stuckNoticeReason, sweepOutcomeNotices } from "../../services/outcomeNotices";
 import { receiptService } from "../../services/receiptService";
 import { retryStuckItem, stuckItems } from "../../stuckItems";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, BOB, FINANCE, TEST_ORG_ID, actAs, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 vi.mock("../../services/outcomeNotices", async (importOriginal) => {
@@ -40,10 +41,10 @@ beforeEach(async () => {
 });
 
 /** ALICE's receipt, never pushed (its total disagrees with its lines), moved straight to `state`, reimbursing `reimburseePersonId` when given. */
-async function aliceReceiptIn(state: string, reimburseePersonId: number | null = null): Promise<string> {
+async function aliceReceiptIn(state: ReceiptState, reimburseePersonId: number | null = null): Promise<string> {
   actAs(ALICE);
   const r = await uploadRead(textFile(), "text/plain", { details: manualDetails({ retailer: "Acme Hardware", receiptDate: "2026-10-02", receiptTotal: "25.00" }) });
-  await db.receiptDetail.update({ where: { id: r.id }, data: { state } });
+  await placeIn({ id: r.id }, state);
   if (reimburseePersonId !== null) await db.receipt.update({ where: { id: r.id }, data: { needsReimbursement: true, reimburseePersonId } });
   return r.id;
 }

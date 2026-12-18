@@ -16,8 +16,8 @@
  *
  * `getPrisma(url?)` builds on first call from `url`, else `process.env[envVar]`, and
  * memoizes on `globalThis[globalKey]`, so the first caller wins and a warm serverless
- * invocation reuses the pool. `prisma` is a proxy that resolves every property through
- * `getPrisma()`.
+ * invocation reuses the pool. `prisma` is a proxy that resolves every property, and every
+ * `in` check, through `getPrisma()`.
  */
 export function createLazyPrisma<C extends object>(
   envVar: string,
@@ -45,6 +45,9 @@ export function createLazyPrisma<C extends object>(
       const client = getPrisma();
       const value = Reflect.get(client, prop);
       return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(client) : value;
+    },
+    has(_target, prop) {
+      return Reflect.has(getPrisma(), prop);
     },
   });
 

@@ -30,6 +30,7 @@ jest.mock('@/lib/config', () => {
 });
 
 import { authOptions } from '@/lib/auth-options';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 const adapter = authOptions.adapter as unknown as { linkAccount: (account: Record<string, unknown>) => Promise<unknown> };
 
@@ -91,7 +92,7 @@ afterAll(async () => {
     await prisma.personRole.deleteMany({ where: { personId: { in: ids } } });
     await prisma.account.deleteMany({ where: { userId: { in: ids } } });
     await prisma.person.deleteMany({ where: { id: { in: ids } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: households } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: households } });
     await prisma.household.deleteMany({ where: { id: { in: households } } });
 });
 

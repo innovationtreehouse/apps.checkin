@@ -1,11 +1,12 @@
 /** The daily retention steps: held mail nobody acts on is discarded, and files past retention are deleted from the store. */
+import type { ReceiptState } from "@checkin/receipt-types";
 import { randomUUID } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
 import { fileStore } from "../../runtime";
 import { AUTO_DISCARD_REASON, RESTORE_WINDOW_MS, countHeldMailDueForDiscard, discardUnclaimedHeldMail, sweepExpiredFiles } from "../../services/retention";
 import { HELD_MAIL_DISCARD_AFTER_MS, MAIL_WARNING_MS } from "../../lib/mailWarnings";
-import { describeDb } from "../helpers/db";
+import { describeDb, unsealed } from "../helpers/db";
 import { ALICE, FINANCE, TEST_ORG_ID, actAs, clearAll, configure, storeFile, storedBytes } from "../helpers/setup";
 import { receiptService } from "../../services/receiptService";
 
@@ -13,14 +14,14 @@ const NOW = new Date("2034-01-01T00:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
 let seq = 0;
 
-async function receiptIn(state: string, opts: { receiptDate?: string; endedBy?: [action: string, at: Date]; orgId?: string } = {}): Promise<{ id: string; fileKey: string }> {
+async function receiptIn(state: ReceiptState, opts: { receiptDate?: string; endedBy?: [action: string, at: Date]; orgId?: string } = {}): Promise<{ id: string; fileKey: string }> {
   const id = randomUUID();
   const orgId = opts.orgId ?? TEST_ORG_ID;
   const fileKey = await storeFile(Buffer.from(`receipt ${++seq}`), id);
-  await db.receipt.create({
+  await unsealed().receipt.create({
     data: {
       id, orgId, uploadedByUserId: ALICE.id, fileKey, fileHash: randomUUID(), mimeType: "text/plain",
-      details: { create: { orgId, state, receiptDate: opts.receiptDate ?? null } },
+      details: { create: { orgId, state, stage: state, receiptDate: opts.receiptDate ?? null } },
     },
   });
   if (opts.endedBy) await db.receiptAuditLog.create({ data: { receiptId: id, action: opts.endedBy[0], changedAt: opts.endedBy[1] } });

@@ -15,6 +15,7 @@ import type * as Archived from '@/lib/household/archived';
 import type * as BoardSettingsHelpers from '@/test-helpers/boardSettings';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 process.env.DATABASE_URL = process.env.DML_DATABASE_URL;
@@ -104,7 +105,7 @@ afterAll(async () => {
     await prisma.personRole.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.budgetOwnerTreasurer.deleteMany({ where: { budgetOwner: { name: `Bucket ${TAG}` } } });
     await prisma.budgetOwner.deleteMany({ where: { name: `Bucket ${TAG}` } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await withArchivedHouseholds((tx) => tx.household.deleteMany({ where: { id: { in: householdIds } } }));
 });

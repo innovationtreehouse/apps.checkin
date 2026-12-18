@@ -360,7 +360,7 @@ async function settle(
         const activating = !!process.bgClearedAt && !disputed && !unsigned;
         const heldAt = unsigned ? "PENDING_EXTERNAL_ACTION" : "PENDING_BG_CLEARANCE";
         if (activating) {
-            const converged = await apply(tx, HOUSEHOLD, process.orgMembershipId, "converge", {
+            const converged = await apply(tx, HOUSEHOLD, { id: process.orgMembershipId }, "converge", {
                 actor,
                 reason: `application #${processId} paid (${opts.via}) with background check cleared`,
             });

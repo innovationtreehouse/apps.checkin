@@ -10,6 +10,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { OrgMembershipStatus } from '@/generated/prisma/client';
 import { LIVE_KEYHOLDER, isLiveKeyholder } from '@/lib/visit/filters';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 const TAG = 'live-keyholder-agreement';
 const STATUSES = Object.values(OrgMembershipStatus);
@@ -42,7 +43,7 @@ describe('LIVE_KEYHOLDER and isLiveKeyholder agree (integration)', () => {
 
     afterAll(async () => {
         await prisma.person.deleteMany({ where: { id: { in: personIds } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
     });
 

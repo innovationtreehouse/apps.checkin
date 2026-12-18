@@ -7,6 +7,8 @@
 import { POST as createTool } from '@/app/api/shop/tools/route';
 import { PATCH as editTool } from '@/app/api/shop/tools/[id]/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { toolNameFields } from '@/lib/shop/toolName';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 
@@ -26,7 +28,7 @@ describe('tool names are unique and never blank', () => {
     let householdId: number;
 
     beforeAll(async () => {
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: TAG } } },
         });
         boardId = board.id;
@@ -88,6 +90,6 @@ describe('tool names are unique and never blank', () => {
     });
 
     it('refuses a blank name written past the routes', async () => {
-        await expect(prisma.tool.create({ data: { name: '  ' } })).rejects.toThrow();
+        await expect(prisma.tool.create({ data: toolNameFields('  ') })).rejects.toThrow();
     });
 });
