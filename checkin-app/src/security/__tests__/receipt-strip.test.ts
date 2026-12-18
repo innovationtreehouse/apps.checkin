@@ -206,9 +206,10 @@ describe('ReceiptView tiering', () => {
         expect(view).toEqual({ ...receipt, ...detail });
     });
 
-    it('ReceiptLineView is ReceiptLineItem plus the owner stamp', () => {
-        const { uploadedByUserId, ...line } = receiptSynthetic.classifications.ReceiptLineView;
+    it('ReceiptLineView is ReceiptLineItem plus the owner stamps', () => {
+        const { uploadedByUserId, reimburseePersonId, ...line } = receiptSynthetic.classifications.ReceiptLineView;
         expect(uploadedByUserId).toBe('internal');
+        expect(reimburseePersonId).toBe('internal');
         expect(line).toEqual(receiptGenerated.classifications.ReceiptLineItem);
     });
 });
