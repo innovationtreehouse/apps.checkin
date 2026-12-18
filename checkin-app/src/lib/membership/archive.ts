@@ -14,7 +14,7 @@ import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
-import { closePlanRequest } from "@/lib/membership/paymentRows";
+import { closePlanRequest, lockPaymentRows, markPayingRowRefundOwed } from "@/lib/membership/paymentRows";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");
@@ -160,6 +160,17 @@ export function countOpenApplications(tx: TxClient, orgMembershipId: number) {
     return tx.orgMembershipProcess.count({ where: { orgMembershipId, kind: { in: [...HOUSEHOLD_KINDS] }, ...openProcess.where } });
 }
 
+/** A denial's paid open applications owe their refund: the application and its paying row record when. */
+async function markRefundsOwed(tx: TxClient, processIds: number[]) {
+    const now = new Date();
+    for (const processId of processIds) {
+        const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, paidAt: { not: null }, refundOwedAt: null }, data: { refundOwedAt: now } });
+        if (count === 0) continue;
+        await lockPaymentRows(tx, processId);
+        await markPayingRowRefundOwed(tx, processId, now);
+    }
+}
+
 /** The reason on the audit row of each application a household close closes. */
 const HOUSEHOLD_CLOSE_REASON = {
     deny: DENY_CLOSE_REASON,
@@ -185,6 +196,7 @@ export async function closeHouseholdApplications(
         throw new ReviewError("wrong_phase", "This household has an application with a payment recorded. Refund it in Shopify and record the refund first, then archive the household.");
     }
     const closing = open.filter((p) => !p.paidAt);
+    if (action === "deny") await markRefundsOwed(tx, open.filter((p) => p.paidAt).map((p) => p.id));
     if (action === "archive" && closing.some((p) => !(HOUSEHOLD_CLOSABLE_STATUSES as readonly string[]).includes(p.status))) {
         throw new ReviewError("wrong_phase", "This household has an application at a step an archive cannot close. Resolve that application first, then archive the household.");
     }

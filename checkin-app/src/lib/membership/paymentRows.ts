@@ -107,6 +107,11 @@ export async function refundPayingRow(tx: TxClient, processId: number, refund: R
     return count > 0;
 }
 
+/** Sets when the application's unrefunded paying row became owed back. */
+export async function markPayingRowRefundOwed(tx: TxClient, processId: number, refundOwedAt: Date): Promise<void> {
+    await tx.membershipPayment.updateMany({ where: { processId, paying: true, refundSource: null, refundOwedAt: null }, data: { refundOwedAt } });
+}
+
 type NewRequest = { processId: number; kind: ScholarshipRequestKind | null; year: number; requestedById: number; requestedAt: Date };
 
 /** Opens a plan request for an application that has none open. */

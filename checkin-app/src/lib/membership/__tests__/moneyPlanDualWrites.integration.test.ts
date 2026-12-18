@@ -14,7 +14,8 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { activateByProcessId, certifyPaymentPlan, recordDeniedHouseholdOrder } from '@/lib/membership/payment';
 import { recordRefund } from '@/lib/membership/refund';
-import { archiveApplication } from '@/lib/membership/archive';
+import { archiveApplication, closeHouseholdApplications, lockOpenApplications } from '@/lib/membership/archive';
+import { personActor } from '@/lib/auditActor';
 import { raiseMembershipPaymentOutcome } from '@/lib/finance/reconcile/membership';
 import type { OrgMembershipProcessStatus, OrgMembershipStatus } from '@/generated/prisma/client';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
@@ -57,7 +58,7 @@ describe('money and plan dual writes', () => {
                 shopifyOrderId: opts.shopifyOrderId ?? null,
             },
         });
-        return { processId: process.id, leadId: lead.id };
+        return { processId: process.id, leadId: lead.id, membershipId: membership.id };
     }
 
     /** The application's money columns and plan flags agree with its rows. */
@@ -234,6 +235,23 @@ describe('money and plan dual writes', () => {
         const closed = await application({ household: 'DENIED', status: 'ARCHIVED' });
         expect((await activateByProcessId(closed.processId, order(), { appliesToYear: YEAR })).outcome).toBe('denied');
         expect(await paymentsOf(closed.processId)).toHaveLength(0);
+    });
+
+    it("a denial marks a paid open application's refund owed on both copies, and the refund clears it", async () => {
+        const { processId, membershipId } = await application();
+        await activateByProcessId(processId, order(), { appliesToYear: YEAR });
+        await prisma.$transaction(async (tx) => {
+            const open = await lockOpenApplications(tx, membershipId);
+            await closeHouseholdApplications(tx, open, personActor(boardId), 'deny');
+        });
+        const owed = await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } });
+        expect(owed.refundOwedAt).not.toBeNull();
+        await expectCopiesAgree(processId);
+
+        await recordRefund(processId, boardId, 'refunded after the denial');
+        await expectCopiesAgree(processId);
+        const [payment] = await paymentsOf(processId);
+        expect(payment).toMatchObject({ state: 'REFUNDED', refundOwedAt: owed.refundOwedAt });
     });
 
     it('closing an application withdraws its open request', async () => {
