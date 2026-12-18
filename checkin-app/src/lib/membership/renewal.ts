@@ -14,6 +14,7 @@ import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { calendarDayIn, dayStartIn } from "@/lib/time";
 import { lockProcessRows } from "@/lib/lockOrder";
 import { type TxClient } from "@/lib/db-client";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 export { nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear, grantableYears };
 
@@ -322,6 +323,7 @@ export async function createRenewalProcess(orgMembershipId: number, membershipYe
             const created = await tx.orgMembershipProcess.create({
                 data: { orgMembershipId, kind: "RENEWAL", status: "PENDING_RENEWAL", membershipYear },
             });
+            await copySigningToRequests(tx, [created.id]);
             // Lazy: checkStanding, which the gate reads, imports this module.
             const { refreshCheckGates } = await import("@/lib/membership/checkGate");
             await refreshCheckGates(tx, [locked.householdId]);

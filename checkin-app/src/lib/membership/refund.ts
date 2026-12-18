@@ -6,6 +6,7 @@ import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { personActor, systemActor, type AuditActor } from "@/lib/auditActor";
 import { lockProcessRows } from "@/lib/lockOrder";
 import { closePlanRequest, lockOpenPlanRequests, lockPaymentRows, refundPayingRow } from "@/lib/membership/paymentRows";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 const STORE_REFUND_ACTOR = "webhook:shopify-refund";
 
@@ -100,6 +101,7 @@ async function applyRefund(process: OrgMembershipProcess, actor: AuditActor, rea
             refundReason: reason,
         });
         await closePlanRequest(tx, process.id, "WITHDRAWN", { decidedBy: actor, decidedAt: now, reason: null });
+        if (closes) await copySigningToRequests(tx, [process.id]);
         await tx.auditLog.create({
             data: {
                 ...actor,

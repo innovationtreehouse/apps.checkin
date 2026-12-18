@@ -11,6 +11,7 @@ import { type DbClient, type TxClient } from "@/lib/db-client";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { lockProcessRows } from "@/lib/lockOrder";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
@@ -103,6 +104,7 @@ export async function archiveApplication(processId: number, actorId: number) {
             throw new ReviewError("wrong_phase", "This application changed while you were looking at it. Reload and try again.");
         }
         await closePlanRequest(tx, processId, "WITHDRAWN", { decidedBy: actorId, decidedAt: now, reason: null });
+        await copySigningToRequests(tx, [processId], "BOARD");
         if (isReview) await refreshCheckGates(tx, households);
         await tx.auditLog.create({
             data: {
@@ -215,6 +217,7 @@ export async function closeHouseholdApplications(
         });
         if (count !== 1) throw new ReviewError("wrong_phase", "An application in this household changed while you were acting on it. Reload and try again.");
         await closePlanRequest(tx, p.id, "WITHDRAWN", { decidedBy: actor, decidedAt: now, reason: null });
+        await copySigningToRequests(tx, [p.id]);
         await tx.auditLog.create({
             data: {
                 ...actor,
@@ -345,6 +348,7 @@ export async function unarchiveApplication(processId: number, actorId: number) {
                 data: { status: target, archivedFromStatus: null, stageEnteredAt: new Date(), archivedAt: null, archivedReason: null, ...(forgotRequest ? FORGET_SIGNING_REQUEST : {}) },
             });
             if (count !== 1) return null; // a concurrent reopen won; it wrote the audit row
+            await copySigningToRequests(tx, [processId]);
             await refreshCheckGates(tx, [householdId]);
             await tx.auditLog.create({
                 data: {

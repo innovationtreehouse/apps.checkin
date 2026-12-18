@@ -7,7 +7,7 @@ import { formatDateOnly } from '@/lib/time';
 import { membershipYearLabel } from '@/lib/programYear';
 import { isMembershipLapsed } from '@/lib/membership/lapsed';
 import { applicationStepRefusal, renewalProductMissingMessage } from '@/lib/membership/grantRefusals';
-import { EFFECT_VERB, type GrantEffect, type GrantYear, type Household, type PendingGrant } from './households';
+import { EFFECT_VERB, householdName, type GrantEffect, type GrantYear, type Household, type PendingGrant } from './households';
 
 const effectFor = (awaitingPayment: boolean, status?: string): GrantEffect =>
   awaitingPayment ? "grant" : status === "ACTIVE" ? "openRenewal" : "openApplication";
@@ -80,7 +80,7 @@ export function HouseholdRow({
             style={{ cursor: "pointer" }}
             onClick={() => navigate(`/membership-ops/households/${household.id}`)}
           >
-            {household.name || `Household #${household.id}`}
+            {householdName(household)}
           </Text>
           {hasBrokenEmail && (
             <Tooltip label="A household member's email is undeliverable — update their address">

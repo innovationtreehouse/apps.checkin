@@ -9,6 +9,7 @@ import { fromWhere, membershipFeeSettledAwaitingBg } from "@/lib/membership/life
 import { membershipResignNowFloor } from "@/lib/membership/agreementVersions";
 import { membershipYearEnded, membershipYearLabel } from "@/lib/programYear";
 import type { DbClient, TxClient } from "@/lib/db-client";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 // Loaded on use: external.ts imports this module.
 const externalModule = () => import("@/lib/membership/external");
@@ -164,6 +165,7 @@ export async function openPersonAgreement(
                 membershipYear: year,
             },
         });
+        await copySigningToRequests(tx, [created.id]);
         await tx.auditLog.create({
             data: {
                 ...personOrSystemActor(actorId, "system:person-agreement-open"),
@@ -334,6 +336,7 @@ export async function closePersonAgreementOnLead(tx: TxClient, personId: number)
             data: { status: "ARCHIVED", stageEnteredAt: now, archivedAt: now },
         });
         if (count === 0) continue;
+        await copySigningToRequests(tx, [id], "LEAD");
         await tx.auditLog.create({
             data: {
                 ...systemActor("system:person-agreement-close-on-lead"),

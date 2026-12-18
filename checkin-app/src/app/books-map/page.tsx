@@ -10,6 +10,7 @@ import { api, useLoad } from "@/lib/api";
 import { FINANCE_ROLES } from "@/lib/nav/sections/finance";
 import { BOOKS_MAP_ROLE_LABELS } from "@/lib/finance/booksMapLabels";
 import QuickBooksCatchUp from "@/components/finance/QuickBooksCatchUp";
+import QuickBooksPostingAging from "@/components/finance/QuickBooksPostingAging";
 
 interface ClassRow {
   budgetOwnerId: number;
@@ -76,6 +77,7 @@ export default function BooksMapPage() {
       <Title order={2}>Books map</Title>
       <QuickBooksListsRefresh />
       <QuickBooksCatchUp />
+      <QuickBooksPostingAging />
       <Text c="dimmed">
         Which QuickBooks account each kind of incoming money books to, and which QuickBooks Class each budget bucket
         books to. Income reads the Shopify and Benevity accounts and the Classes from here, gifts of goods read their four

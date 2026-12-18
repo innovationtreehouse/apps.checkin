@@ -43,6 +43,8 @@ jest.mock("@/lib/membership/keyVolunteer", () => ({
     recallSigningRequests: jest.fn().mockResolvedValue(undefined),
 }));
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
+import { createKva } from "@/lib/membership/keyVolunteerProcess";
+import { systemActor } from "@/lib/auditActor";
 const mockRecallSigningRequests = recallSigningRequests as jest.Mock;
 import { runMatchAudit } from "@/lib/finance/matchAudit";
 import { orgMembershipStatusBlocksLogin } from "@/lib/orgMembership";
@@ -169,6 +171,7 @@ describe("Merge Participants API", () => {
         await prisma.programAdministrator.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.reservationNotice.deleteMany({ where: { personId: { in: personIds } } });
         await deleteProcessesWithDependents(fixtureClient, { where: { OR: [{ id: { in: createdProcessIds } }, { subjectPersonId: { in: personIds } }] } });
+        await prisma.signingRequest.deleteMany({ where: { OR: [{ id: { in: createdProcessIds } }, { subjectPersonId: { in: personIds } }] } });
         await prisma.auditLog.deleteMany({ where: { actorId } });
         // PersonMerge.toId is RESTRICT, so the archive row outranks its survivor here
         // exactly as it will in prod — teardown has to clear it first.
@@ -2141,6 +2144,19 @@ describe("Merge Participants API", () => {
             const mergeLog = await prisma.auditLog.findFirst({ where: { tableName: "Person", affectedEntityId: pKeepId, secondaryAffectedEntity: pMergeId } });
             expect((mergeLog?.newData as { moved: { kvaArchived: number } }).moved.kvaArchived).toBe(1);
             expect(mockRecallSigningRequests).toHaveBeenCalledWith([envelope]);
+        });
+
+        it("moves the agreements' signing requests to the survivor and closes the archived one's as a merge", async () => {
+            const actor = systemActor("system:membership-bg-settle");
+            const keeperProc = await prisma.$transaction((tx) => createKva(tx, pKeepId, 1, actor));
+            const mergedAwayProc = await prisma.$transaction((tx) => createKva(tx, pMergeId, 2, actor));
+            createdProcessIds.push(keeperProc.id, mergedAwayProc.id);
+
+            const res = await POST(mergeReq(pKeepId, pMergeId));
+            expect(res.status).toBe(200);
+
+            expect(await prisma.signingRequest.findUnique({ where: { id: mergedAwayProc.id } })).toMatchObject({ subjectPersonId: pKeepId, archivedAt: null });
+            expect(await prisma.signingRequest.findUnique({ where: { id: keeperProc.id } })).toMatchObject({ subjectPersonId: pKeepId, archivedReason: "MERGE" });
         });
 
         it("keeps the row with a Zoho request at the same version", async () => {

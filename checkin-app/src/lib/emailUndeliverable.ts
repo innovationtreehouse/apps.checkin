@@ -3,6 +3,7 @@ import type { TxClient } from "@/lib/db-client";
 import { maskRecipient } from "@/lib/emailTransport";
 import prisma from "@/lib/prisma";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
+import { UNDELIVERABLE_LIBRARY } from "@/lib/problemsLines";
 
 /**
  * Addresses the mail provider reported as bounced or complained (`Person.emailUndeliverableAt`).
@@ -10,11 +11,10 @@ import { normalizeEmail } from "@/lib/prismaEmailNormalize";
  * the flag from the Problems list.
  */
 
-/** The Problems list's name for flagged addresses. */
-export const UNDELIVERABLE_LIBRARY = "email addresses";
+export { UNDELIVERABLE_LIBRARY };
 export const UNDELIVERABLE_STEP = "undeliverable address";
 
-/** Each person whose address is flagged, as an alert raised when the provider reported it; Dismiss clears the flag. */
+/** Each person whose address is flagged, as an alert raised when the provider reported it; Mark address good clears the flag. */
 export async function undeliverableAddressItems(): Promise<(StuckItem & { detail: string; alert: true })[]> {
     const people = await prisma.person.findMany({
         where: { emailUndeliverableAt: { not: null }, email: { not: null } },
@@ -30,14 +30,14 @@ export async function undeliverableAddressItems(): Promise<(StuckItem & { detail
             href: null,
             failedAt: p.emailUndeliverableAt,
             alert: true as const,
-            detail: `Email to ${who} (${maskRecipient(p.email)}) bounced or was marked as spam. Nothing is sent to it until the address is corrected; Dismiss clears the flag`,
+            detail: `Email to ${who} (${maskRecipient(p.email)}) bounced or was marked as spam. Nothing is sent to it until the address is corrected; Mark address good clears the flag`,
         }];
     });
 }
 
-/** A flagged address has nothing to retry: correcting it or Dismiss is the fix. */
+/** A flagged address has nothing to retry: correcting it or Mark address good is the fix. */
 export async function retryUndeliverableAddress(): Promise<void> {
-    throw new ServiceError(409, "A flagged address has nothing to retry; correct the address or dismiss it");
+    throw new ServiceError(409, "A flagged address has nothing to retry; correct the address or mark it good");
 }
 
 /** Clears the flag the dismissed item was listed with, in the dismissal's transaction; a later report raises it again. */

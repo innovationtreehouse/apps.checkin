@@ -33,3 +33,5 @@ export type Household = {
   // The household has said it won't renew into `year`, on `since`.
   notRenewing?: { year: number; since: string } | null;
 };
+
+export const householdName = (h: Pick<Household, "id" | "name">) => h.name || `Household #${h.id}`;
