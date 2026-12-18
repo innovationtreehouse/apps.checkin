@@ -1,7 +1,7 @@
 import type { AgreementDocument, CloseReason, OrgMembershipProcess, OrgMembershipProcessKind, SigningRequest, SigningRequestStatus } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
 import { recordAudit, systemActor } from "@/lib/auditActor";
-import { householdOwesResignNow } from "@/lib/membership/agreementResign";
+import { householdOwesResignNow } from "@/lib/membership/householdResign";
 
 /*
  * Every signing write lands on the process row first, which locks it, and then on its

@@ -16,7 +16,8 @@ import {
     requestBelowWhere,
     SIGNING_KINDS,
 } from "@/lib/membership/agreementVersions";
-import { householdsOwingResign, peopleOwingResign } from "@/lib/membership/agreementResign";
+import { peopleOwingResign } from "@/lib/membership/agreementResign";
+import { householdsOwingResign } from "@/lib/membership/householdResign";
 import { createKva, KVA_KIND } from "@/lib/membership/keyVolunteerProcess";
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
 import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";

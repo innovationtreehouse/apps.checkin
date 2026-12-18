@@ -87,6 +87,11 @@ async function resetApplicantHousehold(pool: Pool): Promise<void> {
         [APPLICANT_EMAIL],
     );
     await pool.query(
+        `DELETE FROM "SigningRequest" r USING "OrgMembership" m, "Person" per
+         WHERE r."orgMembershipId" = m.id AND m."householdId" = per."householdId" AND per.email = $1`,
+        [APPLICANT_EMAIL],
+    );
+    await pool.query(
         `DELETE FROM "OrgMembership" m
          USING "Person" per
          WHERE m."householdId" = per."householdId" AND per.email = $1`,

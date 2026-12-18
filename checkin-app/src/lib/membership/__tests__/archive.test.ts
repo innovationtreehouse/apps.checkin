@@ -36,6 +36,7 @@ jest.mock('@/lib/membership/review', () => ({
     reviewHouseholds: jest.fn().mockResolvedValue([5]),
     throwIfMoved: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
