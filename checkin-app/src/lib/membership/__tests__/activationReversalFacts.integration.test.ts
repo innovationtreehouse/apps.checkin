@@ -22,7 +22,7 @@ import { grantMembership } from '@/lib/membership/grant';
 import { recordRefund } from '@/lib/membership/refund';
 import { recordReversal } from '@/lib/finance/reconcile/exceptions';
 import { DEV_SHOPIFY_REFUND_TABLE, recordUnreportedReversalOnProcess } from '@/lib/finance/reconcile/liveOrder';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -96,7 +96,7 @@ async function wipe() {
     await prisma.auditLog.deleteMany({ where: { tableName: DEV_SHOPIFY_REFUND_TABLE, newData: { path: ['tag'], equals: TAG } } });
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.emergencyContact.deleteMany({ where: { householdId: { in: ids } } });
     await prisma.person.deleteMany({ where: { id: { in: people } } });
