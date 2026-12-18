@@ -19,7 +19,7 @@ const OUTCOME_EMAIL = "outcome email";
 export const WAITING_NOTICE_MS = 25 * 60 * 60_000;
 
 const STUCK_IN = {
-  [FLOW]: () => ({ firstFailedAt: { not: null }, details: { state: "flow_error" } }),
+  [FLOW]: () => ({ firstFailedAt: { not: null }, details: { stage: "flow_error" } }),
   [PUSH]: () => stuckUndelivered(),
 } satisfies Record<string, () => Prisma.ReceiptWhereInput>;
 
@@ -132,7 +132,7 @@ export async function problemNotices(now = new Date()): Promise<string[]> {
       where: { action: { startsWith: "ocr_failed:" }, changedAt: { gt: new Date(now.getTime() - DAY_MS) }, receipt: { orgId } },
     }),
     db.receiptDetail.aggregate({
-      where: { orgId, state: "ocr_queued", ocrQueuedAt: { lt: new Date(now.getTime() - WAITING_NOTICE_MS) } },
+      where: { orgId, stage: "ocr_queued", ocrQueuedAt: { lt: new Date(now.getTime() - WAITING_NOTICE_MS) } },
       _count: { _all: true },
       _min: { ocrQueuedAt: true },
     }),

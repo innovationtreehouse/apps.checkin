@@ -470,9 +470,9 @@ ever touches a column whose type it does not know.
 | Release | Migration | Code | Why the old code is safe |
 |---|---|---|---|
 | R1, the machine's migration | `CHECK` on the text column; add a nullable enum column; backfill it from the text column | The machine moves onto the engine and writes both columns; it reads the text column | The pre-migration code never sees the enum column. Rows it writes during the drain leave the enum column stale; R2 repairs them. |
-| R2 | Backfill again where the two columns differ; set the enum column `NOT NULL` with its default | Reads the enum column; still writes both. The Prisma fields are renamed, not the columns: `state` maps to the enum column, `legacyState` to the text one, so callers keep reading `.state` | R1 code writes both columns and reads the text one, which stays current. |
-| R3 | Drop the text column's `NOT NULL` and default | Stops writing the text column: `legacyState` is marked `@ignore` and leaves `Governed`, so the client neither selects nor writes it | R2 code reads the enum column, which R3 code keeps current; a null in the text column passes its `CHECK`. |
-| R4 | Drop the text column, and its `CHECK` with it | Removes the `@ignore`d `legacyState` field | R3 code ignores the field, so no query it sends names the text column. |
+| R2 | Backfill again where the two columns differ; set the enum column `NOT NULL` with its default | Reads the enum column everywhere: the machine's state column becomes the enum and its `mirror` the text one, so it still writes both. The Prisma fields keep their R1 names; Prisma refuses a field mapped to the column another field is named after, so the two cannot swap names while both are in the client | R1 code writes both columns and reads the text one, which stays current. |
+| R3 | Drop the text column's `NOT NULL` and default | Stops writing the text column: the machine drops its `mirror`, and the text field is marked `@ignore` and leaves `Governed`, so the client neither selects nor writes it | R2 code reads the enum column, which R3 code keeps current; a null in the text column passes its `CHECK`. |
+| R4 | Drop the text column, and its `CHECK` with it | Removes the `@ignore`d text field; the enum field may then take the text field's name, mapped to the enum column | R3 code ignores the field, so no query it sends names the text column. |
 
 Writing both columns, in R1 and R2, is a temporary engine option: a machine
 declares a `mirror` column, and the engine writes the destination state to both

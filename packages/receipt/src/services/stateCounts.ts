@@ -24,8 +24,8 @@ export function tallyReceiptStates(rows: readonly { state: string; _count: { _al
 export async function receiptStateCounts(): Promise<{ states: ReceiptStateCount[]; notDelivered: number }> {
   const orgId = await getOrgId();
   const [rows, notDelivered] = await Promise.all([
-    db.receiptDetail.groupBy({ by: ["state"], where: { orgId }, _count: { _all: true } }),
-    db.receipt.count({ where: { orgId, pushedAt: null, details: { state: "receipt_finalized" } } }),
+    db.receiptDetail.groupBy({ by: ["stage"], where: { orgId }, _count: { _all: true } }),
+    db.receipt.count({ where: { orgId, pushedAt: null, details: { stage: "receipt_finalized" } } }),
   ]);
-  return { states: tallyReceiptStates(rows), notDelivered };
+  return { states: tallyReceiptStates(rows.map((r) => ({ state: r.stage, _count: r._count }))), notDelivered };
 }
