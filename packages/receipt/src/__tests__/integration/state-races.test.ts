@@ -244,7 +244,7 @@ describeDb("an edit racing the freeze", () => {
     expect(result).toMatchObject({ status: "rejected", reason: { status: 400 } });
     const after = await snapshot(id);
     expect(after.lines).toEqual(before.lines);
-    expect({ ...after.detail, state: "submitter_review" }).toEqual(before.detail);
+    expect({ ...after.detail, state: "submitter_review", stage: "submitter_review" }).toEqual(before.detail);
     expect(after.receipt).toEqual(before.receipt);
   });
 });
