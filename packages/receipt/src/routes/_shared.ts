@@ -36,12 +36,15 @@ export async function readJsonCapped(
   }
 }
 
+type LineOwners = { uploadedByUserId: number; reimburseePersonId: number | null };
+
 /**
  * A line row carries no owner column, and the host's stripper scopes each nested row by itself,
- * so a submitter's lines are stamped with their receipt's uploader or `their_own` strips them.
+ * so a submitter's lines are stamped with their receipt's uploader and reimbursee or `their_own`
+ * strips them.
  */
-export function stampLines<T extends object>(lines: T[], uploadedByUserId: number): (T & { uploadedByUserId: number })[] {
-  return lines.map((line) => ({ ...line, uploadedByUserId }));
+export function stampLines<T extends object>(lines: T[], { uploadedByUserId, reimburseePersonId }: LineOwners): (T & LineOwners)[] {
+  return lines.map((line) => ({ ...line, uploadedByUserId, reimburseePersonId }));
 }
 
 /**

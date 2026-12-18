@@ -7,6 +7,8 @@ import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, recordi
 
 let ports: ReturnType<typeof recordingPorts>;
 
+const CAROL = { ...BOB, id: 104, name: "carol", firstName: "Carol", lastName: "Cole" };
+
 beforeEach(async () => {
   await clearAll();
   ports = recordingPorts();
@@ -20,6 +22,34 @@ describeDb("submitter scope", () => {
     await expect(receiptService.get(r.id, "submitter")).rejects.toMatchObject({ status: 404 });
     await expect(receiptService.discard(r.id, "submitter")).rejects.toMatchObject({ status: 404 });
     await expect(receiptService.getFile(r.id, "submitter")).rejects.toMatchObject({ status: 404 });
+    expect(await receiptService.listMine()).toEqual([]);
+  });
+
+  it("the reimbursee named on someone else's receipt reads, fetches and turns it; a third person gets not found", async () => {
+    const r = await uploadRead(textFile("file-bytes"), "text/plain", { details: manualDetails() });
+    await db.receipt.update({ where: { id: r.id }, data: { needsReimbursement: true, reimburseePersonId: BOB.id } });
+    actAs(BOB);
+    expect(await receiptService.get(r.id, "submitter")).toMatchObject({ id: r.id, reimburseePersonId: BOB.id });
+    const file = await receiptService.getFile(r.id, "submitter");
+    expect(file).toMatchObject({ uploadedByUserId: ALICE.id, reimburseePersonId: BOB.id });
+    expect(await receiptService.setRotation(r.id, { rotation: 90 }, "submitter")).toEqual({ id: r.id, rotation: 90 });
+    expect((await db.receipt.findUniqueOrThrow({ where: { id: r.id } })).rotation).toBe(90);
+
+    actAs(CAROL);
+    await expect(receiptService.get(r.id, "submitter")).rejects.toMatchObject({ status: 404 });
+    await expect(receiptService.getFile(r.id, "submitter")).rejects.toMatchObject({ status: 404 });
+    await expect(receiptService.setRotation(r.id, { rotation: 180 }, "submitter")).rejects.toMatchObject({ status: 404 });
+    expect((await db.receipt.findUniqueOrThrow({ where: { id: r.id } })).rotation).toBe(90);
+  });
+
+  it("the reimbursee may not change, discard or resubmit a receipt they did not upload", async () => {
+    const r = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptTotal: "1" }) });
+    await db.receipt.update({ where: { id: r.id }, data: { needsReimbursement: true, reimburseePersonId: BOB.id } });
+    actAs(BOB);
+    await expect(receiptService.edit(r.id, "submitter", { retailer: "Elsewhere" })).rejects.toMatchObject({ status: 404 });
+    await expect(receiptService.discard(r.id, "submitter")).rejects.toMatchObject({ status: 404 });
+    await expect(receiptService.resubmit(r.id, "submitter")).rejects.toMatchObject({ status: 404 });
+    await expect(receiptService.acknowledgeRejection(r.id)).rejects.toMatchObject({ status: 404 });
     expect(await receiptService.listMine()).toEqual([]);
   });
 
