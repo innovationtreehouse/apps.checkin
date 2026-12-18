@@ -131,6 +131,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     await seedRole(prisma, isBoardMember.id, "isBoardMember");
     // Staff roles give no rights inside one's own household, so the board persona leads its own.
     await addFoundingHouseholdLead(prisma, isBoardMember.householdId, isBoardMember.id);
+    await seedEmergencyContact(prisma, isBoardMember.householdId);
 
     const parentFamily = await prisma.person.upsert({
         where: { email: "parent.family@example.com" },
