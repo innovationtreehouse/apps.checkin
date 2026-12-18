@@ -2,6 +2,7 @@ import type { AgreementDocument, CloseReason, OrgMembershipProcess, OrgMembershi
 import type { TxClient } from "@/lib/db-client";
 import { recordAudit, systemActor } from "@/lib/auditActor";
 import { householdOwesResignNow } from "@/lib/membership/householdResign";
+import { fromWhere } from "@/lib/membership/lifecycle";
 
 /*
  * Every signing write lands on the process row first, which locks it, and then on its
@@ -65,6 +66,26 @@ export async function copySigningToRequests(tx: TxClient, processIds: readonly n
         if (AGREEMENT_KINDS.includes(row.kind)) await copyAgreement(tx, row, closeReason ?? "BOARD");
         else if (APPLICATION_KINDS.includes(row.kind)) await copyApplication(tx, row);
     }
+    const households = new Set(rows.filter(isHouseholdRow).flatMap((r) => (r.orgMembershipId === null ? [] : [r.orgMembershipId])));
+    for (const orgMembershipId of households) await closeHeldResignRequests(tx, orgMembershipId);
+}
+
+function isHouseholdRow(p: OrgMembershipProcess): boolean {
+    return p.kind === "MEMBERSHIP_RESIGN" || APPLICATION_KINDS.includes(p.kind);
+}
+
+/**
+ * Closes the household's requests that stayed open as its re-sign after their
+ * applications closed, once an open re-sign row stands for that obligation or the
+ * household no longer owes it.
+ */
+async function closeHeldResignRequests(tx: TxClient, orgMembershipId: number) {
+    const held = { orgMembershipId, archivedAt: null, contractSignedAt: null, applications: { some: {}, every: { status: "ARCHIVED" as const } } };
+    if (await tx.signingRequest.count({ where: held }) === 0) return;
+    const openResign = await tx.orgMembershipProcess.count({ where: { orgMembershipId, kind: "MEMBERSHIP_RESIGN", ...fromWhere("PENDING_EXTERNAL_ACTION") } });
+    if (openResign === 0 && await householdOwesResignNow(tx, orgMembershipId)) return;
+    const now = new Date();
+    await tx.signingRequest.updateMany({ where: held, data: { archivedAt: now, archivedReason: "APPLICATION_CLOSED", stageEnteredAt: now } });
 }
 
 async function copyAgreement(tx: TxClient, row: OrgMembershipProcess, closeReason: CloseReason) {
@@ -100,8 +121,8 @@ async function copyApplication(tx: TxClient, row: OrgMembershipProcess) {
 
 /**
  * An application's request closes with it, unless it is unsigned and the household
- * still owes a re-sign now, when it stays open as the re-sign. Reopening the
- * application reopens it.
+ * still owes a re-sign now, when it stays open as the re-sign until
+ * closeHeldResignRequests closes it. Reopening the application reopens it.
  */
 async function applicationClosure(tx: TxClient, row: OrgMembershipProcess, request: SigningRequest, signedAt: Date | null): Promise<Closure> {
     if (row.status !== "ARCHIVED") return OPEN;

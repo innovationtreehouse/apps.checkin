@@ -31,6 +31,7 @@ import { changeAgreementMinimum } from '@/lib/membership/agreementAdoption';
 import { archiveOpenKvas, createKva } from '@/lib/membership/keyVolunteerProcess';
 import { closePersonAgreementOnLead, openPersonAgreement } from '@/lib/membership/personAgreementTriggers';
 import { zohoSign } from '@/lib/membership/contract/zohoProvider';
+import { copySigningToRequests } from '@/lib/membership/signingRequestCopy';
 import type { OrgMembershipProcess, OrgMembershipProcessKind, SigningRequest } from '@/generated/prisma/client';
 
 jest.mock('@/lib/email', () => ({
@@ -317,16 +318,44 @@ describe('a raised minimum and a re-sign', () => {
         expect(await agreed(resign.id)).toMatchObject({ status: 'ARCHIVED', archivedReason: 'SUPERSEDED' });
     });
 
-    it('keeps an unsigned request open when its application closes while the household owes a re-sign', async () => {
-        const boardId = await board();
-        await versions('MEMBERSHIP', boardId);
-        const owing = await signedAtVersionOne();
-        await changeAgreementMinimum(boardId, { document: 'MEMBERSHIP', minimumVersion: 2, resignTiming: 'NOW' });
-
+    /** A household owing a re-sign whose closed renewal's request stayed open for it; returns the renewal. */
+    async function heldForResign(boardId: number, owing: number): Promise<number> {
         const renewal = (await createRenewalProcess(owing, NEXT_YEAR))!.id;
+        await changeAgreementMinimum(boardId, { document: 'MEMBERSHIP', minimumVersion: 2, resignTiming: 'NOW' });
         await archiveApplication(renewal, boardId);
         expect((await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: renewal } })).status).toBe('ARCHIVED');
         expect(await requestOf(renewal)).toMatchObject({ archivedAt: null, status: 'PENDING_EXTERNAL_ACTION' });
+        return renewal;
+    }
+
+    it('keeps an unsigned request open when its application closes while the household owes a re-sign, until a signature settles it', async () => {
+        const boardId = await board();
+        await versions('MEMBERSHIP', boardId);
+        const owing = await signedAtVersionOne();
+        const held = await heldForResign(boardId, owing);
+
+        const next = (await createRenewalProcess(owing, NEXT_YEAR))!.id;
+        expect(await requestOf(held)).toMatchObject({ archivedAt: null });
+        await markContractSigned(next, boardId, true);
+        expect(await agreed(next)).toMatchObject({ status: 'ACTIVE', agreementVersion: 2 });
+        expect(await requestOf(held)).toMatchObject({ status: 'ARCHIVED', archivedReason: 'APPLICATION_CLOSED' });
+    });
+
+    it('closes a request held for the re-sign once a re-sign row stands for it', async () => {
+        const boardId = await board();
+        await versions('MEMBERSHIP', boardId);
+        const owing = await signedAtVersionOne();
+        const held = await heldForResign(boardId, owing);
+
+        const resign = await prisma.$transaction(async (tx) => {
+            const created = await tx.orgMembershipProcess.create({
+                data: { kind: 'MEMBERSHIP_RESIGN', orgMembershipId: owing, status: 'PENDING_EXTERNAL_ACTION', membershipYear: TEST_MEMBERSHIP_YEAR },
+            });
+            await copySigningToRequests(tx, [created.id]);
+            return created;
+        });
+        expect(await agreed(resign.id)).toMatchObject({ status: 'PENDING_EXTERNAL_ACTION' });
+        expect(await requestOf(held)).toMatchObject({ status: 'ARCHIVED', archivedReason: 'APPLICATION_CLOSED' });
     });
 
     it('closes a Key Volunteer agreement below a raised minimum and opens one at the current version', async () => {
