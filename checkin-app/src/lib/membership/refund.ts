@@ -87,6 +87,7 @@ async function applyRefund(process: OrgMembershipProcess, actor: AuditActor, rea
             data: {
                 paidAt: null,
                 refundOwedAt: null,
+                paymentReversedAt: null,
                 isPaymentPlanRequested: false,
                 ...(closes
                     ? { status: "ARCHIVED", archivedFromStatus: to, stageEnteredAt: now, archivedAt: now, archivedReason: "DENIAL" }

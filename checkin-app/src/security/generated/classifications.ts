@@ -129,6 +129,8 @@ export const classifications = {
         blockedAt: 'internal',
         archivedAt: 'internal',
         archivedReason: 'internal',
+        activatedAt: 'internal',
+        paymentReversedAt: 'internal',
         derivedStatus: 'internal',
         signingRequestId: 'internal',
     },

@@ -14,24 +14,28 @@ import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '
  * and the migration's own backfill, extracted between its markers, against rows in the
  * shapes today's code writes.
  */
-const MIGRATION_SQL = path.join(__dirname, '../../../../prisma/migrations/20261215100100_application_tracks/migration.sql');
+const MIGRATIONS = path.join(__dirname, '../../../../prisma/migrations');
+const TRACKS = { file: '20261215100100_application_tracks', marker: 'TRACKS BACKFILL' };
+const ACTIVATED = { file: '20261218140000_application_activated_at', marker: 'ACTIVATED BACKFILL' };
+const REVERSED = { file: '20261218140100_application_payment_reversed_at', marker: 'REVERSED BACKFILL' };
 const TAG = 'application-tracks-test';
 
 const KINDS: readonly OrgMembershipProcessKind[] = ['INITIAL', 'RENEWAL', 'PERSON_BG', 'PERSON_AGREEMENT', 'KEY_VOLUNTEER_AGREEMENT', 'MEMBERSHIP_RESIGN'];
 const GATES: readonly CheckGate[] = ['NOT_STARTED', 'UNDERWAY', 'CLEARED', 'BLOCKED'];
-const COLUMNS: readonly TrackColumn[] = ['archivedAt', 'blockedAt', 'bgClearedAt', 'contractSignedAt', 'refundOwedAt', 'submittedAt', 'paidAt'];
+const COLUMNS: readonly TrackColumn[] = ['archivedAt', 'blockedAt', 'bgClearedAt', 'contractSignedAt', 'refundOwedAt', 'submittedAt', 'paidAt', 'activatedAt', 'paymentReversedAt'];
 const AT = new Date('2026-09-01T12:00:00Z');
 const dated = (set: boolean) => (set ? AT : null);
 
-function backfillStatements(): string[] {
-    const block = fs.readFileSync(MIGRATION_SQL, 'utf8').split('-- >>> TRACKS BACKFILL START')[1].split('-- >>> TRACKS BACKFILL END')[0];
+function backfillStatements(backfill: { file: string; marker: string }): string[] {
+    const sql = fs.readFileSync(path.join(MIGRATIONS, backfill.file, 'migration.sql'), 'utf8');
+    const block = sql.split(`-- >>> ${backfill.marker} START`)[1].split(`-- >>> ${backfill.marker} END`)[0];
     const code = block.split('\n').filter((line) => !line.trim().startsWith('--')).join('\n');
     return code.split(';').map((s) => s.trim()).filter((s) => s.length > 0);
 }
 
-async function runBackfill(): Promise<void> {
+async function runBackfill(backfill = TRACKS): Promise<void> {
     await prisma.$transaction(async (tx) => {
-        for (const stmt of backfillStatements()) await tx.$executeRawUnsafe(stmt);
+        for (const stmt of backfillStatements(backfill)) await tx.$executeRawUnsafe(stmt);
     }, { timeout: 60_000 });
 }
 
@@ -62,6 +66,7 @@ async function wipe() {
             ],
         },
     });
+    await prisma.orderReversal.deleteMany({ where: { shopifyOrderId: { startsWith: TAG } } });
     await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { id: { in: people } } });
@@ -92,6 +97,8 @@ describe('derivedStatus', () => {
                         refundOwedAt: on('refundOwedAt'),
                         submittedAt: on('submittedAt'),
                         paidAt: on('paidAt'),
+                        activatedAt: on('activatedAt'),
+                        paymentReversedAt: on('paymentReversedAt'),
                     });
                 }
             }
@@ -112,8 +119,11 @@ describe('derivedStatus', () => {
             refundOwedAt: dated(r.refundOwedAt),
             submittedAt: dated(r.submittedAt),
             paidAt: dated(r.paidAt),
+            activatedAt: dated(r.activatedAt),
+            paymentReversedAt: dated(r.paymentReversedAt),
         }));
-        for (let i = 0; i < data.length; i += 500) await prisma.orgMembershipProcess.createMany({ data: data.slice(i, i + 500) });
+        const BATCH = 500;
+        for (let i = 0; i < data.length; i += BATCH) await prisma.orgMembershipProcess.createMany({ data: data.slice(i, i + BATCH) });
         // Ids follow insertion order, so the rows read back in the order they were built.
         const created = await prisma.orgMembershipProcess.findMany({
             where: { OR: [{ orgMembershipId: membershipId }, { subjectPersonId: personId }] },
@@ -123,7 +133,7 @@ describe('derivedStatus', () => {
         const mismatches = rows.filter((r, i) => created[i].derivedStatus !== deriveStatus(r));
         expect(mismatches).toEqual([]);
         expect(created).toHaveLength(KINDS.length * GATES.length * (1 << COLUMNS.length));
-    });
+    }, 120_000);
 });
 
 describe('the migration backfill', () => {
@@ -232,5 +242,56 @@ describe('the migration backfill', () => {
         await runBackfill();
 
         expect(await tracks(undated.id)).toMatchObject({ status: 'ACTIVE', derivedStatus: 'PENDING_EXTERNAL_ACTION', contractSignedAt: null });
+    });
+});
+
+describe('the activation and reversal backfills', () => {
+    const at = (iso: string) => new Date(`2026-${iso}Z`);
+    const facts = (id: number) =>
+        prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id }, select: { status: true, derivedStatus: true, activatedAt: true, paymentReversedAt: true } });
+
+    it('dates an active application from its latest entry into ACTIVE, else from when it reached its step', async () => {
+        const audited = await household('ACTIVE');
+        const reactivated = await prisma.orgMembershipProcess.create({
+            data: { orgMembershipId: audited.membershipId, kind: 'RENEWAL', status: 'ACTIVE', membershipYear: 2026, submittedAt: AT, contractSignedAt: AT, paidAt: AT, checkGate: 'NOT_STARTED', stageEnteredAt: at('09-01T00:00:00') },
+        });
+        const entry = (timestamp: Date, from: string, to: string) =>
+            prisma.auditLog.create({ data: { actorId: audited.personId, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: reactivated.id, timestamp, oldData: { status: from }, newData: { status: to } } });
+        await entry(at('07-01T00:00:00'), 'PENDING_PAYMENT', 'ACTIVE');
+        await entry(at('07-05T00:00:00'), 'ACTIVE', 'ACTIVE');
+        await entry(at('08-01T00:00:00'), 'PENDING_BG_CLEARANCE', 'ACTIVE');
+        const unaudited = await household('ACTIVE');
+        const legacy = await prisma.orgMembershipProcess.create({
+            data: { orgMembershipId: unaudited.membershipId, kind: 'INITIAL', status: 'ACTIVE', membershipYear: 2026, submittedAt: AT, contractSignedAt: AT, paidAt: AT, stageEnteredAt: at('06-01T00:00:00') },
+        });
+        const waiting = await household();
+        const open = await prisma.orgMembershipProcess.create({
+            data: { orgMembershipId: waiting.membershipId, kind: 'INITIAL', status: 'PENDING_PAYMENT', membershipYear: 2026, submittedAt: AT, contractSignedAt: AT, checkGate: 'UNDERWAY' },
+        });
+
+        await runBackfill(ACTIVATED);
+
+        // Its gate fell below CLEARED after it activated; activatedAt keeps it ACTIVE.
+        expect(await facts(reactivated.id)).toMatchObject({ derivedStatus: 'ACTIVE', activatedAt: at('08-01T00:00:00') });
+        expect(await facts(legacy.id)).toMatchObject({ derivedStatus: 'ACTIVE', activatedAt: at('06-01T00:00:00') });
+        expect(await facts(open.id)).toMatchObject({ derivedStatus: 'PENDING_PAYMENT', activatedAt: null });
+    });
+
+    it('marks a paid application whose order the reversal ledger holds, and holds it at clearance', async () => {
+        const h = await household();
+        const order = `${TAG}-reversed`;
+        await prisma.orderReversal.create({ data: { shopifyOrderId: order, kind: 'CHARGEBACK', recordedAt: at('09-02T00:00:00') } });
+        const held = await prisma.orgMembershipProcess.create({
+            data: { orgMembershipId: h.membershipId, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', membershipYear: 2026, submittedAt: AT, contractSignedAt: AT, paidAt: AT, checkGate: 'CLEARED', shopifyOrderId: order },
+        });
+        const other = await household();
+        const unpaid = await prisma.orgMembershipProcess.create({
+            data: { orgMembershipId: other.membershipId, kind: 'INITIAL', status: 'PENDING_PAYMENT', membershipYear: 2026, submittedAt: AT, contractSignedAt: AT, checkGate: 'CLEARED', shopifyOrderId: order },
+        });
+
+        await runBackfill(REVERSED);
+
+        expect(await facts(held.id)).toMatchObject({ status: 'PENDING_BG_CLEARANCE', derivedStatus: 'PENDING_BG_CLEARANCE', paymentReversedAt: at('09-02T00:00:00') });
+        expect(await facts(unpaid.id)).toMatchObject({ derivedStatus: 'PENDING_PAYMENT', paymentReversedAt: null });
     });
 });

@@ -9,12 +9,22 @@ import type { ProcessKind, ProcessStatus } from "@/lib/membership/lifecycle";
  */
 
 /** The track columns the rules read as set or unset. */
-export type TrackColumn = "archivedAt" | "blockedAt" | "bgClearedAt" | "contractSignedAt" | "refundOwedAt" | "submittedAt" | "paidAt";
+export type TrackColumn =
+    | "archivedAt"
+    | "blockedAt"
+    | "bgClearedAt"
+    | "contractSignedAt"
+    | "refundOwedAt"
+    | "submittedAt"
+    | "paidAt"
+    | "activatedAt"
+    | "paymentReversedAt";
 
 export type Condition =
     | { set: TrackColumn }
     | { unset: TrackColumn }
     | { gate: CheckGate }
+    | { notGate: CheckGate }
     | { kind: readonly ProcessKind[] }
     | { all: readonly Condition[] }
     | { any: readonly Condition[] };
@@ -34,21 +44,25 @@ export const DERIVATION: readonly Arm[] = [
     // An agreement row still in this table.
     { when: { all: [{ kind: AGREEMENT_KINDS }, { set: "contractSignedAt" }] }, status: "ACTIVE" },
     { when: { kind: AGREEMENT_KINDS }, status: "PENDING_EXTERNAL_ACTION" },
-    // A household application.
+    // A household application: once activated it never derives away.
+    { when: { set: "activatedAt" }, status: "ACTIVE" },
     { when: { set: "refundOwedAt" }, status: "PENDING_REFUND" },
     { when: { any: [{ set: "blockedAt" }, { gate: "BLOCKED" }] }, status: "BLOCKED" },
     { when: { all: [{ unset: "submittedAt" }, { kind: ["RENEWAL"] }] }, status: "PENDING_RENEWAL" },
     { when: { unset: "submittedAt" }, status: "INTAKE" },
-    { when: { all: [{ set: "paidAt" }, { set: "contractSignedAt" }, { gate: "CLEARED" }] }, status: "ACTIVE" },
-    { when: { any: [{ unset: "contractSignedAt" }, { gate: "NOT_STARTED" }] }, status: "PENDING_EXTERNAL_ACTION" },
-    { when: { unset: "paidAt" }, status: "PENDING_PAYMENT" },
-    { when: null, status: "PENDING_BG_CLEARANCE" },
+    { when: { unset: "contractSignedAt" }, status: "PENDING_EXTERNAL_ACTION" },
+    // Paid and signed: held while the check is not cleared or the order was reversed.
+    { when: { all: [{ set: "paidAt" }, { any: [{ set: "paymentReversedAt" }, { notGate: "CLEARED" }] }] }, status: "PENDING_BG_CLEARANCE" },
+    { when: { set: "paidAt" }, status: "ACTIVE" },
+    { when: { gate: "NOT_STARTED" }, status: "PENDING_EXTERNAL_ACTION" },
+    { when: null, status: "PENDING_PAYMENT" },
 ];
 
 function holds(c: Condition, row: TrackRow): boolean {
     if ("set" in c) return row[c.set];
     if ("unset" in c) return !row[c.unset];
     if ("gate" in c) return row.checkGate === c.gate;
+    if ("notGate" in c) return row.checkGate !== c.notGate;
     if ("kind" in c) return c.kind.includes(row.kind);
     if ("all" in c) return c.all.every((d) => holds(d, row));
     return c.any.some((d) => holds(d, row));
@@ -68,6 +82,7 @@ function conditionSql(c: Condition, nested: boolean): string {
     if ("set" in c) return `"${c.set}" IS NOT NULL`;
     if ("unset" in c) return `"${c.unset}" IS NULL`;
     if ("gate" in c) return `"checkGate" = ${literal(c.gate, "CheckGate")}`;
+    if ("notGate" in c) return `"checkGate" <> ${literal(c.notGate, "CheckGate")}`;
     if ("kind" in c) {
         const kinds = c.kind.map((k) => literal(k, "OrgMembershipProcessKind"));
         return kinds.length === 1 ? `"kind" = ${kinds[0]}` : `"kind" IN (${kinds.join(", ")})`;

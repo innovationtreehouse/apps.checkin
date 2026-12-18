@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { DERIVATION, deriveStatus, derivedStatusSql, type Condition, type TrackRow } from '@/lib/membership/derivation';
 
-const MIGRATION_SQL = path.join(__dirname, '../../../../prisma/migrations/20261215100100_application_tracks/migration.sql');
+const MIGRATION_SQL = path.join(__dirname, '../../../../prisma/migrations/20261218140200_derived_status_arm_order/migration.sql');
 const SCHEMA = path.join(__dirname, '../../../../prisma/schema.prisma');
 
 /** A column name as Postgres prints it: quoted only when it has a capital letter. */
@@ -14,6 +14,7 @@ function printed(c: Condition): string {
     if ('set' in c) return `(${column(c.set)} IS NOT NULL)`;
     if ('unset' in c) return `(${column(c.unset)} IS NULL)`;
     if ('gate' in c) return `(${column('checkGate')} = ${lit(c.gate, 'CheckGate')})`;
+    if ('notGate' in c) return `(${column('checkGate')} <> ${lit(c.notGate, 'CheckGate')})`;
     if ('kind' in c) {
         const kinds = c.kind.map((k) => lit(k, 'OrgMembershipProcessKind'));
         return kinds.length === 1 ? `(kind = ${kinds[0]})` : `(kind = ANY (ARRAY[${kinds.join(', ')}]))`;
@@ -48,6 +49,8 @@ const unset: TrackRow = {
     refundOwedAt: false,
     submittedAt: false,
     paidAt: false,
+    activatedAt: false,
+    paymentReversedAt: false,
 };
 const row = (fields: Partial<TrackRow>): TrackRow => ({ ...unset, ...fields });
 const submitted = { submittedAt: true };
@@ -73,14 +76,21 @@ describe('a household application', () => {
         ['submitted and unsigned', row({ ...submitted, checkGate: 'UNDERWAY' }), 'PENDING_EXTERNAL_ACTION'],
         ['signed with no check started', row({ ...submitted, contractSignedAt: true }), 'PENDING_EXTERNAL_ACTION'],
         ['signed, check under way, unpaid', row({ ...submitted, contractSignedAt: true, checkGate: 'UNDERWAY' }), 'PENDING_PAYMENT'],
+        ['signed, check cleared, unpaid', row({ ...submitted, contractSignedAt: true, checkGate: 'CLEARED' }), 'PENDING_PAYMENT'],
         ['paid and unsigned', row({ ...submitted, paidAt: true, checkGate: 'UNDERWAY' }), 'PENDING_EXTERNAL_ACTION'],
         ['paid, signed, check not cleared', row({ ...submitted, paidAt: true, contractSignedAt: true, checkGate: 'UNDERWAY' }), 'PENDING_BG_CLEARANCE'],
+        ['paid, signed, check not started', row({ ...submitted, paidAt: true, contractSignedAt: true }), 'PENDING_BG_CLEARANCE'],
         ['paid, signed, check cleared', row({ ...submitted, paidAt: true, contractSignedAt: true, checkGate: 'CLEARED' }), 'ACTIVE'],
+        ['paid, signed, cleared, on a reversed order', row({ ...submitted, paidAt: true, contractSignedAt: true, checkGate: 'CLEARED', paymentReversedAt: true }), 'PENDING_BG_CLEARANCE'],
+        ['a reversed order no longer paying', row({ ...submitted, contractSignedAt: true, checkGate: 'CLEARED', paymentReversedAt: true }), 'PENDING_PAYMENT'],
         ['cleared before submitting', row({ paidAt: true, contractSignedAt: true, checkGate: 'CLEARED' }), 'INTAKE'],
         ['the household check blocked', row({ ...submitted, paidAt: true, contractSignedAt: true, checkGate: 'BLOCKED' }), 'BLOCKED'],
         ['a legacy block', row({ ...submitted, blockedAt: true, checkGate: 'CLEARED' }), 'BLOCKED'],
         ['a refund owed, even while blocked', row({ ...submitted, paidAt: true, refundOwedAt: true, checkGate: 'BLOCKED' }), 'PENDING_REFUND'],
         ['closed, even with a refund owed', row({ ...submitted, refundOwedAt: true, archivedAt: true }), 'ARCHIVED'],
+        ['activated, whatever its gate says now', row({ ...submitted, paidAt: true, contractSignedAt: true, activatedAt: true, checkGate: 'NOT_STARTED' }), 'ACTIVE'],
+        ['activated, even with its gate blocked or a reversal', row({ ...submitted, paidAt: true, contractSignedAt: true, activatedAt: true, checkGate: 'BLOCKED', paymentReversedAt: true }), 'ACTIVE'],
+        ['activated and closed', row({ ...submitted, activatedAt: true, archivedAt: true }), 'ARCHIVED'],
     ] as const)('%s', (_label, r, status) => {
         expect(deriveStatus(r)).toBe(status);
     });
