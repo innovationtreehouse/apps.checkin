@@ -30,6 +30,11 @@ describe("emergency contact identity normalization", () => {
         expect(isValidEmail("a@b.c1")).toBe(false);
     });
 
+    it("accepts internationalized top-level domains", () => {
+        expect(isValidEmail("a@example.xn--p1ai")).toBe(true);
+        expect(isValidEmail("a@пример.рф")).toBe(true);
+    });
+
     it("lowercases/trims/collapses name", () => {
         expect(normalizeName("  Jane   Doe ")).toBe("jane doe");
         expect(normalizeName(null)).toBe("");

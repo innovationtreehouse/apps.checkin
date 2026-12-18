@@ -20,8 +20,9 @@ export function cleanEmail(email: string | null | undefined): string | null {
 
 // ponytail: shallow shape check, not deliverability. Good enough for a contact
 // field a human reads; swap for a real validator only if bounce rate matters.
-// The top-level domain must be 2+ letters: no real TLD is one letter or has a digit.
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/;
+// The top-level domain is 2+ letters in any script, or a punycode `xn--` label;
+// no real TLD is one letter or has a digit outside punycode.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.(?:\p{L}{2,}|xn--[a-z0-9-]+)$/iu;
 
 /** True if the (trimmed) string looks like a well-formed email address. */
 export function isValidEmail(email: string | null | undefined): boolean {
