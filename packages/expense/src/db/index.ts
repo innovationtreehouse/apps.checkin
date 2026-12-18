@@ -4,18 +4,30 @@
  * with no database. The env-read wiring is guarded by db-client-construction.test.ts.
  * In production EXPENSE_DATABASE_URL should route through RDS Proxy / pgBouncer
  * (`?pgbouncer=true&connection_limit=1`).
+ *
+ * `db` is sealed by {@link Governed}: an expense's state is written only by its machine.
+ * `getPrisma` returns the same client unsealed, for dev scripts and tests.
  */
-import { PrismaClient, Prisma } from "../generated/prisma/client";
+import { PrismaClient, type Prisma } from "../generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { createLazyPrisma } from "@checkin/pg-kit";
+import type { SealedClientOf, SealedTxOf } from "@checkin/lifecycle";
 
-export const { getPrisma, prisma: db } = createLazyPrisma(
+/** Each governed model and the columns its machine owns. */
+export type Governed = { Expense: "state" | "stage" };
+
+export type Client = SealedClientOf<Prisma.TypeMap, PrismaClient, Governed>;
+export type Tx = SealedTxOf<Prisma.TypeMap, PrismaClient, Governed>;
+/** Client or interactive-transaction client: what repositories and in-tx helpers accept. */
+export type Db = Client | Tx;
+
+const lazy = createLazyPrisma(
   "EXPENSE_DATABASE_URL",
   (connectionString) => new PrismaClient({ adapter: new PrismaPg({ connectionString }) }),
   "__expensePrisma",
 );
 
-export { isUniqueConstraintError } from "@checkin/pg-kit";
+export const getPrisma = lazy.getPrisma;
+export const db = lazy.prisma as unknown as Client;
 
-/** Client or interactive-transaction client: what repositories and in-tx helpers accept. */
-export type Db = PrismaClient | Prisma.TransactionClient;
+export { isUniqueConstraintError } from "@checkin/pg-kit";

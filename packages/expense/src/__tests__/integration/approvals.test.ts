@@ -6,7 +6,7 @@
  */
 import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { beforeEach, it, expect } from "vitest";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { db } from "../../db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedOrgSettings, ORG, seedSubmitterSeat } from "../helpers/seed";
 import { setReimbursee, signLine, signoffStatus } from "../../services/signoffService";
@@ -395,7 +395,7 @@ describeDb("assignOwner", () => {
 
   it("refuses a line that already has an owner, even one still pending", async () => {
     const { id, approvalId } = await lineInApproval(100);
-    await db.expense.update({ where: { id }, data: { state: "assign_ownership" } });
+    await placeIn(id, "assign_ownership");
     await expect(assignOwner(FINANCE, id, approvalId, 101)).rejects.toMatchObject({ status: 400 });
     expect(await approval(approvalId)).toMatchObject({ budgetOwnerId: 100, status: "pending" });
   });

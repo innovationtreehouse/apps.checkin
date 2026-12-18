@@ -1,7 +1,7 @@
 // Capital review, depreciation cycle and the ITFA capital register (FE4). FINANCE only.
 import { z } from "zod";
-import type { ExpenseLineItem, Prisma } from "../generated/prisma/client";
-import { db } from "../db";
+import type { ExpenseLineItem } from "../generated/prisma/client";
+import { db, type Tx } from "../db";
 import type { ExpensePrincipal } from "../contract";
 import { getOrgId } from "../runtime";
 import { actorOf } from "../lib/caller";
@@ -43,7 +43,7 @@ async function loadExpense(expenseId: string, stateName: "capital_review" | "set
 }
 
 /** Binds the capital review to an expense's lines, its audit log and its state, inside its transaction. */
-function expenseLineStore(tx: Prisma.TransactionClient, actor: Actor, expenseId: string, orgId: string) {
+function expenseLineStore(tx: Tx, actor: Actor, expenseId: string, orgId: string) {
   let rows = new Map<number, ExpenseLineItem>();
   const store: CapitalLineStore = {
     async lines() {

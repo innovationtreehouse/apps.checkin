@@ -1,4 +1,4 @@
-import { db } from "../db";
+import { db, type Tx } from "../db";
 import { createPartOwnerRepository } from "../repositories/partOwner";
 import { getExpenseRuntime } from "../runtime";
 import { checkAndProcessExpense } from "./expense-qb-processor";
@@ -11,7 +11,6 @@ import { route } from "@checkin/lifecycle";
 import { allApprovalsTerminal, flowStarted } from "../workflows/expense.routing";
 import { APPROVABLE_STATUSES, CLOSED_STATES, reimburseeUnknown } from "./signoff";
 import { writeAudit } from "./audit";
-import type { Prisma } from "../generated/prisma/client";
 import { unitCosts, unitsOf } from "./capital-register";
 import { bookedLineCents } from "../qb-write";
 import { readExpenseSettings } from "../services/settingsService";
@@ -35,7 +34,7 @@ export interface BucketFlip {
  * a system-approved line now in a program bucket reopens, with its later seats, for the program
  * approver. Reimbursements and backfills keep their approvals.
  */
-export async function deriveSystemApprovals(tx: Prisma.TransactionClient, actor: Actor, expenseId: string, flip?: BucketFlip): Promise<void> {
+export async function deriveSystemApprovals(tx: Tx, actor: Actor, expenseId: string, flip?: BucketFlip): Promise<void> {
   const expense = (await tx.expense.findUnique({ where: { id: expenseId }, select: { needsReimbursement: true, backfill: true, state: true } }))!;
   if (expense.needsReimbursement || expense.backfill || CLOSED_STATES.has(expense.state)) return;
   const approvals = await tx.lineItemOwnerApproval.findMany({ where: { expenseId, budgetOwnerId: { not: null } }, orderBy: { id: "asc" } });

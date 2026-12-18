@@ -1,6 +1,6 @@
 import type { Prisma } from "../generated/prisma/client";
 import type { Db } from "../db";
-import type { NewExpense, NewExpenseLineItem, NewExpenseAuditLog } from "../db/schema";
+import type { NewExpenseLineItem, NewExpenseAuditLog } from "../db/schema";
 
 const EXPENSE_SUMMARY_SELECT = {
   id: true,
@@ -24,12 +24,6 @@ export function createExpenseRepository(db: Db) {
       if (!orgId) return Promise.resolve(null);
       return db.expense.findFirst({ where: { id, orgId } });
     },
-
-    insertExpense: (values: NewExpense) =>
-      db.expense.create({ data: values }),
-
-    updateExpense: (id: string, set: Prisma.ExpenseUpdateInput) =>
-      db.expense.update({ where: { id }, data: set }),
 
     listForOrg: (orgId: string) =>
       db.expense.findMany({

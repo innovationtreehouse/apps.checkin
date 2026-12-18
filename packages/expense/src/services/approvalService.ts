@@ -1,7 +1,7 @@
 // Per-line budget-owner approval, the program approver's sign-off: the approvers of the line's
 // bucket, or a Board member in their place, approve; FINANCE assigns buckets and settles exceptions.
 import type { Prisma } from "../generated/prisma/client";
-import { db } from "../db";
+import { db, type Tx } from "../db";
 import type { ExpensePrincipal } from "../contract";
 import { getExpenseRuntime, getOrgId } from "../runtime";
 import { actorOf, callerId } from "../lib/caller";
@@ -62,7 +62,7 @@ type ApprovalRead = { id: number; status: string; budgetOwnerId: number | null }
  * Writes the approval only if its status and bucket are still what the caller read, so of two
  * racing decisions the later one is refused instead of silently replacing the earlier one.
  */
-async function transition(tx: Prisma.TransactionClient, read: ApprovalRead, data: Prisma.LineItemOwnerApprovalUncheckedUpdateManyInput): Promise<void> {
+async function transition(tx: Tx, read: ApprovalRead, data: Prisma.LineItemOwnerApprovalUncheckedUpdateManyInput): Promise<void> {
   const { count } = await tx.lineItemOwnerApproval.updateMany({
     where: { id: read.id, status: read.status, budgetOwnerId: read.budgetOwnerId },
     data,
@@ -86,7 +86,7 @@ async function systemApprovesLine(expense: { needsReimbursement: boolean; backfi
  * approver could approve the line.
  */
 async function approveLocked(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   actor: ReturnType<typeof actorOf>,
   expense: Awaited<ReturnType<typeof lockedInOwnerApproval>>,
   approval: ApprovalRead & { lineItemId: number },
@@ -116,7 +116,7 @@ async function approveLocked(
 }
 
 /** Locks the expense and returns it. */
-async function lockedExpense(tx: Prisma.TransactionClient, expenseId: string) {
+async function lockedExpense(tx: Tx, expenseId: string) {
   await lockExpense(tx, expenseId);
   const expense = await tx.expense.findFirst({ where: { id: expenseId, orgId: await getOrgId() } });
   if (!expense) throw new ServiceError(404, "Expense not found");
@@ -124,7 +124,7 @@ async function lockedExpense(tx: Prisma.TransactionClient, expenseId: string) {
 }
 
 /** Locks the expense and returns it, refused unless it waits for owner approval with its reimbursee known. */
-async function lockedInOwnerApproval(tx: Prisma.TransactionClient, expenseId: string) {
+async function lockedInOwnerApproval(tx: Tx, expenseId: string) {
   return inOwnerApproval(await lockedExpense(tx, expenseId));
 }
 

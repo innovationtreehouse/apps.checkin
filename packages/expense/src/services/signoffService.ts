@@ -2,7 +2,7 @@
 // line's approval. The signer is always the principal; a line with an unfilled seat holds its
 // expense out of the QB outbox.
 import type { Expense, Prisma } from "../generated/prisma/client";
-import { db, isUniqueConstraintError, type Db } from "../db";
+import { db, isUniqueConstraintError, type Db, type Tx } from "../db";
 import type { ExpensePrincipal, SetReimbursee } from "../contract";
 import { assertOrg, getExpenseRuntime, getOrgId } from "../runtime";
 import { actorOf } from "../lib/caller";
@@ -94,7 +94,7 @@ function requireSignable(expense: { backfill: boolean; state: string; needsReimb
 }
 
 /** Checks and records one seat, inside a transaction holding the expense lock. */
-async function signLocked(tx: Prisma.TransactionClient, actor: Actor, expense: Expense, lineItemId: number, seat: Seat): Promise<SignedLine> {
+async function signLocked(tx: Tx, actor: Actor, expense: Expense, lineItemId: number, seat: Seat): Promise<SignedLine> {
   const facts = (await signoffFactsByLine(tx, expense)).get(lineItemId)!;
   const filled = (await filledSeatsByLine(tx, expense.id)).get(lineItemId) ?? [];
   const refusal = signoffRefusal(facts, filled, seat, actor.userId);
@@ -276,7 +276,7 @@ export const setReimbursee: SetReimbursee = async (orgId, expenseId, choice, pri
 };
 
 /** The expense, locked and open to change, or the refusal. */
-async function openExpense(tx: Prisma.TransactionClient, expenseId: string) {
+async function openExpense(tx: Tx, expenseId: string) {
   await lockExpense(tx, expenseId);
   const expense = await tx.expense.findFirst({ where: { id: expenseId, orgId: await getOrgId() } });
   if (!expense) throw new ServiceError(404, "Expense not found");

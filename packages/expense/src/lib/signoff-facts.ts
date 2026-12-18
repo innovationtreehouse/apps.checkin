@@ -1,5 +1,5 @@
-import type { Expense, Prisma } from "../generated/prisma/client";
-import type { Db } from "../db";
+import type { Expense } from "../generated/prisma/client";
+import type { Db, Tx } from "../db";
 import { getExpenseRuntime } from "../runtime";
 import { isEveryday, lineKind, reimburseeUnknown, withinEverydayLimits, missingSeats, needsBoardApproval, needsBoardSeat, type FilledSeat, type Seat, type SignoffFacts, type StepSigner } from "./signoff";
 import type { ExpenseSettings } from "../contract";
@@ -375,7 +375,7 @@ export async function unsignedLinesForExpenses(
  * Locks the expense row for the rest of the transaction. Every path that reads sign-off facts
  * and then writes a seat, a reimbursee or a bucket takes it first, so those writes serialize.
  */
-export async function lockExpense(tx: Prisma.TransactionClient, expenseId: string): Promise<void> {
+export async function lockExpense(tx: Tx, expenseId: string): Promise<void> {
   await tx.$queryRaw`SELECT id FROM expenses WHERE id = ${expenseId} FOR UPDATE`;
 }
 
@@ -383,7 +383,7 @@ export async function lockExpense(tx: Prisma.TransactionClient, expenseId: strin
  * Takes a bucket's line hold: shared by every path that puts a line in the bucket, after that
  * path's expense locks; exclusive by the host while it makes the bucket a program bucket.
  */
-export async function lockBucketLines(tx: Prisma.TransactionClient, bucketId: number, mode: "shared" | "exclusive" = "shared"): Promise<void> {
+export async function lockBucketLines(tx: Tx, bucketId: number, mode: "shared" | "exclusive" = "shared"): Promise<void> {
   if (mode === "shared") await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock_shared(hashtext('expense.bucket'), ${bucketId}::int)`;
   else await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext('expense.bucket'), ${bucketId}::int)`;
 }
@@ -405,7 +405,7 @@ const IN_QUICKBOOKS = new Set(["POSTING", "CREATED", "MATCHED"]);
  * QuickBooks step's open holds and its unposted outbox row. Each clearing is audited. An expense
  * whose capital review has opened, or whose entry is already in QuickBooks, cannot go back.
  */
-async function clearStepsAfterOwnerApproval(tx: Prisma.TransactionClient, actor: Actor, expenseId: string, state: string, reason: string): Promise<void> {
+async function clearStepsAfterOwnerApproval(tx: Tx, actor: Actor, expenseId: string, state: string, reason: string): Promise<void> {
   const expense = (await tx.expense.findUnique({ where: { id: expenseId }, select: { qbMatchState: true, qbTxnId: true } }))!;
   if (IN_QUICKBOOKS.has(expense.qbMatchState) || expense.qbTxnId !== null) {
     throw new ServiceError(409, "The expense is already in QuickBooks; correct it there");
@@ -441,7 +441,7 @@ async function clearStepsAfterOwnerApproval(tx: Prisma.TransactionClient, actor:
  * `signoff_kept_frozen` naming the seats kept, unless the line's latest such row names the same seats.
  */
 export async function clearFrom(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   actor: Actor,
   expenseId: string,
   lineItemIds: number[] | null,

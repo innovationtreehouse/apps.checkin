@@ -45,15 +45,6 @@ describeDb("expenseRepository.listForOrg", () => {
   });
 });
 
-describeDb("expenseRepository.updateExpense", () => {
-  it("updates the specified field", async () => {
-    const id = await seedExpense({ state: "pending" });
-    await expenseRepo.updateExpense(id, { state: "owner_approval" });
-    const updated = await expenseRepo.findExpenseById(id, ORG);
-    expect(updated?.state).toBe("owner_approval");
-  });
-});
-
 describeDb("expenseRepository.listExpenseIdsByOrgAndState", () => {
   it("filters by both org and state", async () => {
     const pending = await seedExpense({ state: "pending" });

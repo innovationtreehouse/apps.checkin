@@ -1,6 +1,5 @@
 import { apply } from "@checkin/lifecycle";
-import type { Db } from "../db";
-import type { PrismaClient } from "../generated/prisma/client";
+import type { Client, Db } from "../db";
 import { expenseMachine, type ExpenseMove } from "../workflows/expense.machine";
 import { ServiceError } from "@checkin/component-kit";
 import { oweOutcomeNotice, owesOutcome, sendOutcomeNotices } from "./outcome-notices";
@@ -45,7 +44,7 @@ export interface TransitionOptions {
 }
 
 export interface AdvanceWorkflowOptions extends TransitionOptions {
-  db: PrismaClient;
+  db: Client;
 }
 
 /**

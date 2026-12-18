@@ -6,7 +6,7 @@
 import type * as lifecycle from "@checkin/lifecycle";
 import type { Equal, Expect } from "@checkin/lifecycle";
 import type { $Enums, Prisma } from "../generated/prisma/client";
-import type { Db } from "../db";
+import type { Tx } from "../db";
 import type { ExpenseState } from "../db/schema";
 import type { Actor } from "../lib/workflow-engine";
 
@@ -20,7 +20,7 @@ export interface StateAudit {
 }
 
 /** The expense client as the engine sees it. An expense's moves word their own audit rows. */
-export type ExpenseEngine = { typeMap: Prisma.TypeMap; tx: Db; actor: Actor; audit: never; record: StateAudit };
+export type ExpenseEngine = { typeMap: Prisma.TypeMap; tx: Tx; actor: Actor; audit: never; record: StateAudit };
 
 /** Every state, in the machine's order. */
 export const EXPENSE_STATES = [
@@ -44,7 +44,7 @@ export type _StatesAreTheSharedType = Expect<Equal<(typeof EXPENSE_STATES)[numbe
 export const FINAL_STATES = ["qb_complete", "qb_skipped", "rejected"] as const satisfies readonly ExpenseState[];
 
 /** Writes a move's audit row: the caller's wording, or the event and the states it left and entered. */
-async function writeExpenseAudit(tx: Db, move: lifecycle.Move<ExpenseEngine>): Promise<void> {
+async function writeExpenseAudit(tx: Tx, move: lifecycle.Move<ExpenseEngine>): Promise<void> {
   if (typeof move.entity !== "string") throw new Error(`An expense is keyed by its string id, not ${move.entity}.`);
   const entry = move.record ?? { action: move.event, valueBefore: move.from, valueAfter: move.to, lineItemId: null, notes: null };
   await tx.expenseAuditLog.create({
