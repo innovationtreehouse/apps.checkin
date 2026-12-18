@@ -7,7 +7,7 @@ export const describeDb = gate("RECEIPT_DATABASE_URL");
 
 /** Puts the matching receipts straight into `state`, as a fixture: outside tests only the machine moves one. */
 export function placeIn(where: Prisma.ReceiptDetailWhereInput, state: ReceiptState, also: Prisma.ReceiptDetailUncheckedUpdateManyInput = {}) {
-  return getPrisma().receiptDetail.updateMany({ where, data: { ...also, state, stage: state } });
+  return getPrisma().receiptDetail.updateMany({ where, data: { ...also, state, legacyState: state } });
 }
 
 /** The receipt client unsealed, for fixtures that create a receipt in a given state. */

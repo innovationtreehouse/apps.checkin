@@ -24,7 +24,7 @@ export type _ModelsSealed = Expect<Equal<Assignable<"ReceiptDetail" | "Receipt",
 
 // Every write method takes only the brand for each state column, in every arm of its data union.
 type Brand = WrittenOnlyByItsMachine | undefined;
-export type _StageBrand = Expect<Equal<[DetailArgs["update"]["data"]["stage"], DetailArgs["create"]["data"]["stage"]], [Brand, Brand]>>;
+export type _LegacyStateBrand = Expect<Equal<[DetailArgs["update"]["data"]["legacyState"], DetailArgs["create"]["data"]["legacyState"]], [Brand, Brand]>>;
 export type _UpdateBrand = Expect<Equal<DetailArgs["update"]["data"]["state"], Brand>>;
 export type _UpdateManyBrand = Expect<Equal<DetailArgs["updateMany"]["data"]["state"], Brand>>;
 export type _CreateBrand = Expect<Equal<DetailArgs["create"]["data"]["state"], Brand>>;

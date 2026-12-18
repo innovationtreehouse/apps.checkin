@@ -1,5 +1,4 @@
 import { apply, type ApplyOptions } from "@checkin/lifecycle";
-import type { ReceiptState } from "@checkin/receipt-types";
 import type { Prisma, Receipt, ReceiptDetail } from "../generated/prisma/client";
 import { db, type Db, type Tx, type ReceiptUpdate } from "../db";
 import { liveIds, withLivePeople } from "../lib/livePeople";
@@ -24,10 +23,10 @@ export class ReceiptStateConflictError extends Error {
 
 /**
  * A receipt and its details, flattened, without the file or its failure record (read on its own, for its own page),
- * without `ocrQueuedAt`, which only the drain's own query orders by, and without `stage`, the enum copy of `state`.
+ * without `ocrQueuedAt`, which only the drain's own query orders by, and without `legacyState`, the text copy of `state`.
  */
 type OmittedColumns = "fileBlob" | "fileKey" | "fileSize" | "donorSyncSeq" | "firstFailedAt" | "lastError";
-export type ReceiptRow = Omit<Receipt, OmittedColumns> & Omit<ReceiptDetail, "id" | "orgId" | "ocrQueuedAt" | "stage"> & { state: ReceiptState };
+export type ReceiptRow = Omit<Receipt, OmittedColumns> & Omit<ReceiptDetail, "id" | "orgId" | "ocrQueuedAt" | "legacyState">;
 
 const listShape = {
   omit: { fileBlob: true, fileKey: true, fileSize: true, donorSyncSeq: true, firstFailedAt: true, lastError: true },
@@ -37,13 +36,13 @@ const listShape = {
 function flatten(r: Omit<Receipt, OmittedColumns> & { details: ReceiptDetail | null }): ReceiptRow {
   const { details, ...core } = r;
   if (!details) throw new Error(`receipt ${r.id} has no details row`);
-  const { id: _id, orgId: _orgId, ocrQueuedAt: _queuedAt, stage: _stage, ...rest } = details;
-  return { ...core, ...rest, state: rest.state as ReceiptState };
+  const { id: _id, orgId: _orgId, ocrQueuedAt: _queuedAt, legacyState: _legacy, ...rest } = details;
+  return { ...core, ...rest };
 }
 
 /** What a move writes beside the state: the details columns, the receipt's own columns, and its audit row. */
 export interface ReceiptMove {
-  detail?: ApplyOptions<ReceiptEngine, "ReceiptDetail", "state" | "stage">["with"];
+  detail?: ApplyOptions<ReceiptEngine, "ReceiptDetail", "state" | "legacyState">["with"];
   core?: ReceiptUpdate;
   /** The move's audit row; null writes none. */
   audit: AuditEntry | null;
@@ -113,7 +112,7 @@ export const receiptRepo = {
       where,
       select: { id: true, uploadedByUserId: true, reimburseePersonId: true, details: { select: { state: true } } },
     });
-    return withLivePeople(rows.flatMap((r) => (r.details ? [{ id: r.id, uploadedByUserId: r.uploadedByUserId, reimburseePersonId: r.reimburseePersonId, state: r.details.state as ReceiptState }] : [])));
+    return withLivePeople(rows.flatMap((r) => (r.details ? [{ id: r.id, uploadedByUserId: r.uploadedByUserId, reimburseePersonId: r.reimburseePersonId, state: r.details.state }] : [])));
   },
 
   /**

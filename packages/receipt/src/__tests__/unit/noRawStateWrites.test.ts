@@ -1,7 +1,8 @@
 /**
  * The sealed client refuses a receipt's state columns through Prisma's model methods; raw
  * SQL is the one path it leaves open. No source file writes `receipt_details` with raw SQL
- * that names `state` or `stage`: a receipt moves only through its machine.
+ * that names either state column, `stage` (the `state` field) or `state` (the `legacyState`
+ * field): a receipt moves only through its machine.
  *
  * ponytail: a regex scan of each raw statement, not a SQL parser. Upgrade if a statement
  * builds its column list at runtime.

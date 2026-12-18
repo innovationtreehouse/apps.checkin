@@ -21,7 +21,7 @@ async function receiptIn(state: ReceiptState, opts: { receiptDate?: string; ende
   await unsealed().receipt.create({
     data: {
       id, orgId, uploadedByUserId: ALICE.id, fileKey, fileHash: randomUUID(), mimeType: "text/plain",
-      details: { create: { orgId, state, stage: state, receiptDate: opts.receiptDate ?? null } },
+      details: { create: { orgId, state, legacyState: state, receiptDate: opts.receiptDate ?? null } },
     },
   });
   if (opts.endedBy) await db.receiptAuditLog.create({ data: { receiptId: id, action: opts.endedBy[0], changedAt: opts.endedBy[1] } });

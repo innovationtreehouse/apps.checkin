@@ -18,7 +18,7 @@ async function makeReceipt(state: ReceiptState, opts: { orgId?: string; pushed?:
       fileHash: randomUUID(),
       mimeType: "text/plain",
       pushedAt: opts.pushed ? new Date() : null,
-      details: { create: { orgId, state, stage: state } },
+      details: { create: { orgId, state, legacyState: state } },
     },
   });
 }
