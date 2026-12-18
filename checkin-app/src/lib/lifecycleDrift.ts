@@ -203,7 +203,7 @@ async function recordDrift(violations: LifecycleViolation[]): Promise<number> {
     return fresh.length;
 }
 
-/** Each recorded off-diagram row as a Problems alert raised when first reported; Dismiss acknowledges it while it stays off-diagram. */
+/** Each recorded off-diagram row as a Problems alert raised when first reported; Dismiss acknowledges it until the next nightly run. */
 export async function driftProblemItems(): Promise<(StuckItem & { detail: string; alert: true })[]> {
     const rows = await prisma.lifecycleDriftReport.findMany({
         select: { model: true, key: true, invariant: true, firstReportedAt: true },
@@ -215,7 +215,7 @@ export async function driftProblemItems(): Promise<(StuckItem & { detail: string
         href: DRIFT_HREF,
         failedAt: r.firstReportedAt,
         alert: true as const,
-        detail: `Lifecycle drift: ${r.model} ${r.key} breaks invariant ${r.invariant}. Fix the record and the line clears after the next nightly run, or Dismiss to accept it while it stays off-diagram`,
+        detail: `Lifecycle drift: ${r.model} ${r.key} breaks invariant ${r.invariant}. Fix the record and the line clears after the next nightly run, or Dismiss to acknowledge it until the next nightly run`,
     }));
 }
 

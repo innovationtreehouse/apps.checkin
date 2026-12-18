@@ -458,10 +458,11 @@ describe("ProblemsBox", () => {
     renderWithProviders(<ProblemsBox />);
 
     fireEvent.click((await screen.findAllByRole("button", { name: "Dismiss" }))[2]);
+    fireEvent.change(screen.getByRole("textbox", { name: "Dismiss note" }), { target: { value: "Re-sent by hand" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
 
     await act(async () => {});
-    expect(dismissBodies(fetchFn)).toEqual([{ library: "receipt", step: "flow", id: "r9" }]);
+    expect(dismissBodies(fetchFn)).toEqual([{ library: "receipt", step: "flow", id: "r9", note: "Re-sent by hand" }]);
     expect(fetchFn.mock.calls.filter(([url]) => String(url).includes("config-health"))).toHaveLength(2);
     expect(notificationsStore.getState().notifications).toEqual([]);
   });
@@ -553,12 +554,43 @@ describe("ProblemsBox", () => {
     expect(notificationsStore.getState().notifications).toEqual([]);
   });
 
+  it("asks a failed step's note, and won't confirm until one is written", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const fetchFn = mockFetchJson({ "/api/system-status/config-health": { problems: { items: [stuck[2]], unread: [], notices: [] }, cronJobs: [] } });
+    renderWithProviders(<ProblemsBox />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    expect(screen.getByRole("textbox", { name: "Dismiss note" })).toHaveAttribute("placeholder", "Note: how it was handled");
+    expect(screen.getByRole("button", { name: "Confirm dismiss" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Dismiss note" }), { target: { value: "   " } });
+    expect(screen.getByRole("button", { name: "Confirm dismiss" })).toBeDisabled();
+    expect(dismissBodies(fetchFn)).toEqual([]);
+  });
+
+  it("names a flagged address's button for what it does, and clears it with no note", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const flagged = { library: "email addresses", id: "31", step: "undeliverable address", href: null, failedAt: "2026-11-03T12:00:00.000Z", alert: true, detail: "line" };
+    const fetchFn = mockFetchJson({
+      "/api/system-status/config-health": { problems: { items: [flagged], unread: [], notices: [] }, cronJobs: [] },
+      "/api/system-status/problems/dismiss": { results: [{ step: "undeliverable address", id: "31", ok: true }] },
+    });
+    renderWithProviders(<ProblemsBox />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Mark address good" }));
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm address good" }));
+
+    await act(async () => {});
+    expect(dismissBodies(fetchFn)).toEqual([{ library: "email addresses", step: "undeliverable address", id: "31" }]);
+  });
+
   it("shows a failed Dismiss as a red chip that stays, naming the item and why", async () => {
     setSession({ id: 1, isBoardMember: true });
     const fetchFn = mockFetchJson({ "/api/system-status/config-health": { problems: { items: [stuck[2]], unread: [], notices: [] }, cronJobs: [] } });
     renderWithProviders(<ProblemsBox />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Dismiss note" }), { target: { value: "Re-sent by hand" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
 
     await act(async () => {});

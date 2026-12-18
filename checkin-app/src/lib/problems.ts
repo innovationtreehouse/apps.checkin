@@ -24,8 +24,8 @@ export const RECEIPT_LIBRARY = "receipt";
 
 /**
  * One stuck item on the Problems list, named by the library that holds it, with a line saying what it is where the library gives one.
- * An `alert` is a raised condition rather than a failed step: nothing to retry, so it offers Dismiss only, and the daily email lists it
- * by its line from when it is raised.
+ * An `alert` is a raised condition rather than a failed step: nothing to retry, so it offers Dismiss only, a dismissal acknowledges it
+ * until the next daily check, and the daily email lists it by its line from when it is raised.
  */
 export interface Problem extends StuckItem {
     library: string;
@@ -48,7 +48,7 @@ type Dismiss = (tx: TxClient, item: { id: string; step: string; failedAt: Date }
 async function retryOutbox(item: { id: string; step: string }, by: ProblemRetrier): Promise<void> {
     const notOwed = await outreachNotOwed(item.id);
     if (notOwed) {
-        await dismissProblem({ library: OUTBOX_LIBRARY, ...item }, { userId: by.userId });
+        await dismissProblem({ library: OUTBOX_LIBRARY, ...item }, { userId: by.userId }, notOwed);
         throw new RetryDismissed(notOwed);
     }
     await retryOutboxEmail(item);
@@ -315,20 +315,25 @@ export async function retryProblem({ library, step, id }: { library: string; ste
 type ProblemDismisser = { userId: number };
 
 /**
- * Takes one listed item off the Problems list until it fails again: the dismissal, with the optional note, is kept
- * against the item's current `failedAt`, with its PROBLEM_DISMISS audit row in the same transaction. An item not
+ * Takes one listed item off the Problems list, kept against the item's current `failedAt`, with its PROBLEM_DISMISS
+ * audit row in the same transaction. A failed step goes until it fails again and needs a note saying how it was
+ * handled (400 without one); an alert is acknowledged until the next daily check, its note optional. An item not
  * listed now, already dismissed included, answers 404.
  */
 export async function dismissProblem({ library, step, id }: { library: string; step: string; id: string }, by: ProblemDismisser, note?: string): Promise<void> {
     const source = SOURCES.find((s) => s.library === library && isWired(s));
     if (!source) throw new ServiceError(404, "No such library on the Problems list");
-    const [item] = await withoutDismissed((await source.read()).filter((i) => i.step === step && i.id === id).map((i) => ({ ...i, library })));
+    const since = await acknowledgedSince(new Date());
+    const [item] = await withoutDismissed((await source.read()).filter((i) => i.step === step && i.id === id).map((i) => ({ ...i, library })), since);
     if (!item) throw new ServiceError(404, "No such item on the Problems list");
+    if (!item.alert && !note?.trim()) throw new ServiceError(400, "Dismissing a failed step needs a note saying how it was handled");
     await prisma.$transaction(async (tx) => {
-        const { count } = await tx.problemDismissal.createMany({
-            data: [{ library, step, itemId: id, failedAt: item.failedAt, dismissedById: by.userId, note }],
-            skipDuplicates: true,
-        });
+        const key = { library, step, itemId: id, failedAt: item.failedAt };
+        // An alert listed again after the daily check already has a row: the new acknowledgement restamps it.
+        const renewed = item.alert
+            ? (await tx.problemDismissal.updateMany({ where: { ...key, dismissedAt: { lte: since } }, data: { dismissedById: by.userId, dismissedAt: new Date(), note: note ?? null } })).count
+            : 0;
+        const count = renewed || (await tx.problemDismissal.createMany({ data: [{ ...key, dismissedById: by.userId, note }], skipDuplicates: true })).count;
         // A concurrent press dismissed it first, and wrote the audit row.
         if (count === 0) throw new ServiceError(404, "No such item on the Problems list");
         await recordAudit(tx, personActor(by.userId), {
@@ -343,29 +348,47 @@ export async function dismissProblem({ library, step, id }: { library: string; s
 }
 
 /** What a dismissal is keyed by: the item's library, step and id, and the `failedAt` it was listed with. */
-export type DismissalKey = Pick<Problem, "library" | "step" | "id" | "failedAt">;
+export type DismissalKey = Pick<Problem, "library" | "step" | "id" | "failedAt" | "alert">;
 
-/** The items no person has dismissed at their current `failedAt`, in order. */
-export async function withoutDismissed<T extends DismissalKey>(items: T[]): Promise<T[]> {
-    if (items.length === 0) return items;
-    const dismissed = await prisma.problemDismissal.findMany({
-        where: { OR: items.map((i) => ({ library: i.library, step: i.step, itemId: i.id, failedAt: i.failedAt })) },
-        select: { library: true, step: true, itemId: true, failedAt: true },
-    });
-    const key = (library: string, step: string, id: string, failedAt: Date) => JSON.stringify([library, step, id, failedAt.getTime()]);
-    const hidden = new Set(dismissed.map((d) => key(d.library, d.step, d.itemId, d.failedAt)));
-    return items.filter((i) => !hidden.has(key(i.library, i.step, i.id, i.failedAt)));
+/**
+ * Since when an alert's acknowledgement still hides it: the start of the latest daily check (the nightly run), or
+ * a day before `now` when that is later, so a nightly run that stops running cannot keep a condition hidden.
+ */
+export async function acknowledgedSince(now: Date): Promise<Date> {
+    const latest = await prisma.cronRunLog.findFirst({ where: { job: "nightly" }, orderBy: { startedAt: "desc" }, select: { startedAt: true } });
+    return new Date(Math.max(latest?.startedAt.getTime() ?? 0, now.getTime() - DAY_MS));
 }
 
 /**
- * Every stuck item across the receipt flow and membership that no person has dismissed, oldest first, and the
+ * The items no person has dismissed at their current `failedAt`, in order. An alert's dismissal hides it only when
+ * made after `since` (read by `acknowledgedSince` when not given), so a condition still true is listed again.
+ */
+export async function withoutDismissed<T extends DismissalKey>(items: T[], since?: Date): Promise<T[]> {
+    if (items.length === 0) return items;
+    const dismissed = await prisma.problemDismissal.findMany({
+        where: { OR: items.map((i) => ({ library: i.library, step: i.step, itemId: i.id, failedAt: i.failedAt })) },
+        select: { library: true, step: true, itemId: true, failedAt: true, dismissedAt: true },
+    });
+    if (dismissed.length === 0) return items;
+    const acknowledgedAfter = items.some((i) => i.alert) ? (since ?? (await acknowledgedSince(new Date()))).getTime() : 0;
+    const key = (library: string, step: string, id: string, failedAt: Date) => JSON.stringify([library, step, id, failedAt.getTime()]);
+    const dismissedAt = new Map(dismissed.map((d) => [key(d.library, d.step, d.itemId, d.failedAt), d.dismissedAt.getTime()]));
+    return items.filter((i) => {
+        const at = dismissedAt.get(key(i.library, i.step, i.id, i.failedAt));
+        return at === undefined || (i.alert === true && at <= acknowledgedAfter);
+    });
+}
+
+/**
+ * Every stuck item across the receipt flow and membership that no person has dismissed (an alert: acknowledged
+ * after `acknowledgedSince`, read from the nightly runs unless given), oldest first, and the
  * count lines (`notices`): the libraries' own, failed email sends (with `forPage`, every one not marked resolved;
  * otherwise those in `emailWindow`, the day before `now` unless given, and those older still not marked resolved), the Shopify reader's, unpaid Shopify payouts, and agreement files failing the nightly check, plus the
  * page-only lines when `forPage` is set. A source whose read fails is named in `unread`.
  */
 export async function getProblems(
     now = new Date(),
-    { forPage = false, emailWindow = lastDay(now) }: { forPage?: boolean; emailWindow?: EmailWindow } = {},
+    { forPage = false, emailWindow = lastDay(now), acknowledgedSince: since }: { forPage?: boolean; emailWindow?: EmailWindow; acknowledgedSince?: Date } = {},
 ): Promise<{ items: Problem[]; unread: string[]; notices: Notice[] }> {
     const sources = SOURCES.filter(isWired);
     const countSources = forPage ? [...COUNT_SOURCES, ...PAGE_ONLY_COUNT_SOURCES] : COUNT_SOURCES;
@@ -389,7 +412,7 @@ export async function getProblems(
             unread.push(library);
         }
     });
-    const listed = await withoutDismissed(items);
+    const listed = await withoutDismissed(items, since ?? (await acknowledgedSince(now)));
     listed.sort((a, b) => a.failedAt.getTime() - b.failedAt.getTime());
     return { items: listed, unread, notices };
 }
@@ -479,7 +502,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[
             return lastDay(runStartedAt);
         });
         const [{ items, unread, notices }, jobs, quickBooks, timeZone] = await Promise.all([
-            getProblems(now, { emailWindow }),
+            getProblems(now, { emailWindow, acknowledgedSince: runStartedAt }),
             getCronJobStatuses(),
             quickBooksPostingLines(),
             resolveDisplayTimezone(),
