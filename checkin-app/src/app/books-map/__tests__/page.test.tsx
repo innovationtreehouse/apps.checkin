@@ -33,6 +33,7 @@ beforeEach(() => {
   fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input.toString();
     if (url.startsWith("/api/finance/quickbooks/catch-up")) return jsonResponse(200, catchUp(init));
+    if (url.startsWith("/api/finance/quickbooks/aging")) return jsonResponse(200, { thresholdDays: 7, aged: [] });
     if (init?.method) return write();
     if (url.includes("/quickbooks-classes")) return jsonResponse(200, [{ id: "9003", name: "Programs:Robotics", active: true }]);
     if (url.includes("/quickbooks-accounts")) return jsonResponse(200, [
