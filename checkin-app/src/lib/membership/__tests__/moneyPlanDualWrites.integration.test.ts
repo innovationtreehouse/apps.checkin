@@ -254,7 +254,7 @@ describe('money and plan dual writes', () => {
         await recordRefund(processId, boardId, 'refunded after the denial');
         await expectCopiesAgree(processId);
         const [payment] = await paymentsOf(processId);
-        expect(payment).toMatchObject({ state: 'REFUNDED', refundOwedAt: owed.refundOwedAt });
+        expect(payment).toMatchObject({ state: 'REFUNDED', refundOwedAt: null });
     });
 
     it('a denied household is restored only after its refund, and its application derives the status it stores', async () => {

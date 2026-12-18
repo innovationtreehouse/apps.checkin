@@ -91,7 +91,7 @@ export async function recordNonPayingRow(tx: TxClient, row: NonPayingRow): Promi
 type Refund = { refundedAt: Date; refundedBy: AuditActor; refundSource: RefundSource; refundReason: string };
 
 /**
- * Records a refund on the application's unrefunded paying row. Returns false when it has
+ * Records a refund on the application's unrefunded paying row, which then owes nothing. Returns false when it has
  * none: a payment old code recorded during a deploy, which the drift heal fills in.
  */
 export async function refundPayingRow(tx: TxClient, processId: number, refund: Refund): Promise<boolean> {
@@ -102,6 +102,7 @@ export async function refundPayingRow(tx: TxClient, processId: number, refund: R
             refundedById: await livePersonId(tx, refund.refundedBy),
             refundSource: refund.refundSource,
             refundReason: refund.refundReason,
+            refundOwedAt: null,
         },
     });
     return count > 0;
