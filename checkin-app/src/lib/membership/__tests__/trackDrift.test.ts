@@ -124,6 +124,11 @@ describe("classifyTrackRow", () => {
         expect(classifyTrackRow(paid, { ...facts, reversalUnrecorded: true })).toEqual(["reversal-not-in-ledger"]);
     });
 
+    it("gives a cleared application held for its unrecorded reversal one line, not a status line too", () => {
+        const held: TrackRow = { ...waiting, status: "PENDING_BG_CLEARANCE", derivedStatus: "ACTIVE", paidAt: T, checkGate: "CLEARED" };
+        expect(classifyTrackRow(held, { ...facts, expectedGate: "CLEARED", reversalUnrecorded: true })).toEqual(["reversal-not-in-ledger"]);
+    });
+
     it("lists a manual payment marked reversed by an earlier order as known", () => {
         const paid: TrackRow = { ...waiting, status: "PENDING_BG_CLEARANCE", derivedStatus: "PENDING_BG_CLEARANCE", paidAt: T, paymentReversedAt: T };
         expect(classifyTrackRow(paid, { ...facts, orderReversed: true, manualPaying: true })).toEqual(["known-manual-payment-on-reversed-order"]);

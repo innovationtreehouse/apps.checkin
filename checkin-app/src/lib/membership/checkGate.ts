@@ -100,12 +100,19 @@ export async function refreshAllCheckGates(): Promise<void> {
  * null when it was blocked by something other than a check review (a household
  * attestation).
  */
-export async function recordedBlock(db: DbClient, processId: number): Promise<{ reviewIds: number[]; from: Prisma.JsonValue | undefined } | null> {
+export async function recordedBlock(db: DbClient, processId: number): Promise<RecordedBlock | null> {
     const rows = await db.auditLog.findMany({
         where: { tableName: "OrgMembershipProcess", affectedEntityId: processId },
         orderBy: { id: "desc" },
         select: { oldData: true, newData: true },
     });
+    return recordedBlockFrom(rows);
+}
+
+export type RecordedBlock = { reviewIds: number[]; from: Prisma.JsonValue | undefined };
+
+/** `recordedBlock` over one application's audit rows, newest first. */
+export function recordedBlockFrom(rows: readonly { oldData: Prisma.JsonValue | null; newData: Prisma.JsonValue | null }[]): RecordedBlock | null {
     const ids: number[] = [];
     for (const row of rows) {
         const recorded = jsonField(row.newData, "blockingReviewIds");

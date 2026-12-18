@@ -43,7 +43,8 @@ describe("LifecycleDriftPanel", () => {
     mockFetchJson({ [ROUTE]: { violations: [accepted, info], scanned: 40 } });
     renderWithProviders(<LifecycleDriftPanel />);
 
-    expect(await screen.findByText(/No off-diagram rows/)).toBeInTheDocument();
+    expect(await screen.findByText(/Nothing needs a human. The 2 finding\(s\) below are listed for reading and are not counted./)).toBeInTheDocument();
+    expect(screen.queryByText(/No off-diagram rows/)).not.toBeInTheDocument();
     expect(screen.getByText("Accepted (1)")).toBeInTheDocument();
     expect(screen.getByText("For information (1)")).toBeInTheDocument();
     expect(screen.queryByText(/Known \(/)).not.toBeInTheDocument();

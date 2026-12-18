@@ -70,12 +70,17 @@ export function LifecycleDriftPanel() {
   const { violations, scanned } = data;
   const needHuman = violations.filter((v) => onProblems(v.tier));
   const gateItems = needHuman.filter((v) => v.tier === "gate").length;
+  const listedCount = violations.length - needHuman.length;
 
   return (
     <Stack>
       {needHuman.length === 0 ? (
         <Card withBorder radius="md" padding="lg">
-          <Text c="green">● No off-diagram rows — every lifecycle row validates clean.</Text>
+          <Text c="green">
+            {listedCount === 0
+              ? "● No off-diagram rows — every lifecycle row validates clean."
+              : `● Nothing needs a human. The ${listedCount} finding(s) below are listed for reading and are not counted.`}
+          </Text>
           <Text size="sm" c="dimmed" mt="xs">
             Scanned {scanned} enrollment / membership rows against the state-machine invariants and the application tracks.
             The nightly reconciler auto-heals stranded holds and reports the rest here.

@@ -13,6 +13,7 @@ import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '
 import { scanTrackDrift } from '@/lib/membership/trackDrift';
 import { DRIFT_LIBRARY, driftProblemItems, runLifecycleReconcile } from '@/lib/lifecycleDrift';
 import type { TrackDriftClass } from '@/lib/lifecycleDriftClasses';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 
 const TAG = 'track-drift-test';
 const T = new Date('2026-11-01T12:00:00Z');
@@ -45,6 +46,7 @@ const waiting = (f: Family): Prisma.OrgMembershipProcessUncheckedCreateInput => 
     kind: 'INITIAL',
     status: 'PENDING_EXTERNAL_ACTION',
     orgMembershipId: f.orgMembershipId,
+    membershipYear: TEST_MEMBERSHIP_YEAR,
     submittedAt: T,
     checkGate: 'NOT_STARTED',
 });
@@ -161,7 +163,7 @@ describe('application-track drift report', () => {
 
     it('agreement-signed-without-time: an agreement marked signed with no signing time', async () => {
         const f = await family();
-        const id = await seed({ kind: 'PERSON_AGREEMENT', status: 'ACTIVE', subjectPersonId: f.adultId });
+        const id = await seed({ kind: 'PERSON_AGREEMENT', status: 'ACTIVE', subjectPersonId: f.adultId, membershipYear: TEST_MEMBERSHIP_YEAR });
         expect(await classesOf(id)).toEqual(['agreement-signed-without-time']);
     });
 
@@ -182,7 +184,7 @@ describe('application-track drift report', () => {
     it('accepted-blocked-before-submit: unsubmitted, the household holding a rejected review', async () => {
         const f = await family();
         await seed({ kind: 'PERSON_BG', status: 'BLOCKED', subjectPersonId: f.adultId, blockedAt: T });
-        const id = await seed({ kind: 'INITIAL', status: 'INTAKE', orgMembershipId: f.orgMembershipId, checkGate: 'BLOCKED' });
+        const id = await seed({ kind: 'INITIAL', status: 'INTAKE', orgMembershipId: f.orgMembershipId, membershipYear: TEST_MEMBERSHIP_YEAR, checkGate: 'BLOCKED' });
         expect(await classesOf(id)).toEqual(['accepted-blocked-before-submit']);
     });
 
@@ -195,7 +197,7 @@ describe('application-track drift report', () => {
         const shopifyOrderId = await order();
         await fixtureClient.orderReversal.create({ data: { shopifyOrderId, kind: 'REFUND' } });
         const id = await seed({ ...held(await family()), shopifyOrderId, paymentReversedAt: T });
-        await fixtureClient.membershipPayment.create({ data: { processId: id, kind: 'BOARD_GRANT', membershipYear: 2026, recordedAt: T, paying: true } });
+        await fixtureClient.membershipPayment.create({ data: { processId: id, kind: 'BOARD_GRANT', membershipYear: TEST_MEMBERSHIP_YEAR, recordedAt: T, paying: true } });
         expect(await classesOf(id)).toEqual(['known-manual-payment-on-reversed-order']);
     });
 

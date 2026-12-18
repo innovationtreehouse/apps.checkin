@@ -1,6 +1,6 @@
 import type { CheckGate, CloseReason, OrgMembershipProcessKind, OrgMembershipProcessStatus } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
-import { householdCheckGate, recordedBlock } from "@/lib/membership/checkGate";
+import { householdCheckGate, recordedBlockFrom } from "@/lib/membership/checkGate";
 import { jsonField } from "@/lib/membership/checkStanding";
 import { REVERSAL_KINDS } from "@/lib/finance/reconcile/exceptions";
 import type { TrackDriftClass } from "@/lib/lifecycleDriftClasses";
@@ -99,7 +99,7 @@ function householdTrackHits(row: TrackRow, facts: TrackFacts): TrackDriftClass[]
 }
 
 /** A stored status the derivation disagrees with, by the class that explains it; null when it agrees or the row is accepted as is. */
-function statusHit(row: TrackRow, trackHits: number): TrackDriftClass | null {
+function statusHit(row: TrackRow, explained: number): TrackDriftClass | null {
     if (row.derivedStatus === row.status) return null;
     const household = HOUSEHOLD_KINDS.includes(row.kind);
     if (household && LEGACY_HOUSEHOLD_STEPS.includes(row.status)) return "legacy-status";
@@ -108,8 +108,8 @@ function statusHit(row: TrackRow, trackHits: number): TrackDriftClass | null {
     if (household && row.derivedStatus === "PENDING_REFUND" && row.status !== "ARCHIVED") return null;
     if (BEFORE_SUBMIT.includes(row.status) && row.checkGate === "BLOCKED" && row.derivedStatus === "BLOCKED") return "accepted-blocked-before-submit";
     if (row.status === "PENDING_PAYMENT" && row.checkGate === "NOT_STARTED" && row.derivedStatus === "PENDING_EXTERNAL_ACTION") return "accepted-check-fell-back";
-    // A track column that disagrees already explains the status, and is listed on its own.
-    return trackHits > 0 ? null : "status-disagrees";
+    // A track column that disagrees, or an unrecorded reversal, already explains the status and is listed on its own.
+    return explained > 0 ? null : "status-disagrees";
 }
 
 /** Every class one row falls in. */
@@ -137,14 +137,14 @@ export function classifyTrackRow(row: TrackRow, facts: TrackFacts = NO_FACTS): T
     if (row.kind === "PERSON_BG" && (row.status === "BLOCKED") !== (row.blockedAt !== null)) tracks.push("track-blocked-at");
     hits.push(...tracks);
 
-    if (household && facts.reversalUnrecorded) hits.push("reversal-not-in-ledger");
+    const unrecorded = household && facts.reversalUnrecorded;
+    if (unrecorded) hits.push("reversal-not-in-ledger");
     if (household && row.paidAt !== null && facts.orderReversed && facts.manualPaying) hits.push("known-manual-payment-on-reversed-order");
-    const status = statusHit(row, tracks.length);
+    const status = statusHit(row, tracks.length + (unrecorded ? 1 : 0));
     return status ? [...hits, status] : hits;
 }
 
 export type TrackFinding = { processId: number; status: OrgMembershipProcessStatus; cls: TrackDriftClass };
-
 
 /**
  * Households with a change in the last `IN_FLIGHT_MS`: an audit row on one of their
@@ -156,7 +156,7 @@ async function recentlyChanged(db: DbClient, now: Date): Promise<{ households: S
         where: { tableName: "OrgMembershipProcess", timestamp: { gte: new Date(now.getTime() - IN_FLIGHT_MS) } },
         select: { affectedEntityId: true },
     });
-    const processes = new Set(recent.flatMap((a) => (a.affectedEntityId === null ? [] : [a.affectedEntityId])));
+    const processes = new Set(recent.map((a) => a.affectedEntityId));
     const reviews = processes.size === 0 ? [] : await db.orgMembershipProcess.findMany({
         where: { id: { in: [...processes] }, kind: "PERSON_BG" },
         select: { requestedForHouseholdId: true, subjectPerson: { select: { householdId: true } } },
@@ -165,15 +165,21 @@ async function recentlyChanged(db: DbClient, now: Date): Promise<{ households: S
     return { households, processes };
 }
 
-/** The ids of `ids` with an audit row that moved them to a step past intake. */
-async function leftIntakeIds(db: DbClient, ids: number[]): Promise<Set<number>> {
-    if (ids.length === 0) return new Set();
+/**
+ * For blocked applications, read in one query: the ones an audit row moved to a step
+ * past intake, and the ones whose block is a check review's rejection.
+ */
+async function blockedFacts(db: DbClient, ids: number[]): Promise<{ leftIntake: Set<number>; reviewBlock: Set<number> }> {
+    if (ids.length === 0) return { leftIntake: new Set(), reviewBlock: new Set() };
     const rows = await db.auditLog.findMany({
         where: { tableName: "OrgMembershipProcess", affectedEntityId: { in: ids } },
-        select: { affectedEntityId: true, newData: true },
+        orderBy: { id: "desc" },
+        select: { affectedEntityId: true, oldData: true, newData: true },
     });
     const past = (value: unknown) => AFTER_SUBMIT.some((s) => s === value);
-    return new Set(rows.flatMap((r) => (r.affectedEntityId !== null && past(jsonField(r.newData, "status")) ? [r.affectedEntityId] : [])));
+    const leftIntake = new Set(rows.flatMap((r) => (past(jsonField(r.newData, "status")) ? [r.affectedEntityId] : [])));
+    const reviewBlock = new Set(ids.filter((id) => recordedBlockFrom(rows.filter((r) => r.affectedEntityId === id)) !== null));
+    return { leftIntake, reviewBlock };
 }
 
 /**
@@ -225,9 +231,19 @@ export async function scanTrackDrift(db: DbClient, now: Date = new Date()): Prom
         select: { processId: true },
     });
     const manualPaying = new Set(manual.map((m) => m.processId));
-    const blockedIds = household.filter((r) => r.status === "BLOCKED").map((r) => r.id);
-    const leftIntake = await leftIntakeIds(db, blockedIds);
+    const blocked = await blockedFacts(db, household.filter((r) => r.status === "BLOCKED").map((r) => r.id));
     const changed = await recentlyChanged(db, now);
+    // A gate depends on the household and the year it is judged for; a blocked application also reads its own block.
+    const gates = new Map<string, CheckGate>();
+    const gateOf = async (householdId: number, row: (typeof rows)[number]): Promise<CheckGate> => {
+        if (row.status === "BLOCKED") return householdCheckGate(db, householdId, row);
+        const key = `${householdId}|${row.kind}|${row.appliesToYear}|${row.membershipYear}`;
+        const known = gates.get(key);
+        if (known) return known;
+        const gate = await householdCheckGate(db, householdId, row);
+        gates.set(key, gate);
+        return gate;
+    };
 
     const findings: TrackFinding[] = [];
     for (const row of rows) {
@@ -241,9 +257,9 @@ export async function scanTrackDrift(db: DbClient, now: Date = new Date()): Prom
             const judged = householdId !== null && !householdDenied && row.status !== "ACTIVE" && !inFlight;
             facts = {
                 householdDenied,
-                expectedGate: judged ? await householdCheckGate(db, householdId, row) : null,
-                leftIntake: leftIntake.has(row.id),
-                reviewBlock: row.status === "BLOCKED" && !inFlight && (await recordedBlock(db, row.id)) !== null,
+                expectedGate: judged ? await gateOf(householdId, row) : null,
+                leftIntake: blocked.leftIntake.has(row.id),
+                reviewBlock: blocked.reviewBlock.has(row.id),
                 orderReversed,
                 reversalUnrecorded: row.paidAt !== null && order !== null && !orderReversed && reportedReversed.has(order),
                 manualPaying: manualPaying.has(row.id),

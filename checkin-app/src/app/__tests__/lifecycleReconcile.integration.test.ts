@@ -234,7 +234,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         await dismissProblem({ library: DRIFT_LIBRARY, step: 'intake-is-unpaid', id: `process ${id}` }, { userId: selfId }, 'Known legacy row');
 
         const listed = await withoutDismissed((await driftProblemItems()).map((i) => ({ ...i, library: DRIFT_LIBRARY })));
-        expect(listed.map((i) => i.id)).not.toContain(`process ${id}`);
+        expect(listed.filter((i) => i.step === 'intake-is-unpaid').map((i) => i.id)).not.toContain(`process ${id}`);
         const { violations } = await scanLifecycleViolations();
         const [mine] = (await withAcknowledgements(violations)).filter((v) => v.key === `process ${id}` && v.invariant === 'intake-is-unpaid');
         expect(mine.acknowledgement).toMatchObject({ by: 'LCR Self', note: 'Known legacy row' });
