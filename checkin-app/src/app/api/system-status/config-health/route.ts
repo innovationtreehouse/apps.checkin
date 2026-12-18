@@ -11,6 +11,7 @@ import { getReceiptMailboxHealth } from "@/lib/receipt/mailboxHealth";
 import { getShopifyScopeHealth } from "@/lib/shopify/accessScopes";
 import { leaderlessProgramsCheck } from "@/lib/programs/leaderlessCheck";
 import { statusValuesCheck } from "@/lib/statusValuesCheck";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 export const dynamic = "force-dynamic";
 
@@ -35,7 +36,7 @@ export const dynamic = "force-dynamic";
  *                  (lib/problems.ts), with its page-only lines. Rides here for the same reason.
  */
 export const GET = withAuth({}, async (_req, auth) => {
-    if (!(auth.user.isSysadmin || auth.user.isBoardMember)) return apiError("Forbidden", 403);
+    if (!hasAnyRole(auth.user, SYSADMIN_OR_BOARD)) return apiError("Forbidden", 403);
     const [settings, quickBooks, mailbox, shopifyScopes, agreementVersions, leaderless, statusValues, cronJobs, problems] = await Promise.all([
         prisma.boardSettings.findUnique({ where: { id: 1 }, select: REQUIRED_EMAIL_SELECT }),
         getQuickBooksHealth(),

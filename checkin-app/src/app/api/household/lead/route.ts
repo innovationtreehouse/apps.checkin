@@ -10,10 +10,11 @@ import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 /** A board member or sysadmin acting on a household other than their own. */
 function actsFromOps(user: { isSysadmin: boolean; isBoardMember: boolean; householdId: number | null } | null, targetHouseholdId: number | null): boolean {
-    return !!user && (user.isSysadmin || user.isBoardMember) && user.householdId !== targetHouseholdId;
+    return !!user && hasAnyRole(user, SYSADMIN_OR_BOARD) && user.householdId !== targetHouseholdId;
 }
 
 /** The actor shares the target's household, found under its lock; recorded after the rollback. */
@@ -54,9 +55,9 @@ export const POST = withAuth(
             // Board members and sysadmins set a lead on any household but their own (e.g.
             // fixing a leadless household imported without a primary contact); the
             // self-grant check below refuses, and records, an attempt on their own.
-            const isPrivileged = !!user?.isSysadmin || !!user?.isBoardMember;
+            const isSysAdminOrBoard = hasAnyRole(user ?? undefined, SYSADMIN_OR_BOARD);
             const isLeadOfTarget = !!user?.isHouseholdLead && user.householdId === targetHouseholdId;
-            if (!isPrivileged && !isLeadOfTarget) {
+            if (!isSysAdminOrBoard && !isLeadOfTarget) {
                 return apiError("Only household leads, board members, or sysadmins can promote household members", 403);
             }
 
@@ -152,11 +153,11 @@ export const DELETE = withAuth(
 
             // Board members and sysadmins remove a lead on any household but their own;
             // in their own household only a lead does.
-            const isPrivileged = actsFromOps(user, targetHouseholdId);
+            const actsAsOps = actsFromOps(user, targetHouseholdId);
             const isLeadOfTarget = !!user?.isHouseholdLead && user.householdId === targetHouseholdId;
-            if (!isPrivileged && !isLeadOfTarget) {
-                const staff = !!user?.isSysadmin || !!user?.isBoardMember;
-                return apiError(staff ? OWN_HOUSEHOLD_LEAD_REMOVAL : "Only household leads, board members, or sysadmins can remove leads", 403);
+            if (!actsAsOps && !isLeadOfTarget) {
+                const isSysAdminOrBoard = hasAnyRole(user ?? undefined, SYSADMIN_OR_BOARD);
+                return apiError(isSysAdminOrBoard ? OWN_HOUSEHOLD_LEAD_REMOVAL : "Only household leads, board members, or sysadmins can remove leads", 403);
             }
 
             // Locked demote: refuses to drop the household's last lead, and

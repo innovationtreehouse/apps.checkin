@@ -15,6 +15,7 @@ import type { TxClient } from "@/lib/db-client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { formatDate } from "@/lib/time";
 import { PAST_EVENT_CODE } from "@/lib/programs/eventRefusalCodes";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 export interface EventEditor {
     id: number;
@@ -49,7 +50,7 @@ export async function loadEventEditContext(eventId: number, actor: EventEditor):
     return {
         event,
         actorId: actor.id,
-        isSysAdminOrBoard: actor.isSysadmin || actor.isBoardMember,
+        isSysAdminOrBoard: hasAnyRole(actor, SYSADMIN_OR_BOARD),
         isLeadMentor: event.program?.leadMentorId === actor.id,
         isCoreVolunteer: event.program?.volunteers?.some(v => v.personId === actor.id && v.isCore) || false,
     };

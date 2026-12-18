@@ -11,6 +11,7 @@ import { ScrollableTabsList } from '@/components/ui/ScrollableTabsList';
 import { PageLoader } from "@/components/ui/PageLoader";
 import { personQueryMatcher } from "@/lib/searchId";
 import { isSafetyGuideUrl } from "@/lib/safetyGuide";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 type Tool = {
   id: number;
@@ -133,11 +134,11 @@ function GrantForm({
 
 // ---- Tools tab ----
 
-function ToolsTab({ tools, members, isAdmin, isCertifier }: {
+function ToolsTab({ tools, members, isSysAdminOrBoard, mayCertify }: {
   tools: Tool[];
   members: Member[];
-  isAdmin: boolean;
-  isCertifier: boolean;
+  isSysAdminOrBoard: boolean;
+  mayCertify: boolean;
 }) {
   const [expanded, setExpanded] = useState<number | null>(null);
   const { data: certsAnswer, error: certsError, reload: reloadCerts } = useLoad<Certification[]>(expanded === null ? null : `/api/shop/certifications?toolId=${expanded}`);
@@ -207,12 +208,12 @@ function ToolsTab({ tools, members, isAdmin, isCertifier }: {
                 ) : (
                   <Text size="sm" c="dimmed">No guide</Text>
                 )}
-                {isAdmin && (
+                {isSysAdminOrBoard && (
                   <Button size="compact-xs" variant="default" onClick={(e) => { e.stopPropagation(); setEditingGuide({ id: tool.id, value: tool.safetyGuide ?? '' }); }}>
                     Edit guide
                   </Button>
                 )}
-                {isAdmin && (
+                {isSysAdminOrBoard && (
                   <Button size="compact-xs" variant="default" onClick={(e) => { e.stopPropagation(); setRenaming({ id: tool.id, current: tool.name, value: tool.name }); }}>
                     Rename
                   </Button>
@@ -238,10 +239,10 @@ function ToolsTab({ tools, members, isAdmin, isCertifier }: {
                           ))}
                         </Stack>
                       )}
-                      {isCertifier && (
+                      {mayCertify && (
                         <>
                           <GrantForm tools={tools} members={members} prefillToolId={tool.id}
-                            canGrantCertifier={isAdmin}
+                            canGrantCertifier={isSysAdminOrBoard}
                             saving={grantSaving} setSaving={setGrantSaving} />
                         </>
                       )}
@@ -275,7 +276,7 @@ function ToolsTab({ tools, members, isAdmin, isCertifier }: {
 
 // ---- By Person tab ----
 
-function PersonTab({ members, tools, isCertifier, isAdmin }: { members: Member[]; tools: Tool[]; isCertifier: boolean; isAdmin: boolean }) {
+function PersonTab({ members, tools, mayCertify, isSysAdminOrBoard }: { members: Member[]; tools: Tool[]; mayCertify: boolean; isSysAdminOrBoard: boolean }) {
   const [expanded, setExpanded] = useState<number | null>(null);
   const { data: certsAnswer, error: certsError, reload: reloadCerts } = useLoad<Certification[]>(expanded === null ? null : `/api/shop/certifications?personId=${expanded}`);
   const certs = certsAnswer ?? [];
@@ -322,10 +323,10 @@ function PersonTab({ members, tools, isCertifier, isAdmin }: { members: Member[]
                           ))}
                         </Stack>
                       )}
-                      {isCertifier && (
+                      {mayCertify && (
                         <>
                           <GrantForm tools={tools} members={members} prefillMemberId={member.id}
-                            canGrantCertifier={isAdmin}
+                            canGrantCertifier={isSysAdminOrBoard}
                             saving={grantSaving} setSaving={setGrantSaving} />
                         </>
                       )}
@@ -488,16 +489,14 @@ export function ToolManagementPanel() {
 
   // Role gate stays inline: this renders a Forbidden alert (not a redirect),
   // so useRequireRole can only own the generic sign-in gate above.
-  const isSysadmin = user?.isSysadmin;
-  const isBoardMember = user?.isBoardMember;
-  const isAdmin = isSysadmin || isBoardMember;
+  const isSysAdminOrBoard = hasAnyRole(user, SYSADMIN_OR_BOARD);
 
   const isKeyholder = user?.isKeyholder;
   const hasCertifierAuth = (user?.toolStatuses ?? []).some((ts: { level?: string }) => ts.level === 'MAY_CERTIFY_OTHERS');
-  const isCertifier = isSysadmin || isBoardMember || hasCertifierAuth;
-  const canSeeAll = isCertifier || isKeyholder;
+  const mayCertify = isSysAdminOrBoard || hasCertifierAuth;
+  const canSeeAll = mayCertify || isKeyholder;
 
-  if (!isCertifier && !isAdmin) {
+  if (!mayCertify && !isSysAdminOrBoard) {
     return (
       <Alert color="red">Forbidden: You require the Admin, Board Member, or Certifier role.</Alert>
     );
@@ -515,10 +514,10 @@ export function ToolManagementPanel() {
       </ScrollableTabsList>
 
       <Tabs.Panel value="tools">
-        {toolsAnswer !== null && <ToolsTab tools={tools} members={members} isAdmin={!!isAdmin} isCertifier={!!isCertifier} />}
+        {toolsAnswer !== null && <ToolsTab tools={tools} members={members} isSysAdminOrBoard={isSysAdminOrBoard} mayCertify={mayCertify} />}
       </Tabs.Panel>
       <Tabs.Panel value="person">
-        {membersAnswer !== null && <PersonTab members={members} tools={tools} isCertifier={!!isCertifier} isAdmin={!!isAdmin} />}
+        {membersAnswer !== null && <PersonTab members={members} tools={tools} mayCertify={mayCertify} isSysAdminOrBoard={isSysAdminOrBoard} />}
       </Tabs.Panel>
       {canSeeAll && (
         <Tabs.Panel value="all">

@@ -27,6 +27,7 @@ import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
 import { openPaymentProblems } from "@/lib/membership/notifications";
 import { unfinishedSends, type UnfinishedSends } from "@/lib/outreach/unfinished";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 /**
  * Aggregate "things to do" counts for the left-nav badges. Every count is scoped
@@ -175,7 +176,7 @@ export async function todoCounts(user: AuthenticatedUser): Promise<TodoCounts> {
     const lead = await leadCounts(user.id);
     if (lead) result.lead = lead;
 
-    if (user.isSysadmin || user.isBoardMember) {
+    if (hasAnyRole(user, SYSADMIN_OR_BOARD)) {
         const { admin, configHealth } = await boardCounts(user);
         result.admin = admin;
         result.configHealth = configHealth;
