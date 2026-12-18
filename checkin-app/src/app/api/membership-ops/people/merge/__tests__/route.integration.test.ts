@@ -1658,6 +1658,25 @@ describe("Merge Participants API", () => {
             expect(await movedTallies()).toMatchObject({ attendanceConfirmations: 1 });
         });
 
+        it("moves who recorded and refunded a membership payment, and who asked for and decided a plan request", async () => {
+            const process = await prisma.orgMembershipProcess.create({
+                data: { kind: "PERSON_AGREEMENT", subjectPersonId: actorId, membershipYear: TEST_MEMBERSHIP_YEAR, status: "ACTIVE", contractSignedAt: new Date() },
+            });
+            createdProcessIds.push(process.id);
+            const request = await prisma.paymentPlanRequest.create({
+                data: { processId: process.id, year: TEST_MEMBERSHIP_YEAR, requestedById: pMergeId, requestedAt: new Date(), outcome: "REFUSED", decidedById: pMergeId, decidedAt: new Date() },
+            });
+            const payment = await prisma.membershipPayment.create({
+                data: { processId: process.id, kind: "BOARD_GRANT", paying: true, recordedById: pMergeId, refundedById: pMergeId, refundedAt: new Date(), refundSource: "BOARD" },
+            });
+
+            const res = await POST(mergeReq(pKeepId, pMergeId));
+            expect(res.status).toBe(200);
+
+            expect(await prisma.paymentPlanRequest.findUnique({ where: { id: request.id } })).toMatchObject({ requestedById: pKeepId, decidedById: pKeepId });
+            expect(await prisma.membershipPayment.findUnique({ where: { id: payment.id } })).toMatchObject({ recordedById: pKeepId, refundedById: pKeepId });
+        });
+
         it("moves the facility close's closer (FacilityClose.closedById)", async () => {
             const close = await prisma.facilityClose.create({ data: { closedAt: new Date(), closedById: pMergeId, via: "KIOSK" } });
 
