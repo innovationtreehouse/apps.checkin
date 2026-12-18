@@ -19,7 +19,7 @@ jest.mock("@/lib/prisma", () => ({
 const HOUR = 3600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR);
 const REPORTED = ago(400);
-const violation: LifecycleViolation = { model: "OrgMembershipProcess", key: "process 12", status: "INTAKE", invariant: "intake-is-unpaid" };
+const violation: LifecycleViolation = { model: "OrgMembershipProcess", key: "process 12", status: "INTAKE", invariant: "intake-is-unpaid", tier: "invariant", title: "intake-is-unpaid" };
 
 beforeEach(() => {
     prisma.lifecycleDriftReport.findMany = jest.fn().mockResolvedValue([{ model: violation.model, key: violation.key, invariant: violation.invariant, firstReportedAt: REPORTED }]);

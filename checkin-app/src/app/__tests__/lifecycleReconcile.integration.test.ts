@@ -10,7 +10,8 @@
  *    adjustProgramInventory, an AuditLog row records the heal, and the row then
  *    validates clean.
  *  - report-only: a non-I1 violation (membership `paidAt` on an INTAKE process)
- *    is recorded for the Problems list but NEVER mutated.
+ *    is recorded for the Problems list but NEVER mutated. Its stored step also
+ *    disagrees with its derived one, a second finding on the same row.
  *  - record: each off-diagram row keeps its first-reported time while it stays,
  *    and gets a new one when it leaves and returns; nothing goes through the
  *    Shopify failure channel.
@@ -199,13 +200,14 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     it('a second run keeps an unchanged row as first reported and adds a later one as new', async () => {
         const first = await offDiagramProcess();
         await runLifecycleReconcile();
-        const [before] = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${first}` } });
+        const [before] = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${first}`, invariant: 'intake-is-unpaid' } });
         const second = await offDiagramProcess();
 
         const summary = await runLifecycleReconcile();
 
-        expect(summary.newViolations).toBe(1);
-        const [after] = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${first}` } });
+        // The new row breaks its invariant and its stored step disagrees with its derived one.
+        expect(summary.newViolations).toBe(2);
+        const [after] = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${first}`, invariant: 'intake-is-unpaid' } });
         expect(after.firstReportedAt).toEqual(before.firstReportedAt);
         expect(await recorded()).toContain(`process ${second}: intake-is-unpaid`);
     });
@@ -216,7 +218,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
 
         await prisma.orgMembershipProcess.update({ where: { id }, data: { paidAt: null } });
         await runLifecycleReconcile();
-        expect(await prisma.lifecycleDriftReport.count({ where: { key: `process ${id}` } })).toBe(0);
+        expect(await prisma.lifecycleDriftReport.count({ where: { key: `process ${id}`, invariant: 'intake-is-unpaid' } })).toBe(0);
 
         await prisma.orgMembershipProcess.update({ where: { id }, data: { paidAt: new Date() } });
         const summary = await runLifecycleReconcile();
@@ -234,7 +236,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         const listed = await withoutDismissed((await driftProblemItems()).map((i) => ({ ...i, library: DRIFT_LIBRARY })));
         expect(listed.map((i) => i.id)).not.toContain(`process ${id}`);
         const { violations } = await scanLifecycleViolations();
-        const [mine] = (await withAcknowledgements(violations)).filter((v) => v.key === `process ${id}`);
+        const [mine] = (await withAcknowledgements(violations)).filter((v) => v.key === `process ${id}` && v.invariant === 'intake-is-unpaid');
         expect(mine.acknowledgement).toMatchObject({ by: 'LCR Self', note: 'Known legacy row' });
     });
 

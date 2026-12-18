@@ -117,5 +117,21 @@ has already been granted — by releasing the seat back to the store. Everything
 else is reported to the sysadmin and board channel, and shows up in System Status
 under **Lifecycle**, for a person to resolve. Nothing ambiguous is changed automatically.
 
+The same sweep compares each membership process row's track columns (submitted,
+refund owed, household check, blocked, closed and its reason, activated, payment
+reversed) with what today's columns say they should be, and its derived status
+with its stored one. Each finding has a class in `src/lib/lifecycleDriftClasses.ts`
+with a tier:
+
+| Tier | Problems and nightly email | System Status |
+|---|---|---|
+| `invariant`, `gate` | yes, with a line saying what the Board does | yes, counted |
+| `accepted`, `known`, `info` | no | yes, under its own heading, never counted |
+
+`gate` findings are what the next status release waits on: it starts only after a
+full release of clean runs. An application whose household changed in the last
+15 minutes, or whose settle is stuck, is skipped and listed as `info` until the
+next run.
+
 This is distinct from the store reconciliation cron, which recovers rows that are
 *on* the diagram but stuck at a checkpoint because a webhook never arrived.
