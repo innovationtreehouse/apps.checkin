@@ -227,7 +227,10 @@ export async function retryDrift(): Promise<void> {
 /** Who dismissed an off-diagram row from the Problems list, when, and the note they left. */
 export type DriftAcknowledgement = { by: string; at: Date; note: string | null };
 
-/** Each violation with its acknowledgement: the dismissal of its recorded row at that row's `firstReportedAt`, or null. */
+/**
+ * Each violation with its acknowledgement: the dismissal of its recorded row at that row's `firstReportedAt` made since
+ * the latest daily check, as the Problems list counts it (`acknowledgedSince`), or null.
+ */
 export async function withAcknowledgements(
     violations: LifecycleViolation[],
 ): Promise<(LifecycleViolation & { acknowledgement: DriftAcknowledgement | null })[]> {
@@ -239,8 +242,10 @@ export async function withAcknowledgements(
         where: { library: DRIFT_LIBRARY, OR: reports.map((r) => ({ step: r.invariant, itemId: r.key, failedAt: r.firstReportedAt })) },
         select: { step: true, itemId: true, failedAt: true, dismissedById: true, dismissedAt: true, note: true },
     });
-    const people = dismissals.length === 0 ? [] : await prisma.person.findMany({
-        where: { id: { in: [...new Set(dismissals.map((d) => d.dismissedById))] } },
+    const since = dismissals.length === 0 ? null : await (await import("@/lib/problems")).acknowledgedSince(new Date());
+    const standing = dismissals.filter((d) => since !== null && d.dismissedAt > since);
+    const people = standing.length === 0 ? [] : await prisma.person.findMany({
+        where: { id: { in: [...new Set(standing.map((d) => d.dismissedById))] } },
         select: { id: true, name: true },
     });
     const nameOf = new Map(people.map((p) => [p.id, p.name?.trim() || `Person #${p.id}`]));
@@ -248,7 +253,7 @@ export async function withAcknowledgements(
 
     return violations.map((v) => {
         const at = reportedAt.get(driftIdentity(v));
-        const d = dismissals.find((x) => x.step === v.invariant && x.itemId === v.key && x.failedAt.getTime() === at);
+        const d = standing.find((x) => x.step === v.invariant && x.itemId === v.key && x.failedAt.getTime() === at);
         return {
             ...v,
             acknowledgement: d ? { by: nameOf.get(d.dismissedById) ?? `Person #${d.dismissedById}`, at: d.dismissedAt, note: d.note } : null,
