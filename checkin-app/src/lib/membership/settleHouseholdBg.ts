@@ -306,7 +306,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     const to: OrgMembershipProcessStatus = refunded ? "PENDING_BG_CLEARANCE" : paid ? "ACTIVE" : "PENDING_PAYMENT";
     const { count } = await tx.orgMembershipProcess.updateMany({
         where: { id: processId, bgClearedAt: null, ...fromWhere(status) },
-        data: { bgClearedAt: now, status: to, stageEnteredAt: now },
+        data: { bgClearedAt: now, status: to, stageEnteredAt: now, ...(to === "ACTIVE" ? { activatedAt: now } : {}) },
     });
     if (!count) return { steps };
     if (to === "ACTIVE") {

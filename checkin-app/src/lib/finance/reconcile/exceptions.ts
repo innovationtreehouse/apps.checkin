@@ -1,8 +1,10 @@
 import prisma from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { isRootClient, type DbClient, type TxClient } from "@/lib/db-client";
+import { lockOrgMembershipRows, lockProcessRows } from "@/lib/lockOrder";
 
 export type PaymentExceptionKind =
     | "PAID_WHILE_BLOCKED"
@@ -159,17 +161,52 @@ export const ORDER_REVERSAL_ADVISORY_CLASS = 3;
 export const lockOrderReversal = (tx: TxClient, shopifyOrderId: string) =>
     tx.$executeRaw`SELECT pg_advisory_xact_lock(${ORDER_REVERSAL_ADVISORY_CLASS}::int, hashtext(${shopifyOrderId}))`;
 
+const RECORD_REVERSAL_ATTEMPTS = 3;
+
+/** Household applications paid on this order: the ones a reversal of it holds. */
+const paidOnOrder = (shopifyOrderId: string): Prisma.OrgMembershipProcessWhereInput =>
+    ({ shopifyOrderId, kind: { in: ["INITIAL", "RENEWAL"] }, paidAt: { not: null } });
+
 /**
  * Remember that an order was refunded, cancelled or disputed, once per order, so
- * no later payment or clearance activates a membership on it. The first kind
- * recorded wins, and the Board cannot resolve it away. The only writer of
- * OrderReversal.
+ * no later payment or clearance activates a membership on it, and mark each
+ * household application paid on it (`paymentReversedAt`). The first kind recorded
+ * wins, and the Board cannot resolve it away. The only writer of OrderReversal.
+ * Locks memberships, then applications, then the order: a payment stamped on the
+ * order after the applications were read sends the transaction round again.
  */
 export async function recordReversal(shopifyOrderId: string, kind: PaymentExceptionKind): Promise<void> {
-    await prisma.$transaction(async (tx) => {
-        await lockOrderReversal(tx, shopifyOrderId);
-        await tx.orderReversal.createMany({ data: [{ shopifyOrderId, kind }], skipDuplicates: true });
-    });
+    for (let attempt = 1; ; attempt++) {
+        const recorded = await prisma.$transaction(async (tx) => {
+            const paid = await tx.orgMembershipProcess.findMany({ where: paidOnOrder(shopifyOrderId), select: { id: true, orgMembershipId: true } });
+            const ids = paid.map((p) => p.id);
+            await lockOrgMembershipRows(tx, paid.map((p) => p.orgMembershipId));
+            await lockProcessRows(tx, ids);
+            await lockOrderReversal(tx, shopifyOrderId);
+            const unlocked = await tx.orgMembershipProcess.count({ where: { ...paidOnOrder(shopifyOrderId), id: { notIn: ids } } });
+            if (unlocked > 0) return false;
+            await tx.orderReversal.createMany({ data: [{ shopifyOrderId, kind }], skipDuplicates: true });
+            const { recordedAt } = await tx.orderReversal.findUniqueOrThrow({ where: { shopifyOrderId }, select: { recordedAt: true } });
+            await tx.orgMembershipProcess.updateMany({
+                where: { ...paidOnOrder(shopifyOrderId), id: { in: ids }, paymentReversedAt: null },
+                data: { paymentReversedAt: recordedAt },
+            });
+            return true;
+        });
+        if (recorded) return;
+        if (attempt === RECORD_REVERSAL_ATTEMPTS) throw new Error(`Order ${shopifyOrderId} kept gaining payments while its reversal was recorded.`);
+    }
+}
+
+/**
+ * When the reversal ledger recorded this order, or null. Inside a transaction it
+ * takes the order's reversal lock, as `isOrderReversed` does.
+ */
+export async function orderReversalRecordedAt(tx: TxClient, shopifyOrderId: string | null): Promise<Date | null> {
+    if (!shopifyOrderId) return null;
+    await lockOrderReversal(tx, shopifyOrderId);
+    const row = await tx.orderReversal.findUnique({ where: { shopifyOrderId }, select: { recordedAt: true } });
+    return row?.recordedAt ?? null;
 }
 
 /**

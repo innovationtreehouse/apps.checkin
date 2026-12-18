@@ -14,7 +14,7 @@ import { variantSaleState, type VariantSaleState } from "@/lib/shopify/products"
 import { HOUSEHOLD, raiseDeniedHouseholdActivity, stampMemberSinceOnJoin, type HouseholdStatus } from "@/lib/membership/householdStatus";
 import { HOUSEHOLD_CHANGED } from "@/lib/membership/grantRefusals";
 import { apply } from "@/lib/lifecycle/machine";
-import { isOrderReversed, lockOrderReversal } from "@/lib/finance/reconcile/exceptions";
+import { isOrderReversed, lockOrderReversal, orderReversalRecordedAt } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversal } from "@/lib/finance/reconcile/liveOrder";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { endedPaymentPlanYearRefusal, membershipYearEnded, membershipYearLabel } from "@/lib/programYear";
@@ -335,6 +335,8 @@ async function settle(
             recordedBy: opts.via === "manual" ? actor : null,
             certificationNote: certificationNote ?? null,
         };
+        // The order the application is paid on after this write, and whether the reversal ledger holds it.
+        const paymentReversedAt = await orderReversalRecordedAt(tx, opts.shopifyOrderId ?? process.shopifyOrderId);
         const grantAudit = {
             ...(isGrant ? { grantedYear: opts.grantedYear, reason: opts.reason ?? null } : {}),
             ...(opts.via === "manual" ? { appliesToYear, membershipYear: appliedForYear, ...(yearMismatch ? { acknowledgeYearMismatch: true } : {}) } : {}),
@@ -351,7 +353,7 @@ async function settle(
             // Stays BLOCKED (stageEnteredAt untouched); refund needed.
             const { count } = await tx.orgMembershipProcess.updateMany({
                 where: { id: processId, ...fromWhere("BLOCKED"), paidAt: null },
-                data: { paidAt: now, appliesToYear, ...payMeta },
+                data: { paidAt: now, paymentReversedAt, appliesToYear, ...payMeta },
             });
             if (count === 0) return { outcome: "nothing_due" as const };
             await recordPayingRow(tx, { ...payingRow, planRequestId: null });
@@ -400,7 +402,7 @@ async function settle(
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("PENDING_PAYMENT"), paidAt: null, ...(closesRequest ? { isPaymentPlanRequested: true } : {}) },
             // Leaving PENDING_PAYMENT ends any payment-plan request, approved or not.
-            data: { paidAt: now, stageEnteredAt: now, appliesToYear, ...payMeta, status: activating ? "ACTIVE" : heldAt, isPaymentPlanRequested: false, ...(disputed ? { bgClearedAt: null } : {}) },
+            data: { paidAt: now, paymentReversedAt, stageEnteredAt: now, appliesToYear, ...payMeta, status: activating ? "ACTIVE" : heldAt, ...(activating ? { activatedAt: now } : {}), isPaymentPlanRequested: false, ...(disputed ? { bgClearedAt: null } : {}) },
         });
         // Under the row lock the status can't have moved; if it did, roll the household write back.
         if (count === 0) throw new PaymentError("wrong_phase", "This application is not awaiting payment.");
