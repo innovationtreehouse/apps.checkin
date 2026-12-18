@@ -29,6 +29,7 @@ import {
 import { findSelfGrantRefusal, refuseSelfGrant, type GrantSubject } from "@/lib/membership/selfGrantGuard";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { BLOCK_REASON, recordedBlock, refreshCheckGates } from "@/lib/membership/checkGate";
+import { closePlanRequest } from "@/lib/membership/paymentRows";
 
 /**
  * Moves a household's open application to match its people's check standing:
@@ -264,6 +265,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
             data: { status: "BLOCKED", stageEnteredAt: new Date(), isPaymentPlanRequested: false },
         });
         if (!count) return { steps };
+        await closePlanRequest(tx, processId, "WITHDRAWN", { decidedBy: ACTOR, decidedAt: new Date(), reason: null });
         await record({ status }, { status: "BLOCKED", reason: BLOCK_REASON, blockingReviewIds: blockingNow });
         return { steps: process.paidAt ? ["blocked", "paidReject"] : ["blocked"] };
     }

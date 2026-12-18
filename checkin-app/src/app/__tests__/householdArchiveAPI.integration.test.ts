@@ -15,7 +15,7 @@ import type * as Archived from '@/lib/household/archived';
 import type * as BoardSettingsHelpers from '@/test-helpers/boardSettings';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 process.env.DATABASE_URL = process.env.DML_DATABASE_URL;
@@ -95,8 +95,8 @@ afterAll(async () => {
     const people = await prisma.person.findMany({ where: { email: { contains: TAG } }, select: { id: true } });
     const personIds = people.map((p) => p.id);
     await prisma.auditLog.deleteMany({ where: { actorId: { in: personIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: householdIds } } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { subjectPersonId: { in: personIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: householdIds } } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { subjectPersonId: { in: personIds } } });
     await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programAdministrator.deleteMany({ where: { personId: { in: personIds } } });

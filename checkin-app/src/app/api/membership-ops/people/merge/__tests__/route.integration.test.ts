@@ -54,7 +54,7 @@ import type { OrgMembershipProcessStatus, OrgMembershipStatus } from "@/generate
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { toolNameFields } from "@/lib/shop/toolName";
 import { TEST_MEMBERSHIP_YEAR, testMembershipYear } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 // Base fixture participants differ on name+email by design (realistic collision
 // data for the field-picker tests below). name is a per-field conflict and both
@@ -170,7 +170,7 @@ describe("Merge Participants API", () => {
         await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.programAdministrator.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.reservationNotice.deleteMany({ where: { personId: { in: personIds } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { OR: [{ id: { in: createdProcessIds } }, { subjectPersonId: { in: personIds } }] } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { OR: [{ id: { in: createdProcessIds } }, { subjectPersonId: { in: personIds } }] } });
         await prisma.signingRequest.deleteMany({ where: { OR: [{ id: { in: createdProcessIds } }, { subjectPersonId: { in: personIds } }] } });
         await prisma.auditLog.deleteMany({ where: { actorId } });
         // PersonMerge.toId is RESTRICT, so the archive row outranks its survivor here
@@ -1661,6 +1661,25 @@ describe("Merge Participants API", () => {
             expect(await movedTallies()).toMatchObject({ attendanceConfirmations: 1 });
         });
 
+        it("moves who recorded and refunded a membership payment, and who asked for and decided a plan request", async () => {
+            const process = await prisma.orgMembershipProcess.create({
+                data: { kind: "PERSON_AGREEMENT", subjectPersonId: actorId, membershipYear: TEST_MEMBERSHIP_YEAR, status: "ACTIVE", contractSignedAt: new Date() },
+            });
+            createdProcessIds.push(process.id);
+            const request = await prisma.paymentPlanRequest.create({
+                data: { processId: process.id, year: TEST_MEMBERSHIP_YEAR, requestedById: pMergeId, requestedAt: new Date(), outcome: "REFUSED", decidedById: pMergeId, decidedAt: new Date() },
+            });
+            const payment = await prisma.membershipPayment.create({
+                data: { processId: process.id, kind: "BOARD_GRANT", paying: true, recordedById: pMergeId, refundedById: pMergeId, refundedAt: new Date(), refundSource: "BOARD" },
+            });
+
+            const res = await POST(mergeReq(pKeepId, pMergeId));
+            expect(res.status).toBe(200);
+
+            expect(await prisma.paymentPlanRequest.findUnique({ where: { id: request.id } })).toMatchObject({ requestedById: pKeepId, decidedById: pKeepId });
+            expect(await prisma.membershipPayment.findUnique({ where: { id: payment.id } })).toMatchObject({ recordedById: pKeepId, refundedById: pKeepId });
+        });
+
         it("moves the facility close's closer (FacilityClose.closedById)", async () => {
             const close = await prisma.facilityClose.create({ data: { closedAt: new Date(), closedById: pMergeId, via: "KIOSK" } });
 
@@ -2381,7 +2400,7 @@ describe("Merge Participants API", () => {
             const opened = await prisma.orgMembershipProcess.findMany({ where: { requestedForHouseholdId: { in: households } }, select: { id: true } });
             const ids = [...createdProcessIds, ...opened.map((p) => p.id)];
             await prisma.auditLog.deleteMany({ where: { tableName: "OrgMembershipProcess", affectedEntityId: { in: ids } } });
-            await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: opened.map((p) => p.id) } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: opened.map((p) => p.id) } } });
         });
 
         async function makeApplication(status: OrgMembershipProcessStatus, extra: Record<string, unknown> = {}, orgMembershipId = membershipId) {

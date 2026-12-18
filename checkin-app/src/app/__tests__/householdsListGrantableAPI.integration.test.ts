@@ -15,7 +15,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { nextBoundary, membershipYearCycle, coveredThrough, grantableYears, liveMembershipYear } from '@/lib/membership/renewal';
 import { getServerSession } from 'next-auth/next';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -46,7 +46,7 @@ describe('GET /api/membership-ops/households — awaitingPayment + dates', () =>
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
             const memberships = await prisma.orgMembership.findMany({ where: { householdId: { in: ids } }, select: { id: true } });
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: { in: memberships.map((m) => m.id) } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: { in: memberships.map((m) => m.id) } } });
             await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -204,7 +204,7 @@ describe('GET /api/membership-ops/households — settledForComingYear', () => {
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
             const memberships = await prisma.orgMembership.findMany({ where: { householdId: { in: ids } }, select: { id: true } });
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: { in: memberships.map((m) => m.id) } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: { in: memberships.map((m) => m.id) } } });
             await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });

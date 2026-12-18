@@ -564,6 +564,11 @@ async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: num
     moved.attendanceConfirmations = (await tx.event.updateMany({ where: { attendanceConfirmedById: mergeId }, data: { attendanceConfirmedById: keepId } })).count;
     moved.facilityCloses = (await tx.facilityClose.updateMany({ where: { closedById: mergeId }, data: { closedById: keepId } })).count;
     moved.trustedAdultDecisions = (await tx.trustedAdultReview.updateMany({ where: { decidedById: mergeId }, data: { decidedById: keepId } })).count;
+    // Who recorded or refunded a membership payment, and who asked for or decided a plan request.
+    await tx.membershipPayment.updateMany({ where: { recordedById: mergeId }, data: { recordedById: keepId } });
+    await tx.membershipPayment.updateMany({ where: { refundedById: mergeId }, data: { refundedById: keepId } });
+    await tx.paymentPlanRequest.updateMany({ where: { requestedById: mergeId }, data: { requestedById: keepId } });
+    await tx.paymentPlanRequest.updateMany({ where: { decidedById: mergeId }, data: { decidedById: keepId } });
 
     // Earlier merges that named THIS record as their survivor: the archive
     // answers "where is this person now", and its toId is RESTRICT, so leaving

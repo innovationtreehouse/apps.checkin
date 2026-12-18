@@ -7,6 +7,7 @@ import type { NextRequest } from "next/server";
 import prisma from "@/lib/prisma";
 import { POST } from "../route";
 
+jest.mock("@/lib/membership/paymentRows");
 jest.mock("@/lib/auth", () => ({
     authenticateRequest: jest.fn(async () => ({ type: "session", user: { id: 2, isSysadmin: false, isBoardMember: false } })),
 }));

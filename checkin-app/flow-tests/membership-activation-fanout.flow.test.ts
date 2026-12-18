@@ -80,6 +80,15 @@ async function resetApplicantHousehold(pool: Pool): Promise<void> {
            AND m."householdId" = per."householdId" AND per.email = $1`,
         [APPLICANT_EMAIL],
     );
+    for (const table of ["MembershipPayment", "PaymentPlanRequest"]) {
+        await pool.query(
+            `DELETE FROM "${table}" r
+             USING "OrgMembershipProcess" p, "OrgMembership" m, "Person" per
+             WHERE r."processId" = p.id AND p."orgMembershipId" = m.id
+               AND m."householdId" = per."householdId" AND per.email = $1`,
+            [APPLICANT_EMAIL],
+        );
+    }
     await pool.query(
         `DELETE FROM "OrgMembershipProcess" p
          USING "OrgMembership" m, "Person" per

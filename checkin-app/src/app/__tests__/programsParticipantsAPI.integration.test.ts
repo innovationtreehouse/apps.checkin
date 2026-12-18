@@ -14,7 +14,7 @@ import { checkoutVariantId } from '@/lib/programs/variants';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -730,7 +730,7 @@ describe('Program Participants API Integration Tests', () => {
                  expect(data.success).toBe(true);
              } finally {
                  await fixtureClient.programParticipant.deleteMany({ where: { personId: paidPending.id } });
-                 await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: paidPending.householdId } } });
+                 await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: paidPending.householdId } } });
                  await deleteMembershipsWithDependents(fixtureClient, { householdId: paidPending.householdId });
                  await prisma.person.delete({ where: { id: paidPending.id } });
              }

@@ -17,7 +17,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { getServerSession } from 'next-auth/next';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -64,7 +64,7 @@ describe('GET /api/people/search?roster=active', () => {
         const householdIds = [...new Set(rows.map(r => r.householdId).filter((id): id is number => id != null))];
         if (householdIds.length) {
             // Processes first: the OrgMembership FK is onDelete: Restrict.
-            await prisma.orgMembershipProcess.deleteMany({
+            await deleteProcessesWithDependents(fixtureClient, {
                 where: { orgMembership: { householdId: { in: householdIds } } },
             });
             await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });

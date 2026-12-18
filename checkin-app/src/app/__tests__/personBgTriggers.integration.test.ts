@@ -16,7 +16,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 // Congrats/reviewer pings must not hit Resend.
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 
@@ -71,7 +71,7 @@ async function cleanup() {
         await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
         await prisma.programVolunteer.deleteMany({ where: { programId: { in: progIds } } });
         await prisma.program.deleteMany({ where: { id: { in: progIds } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: pids } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: pids } } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });

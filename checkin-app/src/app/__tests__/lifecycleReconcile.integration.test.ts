@@ -37,6 +37,7 @@ import { toRow, validate } from '@/lib/programs/enrollmentState';
 import { getServerSession } from 'next-auth/next';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/shopify/stock', () => ({
     __esModule: true,
@@ -80,7 +81,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     afterAll(async () => {
         await restoreBoardSettings();
         await fixtureClient.programParticipant.deleteMany({ where: { programId } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });
         await prisma.cronRunLog.deleteMany({ where: { job: 'lifecycle-reconcile' } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'PROBLEM_DISMISS', actorId: selfId } });
@@ -99,7 +100,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
 
     afterEach(async () => {
         await fixtureClient.programParticipant.deleteMany({ where: { programId } });
-        if (processIds.length) await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+        if (processIds.length) await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
         processIds.length = 0;
         await prisma.lifecycleDriftReport.deleteMany({});
         await prisma.problemDismissal.deleteMany({ where: { library: DRIFT_LIBRARY } });

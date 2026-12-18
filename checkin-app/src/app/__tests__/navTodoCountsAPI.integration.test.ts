@@ -19,7 +19,7 @@ import { getServerSession } from 'next-auth/next';
 import { CRON_STALE_AFTER_MS, getCronJobStatuses } from '@/lib/cronRuns';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
@@ -152,7 +152,7 @@ describe('Nav todo-counts API', () => {
         await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: [program1Id, program2Id] } } });
         await prisma.event.deleteMany({ where: { id: { in: [pendingEventId, confirmedEventId, futureEventId] } } });
         await prisma.program.deleteMany({ where: { id: { in: [program1Id, program2Id, ledProgramId] } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId } });
         await deleteMembershipsWithDependents(fixtureClient, { id: orgMembershipId });
         await prisma.person.deleteMany({ where: { id: { in: [leadId, secondMemberId, boardId] } } });
         await prisma.household.deleteMany({ where: { id: { in: [householdAId, householdBId] } } });
@@ -383,7 +383,7 @@ describe('Nav todo-counts API', () => {
         const blocked = await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'BLOCKED' } });
         expect(await boardMembershipCount()).toBe(before + 1);
 
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: [...reviewerProcs.map((p) => p.id), blocked.id] } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: [...reviewerProcs.map((p) => p.id), blocked.id] } } });
         await deleteMembershipsWithDependents(fixtureClient, { id: reviewerMembership.id });
     });
 

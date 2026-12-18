@@ -9,7 +9,7 @@
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { systemActor } from '@/lib/auditActor';
 import { householdYear } from '@/lib/membership/lifecycle';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
@@ -178,7 +178,7 @@ async function wipe() {
     const requestIds = [...processIds, ...processes.flatMap((p) => (p.signingRequestId === null ? [] : [p.signingRequestId]))];
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.auditLog.deleteMany({ where: { OR: [{ tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } }, { tableName: 'SigningRequest', affectedEntityId: { in: requestIds } }] } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await prisma.signingRequest.deleteMany({ where: { OR: [{ id: { in: requestIds } }, { subjectPersonId: { in: people } }] } });
     await prisma.agreementDocumentVersion.deleteMany({ where: { adoptedById: { in: people } } });
     await prisma.agreementMinimumChange.deleteMany({ where: { changedById: { in: people } } });

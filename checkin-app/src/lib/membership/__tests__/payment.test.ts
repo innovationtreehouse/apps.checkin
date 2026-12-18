@@ -22,6 +22,7 @@ import { HOUSEHOLD_CHANGED } from '@/lib/membership/grantRefusals';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
 import { apply } from '@/lib/lifecycle/machine';
 
+jest.mock('@/lib/membership/paymentRows');
 jest.mock('@/lib/prisma', () => {
     const mock = {
         orgMembershipProcess: { findUnique: jest.fn(), updateMany: jest.fn(), findFirst: jest.fn() },

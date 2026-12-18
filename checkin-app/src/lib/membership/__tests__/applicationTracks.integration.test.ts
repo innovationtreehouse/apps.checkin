@@ -7,7 +7,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import type { CheckGate, OrgMembershipProcessKind, Prisma } from '@/generated/prisma/client';
 import { deriveStatus, type TrackColumn, type TrackRow } from '@/lib/membership/derivation';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 /**
  * The generated status against the rule table over every combination of track columns,
@@ -62,7 +62,7 @@ async function wipe() {
             ],
         },
     });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { id: { in: people } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });

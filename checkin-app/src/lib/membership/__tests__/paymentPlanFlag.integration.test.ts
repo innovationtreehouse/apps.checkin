@@ -17,7 +17,7 @@ import { archiveApplication, closeHouseholdApplications, lockOpenApplications, u
 import { personActor } from '@/lib/auditActor';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
@@ -71,7 +71,7 @@ describe('payment-plan request ends when the application moves on', () => {
         const processIds = processes.map((p) => p.id);
         await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: processIds } } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         const people = await prisma.person.findMany({ where: { householdId: { in: ids } }, select: { id: true } });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: people.map((p) => p.id) } } });
