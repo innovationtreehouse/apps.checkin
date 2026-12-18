@@ -1,6 +1,6 @@
 import type { Prisma } from "../generated/prisma/client";
-import type { Db } from "../db";
-import type { NewExpenseLineItem, NewExpenseAuditLog } from "../db/schema";
+import type { Db, SealedData } from "../db";
+import type { NewExpenseAuditLog } from "../db/schema";
 
 const EXPENSE_SUMMARY_SELECT = {
   id: true,
@@ -67,10 +67,10 @@ export function createExpenseRepository(db: Db) {
         select: { id: true },
       }),
 
-    insertLineItem: (values: NewExpenseLineItem) =>
+    insertLineItem: (values: SealedData<"ExpenseLineItem", "create">) =>
       db.expenseLineItem.create({ data: values }),
 
-    updateLineItem: (id: number, set: Prisma.ExpenseLineItemUpdateInput, expenseId?: string) =>
+    updateLineItem: (id: number, set: SealedData<"ExpenseLineItem", "update">, expenseId?: string) =>
       db.expenseLineItem.update({
         where: expenseId ? { id, expenseId } : { id },
         data: set,
@@ -90,7 +90,7 @@ export function createExpenseRepository(db: Db) {
     insertApproval: (values: Prisma.LineItemOwnerApprovalUncheckedCreateInput) =>
       db.lineItemOwnerApproval.create({ data: values }),
 
-    updateApproval: (id: number, set: Prisma.LineItemOwnerApprovalUpdateInput) =>
+    updateApproval: (id: number, set: SealedData<"LineItemOwnerApproval", "update">) =>
       db.lineItemOwnerApproval.update({ where: { id }, data: set }),
 
     updateManyApprovals: (ids: number[], set: Prisma.LineItemOwnerApprovalUpdateInput) =>

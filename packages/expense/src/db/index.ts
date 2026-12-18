@@ -11,7 +11,7 @@
 import { PrismaClient, type Prisma } from "../generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { createLazyPrisma } from "@checkin/pg-kit";
-import type { SealedClientOf, SealedTxOf } from "@checkin/lifecycle";
+import type { ModelName, SealedClientOf, SealedTxOf, SealedWriteArgs } from "@checkin/lifecycle";
 
 /** Each governed model and the columns its machine owns. */
 export type Governed = { Expense: "state" | "stage" };
@@ -20,6 +20,8 @@ export type Client = SealedClientOf<Prisma.TypeMap, PrismaClient, Governed>;
 export type Tx = SealedTxOf<Prisma.TypeMap, PrismaClient, Governed>;
 /** Client or interactive-transaction client: what repositories and in-tx helpers accept. */
 export type Db = Client | Tx;
+/** The data a sealed `create` or `update` of model `N` takes: no write through it can set a governed column. */
+export type SealedData<N extends ModelName<Prisma.TypeMap>, O extends "create" | "update"> = SealedWriteArgs<Prisma.TypeMap, N, Governed>[O] extends { data: infer D } ? D : never;
 
 const lazy = createLazyPrisma(
   "EXPENSE_DATABASE_URL",
