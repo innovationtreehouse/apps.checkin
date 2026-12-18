@@ -1,6 +1,6 @@
 // Expense's side of match-before-create (QB-2). The shared find-or-create in
 // @checkin/quickbooks is stateless; expense hands it the closed-books gate and the ids it must skip.
-import { appKeyOf, postFailure, qbKey, shiftDate, type PostFailure, type QboPurchase, type QuickBooksClient } from "@checkin/quickbooks";
+import { ownEntryOf, postFailure, qbKey, shiftDate, type PostFailure, type QboPurchase, type QuickBooksClient } from "@checkin/quickbooks";
 import { db, isUniqueConstraintError, type Db } from "../db";
 import { readExpenseSettings } from "./settingsService";
 import type { ExpensePrincipal, QbTxn } from "../contract";
@@ -37,9 +37,6 @@ export type OwnEntry =
   | { kind: "unsure"; note: string }
   | { kind: "failed"; note: string; failure: PostFailure };
 
-/** Every app key a QuickBooks entry's memo carries. */
-export const appKeysOf = (entry: QboPurchase) => appKeyOf(entry)?.split(" ") ?? [];
-
 /**
  * For an expense the app may already have created in QuickBooks: every `entity` QuickBooks created
  * since its first attempt, kept to those carrying its key. Creation time does not change when
@@ -63,14 +60,16 @@ export async function lookupOwnEntry(
     const failure = postFailure(err);
     return { kind: "failed", note: `the app may already have booked this expense: the QuickBooks read failed (${failure.error.slice(0, 200)})`, failure };
   }
-  if (read.full) return { kind: "unsure", note: `the app may already have booked this expense: QuickBooks returned a full page of ${entity}s created since its first attempt` };
-  const key = qbKey("expense", expenseId);
-  const keyed = read.entries.filter((e) => appKeysOf(e).includes(key) && (e.TotalAmt !== 0 || totalCents === 0));
-  if (keyed.length === 0) return { kind: "none" };
-  if (keyed.length > 1 || appKeyOf(keyed[0]) !== key) {
-    return { kind: "unsure", note: `the app may already have booked this expense: ${entity}s ${keyed.map((e) => e.Id).join(", ")} carry its key` };
+  const found = ownEntryOf(read, qbKey("expense", expenseId), totalCents === 0);
+  if (found.kind === "none") return found;
+  if (found.kind === "unsure") {
+    const why =
+      found.reason === "fullPage" ? `QuickBooks returned a full page of ${entity}s created since its first attempt`
+      : found.reason === "manyKeys" ? `${entity} ${found.entry.Id} carries more than one app key`
+      : `${entity}s ${found.entries.map((e) => e.Id).join(", ")} carry its key`;
+    return { kind: "unsure", note: `the app may already have booked this expense: ${why}` };
   }
-  const entry = keyed[0];
+  const { entry } = found;
   const [expense, line] = await Promise.all([
     db.expense.findFirst({ where: { orgId, qbTxnEntity: entity, qbTxnId: entry.Id, id: { not: expenseId } }, select: { id: true } }),
     db.expenseLineItem.findFirst({ where: { qbTxnEntity: entity, qbTxnId: entry.Id, expense: { orgId } }, select: { expenseId: true } }),
