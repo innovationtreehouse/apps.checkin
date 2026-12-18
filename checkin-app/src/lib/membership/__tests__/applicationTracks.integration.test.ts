@@ -122,7 +122,8 @@ describe('derivedStatus', () => {
             activatedAt: dated(r.activatedAt),
             paymentReversedAt: dated(r.paymentReversedAt),
         }));
-        for (let i = 0; i < data.length; i += 1000) await prisma.orgMembershipProcess.createMany({ data: data.slice(i, i + 500) });
+        const BATCH = 500;
+        for (let i = 0; i < data.length; i += BATCH) await prisma.orgMembershipProcess.createMany({ data: data.slice(i, i + BATCH) });
         // Ids follow insertion order, so the rows read back in the order they were built.
         const created = await prisma.orgMembershipProcess.findMany({
             where: { OR: [{ orgMembershipId: membershipId }, { subjectPersonId: personId }] },
