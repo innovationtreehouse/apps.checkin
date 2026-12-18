@@ -50,13 +50,21 @@ export type PaymentExceptionNotice = { kind: PaymentExceptionKind; severity: Sev
  * person). A resolved row on an order reopens only when its stored evidence changes,
  * so seeing the same condition again leaves the Board's resolution alone. A raise with
  * no order is itself a new event (a denial, a Board click) and always reopens, as does
- * a ref with `reopen`.
+ * a ref with `reopen`. Raises with no order take a lock on their key, opening a
+ * transaction when given the root client.
  * Returns the notice owed by a newly-opened, reopened or newly-critical row. Inside a
  * transaction a unique violation is rethrown, since it has aborted the transaction.
  */
 export async function recordPaymentException(db: DbClient, kind: PaymentExceptionKind, ref: ExceptionRef): Promise<PaymentExceptionNotice | null> {
     const severity: Severity = ref.severity ?? (CRITICAL_KINDS.has(kind) ? "CRITICAL" : "WARN");
     const orderId = ref.shopifyOrderId ?? null;
+
+    // No unique index covers a row with no order, so concurrent raises of one orderless
+    // key serialize on a lock: the second sees the first's row and joins it.
+    if (!orderId) {
+        if (isRootClient(db)) return db.$transaction((tx) => recordPaymentException(tx, kind, ref));
+        await lockOrderlessException(db, kind, ref);
+    }
 
     // Find an existing row for this (kind, order, person). When orderId is null the
     // unique index treats rows as distinct, so fall back to the linked entity.
@@ -112,6 +120,9 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
         throw e;
     }
 }
+
+const lockOrderlessException = (tx: TxClient, kind: PaymentExceptionKind, ref: ExceptionRef) =>
+    tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('PaymentException'), hashtext(${[kind, ref.processId, ref.programId, ref.personId].map((v) => v ?? "").join("|")}))`;
 
 /**
  * Record a PaymentException and, in the same transaction, the board email it owes (CRITICAL
