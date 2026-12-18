@@ -112,6 +112,15 @@ describe("adoptAgreementVersions (integration)", () => {
             expect(byId.get(personOpen.id)).toMatchObject({ agreementVersion: null, signatureSource: null });
             expect(rows.every((r) => r.agreementSha256 === null)).toBe(true);
 
+            const adopted = [grandfathered.id, boardRecorded.id, zoho.id, kvaOpen.id, personSigned.id];
+            const requests = await tx.signingRequest.findMany({
+                where: { id: { in: adopted } },
+                select: { id: true, agreementVersion: true, signatureSource: true },
+                orderBy: { id: "asc" },
+            });
+            expect(requests).toEqual(rows.filter((r) => adopted.includes(r.id)).sort((a, b) => a.id - b.id)
+                .map(({ id, agreementVersion, signatureSource }) => ({ id, agreementVersion, signatureSource })));
+
             const audits = await tx.auditLog.findMany({
                 where: { actorSystem: "migration:agreement-document-versions", tableName: "OrgMembershipProcess", affectedEntityId: personSigned.id },
             });
