@@ -250,6 +250,16 @@ describe("enqueue and send", () => {
         const id = await enqueueToList(tx, "board", "board.paidReject", { processId: "318", actionLink: "https://example.org" });
         expect(row(id)).toMatchObject({ recipient: "board@example.org", list: "board", about: "Paid-application-blocked email to the Board address", status: "PENDING" });
     });
+
+    it("keeps one row per key for a keyed list alert, and sends it once", async () => {
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_k" });
+        const alert = () => postToList("board", "board.paidReject", { processId: "318", actionLink: "https://example.org" }, "k-1");
+        await alert();
+        await alert();
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ idempotencyKey: "k-1", status: "SENT" });
+        expect(mockDeliver).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe("a library's hand-over", () => {
