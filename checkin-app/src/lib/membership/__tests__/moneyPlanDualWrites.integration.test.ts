@@ -9,6 +9,7 @@
 import { POST as ApprovePost } from '@/app/api/finance-ops/membership-payment-plans/route';
 import { POST as RefusePost } from '@/app/api/finance-ops/membership-payment-plans/refuse/route';
 import { POST as RequestPost } from '@/app/api/membership/request-payment-plan/route';
+import { POST as HouseholdPost } from '@/app/api/membership-ops/households/route';
 import { NextRequest } from 'next/server';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -58,7 +59,7 @@ describe('money and plan dual writes', () => {
                 shopifyOrderId: opts.shopifyOrderId ?? null,
             },
         });
-        return { processId: process.id, leadId: lead.id, membershipId: membership.id };
+        return { processId: process.id, leadId: lead.id, membershipId: membership.id, householdId: home.id };
     }
 
     /** The application's money columns and plan flags agree with its rows. */
@@ -252,6 +253,25 @@ describe('money and plan dual writes', () => {
         await expectCopiesAgree(processId);
         const [payment] = await paymentsOf(processId);
         expect(payment).toMatchObject({ state: 'REFUNDED', refundOwedAt: owed.refundOwedAt });
+    });
+
+    it('a denied household is restored only after its refund, and its application derives the status it stores', async () => {
+        const { processId, householdId } = await application();
+        await activateByProcessId(processId, order(), { appliesToYear: YEAR });
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        const households = 'http://localhost/api/membership-ops/households';
+        expect((await HouseholdPost(post(households, { householdId, deny: true, reason: 'denied' }))).status).toBe(200);
+        expect((await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } })).refundOwedAt).not.toBeNull();
+        await expectCopiesAgree(processId);
+
+        expect((await HouseholdPost(post(households, { householdId, deny: false, reason: 'appeal upheld' }))).status).toBe(409);
+        await recordRefund(processId, boardId, 'refunded after the denial');
+        expect((await HouseholdPost(post(households, { householdId, deny: false, reason: 'appeal upheld' }))).status).toBe(200);
+
+        const app = await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } });
+        expect(app.refundOwedAt).toBeNull();
+        expect(app.derivedStatus).toBe(app.status);
+        await expectCopiesAgree(processId);
     });
 
     it('closing an application withdraws its open request', async () => {
