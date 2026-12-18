@@ -11,6 +11,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -99,7 +100,7 @@ describe('Program Volunteers API Integration Tests', () => {
                 appliesToYear: 2026, 
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: 'Volun API Test Program', 
+                ...fixtureProgramName('Volun API Test Program'), 
                 phase: 'RUNNING', 
                 leadMentorId: leadId,
                 volunteers: {

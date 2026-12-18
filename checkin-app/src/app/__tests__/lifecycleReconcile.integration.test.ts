@@ -38,6 +38,7 @@ import { getServerSession } from 'next-auth/next';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/shopify/stock', () => ({
     __esModule: true,
@@ -73,7 +74,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         });
         selfId = self.id;
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `LCR Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`LCR Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT },
         });
         programId = program.id;
     });

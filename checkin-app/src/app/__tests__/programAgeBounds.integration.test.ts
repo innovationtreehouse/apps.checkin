@@ -12,6 +12,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { fixtureProgramName } from '@/test-helpers/programName';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -136,7 +137,7 @@ describe('Program Age Bounds Integration Tests', () => {
         const program = await prisma.program.create({
             data: {
                 appliesToYear: 2026,
-                name: 'Age Bounds Integration Test Program',
+                ...fixtureProgramName('Age Bounds Integration Test Program'),
                 minAge: 14,
                 maxAge: 18,
                 startAt: NOW,

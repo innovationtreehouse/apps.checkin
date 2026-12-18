@@ -12,6 +12,7 @@ import { POST as manualHold } from '@/app/api/finance-ops/payment-plans/manual-h
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -53,7 +54,7 @@ describe('scholarship decisions and their audit rows', () => {
         applicantId = await makePerson('applicant', false);
 
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
         });
         programId = program.id;
 

@@ -60,6 +60,7 @@ import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
+import { fixtureProgramName } from '@/test-helpers/programName';
 const TAG = "reconcile-matrix-test";
 // A membership variant id the board has configured; the mirror copies it onto order lines.
 const MEMBERSHIP_VARIANT = "variant-normal-1";
@@ -166,7 +167,7 @@ async function makeProgramEnrollment(opts: {
     }
     const variantId = `variant-prg-${opts.email}`;
     const program = await prisma.program.create({
-        data: { appliesToYear: 2026, name: `Program ${TAG} ${opts.email}`, startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
+        data: { appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG} ${opts.email}`), startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
     });
     await fixtureClient.programParticipant.create({
         data: { programId: program.id, personId: person.id, status: opts.status, shopifyOrderId: opts.shopifyOrderId ?? null },

@@ -19,6 +19,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -49,7 +50,7 @@ async function person(householdId: number, data: { email?: string | null; google
 
 async function program(leadMentorId: number) {
     const p = await prisma.program.create({
-        data: { name: `${TAG} program ${++seq}`, appliesToYear: 2099, startAt: new Date('2099-01-01'), endAt: new Date('2099-06-30'), phase: 'PLANNING', leadMentorId },
+        data: { ...fixtureProgramName(`${TAG} program ${++seq}`), appliesToYear: 2099, startAt: new Date('2099-01-01'), endAt: new Date('2099-06-30'), phase: 'PLANNING', leadMentorId },
     });
     programIds.push(p.id);
     return p;

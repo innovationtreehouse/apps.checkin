@@ -14,6 +14,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { adjustProgramInventory } from '@/lib/shopify/stock';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('@/lib/shopify/stock', () => ({
     adjustProgramInventory: jest.fn().mockResolvedValue(true),
@@ -63,7 +64,7 @@ describe('a refunded order never activates a program place', () => {
         await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: `board-${TAG}@example.com` }, create: { id: 1, boardEmailAddress: `board-${TAG}@example.com` } });
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
         programId = (await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT, claimantShopifyVariantId: CLAIMANT, maxParticipants: 2 },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT, claimantShopifyVariantId: CLAIMANT, maxParticipants: 2 },
         })).id;
     });
 

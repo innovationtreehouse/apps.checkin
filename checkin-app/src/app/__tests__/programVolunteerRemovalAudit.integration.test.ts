@@ -11,6 +11,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -49,7 +50,7 @@ describe('volunteer removal commits with its audit row', () => {
         removedId = (await person('removed')).id;
         programId = (await prisma.program.create({
             data: {
-                name: `Program ${TAG}`,
+                ...fixtureProgramName(`Program ${TAG}`),
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),

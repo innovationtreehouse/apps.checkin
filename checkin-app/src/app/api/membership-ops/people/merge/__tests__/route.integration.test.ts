@@ -56,6 +56,7 @@ import { toolNameFields } from "@/lib/shop/toolName";
 import { TEST_MEMBERSHIP_YEAR, testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from '@/lib/person/merge/mergeRefusalCodes';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 // Base fixture participants differ on name+email by design (realistic collision
 // data for the field-picker tests below). name is a per-field conflict and both
@@ -646,7 +647,7 @@ describe("Merge Participants API", () => {
 
     // Decision-bearing collisions refuse the merge.
     it("409s on decision-bearing collisions, naming every collision in the response", async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Merge Conflict Program" } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Merge Conflict Program") } });
         createdProgramId = program.id;
         const tool = await prisma.tool.create({ data: toolNameFields("Conflict Tool") });
         createdToolId = tool.id;
@@ -681,7 +682,7 @@ describe("Merge Participants API", () => {
 
     // Bare-join collisions auto-dedupe — merge succeeds, duplicates deleted.
     it("auto-dedupes bare-join collisions (ProgramVolunteer, CorporationLead, CorporationMember)", async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Dedupe Program" } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Dedupe Program") } });
         createdProgramId = program.id;
         const corp = await prisma.corporation.create({ data: {} });
         createdCorporationId = corp.id;
@@ -756,7 +757,7 @@ describe("Merge Participants API", () => {
     });
 
     it("moves or dedupes program administrators and repoints reservations and their notices", async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Reservation Merge Program" } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Reservation Merge Program") } });
         createdProgramId = program.id;
         const child = await fixtureClient.person.create({ data: { name: "Reserved Child", householdId } });
         extraPersonIds.push(child.id);
@@ -827,7 +828,7 @@ describe("Merge Participants API", () => {
 
     // Past RSVP collisions auto-dedupe; future RSVP collisions refuse.
     it("auto-dedupes past RSVP collisions, refuses future RSVP collisions", async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "RSVP Program" } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("RSVP Program") } });
         createdProgramId = program.id;
 
         const pastEvent = await prisma.event.create({
@@ -852,7 +853,7 @@ describe("Merge Participants API", () => {
 
     // Non-collision move — the row relinks to the keeper, not duplicated.
     it("moves a merged-away-only enrollment/tool/rsvp to the keeper (no collision)", async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Non-Collision Program" } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Non-Collision Program") } });
         createdProgramId = program.id;
         const tool = await prisma.tool.create({ data: toolNameFields("Tool") });
         createdToolId = tool.id;
@@ -1258,7 +1259,7 @@ describe("Merge Participants API", () => {
 
     // Analyze reports collisions up front so the UI can warn before the operator commits.
     it("analyze returns collisions for decision-bearing overlaps", async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Collision Analysis Program" } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Collision Analysis Program") } });
         createdProgramId = program.id;
         const tool = await prisma.tool.create({ data: toolNameFields("Collision Analysis Tool") });
         createdToolId = tool.id;
@@ -1562,7 +1563,7 @@ describe("Merge Participants API", () => {
     });
 
     it("zero-rows-deleted invariant across every join table + moved relation", async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Invariant Program", leadMentorId: pMergeId } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Invariant Program"), leadMentorId: pMergeId } });
         createdProgramId = program.id;
         const corp = await prisma.corporation.create({ data: {} });
         createdCorporationId = corp.id;
@@ -2650,7 +2651,7 @@ describe("Merge Participants API", () => {
 
     // A ProgramParticipant collision refuses the merge entirely.
     it("enrollment collision refuses instead of leaving a seat on the merged-away record", async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Cap Gate Program", maxParticipants: 5 } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Cap Gate Program"), maxParticipants: 5 } });
         createdProgramId = program.id;
         await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pKeepId } });
         await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pMergeId } });
@@ -2663,7 +2664,7 @@ describe("Merge Participants API", () => {
 
     // A non-colliding enrollment moves to the keeper, leaving no residue on the merged-away record to audit.
     it("match-audit: a non-colliding enrollment migrates to the keeper normally", async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Match Audit Program", shopifyVariantId: "variant-match-audit" } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Match Audit Program"), shopifyVariantId: "variant-match-audit" } });
         createdProgramId = program.id;
         await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: pMergeId, status: "ACTIVE" } });
 

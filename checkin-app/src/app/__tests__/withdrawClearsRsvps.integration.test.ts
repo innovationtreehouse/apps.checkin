@@ -13,6 +13,7 @@ import { todoCounts } from '@/lib/nav/todoCounts';
 import type { AuthenticatedUser } from '@/types/auth';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 const TAG = 'withdraw-rsvp-test';
 const HOUR = 60 * 60 * 1000;
@@ -45,7 +46,7 @@ describe('leaving a program clears future RSVPs', () => {
         fixtureClient.person.create({ data: { email: `${label}-${TAG}@example.com`, name: label, household: { create: { name: `${label} ${TAG}` } } } });
     const program = (label: string) =>
         prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2027-12-31'), name: `${label} ${TAG}`, leadMentorId: leadId, maxParticipants: 10 },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2027-12-31'), ...fixtureProgramName(`${label} ${TAG}`), leadMentorId: leadId, maxParticipants: 10 },
         });
     const event = (pid: number, startOffset: number) =>
         prisma.event.create({ data: { name: TAG, programId: pid, startAt: new Date(Date.now() + startOffset), endAt: new Date(Date.now() + startOffset + 2 * HOUR) } });

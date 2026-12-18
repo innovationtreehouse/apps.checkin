@@ -35,6 +35,7 @@ jest.mock('@/lib/shopify/stock', () => {
 import { classify, validate, toRow, enumerateEnrollmentRows, type EnrollmentStateName } from '@/lib/programs/enrollmentState';
 import type { FeeHelpRequest } from '@/generated/prisma/client';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
@@ -83,7 +84,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
         boardId = board.id;
         // shopifyVariantId present so the apply-time hold logic engages (single pool).
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Oracle Program ${TAG}`, enrollmentStatus: 'OPEN', shopifyVariantId: 'dev-mock-variant-oracle' },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Oracle Program ${TAG}`), enrollmentStatus: 'OPEN', shopifyVariantId: 'dev-mock-variant-oracle' },
         });
         programId = program.id;
     });

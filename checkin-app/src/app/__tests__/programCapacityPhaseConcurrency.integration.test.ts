@@ -14,6 +14,7 @@ import { fixtureClient, type FixtureTx } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { updateProgram } from '@/lib/programs/update';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolvedValue(true), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
@@ -59,7 +60,7 @@ describe('capacity and phase are judged under the Program lock', () => {
         programId = (await fixtureClient.program.create({
             data: {
                 appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'),
-                name: `${TAG} program`, phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'),
+                ...fixtureProgramName(`${TAG} program`), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'),
                 maxParticipants: 2,
                 participants: { create: { personId: seatedId, status: 'ACTIVE' } },
             },

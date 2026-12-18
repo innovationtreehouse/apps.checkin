@@ -9,6 +9,7 @@ import { reportShopifyFailure } from '@/lib/shopify/client';
 import { setProgramProductOffSale, adjustProgramInventory } from '@/lib/shopify/stock';
 import { deliverOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('@/lib/shopify/stock', () => ({
     setProgramProductOffSale: jest.fn().mockResolvedValue(true),
@@ -38,7 +39,7 @@ async function mkProgram(name: string, data: Partial<{ startAt: Date; offSaleAt:
     return prisma.program.create({
         data: {
             appliesToYear: 2026,
-            name: `${TAG} ${name}`,
+            ...fixtureProgramName(`${TAG} ${name}`),
             startAt: data.startAt ?? day('2026-11-01'),
             endAt: day('2026-12-31'),
             offSaleAt: data.offSaleAt ?? null,

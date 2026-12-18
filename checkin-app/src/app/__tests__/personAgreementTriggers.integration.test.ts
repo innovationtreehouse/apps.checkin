@@ -28,6 +28,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 
@@ -94,7 +95,7 @@ async function makePerson(
 
 async function attachToProgram(slug: string, personId: number, dates: Span = IN_LAST_YEAR) {
     const program = await prisma.program.create({
-        data: { appliesToYear: dates.startAt.getUTCFullYear(), name: `${TAG} ${slug} program`, startAt: dates.startAt, endAt: dates.endAt },
+        data: { appliesToYear: dates.startAt.getUTCFullYear(), ...fixtureProgramName(`${TAG} ${slug} program`), startAt: dates.startAt, endAt: dates.endAt },
     });
     await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
     return program.id;
@@ -189,7 +190,7 @@ describe('PERSON_AGREEMENT triggers', () => {
             const volunteer = await makePerson('roles-volunteer', hh.id, CHILD);
             const leader = await makePerson('roles-leader', hh.id, CHILD);
             const program = await prisma.program.create({
-                data: { appliesToYear: IN_LAST_YEAR.startAt.getUTCFullYear(), name: `${TAG} roles program`, ...IN_LAST_YEAR, leadMentorId: leader.id },
+                data: { appliesToYear: IN_LAST_YEAR.startAt.getUTCFullYear(), ...fixtureProgramName(`${TAG} roles program`), ...IN_LAST_YEAR, leadMentorId: leader.id },
             });
             await prisma.programVolunteer.create({ data: { programId: program.id, personId: volunteer.id } });
 
