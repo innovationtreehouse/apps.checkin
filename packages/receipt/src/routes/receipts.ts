@@ -97,7 +97,7 @@ export const importBatch: ReceiptRouteHandler = async ({ req }) => {
 export const get: ReceiptRouteHandler = async ({ params, access }) => {
   const receipt = await receiptService.get(params.id, access);
   return {
-    ReceiptView: { ...receipt, lineItems: stampLines(receipt.lineItems, receipt.uploadedByUserId) },
+    ReceiptView: { ...receipt, lineItems: stampLines(receipt.lineItems, receipt) },
     ReceiptOutcomeNoticeView: access === "finance" ? await stuckNoticeReason(params.id) : null,
   };
 };
@@ -176,7 +176,7 @@ export const deleteLine: ReceiptRouteHandler = async ({ params, access }) => {
 export const file: ReceiptFileRouteHandler = async ({ params, access }) => {
   const stored = await receiptService.getFile(params.id, access);
   return {
-    row: { fileBlob: stored.fileBlob, uploadedByUserId: stored.uploadedByUserId },
+    row: { fileBlob: stored.fileBlob, uploadedByUserId: stored.uploadedByUserId, reimburseePersonId: stored.reimburseePersonId },
     contentType: stored.mimeType,
     filename: stored.mimeType === "text/plain" ? `receipt-${params.id}.txt` : undefined,
   };

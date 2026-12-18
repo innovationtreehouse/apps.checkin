@@ -53,8 +53,8 @@ import { apply } from "@checkin/lifecycle";
 import { FINANCE_ACTION_STATES, SUBMITTER_ACTION_STATES } from "../nav";
 
 /**
- * Who the route admitted. `submitter` sees and acts on only the caller's own receipts;
- * `finance` acts org-wide. Authorization itself is the host route's; this narrows the rows.
+ * Who the route admitted. `submitter` acts on only the receipts the caller uploaded, and also
+ * reads and turns those naming them as reimbursee; `finance` acts org-wide. Authorization itself is the host route's; this narrows the rows.
  */
 export type Access = "submitter" | "finance";
 
@@ -141,6 +141,14 @@ function transitionError(err: unknown): never {
 async function load(id: string, access: Access, actor: ReceiptPrincipal): Promise<ReceiptRow> {
   const row = await receiptRepo.find(id, await getOrgId());
   if (!row || (access === "submitter" && row.uploadedByUserId !== actor.id)) throw new ServiceError(404, "Receipt not found");
+  return row;
+}
+
+/** Load a receipt to read or turn: a submitter's uploaded receipts and those naming them as reimbursee. */
+async function loadToView(id: string, access: Access, actor: ReceiptPrincipal): Promise<ReceiptRow> {
+  const row = await receiptRepo.find(id, await getOrgId());
+  const theirs = row && (row.uploadedByUserId === actor.id || row.reimburseePersonId === actor.id);
+  if (!row || (access === "submitter" && !theirs)) throw new ServiceError(404, "Receipt not found");
   return row;
 }
 
@@ -1585,7 +1593,7 @@ export const receiptService = {
 
   async get(id: string, access: Access) {
     const actor = await requireActor();
-    const row = await load(id, access, actor);
+    const row = await loadToView(id, access, actor);
     const lineItems = await receiptRepo.listLineItems(id);
     const reasons = row.state === "financial_review" ? await financialReviewReasons(row, await getOrgSettings(row.orgId)) : [];
     const receipt = access === "finance" ? { ...row, ...(await failureOf(id)), rejectionUnacknowledged: rejectionUnacknowledged(row) } : toSubmitterView(row);
@@ -1596,19 +1604,19 @@ export const receiptService = {
   },
 
   /**
-   * The stored bytes for the file route, with the owner column its scope check reads. Every
+   * The stored bytes for the file route, with the owner columns its scope check reads. Every
    * read is audited; the audit holds no bytes.
    */
-  async getFile(id: string, access: Access): Promise<{ fileBlob: Uint8Array; mimeType: string; uploadedByUserId: number }> {
+  async getFile(id: string, access: Access): Promise<{ fileBlob: Uint8Array; mimeType: string; uploadedByUserId: number; reimburseePersonId: number | null }> {
     const actor = await requireActor();
-    const row = await load(id, access, actor);
+    const row = await loadToView(id, access, actor);
     const file = await db.receipt.findUniqueOrThrow({ where: { id }, select: { fileKey: true, mimeType: true } });
     // A file retention deleted is expected to be gone, so it answers 404 without logging an error.
     const retired = !file.fileKey && (await db.receiptAuditLog.count({ where: { receiptId: id, action: RETENTION_FILE_DELETED } })) > 0;
     const fileBlob = retired ? null : await readStoredFile(file.fileKey);
     if (!fileBlob) throw new ServiceError(404, "Receipt file not found");
     await audit(db, id, actor, { action: "file_viewed" });
-    return { fileBlob, mimeType: file.mimeType, uploadedByUserId: row.uploadedByUserId };
+    return { fileBlob, mimeType: file.mimeType, uploadedByUserId: row.uploadedByUserId, reimburseePersonId: row.reimburseePersonId };
   },
 
   /**
@@ -1799,7 +1807,7 @@ export const receiptService = {
   async setRotation(id: string, rawInput: unknown, access: Access): Promise<{ id: string; rotation: number }> {
     const actor = await requireActor();
     const { rotation } = parse(RotationInputSchema, rawInput);
-    const row = await load(id, access, actor);
+    const row = await loadToView(id, access, actor);
     if (row.rotation !== rotation) {
       await db.$transaction(async (tx) => {
         await tx.receipt.update({ where: { id }, data: { rotation } });
