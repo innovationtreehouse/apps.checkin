@@ -55,6 +55,7 @@ import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { toolNameFields } from "@/lib/shop/toolName";
 import { TEST_MEMBERSHIP_YEAR, testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from '@/lib/person/merge/mergeRefusalCodes';
 
 // Base fixture participants differ on name+email by design (realistic collision
 // data for the field-picker tests below). name is a per-field conflict and both
@@ -881,6 +882,7 @@ describe("Merge Participants API", () => {
         expect(res.status).toBe(400);
         const data = await res.json();
         expect(data.error).toContain("lead of a household with other members");
+        expect(data.code).toBe(HOUSEHOLD_LEAD_WITH_OTHERS_CODE);
     });
 
     describe("archiving the household a merge empties, after the merge", () => {

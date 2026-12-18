@@ -14,6 +14,7 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 import type { TxClient } from "@/lib/db-client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { formatDate } from "@/lib/time";
+import { PAST_EVENT_CODE } from "@/lib/programs/eventRefusalCodes";
 
 export interface EventEditor {
     id: number;
@@ -34,9 +35,9 @@ export type EventRefusal = "invalid" | "forbidden" | "conflict";
 
 export type EventEditResult<T> =
     | { ok: true; value: T }
-    | { ok: false; refusal: EventRefusal; message: string };
+    | { ok: false; refusal: EventRefusal; message: string; code?: string };
 
-const refuse = (refusal: EventRefusal, message: string) => ({ ok: false as const, refusal, message });
+const refuse = (refusal: EventRefusal, message: string, code?: string) => ({ ok: false as const, refusal, message, ...(code ? { code } : {}) });
 
 export async function loadEventEditContext(eventId: number, actor: EventEditor): Promise<EventEditContext | null> {
     const event = await prisma.event.findUnique({
@@ -100,7 +101,7 @@ export async function editEventTime(
     // past event is meaningless. Use endAt (not startAt) so an in-progress
     // event still edits.
     if (action === 'editTime' && event.endAt.getTime() < Date.now()) {
-        return refuse("invalid", "Cannot edit a past event");
+        return refuse("invalid", "Cannot edit a past event", PAST_EVENT_CODE);
     }
 
     const timeShiftStartMs = startAt ? new Date(startAt).getTime() - event.startAt.getTime() : 0;

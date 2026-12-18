@@ -149,7 +149,12 @@ export const PATCH = withAuth({}, async (req: Request, auth, { params }: { param
             return apiError("Invalid action", 400);
         }
 
-        if (!result.ok) return apiError(result.message, REFUSAL_STATUS[result.refusal]);
+        if (!result.ok) {
+            const status = REFUSAL_STATUS[result.refusal];
+            return result.code
+                ? NextResponse.json({ error: result.message, code: result.code }, { status })
+                : apiError(result.message, status);
+        }
         return NextResponse.json({ success: true, ...result.value });
     } catch (error: unknown) {
         logger.error("Failed to update event:", error);
