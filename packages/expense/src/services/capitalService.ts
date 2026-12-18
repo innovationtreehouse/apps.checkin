@@ -1,7 +1,7 @@
 // Capital review, depreciation cycle and the ITFA capital register (FE4). FINANCE only.
 import { z } from "zod";
-import type { ExpenseLineItem, Prisma } from "../generated/prisma/client";
-import { db } from "../db";
+import type { ExpenseLineItem } from "../generated/prisma/client";
+import { db, type Tx } from "../db";
 import type { ExpensePrincipal } from "../contract";
 import { getOrgId } from "../runtime";
 import { actorOf } from "../lib/caller";
@@ -12,8 +12,9 @@ import { advanceWorkflowInTx, type Actor } from "../lib/workflow-engine";
 import { formatItfa, fullyDepreciatedDate, linkAssets, parseItfa, raiseHighestIssued, registerAssets, seedCollision, unitCosts, unitsOf, type SeedColumns } from "../lib/capital-register";
 import { bookedLineCents } from "../qb-write";
 import { reimburseeUnknown } from "../lib/signoff";
-import { assertExpectedState, isLegalTransition } from "../workflows/expense.invariants";
-import { NEUTRAL_CONTEXT } from "../workflows/expense.guards";
+import { route } from "@checkin/lifecycle";
+import { expenseMachine } from "../workflows/expense.machine";
+import { capitalReviewSubmitted } from "../workflows/expense.routing";
 import { createExpenseRepository } from "../repositories/expense";
 import { requireFinance } from "./approvalService";
 import { capitalWaitsOn, designate, setPeriod, type CapitalLineStore, type CapitalReviewInput, type SetDepreciationCycleInput } from "./capitalReview";
@@ -33,16 +34,16 @@ export const CapitalSeedSchema = z.array(z.object({
   sourceQbTxnEntity: z.enum(["Bill", "Purchase"]).nullable().optional(),
 })).min(1).max(2000);
 
-async function loadExpense(expenseId: string, eventType: string, stateName: string) {
+async function loadExpense(expenseId: string, stateName: "capital_review" | "set_depreciation_cycle") {
   const expense = await expenseRepo.findExpenseById(expenseId, await getOrgId());
   if (!expense) throw new ServiceError(404, "Expense not found");
-  if (!isLegalTransition(expense.state, eventType)) throw new ServiceError(400, `Expense is not in ${stateName} state`);
+  if (expense.state !== stateName) throw new ServiceError(400, `Expense is not in ${stateName} state`);
   if (reimburseeUnknown(expense)) throw new ServiceError(409, "The reimbursee is unknown; FINANCE sets it before capital review");
   return expense;
 }
 
 /** Binds the capital review to an expense's lines, its audit log and its state, inside its transaction. */
-function expenseLineStore(tx: Prisma.TransactionClient, actor: Actor, expenseId: string) {
+function expenseLineStore(tx: Tx, actor: Actor, expenseId: string, orgId: string) {
   let rows = new Map<number, ExpenseLineItem>();
   const store: CapitalLineStore = {
     async lines() {
@@ -67,11 +68,13 @@ function expenseLineStore(tx: Prisma.TransactionClient, actor: Actor, expenseId:
       const landsIn = waitsOn === "designation" ? "capital_review" : waitsOn === "period" ? "set_depreciation_cycle" : "qb_pending";
       const currentState = step === "designated" ? "capital_review" : "set_depreciation_cycle";
       const event = step === "designated"
-        ? { type: "CAPITAL_REVIEW_SUBMITTED" as const, hasCapitalItems: lines.some((l) => l.isCapital) }
-        : { type: "DEPRECIATION_SET" as const };
-      assertExpectedState(currentState, event, NEUTRAL_CONTEXT, landsIn);
+        ? route(capitalReviewSubmitted, "capital_review", { hasCapitalItems: lines.some((l) => l.isCapital) })
+        : "setDepreciation";
+      const next = expenseMachine.events[event].to;
+      if (next !== landsIn) throw new Error(`expense state divergence: machine→${next}, service→${landsIn} (from ${currentState} + ${event})`);
       await advanceWorkflowInTx(tx, {
         expenseId,
+        orgId,
         currentState,
         event,
         actor,
@@ -89,9 +92,9 @@ export async function submitCapitalReview(
 ): Promise<void> {
   requireFinance(principal);
   const actor = actorOf(principal);
-  const expense = await loadExpense(expenseId, "CAPITAL_REVIEW_SUBMITTED", "capital_review");
+  const expense = await loadExpense(expenseId, "capital_review");
 
-  await db.$transaction((tx) => designate(expenseLineStore(tx, actor, expenseId).store, input));
+  await db.$transaction((tx) => designate(expenseLineStore(tx, actor, expenseId, expense.orgId).store, input));
 
   if (!input.lineItems.some((li) => li.isCapital)) await drainExpense(expense.orgId, expenseId);
 }
@@ -104,10 +107,10 @@ export async function setDepreciationCycle(
 ): Promise<void> {
   requireFinance(principal);
   const actor = actorOf(principal);
-  const expense = await loadExpense(expenseId, "DEPRECIATION_SET", "set_depreciation_cycle");
+  const expense = await loadExpense(expenseId, "set_depreciation_cycle");
 
   await db.$transaction((tx) => {
-    const { store, rows } = expenseLineStore(tx, actor, expenseId);
+    const { store, rows } = expenseLineStore(tx, actor, expenseId, expense.orgId);
     return setPeriod(store, input, async (line, item) => {
       const row = rows().find((r) => r.id === line.id)!;
       const units = unitsOf(row.quantity);

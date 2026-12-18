@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { ServiceError, type FailureReport } from "@checkin/component-kit";
 import { MAX_CREATES_PER_DAY, Pacer, QuickBooksClient, STALE_CLAIM_MS, qbKey, type QboBill, type QboPurchase } from "@checkin/quickbooks";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { inertOutbound, type Outbound } from "../../contract";
 import type { Expense } from "../../db/schema";
 import { db } from "../../db";
@@ -922,10 +922,10 @@ describeDb("QB-2 posting — checks at post time", () => {
     await db.expenseLineSignoff.deleteMany({ where: { expenseId: id, seat: "BOARD" } });
     bindPorts({ quickbooks: { posting: async () => posting() }, signoff: directory({ nonMembers: [42] }) });
 
-    await db.expense.update({ where: { id }, data: { state: "qb_pending" } });
+    await placeIn(id, "qb_pending");
     expect(await postExpenseToQb(ORG, id)).toBe("waiting");
 
-    await db.expense.update({ where: { id }, data: { state: "qb_complete" } });
+    await placeIn(id, "qb_complete");
     expect(await postExpenseToQb(ORG, id)).toBe("posted");
     expect(await db.expenseFlag.count({ where: { expenseId: id } })).toBe(0);
   });
@@ -936,10 +936,10 @@ describeDb("QB-2 posting — checks at post time", () => {
     await db.expense.update({ where: { id }, data: { boardAuthorization: null } });
     await updateExpenseSettings(ORG, { boardReviewTotalCents: 100_000 }, principal(3, { isFinance: true }));
 
-    await db.expense.update({ where: { id }, data: { state: "qb_pending" } });
+    await placeIn(id, "qb_pending");
     expect(await postExpenseToQb(ORG, id)).toBe("waiting");
 
-    await db.expense.update({ where: { id }, data: { state: "qb_complete" } });
+    await placeIn(id, "qb_complete");
     expect(await postExpenseToQb(ORG, id)).toBe("posted");
     expect(await db.expenseFlag.count({ where: { expenseId: id } })).toBe(0);
   });
@@ -987,7 +987,7 @@ describeDb("QB-2 posting — checks at post time", () => {
 
   it("a hold on an expense not yet closed waits without a flag", async () => {
     const { id, lines } = await outboxed("2026-09-10");
-    await db.expense.update({ where: { id }, data: { state: "qb_pending" } });
+    await placeIn(id, "qb_pending");
     await db.expenseLineSignoff.deleteMany({ where: { lineItemId: lines[0], seat: "TREASURER" } });
 
     expect(await postExpenseToQb(ORG, id)).toBe("waiting");
@@ -1020,7 +1020,7 @@ describeDb("QB-2 posting — checks at post time", () => {
 
   it("tax waiting on finance holds the post, and finance's approval of that amount releases it", async () => {
     const { id } = await outboxed("2026-09-10");
-    await db.expense.update({ where: { id }, data: { state: "qb_pending", taxCents: 100 } });
+    await placeIn(id, "qb_pending", { taxCents: 100 });
 
     expect(await postExpenseToQb(ORG, id)).toBe("waiting");
     expect(await drainExpenseOutbox()).toMatchObject({ posted: 0, waiting: 1 });

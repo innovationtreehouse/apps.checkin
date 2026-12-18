@@ -3,7 +3,7 @@ import { db } from "../db";
 import { STATE_LABELS } from "../lib/expense-constants";
 import { holdsOutbox, OUTBOX_HOLD_FIELDS, outboxHolds } from "../lib/signoff-facts";
 import { getOrgId } from "../runtime";
-import { expenseMachine } from "../workflows/expense.machine";
+import { EXPENSE_STATES as MACHINE_STATES } from "../workflows/expense.machine";
 
 export interface ExpenseStateCount {
   state: string;
@@ -12,7 +12,7 @@ export interface ExpenseStateCount {
 }
 
 /** Every state the expense machine defines, in its order. */
-export const EXPENSE_STATES: readonly string[] = Object.keys(expenseMachine.config.states ?? {});
+export const EXPENSE_STATES: readonly string[] = MACHINE_STATES;
 
 /** The row that splits held qb_pending expenses, which a person must act on, from those ready to post. */
 export const AWAITING_SIGNOFF = { state: "awaiting_signoff", label: "Awaiting sign-off" } as const;

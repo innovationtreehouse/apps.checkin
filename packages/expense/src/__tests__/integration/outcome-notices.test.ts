@@ -49,7 +49,7 @@ async function inQbPending(opts: { needsReimbursement: boolean; backfill?: boole
 }
 
 const complete = (expenseId: string) =>
-  advanceWorkflow({ db, expenseId, currentState: "qb_pending", event: { type: "QB_COMPLETE" }, actor: SYSTEM_ACTOR, action: "qb_event_emitted" });
+  advanceWorkflow({ db, expenseId, orgId: ORG, currentState: "qb_pending", event: "qbComplete", actor: SYSTEM_ACTOR, action: "qb_event_emitted" });
 
 describeDb("outcome notices: written by the final transitions only", () => {
   it("an approver's exception owes nothing; FINANCE's rejection of it emails the uploader and the reimbursee once each", async () => {
@@ -145,14 +145,14 @@ describeDb("outcome notices: commit or roll back with the state change", () => {
   it("a transition that rolls back leaves no notice; one that commits leaves exactly one", async () => {
     const id = await inQbPending({ needsReimbursement: true });
     const rolledBack = db.$transaction(async (tx) => {
-      await advanceWorkflowInTx(tx, { expenseId: id, currentState: "qb_pending", event: { type: "QB_COMPLETE" }, actor: SYSTEM_ACTOR, action: "qb_event_emitted" });
+      await advanceWorkflowInTx(tx, { expenseId: id, orgId: ORG, currentState: "qb_pending", event: "qbComplete", actor: SYSTEM_ACTOR, action: "qb_event_emitted" });
       throw new Error("later write failed");
     });
     await expect(rolledBack).rejects.toThrow("later write failed");
     expect((await db.expense.findUniqueOrThrow({ where: { id } })).state).toBe("qb_pending");
     expect(await notices(id)).toEqual([]);
 
-    await db.$transaction((tx) => advanceWorkflowInTx(tx, { expenseId: id, currentState: "qb_pending", event: { type: "QB_COMPLETE" }, actor: SYSTEM_ACTOR, action: "qb_event_emitted" }));
+    await db.$transaction((tx) => advanceWorkflowInTx(tx, { expenseId: id, orgId: ORG, currentState: "qb_pending", event: "qbComplete", actor: SYSTEM_ACTOR, action: "qb_event_emitted" }));
     expect((await db.expense.findUniqueOrThrow({ where: { id } })).state).toBe("qb_complete");
     expect(await notices(id)).toHaveLength(1);
   });
