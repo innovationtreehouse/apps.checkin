@@ -40,12 +40,14 @@
     "test": "vitest run",
     "test:ci": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
+    "generate:lifecycle-artifacts": "UPDATE_ARTIFACTS=1 vitest run src/__tests__/unit/lifecycleArtifacts.test.ts",
     "db:seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@checkin/component-kit": "*",
     "@checkin/component-ui": "*",
     "@checkin/gtin": "*",
+    "@checkin/lifecycle": "*",
     "@checkin/money": "*",
     "@checkin/pg-kit": "*",
     "@checkin/quickbooks": "*",

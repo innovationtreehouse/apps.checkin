@@ -1,125 +1,101 @@
-import { setup } from 'xstate';
-import type { ExpenseEvent } from './expense.events';
-import type { ExpenseMachineContext } from './expense.guards';
-import { expenseGuards } from './expense.guards';
+/**
+ * The expense machine on `@checkin/lifecycle`'s engine. `apply` moves an expense by one of these
+ * events, scoped to its organisation, and writes the state to both `state` and its enum copy
+ * `stage`. The three choices made from facts are the routers in `expense.routing.ts`.
+ */
+import type * as lifecycle from "@checkin/lifecycle";
+import type { Equal, Expect } from "@checkin/lifecycle";
+import type { $Enums, Prisma } from "../generated/prisma/client";
+import type { Db } from "../db";
+import type { ExpenseState } from "../db/schema";
+import type { Actor } from "../lib/workflow-engine";
 
-export const expenseMachine = setup({
-  types: {
-    context: {} as ExpenseMachineContext,
-    events: {} as ExpenseEvent,
+/** An expense move's audit row, as its caller words it. */
+export interface StateAudit {
+  action: string;
+  valueBefore: string;
+  valueAfter: string;
+  lineItemId: number | null;
+  notes: string | null;
+}
+
+/** The expense client as the engine sees it. An expense's moves word their own audit rows. */
+export type ExpenseEngine = { typeMap: Prisma.TypeMap; tx: Db; actor: Actor; audit: never; record: StateAudit };
+
+/** Every state, in the machine's order. */
+export const EXPENSE_STATES = [
+  "pending",
+  "assign_ownership",
+  "owner_approval",
+  "capital_review",
+  "set_depreciation_cycle",
+  "qb_pending",
+  "qb_on_hold",
+  "qb_error",
+  "qb_complete",
+  "qb_skipped",
+  "rejected",
+] as const satisfies readonly ExpenseState[];
+
+export type _StatesAreTheEnum = Expect<Equal<(typeof EXPENSE_STATES)[number], $Enums.ExpenseState>>;
+export type _StatesAreTheSharedType = Expect<Equal<(typeof EXPENSE_STATES)[number], ExpenseState>>;
+
+/** The final states: an expense never leaves them. */
+export const FINAL_STATES = ["qb_complete", "qb_skipped", "rejected"] as const satisfies readonly ExpenseState[];
+
+/** Writes a move's audit row: the caller's wording, or the event and the states it left and entered. */
+async function writeExpenseAudit(tx: Db, move: lifecycle.Move<ExpenseEngine>): Promise<void> {
+  if (typeof move.entity !== "string") throw new Error(`An expense is keyed by its string id, not ${move.entity}.`);
+  const entry = move.record ?? { action: move.event, valueBefore: move.from, valueAfter: move.to, lineItemId: null, notes: null };
+  await tx.expenseAuditLog.create({
+    data: { expenseId: move.entity, userId: move.actor.userId, username: move.actor.username ?? null, changedAt: new Date(), fieldChanged: "state", ...entry },
+  });
+}
+
+const declaration = {
+  model: "Expense",
+  column: "state",
+  key: ["id"],
+  scope: "orgId",
+  mirror: "stage",
+  states: EXPENSE_STATES,
+  create: { to: "pending", actor: "submitter" },
+  events: {
+    // FLOW_STARTED's destinations; the router picks one.
+    startOwnerApproval:   { from: ["pending"], to: "owner_approval", actor: "system" },
+    startAssignOwnership: { from: ["pending"], to: "assign_ownership", actor: "system" },
+    ownersAssigned:       { from: ["assign_ownership"], to: "owner_approval", actor: "finance" },
+
+    // ALL_APPROVALS_TERMINAL's destinations.
+    rejectByOwners:       { from: ["owner_approval"], to: "rejected", actor: "system" },
+    openCapitalReview:    { from: ["owner_approval"], to: "capital_review", actor: "system" },
+    approveToQb:          { from: ["owner_approval"], to: "qb_pending", actor: "system" },
+
+    // CAPITAL_REVIEW_SUBMITTED's destinations.
+    designateCapital:     { from: ["capital_review"], to: "set_depreciation_cycle", actor: "finance" },
+    clearCapitalReview:   { from: ["capital_review"], to: "qb_pending", actor: "finance" },
+    setDepreciation:      { from: ["set_depreciation_cycle"], to: "qb_pending", actor: "finance" },
+
+    holdsCreated:         { from: ["qb_pending"], to: "qb_on_hold", actor: "system" },
+    holdsResolved:        { from: ["qb_on_hold"], to: "qb_pending", actor: "system" },
+    qbComplete:           { from: ["qb_pending"], to: "qb_complete", actor: "system" },
+    // Historical backfill: already booked in QuickBooks, so the post is skipped.
+    qbSkipped:            { from: ["qb_pending"], to: "qb_skipped", actor: "system" },
+    qbError:              { from: ["qb_pending", "qb_on_hold"], to: "qb_error", actor: "system" },
+    resubmit:             { from: ["qb_error"], to: "qb_pending", actor: "finance" },
+    // A line's approval reopened after owner approval; capital review never goes back.
+    reopenApproval:       { from: ["qb_pending", "qb_on_hold", "qb_error"], to: "owner_approval", actor: "approver" },
   },
-  guards: expenseGuards,
-}).createMachine({
-  id: 'expense',
-  initial: 'pending',
-  context: {
-    hasCapital: false,
-  },
+} as const;
 
-  states: {
+export type ExpenseMove = keyof typeof declaration.events;
 
-    // ── Entry state ─────────────────────────────────────────────────────────
-    // Service calls initFinancialFlow after inserting the expense, then sends
-    // FLOW_STARTED. Machine branches on whether all owners were auto-resolved.
+export const expenseMachine: lifecycle.Machine<ExpenseEngine, "Expense", ExpenseState, ExpenseMove, never, "state", "id", "orgId", "stage"> = {
+  ...declaration,
+  audit: writeExpenseAudit,
+};
 
-    pending: {
-      on: {
-        FLOW_STARTED: [
-          { guard: 'allOwnersResolved', target: 'owner_approval'  },
-          {                             target: 'assign_ownership' },
-        ],
-      },
-    },
-
-    // ── Ownership assignment ────────────────────────────────────────────────
-
-    assign_ownership: {
-      on: {
-        ALL_OWNERS_ASSIGNED: { target: 'owner_approval' },
-      },
-    },
-
-    // ── Owner approval ──────────────────────────────────────────────────────
-
-    owner_approval: {
-      on: {
-        ALL_APPROVALS_TERMINAL: [
-          { guard: 'anyRejected', target: 'rejected'       },
-          { guard: 'hasCapital',  target: 'capital_review' },
-          {                       target: 'qb_pending'     },
-        ],
-      },
-    },
-
-    // ── Capital review ──────────────────────────────────────────────────────
-    // Opens only once the reimbursee is known, so nothing sends the expense back from here on.
-
-    capital_review: {
-      on: {
-        CAPITAL_REVIEW_SUBMITTED: [
-          { guard: 'hasCapitalItems', target: 'set_depreciation_cycle' },
-          {                           target: 'qb_pending'             },
-        ],
-      },
-    },
-
-    // ── Depreciation cycle ──────────────────────────────────────────────────
-
-    set_depreciation_cycle: {
-      on: {
-        DEPRECIATION_SET: { target: 'qb_pending' },
-      },
-    },
-
-    // ── QB processing ───────────────────────────────────────────────────────
-
-    qb_pending: {
-      on: {
-        HOLDS_CREATED: { target: 'qb_on_hold' },
-        QB_COMPLETE:   { target: 'qb_complete' },
-        QB_ERROR:      { target: 'qb_error'    },
-        // Historical backfill: already booked in QuickBooks — skip the post, land terminal.
-        QB_SKIPPED:    { target: 'qb_skipped'  },
-        APPROVAL_REOPENED: { target: 'owner_approval' },
-      },
-    },
-
-    // ── Blocked on unresolved account-mapping holds ─────────────────────────
-    // Entered when checkAndProcessExpense can't match one or more line items
-    // to a QB account; returns to qb_pending once finance resolves the holds
-    // and a resubmit re-runs the check with zero conflicts.
-
-    qb_on_hold: {
-      on: {
-        HOLDS_RESOLVED: { target: 'qb_pending' },
-        QB_ERROR:       { target: 'qb_error'   },
-        APPROVAL_REOPENED: { target: 'owner_approval' },
-      },
-    },
-
-    qb_error: {
-      on: {
-        RESUBMIT: { target: 'qb_pending' },
-        APPROVAL_REOPENED: { target: 'owner_approval' },
-      },
-    },
-
-    // ── Terminal ────────────────────────────────────────────────────────────
-
-    qb_complete: {
-      type: 'final' as const,
-    },
-
-    // Historical backfill terminus: reconciled to an existing QuickBooks transaction, so it was
-    // never posted. Capital review + depreciation still ran; only the QB write was skipped.
-    qb_skipped: {
-      type: 'final' as const,
-    },
-
-    // Refused by finance: at least one line-item approval is `rejected`. Terminal,
-    // non-proceeding — the expense never books to QuickBooks.
-    rejected: {
-      type: 'final' as const,
-    },
-  },
-});
+/** The expense's state, read from a stored value; null for a value the machine does not name. */
+export function expenseState(value: string): ExpenseState | null {
+  return EXPENSE_STATES.find((state) => state === value) ?? null;
+}

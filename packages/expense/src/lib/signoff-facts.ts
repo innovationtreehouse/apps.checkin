@@ -499,6 +499,6 @@ export async function clearFrom(
   const { state } = expense;
   if (reopened.length > 0 && PAST_OWNER_APPROVAL.has(state)) {
     await clearStepsAfterOwnerApproval(tx, actor, expenseId, state, reason);
-    await advanceWorkflowInTx(tx, { expenseId, currentState: state, event: { type: "APPROVAL_REOPENED" }, actor, action: "state_transition", auditNotes: reason });
+    await advanceWorkflowInTx(tx, { expenseId, orgId: expense.orgId, currentState: state, event: "reopenApproval", actor, action: "state_transition", auditNotes: reason });
   }
 }

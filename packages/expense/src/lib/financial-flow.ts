@@ -6,7 +6,9 @@ import { classifyCapital, isTerminalApproval, anyRejected } from "./expense-rule
 import { advanceWorkflow, advanceWorkflowInTx, unlessRaceLost, type Actor } from "./workflow-engine";
 import { SYSTEM_ACTOR } from "./system-actor";
 import { logError } from "./logger";
-import { clearFrom, lockBucketLines } from "./signoff-facts";
+import { clearFrom, lockBucketLines, lockExpense } from "./signoff-facts";
+import { route } from "@checkin/lifecycle";
+import { allApprovalsTerminal, flowStarted } from "../workflows/expense.routing";
 import { APPROVABLE_STATUSES, CLOSED_STATES, reimburseeUnknown } from "./signoff";
 import { writeAudit } from "./audit";
 import type { Prisma } from "../generated/prisma/client";
@@ -69,14 +71,15 @@ export async function initFinancialFlow(expenseId: string, orgId: string, backfi
   // Backfill: owner re-signoff is skipped (already approved historically) — treat owners as resolved
   // and pre-approve every line so the flow advances straight through owner_approval.
   const allHaveOwners = backfill || (lineItems.length > 0 && lineItems.every((li) => resolvedOwners.get(li.id) !== null));
-  const event = { type: "FLOW_STARTED" as const, allOwnersResolved: allHaveOwners };
+  const event = route(flowStarted, "pending", { allOwnersResolved: allHaveOwners });
   const now = new Date();
 
   // Approval creation and state transition are atomic: either both land or neither does.
   await db.$transaction(async (tx) => {
     // Row-locking claim on the pending expense: a concurrent caller waits here, then finds it started.
-    const claimed = await tx.expense.updateMany({ where: { id: expenseId, state: "pending" }, data: { state: "pending" } });
-    if (claimed.count === 0) return;
+    await lockExpense(tx, expenseId);
+    const claimed = await tx.expense.findUnique({ where: { id: expenseId }, select: { state: true } });
+    if (claimed?.state !== "pending") return;
     for (const bucketId of new Set([...resolvedOwners.values()].filter((o): o is number => o !== null).sort((a, b) => a - b))) {
       await lockBucketLines(tx, bucketId);
     }
@@ -96,6 +99,7 @@ export async function initFinancialFlow(expenseId: string, orgId: string, backfi
     await deriveSystemApprovals(tx, SYSTEM_ACTOR, expenseId);
     await advanceWorkflowInTx(tx, {
       expenseId,
+      orgId,
       currentState: "pending",
       event,
       actor: SYSTEM_ACTOR,
@@ -116,8 +120,9 @@ export async function checkOwnershipAutoTransition(expenseId: string, actor: Act
     const moved = await advanceWorkflow({
       db,
       expenseId,
+      orgId: expense.orgId,
       currentState: "assign_ownership",
-      event: { type: "ALL_OWNERS_ASSIGNED" },
+      event: "ownersAssigned",
       actor,
       action: "state_transition",
     }).catch(unlessRaceLost);
@@ -146,15 +151,14 @@ export async function checkApprovalAutoTransition(expenseId: string, actor: Acto
   const rejected = anyRejected(approvals);
   // Capital review opens only once nothing can send the expense back, and naming the reimbursee can.
   if (hasCapital && !rejected && reimburseeUnknown(expense)) return;
-  const event = { type: "ALL_APPROVALS_TERMINAL" as const, hasCapital, anyRejected: rejected };
-  const context = { hasCapital };
+  const event = route(allApprovalsTerminal, "owner_approval", { anyRejected: rejected, hasCapital });
 
   const nextState = await advanceWorkflow({
     db,
     expenseId,
+    orgId: expense.orgId,
     currentState: "owner_approval",
     event,
-    context,
     actor,
     action: "state_transition",
   }).catch(unlessRaceLost);

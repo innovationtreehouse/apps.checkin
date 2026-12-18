@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { createActor } from "xstate";
-import { expenseMachine } from "../../workflows/expense.machine";
+import { expenseXstateMachine as expenseMachine } from "../../workflows/expense.xstate";
 import {
   assertLegalTransition,
   assertExpectedState,

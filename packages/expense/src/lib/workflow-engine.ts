@@ -1,22 +1,23 @@
+import { apply } from "@checkin/lifecycle";
+import type { Db } from "../db";
 import type { PrismaClient } from "../generated/prisma/client";
-import { assertLegalTransition, resolveNextState } from "../workflows/expense.invariants";
-import type { ExpenseEvent } from "../workflows/expense.events";
-import type { ExpenseMachineContext } from "../workflows/expense.guards";
-import { NEUTRAL_CONTEXT } from "../workflows/expense.guards";
+import { expenseMachine, type ExpenseMove } from "../workflows/expense.machine";
 import { ServiceError } from "@checkin/component-kit";
 import { oweOutcomeNotice, owesOutcome, sendOutcomeNotices } from "./outcome-notices";
-
-type Db = PrismaClient;
-
-// Structural type satisfied by both PrismaClient and Prisma interactive-transaction
-// clients (which omit $connect/$disconnect/$on/$transaction/$use/$extends).
-type DbLike = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
 
 /** The expense left `currentState` before this transition committed: a concurrent call won. */
 export class StaleStateError extends ServiceError {
   constructor(expenseId: string, expected: string) {
     super(409, `Expense ${expenseId} is no longer ${expected}; reload and retry`);
     this.name = "StaleStateError";
+  }
+}
+
+/** A move the expense machine has no edge for from the state the expense was read in. */
+export class ExpenseMoveRefusedError extends Error {
+  constructor(state: string, event: string) {
+    super(`An expense in state '${state}' cannot take '${event}'.`);
+    this.name = "ExpenseMoveRefusedError";
   }
 }
 
@@ -33,9 +34,10 @@ export interface Actor {
 
 export interface TransitionOptions {
   expenseId: string;
+  orgId: string;
+  /** The state the expense was read in; the move is refused unless it leaves from it, and lost if the expense moved since. */
   currentState: string;
-  event: ExpenseEvent;
-  context?: ExpenseMachineContext;
+  event: ExpenseMove;
   actor: Actor;
   action: string;
   auditLineItemId?: number | null;
@@ -43,64 +45,34 @@ export interface TransitionOptions {
 }
 
 export interface AdvanceWorkflowOptions extends TransitionOptions {
-  db: Db;
+  db: PrismaClient;
 }
 
 /**
- * Validates the transition against the XState machine and applies it using the
- * provided interactive-transaction client.  Callers must wrap this in a
- * db.$transaction() callback to ensure atomicity with any surrounding writes. Entering a final state
- * that owes an outcome email records it in the same transaction; the caller sends it after commit.
+ * Moves the expense by `event` from `currentState` inside the caller's transaction, with its audit
+ * row. Throws ExpenseMoveRefusedError, writing nothing, when the machine has no such move, and
+ * StaleStateError when the expense has moved since it was read. Entering a final state that owes an
+ * outcome email records it in the same transaction; the caller sends it after commit.
  */
-export async function advanceWorkflowInTx(
-  tx: DbLike,
-  opts: TransitionOptions,
-): Promise<string> {
-  const {
-    expenseId,
-    currentState,
-    event,
-    context = NEUTRAL_CONTEXT,
-    actor,
-    action,
-    auditLineItemId = null,
-    auditNotes = null,
-  } = opts;
+export async function advanceWorkflowInTx(tx: Db, opts: TransitionOptions): Promise<string> {
+  const { expenseId, orgId, currentState, event, actor, action, auditLineItemId = null, auditNotes = null } = opts;
+  const spec = expenseMachine.events[event];
+  if (!spec.from.some((state) => state === currentState)) throw new ExpenseMoveRefusedError(currentState, event);
 
-  assertLegalTransition(currentState, event, context);
-  const nextState = resolveNextState(currentState, event, context);
-
-  const moved = await tx.expense.updateMany({ where: { id: expenseId, state: currentState }, data: { state: nextState } });
-  if (moved.count === 0) throw new StaleStateError(expenseId, currentState);
-  await tx.expenseAuditLog.create({
-    data: {
-      expenseId,
-      userId: actor.userId,
-      username: actor.username ?? null,
-      changedAt: new Date(),
-      action,
-      fieldChanged: "state",
-      valueBefore: currentState,
-      valueAfter: nextState,
-      lineItemId: auditLineItemId ?? null,
-      notes: auditNotes,
-    },
-  });
-  await oweOutcomeNotice(tx, expenseId, nextState);
-
-  return nextState;
+  const record = { action, valueBefore: currentState, valueAfter: spec.to, lineItemId: auditLineItemId, notes: auditNotes };
+  const moved = await apply(tx, expenseMachine, { id: expenseId, orgId }, event, { actor, where: { state: currentState }, record: () => record });
+  if (!moved.applied || !moved.moved) throw new StaleStateError(expenseId, currentState);
+  await oweOutcomeNotice(tx, expenseId, spec.to);
+  return spec.to;
 }
 
 /**
- * Validates and applies a workflow state transition in its own transaction.
+ * Moves the expense in its own transaction.
  * Use advanceWorkflowInTx when the transition must be atomic with other writes.
  */
 export async function advanceWorkflow(opts: AdvanceWorkflowOptions): Promise<string> {
   const { db, ...rest } = opts;
-  let nextState!: string;
-  await db.$transaction(async (tx) => {
-    nextState = await advanceWorkflowInTx(tx, rest);
-  });
+  const nextState = await db.$transaction((tx) => advanceWorkflowInTx(tx, rest));
   if (owesOutcome(nextState)) await sendOutcomeNotices([rest.expenseId]);
   return nextState;
 }

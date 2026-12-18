@@ -1,10 +1,10 @@
 import { makeWorkflowInvariants } from '@checkin/workflows';
-import { expenseMachine } from './expense.machine';
+import { expenseXstateMachine } from './expense.xstate';
 import type { ExpenseEvent } from './expense.events';
 import type { ExpenseMachineContext } from './expense.guards';
 import { NEUTRAL_CONTEXT } from './expense.guards';
 
-const invariants = makeWorkflowInvariants<ExpenseMachineContext, ExpenseEvent>(expenseMachine);
+const invariants = makeWorkflowInvariants<ExpenseMachineContext, ExpenseEvent>(expenseXstateMachine);
 
 export const { assertExpectedState, isLegalTransition, legalEventTypes, isTerminalState } = invariants;
 

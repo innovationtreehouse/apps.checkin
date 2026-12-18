@@ -17,6 +17,23 @@ datasource db {
   provider = "postgresql"
 }
 
+/// The expense machine's states, in its order.
+enum ExpenseState {
+  pending
+  assign_ownership
+  owner_approval
+  capital_review
+  set_depreciation_cycle
+  qb_pending
+  qb_on_hold
+  qb_error
+  qb_complete
+  qb_skipped
+  rejected
+
+  @@map("expense_state")
+}
+
 // The org's money thresholds and QuickBooks posting limits, one row per org. A missing row reads as the column defaults.
 model ExpenseOrgSettings {
   /// @sensitivity:internal
@@ -151,8 +168,12 @@ model Expense {
   reimburseePersonId Int?      @map("reimbursee_person_id")
   /// @sensitivity:internal
   submittedAt        DateTime  @map("submitted_at")
+  /// The expense machine's state. Its CHECK names the machine's states; `stage` takes its place over the next releases.
   /// @sensitivity:internal
   state              String    @default("pending")
+  /// The same state as an enum, written beside `state` until reads move onto it.
+  /// @sensitivity:internal
+  stage              ExpenseState?
   // Historical QB-linked backfill: already booked in QuickBooks. Owner re-signoff is auto-approved
   // and the QB posting step is skipped (lands terminal `qb_skipped`); capital review + depreciation
   // still run so the capital register is built.
