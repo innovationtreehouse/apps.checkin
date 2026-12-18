@@ -7,6 +7,8 @@ import {
   STALE_CLAIM_MS,
   SWEEP_DAYS,
   appKeyOf,
+  appKeysOf,
+  ownEntryOf,
   findOrCreateInKindJournal,
   isThrottled,
   postFailure,
@@ -211,12 +213,16 @@ export async function lookupOwnJournal(run: Pick<Run, "orgId" | "client">, gift:
     if (isThrottled(err)) return THROTTLED;
     return { ...needsFinance(`The app may already have booked this gift: the QuickBooks read failed (${message(err).slice(0, 200)})`), failure: readKind(kindOf(err)) };
   }
-  if (read.full) return needsFinance("The app may already have booked this gift: the read of JournalEntries created since its first attempt filled a page");
-  const key = inKindKey(gift.source, gift.id);
-  const keyed = read.entries.filter((j) => j.TotalAmt !== 0 && appKeyOf(j)?.split(" ").includes(key));
-  if (keyed.length === 0) return null;
-  if (keyed.length > 1 || appKeyOf(keyed[0]) !== key) return needsFinance(`The app may already have booked this gift: JournalEntries ${keyed.map((j) => j.Id).join(", ")} carry its key`);
-  const own = keyed[0];
+  const found = ownEntryOf(read, inKindKey(gift.source, gift.id), false);
+  if (found.kind === "none") return null;
+  if (found.kind === "unsure") {
+    const why =
+      found.reason === "fullPage" ? "the read of JournalEntries created since its first attempt filled a page"
+      : found.reason === "manyKeys" ? `JournalEntry ${found.entry.Id} carries more than one app key`
+      : `JournalEntries ${found.entries.map((j) => j.Id).join(", ")} carry its key`;
+    return needsFinance(`The app may already have booked this gift: ${why}`);
+  }
+  const own = found.entry;
   if ((await heldIds(run.orgId, "JournalEntry")).has(own.Id)) return needsFinance(`The app's QuickBooks JournalEntry ${own.Id} is held by another gift`);
   return { state: QB_MATCH_STATE.CREATED, note: null, entries: [{ side: "journal", entity: "JournalEntry", id: own.Id, txnDate: own.TxnDate }], booked: { totalCents: dollarsToCents(own.TotalAmt), txnDate: own.TxnDate } };
 }
@@ -556,7 +562,7 @@ export async function sweepInKindQbStrays(
   for (const entry of read.entries) {
     // A voided entry keeps its memo at a zero total.
     if (entry.TotalAmt === 0) continue;
-    for (const key of appKeyOf(entry)?.split(" ") ?? []) {
+    for (const key of appKeysOf(entry)) {
       if (!key.startsWith(`${KEY_LANE}:`)) continue;
       const gift = byKey.get(key);
       if (!gift) {
