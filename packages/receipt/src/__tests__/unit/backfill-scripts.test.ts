@@ -361,7 +361,7 @@ describe("qb-match dry run from a QuickBooks report CSV", () => {
     expect(reasonGroup("the reading failed: no line items were found")).toBe("the reading failed");
   });
 
-  it("writes review.json and the matched rows, and no batches", () => {
+  it("writes its own review list and the matched rows, leaving review.json and batches alone", () => {
     const units = [unit("m1:1"), unit("m2:1"), unit("m3:1")];
     stage(units);
     const save = (unitId: string, result: OcrResult) => {
@@ -372,6 +372,8 @@ describe("qb-match dry run from a QuickBooks report CSV", () => {
     save("m2:1", { success: true, data: reading({ receiptDate: "2023-09-01" }) });
     save("m3:1", { success: false, kind: "data", error: "no line items were found" });
 
+    writeFileSync(join(dir, "review.json"), "from the --qb run");
+
     const { summary, reviewPath, matchedPath } = dryRunFromReport(dir, units, readReportCsv(report).rows, 10);
     expect(summary).toEqual({
       matched: 1,
@@ -380,6 +382,8 @@ describe("qb-match dry run from a QuickBooks report CSV", () => {
       transactions: 4,
       unmatchedTransactions: 3,
     });
+    expect(reviewPath).toBe(join(dir, "dry-run-review.json"));
+    expect(readFileSync(join(dir, "review.json"), "utf-8")).toBe("from the --qb run");
     expect(JSON.parse(readFileSync(reviewPath, "utf-8")).map((r: { unitId: string }) => r.unitId)).toEqual(["m2:1", "m3:1"]);
     expect(readFileSync(matchedPath, "utf-8").split("\n")[1]).toBe('m1:1,Acme Hardware,2023-05-01,11.50,6,2023-05-02,Expense,,Acme Hardware,"Bolts, assorted",Checking,-11.50');
     expect(existsSync(join(dir, "batches"))).toBe(false);
