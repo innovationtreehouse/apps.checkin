@@ -17,7 +17,7 @@ import {
   type QueueBadge,
 } from "@checkin/receipt/pages/financeQueue";
 import { FINANCE_QUEUE_TABS, FinanceQueueList, financeQueueTab, loadFailure, useFinanceQueueCounts } from "@checkin/expense/pages/financeQueue";
-import { LoadError, showError } from "@checkin/component-ui";
+import { clearError, LoadError, showError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
 import { FINANCE_REVIEW_PATH } from "@/lib/nav/sections/finance";
 
@@ -31,6 +31,8 @@ interface Tab {
 }
 
 const ALL = "all";
+const RECEIPT_COUNTS_ROUTE = "/api/receipts/queue-counts";
+const RECEIPT_COUNTS_KEY = "receipt-queue-counts";
 
 const badgeOf = (actionable: number, total: number): QueueBadge | null =>
   actionable > 0 ? { count: actionable, intent: "action" } : total > 0 ? { count: total, intent: "info" } : null;
@@ -63,9 +65,8 @@ export default function FinanceReview() {
   const isFinance = (session?.user as { isFinance?: boolean } | undefined)?.isFinance === true;
   const receipts = useQueueCounts();
   useEffect(() => {
-    if (receipts.error) {
-      showError(loadFailure("/api/receipts/queue-counts", receipts.error, receipts.status), { key: "receipt-queue-counts", title: "Couldn't load the receipt tab counts" });
-    }
+    if (receipts.error) showError(loadFailure(RECEIPT_COUNTS_ROUTE, receipts.error, receipts.status), { key: RECEIPT_COUNTS_KEY, title: "Couldn't load the receipt tab counts" });
+    else clearError(RECEIPT_COUNTS_KEY);
   }, [receipts.error, receipts.status]);
   const expenses = useFinanceQueueCounts();
 
@@ -138,7 +139,9 @@ export default function FinanceReview() {
         </Group>
       </Stack>
 
-      {!queue && <Text c="dimmed">Loading…</Text>}
+      {receipts.error && <LoadError what="the receipt tab counts" message={loadFailure(RECEIPT_COUNTS_ROUTE, receipts.error, receipts.status)} onRetry={receipts.reload} />}
+      {expenses.error && <LoadError what="the expense tab counts" message={loadFailure("/api/expense/finance-queue/counts", expenses.error, expenses.status)} onRetry={expenses.reload} />}
+      {!queue && !receipts.error && !expenses.error && <Text c="dimmed">Loading…</Text>}
       {loaded && current && current.total === 0 && (
         <Alert color={nothingAnywhere ? "green" : "blue"} mb="md">
           {nothingAnywhere || !next ? (
