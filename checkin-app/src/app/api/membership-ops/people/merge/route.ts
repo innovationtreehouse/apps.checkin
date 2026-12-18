@@ -10,6 +10,7 @@ import {
     OwnHouseholdRoleError,
 } from "@/lib/roles";
 import { AlreadyMergedError, MergeRefusedError, executeMerge, prepareMerge } from "@/lib/person/merge/execute";
+import type { MergeRefusal } from "@/lib/person/merge/plan";
 
 export const dynamic = 'force-dynamic';
 
@@ -27,10 +28,7 @@ export const POST = withAuth(
             const actor = auth.type === 'session' ? auth.user : null;
             const prepared = await prepareMerge(actor, keepId, mergeId, fieldChoices, emailChangeReason);
             if ('refused' in prepared) {
-                const { status, error, collisions } = prepared.refused;
-                return collisions
-                    ? NextResponse.json({ error, collisions }, { status })
-                    : apiError(error, status);
+                return refusalResponse(prepared.refused);
             }
 
             await executeMerge(prepared.plan, actor);
@@ -40,7 +38,7 @@ export const POST = withAuth(
                 return apiError("Cannot merge: this participant has already been merged.", 409);
             }
             if (error instanceof MergeRefusedError) {
-                return apiError(error.refusal.error, error.refusal.status);
+                return refusalResponse(error.refusal);
             }
             if (error instanceof OwnHouseholdRoleError) {
                 return apiError("You cannot merge a record in your own household — someone outside your household must.", 403);
@@ -67,6 +65,11 @@ export const POST = withAuth(
         }
     }
 );
+
+function refusalResponse({ status, error, code, collisions }: MergeRefusal): NextResponse {
+    if (!code && !collisions) return apiError(error, status);
+    return NextResponse.json({ error, ...(code ? { code } : {}), ...(collisions ? { collisions } : {}) }, { status });
+}
 
 // First colliding field name, or undefined if this isn't a P2002.
 function prismaUniqueConflictField(error: unknown): string | undefined {

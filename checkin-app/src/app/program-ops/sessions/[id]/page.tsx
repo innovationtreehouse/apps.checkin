@@ -11,6 +11,7 @@ import { api, useLoad } from '@/lib/api';
 import { toDatetimeLocal, fromDatetimeLocal } from '@/lib/time';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { departureError } from '@/lib/visitTimes';
+import { PAST_EVENT_CODE } from '@/lib/programs/eventRefusalCodes';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { AttendanceCard } from './AttendanceCard';
@@ -84,7 +85,7 @@ export default function EventAdminPage({ params }: { params: Promise<{ id: strin
       await reload();
     } catch (e) {
       showError(errorMessage(e));
-      if (e instanceof HttpError && e.message === "Cannot edit a past event") {
+      if (e instanceof HttpError && e.code === PAST_EVENT_CODE) {
         setEditMode(false);
         await reload();
       }
