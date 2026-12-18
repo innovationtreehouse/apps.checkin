@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import type { OrgMembershipProcessStatus, OrgMembershipStatus } from "@/generated/prisma/client";
-import { showError, showSuccess } from "@checkin/component-ui";
+import { NETWORK_FAILURE_TEXT, showError, showSuccess } from "@checkin/component-ui";
 import { useDisclosure } from "@mantine/hooks";
 import type { AlertTone } from "@/components/admin/AlertBanner";
 import { notifyNavRefresh } from "@/lib/nav-refresh";
@@ -74,7 +74,7 @@ export interface MembershipPayment {
 export const apiError = (data: { error?: string; detail?: string } | null | undefined, fallback: string) =>
   [data?.error, data?.detail].filter(Boolean).join(" — ") || fallback;
 
-const networkError = () => showError("Network error.");
+const networkError = () => showError(NETWORK_FAILURE_TEXT);
 
 /** A save's notes for the lead: the parts that didn't go through, then a flagged emergency contact. */
 const saveNotes = ({ rejections, warning }: IntakeSaveAnswer) =>

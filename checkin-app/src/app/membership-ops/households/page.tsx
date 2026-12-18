@@ -13,7 +13,7 @@ import { useOrgTime } from '@/components/TimezoneProvider';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { householdQueryMatcher, personQueryMatcher } from "@/lib/searchId";
-import type { GrantYear, Household, PendingGrant } from './households';
+import { householdName, type GrantYear, type Household, type PendingGrant } from './households';
 import { HouseholdsTable } from './HouseholdsTable';
 import { StatusReasonModal, type PendingStatusAction, type StatusAction } from './StatusReasonModal';
 import { GrantModal } from './GrantModal';
@@ -130,12 +130,10 @@ export default function AdminHouseholdsPage() {
     return <PageLoader />;
   }
 
-  // An unnamed household is listed as "Household #id", so that is what its name
-  // has to match on.
   const matchesHousehold = householdQueryMatcher(filter);
   const matchesPerson = personQueryMatcher(filter);
   const filtered = households.filter((h) =>
-    matchesHousehold({ id: h.id, name: h.name || `Household #${h.id}` }) ||
+    matchesHousehold({ id: h.id, name: householdName(h) }) ||
     (h.householdMembers?.some(matchesPerson) ?? false)
   );
 
