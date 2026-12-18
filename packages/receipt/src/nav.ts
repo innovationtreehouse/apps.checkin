@@ -4,7 +4,6 @@
  * `RECEIPT_FINANCE_NAV` is the finance side's settings (the host's Finance review hosts the
  * queue); `RECEIPT_MAIL_NAV` is the held-mail queue, FINANCE only.
  */
-import type { ReceiptState } from "@checkin/receipt-types";
 
 export interface ReceiptNavLink {
   name: string;
@@ -14,7 +13,7 @@ export interface ReceiptNavLink {
 }
 
 /** States only the uploader can move a receipt out of: they fix it, confirm it, or read it again. */
-export const SUBMITTER_ACTION_STATES: readonly ReceiptState[] = ["validation_failed", "submitter_review", "ocr_failed"];
+export const SUBMITTER_ACTION_STATES: readonly string[] = ["validation_failed", "submitter_review", "ocr_failed"];
 
 export const RECEIPT_SUBMITTER_NAV: readonly ReceiptNavLink[] = [
   { name: "My receipts", href: "/receipts", icon: "🧾" },
@@ -39,7 +38,7 @@ export const HELD_MAIL_DISCARD_SOON_COUNT_KEY = "heldMailDiscardSoon";
 export const UNPROCESSED_MAIL_EXPIRY_SOON_COUNT_KEY = "unprocessedMailExpirySoon";
 
 /** States only FINANCE can move a receipt out of: it approves, clears a duplicate, or restarts the flow. */
-export const FINANCE_ACTION_STATES: readonly ReceiptState[] = ["financial_review", "duplicate_flagged", "flow_error"];
+export const FINANCE_ACTION_STATES: readonly string[] = ["financial_review", "duplicate_flagged", "flow_error"];
 
 /** The host's nav counts key for one FINANCE queue, e.g. `awaitingFinance:flow_error`. */
 export const financeQueueCountKey = (state: string): string => `awaitingFinance:${state}`;

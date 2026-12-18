@@ -1,5 +1,5 @@
 import { isServiceError, ServiceError } from "@checkin/component-kit";
-import { DEFAULT_CURRENCY, DONOR_NAME_MAX, InKindDonorSchema, type ReceiptState } from "@checkin/receipt-types";
+import { DEFAULT_CURRENCY, DONOR_NAME_MAX, InKindDonorSchema } from "@checkin/receipt-types";
 import { z } from "zod";
 import { db, type ReceiptUpdate, type Tx } from "../db";
 import type { Prisma } from "../generated/prisma/client";
@@ -63,7 +63,7 @@ export type FinanceCounts = { total: number; byState: Record<string, number> };
 
 const EDITABLE: ReadonlySet<string> = new Set(["ocr_queued", "ocr_failed", "validation_failed", "submitter_review"]);
 const IN_SUBMITTER_REVIEW: ReadonlySet<string> = new Set(["submitter_review"]);
-const NEEDS_ATTENTION: ReceiptState[] = ["duplicate_flagged", "validation_failed", "submitter_review", "ocr_failed", "flow_error"];
+const NEEDS_ATTENTION = ["duplicate_flagged", "validation_failed", "submitter_review", "ocr_failed", "flow_error"];
 
 /** When each undelivered receipt of `ids` that is stuck became stuck, as the review list shows it; no error text. */
 async function firstFailures(ids: string[]): Promise<Map<string, { lastPushFailedAt: Date }>> {

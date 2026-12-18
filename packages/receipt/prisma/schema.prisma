@@ -165,12 +165,12 @@ model ReceiptDetail {
   /// @sensitivity:internal
   /// @financeMark
   receiptTotalCents          Int?      @map("receipt_total_cents")
-  /// The same state as text, written beside `state` until its column is dropped. Its CHECK names the machine's states.
+  /// The receipt machine's state as text, written beside `stage` until its column is dropped. Its CHECK names the machine's states.
   /// @sensitivity:internal
-  legacyState                String    @default("uploaded") @map("state")
-  /// The receipt machine's state.
+  state                      String    @default("uploaded")
+  /// The receipt machine's state, which its moves read and compare-and-set.
   /// @sensitivity:internal
-  state                      ReceiptState @default(uploaded) @map("stage")
+  stage                      ReceiptState @default(uploaded)
   /// @sensitivity:internal
   ocrStartedAt               DateTime? @map("ocr_started_at")
   // When the receipt last entered `ocr_queued`; the drain reads the oldest first.

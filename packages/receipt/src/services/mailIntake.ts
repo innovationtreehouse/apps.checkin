@@ -8,7 +8,6 @@ import { isUniqueConstraintError } from "@checkin/pg-kit";
 import { db, type Db, type Tx } from "../db";
 import { isNoticeMessageId, MailMessageGone, type MailboxReader, type MailHistoryRecord, type MailMessage, type MailPart, type MailRefusal, type MailRefusalReason, type ReceiptPrincipal } from "../contract";
 import type { Prisma } from "../generated/prisma/client";
-import type { ReceiptState } from "@checkin/receipt-types";
 import { ACCEPTED_TYPES, checkReceiptFile, MAX_FILE_BYTES } from "../lib/file-type";
 import { deleteStoredFiles, newMailItemFileKey, newRawMailKey, readStoredFile, sha256Hex } from "../lib/fileStorage";
 import { parseRawMail } from "../lib/rawMail";
@@ -432,7 +431,7 @@ const sameRefusal = (a: MailRefusal) => (b: MailRefusal) => a.file === b.file &&
 export const STORED_STATUSES = ["held", "deferred"];
 
 /** Receipt states that wait on reading or on the sender, never on finance: what a sender's cap counts. */
-const SENDER_WAITING_STATES: ReceiptState[] = ["ocr_queued", "auto_upload", "uploaded", "ocr_failed", "validation_failed", "submitter_review"];
+const SENDER_WAITING_STATES = ["ocr_queued", "auto_upload", "uploaded", "ocr_failed", "validation_failed", "submitter_review"];
 
 const SENDER_CAP_REASON: MailRefusalReason = "sender_cap";
 

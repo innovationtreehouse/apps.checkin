@@ -88,7 +88,7 @@ export default function ReceiptTable({
 /** A row its uploader must act on: fix, confirm or re-read it, or acknowledge finance's rejection. */
 function waitsOnUploader(r: ReceiptListRow): boolean {
   if (r.rejectionUnacknowledged) return true;
-  return SUBMITTER_ACTION_STATES.some((s) => s === r.state) && !(r.state === "submitter_review" && confirmedByReimbursee(r));
+  return SUBMITTER_ACTION_STATES.includes(r.state) && !(r.state === "submitter_review" && confirmedByReimbursee(r));
 }
 
 const TONE_COLOR = { done: "green", refused: "red", waiting: "dimmed" } as const;

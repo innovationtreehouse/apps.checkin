@@ -46,7 +46,7 @@ export function queueBadge(queue: string, counts: QueueCounts | null, isFinance:
     ? 0
     : queue === NOT_PUSHED
       ? counts.failedPushes
-      : FINANCE_ACTION_STATES.some((s) => s === queue)
+      : FINANCE_ACTION_STATES.includes(queue)
         ? (counts.actionableByState?.[queue] ?? 0)
         : 0;
   if (actionable > 0) return { count: actionable, intent: "action" };

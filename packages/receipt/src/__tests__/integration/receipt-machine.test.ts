@@ -15,12 +15,12 @@ const OTHER_ORG_ID = "00000000-0000-0000-0000-000000000099";
 async function makeReceipt(state: ReceiptState, orgId = TEST_ORG_ID): Promise<string> {
   const id = randomUUID();
   await unsealed().receipt.create({
-    data: { id, orgId, uploadedByUserId: ALICE.id, fileHash: randomUUID(), mimeType: "text/plain", details: { create: { orgId, state, legacyState: state } } },
+    data: { id, orgId, uploadedByUserId: ALICE.id, fileHash: randomUUID(), mimeType: "text/plain", details: { create: { orgId, state, stage: state } } },
   });
   return id;
 }
 
-const columns = (id: string) => db.receiptDetail.findUniqueOrThrow({ where: { id }, select: { state: true, legacyState: true } });
+const columns = (id: string) => db.receiptDetail.findUniqueOrThrow({ where: { id }, select: { state: true, stage: true } });
 
 beforeEach(async () => {
   await clearAll();
@@ -35,7 +35,7 @@ describeDb("receipt machine on the engine", () => {
       record: () => ({ action: "duplicate_cleared" }),
     });
     expect(moved).toEqual({ applied: true, moved: true, from: "duplicate_flagged", to: "uploaded" });
-    expect(await columns(id)).toEqual({ state: "uploaded", legacyState: "uploaded" });
+    expect(await columns(id)).toEqual({ state: "uploaded", stage: "uploaded" });
     expect(await actions(id)).toContain("duplicate_cleared");
   });
 
