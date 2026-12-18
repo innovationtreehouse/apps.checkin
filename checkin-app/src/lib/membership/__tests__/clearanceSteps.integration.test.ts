@@ -17,7 +17,7 @@ import { openPersonAgreementForNewMember } from '@/lib/membership/personAgreemen
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { activate } from '@/lib/membership/payment';
 import { notifyClearanceOutcome } from '@/lib/membership/review';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('@/lib/membership/boardAlerts', () => ({ ...jest.requireActual('@/lib/membership/boardAlerts'), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/membership/payment', () => ({ ...jest.requireActual('@/lib/membership/payment'), enqueueCongrats: jest.fn().mockResolvedValue([]) }));
@@ -69,7 +69,7 @@ async function wipe() {
         },
     });
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.programVolunteer.deleteMany({ where: { program: { name: { startsWith: TAG } } } });
     await prisma.program.deleteMany({ where: { name: { startsWith: TAG } } });

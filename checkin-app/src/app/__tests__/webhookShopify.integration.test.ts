@@ -23,7 +23,7 @@ import { activateByProcessId } from '@/lib/membership/payment';
 import { DEV_MOCK_SHOPIFY_WEBHOOK_SECRET } from '@/lib/config';
 import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { liveMembershipYear } from '@/lib/programYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
 
@@ -576,7 +576,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
                 };
             } finally {
                 await prisma.paymentException.deleteMany({ where: { shopifyOrderId: '555' } });
-                await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: membership.id } });
+                await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: membership.id } });
                 await deleteMembershipsWithDependents(fixtureClient, { id: membership.id });
                 await prisma.program.update({ where: { id: programId }, data: { appliesToYear: fixtureYear } });
             }

@@ -38,7 +38,7 @@ import { GET as HOUSEHOLD_GET } from '@/app/api/membership-ops/households/route'
 // the real class (requireActual spread) so `instanceof` in external.ts matches.
 import { loadCurrentAgreementVersion, AgreementUnavailableError } from '@/lib/membership/contract/agreementDocument';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 const TAG = 'contract-sign-test';
 
@@ -60,7 +60,7 @@ describe('POST /api/membership/contract/sign', () => {
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
             await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: ids } } }).catch(() => {});
-            await prisma.orgMembershipProcess.deleteMany({ where: { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] } });
             await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });

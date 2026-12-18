@@ -15,7 +15,7 @@ import { ORG_DOMAIN } from '@/lib/config';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 // Mock NextAuth
@@ -198,7 +198,7 @@ describe('Programs API Integration Tests', () => {
                  const orgMemberOnly = programs.find((p: { name?: string }) => p.name === 'Member Only API Test Program');
                  expect(orgMemberOnly).toBeDefined();
              } finally {
-                 await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: paidPending.householdId } } });
+                 await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: paidPending.householdId } } });
                  await deleteMembershipsWithDependents(fixtureClient, { householdId: paidPending.householdId });
                  await prisma.person.delete({ where: { id: paidPending.id } });
              }

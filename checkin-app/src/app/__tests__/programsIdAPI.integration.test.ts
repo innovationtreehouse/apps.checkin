@@ -14,7 +14,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings, setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { ORG_DOMAIN } from '@/lib/config';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
 
@@ -660,7 +660,7 @@ describe('Individual Program API Integration Tests', () => {
             });
 
             afterAll(async () => {
-                await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: paidPendingHouseholdId } } });
+                await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: paidPendingHouseholdId } } });
                 await deleteMembershipsWithDependents(fixtureClient, { householdId: paidPendingHouseholdId });
                 await prisma.person.deleteMany({ where: { id: paidPendingId } });
             });

@@ -17,7 +17,7 @@ import { getServerSession } from 'next-auth/next';
 import * as shopify from '@/lib/shopify/discounts';
 import { verifyCheckout } from '@/lib/programs/checkoutSignature';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -71,7 +71,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         const householdIds = people.map((p) => p.householdId);
         if (householdIds.length) {
             const memberships = await prisma.orgMembership.findMany({ where: { householdId: { in: householdIds } }, select: { id: true } });
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: { in: memberships.map((m) => m.id) } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: { in: memberships.map((m) => m.id) } } });
             await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         }
         await fixtureClient.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });

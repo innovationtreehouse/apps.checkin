@@ -14,6 +14,7 @@ import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
+import { closePlanRequest } from "@/lib/membership/paymentRows";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");
@@ -101,6 +102,7 @@ export async function archiveApplication(processId: number, actorId: number) {
             if (now?.status === "ARCHIVED") return false;
             throw new ReviewError("wrong_phase", "This application changed while you were looking at it. Reload and try again.");
         }
+        await closePlanRequest(tx, processId, "WITHDRAWN", { decidedBy: actorId, decidedAt: now, reason: null });
         if (isReview) await refreshCheckGates(tx, households);
         await tx.auditLog.create({
             data: {
@@ -200,6 +202,7 @@ export async function closeHouseholdApplications(
             },
         });
         if (count !== 1) throw new ReviewError("wrong_phase", "An application in this household changed while you were acting on it. Reload and try again.");
+        await closePlanRequest(tx, p.id, "WITHDRAWN", { decidedBy: actor, decidedAt: now, reason: null });
         await tx.auditLog.create({
             data: {
                 ...actor,

@@ -17,7 +17,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -60,7 +60,7 @@ async function cleanup() {
     const pids = people.map((p) => p.id);
     await prisma.visit.deleteMany({ where: { personId: { in: pids } } });
     await prisma.event.deleteMany({ where: { name: { contains: TAG } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { OR: [{ subjectPersonId: { in: pids } }, { orgMembership: { householdId: { in: ids } } }] } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { OR: [{ subjectPersonId: { in: pids } }, { orgMembership: { householdId: { in: ids } } }] } });
     await prisma.person.deleteMany({ where: { id: { in: pids } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });

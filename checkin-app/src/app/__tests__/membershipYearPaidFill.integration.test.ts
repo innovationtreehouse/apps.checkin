@@ -6,7 +6,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { membershipYearLabel } from '@/lib/programYear';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 /** Runs the migration's own fill, extracted between its markers. */
 const MIGRATION_SQL = path.join(
@@ -68,7 +68,7 @@ describe('membership year fill for paid rows', () => {
     });
 
     afterEach(async () => {
-        await prisma.orgMembershipProcess.deleteMany({ where: taggedWhere });
+        await deleteProcessesWithDependents(fixtureClient, { where: taggedWhere });
         await deleteMembershipsWithDependents(fixtureClient, { household: { name: { startsWith: TAG } } });
         await prisma.household.deleteMany({ where: { name: { startsWith: TAG } } });
     });

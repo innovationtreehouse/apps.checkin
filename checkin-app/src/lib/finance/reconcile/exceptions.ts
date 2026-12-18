@@ -156,7 +156,7 @@ export const ORDER_REVERSAL_ADVISORY_CLASS = 3;
  * order: a reversal is either seen by an activation's check or inserted after
  * that activation commits.
  */
-const lockOrderReversal = (tx: TxClient, shopifyOrderId: string) =>
+export const lockOrderReversal = (tx: TxClient, shopifyOrderId: string) =>
     tx.$executeRaw`SELECT pg_advisory_xact_lock(${ORDER_REVERSAL_ADVISORY_CLASS}::int, hashtext(${shopifyOrderId}))`;
 
 /**

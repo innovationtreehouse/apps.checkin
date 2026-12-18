@@ -23,7 +23,7 @@ import {
 } from "@/lib/emergencyContacts/service";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 const TAG = "ec-service-test";
 
@@ -32,7 +32,7 @@ async function wipe() {
     const hhIds = tagged.map((h) => h.id);
     if (hhIds.length === 0) return;
     await prisma.emergencyContact.deleteMany({ where: { householdId: { in: hhIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: hhIds } } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: hhIds } } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
     await prisma.person.deleteMany({ where: { householdId: { in: hhIds } } });
     await prisma.household.deleteMany({ where: { id: { in: hhIds } } });

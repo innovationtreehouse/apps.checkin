@@ -18,7 +18,7 @@ import type * as Guard from '@/lib/household/archiveGuard';
 import { PrismaPg } from '@prisma/adapter-pg';
 import type * as FixtureClientModule from '@/lib/dev/fixtureClient';
 import { PrismaClient } from '@/generated/prisma/client';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
@@ -113,7 +113,7 @@ afterAll(async () => {
     const reviewIds = reviews.map((r) => r.id);
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: reviewIds } } });
     await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: reviewIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { OR: [{ id: { in: reviewIds } }, { orgMembership: { householdId: { in: householdIds } } }] } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { OR: [{ id: { in: reviewIds } }, { orgMembership: { householdId: { in: householdIds } } }] } });
     await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.program.deleteMany({ where: { id: { in: programIds } } });

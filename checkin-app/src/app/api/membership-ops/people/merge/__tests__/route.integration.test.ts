@@ -52,7 +52,7 @@ import type { OrgMembershipProcessStatus, OrgMembershipStatus } from "@/generate
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { toolNameFields } from "@/lib/shop/toolName";
 import { TEST_MEMBERSHIP_YEAR, testMembershipYear } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 // Base fixture participants differ on name+email by design (realistic collision
 // data for the field-picker tests below). name is a per-field conflict and both
@@ -168,7 +168,7 @@ describe("Merge Participants API", () => {
         await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.programAdministrator.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.reservationNotice.deleteMany({ where: { personId: { in: personIds } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { OR: [{ id: { in: createdProcessIds } }, { subjectPersonId: { in: personIds } }] } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { OR: [{ id: { in: createdProcessIds } }, { subjectPersonId: { in: personIds } }] } });
         await prisma.auditLog.deleteMany({ where: { actorId } });
         // PersonMerge.toId is RESTRICT, so the archive row outranks its survivor here
         // exactly as it will in prod — teardown has to clear it first.
@@ -2365,7 +2365,7 @@ describe("Merge Participants API", () => {
             const opened = await prisma.orgMembershipProcess.findMany({ where: { requestedForHouseholdId: { in: households } }, select: { id: true } });
             const ids = [...createdProcessIds, ...opened.map((p) => p.id)];
             await prisma.auditLog.deleteMany({ where: { tableName: "OrgMembershipProcess", affectedEntityId: { in: ids } } });
-            await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: opened.map((p) => p.id) } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: opened.map((p) => p.id) } } });
         });
 
         async function makeApplication(status: OrgMembershipProcessStatus, extra: Record<string, unknown> = {}, orgMembershipId = membershipId) {

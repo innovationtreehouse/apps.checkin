@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import { leadMembersWhere } from "@/lib/household/leads";
 import { config, DEV_MOCK_MEMBERSHIP_VARIANT_ID } from "@/lib/config";
-import { activateByProcessId, type ActivateOutcome, type MembershipLine } from "@/lib/membership/payment";
+import { activateByProcessId, recordDeniedHouseholdOrder, type ActivateOutcome, type MembershipLine } from "@/lib/membership/payment";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { orgToday } from "@/lib/appSettings";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
@@ -10,28 +10,30 @@ import * as mirror from "@/lib/shopifyRead/client";
 import type { MirrorOrder } from "@/lib/shopifyRead/client";
 import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
-import { raisePaymentException, recordPaymentException, recordReversal } from "./exceptions";
+import { lockOrderReversal, raisePaymentException, recordPaymentException, recordReversal } from "./exceptions";
+import { lockProcessRows } from "@/lib/lockOrder";
+import { recordNonPayingRow } from "@/lib/membership/paymentRows";
+import { householdYear } from "@/lib/membership/lifecycle";
+import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { isPaid, isReversed } from "./orderStatus";
 import { explain, type Cause } from "./reasons";
 
 /**
  * Raise what a membership payment's outcome needs the board to see. Shared by the
  * orders/paid webhook and the forward pass so a missed webhook raises the same row.
- * A DENIED household is raised inside activate() itself.
+ * A DENIED household is raised inside activate() itself. `membershipYear` is the
+ * year the order's membership line sells, when it is known.
  */
 export async function raiseMembershipPaymentOutcome(
     outcome: ActivateOutcome,
-    ref: { shopifyOrderId: string | null; processId: number },
+    ref: { shopifyOrderId: string | null; processId: number; membershipYear?: number | null },
 ): Promise<void> {
-    if (outcome === "paid_while_blocked") return raisePaidWhileBlocked(ref);
+    const { membershipYear, ...exceptionRef } = ref;
+    if (outcome === "paid_while_blocked") return raisePaidWhileBlocked(exceptionRef);
     if (outcome === "nothing_due") {
         const settledBy = await howYearWasSettled(ref.processId);
         if (settledBy) {
-            await raisePaymentException("DUPLICATE_MEMBERSHIP_PAYMENT", {
-                ...ref,
-                evidence: DUPLICATE_MEMBERSHIP_EVIDENCE[settledBy],
-                reason: DUPLICATE_MEMBERSHIP_WORDING[settledBy],
-            });
+            await raiseDuplicateMembershipPayment(exceptionRef, settledBy, membershipYear ?? null);
             return;
         }
         // Payment after close, or before payment was due.
@@ -101,6 +103,39 @@ async function howYearWasSettled(processId: number): Promise<SettledBy | null> {
           });
     const granted = settlements.some((a) => typeof a.newData === "object" && a.newData !== null && "grantedYear" in a.newData);
     return settledByFrom(process, granted);
+}
+
+/**
+ * Raises a duplicate payment and, in the same transaction, records its order as a
+ * non-paying payment row, unless the Board has already resolved that exception.
+ */
+async function raiseDuplicateMembershipPayment(ref: { shopifyOrderId: string | null; processId: number }, settledBy: SettledBy, membershipYear: number | null): Promise<void> {
+    const orderId = ref.shopifyOrderId;
+    let emails: number[];
+    try {
+        emails = await prisma.$transaction(async (tx) => {
+            await lockProcessRows(tx, [ref.processId]);
+            if (orderId) await lockOrderReversal(tx, orderId);
+            const notice = await recordPaymentException(tx, "DUPLICATE_MEMBERSHIP_PAYMENT", {
+                ...ref,
+                evidence: DUPLICATE_MEMBERSHIP_EVIDENCE[settledBy],
+                reason: DUPLICATE_MEMBERSHIP_WORDING[settledBy],
+            });
+            if (orderId) {
+                const process = await tx.orgMembershipProcess.findUnique({ where: { id: ref.processId }, select: { id: true, kind: true, membershipYear: true } });
+                const exception = await tx.paymentException.findFirst({ where: { kind: "DUPLICATE_MEMBERSHIP_PAYMENT", shopifyOrderId: orderId, personId: null }, select: { status: true } });
+                if (process && exception && exception.status !== "RESOLVED") {
+                    await recordNonPayingRow(tx, { processId: process.id, shopifyOrderId: orderId, membershipYear: membershipYear ?? householdYear(process), recordedAt: new Date(), refundOwedAt: null });
+                }
+            }
+            return notice ? enqueueBoardPaymentException(tx, notice.kind, notice.severity, notice.exceptionId) : [];
+        });
+    } catch (e: unknown) {
+        // Unique-index race (two runs, same order): the other run created the row and owes its email.
+        if (isPrismaError(e, "P2002")) return;
+        throw e;
+    }
+    await deliverOutbox(emails);
 }
 
 /**
@@ -258,6 +293,7 @@ export async function reconcileForwardMembership(order: MirrorOrder): Promise<bo
             ? await prisma.orgMembership.findUnique({ where: { id: proc.orgMembershipId }, select: { status: true, householdId: true } })
             : null;
         if (membership?.status === "DENIED") {
+            if (order.legacyId) await recordDeniedHouseholdOrder(proc.id, order.legacyId);
             await raiseDeniedHouseholdActivity({
                 householdId: membership.householdId,
                 processId: proc.id,
@@ -312,6 +348,6 @@ export async function reconcileForwardMembership(order: MirrorOrder): Promise<bo
     // it leaves a full AuditLog trail via activate()).
     const { outcome } = await activateByProcessId(proc.id, order.legacyId ?? "", line);
     logger.info(`[reconcile] recovered missed payment: process ${proc.id} ← order ${order.legacyId} (${outcome})`);
-    await raiseMembershipPaymentOutcome(outcome, { shopifyOrderId: order.legacyId, processId: proc.id });
+    await raiseMembershipPaymentOutcome(outcome, { shopifyOrderId: order.legacyId, processId: proc.id, membershipYear: line.appliesToYear });
     return true;
 }
