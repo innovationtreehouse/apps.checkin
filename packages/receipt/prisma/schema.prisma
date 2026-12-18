@@ -582,9 +582,6 @@ model ReceiptOutcomeNotice {
   // Set once every owed copy is handed to the email outbox.
   /// @sensitivity:internal
   doneAt           DateTime? @map("done_at")
-  // Read and written by nothing.
-  /// @sensitivity:internal
-  attempts         Int       @default(0)
   // Set by the first hand-over to the email outbox that failed; an unfinished row with it set is stuck until a person retries it.
   /// @sensitivity:internal
   firstFailedAt    DateTime? @map("first_failed_at")
