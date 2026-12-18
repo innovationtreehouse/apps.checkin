@@ -190,8 +190,9 @@ the key is set in the infra repo and cannot be read from this one.
 receipt's organisation. Its diagram is generated into
 `docs/generated/lifecycle/receipt.md`. The engine's `create` makes every receipt, in
 `uploaded` or `ocr_queued`. The receipt client (`src/db`) is sealed: no model write
-outside the engine can set `state` or its enum copy `stage`, and a scan test refuses
-raw SQL that does. The database refuses a `state` the machine does not name.
+outside the engine can set `stage`, the enum column every read uses, or its text
+copy `state`, and a scan test refuses raw SQL that writes either. The database
+refuses a `state` the machine does not name.
 `RUN_PIPELINE` is a router (`receipt.routing.ts`, guards in
 `receipt.guards.ts`): from `uploaded` or `flow_error` it picks the event of the
 first match:

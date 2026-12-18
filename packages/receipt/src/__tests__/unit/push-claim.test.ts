@@ -27,7 +27,7 @@ beforeEach(() => {
 
 describe("a push that finds the receipt already delivered under its lock", () => {
   it("answers true and sends, syncs and audits nothing", async () => {
-    tx.receipt.findFirst.mockResolvedValue({ pushedAt: new Date(), details: { state: "receipt_finalized" } });
+    tx.receipt.findFirst.mockResolvedValue({ pushedAt: new Date(), details: { stage: "receipt_finalized" } });
 
     expect(await pushReceipt("r-1", null)).toBe(true);
 

@@ -241,9 +241,9 @@ export const mailQueueService = {
   async ignoreReceiptFile(receiptId: string, rawInput: unknown) {
     const actor = await requireActor();
     const { reason } = parse(IgnoreSchema, rawInput);
-    const receipt = await db.receipt.findFirst({ where: { id: receiptId, orgId: await getOrgId() }, select: { fileHash: true, details: { select: { state: true } } } });
+    const receipt = await db.receipt.findFirst({ where: { id: receiptId, orgId: await getOrgId() }, select: { fileHash: true, details: { select: { stage: true } } } });
     if (!receipt) throw new ServiceError(404, "Receipt not found");
-    if (!IGNORABLE_STATES.has(receipt.details?.state ?? "")) throw new ServiceError(409, "Only a discarded or rejected receipt's file can be ignored");
+    if (!IGNORABLE_STATES.has(receipt.details?.stage ?? "")) throw new ServiceError(409, "Only a discarded or rejected receipt's file can be ignored");
     return db.$transaction((tx) => addIgnored(tx, actor, receipt.fileHash, reason, "receipt", receiptId));
   },
 

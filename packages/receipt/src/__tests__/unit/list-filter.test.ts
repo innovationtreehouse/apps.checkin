@@ -34,13 +34,17 @@ describe("listFilterWhere", () => {
   });
 
   it("narrows to one state", () => {
-    expect(listFilterWhere("org1", { state: "discarded" })).toEqual({ orgId: "org1", details: { state: "discarded" } });
+    expect(listFilterWhere("org1", { state: "discarded" })).toEqual({ orgId: "org1", details: { stage: "discarded" } });
+  });
+
+  it("matches no row for a state the machine does not name, rather than sending it to the enum column", () => {
+    expect(listFilterWhere("org1", { state: "archived" })).toEqual({ orgId: "org1", details: { stage: { in: [] } } });
   });
 
   it("keeps finalized receipts that never reached receiving", () => {
     expect(listFilterWhere("org1", { state: "receipt_finalized", pushed: false })).toEqual({
       orgId: "org1",
-      details: { state: "receipt_finalized" },
+      details: { stage: "receipt_finalized" },
       pushedAt: null,
     });
   });

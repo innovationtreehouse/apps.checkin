@@ -30,10 +30,10 @@ export async function messageFiles(orgId: string, gmailMessageId: string): Promi
   const ids = items.flatMap((i) => (i.receiptId ? [i.receiptId] : []));
   const [files, details] = await Promise.all([
     db.receipt.findMany({ where: { id: { in: ids } }, select: { id: true, mimeType: true } }),
-    db.receiptDetail.findMany({ where: { id: { in: ids } }, select: { id: true, state: true } }),
+    db.receiptDetail.findMany({ where: { id: { in: ids } }, select: { id: true, stage: true } }),
   ]);
   const bodies = new Set(files.flatMap((f) => (f.mimeType === "text/plain" ? [f.id] : [])));
-  const receipts = details.map((d) => ({ id: d.id, state: d.state, body: bodies.has(d.id) }));
+  const receipts = details.map((d) => ({ id: d.id, state: d.stage, body: bodies.has(d.id) }));
   const ready = !items.some((i) => WAITING_ITEM.has(i.status)) && receipts.every((r) => r.body || !NO_DATA.has(r.state));
   return { receipts, ready };
 }

@@ -1,5 +1,6 @@
 import { ServiceError } from "@checkin/component-kit";
 import type { Prisma } from "../generated/prisma/client";
+import { receiptState } from "../workflows/receipt.machine";
 
 /** Narrows the org-wide receipt list: `state` to one machine state, `pushed` to whether it reached receiving. */
 export interface ReceiptListFilter {
@@ -20,7 +21,7 @@ export function parseListFilter(params: URLSearchParams): ReceiptListFilter {
 export function listFilterWhere(orgId: string, filter: ReceiptListFilter): Prisma.ReceiptWhereInput {
   return {
     orgId,
-    ...(filter.state ? { details: { state: filter.state } } : {}),
+    ...(filter.state ? { details: { stage: receiptState(filter.state) ?? { in: [] } } } : {}),
     ...(filter.pushed === undefined ? {} : { pushedAt: filter.pushed ? { not: null } : null }),
   };
 }
