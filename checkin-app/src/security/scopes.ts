@@ -46,6 +46,7 @@ export type ScopePredicate = (row: Record<string, unknown>, ctx: CallerContext) 
  *   { field, isNull }— row[field] == null
  *   { field, isTrue }— row[field] === true
  *   { all }          — every sub-match (AND)
+ *   { any }          — some sub-match (OR)
  *   { custom }       — escape hatch; SKIPS validation, must be logged
  */
 export type Match =
@@ -55,6 +56,7 @@ export type Match =
     | { field: string; isNull: true }
     | { field: string; isTrue: true }
     | { all: readonly Match[] }
+    | { any: readonly Match[] }
     | { custom: ScopePredicate };
 
 export type ScopeBindings = Record<string, Partial<Record<Scope, Match>>>;
@@ -72,6 +74,7 @@ export function evalMatch(m: Match, row: Record<string, unknown>, ctx: CallerCon
     // Strict === true: an unselected column is `undefined`, which must not match.
     if ('isTrue' in m) return row[m.field] === true;
     if ('all' in m) return m.all.every(s => evalMatch(s, row, ctx));
+    if ('any' in m) return m.any.some(s => evalMatch(s, row, ctx));
     if ('custom' in m) return m.custom(row, ctx);
     if ('eqCtx' in m) {
         const v = row[m.field];
@@ -132,12 +135,13 @@ export function makeScopesHeld(
 
 // ─── Validators (CI gates, armed by __tests__/scopeValidators.test.ts) ──
 
-/** Walk a model's scope map, descending into `all` combinators, yielding leaf+compound matches. */
+/** Walk a model's scope map, descending into `all` and `any` combinators, yielding leaf+compound matches. */
 function allMatches(scopeMap: Partial<Record<Scope, Match>>): Match[] {
     const out: Match[] = [];
     const visit = (m: Match) => {
         out.push(m);
         if ('all' in m) m.all.forEach(visit);
+        if ('any' in m) m.any.forEach(visit);
     };
     for (const m of Object.values(scopeMap)) if (m) visit(m);
     return out;
