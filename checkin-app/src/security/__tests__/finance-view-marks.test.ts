@@ -48,7 +48,7 @@ const mockAuth = authenticateRequest as jest.MockedFunction<typeof authenticateR
 const mockRecord = recordFinanceViewCall as jest.MockedFunction<typeof recordFinanceViewCall>;
 
 const FULL = ['everyones:pii', 'everyones:personal', 'everyones:internal', 'public'] as const;
-// ReceiptView binds `their_own` on uploadedByUserId: the submitter's own receipt.
+// ReceiptView binds `their_own` on uploadedByUserId or reimburseePersonId; the log counts only the uploader's as their own.
 const VIEW: readonly OrderedViewEntry[] = [
     ['isBoardMember', FULL],
     ['authenticated', ['everyones:internal', 'public']],
@@ -198,6 +198,12 @@ describe('own records', () => {
             ],
         });
         expect(written().records.map(r => r.ref)).toEqual(['Receipt:theirs']);
+    });
+
+    it('logs a Board read of a receipt that names the viewer as reimbursee', async () => {
+        mockAuth.mockResolvedValue(session(9, true));
+        await get(RECEIPTS, { ReceiptView: [{ id: 'pays-me', uploadedByUserId: 4, reimburseePersonId: 9, receiptTotalCents: 300 }] });
+        expect(written().records.map(r => r.ref)).toEqual(['Receipt:pays-me']);
     });
 
     const ctx = (over: Partial<CallerContext> = {}): CallerContext => ({
@@ -418,6 +424,12 @@ describe('fileHandler — logging from marks', () => {
     it('logs a marked file served to someone other than its owner', async () => {
         mockAuth.mockResolvedValue(session(1, true));
         expect((await getFile(FILE, { id: 'r9', uploadedByUserId: 4, fileBlob: BYTES })).status).toBe(200);
+        expect(written().records).toEqual([{ ref: 'Receipt:r9', fields: ['fileBlob'] }]);
+    });
+
+    it('logs the file of a receipt that names the viewer as reimbursee', async () => {
+        mockAuth.mockResolvedValue(session(9, true));
+        expect((await getFile(FILE, { id: 'r9', uploadedByUserId: 4, reimburseePersonId: 9, fileBlob: BYTES })).status).toBe(200);
         expect(written().records).toEqual([{ ref: 'Receipt:r9', fields: ['fileBlob'] }]);
     });
 

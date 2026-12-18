@@ -59,10 +59,19 @@ function memberOf(value: unknown, ids: ReadonlySet<number> | undefined): boolean
 }
 
 /**
+ * Receipt models whose reimbursee holds their_own. For the log a receipt is the
+ * uploader's alone, so a read of a receipt that pays the viewer is still logged.
+ */
+const UPLOADER_OWNED_RECEIPT_MODELS: ReadonlySet<string> = new Set(['Receipt', 'ReceiptView', 'ReceiptLineView']);
+
+/**
  * Whether a row is the viewer's own: their own record, or their household's. Decided
  * from the row's owner fields and the session, never from anything the browser sends.
  */
 export function isOwnRow(model: string, row: Row, ctx: CallerContext): boolean {
+    if (UPLOADER_OWNED_RECEIPT_MODELS.has(model)) {
+        return typeof row.uploadedByUserId === 'number' && row.uploadedByUserId === ctx.selfId;
+    }
     const scopes = scopesHeld(model, row, ctx);
     if (scopes.has('their_own') || scopes.has('their_households')) return true;
     if (!HOUSEHOLD_OWNED_FINANCE_MODELS.has(model)) return false;

@@ -282,7 +282,8 @@ function eq(a: Set<string>, b: Set<string>): boolean {
  *
  * Receipt / ReceiptView / ReceiptLineView / ReceiptDuplicateNotice.their_own: the
  * oracle has no case for receipt models. Each is bound `their_own` on uploadedByUserId === selfId, so on
- * such a row the resolver adds their_own.
+ * such a row the resolver adds their_own. Receipt, ReceiptView and ReceiptLineView also bind it on
+ * reimburseePersonId === selfId.
  *
  * ReceiptConfirmationView / ReceiptConfirmationLineView / ReceiptReimbursedView.their_own:
  * the oracle has no case for the reimbursee's models. Each is bound `their_own` on
@@ -417,6 +418,15 @@ function expectedFromSnapshot(
         typeof row === 'object' &&
         typeof row.uploadedByUserId === 'number' &&
         row.uploadedByUserId === callerCtx.selfId
+    ) {
+        expected.add('their_own');
+    }
+    if (
+        (model === 'Receipt' || model === 'ReceiptView' || model === 'ReceiptLineView') &&
+        row &&
+        typeof row === 'object' &&
+        typeof row.reimburseePersonId === 'number' &&
+        row.reimburseePersonId === callerCtx.selfId
     ) {
         expected.add('their_own');
     }
