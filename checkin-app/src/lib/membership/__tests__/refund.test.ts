@@ -26,6 +26,7 @@ jest.mock('@/lib/membership/review', () => ({
     ...jest.requireActual('@/lib/membership/review'),
     applicantHousehold: jest.fn().mockResolvedValue(5),
 }));
+jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 
 const findUnique = jest.mocked(prisma.orgMembershipProcess.findUnique);

@@ -44,6 +44,7 @@ jest.mock('@/lib/membership/review', () => ({
 }));
 
 jest.mock('@/lib/membership/agreementVersions', () => ({ agreementMinimum: jest.fn(), agreementBaselineVersion: jest.fn(), currentAgreementVersion: jest.fn() }));
+jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({ raiseDeniedHouseholdActivity: jest.fn() }));
 

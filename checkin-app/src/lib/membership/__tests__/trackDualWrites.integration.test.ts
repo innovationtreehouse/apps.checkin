@@ -272,7 +272,7 @@ describe('the track columns follow every status write', () => {
         const { adultId } = await family();
         const kva = await prisma.$transaction((tx) => createKva(tx, adultId, 1, ACTOR));
         expect(await agreed(kva.id)).toEqual(['PENDING_EXTERNAL_ACTION']);
-        await prisma.$transaction((tx) => archiveOpenKvas(tx, { subjectPersonId: adultId }, ACTOR, 'role removed'));
+        await prisma.$transaction((tx) => archiveOpenKvas(tx, { subjectPersonId: adultId }, ACTOR, 'role removed', 'RECALL'));
         expect(await agreed(kva.id)).toEqual(['ARCHIVED']);
 
         const own = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, status: 'PENDING_EXTERNAL_ACTION', membershipYear: TEST_MEMBERSHIP_YEAR } });
