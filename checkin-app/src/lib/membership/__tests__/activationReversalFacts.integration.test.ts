@@ -215,6 +215,33 @@ describe('paymentReversedAt', () => {
         expect(await facts(app)).toMatchObject({ status: 'PENDING_PAYMENT', derivedStatus: 'PENDING_PAYMENT', paymentReversedAt: null });
     });
 
+    it('racing the settle that clears the application, leaves the derived step on the stored one either way', async () => {
+        const order = `${TAG}-race-settle-${seq++}`;
+        const { app, review } = await paidOnOrder(order);
+        await attest(await outsider('reviewer-a', { isBackgroundCheckReviewer: true }), review, { result: 'APPROVE' });
+        const second = await outsider('reviewer-b', { isBackgroundCheckReviewer: true });
+
+        await Promise.all([recordReversal(order, 'CHARGEBACK'), attest(second, review, { result: 'APPROVE' })]);
+
+        const after = await facts(app);
+        expect(after.derivedStatus).toBe(after.status);
+        expect(after.paymentReversedAt).not.toBeNull();
+        // Activated before the reversal landed, or held by it.
+        expect([['ACTIVE', true], ['PENDING_BG_CLEARANCE', false]]).toContainEqual([after.status, after.activatedAt !== null]);
+    });
+
+    it('racing a payment on the same order, marks the application whenever the payment is recorded', async () => {
+        const { leadId } = await family();
+        const { app } = await signedWithCheckUnderway(leadId);
+        const order = `${TAG}-race-pay-${seq++}`;
+
+        await Promise.all([recordReversal(order, 'REFUND'), activate(app, { via: 'payment', shopifyOrderId: order })]);
+
+        const after = await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: app }, select: { paidAt: true, paymentReversedAt: true, status: true, derivedStatus: true } });
+        expect(after.paymentReversedAt === null).toBe(after.paidAt === null);
+        expect(after.derivedStatus).toBe(after.status);
+    });
+
     it('leaves an application paid on another order alone', async () => {
         const order = `${TAG}-kept-${seq++}`;
         const { app } = await paidOnOrder(order);
