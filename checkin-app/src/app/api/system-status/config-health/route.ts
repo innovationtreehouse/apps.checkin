@@ -10,6 +10,7 @@ import { getQuickBooksHealth } from "@/lib/quickbooks/health";
 import { getReceiptMailboxHealth } from "@/lib/receipt/mailboxHealth";
 import { getShopifyScopeHealth } from "@/lib/shopify/accessScopes";
 import { leaderlessProgramsCheck } from "@/lib/programs/leaderlessCheck";
+import { statusValuesCheck } from "@/lib/statusValuesCheck";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +25,8 @@ export const dynamic = "force-dynamic";
  *                  the receipt mailbox and QuickBooks rows (lib/receipt/mailboxHealth.ts,
  *                  lib/quickbooks/health.ts), the Shopify app's permissions (lib/shopify/accessScopes.ts) and one row per agreement's versions
  *                  (lib/membership/agreementFileCheck.ts) and the count of programs and sessions with no
- *                  leader (lib/programs/leaderlessCheck.ts), which read live and so stay off the badge.
+ *                  leader (lib/programs/leaderlessCheck.ts) and the status values outside their allowed sets
+ *                  (lib/statusValuesCheck.ts), which read live and so stay off the badge.
  *   - `cronJobs` — last successful run per cron sweep (lib/cronRuns.ts). Rides on this
  *                  route rather than its own: same page, same gate, same question, and a
  *                  new registered route would need its registry entry landed separately.
@@ -34,15 +36,16 @@ export const dynamic = "force-dynamic";
  */
 export const GET = withAuth({}, async (_req, auth) => {
     if (!(auth.user.isSysadmin || auth.user.isBoardMember)) return apiError("Forbidden", 403);
-    const [settings, quickBooks, mailbox, shopifyScopes, agreementVersions, leaderless, cronJobs, problems] = await Promise.all([
+    const [settings, quickBooks, mailbox, shopifyScopes, agreementVersions, leaderless, statusValues, cronJobs, problems] = await Promise.all([
         prisma.boardSettings.findUnique({ where: { id: 1 }, select: REQUIRED_EMAIL_SELECT }),
         getQuickBooksHealth(),
         getReceiptMailboxHealth(),
         getShopifyScopeHealth(),
         agreementVersionChecks(),
         leaderlessProgramsCheck(),
+        statusValuesCheck(),
         getCronJobStatuses(),
         getProblems(new Date(), { forPage: true }),
     ]);
-    return NextResponse.json({ checks: [...getConfigHealth(), ...emailAddressChecks(settings), ...mailbox, ...quickBooks, ...shopifyScopes, ...agreementVersions, leaderless], cronJobs, problems });
+    return NextResponse.json({ checks: [...getConfigHealth(), ...emailAddressChecks(settings), ...mailbox, ...quickBooks, ...shopifyScopes, ...agreementVersions, leaderless, statusValues], cronJobs, problems });
 });
