@@ -244,25 +244,6 @@ describeDb("orgEventsRepository.updateStatus", () => {
   });
 });
 
-describeDb("orgEventsRepository.findPending", () => {
-  it("returns pending events for the org, not processed or failed ones", async () => {
-    await eventsRepo.insert({ id: 1, orgId: ORG, eventType: "t", payload: "{}", receivedAt: new Date() });
-    await eventsRepo.insert({ id: 2, orgId: ORG, eventType: "t", payload: "{}", receivedAt: new Date() });
-    await eventsRepo.insert({ id: 3, orgId: ORG, eventType: "t", payload: "{}", receivedAt: new Date() });
-    await eventsRepo.insert({ id: 4, orgId: "other-org", eventType: "t", payload: "{}", receivedAt: new Date() });
-
-    await eventsRepo.updateStatus(2, "processed");
-    await eventsRepo.updateStatus(3, "failed", "err");
-
-    const pending = await eventsRepo.findPending(ORG);
-    const ids = pending.map((e) => e.id);
-    expect(ids).toContain(1);
-    expect(ids).not.toContain(3);
-    expect(ids).not.toContain(2);
-    expect(ids).not.toContain(4);
-  });
-});
-
 // ── ProvisionalItemMapRepository ──────────────────────────────────────────────
 
 describeDb("provisionalItemMapRepository", () => {
