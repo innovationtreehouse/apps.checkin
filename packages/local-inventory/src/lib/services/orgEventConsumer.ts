@@ -141,10 +141,8 @@ async function reconcilePendingProvisionals(orgId: string, limit: number): Promi
 export async function catchUpOrgEvents(limit = 200): Promise<Record<ConsumeResult | "reconciled" | "reconcileFailed" | "unprocessed", number> & { unreadable: boolean; notConnected?: true }> {
   const orgId = await getOrgId();
   const repo = createOrgEventsRepository(db);
-  const pending = await repo.findPending(orgId);
   const sweep = await sweepOrgEvents<OrgEventRecord>({
     limit,
-    failed: pending.map((r) => ({ id: r.id, orgId: r.orgId, eventType: r.eventType, payload: r.payload, createdAt: r.receivedAt })),
     readPage: (after) => getCatalogEventSource().eventsSince(orgId, after),
     idOf: (ev) => ev.id,
     receivedIds: (ids) => repo.idsIn(ids),

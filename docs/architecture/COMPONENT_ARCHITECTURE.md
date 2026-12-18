@@ -145,9 +145,8 @@ producer is the first instance.
   one global catalog. A failed event is recorded and waits for someone to press
   Retry; it never holds back the events after it. The catch-up cron step pages
   through the producer's rows and consumes only those with no ledger row
-  (`sweepOrgEvents` in `@checkin/component-kit`); expense and local inventory
-  also finish events their ledger holds as received but not yet processed. The producer records nothing about who consumed
-  what — tracking consumers would couple it to them.
+  (`sweepOrgEvents` in `@checkin/component-kit`). The producer records nothing
+  about who consumed what — tracking consumers would couple it to them.
 
 ## UI and nav
 
