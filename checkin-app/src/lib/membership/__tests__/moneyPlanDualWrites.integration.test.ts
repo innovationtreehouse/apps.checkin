@@ -10,7 +10,7 @@ import { POST as ApprovePost } from '@/app/api/finance-ops/membership-payment-pl
 import { POST as RefusePost } from '@/app/api/finance-ops/membership-payment-plans/refuse/route';
 import { POST as RequestPost } from '@/app/api/membership/request-payment-plan/route';
 import { POST as HouseholdPost } from '@/app/api/membership-ops/households/route';
-import { NextRequest } from 'next/server';
+import type { NextRequest as NextRequestType } from 'next/server';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { activateByProcessId, certifyPaymentPlan, recordDeniedHouseholdOrder } from '@/lib/membership/payment';
@@ -35,6 +35,8 @@ const mockSession = jest.requireMock<{ getServerSession: jest.Mock }>('next-auth
 const TAG = 'money-plan-dual-writes-test';
 const YEAR = TEST_MEMBERSHIP_YEAR;
 
+// jest.setup.js mocks next/server down to NextResponse; the routes need a real request.
+const { NextRequest } = jest.requireActual<{ NextRequest: typeof NextRequestType }>('next/server');
 const post = (url: string, body: unknown) => new NextRequest(url, { method: 'POST', body: JSON.stringify(body) });
 
 describe('money and plan dual writes', () => {

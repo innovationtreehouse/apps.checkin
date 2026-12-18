@@ -20,6 +20,7 @@ const mockTx = {
     auditLog: { create: jest.fn() },
 };
 
+jest.mock('@/lib/membership/paymentRows');
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {

@@ -11,6 +11,7 @@ import { enqueueReviewTeam, enqueueScholarshipAck } from "@/lib/scholarshipEmail
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { POST } from "../route";
 
+jest.mock("@/lib/membership/paymentRows");
 jest.mock("@/lib/auth", () => ({
     authenticateRequest: jest.fn(async () => ({ type: "session", user: { id: 2, isSysadmin: false, isBoardMember: false } })),
 }));

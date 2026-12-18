@@ -15,6 +15,7 @@ const tx = {
 /** The household status the refund reads under the membership lock. */
 const householdAt = (status: string) => tx.$queryRaw.mockResolvedValue([{ status }]);
 
+jest.mock('@/lib/membership/paymentRows');
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
