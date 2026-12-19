@@ -122,7 +122,7 @@ export const PAYMENT_DRIFT_CLASSES = {
     "payment-two-paying-rows": {
         tier: "gate",
         title: "Application with more than one unrefunded payment counted as paying it",
-        action: "Open the application and find which of these payments is the real one. Record a refund on the other, or mark it as not paying. A closed application needs this too.",
+        action: "Find which of these payments paid the application, in the store or the Board's records, and send that payment to the developers. Do not record a refund on the application: it refunds every payment listed. A closed application needs this too.",
     },
     "payment-refund-unknown": {
         tier: "gate",
