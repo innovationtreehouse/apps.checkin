@@ -12,7 +12,8 @@
  * Naming an owner or treasurer runs the background-check gate in the same
  * transaction; a clear, a removal or an unchanged name does not. An archived
  * bucket's approvers can't be changed. The pickers offer adults and people of
- * unknown age in live households, never a youth.
+ * unknown age in live households, never a youth, and a save refuses anyone
+ * they wouldn't offer.
  */
 import { archiveBudgetOwner, createBudgetOwner, findQuickBooksClass, listApproverOptions, listQuickBooksClasses, LOCAL_QUICKBOOKS_CLASSES, setBucketOwner, setBucketTreasurer, updateBudgetOwner, OWN_HOUSEHOLD_MESSAGE } from '../budgetOwners';
 import { getQuickBooks } from '@/lib/quickbooks/client';
@@ -40,6 +41,7 @@ const people = [
     { id: 24, name: 'Arch Adult', dateOfBirth: new Date('1980-05-01'), householdArchived: true },
 ];
 const tx = {
+    person: { findFirst: jest.fn() },
     budgetOwner: { create: jest.fn(), update: jest.fn(), findUnique: jest.fn() },
     budgetOwnerTreasurer: { findUnique: jest.fn(), create: jest.fn(), delete: jest.fn() },
     auditLog: { create: jest.fn() },
@@ -89,6 +91,7 @@ jest.mock('@/lib/prisma', () => ({
 beforeEach(() => {
     jest.clearAllMocks();
     tx.budgetOwnerTreasurer.findUnique.mockResolvedValue(null);
+    tx.person.findFirst.mockResolvedValue({ dateOfBirth: new Date('1980-05-01') });
     tx.$queryRaw.mockResolvedValue([{ isOrgLevel: false }]);
     for (const read of [expenseUses, donationUses, incomeUses]) jest.mocked(read).mockResolvedValue([]);
     savedList.mockResolvedValue({ entries: COPY });
@@ -296,6 +299,44 @@ describe('listApproverOptions', () => {
             { id: 21, name: 'Ada Adult' },
             { id: 23, name: 'Una Unknown' },
         ]);
+    });
+});
+
+describe('naming a youth', () => {
+    const refused = { status: 409, message: "A youth can't be a bucket's owner or treasurer." };
+    beforeEach(() => tx.person.findFirst.mockResolvedValue({ dateOfBirth: tenYearsAgo }));
+
+    test('refuses a youth as owner, leaving the owner as it was', async () => {
+        await expect(setBucketOwner(5, 9, 3)).rejects.toMatchObject(refused);
+        expect(gatePositionCheck).not.toHaveBeenCalled();
+        nothingWritten();
+    });
+
+    test('refuses a youth as treasurer, leaving the treasurers as they were', async () => {
+        await expect(setBucketTreasurer(5, 7, 3, true)).rejects.toMatchObject(refused);
+        expect(gatePositionCheck).not.toHaveBeenCalled();
+        nothingWritten();
+    });
+
+    test('reads the person only in a live household', async () => {
+        await expect(setBucketOwner(5, 7, 3)).rejects.toMatchObject(refused);
+        expect(tx.person.findFirst).toHaveBeenCalledWith({ where: { id: 3, household: { archivedAt: null } }, select: { dateOfBirth: true } });
+    });
+
+    test('still removes a youth already named', async () => {
+        await setBucketOwner(5, 9, null);
+        tx.budgetOwnerTreasurer.findUnique.mockResolvedValue({ personId: 3 });
+        await setBucketTreasurer(5, 7, 3, false);
+        expect(tx.budgetOwner.update).toHaveBeenCalledWith({ where: { id: 9 }, data: { ownerId: null } });
+        expect(tx.budgetOwnerTreasurer.delete).toHaveBeenCalled();
+    });
+
+    test('names a person of unknown age', async () => {
+        tx.person.findFirst.mockResolvedValue({ dateOfBirth: null });
+        await setBucketOwner(5, 7, 3);
+        await setBucketTreasurer(5, 7, 3, true);
+        expect(tx.budgetOwner.update).toHaveBeenCalledWith({ where: { id: 7 }, data: { ownerId: 3 } });
+        expect(tx.budgetOwnerTreasurer.create).toHaveBeenCalledWith({ data: { budgetOwnerId: 7, personId: 3 } });
     });
 });
 

@@ -236,13 +236,20 @@ export async function listBucketApprovers(budgetOwnerId: number) {
     ];
 }
 
-/** Every adult or person of unknown age outside an archived household, by name, for the Board's owner and treasurer pickers. */
+const YOUTH_NOT_APPROVER = "A youth can't be a bucket's owner or treasurer.";
+
+/** An approver is an adult or a person of unknown age; the caller reads people with IN_LIVE_HOUSEHOLD. */
+function mayBeApprover(person: { dateOfBirth: Date | null }, today: Date): boolean {
+    return !isYouth(person.dateOfBirth, today);
+}
+
+/** Every person the Board may name an approver, by name, for the owner and treasurer pickers. */
 export async function listApproverOptions() {
     const [people, today] = await Promise.all([
         prisma.person.findMany({ where: IN_LIVE_HOUSEHOLD, select: { id: true, name: true, dateOfBirth: true }, orderBy: { name: "asc" } }),
         orgToday(),
     ]);
-    return people.filter((p) => !isYouth(p.dateOfBirth, today)).map(({ id, name }) => ({ id, name }));
+    return people.filter((p) => mayBeApprover(p, today)).map(({ id, name }) => ({ id, name }));
 }
 
 /** Refuses a missing, org-level or archived bucket, a missing person, and the actor or their household. */
@@ -258,14 +265,17 @@ async function assertMayName(actorId: number, budgetOwnerId: number, personId: n
     }
 }
 
-/** Nobody in an archived household is named an approver. */
-async function lockLiveOrRefuse(tx: TxClient, personId: number) {
+/** Locks the person's live household and refuses anyone the pickers wouldn't offer. */
+async function lockApproverOrRefuse(tx: TxClient, personId: number, today: Date) {
     try {
         await lockLiveHouseholdsOf(tx, [personId]);
     } catch (e) {
         if (e instanceof ServiceError) throw new ApiResponseError(e.status, e.message);
         throw e;
     }
+    const person = await tx.person.findFirst({ where: { id: personId, ...IN_LIVE_HOUSEHOLD }, select: { dateOfBirth: true } });
+    if (!person) throw notFound("Person not found");
+    if (!mayBeApprover(person, today)) throw new ApiResponseError(409, YOUTH_NOT_APPROVER);
 }
 
 /** Runs the background-check gate for naming `personId`, answering its 409 with the code the picker acknowledges. */
@@ -293,7 +303,7 @@ export async function setBucketOwner(actorId: number, budgetOwnerId: number, per
         const today = await orgToday();
         const ackId = await prisma.$transaction(async (tx) => {
             await lockProgramBucket(tx, budgetOwnerId);
-            if (personId !== null) await lockLiveOrRefuse(tx, personId);
+            if (personId !== null) await lockApproverOrRefuse(tx, personId, today);
             const gated = personId === null ? null : await gateCheck(tx, personId, "BUDGET_OWNER", actorId, acknowledgeCheck, today);
             await tx.budgetOwner.update({ where: { id: budgetOwnerId }, data: { ownerId: personId } });
             await tx.auditLog.create({
@@ -326,7 +336,7 @@ export async function setBucketTreasurer(actorId: number, budgetOwnerId: number,
         await lockProgramBucket(tx, budgetOwnerId);
         const isTreasurer = (await tx.budgetOwnerTreasurer.findUnique({ where: key, select: { personId: true } })) !== null;
         if (isTreasurer === on) return null;
-        if (on) await lockLiveOrRefuse(tx, personId);
+        if (on) await lockApproverOrRefuse(tx, personId, today);
         const gated = on ? await gateCheck(tx, personId, "BUDGET_TREASURER", actorId, acknowledgeCheck, today) : null;
         if (on) await tx.budgetOwnerTreasurer.create({ data: { budgetOwnerId, personId } });
         else await tx.budgetOwnerTreasurer.delete({ where: key });
