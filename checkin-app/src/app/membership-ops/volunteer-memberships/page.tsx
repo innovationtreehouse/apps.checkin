@@ -111,6 +111,7 @@ export default function VolunteerMembershipsPage() {
     try {
       await api(`/api/settings/membership/volunteer-designations?id=${id}`, { method: "DELETE" });
       showSuccess("Designation removed.");
+      await reload();
     } catch (e) { showError(errorMessage(e)); }
     finally { setSaving(false); }
   };
