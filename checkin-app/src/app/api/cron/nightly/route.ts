@@ -13,7 +13,8 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { lockFacility } from "@/lib/facilityLock";
 import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
 import { firstScheduledCloseAfter, nightlySchedule } from "@/lib/attendance/nightlySchedule";
-import { sendProblemsDigest, type TonightLine } from "@/lib/problems";
+import { sendProblemsDigest, sinceLastDigest, type TonightLine } from "@/lib/problems";
+import { unsignedRequestLines } from "@/lib/membership/signingExpiry";
 import { retryDueEmails, sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
 import { reportTo } from "@/lib/finishRun";
@@ -262,6 +263,18 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             logger.error("Nightly cron: the agreement file check could not run:", err);
         }
 
+        // 8. Tell the Board of each agreement request that crossed its expiry unsigned since the last nightly run.
+        let unsignedRequests: number | null = null;
+        try {
+            const lines = await unsignedRequestLines(await sinceLastDigest(runStartedAt));
+            tonight.push(...lines);
+            unsignedRequests = lines.length;
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: the unsigned agreement request check failed:", err);
+            tonight.push({ text: "Nightly run could not list agreement requests that went unsigned past their expiry" });
+        }
+
         return NextResponse.json({
             success: true,
             // Checkouts and agreement opens this run swallowed. withCron reads it and records the run
@@ -277,7 +290,8 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             personAgreements,
             reservations,
             emailOutbox,
-            agreementFiles
+            agreementFiles,
+            unsignedRequests
         });
     } finally {
         // The daily Problems email goes out even when a step above throws, after tonight's automatic email retries.

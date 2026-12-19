@@ -21,6 +21,7 @@ import { membershipYearLabel } from "@/lib/programYear";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import type { TxClient } from "@/lib/db-client";
 import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
+import { CONTRACT_EXPIRATION_DAYS } from "@/lib/membership/signingExpiry";
 
 /**
  * EXTERNAL-phase service — the actions an applicant completes after intake:
@@ -533,9 +534,6 @@ async function assertSignerIs(signerId: number | null, userId: number) {
         `${name} started signing. Ask ${name} to finish, or ask the board to reset the signing so you can sign.`,
     );
 }
-
-/** Days an applicant has to sign before the Zoho request expires (mirrors the script's default). */
-const CONTRACT_EXPIRATION_DAYS = 15;
 
 /** The document a signing request carries and where Zoho returns the signer. */
 export interface SigningDocument {
