@@ -7,7 +7,7 @@ import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { personActor } from "@/lib/auditActor";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
-import { isYouth } from "@/lib/time";
+import { isKnownAdult } from "@/lib/programAge";
 import { lockHouseholdRows, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { leadsUnfinishedProgram } from "@/lib/programs/leaderEligibility";
 import { leavesNoLeadWithEmail } from "@/lib/household/leads";
@@ -24,14 +24,15 @@ export class JoinQuestionError extends Error {
 /**
  * Whether an account about to be linked is this record's first, on an adult, in a household
  * where someone else has signed in: that someone is who added them, so they are asked.
- * A youth stays where they were added. A record nobody has signed in beside is theirs to claim.
+ * Anyone not known to be an adult, an undated record included, stays where they were added.
+ * A record nobody has signed in beside is theirs to claim.
  */
 export async function asksHouseholdQuestion(db: DbClient, personId: number): Promise<boolean> {
     const person = await db.person.findUnique({
         where: { id: personId },
-        select: { householdId: true, dateOfBirth: true, _count: { select: { accounts: true } } },
+        select: { householdId: true, dateOfBirth: true, isDeclaredAdult: true, _count: { select: { accounts: true } } },
     });
-    if (!person || person._count.accounts > 0 || isYouth(person.dateOfBirth, await orgToday(new Date(), db))) return false;
+    if (!person || person._count.accounts > 0 || !isKnownAdult(person, await orgToday(new Date(), db))) return false;
     const peer = await db.person.findFirst({
         where: { householdId: person.householdId, id: { not: personId }, accounts: { some: {} } },
         select: { id: true },
@@ -68,12 +69,12 @@ export async function answerHouseholdQuestion(personId: number, join: boolean): 
     await prisma.$transaction(async (tx) => {
         const person = await tx.person.findUnique({
             where: { id: personId },
-            select: { householdId: true, email: true, dateOfBirth: true, householdJoinPending: true },
+            select: { householdId: true, email: true, dateOfBirth: true, isDeclaredAdult: true, householdJoinPending: true },
         });
         if (!person?.householdJoinPending || !person.email) {
             throw new JoinQuestionError("not_pending");
         }
-        if (isYouth(person.dateOfBirth, today)) throw new JoinQuestionError("youth");
+        if (!isKnownAdult(person, today)) throw new JoinQuestionError("youth");
         if (await lockAndFindDeniedHousehold(tx, [person.householdId]) !== null) {
             throw new JoinQuestionError("denied");
         }
