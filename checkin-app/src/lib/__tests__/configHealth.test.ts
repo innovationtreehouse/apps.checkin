@@ -166,6 +166,7 @@ describe("emailAddressChecks", () => {
         ["sysadmin-address", "sysadminEmailAddress", "Sysadmin list"],
         ["bg-reviewer-address", "bgReviewerEmailAddress", "Background-check reviewer list"],
         ["finance-contact-address", "financeContactEmail", "Finance contact address"],
+        ["tax-id-number", "taxIdNumber", "Org's EIN"],
     ] as const;
     const ALL_SET = Object.fromEntries(FIELDS.map(([, field]) => [field, "list@example.org"]));
     const checkFor = (id: string, settings: Record<string, string | null | undefined>): ConfigCheck => {
@@ -176,7 +177,7 @@ describe("emailAddressChecks", () => {
 
     const BOUNCED = ["financeAlertEmailBouncedAt", "boardEmailBouncedAt", "sysadminEmailBouncedAt", "bgReviewerEmailBouncedAt"];
 
-    it("selects exactly the five addresses and the four lists' bounced marks", () => {
+    it("selects exactly the five addresses, the EIN and the four lists' bounced marks", () => {
         expect(Object.keys(REQUIRED_EMAIL_SELECT).sort()).toEqual([...FIELDS.map(([, field]) => field), ...BOUNCED].sort());
     });
 
@@ -205,15 +206,15 @@ describe("emailAddressChecks", () => {
         expect(check.detail).not.toContain("list@example.org");
     });
 
-    it("has one check per address and none for the scholarship notify list", () => {
+    it("has one check per address and the EIN, and none for the scholarship notify list", () => {
         expect(emailAddressChecks(ALL_SET).map((c) => c.id)).toEqual(FIELDS.map(([id]) => id));
     });
 
-    it("fails all five when the settings row is missing, and each counts toward the badge", () => {
+    it("fails all six when the settings row is missing, and each counts toward the badge", () => {
         const checks = emailAddressChecks(null);
-        expect(checks.map((c) => c.ok)).toEqual([false, false, false, false, false]);
+        expect(checks.map((c) => c.ok)).toEqual([false, false, false, false, false, false]);
         const ok: ConfigCheck = { id: "x", label: "x", ok: true, detail: "" };
-        expect(openConfigIssues([ok, ...checks])).toBe(5);
+        expect(openConfigIssues([ok, ...checks])).toBe(6);
         expect(openConfigIssues([ok, ...emailAddressChecks({ ...ALL_SET, boardEmailAddress: null })])).toBe(1);
     });
 });

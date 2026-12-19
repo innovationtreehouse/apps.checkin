@@ -10,6 +10,7 @@ import { api, useLoad } from "@/lib/api";
 import { SETTINGS_ADMIN_ROLES } from "@/lib/nav/sections/settings";
 import { isValidEmailHeader, parseEmailHeaderList } from "@/lib/emailHeader";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
+import { normalizeTaxIdNumber } from "@/lib/taxIdNumber";
 import { REGISTRY } from "@/lib/email-templates/registry";
 
 const ACK_MEMBERSHIP = REGISTRY["scholarship.ackMembership"];
@@ -23,6 +24,7 @@ interface Settings {
   sysadminEmailAddress: string | null;
   bgReviewerEmailAddress: string | null;
   financeContactEmail: string | null;
+  taxIdNumber: string | null;
   financeAlertEmailBouncedAt: string | null;
   boardEmailBouncedAt: string | null;
   sysadminEmailBouncedAt: string | null;
@@ -45,7 +47,7 @@ const HEADER_ERROR = 'Enter an email address or "Name <addr@domain>".';
 const ADDRESS_ERROR = "Enter one email address.";
 const REPLY_TO_ERROR = 'Enter one or more comma-separated addresses, each an email address or "Name <addr@domain>".';
 
-type FieldErrors = { from?: string; replyTo?: string; financeAlert?: string; boardAddress?: string; sysadminList?: string; bgReviewerList?: string; financeContact?: string };
+type FieldErrors = { from?: string; replyTo?: string; financeAlert?: string; boardAddress?: string; sysadminList?: string; bgReviewerList?: string; financeContact?: string; taxId?: string };
 
 const MUST_BE_SET = "Must be set.";
 
@@ -81,6 +83,7 @@ export default function EmailSettingsPage() {
   const [sysadminList, setSysadminList] = useState("");
   const [bgReviewerList, setBgReviewerList] = useState("");
   const [financeContact, setFinanceContact] = useState("");
+  const [taxId, setTaxId] = useState("");
   const [ackSubject, setAckSubject] = useState("");
   const [ackMembershipBody, setAckMembershipBody] = useState("");
   const [ackProgramBody, setAckProgramBody] = useState("");
@@ -118,6 +121,7 @@ export default function EmailSettingsPage() {
     const sysadmins = sysadminList.trim();
     const reviewers = bgReviewerList.trim();
     const contact = financeContact.trim();
+    const ein = taxId.trim();
     const fe: FieldErrors = {};
     if (!locked && from && !isValidEmailHeader(from)) fe.from = HEADER_ERROR;
     if (!locked && replyTo && !parseEmailHeaderList(replyTo)) fe.replyTo = REPLY_TO_ERROR;
@@ -126,6 +130,7 @@ export default function EmailSettingsPage() {
     if (sysadmins && !isValidEmail(sysadmins)) fe.sysadminList = ADDRESS_ERROR;
     if (reviewers && !isValidEmail(reviewers)) fe.bgReviewerList = ADDRESS_ERROR;
     if (contact && !isValidEmail(contact)) fe.financeContact = ADDRESS_ERROR;
+    if (ein && !normalizeTaxIdNumber(ein)) fe.taxId = "Enter nine digits, as NN-NNNNNNN.";
     if (Object.keys(fe).length > 0) { setFieldErrors(fe); return; }
     setFieldErrors({});
     setSaving(true);
@@ -142,6 +147,7 @@ export default function EmailSettingsPage() {
           sysadminEmailAddress: sysadmins || null,
           bgReviewerEmailAddress: reviewers || null,
           financeContactEmail: contact || null,
+          taxIdNumber: ein || null,
           scholarshipAckSubject: ackSubject.trim() || null,
           scholarshipAckMembershipBody: ackMembershipBody.trim() || null,
           scholarshipAckProgramBody: ackProgramBody.trim() || null,
@@ -166,7 +172,7 @@ export default function EmailSettingsPage() {
     } catch (e) { showError(errorMessage(e)); }
   };
 
-  const current = { emailFrom, emailReplyTo, financeAlert, boardAddress, sysadminList, bgReviewerList, financeContact, ackSubject, ackMembershipBody, ackProgramBody };
+  const current = { emailFrom, emailReplyTo, financeAlert, boardAddress, sysadminList, bgReviewerList, financeContact, taxId, ackSubject, ackMembershipBody, ackProgramBody };
   const isDirty = !!initial && !shallowEqual(initial, current);
   useUnsavedGuard(isDirty);
   useSeedForm(data, isDirty, ({ settings, templates }) => {
@@ -178,6 +184,7 @@ export default function EmailSettingsPage() {
       sysadminList: settings.sysadminEmailAddress ?? "",
       bgReviewerList: settings.bgReviewerEmailAddress ?? "",
       financeContact: settings.financeContactEmail ?? "",
+      taxId: settings.taxIdNumber ?? "",
       ackSubject: savedPart(templates, "scholarship.ackMembership", "subject"),
       ackMembershipBody: savedPart(templates, "scholarship.ackMembership", "body"),
       ackProgramBody: savedPart(templates, "scholarship.ackProgram", "body"),
@@ -189,6 +196,7 @@ export default function EmailSettingsPage() {
     setSysadminList(snap.sysadminList);
     setBgReviewerList(snap.bgReviewerList);
     setFinanceContact(snap.financeContact);
+    setTaxId(snap.taxId);
     setAckSubject(snap.ackSubject);
     setAckMembershipBody(snap.ackMembershipBody);
     setAckProgramBody(snap.ackProgramBody);
@@ -306,6 +314,15 @@ export default function EmailSettingsPage() {
               value={financeContact}
               error={fieldErrors.financeContact}
               onChange={(e) => { setFinanceContact(e.currentTarget.value); setFieldErrors((f) => ({ ...f, financeContact: undefined })); }}
+            />
+            <TextInput
+              label={labelWithPill("Org's EIN", initial?.taxId)}
+              description={`The Employer Identification Number stated in the thank-you letter for a gift of goods. No letter is sent until it is set. ${MUST_BE_SET}`}
+              placeholder="12-3456789"
+              w={440}
+              value={taxId}
+              error={fieldErrors.taxId}
+              onChange={(e) => { setTaxId(e.currentTarget.value); setFieldErrors((f) => ({ ...f, taxId: undefined })); }}
             />
             <TextInput
               label="Scholarship ACK subject"

@@ -110,6 +110,7 @@ describe('GET /api/system-status/config-health — auth gate', () => {
             { id: 'sysadmin-address', ok: false },
             { id: 'bg-reviewer-address', ok: false },
             { id: 'finance-contact-address', ok: false },
+            { id: 'tax-id-number', ok: false },
         ]);
     });
 

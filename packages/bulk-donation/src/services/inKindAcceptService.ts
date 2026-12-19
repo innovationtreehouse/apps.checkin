@@ -10,8 +10,10 @@ import type { AuditContext } from "../workflows/disbursement.actor";
 import { QB_MATCH_STATE } from "../lib/qb-match";
 import { MAX_IN_KIND_LINES, MAX_IN_KIND_LINE_VALUE_CENTS, MAX_IN_KIND_TOTAL_CENTS } from "./manualInKindService";
 import { ServiceError } from "@checkin/component-kit";
+import { NO_DONOR_EMAIL_LABEL } from "@checkin/receipt-types";
 import { formatGtinDisplay } from "@checkin/gtin";
 import { freeLines, spreadToTotal } from "../lib/in-kind-value";
+import { letterState, oweDonorLetter, sendDonorLetters } from "../lib/donor-letters";
 
 export type InKindSource = "receipt" | "manual";
 export type InKindOutcome = "ACCEPTED" | "REFUSED" | "RETURNED";
@@ -30,6 +32,8 @@ export const InKindDecisionInputSchema = z.object({
   confirmGoodsReceived: z.literal(true).optional(),
 });
 export type InKindDecisionInput = z.infer<typeof InKindDecisionInputSchema>;
+
+const NO_DONOR_EMAIL_YET = `Add the donor's email, or tick "${NO_DONOR_EMAIL_LABEL}", on the gift's page first`;
 
 const OUTCOME: Record<InKindDecisionInput["outcome"], InKindOutcome> = { accept: "ACCEPTED", refuse: "REFUSED", return: "RETURNED" };
 const BOOKED_STATES: readonly string[] = [QB_MATCH_STATE.MATCHED, QB_MATCH_STATE.CREATED];
@@ -61,7 +65,7 @@ interface GiftLine {
 /** A line as the screens show it: a free receipt line shows the value finance set. */
 const lineView = ({ financeValueCents, ...l }: GiftLine) => ({ ...l, valueCents: financeValueCents ?? l.valueCents });
 
-/** Both in-kind tables in one shape. `donorLastName` feeds the warnings and never leaves this file. */
+/** Both in-kind tables in one shape. `donorLastName` feeds the warnings and `donorEmail` the accept check; neither leaves this file. */
 interface Gift {
   source: InKindSource;
   id: number;
@@ -72,6 +76,8 @@ interface Gift {
   moneyReceivedAt: Date | null;
   donorRecordedAt: Date | null;
   donorLastName: string | null;
+  donorEmail: string | null;
+  donorNoEmail: boolean;
   donorReplacedAt: Date | null;
   replayConflictAt: Date | null;
   uploadedByUserId: number | null;
@@ -104,6 +110,8 @@ const RECEIPT_SELECT = {
   moneyReceivedAt: true,
   donorRecordedAt: true,
   donorLastName: true,
+  donorEmail: true,
+  donorNoEmail: true,
   donorReplacedAt: true,
   replayConflictAt: true,
   uploadedByUserId: true,
@@ -116,6 +124,8 @@ const MANUAL_SELECT = {
   donationDate: true,
   recordedAt: true,
   donorLastName: true,
+  donorEmail: true,
+  donorNoEmail: true,
   recordedByUserId: true,
   ...DECISION_SELECT,
   lines: { select: { id: true, gtin13: true, description: true, quantity: true, valueCents: true, suggestedValueCents: true, quickBooksAccountId: true, ...CAPITAL_LINE_SELECT }, orderBy: { id: "asc" } },
@@ -487,14 +497,15 @@ async function writeBucket(tx: DbOrTx, source: InKindSource, id: number, data: {
 
 /**
  * Accept, refuse or return a gift. Re-accepting an accepted gift changes only its bucket, and
- * only while neither booking side exists.
+ * only while neither booking side exists. A first accept needs the donor's email or the no-email
+ * box, owes the donor letter in its own transaction, and hands it over after commit.
  */
 async function decide(source: InKindSource, id: number, input: InKindDecisionInput, audit: AuditContext & { actorUserId: number }) {
   const orgId = await getOrgId();
   const callerId = audit.actorUserId;
   const entity = (g: Gift) => (source === "receipt" ? { entityType: "in_kind" as const, entityId: g.receiptId } : { entityType: "manual_in_kind" as const, entityId: g.id });
 
-  return db.$transaction(async (tx) => {
+  const view = await db.$transaction(async (tx) => {
     await lockGift(tx, source, id);
     const gift = await loadGift(tx, orgId, source, id);
     if (!gift) throw new ServiceError(404, "In-kind gift not found");
@@ -537,6 +548,7 @@ async function decide(source: InKindSource, id: number, input: InKindDecisionInp
     let lines = gift.lines;
     if (outcome === "ACCEPTED") {
       if (!input.confirmGoodsReceived) throw new ServiceError(400, "Accepting a gift confirms the goods exist and arrived");
+      if (!gift.donorEmail && !gift.donorNoEmail) throw new ServiceError(409, NO_DONOR_EMAIL_YET);
       Object.assign(decided, { budgetOwnerId: await assignableBucket(input.bucketId), bucketAssignedByUserId: callerId, bucketAssignedAt: now });
       if (source === "receipt") {
         if (gift.receiptTotalCents === null) throw new ServiceError(409, "This gift has no value yet; resolve the receipt total first");
@@ -570,6 +582,7 @@ async function decide(source: InKindSource, id: number, input: InKindDecisionInp
       });
     }
     if ((await writeDecision(tx, source, id, decided)) === 0) throw new ServiceError(409, "This gift is already decided");
+    const letter = outcome === "ACCEPTED" ? await oweDonorLetter(tx, orgId, { source, giftId: id }, gift.donorNoEmail) : null;
     const result: Gift = {
       ...gift,
       decisionOutcome: outcome,
@@ -590,13 +603,15 @@ async function decide(source: InKindSource, id: number, input: InKindDecisionInp
         outcome,
         budgetOwnerId: result.budgetOwnerId,
         totalValueCents: totalValueCents(result),
-        ...(outcome === "ACCEPTED" ? { goodsConfirmed: true, capitalReviewNeeded: result.capitalReviewNeeded } : {}),
+        ...(outcome === "ACCEPTED" ? { goodsConfirmed: true, capitalReviewNeeded: result.capitalReviewNeeded, letter } : {}),
         ...(input.lineValues ? { lineValues: input.lineValues } : {}),
         ...warn,
       },
     });
     return decisionView(result);
   });
+  if (view.outcome === "ACCEPTED") await sendDonorLetters([{ source, giftId: id }], audit);
+  return view;
 }
 
 /**
@@ -621,7 +636,7 @@ async function listByBucket(orgId: string, callerId: number, seeAll: boolean) {
   }));
 }
 
-const DONOR_SELECT = { donorFirstName: true, donorLastName: true, donorCompanyName: true } as const;
+const DONOR_SELECT = { donorFirstName: true, donorLastName: true, donorCompanyName: true, donorEmail: true } as const;
 
 /**
  * What the gift's page shows beyond the queue row: the donor, and for a gift without a receipt its
@@ -668,12 +683,13 @@ async function getGift(orgId: string, source: InKindSource, id: number) {
   if (!gift) throw new ServiceError(404, "In-kind gift not found");
   const entityType = source === "receipt" ? "in_kind" : "manual_in_kind";
   const entityId = source === "receipt" && gift.receiptId ? gift.receiptId : String(id);
-  const [extras, buckets, bookings, postings, events] = await Promise.all([
+  const [extras, buckets, bookings, postings, events, letter] = await Promise.all([
     readPageExtras(orgId, source, id),
     readBuckets(),
     readBookings(db, orgId, { source, giftId: id }),
     readPostings(db, orgId, { source, giftId: id }),
     readHistory(orgId, entityType, entityId),
+    letterState(orgId, source, id),
   ]);
   const sides = bookings.get(bookingKey(source, id)) ?? [];
   const posting = postings.get(bookingKey(source, id));
@@ -692,6 +708,10 @@ async function getGift(orgId: string, source: InKindSource, id: number) {
     donorFirstName: extras.donorFirstName,
     donorLastName: extras.donorLastName,
     donorCompanyName: extras.donorCompanyName,
+    donorEmail: extras.donorEmail,
+    donorNoEmail: gift.donorNoEmail,
+    letterState: letter.letterState,
+    letterFailureReason: letter.letterFailureReason,
     donorRecordedAt: gift.donorRecordedAt,
     donorReplacedAt: gift.donorReplacedAt,
     replayConflictAt: gift.replayConflictAt,

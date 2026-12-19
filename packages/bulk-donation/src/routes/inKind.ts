@@ -8,6 +8,7 @@ import { inKindCapitalService } from "../services/inKindCapitalService";
 import { manualInKindService, ManualInKindInputSchema } from "../services/manualInKindService";
 import { getInKindCapital, getOrgId, getPrincipal } from "../runtime";
 import type { DonationRouteHandler, InKindDonor } from "../contract";
+import { DonorEmailInputSchema, setDonorEmail } from "../lib/donor-letters";
 import { auditContext, parseBodyCapped } from "./_shared";
 
 export const listQueue: DonationRouteHandler = async () => ({
@@ -21,6 +22,16 @@ export function decide(source: InKindSource): DonationRouteHandler {
     const input = await parseBodyCapped(req, InKindDecisionInputSchema);
     const audit = await auditContext(req);
     return { InKindDecisionView: await mapServiceErrors(() => inKindAcceptService.decide(source, id, input, audit)) };
+  };
+}
+
+/** Finance corrects a gift donor's email; replies with the letter's state and no donor. */
+export function donorEmail(source: InKindSource): DonationRouteHandler {
+  return async ({ req, params }) => {
+    const id = parseId(params.id);
+    const input = await parseBodyCapped(req, DonorEmailInputSchema);
+    const audit = await auditContext(req);
+    return { InKindDonorEmailResult: await mapServiceErrors(() => setDonorEmail(source, id, input, audit)) };
   };
 }
 

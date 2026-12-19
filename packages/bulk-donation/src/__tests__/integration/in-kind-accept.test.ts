@@ -100,7 +100,7 @@ function receipt(totalCents = 2500): CompletedReceipt {
 
 async function receiptGift(totalCents = 2500): Promise<number> {
   await ingestInKind(receipt(totalCents));
-  await recordInKindDonor(orgId, R1, { firstName: "Jane", lastName: "Doe", companyName: null }, 0);
+  await recordInKindDonor(orgId, R1, { firstName: "Jane", lastName: "Doe", companyName: null, email: "donor@example.org", noEmail: false }, 0);
   return (await db.inKindDonation.findUniqueOrThrow({ where: { orgId_receiptId: { orgId, receiptId: R1 } } })).id;
 }
 
@@ -109,7 +109,7 @@ async function freeLineGift(receiptTotalCents = 2500): Promise<{ id: number; pri
   const r = receipt(2500);
   const free = { ...r.lineItems[0], receiptLineItemId: 2, lineNumber: 2, description: "Free bits", unitPriceCents: 0, totalPriceCents: 0 };
   await ingestInKind({ ...r, receiptTotalCents, lineItems: [...r.lineItems, free] });
-  await recordInKindDonor(orgId, R1, { firstName: "Jane", lastName: "Doe", companyName: null }, 0);
+  await recordInKindDonor(orgId, R1, { firstName: "Jane", lastName: "Doe", companyName: null, email: "donor@example.org", noEmail: false }, 0);
   const { id } = await db.inKindDonation.findUniqueOrThrow({ where: { orgId_receiptId: { orgId, receiptId: R1 } } });
   const [priced, freeId] = (await db.inKindDonationLine.findMany({ where: { donationId: id }, orderBy: { lineNumber: "asc" } })).map((l) => l.id);
   return { id, priced, free: freeId };
@@ -118,7 +118,7 @@ async function freeLineGift(receiptTotalCents = 2500): Promise<{ id: number; pri
 async function manualGift(): Promise<{ id: number; lineIds: number[] }> {
   configure(RECORDER);
   const { id } = await recordInKindWithoutReceipt({
-    donor: { firstName: "Sam", lastName: "Giver", companyName: null },
+    donor: { firstName: "Sam", lastName: "Giver", companyName: null, email: "donor@example.org", noEmail: false },
     donationDate: "2026-10-02",
     lines: [
       { gtin13: DRILL, quantity: 1, suggestedValueCents: 4000 },
@@ -400,7 +400,7 @@ describeDb("warnings", () => {
   it("warns on a surname match, a large value and a replaced donor, and never blocks", async () => {
     largeValueCents = 2500;
     const id = await receiptGift(2500);
-    await recordInKindDonor(orgId, R1, { firstName: "Janet", lastName: "Doe", companyName: null }, 0);
+    await recordInKindDonor(orgId, R1, { firstName: "Janet", lastName: "Doe", companyName: null, email: "donor@example.org", noEmail: false }, 0);
     const [item] = await queueFor(FINANCE);
     expect(item).toMatchObject({ warnDonorSurnameMatch: true, warnDonorIsRecorder: false, warnLargeValue: true, warnDonorReplaced: true });
     expect(item).not.toHaveProperty("donorLastName");
@@ -548,7 +548,7 @@ describeDb("getGift", () => {
       },
     );
     const { id } = await recordInKindWithoutReceipt({
-      donor: { firstName: "Sam", lastName: "Giver", companyName: null },
+      donor: { firstName: "Sam", lastName: "Giver", companyName: null, email: "donor@example.org", noEmail: false },
       donationDate: "2026-10-02",
       lines: [{ gtin13: DRILL, quantity: 1 }],
     });
@@ -572,7 +572,7 @@ describeDb("getGift", () => {
       },
     );
     const { id } = await recordInKindWithoutReceipt({
-      donor: { firstName: "Sam", lastName: "Giver", companyName: null },
+      donor: { firstName: "Sam", lastName: "Giver", companyName: null, email: "donor@example.org", noEmail: false },
       donationDate: "2026-10-02",
       lines: [{ gtin13: DRILL, quantity: 1 }],
     });
@@ -658,7 +658,7 @@ describeDb("capital review", () => {
       { ...r.lineItems[0], receiptLineItemId: 2, lineNumber: 2, description: "Saw", quantity: 2, totalPriceCents: 600 },
     ];
     await ingestInKind(r);
-    await recordInKindDonor(orgId, R1, { firstName: "Jane", lastName: "Doe", companyName: null }, 0);
+    await recordInKindDonor(orgId, R1, { firstName: "Jane", lastName: "Doe", companyName: null, email: "donor@example.org", noEmail: false }, 0);
     const { id } = await db.inKindDonation.findUniqueOrThrow({ where: { orgId_receiptId: { orgId, receiptId: R1 } } });
     const lines = await db.inKindDonationLine.findMany({ where: { donationId: id }, orderBy: { id: "asc" } });
     return { id, lineIds: lines.map((l) => l.id) };

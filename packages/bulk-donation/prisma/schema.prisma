@@ -326,6 +326,12 @@ model InKindDonation {
   /// @sensitivity:pii
   /// @financeMark
   donorCompanyName       String?   @map("donor_company_name")
+  /// @sensitivity:pii
+  /// @financeMark
+  donorEmail             String?   @map("donor_email")
+  // The donor has no email and doesn't want a gift receipt: no letter is owed. Final once set.
+  /// @sensitivity:internal
+  donorNoEmail           Boolean   @default(false) @map("donor_no_email")
   /// @sensitivity:internal
   donorRecordedAt        DateTime? @map("donor_recorded_at")
   // The receipt's uploader (CompletedReceipt.submitterId), who may not decide the gift.
@@ -407,6 +413,12 @@ model ManualInKindDonation {
   /// @sensitivity:pii
   /// @financeMark
   donorCompanyName   String?                    @map("donor_company_name")
+  /// @sensitivity:pii
+  /// @financeMark
+  donorEmail         String?                    @map("donor_email")
+  // The donor has no email and doesn't want a gift receipt: no letter is owed. Final once set.
+  /// @sensitivity:internal
+  donorNoEmail       Boolean                    @default(false) @map("donor_no_email")
   /// @sensitivity:internal
   donationDate       String                     @map("donation_date")
   /// @sensitivity:internal
@@ -618,4 +630,36 @@ model InKindPosting {
   @@unique([orgId, source, giftId])
   @@index([orgId, qbCreateAttemptedAt])
   @@map("in_kind_postings")
+}
+
+// The thank-you letter an accepted gift of goods owes its donor, one per gift, written in the accept
+// step's transaction. Closed by handedOverAt once the host's outbox holds it, or by notOwedAt when the
+// donor has no email. A failed hand-over sets firstFailedAt and waits for a person's Retry.
+model InKindDonorLetter {
+  /// @sensitivity:internal
+  id            Int       @id @default(autoincrement())
+  /// @sensitivity:internal
+  orgId         String    @map("org_id")
+  /// @sensitivity:internal
+  source        String
+  /// @sensitivity:internal
+  giftId        Int       @map("gift_id")
+  /// @sensitivity:internal
+  handedOverAt  DateTime? @map("handed_over_at")
+  /// @sensitivity:internal
+  notOwedAt     DateTime? @map("not_owed_at")
+  // Why no letter is owed, set with notOwedAt: donor_no_email.
+  /// @sensitivity:internal
+  notOwedReason String?   @map("not_owed_reason")
+  /// @sensitivity:internal
+  firstFailedAt DateTime? @map("first_failed_at")
+  // The latest failed hand-over's error, kept while the letter is stuck.
+  /// @sensitivity:personal
+  failureReason String?   @map("failure_reason")
+  /// @sensitivity:internal
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@unique([orgId, source, giftId])
+  @@index([orgId, handedOverAt, notOwedAt, firstFailedAt], map: "in_kind_donor_letters_open_idx")
+  @@map("in_kind_donor_letters")
 }

@@ -87,7 +87,7 @@ describe("X9 ingestInKind (callee)", () => {
 });
 
 describe("X13 recordInKindDonor / withdrawInKind (callees)", () => {
-  const DONOR = { firstName: "Jane", lastName: "Doe", companyName: null };
+  const DONOR = { firstName: "Jane", lastName: "Doe", companyName: null, email: "donor@example.org", noEmail: false };
 
   it("throws a plain error for another org, a wiring bug", async () => {
     await expect(recordInKindDonor("other-org", RECEIPT_ID, DONOR, 0)).rejects.not.toBeInstanceOf(ZodError);
@@ -171,12 +171,12 @@ describe("caller ports", () => {
 
 describe("no-receipt in-kind entry: input bounds (rejected before any catalog or DB call)", () => {
   const line: ManualInKindInput["lines"][number] = { gtin13: "0011111111116", quantity: 1, suggestedValueCents: 100 };
-  const input: ManualInKindInput = { donor: { firstName: "Jane", lastName: "Doe", companyName: null }, donationDate: "2026-10-01", lines: [line] };
+  const input: ManualInKindInput = { donor: { firstName: "Jane", lastName: "Doe", companyName: null, email: "donor@example.org", noEmail: false }, donationDate: "2026-10-01", lines: [line] };
   const rejects = (over: Partial<ManualInKindInput>, lineOver: Partial<typeof line> = {}) =>
     expect(recordInKindWithoutReceipt({ ...input, ...over, lines: [{ ...line, ...lineOver }] })).rejects.toMatchObject({ status: 400 });
 
   it("requires a donor name", async () => {
-    await rejects({ donor: { firstName: "", lastName: "Doe", companyName: null } });
+    await rejects({ donor: { firstName: "", lastName: "Doe", companyName: null, email: "donor@example.org", noEmail: false } });
   });
 
   it("requires a calendar date", async () => {

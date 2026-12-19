@@ -17,6 +17,8 @@ export interface ReceiptPrincipal {
   firstName: string;
   lastName: string;
   isAdult: boolean;
+  /** The person's sign-in-verified email, which "I am the donor" records; null when they have none. */
+  email?: string | null;
   /** Mailed receipts get the raised daily limit (a program lead or Board member); set by the sender lookup. */
   raisedMailLimit?: boolean;
   /** A Board member, who confirms a reimbursement on behalf of a reimbursee with no account. */

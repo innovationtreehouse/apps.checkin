@@ -88,7 +88,7 @@ export async function seedBulkDonation(orgId: string, seed: BulkDonationSeed): P
         await uploadedFileService.processUpload(orgId, seed.actor.id, seed.actor.name, name, buffer, parseBenevityCsv(buffer), null);
     }
 
-    const donor = { firstName: "Hannah", lastName: "Kowalczyk", companyName: "Seed Makerspace Supply" };
+    const donor = { firstName: "Hannah", lastName: "Kowalczyk", companyName: "Seed Makerspace Supply", email: null, noEmail: true };
     const existing = await db.manualInKindDonation.findFirst({ where: { orgId, donorCompanyName: donor.companyName } });
     const giftId = existing?.id ?? (await manualInKindService.record(orgId, {
         donor,

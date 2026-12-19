@@ -220,7 +220,7 @@ async function acceptedGift(opts: { totalCents?: number; date?: string; freeValu
     ],
   };
   await ingestInKind(receipt);
-  await recordInKindDonor(orgId, receiptId, { firstName: "Jane", lastName: "Doe", companyName: null }, 0);
+  await recordInKindDonor(orgId, receiptId, { firstName: "Jane", lastName: "Doe", companyName: null, email: "donor@example.org", noEmail: false }, 0);
   const { id } = await db.inKindDonation.findUniqueOrThrow({ where: { orgId_receiptId: { orgId, receiptId } } });
   const free = await db.inKindDonationLine.findMany({ where: { donationId: id, valueCents: 0 } });
   const lineValues = opts.freeValueCents === undefined ? undefined : free.map((l) => ({ lineId: l.id, valueCents: opts.freeValueCents as number }));

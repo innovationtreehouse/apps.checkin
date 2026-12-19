@@ -6,9 +6,11 @@ import { IN_KIND_HELD_STATES, postGift, type InKindPostOutcome } from "./lib/in-
 import { openRun } from "./lib/in-kind-resolve";
 import type { InKindSource } from "./services/inKindAcceptService";
 import { inKindRegistration } from "./services/inKindCapitalService";
+import { retryDonorLetter, stuckLetters } from "./lib/donor-letters";
 
 const QB_POSTING = "QuickBooks posting";
 const CAPITAL_REGISTRATION = "capital asset registration";
+const DONOR_LETTER = "donor letter";
 const RETRY_ACTOR = { actorUserId: null, actorUsername: "system:problems-retry", correlationId: null };
 /** What a retry that did not reach the books answers; the error itself stays on the gift's own page. */
 const NOT_POSTED = "Retried, and it was not posted; the gift's page shows why";
@@ -25,19 +27,21 @@ const RETRY_REFUSALS: Record<Exclude<InKindPostOutcome, "posted" | "matched"> | 
 
 const giftHref = (source: string, giftId: number) => `/donations/in-kind/${source}/${giftId}`;
 
-/** In-kind gifts whose QuickBooks post or capital asset registration failed, timed by their first failure. */
+/** In-kind gifts whose QuickBooks post, capital asset registration or donor letter hand-over failed, timed by their first failure. The id names the gift, never the donor. */
 export async function stuckItems(): Promise<StuckItem[]> {
   const orgId = await getOrgId();
-  const [rows, registrations] = await Promise.all([
+  const [rows, registrations, letters] = await Promise.all([
     db.inKindPosting.findMany({
       where: { orgId, qbFirstFailedAt: { not: null }, matchState: { in: [...IN_KIND_HELD_STATES] } },
       select: { source: true, giftId: true, qbFirstFailedAt: true },
     }),
     inKindRegistration.stuckRegistrations(orgId),
+    stuckLetters(orgId),
   ]);
   return [
     ...rows.flatMap((r) => (r.qbFirstFailedAt ? [{ id: `${r.source} ${r.giftId}`, step: QB_POSTING, href: giftHref(r.source, r.giftId), failedAt: r.qbFirstFailedAt }] : [])),
     ...registrations.map((g) => ({ id: `${g.source} ${g.id}`, step: CAPITAL_REGISTRATION, href: giftHref(g.source, g.id), failedAt: g.failedAt })),
+    ...letters.map((l) => ({ id: `${l.source} ${l.giftId}`, step: DONOR_LETTER, href: giftHref(l.source, l.giftId), failedAt: l.failedAt })),
   ];
 }
 
@@ -51,6 +55,7 @@ export async function retryStuckItem({ id, step }: { id: string; step: string })
   const [source, giftId] = id.split(" ");
   const orgId = await getOrgId();
   if (step === CAPITAL_REGISTRATION) return retryRegistration(orgId, source, Number(giftId), id);
+  if (step === DONOR_LETTER) return retryDonorLetter(source, Number(giftId));
   const stuck =
     step === QB_POSTING && (source === "receipt" || source === "manual") &&
     (await db.inKindPosting.findFirst({ where: { orgId, source, giftId: Number(giftId) || -1, qbFirstFailedAt: { not: null }, matchState: { in: [...IN_KIND_HELD_STATES] } }, select: { id: true } }));

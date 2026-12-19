@@ -5,13 +5,17 @@
     "payload": {
       "orgId": "org-1",
       "receiptId": "R-1001",
-      "donor": { "firstName": "Jane", "lastName": "Doe", "companyName": "Acme" },
+      "donor": { "firstName": "Jane", "lastName": "Doe", "companyName": "Acme", "email": "jane@example.org", "noEmail": false },
       "seq": 2
     }
   },
   "cases": [
     { "name": "the payload as sent", "expect": "accepted" },
     { "name": "a donor with no company", "expect": "accepted", "set": { "donor.companyName": null } },
+    { "name": "a donor with the no-email box", "expect": "accepted", "set": { "donor.email": null, "donor.noEmail": true } },
+    { "name": "a pre-release donor with neither the email nor the box", "expect": "accepted", "set": { "donor.email": null } },
+    { "name": "a donor with both the email and the box", "expect": "refused", "status": 400, "message": "can't also have", "set": { "donor.noEmail": true } },
+    { "name": "a malformed email", "expect": "refused", "status": 400, "message": "Enter a valid email address", "set": { "donor.email": "not-an-address" } },
     { "name": "the same donor again", "expect": "accepted", "after": "base" },
     { "name": "an older sequence than one already seen, ignored", "expect": "accepted", "after": "base", "set": { "seq": 1, "donor.lastName": "Older" } },
     { "name": "a donor for another org, a wiring bug", "expect": "bug", "status": 500, "message": "is not this org", "set": { "orgId": "another-org" } },

@@ -23,7 +23,7 @@ export async function sendDonorSync(receiptId: string, actor: Actor | null): Pro
     for (let attempt = 0; attempt < MAX_SENDS; attempt++) {
       const row = await db.receipt.findFirst({
         where: { id: receiptId, orgId },
-        select: { donorSync: true, isInKind: true, donorFirstName: true, donorLastName: true, donorCompanyName: true, donorSyncSeq: true },
+        select: { donorSync: true, isInKind: true, donorFirstName: true, donorLastName: true, donorCompanyName: true, donorEmail: true, donorNoEmail: true, donorSyncSeq: true },
       });
       if (!row || row.donorSync !== "pending") return false;
       const sent = {
@@ -31,6 +31,8 @@ export async function sendDonorSync(receiptId: string, actor: Actor | null): Pro
         donorFirstName: row.donorFirstName,
         donorLastName: row.donorLastName,
         donorCompanyName: row.donorCompanyName,
+        donorEmail: row.donorEmail,
+        donorNoEmail: row.donorNoEmail,
         donorSyncSeq: row.donorSyncSeq,
       };
       if (sent.isInKind) {
@@ -38,6 +40,8 @@ export async function sendDonorSync(receiptId: string, actor: Actor | null): Pro
           firstName: sent.donorFirstName,
           lastName: sent.donorLastName,
           companyName: sent.donorCompanyName ?? null,
+          email: sent.donorEmail,
+          noEmail: sent.donorNoEmail,
         });
         // Upload checks the donor with the same rule, so a stored donor that fails it is a bug.
         if (!donor.success) throw new Error(`stored donor fails the donor check: ${donor.error.issues.map((i) => i.path.join(".")).join(", ")}`);
