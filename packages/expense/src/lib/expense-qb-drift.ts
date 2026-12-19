@@ -1,7 +1,7 @@
 // Drift detection: re-reads each QuickBooks entry the app created or matched and flags finance
 // when it was edited or removed in QuickBooks afterwards. Read-only: QuickBooks is never changed.
 import { dollarsToCents, sumCents } from "@checkin/money";
-import { MAX_DRIFT_CHECKS_PER_RUN, MAX_MATCH_WINDOW_DAYS, appKeyOf, qbKey, shiftDate, todaysSlice, type QboBill, type QboPurchase } from "@checkin/quickbooks";
+import { MAX_DRIFT_CHECKS_PER_RUN, appKeyOf, qbKey, todaysSlice, type QboBill, type QboPurchase } from "@checkin/quickbooks";
 import type { ExpensePosting } from "../contract";
 import { db } from "../db";
 import { getExpenseRuntime } from "../runtime";
@@ -94,12 +94,10 @@ async function flagDrift(expenseId: string, drift: DriftField[], entry: QboPurch
   await raiseFlag(expenseId, "QB_DRIFT", detail, db, observed);
 }
 
-/** The entry `qbTxnId` through the windowed reader around `receiptDate`, at the widest window; undefined when it is gone. */
-async function readEntry(posting: ExpensePosting, entity: string | null, qbTxnId: string, receiptDate: string): Promise<QboPurchase | QboBill | undefined> {
-  const from = shiftDate(receiptDate, -MAX_MATCH_WINDOW_DAYS);
-  const to = shiftDate(receiptDate, MAX_MATCH_WINDOW_DAYS);
-  const entries: (QboPurchase | QboBill)[] = entity === "Bill" ? await posting.client.billsBetween(from, to) : await posting.client.purchasesBetween(from, to);
-  return entries.find((e) => e.Id === qbTxnId);
+/** The entry `qbTxnId`, read by id so a re-dated entry is still found; undefined when it is gone. */
+async function readEntry(posting: ExpensePosting, entity: string | null, qbTxnId: string): Promise<QboPurchase | QboBill | undefined> {
+  const [entry] = entity === "Bill" ? await posting.client.billsByIds([qbTxnId]) : await posting.client.purchasesByIds([qbTxnId]);
+  return entry;
 }
 
 /**
@@ -139,8 +137,7 @@ async function postedEntry(id: string, vendorId: string | null, txnDate: string)
 /**
  * The cron's drift step over CREATED and MATCHED expenses. A created entry is compared with what
  * the drain posted, its date included, a matched one with its baseline; a matched entry with no
- * baseline stores one on this read and raises nothing. Each entry is read through the windowed reader around the
- * receipt date, padded with the match grace on both sides. An open QB_DRIFT whose entry matches
+ * baseline stores one on this read and raises nothing. Each entry is read by its id. An open QB_DRIFT whose entry matches
  * again is closed. Capped; returns counts only.
  */
 export async function checkQbDrift(now = new Date()): Promise<DriftCounts | "unbound"> {
@@ -162,7 +159,7 @@ export async function checkQbDrift(now = new Date()): Promise<DriftCounts | "unb
           : expense.qbMatchBaseline
             ? (JSON.parse(expense.qbMatchBaseline) as PostedEntry)
             : null;
-      const entry = await readEntry(posting, expense.qbTxnEntity, expense.qbTxnId!, expense.receiptDate!);
+      const entry = await readEntry(posting, expense.qbTxnEntity, expense.qbTxnId!);
       counts.checked++;
       if (!expected && entry) {
         await db.expense.update({ where: { id }, data: { qbMatchBaseline: JSON.stringify(baselineOf(entry)) } });
