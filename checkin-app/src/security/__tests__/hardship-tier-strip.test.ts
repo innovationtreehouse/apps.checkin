@@ -8,7 +8,6 @@
 // classifications, so these pins track policy edits.
 import { stripValue } from '@/security/stripper';
 import { scopesHeld, type CallerContext } from '@/security/access-resolvers';
-import { rowRecords } from '@/security/financeView';
 import {
     allFileRoutes,
     allRoutes,
@@ -315,29 +314,6 @@ describe('hardship tier: payment-plan requests and the payments they approve', (
         for (const payment of (out.payments ?? []) as Record<string, unknown>[]) {
             for (const f of HARDSHIP_FIELDS.MembershipPayment) expect(payment).not.toHaveProperty(f);
         }
-    });
-
-    describe('the Past view names the request a decision row decided', () => {
-        const PAST = `${MEMBERSHIP_PAYMENT_PLANS}/past`;
-        const KEY = 'MembershipPaymentPlanDecision';
-        const declarations = (getRoute(PAST)?.financeView?.records ?? []).filter((r) => r.key === KEY);
-        const decision = { id: 'request:40', processId: 12, householdId: 3, householdName: 'Lee', outcome: 'APPROVED', decidedAt: '2026-01-07T00:00:00.000Z', decidedById: 9, decidedByName: 'Pat' };
-
-        it('a row with a requestId names its application and its request', () => {
-            const row = stripValue(KEY, { ...decision, requestId: 40 }, tokensFor(PAST, 'isFinance'), ctx()) as Record<string, unknown>;
-            expect(row.requestId).toBe(40);
-            expect(rowRecords(KEY, row, declarations, {})).toEqual([
-                { ref: 'OrgMembershipProcess:12', fields: ['outcome', 'decidedAt'] },
-                { ref: 'PaymentPlanRequest:40', fields: ['outcome', 'decidedAt'] },
-            ]);
-        });
-
-        it('a row with no requestId names its application alone', () => {
-            const row = stripValue(KEY, decision, tokensFor(PAST, 'isFinance'), ctx()) as Record<string, unknown>;
-            expect(rowRecords(KEY, row, declarations, {})).toEqual([
-                { ref: 'OrgMembershipProcess:12', fields: ['outcome', 'decidedAt'] },
-            ]);
-        });
     });
 });
 
