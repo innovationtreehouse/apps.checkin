@@ -58,9 +58,9 @@ async function archiveRefusal(tx: TxClient, householdId: number, membership: { s
 
 /**
  * Board "Archive household": refuses the actor's own household, and refuses with the
- * reason while anything still ties the household to the organisation, otherwise closes its open applications (blocked ones
- * included, the rejection kept in `archivedFromStatus` and the audit row) and sets
- * `archivedAt`, in one transaction.
+ * reason while anything still ties the household to the organisation, otherwise closes
+ * its open applications (blocked ones included, the rejection kept in
+ * `archivedFromStatus` and the audit row) and sets `archivedAt`, in one transaction.
  */
 export async function archiveHousehold(householdId: number, actorId: number) {
     const actor = personActor(actorId);
