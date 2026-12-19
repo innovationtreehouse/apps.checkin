@@ -154,10 +154,8 @@ async function advanceExternal(processId: number, retryOnLoss: boolean): Promise
         });
         if (count !== 1) return null; // lost the race or no longer eligible — no audit, no notify
         // The membership fee is read at PENDING_PAYMENT (ensurePaymentLink), normally BEFORE the
-        // background check clears — so a pre-designated volunteer family must get
-        // isVolunteerFamily here, not only at clearance. Sticky + idempotent;
-        // clearBackgroundCheck's reviewer-marked pass remains the supplement.
-        if (membership) await applyVolunteerFamilyStatus(tx, orgMembershipId, membership.householdId, false);
+        // background check clears, so a designated volunteer family is marked here.
+        if (membership) await applyVolunteerFamilyStatus(tx, orgMembershipId, membership.householdId, systemActor("system:membership-external-advance"));
         await tx.auditLog.create({
             data: {
                 ...systemActor("system:membership-external-advance"),
