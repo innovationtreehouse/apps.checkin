@@ -82,6 +82,23 @@ export const REGISTRY = {
             + "Thank you for your commitment to teaching and fostering community with this program,\n\n"
             + "Sincerely,\nInnovation Treehouse",
     },
+    "program.coreVolunteerAdded": {
+        allowedTokens: { name: text, programName: text, actionLink: link("here") },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club", actionLink: SAMPLE_URL },
+        defaultSubject: "You are now a core volunteer for {{programName}}",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are now a core volunteer for the Innovation Treehouse program {{programName}}.\n\n"
+            + "You can see the program {{actionLink}}.\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
+    "program.coreVolunteerRemoved": {
+        allowedTokens: { name: text, programName: text },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club" },
+        defaultSubject: "You are no longer a core volunteer for {{programName}}",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are no longer a core volunteer for the Innovation Treehouse program {{programName}}.\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
     "program.announced": {
         allowedTokens: { name: text, programName: text },
         sampleCtx: { name: "Alex Rivera", programName: "Robotics Club" },
@@ -191,6 +208,20 @@ export const REGISTRY = {
         sampleCtx: { actionLink: SAMPLE_URL },
         defaultSubject: "Thank you for renewing — your Treehouse membership is active!",
         defaultBody: "Thank you for renewing! Your household membership is active again — we're glad to have your family back at the Innovation Treehouse.\n\n{{actionLink}}",
+    },
+
+    // ── roles ───────────────────────────────────────────────────────────────
+    "role.granted": {
+        allowedTokens: { name: text, role: text },
+        sampleCtx: { name: "Alex Rivera", role: "Keyholder" },
+        defaultSubject: "You now hold {{role}}",
+        defaultBody: "Hi {{name}},\n\nYou now hold the {{role}} role at the Innovation Treehouse.\n\nSincerely,\nInnovation Treehouse",
+    },
+    "role.revoked": {
+        allowedTokens: { name: text, role: text },
+        sampleCtx: { name: "Alex Rivera", role: "Keyholder" },
+        defaultSubject: "You no longer hold {{role}}",
+        defaultBody: "Hi {{name}},\n\nYou no longer hold the {{role}} role at the Innovation Treehouse.\n\nSincerely,\nInnovation Treehouse",
     },
 
     // ── board ───────────────────────────────────────────────────────────────

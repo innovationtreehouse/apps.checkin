@@ -1,4 +1,4 @@
-import { sendNotification, notifyNewProgramAnnounced, notifyLeaderChange, sendCheckinNotifications } from '../notifications';
+import { sendNotification, notifyNewProgramAnnounced, notifyLeaderChange, notifyRoleChanges, notifyCoreVolunteerChange, sendCheckinNotifications } from '../notifications';
 import { sendEmail } from '../email';
 import { logIntegrationError } from '../logger';
 import { isActiveOrgMemberThrough } from '../orgMembership';
@@ -110,6 +110,57 @@ describe('notifyLeaderChange', () => {
     it('sends nothing when the leader stays the same', async () => {
         await notifyLeaderChange(program, 7, 7);
         expect(mockSendEmail).not.toHaveBeenCalled();
+    });
+});
+
+describe('notifyRoleChanges and notifyCoreVolunteerChange', () => {
+    const people: Record<number, { email: string; name: string }> = {
+        7: { email: 'old@b.com', name: 'Old Holder' },
+        9: { email: 'new@b.com', name: 'New Holder' },
+    };
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockSendEmail.mockResolvedValue(true);
+        mockFindUnique.mockImplementation(({ where }: { where: { id: number } }) => Promise.resolve(people[where.id] ?? null));
+    });
+
+    const subjects = () => Object.fromEntries(mockSendEmail.mock.calls.map(([to, subject]) => [to, subject]));
+
+    it('emails a person granted a role that they now hold it', async () => {
+        await notifyRoleChanges([{ personId: 9, flag: 'isBackgroundCheckReviewer', on: true }]);
+        expect(subjects()).toEqual({ 'new@b.com': 'You now hold Background-check reviewer' });
+        expect(mockSendEmail.mock.calls[0][2]).toContain('New Holder');
+    });
+
+    it('emails a person whose role was revoked that they no longer hold it', async () => {
+        await notifyRoleChanges([{ personId: 7, flag: 'isKeyVolunteer', on: false }]);
+        expect(subjects()).toEqual({ 'old@b.com': 'You no longer hold Key Volunteer' });
+    });
+
+    it('emails both people when a role moves from one to the other', async () => {
+        await notifyRoleChanges([
+            { personId: 7, flag: 'isKeyholder', on: false },
+            { personId: 9, flag: 'isKeyholder', on: true },
+        ]);
+        expect(subjects()).toEqual({ 'old@b.com': 'You no longer hold Keyholder', 'new@b.com': 'You now hold Keyholder' });
+    });
+
+    it('emails nobody when no role changed', async () => {
+        await notifyRoleChanges([]);
+        expect(mockSendEmail).not.toHaveBeenCalled();
+    });
+
+    it('emails a volunteer made core, with the program link', async () => {
+        await notifyCoreVolunteerChange({ id: 42, name: 'FLL Team A' }, 9, true);
+        const [to, subject, html] = mockSendEmail.mock.calls[0];
+        expect([to, subject]).toEqual(['new@b.com', 'You are now a core volunteer for FLL Team A']);
+        expect(html).toContain('/program-ops/programs/42');
+    });
+
+    it('emails a volunteer who stops being core', async () => {
+        await notifyCoreVolunteerChange({ id: 42, name: 'FLL Team A' }, 7, false);
+        expect(subjects()).toEqual({ 'old@b.com': 'You are no longer a core volunteer for FLL Team A' });
     });
 });
 

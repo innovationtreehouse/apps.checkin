@@ -13,6 +13,7 @@ import { evaluateMint, type MintMode } from "@/lib/impersonation";
 import { recordLedger } from "@/lib/dev/ledger";
 import { assignParticipantClaims } from "@/lib/authClaims";
 import { ROLE_FLAGS, setRoleFlag, trustStatus } from "@/lib/roles";
+import { notifyRoleChanges } from "@/lib/notifications";
 import { addFoundingHouseholdLead } from "@/lib/household/leads";
 import { householdWithMembership } from "@/lib/household/archived";
 import { unarchiveOnSignIn } from "@/lib/household/archiveAction";
@@ -456,7 +457,8 @@ export const authOptions: NextAuthOptions = {
                         // allowlist, not a user-initiated authority-matrix request — there is
                         // no actor to check against, only a trusted source deciding its own grant.
                         // setRoleFlag writes the grant's AuditLog row under this system actor.
-                        await setRoleFlag(prisma, dbParticipant.id, "isSysadmin", true, { system: "system:bootstrap-sysadmin" });
+                        const granted = await setRoleFlag(prisma, dbParticipant.id, "isSysadmin", true, { system: "system:bootstrap-sysadmin" });
+                        if (granted.changed) await notifyRoleChanges([{ personId: dbParticipant.id, flag: "isSysadmin", on: true }]);
                         dbParticipant.isSysadmin = true;
                         // Claims derive from `roles`, not the mirror column — push the grant
                         // into the in-memory list so this same-request sign-in gets it too.

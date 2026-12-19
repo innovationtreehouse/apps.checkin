@@ -23,7 +23,7 @@ export type PositionHolderRow = {
     standing: PositionCheckStanding;
 };
 
-const ROLE_LABEL: Record<PersonRoleKind, string> = {
+export const ROLE_LABEL: Record<PersonRoleKind, string> = {
     SYSADMIN: "Sysadmin",
     BOARD: "Board",
     KEYHOLDER: "Keyholder",
