@@ -63,8 +63,8 @@ export function newClassId(): string {
 /** Today in the org's configured zone, as YYYY-MM-DD: the day the server judges a receipt's age from. */
 export async function orgToday(): Promise<string> {
     const sysadmin = await loginAs("boardmember@example.com");
-    const { json } = await api<{ AppSettings: { timezone: string } }>(sysadmin, "/api/admin/settings/localization");
-    return new Intl.DateTimeFormat("en-CA", { timeZone: json.AppSettings.timezone }).format(new Date());
+    const { json } = await api<{ settings: { timezone: string } }>(sysadmin, "/api/admin/settings/localization");
+    return new Intl.DateTimeFormat("en-CA", { timeZone: json.settings.timezone }).format(new Date());
 }
 
 /** The id of an active account of `accountType` in the server's QuickBooks account list. */
