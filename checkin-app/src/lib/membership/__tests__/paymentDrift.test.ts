@@ -93,6 +93,7 @@ describe("approvalUnlinked and sharedOrders", () => {
         const approved = { ...openRequest, outcome: "APPROVED" as const };
         expect(approvalUnlinked(approved, [paying])).toBe(true);
         expect(approvalUnlinked(approved, [{ ...paying, planRequestId: 20 }])).toBe(false);
+        expect(approvalUnlinked(approved, [{ ...paying, processId: 2, planRequestId: 20 }])).toBe(true);
         expect(approvalUnlinked({ ...openRequest, outcome: "REFUSED" }, [])).toBe(false);
     });
 

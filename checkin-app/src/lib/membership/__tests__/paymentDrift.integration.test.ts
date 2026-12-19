@@ -105,6 +105,14 @@ describe('payment and plan-request drift report', () => {
         expect(await classesOf(`process ${first}`)).toEqual([]);
     });
 
+    it('payment-order-on-two-rows: one store order on two rows of the same application', async () => {
+        const id = await application();
+        const shared = await order();
+        await payment(id, { shopifyOrderId: shared, refundSource: 'STORE', refundedAt: T });
+        await payment(id, { shopifyOrderId: shared, refundSource: 'STORE', refundedAt: T });
+        expect(await classesOf(`order ${shared}`)).toEqual(['payment-order-on-two-rows']);
+    });
+
     it('payment-refund-unknown: a leftover order refunded at an unknown time', async () => {
         const id = await application();
         const row = await payment(id, { membershipYear: null, recordedAt: null, refundSource: 'UNKNOWN' });

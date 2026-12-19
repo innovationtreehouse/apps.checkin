@@ -80,9 +80,9 @@ export function classifyPaymentRow(row: PaymentRow, facts: PaymentFacts = NO_PAY
     return hits;
 }
 
-/** An approved request that no payment row names. */
+/** An approved request that no payment row of its own application names. */
 export function approvalUnlinked(request: PlanRequestRow, payments: readonly PaymentRow[]): boolean {
-    return request.outcome === "APPROVED" && !payments.some((p) => p.planRequestId === request.id);
+    return request.outcome === "APPROVED" && !payments.some((p) => p.planRequestId === request.id && p.processId === request.processId);
 }
 
 /** Store orders held by more than one payment row, with their rows. */
@@ -124,26 +124,28 @@ export type PaymentFinding = {
     processIds: number[];
 };
 
-/**
- * Every money finding over every household application and every payment and plan-request
- * row. An application an audit row touched in the last `IN_FLIGHT_MS` is listed as in
- * flight instead, with its rows; that audit read comes last, so a write committed during
- * the scan is caught by it.
- */
-export async function scanPaymentDrift(db: DbClient, now: Date = new Date()): Promise<PaymentFinding[]> {
+/** Every money finding over the household applications in `processIds`, or over all of them, and their rows. */
+async function findMoneyDrift(db: DbClient, processIds?: number[]): Promise<{ findings: PaymentFinding[]; statusOf: Map<number, OrgMembershipProcessStatus> }> {
+    const scope = processIds === undefined ? {} : { id: { in: processIds } };
+    const rowScope = processIds === undefined ? {} : { processId: { in: processIds } };
     const applications = await db.orgMembershipProcess.findMany({
-        where: { kind: { in: ["INITIAL", "RENEWAL"] } },
+        where: { kind: { in: ["INITIAL", "RENEWAL"] }, ...scope },
         select: { id: true, status: true, paidAt: true, refundOwedAt: true, isPaymentPlanRequested: true, scholarshipRequestKind: true },
         orderBy: { id: "asc" },
     });
     const payments = await db.membershipPayment.findMany({
+        where: rowScope,
         select: {
             id: true, processId: true, kind: true, shopifyOrderId: true, membershipYear: true, recordedAt: true, planRequestId: true,
             paying: true, refundOwedAt: true, refundSource: true, state: true,
         },
         orderBy: { id: "asc" },
     });
-    const requests = await db.paymentPlanRequest.findMany({ select: { id: true, processId: true, kind: true, outcome: true, state: true }, orderBy: { id: "asc" } });
+    const requests = await db.paymentPlanRequest.findMany({
+        where: rowScope,
+        select: { id: true, processId: true, kind: true, outcome: true, state: true },
+        orderBy: { id: "asc" },
+    });
 
     const unproven = payments.filter((p) => p.kind === "PLAN_CERTIFIED" && p.planRequestId === null).map((p) => p.processId);
     const certified = await certifiedSettles(db, [...new Set(unproven)]);
@@ -166,12 +168,29 @@ export async function scanPaymentDrift(db: DbClient, now: Date = new Date()): Pr
     for (const [order, rows] of sharedOrders(payments)) {
         findings.push({ model: "MembershipPayment", key: `order ${order}`, status: rows.map((p) => p.state).join(", "), cls: "payment-order-on-two-rows", processIds: rows.map((p) => p.processId) });
     }
+    return { findings, statusOf: new Map(applications.map((a) => [a.id, a.status])) };
+}
+
+const identity = (f: PaymentFinding) => `${f.key}|${f.cls}`;
+
+/**
+ * Every money finding over every household application and every payment and plan-request
+ * row. The applications, payment rows and plan requests are read in separate queries, and
+ * not every write to them leaves an audit row, so a finding is kept only if a second read
+ * of its applications finds it again. An application an audit row touched in the last
+ * `IN_FLIGHT_MS` is listed as in flight instead, with its rows; that audit read comes
+ * last, so a write committed during the scan is caught by it.
+ */
+export async function scanPaymentDrift(db: DbClient, now: Date = new Date()): Promise<PaymentFinding[]> {
+    const first = await findMoneyDrift(db);
+    const flagged = [...new Set(first.findings.flatMap((f) => f.processIds))];
+    const again = flagged.length === 0 ? new Set<string>() : new Set((await findMoneyDrift(db, flagged)).findings.map(identity));
+    const findings = first.findings.filter((f) => again.has(identity(f)));
 
     const recent = await writtenSince(db, new Date(now.getTime() - IN_FLIGHT_MS));
     const settled = findings.filter((f) => !f.processIds.some((id) => recent.processes.has(id)));
     const skipped = new Set(findings.flatMap((f) => f.processIds.filter((id) => recent.processes.has(id))));
-    const statusOf = new Map(applications.map((a) => [a.id, a.status]));
     return [...settled, ...[...skipped].map((id): PaymentFinding => ({
-        model: "OrgMembershipProcess", key: `process ${id}`, status: statusOf.get(id) ?? "", cls: "info-settle-in-flight", processIds: [id],
+        model: "OrgMembershipProcess", key: `process ${id}`, status: first.statusOf.get(id) ?? "", cls: "info-settle-in-flight", processIds: [id],
     }))];
 }
