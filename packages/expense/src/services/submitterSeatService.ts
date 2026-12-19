@@ -7,7 +7,7 @@ import type { SubmitterConfirmations } from "../contract";
 import { writeAudit } from "../lib/audit";
 import { liveIdOf } from "../lib/livePeople";
 import { drainExpense } from "../lib/financial-flow";
-import { clearFrom, filledSeatsByLine, lockExpense, signoffFactsByLine, unsignedLines } from "../lib/signoff-facts";
+import { clearFrom, filledSeatsByLine, householdAtSigning, lockExpense, signoffFactsByLine, unsignedLines } from "../lib/signoff-facts";
 import { CLOSED_STATES, submitterSeatRefusal } from "../lib/signoff";
 import { ServiceError } from "@checkin/component-kit";
 import type { Actor } from "../lib/workflow-engine";
@@ -37,9 +37,10 @@ export async function recordSubmitterSeats(
   const onBehalf = signer.userId === confirmation.reimburseePersonId ? "" : ` on behalf of ${confirmation.reimburseePersonId}`;
   const reason = onBehalf && confirmation.reason ? `: ${confirmation.reason}` : "";
   const open = lineItemIds.filter((id) => !signed.has(id));
+  const signerHousehold = open.length > 0 ? await householdAtSigning(signer.userId) : [];
   for (const lineItemId of open) {
     await tx.expenseLineSignoff.create({
-      data: { expenseId, lineItemId, seat: "SUBMITTER", signerUserId: signer.userId, signerUsername: signer.username },
+      data: { expenseId, lineItemId, seat: "SUBMITTER", signerUserId: signer.userId, signerUsername: signer.username, signerHousehold },
     });
     await writeAudit(tx, signer, {
       expenseId,
