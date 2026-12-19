@@ -104,6 +104,8 @@ export default function FirstTimeIntakePanel({ ageGated, onSaved }: { ageGated: 
         errs.emPhone = "Add an emergency contact who isn't in your household.";
       } else if (m.field === "participantDob") errs.childDob = "Enter each participant's date of birth.";
     }
+    // Everyone added needs an age on file, age-gated program or not.
+    if (namedChildren.some((c) => !c.id && !c.dob)) errs.childDob = "Enter each participant's date of birth.";
     // Format check mirrors the server guard so a filled-but-invalid number gets
     // inline feedback instead of a 500 from the intake save.
     if (emPhone.trim() && !isValidPhone(emPhone)) errs.emPhone = PHONE_ERROR;

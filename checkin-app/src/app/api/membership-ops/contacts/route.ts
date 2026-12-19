@@ -8,14 +8,20 @@ import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { orgToday } from "@/lib/appSettings";
+import { AGE_REQUIRED_REFUSAL, normalizeAdultDob } from "@/lib/person/adultDob";
 
 // Email-only contact creation for Board + Operations; do NOT add 'isSysadmin'.
 export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async (req, auth) => {
     try {
-        const { name, email } = await req.json();
+        const { name, email, dob, over25 } = await req.json();
 
         if (!name || typeof name !== 'string' || !name.trim()) return apiError("Name is required", 400);
         if (!email || !isValidEmail(email)) return apiError("A valid email is required", 400);
+        if (!dob && !over25) {
+            return NextResponse.json({ error: AGE_REQUIRED_REFUSAL, fields: ["dob"] }, { status: 400 });
+        }
+        const age = normalizeAdultDob(dob || null, await orgToday(), !!over25);
 
         // Dup check MUST normalize the key the same way the write extension lowercases
         // (prismaEmailNormalize.ts) — else a case-variant misses here and 500s on the
@@ -38,7 +44,7 @@ export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async
         }
 
         const person = await prisma.$transaction(async (tx) => {
-            const person = await createParticipantWithHousehold({ name: name.trim(), email }, tx);
+            const person = await createParticipantWithHousehold({ name: name.trim(), email, ...age }, tx);
             await recordAudit(tx, personActor(auth.user.id), {
                 action: "CREATE",
                 tableName: "Person",
@@ -56,6 +62,8 @@ export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async
         // TypeErrors the Assign-household render path on the new row.
         const participant = await prisma.person.findUnique({
             where: { id: person.id },
+            // Operations is not in the date of birth's tier, so the row goes back without it.
+            omit: { dateOfBirth: true },
             include: { household: { include: { householdMembers: { select: { id: true, name: true, email: true } } } } },
         });
 

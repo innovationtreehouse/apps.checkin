@@ -194,11 +194,12 @@ export async function seedBaseline(prisma: Db): Promise<void> {
 
     const keyholder1 = await prisma.person.upsert({
         where: { email: "keyholder1@example.com" },
-        update: { name: "Keyholder One", phone: "555-555-0005", isKeyholder: true },
+        update: { name: "Keyholder One", phone: "555-555-0005", isKeyholder: true , isDeclaredAdult: true },
         create: {
             email: "keyholder1@example.com",
             name: "Keyholder One",
             phone: "555-555-0005",
+            isDeclaredAdult: true,
             isKeyholder: true,
             household: { create: { name: "Keyholder One Household" } },
         },
@@ -207,11 +208,12 @@ export async function seedBaseline(prisma: Db): Promise<void> {
 
     const keyholder2 = await prisma.person.upsert({
         where: { email: "keyholder2@example.com" },
-        update: { name: "Keyholder Two", phone: "555-555-0006", isKeyholder: true },
+        update: { name: "Keyholder Two", phone: "555-555-0006", isKeyholder: true , isDeclaredAdult: true },
         create: {
             email: "keyholder2@example.com",
             name: "Keyholder Two",
             phone: "555-555-0006",
+            isDeclaredAdult: true,
             isKeyholder: true,
             household: { create: { name: "Keyholder Two Household" } },
         },
@@ -238,11 +240,12 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     // below), exercising the per-tool certifier path.
     const toolCertifier = await prisma.person.upsert({
         where: { email: "tool.certifier@example.com" },
-        update: { name: "Tool Certifier", phone: "555-555-0008" },
+        update: { name: "Tool Certifier", phone: "555-555-0008" , isDeclaredAdult: true },
         create: {
             email: "tool.certifier@example.com",
             name: "Tool Certifier",
             phone: "555-555-0008",
+            isDeclaredAdult: true,
             household: { create: { name: "Tool Certifier Household", orgMembership: { create: { status: "ACTIVE", memberSince: await seedToday(prisma) } } } },
         },
     });
@@ -250,11 +253,12 @@ export async function seedBaseline(prisma: Db): Promise<void> {
 
     const bgReviewer = await prisma.person.upsert({
         where: { email: "bg.reviewer@example.com" },
-        update: { name: "BG Reviewer", phone: "555-555-0009", isBackgroundCheckReviewer: true },
+        update: { name: "BG Reviewer", phone: "555-555-0009", isBackgroundCheckReviewer: true , isDeclaredAdult: true },
         create: {
             email: "bg.reviewer@example.com",
             name: "BG Reviewer",
             phone: "555-555-0009",
+            isDeclaredAdult: true,
             isBackgroundCheckReviewer: true,
             household: { create: { name: "BG Reviewer Household" } },
         },

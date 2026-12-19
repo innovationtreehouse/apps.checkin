@@ -159,6 +159,17 @@ describe("OnboardingGate", () => {
     expect(sessionStorage.getItem("onboarding_skipped")).toBe("true");
   });
 
+  it("tells a lead about a missing age in the household without blocking the page", async () => {
+    setSession({ id: 1, householdAgeMissing: true });
+    mockFetchJson({ "/api/profile/onboarding-status": { needsPhone: false, needsEmergencyContact: false } });
+    renderGate();
+
+    expect(screen.getByText(/no date of birth or over-25 on file/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Add it on My Household." })).toHaveAttribute("href", "/my-household");
+    expect(screen.getByText(CHILD)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Action Required")).not.toBeInTheDocument());
+  });
+
   describe("age step", () => {
     it("shows only the age step while the session owes its first age", () => {
       setSession({ id: 1, ageStepPending: true });

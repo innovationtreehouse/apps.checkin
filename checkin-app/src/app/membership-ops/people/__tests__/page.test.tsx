@@ -377,10 +377,13 @@ describe("AdminParticipantsIndex", () => {
             // "Name *" / "Email *" — match with a regex, not an exact string.
             fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "Ada Lovelace" } });
             fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "ada@example.com" } });
+            fireEvent.click(screen.getByLabelText("Over 25"));
 
             fireEvent.click(screen.getByRole("button", { name: "Add" }));
 
             await waitFor(() => expect(screen.queryByText("Add Contact")).not.toBeInTheDocument());
+            const contactCall = fetchMock.mock.calls.find(([url]) => String(url).includes("/api/membership-ops/contacts"));
+            expect(JSON.parse(String((contactCall as unknown as [string, RequestInit])[1].body))).toMatchObject({ dob: null, over25: true });
             // "Ada Lovelace" renders twice in the prepended row — once as the person's
             // Name cell, once as the Household cell (a solo household is named after its
             // one member) — proving the household name came along, not just the person.

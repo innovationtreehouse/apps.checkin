@@ -15,6 +15,9 @@ export function isKnownAdult(person: { dateOfBirth: Date | string | null; isDecl
   return person.dateOfBirth ? !isYouth(person.dateOfBirth, today) : !!person.isDeclaredAdult;
 }
 
+/** The Prisma filter for a person with neither a birth date nor an over-25 declaration: the negation of {@link hasKnownAge}. */
+export const NO_AGE_ON_FILE = { dateOfBirth: null, isDeclaredAdult: false } as const;
+
 /** Whether the record carries an age at all: a DOB, or the "over 25" declaration. Decides no age. */
 export function hasKnownAge(person: { dateOfBirth: Date | string | null; isDeclaredAdult?: boolean | null }): boolean {
   return !!person.dateOfBirth || !!person.isDeclaredAdult;

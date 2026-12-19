@@ -186,7 +186,7 @@ async function seedPersonStates(prisma: Db, byEmail: (email: string) => Promise<
     const rosa = await byEmail("rosa.delgado@example.com");
     const own = await prisma.household.create({ data: { name: "Rosa M. Delgado Household" } });
     const duplicate = await prisma.$transaction(async (tx) => tx.person.create({
-        data: { id: await mintPersonId(tx), name: "Rosa M. Delgado", email: "rosa.m.delgado@example.com", phone: rosa.phone, householdId: own.id },
+        data: { id: await mintPersonId(tx), name: "Rosa M. Delgado", email: "rosa.m.delgado@example.com", phone: rosa.phone, isDeclaredAdult: true, householdId: own.id },
     }));
     const prepared = await prepareMerge(null, rosa.id, duplicate.id, { name: "keep", phone: "keep", dateOfBirth: "keep", identity: "keep" });
     if ("plan" in prepared) await executeMerge(prepared.plan, null);
