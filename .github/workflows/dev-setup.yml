@@ -1,0 +1,167 @@
+# One-off, human-triggered run of a dev reset setup script inside AWS, with dev's
+# own credentials (docs/in-design/DEV_RESET.md, "Connected services"):
+#   - dev-store-setup: the Shopify dev store's dev-seed catalog and volunteer code
+#     (checkin-app/scripts/dev-store-setup.ts);
+#   - sandbox-setup: the QuickBooks sandbox's Classes and accounts, with the
+#     refresher Lambda's token (checkin-app/scripts/dev-sandbox-setup.ts).
+# Each creates only what is missing, so a second run changes nothing. A second
+# dispatch waits for the first (the concurrency group below never cancels).
+#
+# Runs the script as a one-off task on the dev APP's task definition (the one the
+# service runs now), with a command override: only that task definition carries
+# the Shopify secrets and the QBO_* settings. No secret leaves AWS.
+#
+# DEV-ONLY, with the layers db-rebuild-dev.yml uses:
+#   1. IAM: the workflow can only assume checkin-deploy-dev, whose iam:PassRole
+#      is scoped to the dev task/execution roles.
+#   2. Preflight step: asserts the assumed identity, the task definition's
+#      family/roles, CHECKIN_ENV=dev, and that it carries what the script needs.
+#   3. In-container guards: the shell refuses unless CHECKIN_ENV is dev; the
+#      Shopify script refuses any store but SHOPIFY_LIVE_ALLOWED_DOMAIN and never
+#      the production store; the QuickBooks script refuses anything but the
+#      allowlisted sandbox realm through the sandbox API with development keys.
+name: Run a dev setup script
+
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: "Which setup to run on dev"
+        required: true
+        type: choice
+        options:
+          - dev-store-setup
+          - sandbox-setup
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: dev-setup
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+  ECS_CLUSTER: checkin-dev
+  ECS_SERVICE: checkin-dev
+  APP_TASK_FAMILY: checkin-dev
+  DEPLOY_ROLE: arn:aws:iam::639595353568:role/checkin-deploy-dev
+
+jobs:
+  setup:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      # For scripts/dump-task-logs.sh.
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: "Preflight: verify everything points at DEV"
+        id: preflight
+        env:
+          SCRIPT: ${{ inputs.script }}
+          SHOPIFY_LIVE_ALLOWED_DOMAIN: ${{ vars.SHOPIFY_LIVE_ALLOWED_DOMAIN }}
+        run: |
+          set -euo pipefail
+
+          IDENTITY_ARN=$(aws sts get-caller-identity --query Arn --output text)
+          echo "Assumed identity: $IDENTITY_ARN"
+          case "$IDENTITY_ARN" in
+            *"assumed-role/checkin-deploy-dev/"*) ;;
+            *) echo "::error::identity is not the checkin-deploy-dev role"; exit 1 ;;
+          esac
+
+          TASKDEF_ARN=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+            --query 'services[0].taskDefinition' --output text)
+          TASKDEF=$(aws ecs describe-task-definition --task-definition "$TASKDEF_ARN" --query taskDefinition --output json)
+
+          FAMILY=$(jq -r '.family' <<<"$TASKDEF")
+          TASK_ROLE=$(jq -r '.taskRoleArn' <<<"$TASKDEF")
+          EXEC_ROLE=$(jq -r '.executionRoleArn' <<<"$TASKDEF")
+          CONTAINER=$(jq -r '.containerDefinitions[0].name' <<<"$TASKDEF")
+          CHECKIN_ENV=$(jq -r '.containerDefinitions[0].environment[]? | select(.name=="CHECKIN_ENV") | .value' <<<"$TASKDEF")
+          echo "taskDefinition=$TASKDEF_ARN taskRole=$TASK_ROLE execRole=$EXEC_ROLE container=$CONTAINER"
+
+          [ "$FAMILY" = "$APP_TASK_FAMILY" ] || { echo "::error::task definition family is not $APP_TASK_FAMILY"; exit 1; }
+          case "$TASK_ROLE" in *"checkin-ecs-task-role-dev"*) ;; *) echo "::error::taskRoleArn is not the dev task role: $TASK_ROLE"; exit 1 ;; esac
+          case "$EXEC_ROLE" in *"checkin-ecs-execution-role-dev"*) ;; *) echo "::error::executionRoleArn is not the dev execution role: $EXEC_ROLE"; exit 1 ;; esac
+          [ "$CHECKIN_ENV" = "dev" ] || { echo "::error::the task definition's CHECKIN_ENV is not dev"; exit 1; }
+
+          # Names only: the values (realm ids, the refresher's name) stay out of this public log.
+          NAMES=$(jq -r '[.containerDefinitions[0].environment[]?, .containerDefinitions[0].secrets[]? | select((.value // .valueFrom // "") != "") | .name] | join(" ")' <<<"$TASKDEF")
+          case "$SCRIPT" in
+            dev-store-setup) NEEDS="SHOPIFY_STORE_DOMAIN SHOPIFY_CLIENT_ID SHOPIFY_CLIENT_SECRET" ;;
+            sandbox-setup) NEEDS="QBO_REFRESHER_FN QBO_ENVIRONMENT QBO_REALM_ID QBO_SANDBOX_REALM_ALLOWED QBO_DEV_CLIENT_ID" ;;
+            *) echo "::error::unknown script $SCRIPT"; exit 1 ;;
+          esac
+          MISSING=""
+          for name in $NEEDS; do
+            case " $NAMES " in *" $name "*) ;; *) MISSING="$MISSING $name" ;; esac
+          done
+          [ -z "$MISSING" ] || { echo "::error::the dev app task definition lacks:$MISSING. The infra operator adds it to modules/checkin."; exit 1; }
+          if [ "$SCRIPT" = dev-store-setup ] && [ -z "$SHOPIFY_LIVE_ALLOWED_DOMAIN" ]; then
+            echo "::error::the SHOPIFY_LIVE_ALLOWED_DOMAIN repo variable is not set; it is the second key of the dev-store guard"
+            exit 1
+          fi
+
+          echo "taskdef=$TASKDEF_ARN" >> "$GITHUB_OUTPUT"
+          echo "container=$CONTAINER" >> "$GITHUB_OUTPUT"
+
+      - name: Run setup task
+        env:
+          SCRIPT: ${{ inputs.script }}
+          TASKDEF_ARN: ${{ steps.preflight.outputs.taskdef }}
+          CONTAINER: ${{ steps.preflight.outputs.container }}
+          SHOPIFY_LIVE_ALLOWED_DOMAIN: ${{ vars.SHOPIFY_LIVE_ALLOWED_DOMAIN }}
+        run: |
+          set -euo pipefail
+
+          case "$SCRIPT" in
+            dev-store-setup) BUNDLE=dev-store-setup.mjs ;;
+            sandbox-setup) BUNDLE=dev-sandbox-setup.mjs ;;
+          esac
+
+          NETWORK_CONFIG=$(aws ecs describe-services \
+            --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+            --query 'services[0].networkConfiguration' --output json)
+
+          GUARD="[ \"\$CHECKIN_ENV\" = dev ] || { echo \"REFUSING: CHECKIN_ENV is not dev\"; exit 1; }"
+          PRESENT="[ -f checkin-app/$BUNDLE ] || { echo \"REFUSING: $BUNDLE is not in this image; re-run Deploy dev from a main that has it\"; exit 1; }"
+          RUN="cd checkin-app && node $BUNDLE"
+
+          jq -n --arg name "$CONTAINER" --arg cmd "$GUARD; $PRESENT; $RUN" --arg allowed "$SHOPIFY_LIVE_ALLOWED_DOMAIN" \
+            '{containerOverrides: [{name: $name, command: ["sh", "-c", $cmd],
+                environment: [{name: "SHOPIFY_LIVE_ALLOWED_DOMAIN", value: $allowed}]}]}' \
+            > "$RUNNER_TEMP/setup-overrides.json"
+
+          TASK_ARN=$(aws ecs run-task \
+            --cluster "$ECS_CLUSTER" \
+            --task-definition "$TASKDEF_ARN" \
+            --launch-type FARGATE \
+            --network-configuration "$NETWORK_CONFIG" \
+            --overrides "file://$RUNNER_TEMP/setup-overrides.json" \
+            --query 'tasks[0].taskArn' --output text)
+          echo "Setup task: $TASK_ARN"
+
+          aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
+
+          EXIT_CODE=$(aws ecs describe-tasks \
+            --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' --output text)
+          echo "Setup exit code: $EXIT_CODE"
+
+          TASK_ID="${TASK_ARN##*/}"
+          echo "--- setup container logs (/ecs/$APP_TASK_FAMILY) ---"
+          ./scripts/dump-task-logs.sh "/ecs/$APP_TASK_FAMILY" "ecs/$CONTAINER/$TASK_ID"
+          echo "--- end setup container logs ---"
+
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "::error::$SCRIPT failed (exit $EXIT_CODE) — see container logs above"
+            exit 1
+          fi
