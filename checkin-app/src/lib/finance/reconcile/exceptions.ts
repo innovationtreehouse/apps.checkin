@@ -80,7 +80,7 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
         const evidence = ref.evidence ?? existing.evidence;
         const reason = ref.reason ?? existing.reason;
         if (existing.status === "RESOLVED") {
-            const changed = !!ref.evidence && !!existing.evidence && ref.evidence !== existing.evidence;
+            const changed = !!ref.evidence && !!existing.evidence && isNewEvidence(existing.evidence, ref.evidence);
             if (orderId && !changed && !ref.reopen) {
                 // ponytail: a row with no stored evidence adopts the first it sees, so a further
                 // refund between its resolution and the next daily pass does not reopen it.
@@ -123,7 +123,15 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
     }
 }
 
-const lockOrderlessException = (tx: TxClient, kind: PaymentExceptionKind, ref: ExceptionRef) =>
+const disputeCount = (evidence: string) => Number(/;disputes=(\d+)/.exec(evidence)?.[1] ?? 0);
+
+/** Evidence differs in more than a fall in its dispute count: a won dispute is not a new event. */
+function isNewEvidence(stored: string, next: string): boolean {
+    const rest = (evidence: string) => evidence.replace(/;disputes=\d+/, "");
+    return rest(stored) !== rest(next) || disputeCount(next) > disputeCount(stored);
+}
+
+const lockOrderlessException =(tx: TxClient, kind: PaymentExceptionKind, ref: ExceptionRef) =>
     tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('PaymentException'), hashtext(${[kind, ref.processId, ref.programId, ref.personId].map((v) => v ?? "").join("|")}))`;
 
 /**
