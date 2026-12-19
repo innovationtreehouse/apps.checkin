@@ -48,7 +48,7 @@ const fmtDate = (s?: string | null) =>
 
 // Board-only "Archive household" / "Unarchive", confirmed before it runs. The server
 // refuses an archive while anything still ties the household to the organisation.
-function ArchiveControl({ household }: { household: Household }) {
+function ArchiveControl({ household, onDone }: { household: Household; onDone: () => Promise<void> }) {
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
   const archive = !household.archivedAt;
@@ -59,6 +59,7 @@ function ArchiveControl({ household }: { household: Household }) {
       await api(`/api/membership-ops/households/${household.id}/${archive ? "archive" : "unarchive"}`, { method: "POST" });
       showSuccess(archive ? "Household archived." : "Household unarchived.");
       setConfirming(false);
+      await onDone();
     } catch (e) {
       showError(errorMessage(e));
     } finally {
@@ -172,7 +173,7 @@ export default function HouseholdDetailPage({ params }: { params: Promise<{ id: 
         </Alert>
       )}
 
-      {user?.isBoardMember && <ArchiveControl household={household} />}
+      {user?.isBoardMember && <ArchiveControl household={household} onDone={reload} />}
 
       <SigningStatusCard signing={signing} onChange={reload} />
 

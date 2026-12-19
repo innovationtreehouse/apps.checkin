@@ -2,6 +2,7 @@ import { readdirSync } from 'fs';
 import { join } from 'path';
 import { PAGES, REGISTRY_EXCLUDED } from '@/components/pageRegistry';
 import { FACILITY_OPS } from '@/lib/nav/sections/facilityOps';
+import { PROGRAM_OPS } from '@/lib/nav/sections/programOps';
 import { linkGate } from '@/lib/nav/gates';
 import { LIBRARY_KEYS } from '@/lib/libraryRelease';
 
@@ -188,5 +189,12 @@ describe('Directory rows agree with the gates of the pages they open', () => {
     const trusted = entryFor('/safety/trusted-adults');
     expect(trusted.visible({ isBoardMember: true }, null)).toBe(true);
     expect(trusted.visible({ isKeyholder: true }, null)).toBe(false);
+  });
+});
+
+describe('Program Ops directory names the new-event form as its tab does', () => {
+  it('labels /program-ops/sessions with the tab name', () => {
+    const tab = PROGRAM_OPS.links.find((l) => l.href === '/program-ops/sessions');
+    expect(PAGES.find((p) => p.href === '/program-ops/sessions')?.label).toBe(tab?.name);
   });
 });
