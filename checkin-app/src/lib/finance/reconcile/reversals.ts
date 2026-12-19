@@ -8,6 +8,7 @@ import { isSaleEnded, type SaleRow } from "@/lib/programs/saleState";
 import * as mirror from "@/lib/shopifyRead/client";
 import type { MirrorOrder } from "@/lib/shopifyRead/client";
 import { recordBlockedStoreRefund, recordDeniedStoreRefund } from "@/lib/membership/refund";
+import { ReviewError } from "@/lib/membership/review";
 import { refundableApplication } from "@/lib/membership/lifecycle";
 import { raisePaymentException, recordReversal, recordSettledPaymentException, type PaymentExceptionKind } from "./exceptions";
 import { isFullyRefunded, isReversed } from "./orderStatus";
@@ -326,9 +327,32 @@ async function keepRefundedEnrollment(programId: number, personId: number, order
     return active > 0 ? 1 : 0;
 }
 
-/** Records a full store refund the application expects (denied household, or BLOCKED); returns its settlement note, or null. */
+/** The reason on a store refund the app could not record because the application's held step can't be read. */
+export const HELD_STEP_UNKNOWN_REASON = "The store refunded this order, but the application's held step can't be read, so the refund was not recorded. The Board must record it once the step is fixed.";
+
+/**
+ * Records a denied household's store refund, as `recordDeniedStoreRefund` does. An
+ * application whose held step can't be read is logged and reported as such, so one
+ * row never stops the rest of the pass.
+ */
+async function recordDeniedStoreRefundOrReport(processId: number, orderLegacyId: string): Promise<"recorded" | "not_recorded" | "held_step_unknown"> {
+    try {
+        return (await recordDeniedStoreRefund(processId, orderLegacyId)) ? "recorded" : "not_recorded";
+    } catch (e: unknown) {
+        if (!(e instanceof ReviewError) || e.code !== "held_step_unknown") throw e;
+        logger.error(`[reconcile] store refund on order ${orderLegacyId} not recorded: the held step of process ${processId} can't be read`);
+        return "held_step_unknown";
+    }
+}
+
+/**
+ * Records a full store refund the application expects (denied household, or BLOCKED);
+ * returns its settlement note, or null, and the caller raises the refund instead.
+ */
 async function recordExpectedStoreRefund(processId: number, orderLegacyId: string): Promise<string | null> {
-    if (await recordDeniedStoreRefund(processId, orderLegacyId)) return DENIED_REFUND_NOTE;
+    const denied = await recordDeniedStoreRefundOrReport(processId, orderLegacyId);
+    if (denied === "recorded") return DENIED_REFUND_NOTE;
+    if (denied === "held_step_unknown") return null;
     if (await recordBlockedStoreRefund(processId, orderLegacyId)) return BLOCKED_REFUND_NOTE;
     return null;
 }
@@ -366,10 +390,15 @@ async function recordDeniedStoreRefunds(): Promise<{ raised: number; handled: Se
         const reason = reversalReason("REFUND", o);
         await recordReversal(proc.shopifyOrderId!, "REFUND");
         if (isFullyRefunded(o)) {
-            // False when the Board recorded it first: paidAt is cleared, so the main pass does not read it.
-            if (await recordDeniedStoreRefund(proc.id, proc.shopifyOrderId!)) {
+            const outcome = await recordDeniedStoreRefundOrReport(proc.id, proc.shopifyOrderId!);
+            // Not recorded when the Board recorded it first: paidAt is cleared, so the main pass does not read it.
+            if (outcome === "recorded") {
                 await recordSettledPaymentException("REFUND", { ...ref, reason: DENIED_REFUND_NOTE }, DENIED_REFUND_NOTE);
                 handled.add(proc.id);
+            } else if (outcome === "held_step_unknown") {
+                await raisePaymentException("REFUND", { ...ref, reason: HELD_STEP_UNKNOWN_REASON, severity: "CRITICAL" });
+                handled.add(proc.id);
+                raised++;
             }
         } else {
             await raisePaymentException("REFUND", { ...ref, reason, ...(awaitsCheck(proc.status) ? { severity: "CRITICAL" as const } : {}) });
