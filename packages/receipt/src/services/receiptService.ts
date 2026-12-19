@@ -1649,8 +1649,8 @@ export const receiptService = {
   },
 
   /**
-   * Reimbursements naming the caller that someone else uploaded, once finance has settled the
-   * receipt: finalized with its purchase outcome, or rejected with finance's reason. No uploader,
+   * Reimbursements naming the caller that someone else uploaded, at every stage, to read only:
+   * a finalized one with its purchase outcome, a rejected one with finance's reason. No uploader,
    * donor or file field.
    */
   async listReimbursedToMe() {
@@ -1661,7 +1661,6 @@ export const receiptService = {
       needsReimbursement: true,
       reimburseePersonId: { in: ids },
       uploadedByUserId: { notIn: ids },
-      details: { stage: { in: ["receipt_finalized", "rejected"] } },
     });
     const owed = rows.map((r) => ({ receiptId: r.id, qbEntity: r.qbEntity, qbTxnId: r.qbTxnId }));
     const [paid, outcomes] = await Promise.all([owed.length ? paidStatus(owed) : new Map<string, PaidStatus>(), purchaseOutcomes(rows)]);
