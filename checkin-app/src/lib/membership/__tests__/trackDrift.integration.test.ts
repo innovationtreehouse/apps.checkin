@@ -234,7 +234,9 @@ describe('the reconciler with track findings', () => {
 
         const summary = await runLifecycleReconcile();
 
-        const recorded = await prisma.lifecycleDriftReport.findMany({ where: { key: { in: [`process ${legacy}`, `process ${accepted}`] } } });
+        const recorded = await prisma.lifecycleDriftReport.findMany({
+            where: { key: { in: [`process ${legacy}`, `process ${accepted}`] }, invariant: { in: ['legacy-status', 'accepted-check-fell-back'] } },
+        });
         expect(recorded.map((r) => `${r.key}: ${r.invariant}`)).toEqual([`process ${legacy}: legacy-status`]);
         expect(summary.gateItems).toBeGreaterThanOrEqual(1);
         expect(summary.listed).toBeGreaterThanOrEqual(1);

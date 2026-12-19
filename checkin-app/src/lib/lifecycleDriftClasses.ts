@@ -89,7 +89,67 @@ export const TRACK_DRIFT_CLASSES = {
 
 export type TrackDriftClass = keyof typeof TRACK_DRIFT_CLASSES;
 
-const BY_NAME = new Map<string, DriftClass>(Object.entries(TRACK_DRIFT_CLASSES));
+/** The signing-request classes: each request against the agreement or application row it was copied from. */
+export const SIGNING_DRIFT_CLASSES = {
+    "signing-request-disagrees": { tier: "gate", title: "Signing record disagrees with its agreement or application", action: MISSED_WRITE },
+    "signing-request-ownerless": {
+        tier: "gate",
+        title: "Personal agreement's signing record names nobody",
+        action: "Open the agreement, find whose it is, and send that person's name to the developers.",
+    },
+    "signing-close-defaulted-board": {
+        tier: "gate",
+        title: "Closed agreement filed as closed by the Board, with no record that the Board closed it",
+        action: "Find why this agreement closed (a role removed, a newer signature, a merge, the person becoming a lead, the year ending, or the Board) and send the reason to the developers.",
+    },
+    "known-request-held-for-resign": {
+        tier: "known",
+        title: "Closed application's signing request kept open as the household's re-sign",
+        action: "Known: it closes once the household signs or no longer owes a re-sign.",
+    },
+} satisfies Record<string, DriftClass>;
+
+export type SigningDriftClass = keyof typeof SIGNING_DRIFT_CLASSES;
+
+/** The payment and plan-request classes: each application's money columns and plan flags against its rows, and rows the backfill could not fill in. */
+export const PAYMENT_DRIFT_CLASSES = {
+    "payment-paid-at": { tier: "gate", title: "Paid time disagrees with the payment records", action: MISSED_WRITE },
+    "payment-refund-owed-at": { tier: "gate", title: "Refund-owed time disagrees with the paying record", action: MISSED_WRITE },
+    "payment-plan-request": { tier: "gate", title: "Payment-plan request disagrees with the application's request", action: MISSED_WRITE },
+    "payment-order-on-two-rows": {
+        tier: "gate",
+        title: "Store order recorded on more than one payment record",
+        action: "Open the order in the store, find which application it paid, and send that application to the developers.",
+    },
+    "payment-refund-unknown": {
+        tier: "gate",
+        title: "Refunded payment with no refund time",
+        action: "Find when this order was refunded, in the store or the Board's records, and send the date to the developers.",
+    },
+    "payment-missing-year-or-time": {
+        tier: "gate",
+        title: "Payment record with no membership year or no recorded time",
+        action: "Find which membership year this payment bought and when it was made, and send both to the developers.",
+    },
+    "payment-approval-unlinked": {
+        tier: "gate",
+        title: "Approved payment plan with no payment recorded against it",
+        action: "Open the application and check whether the approved plan was recorded as its payment. Send what you find to the developers.",
+    },
+    "payment-grant-as-certified": {
+        tier: "gate",
+        title: "Manual payment filed as a certified payment, with no record of how it was made",
+        action: "Find whether this payment was a Board grant or a certified payment, and send the answer to the developers.",
+    },
+    "info-duplicate-resolved-unrefunded": { tier: "info", title: "Duplicate payment resolved with no refund recorded", action: LISTED_ONLY },
+} satisfies Record<string, DriftClass>;
+
+export type PaymentDriftClass = keyof typeof PAYMENT_DRIFT_CLASSES;
+
+/** Every class beyond the machines' own invariants, by name. */
+export const DRIFT_CLASSES = { ...TRACK_DRIFT_CLASSES, ...SIGNING_DRIFT_CLASSES, ...PAYMENT_DRIFT_CLASSES };
+
+const BY_NAME = new Map<string, DriftClass>(Object.entries(DRIFT_CLASSES));
 
 /** The class of a recorded finding, or null for a machine's own invariant. */
 export function driftClass(invariant: string): DriftClass | null {

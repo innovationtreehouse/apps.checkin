@@ -8,7 +8,7 @@ import { onProblems, type DriftTier } from "@/lib/lifecycleDriftClasses";
 
 // Mirrors withAcknowledgements in lib/lifecycleDrift.ts (dates arrive JSON-serialized).
 type LifecycleViolation = {
-  model: "ProgramParticipant" | "OrgMembershipProcess";
+  model: "ProgramParticipant" | "OrgMembershipProcess" | "MembershipPayment" | "PaymentPlanRequest";
   key: string;
   status: string;
   invariant: string;
