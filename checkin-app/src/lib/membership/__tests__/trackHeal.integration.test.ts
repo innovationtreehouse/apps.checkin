@@ -11,11 +11,24 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { scanTrackDrift } from '@/lib/membership/trackDrift';
-import * as checkGate from '@/lib/membership/checkGate';
 import { logger } from '@/lib/logger';
 import { DRIFT_LIBRARY, runLifecycleReconcile } from '@/lib/lifecycleDrift';
 import type { TrackDriftClass } from '@/lib/lifecycleDriftClasses';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+
+/** A household whose gate refresh throws, set by the failed-heal test. */
+let mockFailingHousehold: number | null = null;
+
+jest.mock('@/lib/membership/checkGate', () => {
+    const actual = jest.requireActual<typeof import('@/lib/membership/checkGate')>('@/lib/membership/checkGate');
+    return {
+        ...actual,
+        refreshCheckGates: async (...args: Parameters<typeof actual.refreshCheckGates>) => {
+            if (mockFailingHousehold !== null && args[1].includes(mockFailingHousehold)) throw new Error('gate refresh failed');
+            return actual.refreshCheckGates(...args);
+        },
+    };
+});
 
 const TAG = 'track-heal-test';
 const HEAL_ACTOR = 'cron:lifecycle-reconcile';
@@ -118,6 +131,7 @@ beforeAll(async () => {
 
 afterEach(async () => {
     jest.restoreAllMocks();
+    mockFailingHousehold = null;
     await prisma.auditLog.deleteMany({ where: { OR: [{ actorSystem: `system:${TAG}` }, { actorSystem: HEAL_ACTOR, tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } }] } });
     await fixtureClient.paymentException.deleteMany({ where: { shopifyOrderId: { in: orders } } });
     await fixtureClient.orderReversal.deleteMany({ where: { shopifyOrderId: { in: orders } } });
@@ -279,11 +293,7 @@ describe('what the track heal leaves alone', () => {
         const broken = await family();
         const failing = await seed({ ...waiting(broken), checkGate: 'UNDERWAY' });
         const healing = await seed({ ...waiting(await family()), submittedAt: null });
-        const refresh = checkGate.refreshCheckGates;
-        jest.spyOn(checkGate, 'refreshCheckGates').mockImplementation(async (tx, ids, year) => {
-            if (ids.includes(broken.householdId)) throw new Error('gate refresh failed');
-            return refresh(tx, ids, year);
-        });
+        mockFailingHousehold = broken.householdId;
         const logged = jest.spyOn(logger, 'error').mockImplementation(() => {});
 
         const summary = await runLifecycleReconcile();

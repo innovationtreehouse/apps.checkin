@@ -186,9 +186,9 @@ const paidOnOrder = (shopifyOrderId: string): Prisma.OrgMembershipProcessWhereIn
  * wins, and the Board cannot resolve it away. The only writer of OrderReversal.
  * Locks memberships, then applications, then the order: a payment stamped on the
  * order after the applications were read sends the transaction round again. Given an
- * actor, it writes an audit row for each application it marks.
+ * actor, it writes an audit row for each application it marks. Returns the ids it marked.
  */
-export async function recordReversal(shopifyOrderId: string, kind: PaymentExceptionKind, actor?: AuditActor): Promise<void> {
+export async function recordReversal(shopifyOrderId: string, kind: PaymentExceptionKind, actor?: AuditActor): Promise<number[]> {
     for (let attempt = 1; ; attempt++) {
         const recorded = await prisma.$transaction(async (tx) => {
             const paid = await tx.orgMembershipProcess.findMany({ where: paidOnOrder(shopifyOrderId), select: { id: true, orgMembershipId: true } });
@@ -197,7 +197,7 @@ export async function recordReversal(shopifyOrderId: string, kind: PaymentExcept
             await lockProcessRows(tx, ids);
             await lockOrderReversal(tx, shopifyOrderId);
             const unlocked = await tx.orgMembershipProcess.count({ where: { ...paidOnOrder(shopifyOrderId), id: { notIn: ids } } });
-            if (unlocked > 0) return false;
+            if (unlocked > 0) return null;
             await tx.orderReversal.createMany({ data: [{ shopifyOrderId, kind }], skipDuplicates: true });
             const { recordedAt, kind: ledgerKind } = await tx.orderReversal.findUniqueOrThrow({ where: { shopifyOrderId }, select: { recordedAt: true, kind: true } });
             const unmarked = { ...paidOnOrder(shopifyOrderId), id: { in: ids }, paymentReversedAt: null };
@@ -214,9 +214,9 @@ export async function recordReversal(shopifyOrderId: string, kind: PaymentExcept
                     });
                 }
             }
-            return true;
+            return marked.map((m) => m.id);
         });
-        if (recorded) return;
+        if (recorded) return recorded;
         if (attempt === RECORD_REVERSAL_ATTEMPTS) throw new Error(`Order ${shopifyOrderId} kept gaining payments while its reversal was recorded.`);
     }
 }

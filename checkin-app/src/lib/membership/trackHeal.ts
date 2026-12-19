@@ -110,7 +110,7 @@ export async function healTrackDrift(now: Date = new Date()): Promise<TrackHealS
 /** Heals one owner's rows, counting each heal once it has committed. */
 async function healUnit(unit: Unit, now: Date, count: (cls: TrackDriftClass) => void): Promise<void> {
     for (const f of unit.findings.filter((x) => x.cls === "reversal-not-in-ledger")) {
-        if (await recordMissingReversal(f.processId)) count(f.cls);
+        for (let marked = await recordMissingReversal(f.processId); marked > 0; marked--) count(f.cls);
     }
     const ids = [...new Set(unit.findings.map((f) => f.processId))];
     const written = await prisma.$transaction(async (tx) => {
@@ -119,6 +119,7 @@ async function healUnit(unit: Unit, now: Date, count: (cls: TrackDriftClass) => 
             where = { orgMembershipId: unit.orgMembershipId };
             await lockOrgMembershipRows(tx, [unit.orgMembershipId]);
         } else if (unit.personId !== null) {
+            where = { subjectPersonId: unit.personId, orgMembershipId: null };
             await lockPersonRows(tx, [unit.personId]);
         }
         const rows = await tx.orgMembershipProcess.findMany({ where, select: { id: true } });
@@ -145,23 +146,23 @@ async function healUnit(unit: Unit, now: Date, count: (cls: TrackDriftClass) => 
 
 /**
  * Records the ledger row of the order a paid application stands on when the order still
- * has an unresolved reversal problem and no ledger row. Runs outside the owner's
+ * has an unresolved reversal problem and no ledger row, and returns how many applications
+ * it marked. Runs outside the owner's
  * transaction: `recordReversal` takes its own locks, memberships first.
  */
-async function recordMissingReversal(processId: number): Promise<boolean> {
+async function recordMissingReversal(processId: number): Promise<number> {
     const row = await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId }, select: { shopifyOrderId: true, paidAt: true } });
     const order = row.shopifyOrderId;
-    if (order === null || row.paidAt === null) return false;
-    if (await prisma.orderReversal.findUnique({ where: { shopifyOrderId: order }, select: { shopifyOrderId: true } })) return false;
+    if (order === null || row.paidAt === null) return 0;
+    if (await prisma.orderReversal.findUnique({ where: { shopifyOrderId: order }, select: { shopifyOrderId: true } })) return 0;
     const problem = await prisma.paymentException.findFirst({
         where: { shopifyOrderId: order, kind: { in: REVERSAL_KINDS }, status: { not: "RESOLVED" } },
         orderBy: { id: "asc" },
         select: { kind: true },
     });
     const kind = REVERSAL_KINDS.find((k) => k === problem?.kind);
-    if (!kind) return false;
-    await recordReversal(order, kind, ACTOR);
-    return true;
+    if (!kind) return 0;
+    return (await recordReversal(order, kind, ACTOR)).length;
 }
 
 /**
@@ -247,6 +248,8 @@ function note(changes: Changes, id: number, column: string, was: Date | string |
 
 /** The expand release's backfill rules for one column's value, over one owner's audit rows. */
 class BackfillRules {
+    private readonly denials = new Map<number, Promise<Date | null>>();
+
     constructor(private readonly tx: TxClient, private readonly audits: AuditRow[], private readonly now: Date) {}
 
     private of(id: number) {
@@ -270,7 +273,7 @@ class BackfillRules {
                 return left?.timestamp ?? row.createdAt;
             }
             case "track-refund-owed-at":
-                return (await this.deniedAt(row.orgMembershipId)) ?? this.now;
+                return (row.orgMembershipId === null ? null : await this.deniedAt(row.orgMembershipId)) ?? this.now;
             case "track-blocked-at":
                 return row.stageEnteredAt ?? this.entered(row.id, "BLOCKED")?.timestamp ?? row.createdAt;
             case "track-archived-at":
@@ -284,15 +287,19 @@ class BackfillRules {
         }
     }
 
-    /** When the household's membership was last denied, from its audit rows. */
-    private async deniedAt(orgMembershipId: number | null): Promise<Date | null> {
-        if (orgMembershipId === null) return null;
-        const rows = await this.tx.auditLog.findMany({
-            where: { tableName: "OrgMembership", affectedEntityId: orgMembershipId },
-            orderBy: { id: "desc" },
-            select: { timestamp: true, newData: true },
-        });
-        return rows.find((r) => jsonField(r.newData, "status") === "DENIED")?.timestamp ?? null;
+    /** When the household's membership was last denied, from its audit rows; read once per membership. */
+    private deniedAt(orgMembershipId: number): Promise<Date | null> {
+        const known = this.denials.get(orgMembershipId);
+        if (known) return known;
+        const read = this.tx.auditLog
+            .findMany({
+                where: { tableName: "OrgMembership", affectedEntityId: orgMembershipId },
+                orderBy: { id: "desc" },
+                select: { timestamp: true, newData: true },
+            })
+            .then((rows) => rows.find((r) => jsonField(r.newData, "status") === "DENIED")?.timestamp ?? null);
+        this.denials.set(orgMembershipId, read);
+        return read;
     }
 }
 
