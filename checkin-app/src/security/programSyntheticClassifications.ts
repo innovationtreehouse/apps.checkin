@@ -22,7 +22,8 @@
  * payment-plan request on the Past views (GET /api/finance-ops/payment-plans/past
  * and GET /api/finance-ops/membership-payment-plans/past). The outcome and its
  * date say a request existed, so they carry the request's `hardship` tier; the
- * decider is staff-action metadata, `internal`.
+ * decider is staff-action metadata, `internal`. A membership row's `requestId`
+ * names the PaymentPlanRequest it decided, `public` like that row's own id.
  *
  * CarryOverCandidate — one person on the previous run's roster, as the carry-over
  * screen lists them (GET /api/programs/[id]/carry-over): name, their place's status
@@ -158,6 +159,7 @@ export const classifications = {
   MembershipPaymentPlanDecision: {
     id: "public",
     processId: "public",
+    requestId: "public",
     householdId: "public",
     householdName: "public",
     outcome: "hardship",
