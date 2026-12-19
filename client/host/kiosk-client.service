@@ -7,6 +7,7 @@ StartLimitIntervalSec=0
 [Service]
 EnvironmentFile=/etc/kiosk/host.conf
 EnvironmentFile=/var/lib/kiosk-host/current.env
+ExecStartPre=/bin/chmod go-rwx /etc/kiosk/client.key
 ExecStartPre=-/usr/bin/docker rm -f kiosk-client
 ExecStart=/usr/bin/docker run --name kiosk-client --rm --network host \
   --read-only --tmpfs /tmp --cap-drop ALL \
