@@ -57,4 +57,15 @@ describeDb("seedBulkDonation", () => {
     expect(await db.transactionCommentRule.count({ where: { orgId } })).toBe(1);
     expect(await db.uploadedFile.count({ where: { orgId } })).toBe(2);
   });
+
+  it("re-runs past its gift once finance refused it before it loaded", async () => {
+    const orgId = `seed-${randomUUID()}`;
+    configure(orgId);
+    await seedBulkDonation(orgId, seed);
+    await db.manualInKindDonation.updateMany({ where: { orgId }, data: { inventoryLoadedAt: null, decisionOutcome: "REFUSED" } });
+
+    await seedBulkDonation(orgId, seed);
+
+    expect((await db.manualInKindDonation.findFirstOrThrow({ where: { orgId } })).inventoryLoadedAt).toBeNull();
+  });
 });

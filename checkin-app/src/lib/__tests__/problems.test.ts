@@ -195,26 +195,27 @@ describe("retryProblem", () => {
             gifts.manualInKindService.loadInventory.mockResolvedValue(undefined);
         });
 
-        it("marks the gift loaded once the retried load applies", async () => {
+        it("retries the load through the gift, which marks it loaded", async () => {
+            await retryProblem(DELTA, BY);
+
+            expect(gifts.manualInKindService.loadInventory).toHaveBeenCalledWith("org-1", 12);
+            expect(inventory.retryStuckItem).not.toHaveBeenCalled();
+        });
+
+        it("tells the person a refused gift's goods do not go into stock, and loads nothing", async () => {
+            gifts.manualInKindService.loadInventory.mockRejectedValue(new ServiceError(409, "This gift was refused; its goods do not go into stock"));
+
+            await expect(retryProblem(DELTA, BY)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/refused/) });
+            expect(inventory.retryStuckItem).not.toHaveBeenCalled();
+        });
+
+        it("retries the stored delta when the gifts library is not wired", async () => {
+            delete process.env.BULK_DONATION_DATABASE_URL;
+
             await retryProblem(DELTA, BY);
 
             expect(inventory.retryStuckItem).toHaveBeenCalledWith({ id: "donation:12", step: "inventory delta" });
-            expect(gifts.manualInKindService.loadInventory).toHaveBeenCalledWith("org-1", 12);
-        });
-
-        it("leaves the gift alone when the retried load fails again", async () => {
-            inventory.retryStuckItem.mockRejectedValue(new ServiceError(409, "failed again"));
-
-            await expect(retryProblem(DELTA, BY)).rejects.toMatchObject({ status: 409 });
             expect(gifts.manualInKindService.loadInventory).not.toHaveBeenCalled();
-        });
-
-        it("still succeeds when the gift cannot be marked loaded", async () => {
-            const logged = jest.spyOn(console, "error").mockImplementation(() => {});
-            gifts.manualInKindService.loadInventory.mockRejectedValue(new Error("gifts db down"));
-
-            await expect(retryProblem(DELTA, BY)).resolves.toBeUndefined();
-            expect(logged).toHaveBeenCalledWith(expect.stringContaining("donation:12"), expect.any(Error));
         });
 
         it.each([
