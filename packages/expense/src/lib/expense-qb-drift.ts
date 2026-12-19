@@ -8,7 +8,8 @@ import { getExpenseRuntime } from "../runtime";
 import { raiseFlag } from "../services/flagService";
 import { writeAudit } from "./audit";
 import { SYSTEM_ACTOR } from "./system-actor";
-import { lineCents } from "../qb-write";
+import { lineCents, type LineAmounts } from "../qb-write";
+import type { Expense, ExpenseLineItem } from "../db/schema";
 import { logError } from "./logger";
 
 export type DriftField = "missing" | "amount" | "date" | "key" | "accounts" | "vendor";
@@ -121,16 +122,22 @@ async function closeResolvedDrift(expenseId: string, now: Date): Promise<boolean
 
 export type DriftCounts = { checked: number; drifted: number; resolved: number; failed: number };
 
-/** What the drain posted for a CREATED expense: its lines' amounts and the account each was posted to. */
-async function postedEntry(id: string, vendorId: string | null, txnDate: string): Promise<PostedEntry> {
-  const lines = await db.expenseLineItem.findMany({ where: { expenseId: id } });
+type ExpectedOf = Pick<Expense, "id" | "qbMatchState" | "qbTxnEntity" | "qbVendorId" | "receiptDate" | "qbMatchBaseline">;
+
+/**
+ * What QuickBooks should hold for an expense: for a CREATED one, what the drain posted from its
+ * lines; for a MATCHED one, its stored baseline. Null when there is nothing to compare yet.
+ */
+export function expectedEntryOf(expense: ExpectedOf, lines: (LineAmounts & Pick<ExpenseLineItem, "qbAccountId">)[]): PostedEntry | null {
+  if (expense.qbMatchState === "MATCHED") return expense.qbMatchBaseline ? (JSON.parse(expense.qbMatchBaseline) as PostedEntry) : null;
+  if (expense.qbMatchState !== "CREATED") return null;
   return {
-    key: qbKey("expense", id),
+    key: qbKey("expense", expense.id),
     amountCents: sumCents(...lines.map(lineCents)),
     // Lines the app never recorded an account for (an entry finance linked as the app's own) are not compared.
     accounts: lines.every((l) => l.qbAccountId) ? lines.map((l) => l.qbAccountId ?? "") : undefined,
-    vendorId,
-    txnDate,
+    vendorId: expense.qbTxnEntity === "Bill" ? expense.qbVendorId : null,
+    txnDate: expense.receiptDate ?? undefined,
   };
 }
 
@@ -153,12 +160,8 @@ export async function checkQbDrift(now = new Date()): Promise<DriftCounts | "unb
   for (const { id } of todaysSlice(inQb, MAX_DRIFT_CHECKS_PER_RUN, now)) {
     try {
       const expense = await db.expense.findUniqueOrThrow({ where: { id } });
-      const expected =
-        expense.qbMatchState === "CREATED"
-          ? await postedEntry(id, expense.qbTxnEntity === "Bill" ? expense.qbVendorId : null, expense.receiptDate!)
-          : expense.qbMatchBaseline
-            ? (JSON.parse(expense.qbMatchBaseline) as PostedEntry)
-            : null;
+      const lines = expense.qbMatchState === "CREATED" ? await db.expenseLineItem.findMany({ where: { expenseId: id } }) : [];
+      const expected = expectedEntryOf(expense, lines);
       const entry = await readEntry(posting, expense.qbTxnEntity, expense.qbTxnId!);
       counts.checked++;
       if (!expected && entry) {
