@@ -2,11 +2,16 @@
 import { screen, waitFor, fireEvent } from "@testing-library/react";
 jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
+jest.mock("../enroll", () => {
+    const actual = jest.requireActual("../enroll");
+    return { ...actual, buildShopifyCheckoutUrl: jest.fn(actual.buildShopifyCheckoutUrl) };
+});
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 import { notifications } from "@mantine/notifications";
 import { signIn } from "next-auth/react";
 import { renderWithProviders, mockFetchJson, setSession, setShopifyStoreDomain, router, resetRtl } from "@/test-helpers/rtl";
 import ProgramEnrollmentPage from "../page";
+import { buildShopifyCheckoutUrl } from "../enroll";
 
 beforeEach(() => {
     resetRtl();
@@ -1091,6 +1096,34 @@ describe("ProgramEnrollmentPage", () => {
         await screen.findByText("Redirecting to Shopify for secure payment...");
         const discountCall = fetchMock.mock.calls.find(([input]) => String(input).includes("/discount-code"));
         expect(JSON.parse(String(discountCall?.[1]?.body)).personIds).toHaveLength(1);
+    });
+
+    // The minted code is single-use: dropping it on a stale page flag would orphan it
+    // and charge the member full price.
+    it("puts the server's discount code on the checkout link even when the page's pricing flag is stale", async () => {
+        setSession({ id: 101, ageBand: 'adult' });
+        setShopifyStoreDomain("shop.example.com");
+        const memberHousehold = { household: { ...household.household, orgMembership: { status: "ACTIVE" } } };
+        mockFetchJson({
+            "/api/programs/10/discount-code": { code: "PRG10-SERVER", signature: "sig" },
+            "/api/household/intake": intakeWithContact, "/api/household": memberHousehold,
+            "/api/programs/10": baseProgram({
+                orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000, minAge: null, maxAge: null,
+                shopifyVariantId: "gid://single-pool",
+                viewerIsMember: true, viewerMemberPricingEligible: false,
+            }),
+            "/api/programs/10/participants": { ok: true },
+        });
+        renderPage();
+        await screen.findByText("Robotics Club");
+        fireEvent.click(screen.getByRole("button", { name: "Enroll" }));
+        await screen.findByText("Which of your household wants to enroll?");
+        await toggleMember("Kid One");
+        await waitFor(() => expect(screen.getByRole("button", { name: "Pay on Shopify" })).toBeEnabled());
+        fireEvent.click(screen.getByRole("button", { name: "Pay on Shopify" }));
+
+        await screen.findByText("Redirecting to Shopify for secure payment...");
+        expect(buildShopifyCheckoutUrl).toHaveBeenCalledWith("shop.example.com", "gid://single-pool", expect.any(Array), expect.anything(), "sig", "PRG10-SERVER");
     });
 
     it("shows the renew notice when the viewer is a member but not eligible for member pricing on this program", async () => {

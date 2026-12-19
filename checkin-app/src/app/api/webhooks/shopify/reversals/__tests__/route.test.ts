@@ -117,3 +117,16 @@ describe('POST /api/webhooks/shopify/reversals — rejected deliveries', () => {
         expect(raise).not.toHaveBeenCalled();
     });
 });
+
+describe('POST /api/webhooks/shopify/reversals — dispute status', () => {
+    it('raises nothing for a won dispute', async () => {
+        const res = await POST(req('disputes/update', { id: 41, order_id: 555, status: 'won' }));
+        expect(res.status).toBe(200);
+        expect(raise).not.toHaveBeenCalled();
+    });
+
+    it.each(['needs_response', 'under_review', 'lost', 'accepted', 'charge_refunded'])('raises CHARGEBACK for a %s dispute update', async (status) => {
+        await POST(req('disputes/update', { id: 41, order_id: 555, status }));
+        expect(raise).toHaveBeenCalledWith('555', 'CHARGEBACK', [], null);
+    });
+});

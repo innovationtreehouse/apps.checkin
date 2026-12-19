@@ -269,8 +269,9 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
                   select: { id: true, name: true },
               })
             : Promise.resolve([]),
+        // A fee awaiting a payment-plan decision is the Board's to act on, not the household's.
         prisma.orgMembershipProcess.findMany({
-            where: { orgMembership: { householdId }, status: { in: MEMBER_ACTIONABLE_MEMBERSHIP } },
+            where: { orgMembership: { householdId }, status: { in: MEMBER_ACTIONABLE_MEMBERSHIP }, NOT: { status: "PENDING_PAYMENT", isPaymentPlanRequested: true } },
             select: { id: true, status: true },
         }),
         prisma.trustedAdultReview.count({
