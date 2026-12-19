@@ -133,6 +133,14 @@ full release of clean runs. An application whose household changed in the last
 15 minutes, or whose settle is stuck, is skipped and listed as `info` until the
 next run.
 
+It also compares each agreement and application with its `SigningRequest`, by
+the mapping `copySigningToRequests` writes (`src/lib/membership/signingDrift.ts`),
+and each application's `paidAt`, `refundOwedAt` and plan flags with its
+`MembershipPayment` and `PaymentPlanRequest` rows (`src/lib/membership/paymentDrift.ts`).
+These also list the rows the backfill could not fill in: refunds with no time,
+payments with no year, manual payments of unknown kind, and orders on two rows.
+A row with an audit row in the last 15 minutes is skipped the same way.
+
 Before it scans, the sweep heals the track columns a write left out of step
 (`src/lib/membership/trackHeal.ts`), so the scan lists only what is left:
 

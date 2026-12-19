@@ -65,6 +65,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     let programId: number;
     let selfId: number;
     const processIds: number[] = [];
+    const requestIds: number[] = [];
     let restoreBoardSettings: () => Promise<void> = async () => {};
 
     beforeAll(async () => {
@@ -104,6 +105,8 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         if (processIds.length) await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
         processIds.length = 0;
+        if (requestIds.length) await fixtureClient.signingRequest.deleteMany({ where: { id: { in: requestIds } } });
+        requestIds.length = 0;
         await prisma.lifecycleDriftReport.deleteMany({});
         await prisma.problemDismissal.deleteMany({ where: { library: DRIFT_LIBRARY } });
     });
@@ -270,6 +273,8 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
             data: { kind: 'PERSON_AGREEMENT', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'ACTIVE', subjectPersonId: selfId, contractSignedAt: new Date() },
         });
         processIds.push(proc.id);
+        await fixtureClient.signingRequest.create({ data: { id: proc.id, document: 'MEMBERSHIP', subjectPersonId: selfId, contractSignedAt: proc.contractSignedAt } });
+        requestIds.push(proc.id);
 
         const { violations } = await scanLifecycleViolations();
 

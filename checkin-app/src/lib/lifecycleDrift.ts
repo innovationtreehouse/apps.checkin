@@ -3,7 +3,7 @@
  * the two machines' `validate()` oracles.
  *
  * `scanLifecycleViolations` runs each machine's OWN `validate` over every live
- * row, adds the application-track findings (`scanTrackDrift`), and returns them —
+ * row, adds the application-track, signing and payment findings, and returns them —
  * read-only, shared by the System Status surface and the reconciler cron.
  * `runLifecycleReconcile` first heals enrollment I1 and the application-track
  * columns (`healTrackDrift`), then records
@@ -27,13 +27,15 @@ import { isSaleEnded } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
 import { scanTrackDrift, type TrackFinding } from "@/lib/membership/trackDrift";
 import { healTrackDrift } from "@/lib/membership/trackHeal";
-import { TRACK_DRIFT_CLASSES, driftClass, onProblems, type DriftTier, type TrackDriftClass } from "@/lib/lifecycleDriftClasses";
+import { scanSigningDrift } from "@/lib/membership/signingDrift";
+import { scanPaymentDrift } from "@/lib/membership/paymentDrift";
+import { DRIFT_CLASSES, TRACK_DRIFT_CLASSES, driftClass, onProblems, type DriftTier, type TrackDriftClass } from "@/lib/lifecycleDriftClasses";
 
 /** The Problems list's name for recorded off-diagram rows. */
 export const DRIFT_LIBRARY = "lifecycle";
 const DRIFT_HREF = "/system-status/lifecycle";
 
-export type LifecycleModel = "ProgramParticipant" | "OrgMembershipProcess";
+export type LifecycleModel = "ProgramParticipant" | "OrgMembershipProcess" | "MembershipPayment" | "PaymentPlanRequest";
 
 /** One finding: which model, a human key, the status, the broken invariant or class, and how it counts. */
 export type LifecycleViolation = {
@@ -122,8 +124,18 @@ export async function scanLifecycleViolations(): Promise<{
         const { tier, title } = TRACK_DRIFT_CLASSES[f.cls];
         violations.push({ model: "OrgMembershipProcess", key: `process ${f.processId}`, status: f.status, invariant: f.cls, tier, title });
     }
+    const listed = [
+        ...(await scanSigningDrift(prisma)).map((f) => ({ model: "OrgMembershipProcess" as const, key: `process ${f.processId}`, status: f.status, cls: f.cls })),
+        ...await scanPaymentDrift(prisma),
+    ];
+    for (const f of listed) {
+        const { tier, title } = DRIFT_CLASSES[f.cls];
+        violations.push({ model: f.model, key: f.key, status: f.status, invariant: f.cls, tier, title });
+    }
 
-    return { violations, scanned: enrollments.length + processes.length };
+    // A row skipped as in flight by more than one scan is listed once.
+    const unique = [...new Map(violations.map((v) => [driftIdentity(v), v])).values()];
+    return { violations: unique, scanned: enrollments.length + processes.length };
 }
 
 /** Summary returned by the reconciler cron. */
