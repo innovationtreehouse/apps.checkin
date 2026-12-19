@@ -50,11 +50,14 @@ export type PaymentFacts = {
 
 const NO_PAYMENT_FACTS: PaymentFacts = { certifiedSettle: true, duplicateResolved: false };
 
-/** The application's caches against its rows: `paidAt` and `refundOwedAt` for an open one, the plan flag and kind for every one. */
+/**
+ * The application's caches against its rows: `paidAt` and `refundOwedAt` for an open one, the plan flag and kind for every one.
+ * An application with more than one unrefunded paying row is `payment-two-paying-rows` alone, not also out of step on its paid time.
+ */
 export function classifyApplicationMoney(app: MoneyApplication, payments: readonly PaymentRow[], requests: readonly PlanRequestRow[]): PaymentDriftClass[] {
     const hits: PaymentDriftClass[] = [];
-    if (app.status !== "ARCHIVED") {
-        const paying = payments.filter((p) => p.paying && p.refundSource === null);
+    const paying = payments.filter((p) => p.paying && p.refundSource === null);
+    if (app.status !== "ARCHIVED" && paying.length <= 1) {
         const [row] = paying;
         const paidAgrees = app.paidAt === null
             ? paying.length === 0

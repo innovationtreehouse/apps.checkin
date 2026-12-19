@@ -124,6 +124,14 @@ describe('payment and plan-request drift report', () => {
         expect(findings.map((f) => f.key)).toEqual([`process ${id}${closed}, payments ${first}, ${second}`]);
     });
 
+    it('payment-two-paying-rows: an open application with two unrefunded paying rows has that one line alone', async () => {
+        const id = await application(paid);
+        const first = await payment(id);
+        const second = await payment(id);
+        const lines = (await scanPaymentDrift(prisma)).filter((f) => f.processIds.includes(id));
+        expect(lines.map((f) => `${f.key}: ${f.cls}`)).toEqual([`process ${id}, payments ${first}, ${second}: payment-two-paying-rows`]);
+    });
+
     it.each([
         ['one refunded and one unrefunded paying row', [{}, { refundSource: 'STORE' as const, refundedAt: T }]],
         ['a single paying row', [{}]],

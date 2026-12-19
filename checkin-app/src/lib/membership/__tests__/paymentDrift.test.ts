@@ -36,7 +36,6 @@ describe("classifyApplicationMoney", () => {
         ["paid with no paying row", paid, []],
         ["paid while its paying row is refunded", paid, [{ ...paying, refundSource: "STORE" }]],
         ["paid at another time than its row", paid, [{ ...paying, recordedAt: new Date(0) }]],
-        ["two unrefunded paying rows", paid, [paying, { ...paying, id: 11, shopifyOrderId: "o-2" }]],
         ["unpaid with a paying row", { ...paid, paidAt: null }, [paying]],
     ])("payment-paid-at: %s", (_, app, rows) => {
         expect(classifyApplicationMoney(app, rows, [])).toEqual(["payment-paid-at"]);
@@ -45,6 +44,12 @@ describe("classifyApplicationMoney", () => {
     it("payment-refund-owed-at: owed on the application, not on its paying row", () => {
         expect(classifyApplicationMoney({ ...paid, refundOwedAt: T }, [paying], [])).toEqual(["payment-refund-owed-at"]);
         expect(classifyApplicationMoney(paid, [{ ...paying, refundOwedAt: T }], [])).toEqual(["payment-refund-owed-at"]);
+    });
+
+    it("leaves an application with two unrefunded paying rows to payment-two-paying-rows", () => {
+        const two = [paying, { ...paying, id: 11, shopifyOrderId: "o-2" }];
+        expect(classifyApplicationMoney(paid, two, [])).toEqual([]);
+        expect(classifyApplicationMoney({ ...paid, refundOwedAt: T }, two, [])).toEqual([]);
     });
 
     it("compares a closed application only on its plan request", () => {
