@@ -5,7 +5,7 @@
  * under both skips it. Each case books its own receipt into its own buckets, so no case depends on
  * another or on seed rows. Real HTTP against the running dev server.
  */
-import { api, BASE, loginAs, newClassId, type Session } from "./helpers";
+import { api, BASE, loginAs, newClassId, orgToday, type Session } from "./helpers";
 
 const SUBMITTER = "inventory.manager@example.com";
 const FINANCE = "finance@example.com";
@@ -23,7 +23,10 @@ type SeedResult = { created: number; skipped: number; errors: number };
 jest.setTimeout(120_000);
 
 const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-const today = new Date().toISOString().slice(0, 10);
+let today: string;
+beforeAll(async () => {
+  today = await orgToday();
+});
 
 const send = <T = unknown>(s: Session, method: string, path: string, body?: unknown) =>
   api<T>(s, path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });

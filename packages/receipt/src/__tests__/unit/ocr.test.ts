@@ -15,6 +15,7 @@ vi.mock("@anthropic-ai/sdk", async (importOriginal) => ({
 
 import { APIConnectionError, APIConnectionTimeoutError, APIError } from "@anthropic-ai/sdk";
 import { createAnthropicOcr, EXTRACT_SCHEMA, fixtureOcr, mapRawToOcrData, parseMoney } from "../../lib/ocr";
+import { configure } from "../helpers/setup";
 
 const VALID_INPUT = {
   retailer: "Acme Hardware",
@@ -281,8 +282,9 @@ describe("pure helpers", () => {
     expect(d.lineItems[0]).toMatchObject({ quantity: 3, unitPrice: 3.33, totalPrice: 10 });
   });
 
-  it("fixtureOcr answers deterministically without a network", async () => {
+  it("fixtureOcr answers deterministically without a network, dated the org's today", async () => {
+    configure({ orgDates: { day: async () => "", today: async () => "2026-12-17" } });
     const res = await fixtureOcr.extract(TXT, "text/plain");
-    expect(res.success).toBe(true);
+    expect(res).toMatchObject({ success: true, data: { receiptDate: "2026-12-17" } });
   });
 });
