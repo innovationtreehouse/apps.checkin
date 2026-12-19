@@ -2,7 +2,7 @@ import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeysOf, ownEntryOf, faultTe
 import { db, isUniqueConstraintError } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import type { MirrorBalanceTxn, MirrorOrderLine, MirrorPayout, PayoutMirror, QbDeposit } from "../contract";
-import { getIncomeConfig, incomeRuntime, isoDay } from "../runtime";
+import { getIncomeConfig, incomeRuntime, orgDay } from "../runtime";
 import { readIncomeSettings } from "../services/settingsService";
 import { bucketProblems, checkBuckets, type BucketProblem } from "./buckets";
 import { buildDepositLines } from "./deposit-lines";
@@ -592,13 +592,13 @@ async function switchOn(orgId: string, source: string, now: Date): Promise<void>
 }
 
 /**
- * The last closed date: QuickBooks' books closing date, or the day before switch-on when none
- * is set. Null when neither exists, so nothing may be created.
+ * The last closed date: QuickBooks' books closing date, or the org's day before switch-on when
+ * none is set. Null when neither exists, so nothing may be created.
  */
-export function closedThroughOf(closeDate: string | null, onAt: Date): string;
-export function closedThroughOf(closeDate: string | null, onAt: Date | null): string | null;
-export function closedThroughOf(closeDate: string | null, onAt: Date | null): string | null {
-  return closeDate ?? (onAt ? addDays(isoDay(onAt), -1) : null);
+export async function closedThroughOf(closeDate: string | null, onAt: Date): Promise<string>;
+export async function closedThroughOf(closeDate: string | null, onAt: Date | null): Promise<string | null>;
+export async function closedThroughOf(closeDate: string | null, onAt: Date | null): Promise<string | null> {
+  return closeDate ?? (onAt ? addDays(await orgDay(onAt), -1) : null);
 }
 
 /**
@@ -661,7 +661,7 @@ export async function drainIncomeOutbox(orgId: string, now: Date = new Date(), t
   const problem = await checkBuckets(orgId);
   const caps = await readIncomeSettings(db, orgId);
   const accounts = await roleAccounts();
-  const today = isoDay(now);
+  const today = await orgDay(now);
   const due = (
     await db.payoutReconciliation.findMany({
       where: dueWhere,
@@ -712,7 +712,7 @@ export async function drainIncomeOutbox(orgId: string, now: Date = new Date(), t
         return null;
       }
     }
-    const result = await postPayout(orgId, r.id, { closedThrough: closedThroughOf(closeDate, onAt), mayCreate }, false, {
+    const result = await postPayout(orgId, r.id, { closedThrough: await closedThroughOf(closeDate, onAt), mayCreate }, false, {
       problem, sales, accounts, benevityWindowDays: caps.benevityMatchWindowDays, drain: true,
     });
     busy = !result;
