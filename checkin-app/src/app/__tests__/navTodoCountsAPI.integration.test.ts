@@ -192,6 +192,20 @@ describe('Nav todo-counts API', () => {
         );
     });
 
+    it('drops the membership-fee todo while its payment-plan request awaits a decision', async () => {
+        const process = await prisma.orgMembershipProcess.findFirstOrThrow({ where: { orgMembershipId, status: 'PENDING_PAYMENT' } });
+        await prisma.orgMembershipProcess.update({ where: { id: process.id }, data: { isPaymentPlanRequested: true } });
+        try {
+            const data = await (await callAs({ id: leadId, householdId: householdAId })).json();
+            expect(data.member.household).not.toEqual(
+                expect.arrayContaining([expect.objectContaining({ label: 'Pay your membership fee' })]),
+            );
+            expect(data.member.household).toHaveLength(4);
+        } finally {
+            await prisma.orgMembershipProcess.update({ where: { id: process.id }, data: { isPaymentPlanRequested: false } });
+        }
+    });
+
     // Unpaid enrollments are payment status: only the adult household lead (per
     // the DB, whatever the session claims) gets those items.
     it('gives a non-lead adult member no payment items, even with a stale lead claim', async () => {
