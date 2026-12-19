@@ -1,4 +1,5 @@
-import type { CheckGate, CloseReason, OrgMembershipProcessKind, OrgMembershipProcessStatus } from "@/generated/prisma/client";
+import type { CheckGate, CloseReason, OrgMembershipProcessKind, OrgMembershipProcessStatus, Prisma } from "@/generated/prisma/client";
+import type { SystemActorName } from "@/lib/auditActor";
 import type { DbClient } from "@/lib/db-client";
 import { householdCheckGate, recordedBlockFrom } from "@/lib/membership/checkGate";
 import { jsonField } from "@/lib/membership/checkStanding";
@@ -10,10 +11,10 @@ import type { TrackDriftClass } from "@/lib/lifecycleDriftClasses";
  * be, and its derived status with its stored one. Read-only.
  */
 
-const HOUSEHOLD_KINDS: readonly OrgMembershipProcessKind[] = ["INITIAL", "RENEWAL"];
-const AGREEMENT_KINDS: readonly OrgMembershipProcessKind[] = ["PERSON_AGREEMENT", "KEY_VOLUNTEER_AGREEMENT", "MEMBERSHIP_RESIGN"];
-const BEFORE_SUBMIT: readonly OrgMembershipProcessStatus[] = ["INTAKE", "PENDING_RENEWAL"];
-const AFTER_SUBMIT: readonly OrgMembershipProcessStatus[] = [
+export const HOUSEHOLD_KINDS: readonly OrgMembershipProcessKind[] = ["INITIAL", "RENEWAL"];
+export const AGREEMENT_KINDS: readonly OrgMembershipProcessKind[] = ["PERSON_AGREEMENT", "KEY_VOLUNTEER_AGREEMENT", "MEMBERSHIP_RESIGN"];
+export const BEFORE_SUBMIT: readonly OrgMembershipProcessStatus[] = ["INTAKE", "PENDING_RENEWAL"];
+export const AFTER_SUBMIT: readonly OrgMembershipProcessStatus[] = [
     "PENDING_EXTERNAL_ACTION", "PENDING_BG_REVIEW", "PENDING_PAYMENT", "PENDING_BG_CLEARANCE", "ACTIVE", "RENEWAL_PENDING_BG", "PENDING_REFUND",
 ];
 /** Steps a household application no longer takes. */
@@ -21,6 +22,9 @@ const LEGACY_HOUSEHOLD_STEPS: readonly OrgMembershipProcessStatus[] = ["RENEWAL_
 
 /** How long after a change in its household an application is left for the next run. */
 export const IN_FLIGHT_MS = 15 * 60_000;
+
+/** The sweep's own audit rows: they record its heal, not a change in flight. */
+export const RECONCILE_ACTOR: SystemActorName = "cron:lifecycle-reconcile";
 
 export type TrackRow = {
     id: number;
@@ -153,7 +157,11 @@ export type TrackFinding = { processId: number; status: OrgMembershipProcessStat
  */
 async function recentlyChanged(db: DbClient, now: Date): Promise<{ households: Set<number>; processes: Set<number> }> {
     const recent = await db.auditLog.findMany({
-        where: { tableName: "OrgMembershipProcess", timestamp: { gte: new Date(now.getTime() - IN_FLIGHT_MS) } },
+        where: {
+            tableName: "OrgMembershipProcess",
+            timestamp: { gte: new Date(now.getTime() - IN_FLIGHT_MS) },
+            OR: [{ actorSystem: null }, { actorSystem: { not: RECONCILE_ACTOR } }],
+        },
         select: { affectedEntityId: true },
     });
     const processes = new Set(recent.map((a) => a.affectedEntityId));
@@ -183,11 +191,17 @@ async function blockedFacts(db: DbClient, ids: number[]): Promise<{ leftIntake: 
 }
 
 /**
- * Every finding over every process row. A household application's gate is computed for
- * the open ones of households that are not denied, as the gate's writer keeps them.
+ * Every finding over the process rows `where` picks, every row by default. A household
+ * application's gate is computed for the open ones of households that are not denied, as
+ * the gate's writer keeps them.
  */
-export async function scanTrackDrift(db: DbClient, now: Date = new Date()): Promise<{ findings: TrackFinding[]; scanned: number }> {
+export async function scanTrackDrift(
+    db: DbClient,
+    now: Date = new Date(),
+    where: Prisma.OrgMembershipProcessWhereInput = {},
+): Promise<{ findings: TrackFinding[]; scanned: number }> {
     const rows = await db.orgMembershipProcess.findMany({
+        where,
         select: {
             id: true,
             kind: true,

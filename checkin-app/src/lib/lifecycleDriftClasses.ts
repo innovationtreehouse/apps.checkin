@@ -34,6 +34,11 @@ export const TRACK_DRIFT_CLASSES = {
     "track-archived-reason": { tier: "gate", title: "Close reason disagrees with whether the application is closed", action: MISSED_WRITE },
     "track-activated-at": { tier: "gate", title: "Activation time disagrees with whether the application is active", action: MISSED_WRITE },
     "track-payment-reversed-at": { tier: "gate", title: "Reversed-payment time disagrees with the reversal ledger", action: MISSED_WRITE },
+    "track-heal-failed": {
+        tier: "gate",
+        title: "The nightly heal of this application's track columns failed",
+        action: "Nothing for the Board to change: report it to the developers. The next nightly run tries again.",
+    },
     "status-disagrees": {
         tier: "gate",
         title: "The step its facts give differs from its stored step",

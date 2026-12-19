@@ -5,7 +5,8 @@
  * `scanLifecycleViolations` runs each machine's OWN `validate` over every live
  * row, adds the application-track findings (`scanTrackDrift`), and returns them —
  * read-only, shared by the System Status surface and the reconciler cron.
- * `runLifecycleReconcile` adds the one safe auto-heal (enrollment I1) and records
+ * `runLifecycleReconcile` first heals enrollment I1 and the application-track
+ * columns (`healTrackDrift`), then records
  * the findings the Problems list carries (`onProblems`), which it shows as alerts
  * (`driftProblemItems`).
  *
@@ -24,8 +25,9 @@ import { releaseStrandedHold } from "@/lib/programs/enrollmentCommands";
 import { changeProgramStockWith } from "@/lib/shopify/stock";
 import { isSaleEnded } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
-import { scanTrackDrift } from "@/lib/membership/trackDrift";
-import { TRACK_DRIFT_CLASSES, driftClass, onProblems, type DriftTier } from "@/lib/lifecycleDriftClasses";
+import { scanTrackDrift, type TrackFinding } from "@/lib/membership/trackDrift";
+import { healTrackDrift } from "@/lib/membership/trackHeal";
+import { TRACK_DRIFT_CLASSES, driftClass, onProblems, type DriftTier, type TrackDriftClass } from "@/lib/lifecycleDriftClasses";
 
 /** The Problems list's name for recorded off-diagram rows. */
 export const DRIFT_LIBRARY = "lifecycle";
@@ -134,6 +136,8 @@ export type ReconcileSummary = {
     /** Accepted, known and information-only findings: listed on System Status, never counted. */
     listed: number;
     healed: number;
+    /** Application rows whose track columns were healed, by the class each heal fixed. */
+    trackHealed: Partial<Record<TrackDriftClass, number>>;
     /** Off-diagram rows not recorded by an earlier run. */
     newViolations: number;
     /** Heals that threw. Read by `withCron`. */
@@ -292,25 +296,37 @@ export async function withAcknowledgements(
 }
 
 /**
- * The reconciler sweep: heal the one safe, unambiguous case (enrollment I1),
+ * The reconciler sweep: heal enrollment I1 and the application-track columns,
  * record every remaining finding the Problems list carries, return a summary. Complementary
  * to the order-driven `lib/finance/reconcile/` — this one is invariant-driven.
  */
 export async function runLifecycleReconcile(): Promise<ReconcileSummary> {
     // Heal first, so the post-heal scan doesn't re-report a row we just fixed.
-    const { healed, failed: healFailures } = await healEnrollmentI1();
+    const enrollment = await healEnrollmentI1();
+    const track = await healTrackDrift();
+    const trackHealed = Object.values(track.healed).reduce((sum, n) => sum + (n ?? 0), 0);
+    const healed = enrollment.healed + trackHealed;
+    const failedHeals = new Set(track.failed.map((f) => f.processId)).size;
 
     const { violations: all, scanned } = await scanLifecycleViolations();
-    const violations = all.filter((v) => onProblems(v.tier));
+    const violations = [...all.filter((v) => onProblems(v.tier)), ...failedHealLines(track.failed)];
     const newViolations = await recordDrift(violations);
 
     return {
         scanned,
         violations: healed + violations.length,
         gateItems: violations.filter((v) => v.tier === "gate").length,
-        listed: all.length - violations.length,
+        listed: all.length - all.filter((v) => onProblems(v.tier)).length,
         healed,
+        trackHealed: track.healed,
         newViolations,
-        failed: healFailures,
+        failed: enrollment.failed + failedHeals,
     };
+}
+
+/** A Problems line for each application whose track heal threw. */
+function failedHealLines(findings: TrackFinding[]): LifecycleViolation[] {
+    const { tier, title } = TRACK_DRIFT_CLASSES["track-heal-failed"];
+    const rows = new Map(findings.map((f) => [f.processId, f.status]));
+    return [...rows].map(([processId, status]) => ({ model: "OrgMembershipProcess", key: `process ${processId}`, status, invariant: "track-heal-failed", tier, title }));
 }
