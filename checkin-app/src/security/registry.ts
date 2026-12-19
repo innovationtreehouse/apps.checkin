@@ -991,8 +991,9 @@ defineRoute({
 
 // Board's membership payment-plan approval queue. Returns PENDING_PAYMENT
 // OrgMembershipProcess rows the household asked to pay by plan, with the
-// membership + household nested. Board/finance only, no sysadmin, and they hold
-// everyones:* so they see every field — the win is the declared policy: any role
+// membership + household and each one's open PaymentPlanRequest nested, so a
+// finance view names the application. Board/finance only, no sysadmin, and they
+// hold everyones:* so they see every field — the win is the declared policy: any role
 // later added to this view is field-stripped automatically. everyones:hardship is
 // the request itself; only Board and finance views hold it. BoardSettings carries
 // orgMembershipYearBoundary alone, the year cutoff after which approval is refused.
@@ -1000,7 +1001,7 @@ defineRoute({
     endpoint: 'GET /api/finance-ops/membership-payment-plans',
     authorize: 'finance-or-board',
     envelope: null,
-    returns: ['OrgMembershipProcess', 'OrgMembership', 'Household', 'Person', 'BoardSettings'],
+    returns: ['OrgMembershipProcess', 'PaymentPlanRequest', 'OrgMembership', 'Household', 'Person', 'BoardSettings'],
     orderedView: [
         ['isFinance',     ['everyones:pii', 'everyones:personal', 'everyones:internal', 'everyones:hardship', 'member', 'public']],
         ['isBoardMember', ['everyones:pii', 'everyones:personal', 'everyones:internal', 'everyones:hardship', 'member', 'public']],
