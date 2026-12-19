@@ -707,6 +707,7 @@ describe('Program Participants API Integration Tests', () => {
                              ...WITH_EMERGENCY_CONTACT,
                              orgMembership: {
                                  create: {
+                                     memberSince: new Date("2026-01-01"),
                                      status: 'NONE',
                                      processes: { create: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', paidAt: new Date() } },
                                  },
