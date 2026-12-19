@@ -1681,8 +1681,11 @@ def handle_scan(backend, state, outbox, participant_id, read_at=None):
         state.forget_keyholder(participant_id)
         banner_html, countdown = _scan_result_banner_html(body, status)
         state.push_event({"html": banner_html, "countdown": countdown})
-    elif outcome == "ack" and others and body.get("type") == "checkout":
-        prompt(str(body.get("participant", {}).get("name") or "Keyholder"))
+    elif outcome == "ack" and others and body.get("type") != "warning":
+        # Offered from what the kiosk showed, whatever the server answered; a
+        # supervision stop kept the keyholder inside, so it offers nothing yet.
+        prompt(str(body.get("participant", {}).get("name")
+                   or (state.known_people.get(int(participant_id)) or {}).get("name") or "Keyholder"))
     else:
         banner_html, countdown = _scan_result_banner_html(body, status)
         state.push_event({"html": banner_html, "countdown": countdown})

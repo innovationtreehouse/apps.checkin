@@ -505,6 +505,33 @@ class TestKioskClose(unittest.TestCase):
         self.assertIn("Scan again to close", events[-1]["html"])
         self.assertEqual(events[-1]["countdown"], FORCE_CLOSE_CONFIRM_SECONDS)
 
+    def test_keyholder_shown_with_others_is_prompted_whatever_the_ack(self):
+        for body in ({"type": "parked", "message": "Recorded for review."},
+                     {"type": "checkout", "participant": {"id": 9, "name": "Kim"}}):
+            with self.subTest(reply=body["type"]):
+                state = self._state()
+                events = []
+                state.push_event = events.append
+
+                handle_scan(self._backend(body), state, Outbox(":memory:"), 9)
+
+                self.assertEqual(state.local_close_participant, 9, "the close is offered")
+                self.assertIn("Kim", events[-1]["html"])
+                self.assertIn("Scan again to close", events[-1]["html"])
+
+    def test_keyholder_shown_alone_is_not_prompted_on_a_parked_reply(self):
+        roster = {"attendance": [{"participant": {"id": 9, "name": "Kim", "isKeyholder": True}}],
+                  "counts": {"total": 1}}
+        state = self._state(roster=roster)
+        events = []
+        state.push_event = events.append
+
+        handle_scan(self._backend({"type": "parked", "message": "Recorded for review."}), state,
+                    Outbox(":memory:"), 9)
+
+        self.assertIsNone(state.local_close_participant)
+        self.assertNotIn("Scan again to close", events[-1]["html"])
+
     def test_second_scan_of_the_same_badge_closes_as_out(self):
         state = self._state()
         events = []
