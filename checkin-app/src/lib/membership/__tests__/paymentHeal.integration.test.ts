@@ -332,6 +332,21 @@ describe('what the payment heal leaves alone', () => {
         expect(await healAudits(id)).toEqual([]);
     });
 
+    it('leaves an application with two unrefunded paying rows', async () => {
+        const id = await application((await household()).orgMembershipId, {
+            ...paid, isPaymentPlanRequested: true, scholarshipRequestKind: 'SCHOLARSHIP', paymentPlanYear: Y,
+        });
+        await storeSettle(id, T);
+        await payment(id);
+        await payment(id);
+        const before = { rows: await rowsOf(id), requests: await requestsOf(id) };
+
+        await runLifecycleReconcile();
+
+        expect({ rows: await rowsOf(id), requests: await requestsOf(id) }).toEqual(before);
+        expect(await healAudits(id)).toEqual([]);
+    });
+
     it('leaves a paid application no settle audit row explains', async () => {
         const id = await application((await household()).orgMembershipId, paid);
         await payment(id, { refundSource: 'STORE', refundedAt: T });

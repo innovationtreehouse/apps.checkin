@@ -92,6 +92,18 @@ export function sharedOrders<T extends PaymentRow>(payments: readonly T[]): Map<
     return new Map([...byOrder].filter(([, rows]) => rows.length > 1));
 }
 
+/** Applications holding more than one unrefunded paying row, with those rows. */
+export function payingRowsOverOne<T extends PaymentRow>(payments: readonly T[]): Map<number, T[]> {
+    const byProcess = new Map<number, T[]>();
+    for (const p of payments) if (p.paying && p.refundSource === null) byProcess.set(p.processId, [...(byProcess.get(p.processId) ?? []), p]);
+    return new Map([...byProcess].filter(([, rows]) => rows.length > 1));
+}
+
+/** The key of a `payment-two-paying-rows` line: the application, whether it is closed, and its paying rows. */
+export function payingRowsKey(processId: number, status: OrgMembershipProcessStatus | undefined, rows: readonly PaymentRow[]): string {
+    return `process ${processId}${status === "ARCHIVED" ? " (closed)" : ""}, payments ${rows.map((p) => p.id).join(", ")}`;
+}
+
 /** Applications with a settle audit row of a certified payment: manual, not a grant, and not an order that settled nothing. */
 async function certifiedSettles(db: DbClient, ids: number[]): Promise<Set<number>> {
     if (ids.length === 0) return new Set();
@@ -168,7 +180,12 @@ async function findMoneyDrift(db: DbClient, processIds?: number[]): Promise<{ fi
     for (const [order, rows] of sharedOrders(payments)) {
         findings.push({ model: "MembershipPayment", key: `order ${order}`, status: rows.map((p) => p.state).join(", "), cls: "payment-order-on-two-rows", processIds: rows.map((p) => p.processId) });
     }
-    return { findings, statusOf: new Map(applications.map((a) => [a.id, a.status])) };
+    const statusOf = new Map(applications.map((a) => [a.id, a.status]));
+    for (const [processId, rows] of payingRowsOverOne(payments)) {
+        const status = statusOf.get(processId);
+        findings.push({ model: "OrgMembershipProcess", key: payingRowsKey(processId, status, rows), status: status ?? "", cls: "payment-two-paying-rows", processIds: [processId] });
+    }
+    return { findings, statusOf };
 }
 
 const identity = (f: PaymentFinding) => `${f.key}|${f.cls}`;

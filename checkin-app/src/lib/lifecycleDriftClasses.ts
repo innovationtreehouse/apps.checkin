@@ -119,6 +119,11 @@ export const PAYMENT_DRIFT_CLASSES = {
         title: "Store order recorded on more than one payment record",
         action: "Open the order in the store, find which application it paid, and send that application to the developers.",
     },
+    "payment-two-paying-rows": {
+        tier: "gate",
+        title: "Application with more than one unrefunded payment counted as paying it",
+        action: "Open the application and find which of these payments is the real one. Record a refund on the other, or mark it as not paying. A closed application needs this too.",
+    },
     "payment-refund-unknown": {
         tier: "gate",
         title: "Refunded payment with no refund time",
