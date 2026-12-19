@@ -504,7 +504,10 @@ counts as stuck by its state alone once `PUSH_GRACE_MS` (ten minutes) has passed
 finalize, so a push that crashed or could not record its failure is still found. A failure that
 cannot be recorded is logged with the receipt id. `stuckItems()` lists stuck receipts for the
 Problems list with no error text, timed by `firstFailedAt`, or failing that by the finalize. `retryStuckItem({ id, step })`
-runs the step once ("flow" or "push to mapping"), and nothing retries by itself. It answers 404
+runs the step once ("flow" or "push to mapping"), and nothing retries by itself. A receipt outside
+`flow_error` and finalize whose donor sync failed and is still pending (a discarded in-kind receipt
+whose withdrawal failed, say) is listed as step "donor sync"; its Retry sends the receipt's current
+in-kind state once, under its `donorSyncSeq`. It answers 404
 for a receipt not stuck in that step and 409 when the receipt is still stuck afterwards. Finance sees
 `lastError` on the receipt's own page.
 
