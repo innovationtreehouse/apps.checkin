@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import prisma from '@/lib/prisma';
+import { CRON_ROUTES } from '@/lib/cronRuns';
 import { getProblems, LIBRARY_DB_VARS } from '@/lib/problems';
 
 const TAG = 'problems-integration-test';
@@ -9,7 +10,8 @@ const HOUR = 60 * 60 * 1000;
 // A fixed past day, so email failures other suites log at the real time stay outside the window.
 const NOW = new Date('2001-01-10T12:00:00Z');
 const at = (hoursBefore: number) => new Date(NOW.getTime() - hoursBefore * HOUR);
-// Every library database is unset here, so only email lines show.
+// Every library database is unset and every route scheduled here, so only email lines show.
+const SCHEDULES = JSON.stringify(CRON_ROUTES.map((job) => ({ job, schedule: 'cron(0 0 * * ? *)', timezone: 'UTC' })));
 
 describe('getProblems email failure line', () => {
     const saved = new Map<string, string | undefined>();
@@ -19,11 +21,14 @@ describe('getProblems email failure line', () => {
             saved.set(name, process.env[name]);
             delete process.env[name];
         }
+        saved.set('CRON_SCHEDULES', process.env.CRON_SCHEDULES);
+        process.env.CRON_SCHEDULES = SCHEDULES;
     });
 
     afterAll(() => {
         for (const [name, value] of saved) {
             if (value !== undefined) process.env[name] = value;
+            else delete process.env[name];
         }
     });
 

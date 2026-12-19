@@ -10,7 +10,7 @@
 import { readdirSync } from 'fs';
 import path from 'path';
 import prisma from '@/lib/prisma';
-import { CRON_GRACE_MS, CRON_ROUTES, cronJobName, cronScheduleProblems, countUnhealthyCronJobs, getCronJobStatuses, readCronSchedules } from '@/lib/cronRuns';
+import { CRON_GRACE_MS, CRON_ROUTES, cronJobName, cronScheduleProblems, countUnhealthyCronJobs, getCronJobStatuses, readCronSchedules, unscheduledCronRoutes } from '@/lib/cronRuns';
 
 const NOW = new Date('2026-08-06T12:00:00.000Z');
 const ago = (ms: number) => new Date(NOW.getTime() - ms);
@@ -215,11 +215,12 @@ describe('CRON_SCHEDULES', () => {
         expect(problems).toEqual(['Scheduled jobs: CRON_SCHEDULES entry 1 has no job name', 'Scheduled job nightly: CRON_SCHEDULES lists it more than once']);
     });
 
-    it('a route with no schedule gets a line, and no verdict', async () => {
+    it('a route with no schedule gets a line of its own, and no verdict', async () => {
         process.env.CRON_SCHEDULES = schedulesFor(CRON_ROUTES.filter((job) => job !== 'post-event').map((job) => ({ job })));
         stubGroupBy([]);
 
-        expect(cronScheduleProblems()).toEqual(['Scheduled job post-event: has a route but no schedule in CRON_SCHEDULES']);
+        expect(unscheduledCronRoutes()).toEqual(['Scheduled job post-event: has a route but no schedule in CRON_SCHEDULES']);
+        expect(cronScheduleProblems()).toEqual([]);
         expect(await statusOf('post-event')).toEqual({ job: 'post-event', lastSuccessAt: null, stale: null });
     });
 
@@ -233,6 +234,12 @@ describe('CRON_SCHEDULES', () => {
 
     it('every route scheduled: no lines', () => {
         expect(cronScheduleProblems()).toEqual([]);
+        expect(unscheduledCronRoutes()).toEqual([]);
+    });
+
+    it('schedules unknown: no route counts as unscheduled', () => {
+        delete process.env.CRON_SCHEDULES;
+        expect(unscheduledCronRoutes()).toEqual([]);
     });
 });
 

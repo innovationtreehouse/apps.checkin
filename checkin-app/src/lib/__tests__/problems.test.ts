@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 import { ServiceError } from "@checkin/component-kit";
-import { cronScheduleProblems, getCronJobStatuses } from "@/lib/cronRuns";
+import { cronScheduleProblems, getCronJobStatuses, unscheduledCronRoutes } from "@/lib/cronRuns";
 import { logBackendError } from "@/lib/logger";
 import type { TemplateCtx } from "@/lib/email-templates/registry";
 import { sendTemplated } from "@/lib/email-templates/send";
@@ -22,7 +22,7 @@ jest.mock("@/lib/prisma", () => ({
         },
     }),
 }));
-jest.mock("@/lib/cronRuns", () => ({ getCronJobStatuses: jest.fn(), cronScheduleProblems: jest.fn(() => []) }));
+jest.mock("@/lib/cronRuns", () => ({ getCronJobStatuses: jest.fn(), cronScheduleProblems: jest.fn(() => []), unscheduledCronRoutes: jest.fn(() => []) }));
 jest.mock("@/lib/email-templates/send", () => ({ sendTemplated: jest.fn() }));
 jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBackendError: jest.fn() }));
 jest.mock("@checkin/receipt", () => ({ stuckItems: jest.fn(), problemNotices: jest.fn(), retryStuckItem: jest.fn(), dismissStuckItem: jest.fn() }));
@@ -1061,11 +1061,20 @@ describe("sendProblemsDigest", () => {
     });
 
     it("sends the lines about the job schedules themselves", async () => {
-        jest.mocked(cronScheduleProblems).mockReturnValueOnce(["Scheduled job post-event: has a route but no schedule in CRON_SCHEDULES"]);
+        jest.mocked(cronScheduleProblems).mockReturnValueOnce(["Scheduled job bg-settle: CRON_SCHEDULES schedules it but there is no such route"]);
 
         await sendProblemsDigest(NOW);
 
-        expect(digestCtx().items).toBe("Scheduled job post-event: has a route but no schedule in CRON_SCHEDULES");
+        expect(digestCtx().items).toBe("Scheduled job bg-settle: CRON_SCHEDULES schedules it but there is no such route");
+    });
+
+    it("lists a route with no schedule on the page only, so it alone sends no email", async () => {
+        const line = "Scheduled job post-event: has a route but no schedule in CRON_SCHEDULES";
+        jest.mocked(unscheduledCronRoutes).mockReturnValueOnce([line]);
+
+        await sendProblemsDigest(NOW);
+        expect(sendTemplated).not.toHaveBeenCalled();
+        expect((await getProblems(NOW, { forPage: true })).notices).toContainEqual({ text: line, href: null });
     });
 
     it("counts a job that has not run on time", async () => {

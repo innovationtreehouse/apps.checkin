@@ -77,19 +77,21 @@ export function readCronSchedules(raw: string | null = config.cronSchedules()): 
     return { listed, schedules, problems };
 }
 
-/**
- * The Problems lines about the schedules themselves: `CRON_SCHEDULES` unset or faulty, a route it does not schedule,
- * and a job it schedules that has no route.
- */
+/** The Problems lines about the schedules themselves: `CRON_SCHEDULES` unset or faulty, and a job it schedules that has no route. */
 export function cronScheduleProblems(schedules: CronSchedules = readCronSchedules()): string[] {
     if (schedules.listed === null) return schedules.problems;
-    const { listed } = schedules;
     const routes = new Set<string>(CRON_ROUTES);
     return [
         ...schedules.problems,
-        ...CRON_ROUTES.filter((r) => !listed.has(r)).map((r) => `Scheduled job ${r}: has a route but no schedule in CRON_SCHEDULES`),
-        ...[...listed].filter((j) => !routes.has(j)).map((j) => `Scheduled job ${j}: CRON_SCHEDULES schedules it but there is no such route`),
+        ...[...schedules.listed].filter((j) => !routes.has(j)).map((j) => `Scheduled job ${j}: CRON_SCHEDULES schedules it but there is no such route`),
     ];
+}
+
+/** A line for each route `CRON_SCHEDULES` does not schedule; none while the schedules are unknown. */
+export function unscheduledCronRoutes(schedules: CronSchedules = readCronSchedules()): string[] {
+    const { listed } = schedules;
+    if (listed === null) return [];
+    return CRON_ROUTES.filter((r) => !listed.has(r)).map((r) => `Scheduled job ${r}: has a route but no schedule in CRON_SCHEDULES`);
 }
 
 /**

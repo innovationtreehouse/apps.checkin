@@ -1,7 +1,7 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { config } from "@/lib/config";
-import { cronScheduleProblems, getCronJobStatuses, type CronJobStatus } from "@/lib/cronRuns";
+import { cronScheduleProblems, getCronJobStatuses, unscheduledCronRoutes, type CronJobStatus } from "@/lib/cronRuns";
 import type { TxClient } from "@/lib/db-client";
 import { emailList } from "@/lib/emailRecipients";
 import { dismissOutboxEmail, OUTBOX_LIBRARY, outboxStuckItems, retryOutboxEmail } from "@/lib/emailOutbox";
@@ -297,6 +297,7 @@ async function upcomingLapseNotices(now: Date): Promise<Notice[]> {
 /** Count lines shown on the Problems page and never in the daily email. */
 const PAGE_ONLY_COUNT_SOURCES: typeof COUNT_SOURCES = [
     { library: "background-check lapses", notices: upcomingLapseNotices },
+    { library: "unscheduled jobs", notices: async () => unscheduledCronRoutes().map((text) => ({ text, href: null })) },
 ];
 
 /**
