@@ -8,10 +8,9 @@ An npm-workspaces monorepo. The web app lives in `checkin-app/`; the rest are sa
 
 - **[`checkin-app/`](checkin-app/)** — the Next.js + Prisma web app: membership, programs, attendance, payments, ops.
 - **[`client/`](client/README.md)** — Python kiosk client for Raspberry Pi devices at the facility entrance (a transparent Ed25519 signing proxy in front of the backend).
-- **[`s-read-function/`](s-read-function/README.md)** — Lambda that pulls Shopify orders/payouts/balance transactions into a dedicated Postgres ([deploy notes](s-read-function/DEPLOY.md), [monitoring PRD](s-read-function/MONITORING-PRD.md)).
+- **[`s-read-function/`](s-read-function/README.md)** — Lambda that pulls Shopify orders/payouts/balance transactions into a dedicated Postgres ([deploy notes](s-read-function/DEPLOY.md)).
 - **[`s-replay-function/`](s-replay-function/README.md)** — admin/replay operations for that ingestion pipeline (pure database consumer).
-- **[`monitoring-watchdog-function/`](monitoring-watchdog-function/README.md)** / **[`monitoring-relay-function/`](monitoring-relay-function/README.md)** — the detection and delivery halves of fleet monitoring.
-- **[`packages/`](packages/)** — shared workspaces: [`telemetry`](packages/telemetry/README.md) (emission core), [`monitoring-db`](packages/monitoring-db/README.md) (monitoring Postgres layer), [`pg-test-harness`](packages/pg-test-harness/README.md) (throwaway-Postgres integration testing).
+- **[`packages/`](packages/)** — shared workspaces: [`telemetry`](packages/telemetry/README.md) (structured logging), [`pg-test-harness`](packages/pg-test-harness/README.md) (throwaway-Postgres integration testing).
 - **[`layers/prisma-runtime/`](layers/prisma-runtime/README.md)** — shared Lambda layer with the Prisma 7 driver-adapter runtime.
 - **[`deploy/`](deploy/)** — docker-compose stacks (local dev DB, self-hosted prod, flow tests) and Caddyfile.
 - **[`docs/`](docs/)** — cross-cutting documentation: setup, designs, security (see the map below).

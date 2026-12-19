@@ -496,7 +496,13 @@ jobs:
           # Every package chain, at HEAD or at the release (so a deleted package still counts).
           PACKAGE_DIRS=$( { ls -d packages/*/prisma/migrations 2>/dev/null || true
             git ls-tree -d --name-only "$LAST_RELEASE" packages/ | sed 's|$|/prisma/migrations|'; } | sort -u)
+          # Deleted chains whose database no environment ever had: no ledger references them.
+          NEVER_DEPLOYED="packages/monitoring-db/prisma/migrations"
           for DIR in checkin-app/prisma/migrations $PACKAGE_DIRS; do
+            if grep -qxF "$DIR" <<<"$NEVER_DEPLOYED" && [ -z "$(git ls-tree -d HEAD "$DIR")" ]; then
+              echo "$DIR: deleted, never deployed — skipped."
+              continue
+            fi
             BASE_DIRS=$(git ls-tree --name-only "$LAST_RELEASE:$DIR" 2>/dev/null | grep -v '^migration_lock\.toml$' | sort || true)
             HEAD_DIRS=$(git ls-tree --name-only "HEAD:$DIR" 2>/dev/null | grep -v '^migration_lock\.toml$' | sort || true)
             while IFS= read -r d; do

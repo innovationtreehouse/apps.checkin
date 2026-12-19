@@ -54,8 +54,7 @@ afterEach(() => {
 });
 
 it("runs all three streams with the INCREMENTAL source + run id and returns their counts", async () => {
-  const heartbeat = vi.fn();
-  const res = await runIncremental(prismaSentinel, client, "store-1", cfg, heartbeat);
+  const res = await runIncremental(prismaSentinel, client, "store-1", cfg);
 
   expect(res).toEqual({
     orders: 2,
@@ -68,8 +67,6 @@ it("runs all three streams with the INCREMENTAL source + run id and returns thei
   for (const fn of [syncOrders, syncPayouts, syncBalanceTransactions]) {
     expect(fn).toHaveBeenCalledWith(prismaSentinel, client, "store-1", cfg, EventSource.INCREMENTAL, 55n);
   }
-  // the heartbeat sink is threaded through to withSyncRun's meta
-  expect(vi.mocked(withSyncRun).mock.calls[0][5]).toEqual({ heartbeat });
 });
 
 it("re-reads after every forward pull, so a re-read can never hold back the forward read", async () => {

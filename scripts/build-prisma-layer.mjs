@@ -47,8 +47,8 @@ for (const rel of PRUNE) {
 }
 
 // Prisma 7 ships a WASM query compiler PER database provider (~56 MB of the layer).
-// Both our schemas (s-ingest-core, monitoring-db) are postgresql-only and the generated
-// clients import only query_compiler_*.postgresql.*, so the other providers are dead
+// The layer's schema (s-ingest-core) is postgresql-only and its generated
+// client imports only query_compiler_*.postgresql.*, so the other providers are dead
 // weight. Drop them. (If a schema ever targets another provider, add it here.)
 const KEEP_PROVIDERS = ["postgresql"];
 const runtimeDir = resolve(nodejsDir, "node_modules/@prisma/client/runtime");

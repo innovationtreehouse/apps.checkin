@@ -13,7 +13,6 @@ import { createShopifyClient } from "./shopify/client.js";
 import { ensureStore } from "./sync/store.js";
 import { runIncremental } from "./sync/incremental.js";
 import { runBackfill } from "./sync/backfill.js";
-import { buildHeartbeatSink } from "./monitoring.js";
 import { syncDeadlineMinutes } from "./deadline.js";
 
 /**
@@ -51,14 +50,9 @@ export async function handler(event: unknown = {}): Promise<Record<string, unkno
   const fiscalYearEndMonth = loadFiscalYearEndMonth();
   const client = createShopifyClient(shopifyCfg);
 
-  // Push run freshness to the monitoring DB so the watchdog reads it there, instead of
-  // reaching into this service's own database. No-op when monitoring isn't configured.
-  const heartbeat = buildHeartbeatSink();
-
   // Relabel any run left RUNNING by a previously-killed process, so a dead run never
-  // looks in-flight, and tell the watchdog it died. The watermark already reflects what
-  // truly completed.
-  await reapStaleRuns(prisma, heartbeat);
+  // looks in-flight. The watermark already reflects what truly completed.
+  await reapStaleRuns(prisma);
 
   // The store_id stamped on rows is resolved from the live store (its permanent
   // myshopifyDomain) and recorded in the `store` registry — not trusted from config.
@@ -69,9 +63,9 @@ export async function handler(event: unknown = {}): Promise<Record<string, unkno
   // concurrent sync — the next scheduled tick proceeds normally.
   try {
     if (mode === "backfill") {
-      return await runBackfill(prisma, client, storeId, shopifyCfg, heartbeat);
+      return await runBackfill(prisma, client, storeId, shopifyCfg);
     }
-    const synced = await runIncremental(prisma, client, storeId, shopifyCfg, heartbeat);
+    const synced = await runIncremental(prisma, client, storeId, shopifyCfg);
     return { ...synced, retention: await retentionOrSkip(storeId, fiscalYearEndMonth) };
   } catch (err) {
     if (err instanceof ConcurrentRunError) {

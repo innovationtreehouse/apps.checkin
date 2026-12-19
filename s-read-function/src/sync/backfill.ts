@@ -12,7 +12,6 @@
 import {
   type PrismaClient,
   type ShopifyConfig,
-  type HeartbeatSink,
   EventSource,
   ObjectType,
   SyncKind,
@@ -50,7 +49,6 @@ export async function runBackfill(
   client: ShopifyClient,
   storeId: string,
   cfg: ShopifyConfig,
-  heartbeat?: HeartbeatSink,
 ): Promise<BackfillResult> {
   return withSyncRun(
     prisma,
@@ -64,7 +62,6 @@ export async function runBackfill(
       const balance = await syncBalanceTransactions(prisma, client, storeId, cfg, EventSource.BACKFILL, runId);
       return { ordersBulk, payouts: payouts.count, balanceTransactions: balance.count };
     },
-    { heartbeat },
   );
 }
 
