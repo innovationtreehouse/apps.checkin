@@ -2,6 +2,8 @@ import {
     approvalUnlinked,
     classifyApplicationMoney,
     classifyPaymentRow,
+    payingRowsKey,
+    payingRowsOverOne,
     sharedOrders,
     type MoneyApplication,
     type PaymentRow,
@@ -34,7 +36,6 @@ describe("classifyApplicationMoney", () => {
         ["paid with no paying row", paid, []],
         ["paid while its paying row is refunded", paid, [{ ...paying, refundSource: "STORE" }]],
         ["paid at another time than its row", paid, [{ ...paying, recordedAt: new Date(0) }]],
-        ["two unrefunded paying rows", paid, [paying, { ...paying, id: 11, shopifyOrderId: "o-2" }]],
         ["unpaid with a paying row", { ...paid, paidAt: null }, [paying]],
     ])("payment-paid-at: %s", (_, app, rows) => {
         expect(classifyApplicationMoney(app, rows, [])).toEqual(["payment-paid-at"]);
@@ -43,6 +44,12 @@ describe("classifyApplicationMoney", () => {
     it("payment-refund-owed-at: owed on the application, not on its paying row", () => {
         expect(classifyApplicationMoney({ ...paid, refundOwedAt: T }, [paying], [])).toEqual(["payment-refund-owed-at"]);
         expect(classifyApplicationMoney(paid, [{ ...paying, refundOwedAt: T }], [])).toEqual(["payment-refund-owed-at"]);
+    });
+
+    it("leaves an application with two unrefunded paying rows to payment-two-paying-rows", () => {
+        const two = [paying, { ...paying, id: 11, shopifyOrderId: "o-2" }];
+        expect(classifyApplicationMoney(paid, two, [])).toEqual([]);
+        expect(classifyApplicationMoney({ ...paid, refundOwedAt: T }, two, [])).toEqual([]);
     });
 
     it("compares a closed application only on its plan request", () => {
@@ -101,6 +108,28 @@ describe("approvalUnlinked and sharedOrders", () => {
         const other = { ...paying, id: 11, processId: 2 };
         expect([...sharedOrders([paying, other, { ...paying, id: 12, shopifyOrderId: null }]).keys()]).toEqual(["o-1"]);
         expect(sharedOrders([paying]).size).toBe(0);
+    });
+});
+
+describe("payingRowsOverOne and payingRowsKey", () => {
+    const second = { ...paying, id: 11, shopifyOrderId: "o-2" };
+
+    it("finds an application with two unrefunded paying rows", () => {
+        expect([...payingRowsOverOne([paying, second]).entries()]).toEqual([[1, [paying, second]]]);
+    });
+
+    it.each<[string, PaymentRow[]]>([
+        ["a single paying row", [paying]],
+        ["one refunded and one unrefunded", [paying, { ...second, refundSource: "STORE" }]],
+        ["one paying and one not", [paying, { ...second, paying: false }]],
+        ["paying rows on two applications", [paying, { ...second, processId: 2 }]],
+    ])("finds nothing with %s", (_, rows) => {
+        expect(payingRowsOverOne(rows).size).toBe(0);
+    });
+
+    it("keys the line by application and its paying rows, and says when the application is closed", () => {
+        expect(payingRowsKey(1, "PENDING_BG_CLEARANCE", [paying, second])).toBe("process 1, payments 10, 11");
+        expect(payingRowsKey(1, "ARCHIVED", [paying, second])).toBe("process 1 (closed), payments 10, 11");
     });
 });
 

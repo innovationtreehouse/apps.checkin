@@ -113,6 +113,34 @@ describe('payment and plan-request drift report', () => {
         expect(await classesOf(`order ${shared}`)).toEqual(['payment-order-on-two-rows']);
     });
 
+    it.each([
+        ['an open', paid, ''],
+        ['a closed', { ...paid, status: 'ARCHIVED' as const, archivedAt: T, archivedReason: 'BOARD' as const }, ' (closed)'],
+    ])('payment-two-paying-rows: %s application with two unrefunded paying rows', async (_, over, closed) => {
+        const id = await application(over);
+        const first = await payment(id);
+        const second = await payment(id);
+        const findings = (await scanPaymentDrift(prisma)).filter((f) => f.cls === 'payment-two-paying-rows' && f.processIds.includes(id));
+        expect(findings.map((f) => f.key)).toEqual([`process ${id}${closed}, payments ${first}, ${second}`]);
+    });
+
+    it('payment-two-paying-rows: an open application with two unrefunded paying rows has that one line alone', async () => {
+        const id = await application(paid);
+        const first = await payment(id);
+        const second = await payment(id);
+        const lines = (await scanPaymentDrift(prisma)).filter((f) => f.processIds.includes(id));
+        expect(lines.map((f) => `${f.key}: ${f.cls}`)).toEqual([`process ${id}, payments ${first}, ${second}: payment-two-paying-rows`]);
+    });
+
+    it.each([
+        ['one refunded and one unrefunded paying row', [{}, { refundSource: 'STORE' as const, refundedAt: T }]],
+        ['a single paying row', [{}]],
+    ])('payment-two-paying-rows: nothing with %s', async (_, rows) => {
+        const id = await application(paid);
+        for (const over of rows) await payment(id, over);
+        expect((await scanPaymentDrift(prisma)).filter((f) => f.cls === 'payment-two-paying-rows' && f.processIds.includes(id))).toEqual([]);
+    });
+
     it('payment-refund-unknown: a leftover order refunded at an unknown time', async () => {
         const id = await application();
         const row = await payment(id, { membershipYear: null, recordedAt: null, refundSource: 'UNKNOWN' });

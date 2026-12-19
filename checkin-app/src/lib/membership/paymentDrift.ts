@@ -50,11 +50,14 @@ export type PaymentFacts = {
 
 const NO_PAYMENT_FACTS: PaymentFacts = { certifiedSettle: true, duplicateResolved: false };
 
-/** The application's caches against its rows: `paidAt` and `refundOwedAt` for an open one, the plan flag and kind for every one. */
+/**
+ * The application's caches against its rows: `paidAt` and `refundOwedAt` for an open one, the plan flag and kind for every one.
+ * An application with more than one unrefunded paying row is `payment-two-paying-rows` alone, not also out of step on its paid time.
+ */
 export function classifyApplicationMoney(app: MoneyApplication, payments: readonly PaymentRow[], requests: readonly PlanRequestRow[]): PaymentDriftClass[] {
     const hits: PaymentDriftClass[] = [];
-    if (app.status !== "ARCHIVED") {
-        const paying = payments.filter((p) => p.paying && p.refundSource === null);
+    const paying = payments.filter((p) => p.paying && p.refundSource === null);
+    if (app.status !== "ARCHIVED" && paying.length <= 1) {
         const [row] = paying;
         const paidAgrees = app.paidAt === null
             ? paying.length === 0
@@ -90,6 +93,18 @@ export function sharedOrders<T extends PaymentRow>(payments: readonly T[]): Map<
     const byOrder = new Map<string, T[]>();
     for (const p of payments) if (p.shopifyOrderId !== null) byOrder.set(p.shopifyOrderId, [...(byOrder.get(p.shopifyOrderId) ?? []), p]);
     return new Map([...byOrder].filter(([, rows]) => rows.length > 1));
+}
+
+/** Applications holding more than one unrefunded paying row, with those rows. */
+export function payingRowsOverOne<T extends PaymentRow>(payments: readonly T[]): Map<number, T[]> {
+    const byProcess = new Map<number, T[]>();
+    for (const p of payments) if (p.paying && p.refundSource === null) byProcess.set(p.processId, [...(byProcess.get(p.processId) ?? []), p]);
+    return new Map([...byProcess].filter(([, rows]) => rows.length > 1));
+}
+
+/** The key of a `payment-two-paying-rows` line: the application, whether it is closed, and its paying rows. */
+export function payingRowsKey(processId: number, status: OrgMembershipProcessStatus | undefined, rows: readonly PaymentRow[]): string {
+    return `process ${processId}${status === "ARCHIVED" ? " (closed)" : ""}, payments ${rows.map((p) => p.id).join(", ")}`;
 }
 
 /** Applications with a settle audit row of a certified payment: manual, not a grant, and not an order that settled nothing. */
@@ -168,7 +183,12 @@ async function findMoneyDrift(db: DbClient, processIds?: number[]): Promise<{ fi
     for (const [order, rows] of sharedOrders(payments)) {
         findings.push({ model: "MembershipPayment", key: `order ${order}`, status: rows.map((p) => p.state).join(", "), cls: "payment-order-on-two-rows", processIds: rows.map((p) => p.processId) });
     }
-    return { findings, statusOf: new Map(applications.map((a) => [a.id, a.status])) };
+    const statusOf = new Map(applications.map((a) => [a.id, a.status]));
+    for (const [processId, rows] of payingRowsOverOne(payments)) {
+        const status = statusOf.get(processId);
+        findings.push({ model: "OrgMembershipProcess", key: payingRowsKey(processId, status, rows), status: status ?? "", cls: "payment-two-paying-rows", processIds: [processId] });
+    }
+    return { findings, statusOf };
 }
 
 const identity = (f: PaymentFinding) => `${f.key}|${f.cls}`;

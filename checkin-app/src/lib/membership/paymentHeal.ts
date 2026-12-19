@@ -31,7 +31,7 @@ const STORE_REFUND_ACTOR = "webhook:shopify-refund";
 
 const HEALED: ReadonlySet<PaymentDriftClass> = new Set(["payment-paid-at", "payment-refund-owed-at", "payment-plan-request"]);
 const BOARD_SETTLES: ReadonlySet<PaymentDriftClass | "info-settle-in-flight"> = new Set([
-    "payment-order-on-two-rows", "payment-missing-year-or-time", "payment-grant-as-certified",
+    "payment-order-on-two-rows", "payment-missing-year-or-time", "payment-grant-as-certified", "payment-two-paying-rows",
 ]);
 
 export type PaymentHealSummary = {
