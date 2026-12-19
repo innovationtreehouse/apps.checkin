@@ -491,7 +491,7 @@ export const classifications = {
         deletedAt: 'internal',
         deletedById: 'internal',
         forceCloseWarnedAt: 'internal',
-        forceCloseToken: 'internal',
+        forceCloseToken: 'secret',
         forceCloseActorId: 'internal',
         supervisionWarnedAt: 'internal',
         facilityCloseId: 'internal',
