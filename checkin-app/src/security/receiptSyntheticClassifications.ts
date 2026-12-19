@@ -139,6 +139,8 @@ export const classifications = {
     donorFirstName: "pii",
     donorLastName: "pii",
     donorCompanyName: "pii",
+    donorEmail: "pii",
+    donorNoEmail: "internal",
     donorSync: "internal",
     pushedAt: "internal",
     retailer: "internal",
@@ -305,7 +307,7 @@ export const relations = {
 
 // Finance marks: the fields whose presence in a response makes it a logged finance view.
 export const marks = {
-  ReceiptView: ["retailer", "uploadedByUserId", "reimbursementFor", "reimburseePersonId", "donorFirstName", "donorLastName", "donorCompanyName", "shippingCents", "taxCents", "discountCents", "receiptTotalCents"],
+  ReceiptView: ["retailer", "uploadedByUserId", "reimbursementFor", "reimburseePersonId", "donorFirstName", "donorLastName", "donorCompanyName", "donorEmail", "shippingCents", "taxCents", "discountCents", "receiptTotalCents"],
   ReceiptLineView: ["uploadedByUserId", "reimburseePersonId", "unitPriceCents", "totalPriceCents"],
   ReceiptConfirmationView: ["retailer", "reimburseePersonId", "shippingCents", "taxCents", "discountCents", "receiptTotalCents"],
   ReceiptConfirmationLineView: ["reimburseePersonId", "unitPriceCents", "totalPriceCents"],
