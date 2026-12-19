@@ -341,6 +341,15 @@ export const REGISTRY = {
         defaultBody: "QuickBooks returned more journal entries created since {{since}} than the daily check reads at once, so a journal entry the app created for a gift of goods may sit in QuickBooks unlinked. Check recent journal entries that carry a checkin key in their memo. {{actionLink}}",
     },
 
+    // ── donation ────────────────────────────────────────────────────────────
+    // A gift of goods' thank-you letter. No token carries a value, a total or a bucket.
+    "donation.inKindThanks": {
+        allowedTokens: { goods: text, dateGiven: text, orgName: text, taxIdNumber: text, donorName: text },
+        sampleCtx: { goods: "2 × drill press, 1 × shop vacuum", dateGiven: "March 7, 2026", orgName: "Example Makerspace", taxIdNumber: "12-3456789", donorName: "Alex Rivera (Rivera Tools)" },
+        defaultSubject: "Thank you for your gift to {{orgName}}",
+        defaultBody: "Thank you for your donation of {{goods}} on {{dateGiven}} to benefit the programs at the {{orgName}}. Your contribution is greatly appreciated! {{orgName}} is a non-profit corporation and is tax-exempt under Section 501(c)(3) of the Internal Revenue Code. Our Employer Identification Number is {{taxIdNumber}}.\n\nWe have not given you any goods or services as a direct result of your contribution to the {{orgName}}.\n\nThank you very much for your support!",
+    },
+
     // ── receipt ─────────────────────────────────────────────────────────────
     "receipt.mailReplyCredited": {
         // from: "you emailed", or "emailed from <address>" when another address sent it.

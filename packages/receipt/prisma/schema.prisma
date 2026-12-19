@@ -102,6 +102,12 @@ model Receipt {
   /// @sensitivity:pii
   /// @financeMark
   donorCompanyName   String?  @map("donor_company_name")
+  /// @sensitivity:pii
+  /// @financeMark
+  donorEmail         String?  @map("donor_email")
+  // The donor has no email and doesn't want a gift receipt; final once set while the receipt stays in-kind.
+  /// @sensitivity:internal
+  donorNoEmail       Boolean  @default(false) @map("donor_no_email")
   // X13 delivery: none (never in-kind) | pending | synced
   /// @sensitivity:internal
   donorSync          String   @default("none") @map("donor_sync")

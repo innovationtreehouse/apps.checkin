@@ -21,7 +21,7 @@ const CATALOG = new Map([
 ]);
 
 const input: ManualInKindInput = {
-  donor: { firstName: "Jane", lastName: "Donor", companyName: "Acme" },
+  donor: { firstName: "Jane", lastName: "Donor", companyName: "Acme", email: "donor@example.org", noEmail: false },
   donationDate: "2026-10-01",
   lines: [
     { gtin13: DRILL, quantity: 2, description: "Cordless drill, boxed", suggestedValueCents: 15000 },

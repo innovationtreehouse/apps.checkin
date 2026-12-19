@@ -18,7 +18,7 @@
  * library's account rules. Boot stays DB-free.
  */
 import { IN_KIND_ROLES, configureBulkDonation, inKindAccountsReady } from "@checkin/bulk-donation";
-import type { IncomeDeposits, InKindAccounts, InKindCapital, InKindDirectory, InKindQbPosting } from "@checkin/bulk-donation";
+import type { DonorLetterMail, IncomeDeposits, InKindAccounts, InKindCapital, InKindDirectory, InKindQbPosting } from "@checkin/bulk-donation";
 import { CapitalReviewSchema, SetDepreciationCycleSchema, designate, setPeriod } from "@checkin/expense";
 import { getOrg, getPrincipal } from "@/lib/components/host";
 import { booksMap, budgetOwners, quickBooks, quickBooksAccounts } from "@/lib/components/ports";
@@ -29,6 +29,19 @@ import { signoff } from "@/lib/expense/configure";
 import { config } from "@/lib/config";
 import { BOOKS_MAP_ROLE_LABELS } from "@/lib/finance/booksMapLabels";
 import { reportTo } from "@/lib/finishRun";
+
+/** Loaded on first use so binding at boot stays DB-free. */
+const donorLetters: DonorLetterMail = {
+  async post(letter, key) {
+    return (await import("@/lib/inKindDonorLetter")).donorLetterMail.post(letter, key);
+  },
+  async held() {
+    return (await import("@/lib/inKindDonorLetter")).donorLetterMail.held();
+  },
+  async states(keys) {
+    return (await import("@/lib/inKindDonorLetter")).donorLetterMail.states(keys);
+  },
+};
 
 /** What handing Benevity deposits to income lacks, in plain words; empty when it binds. Income's books map holds the bank. */
 export function donationPostingMissing(): string[] {
@@ -134,5 +147,6 @@ export function configureRuntime(): void {
     capital,
     quickBooksAccounts,
     partAccounts,
+    donorLetters,
   });
 }

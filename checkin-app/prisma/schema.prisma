@@ -1172,6 +1172,9 @@ model BoardSettings {
   /// go to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
+  /// The org's Employer Identification Number, stated in the donor letter for a gift of goods.
+  /// Null = unset: no donor letter is handed over until it is set. @sensitivity:public
+  taxIdNumber                String?
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public

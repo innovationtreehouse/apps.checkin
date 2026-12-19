@@ -1,5 +1,5 @@
 import { isServiceError, ServiceError } from "@checkin/component-kit";
-import { DEFAULT_CURRENCY, DONOR_NAME_MAX, InKindDonorSchema, type ReceiptState } from "@checkin/receipt-types";
+import { DEFAULT_CURRENCY, DONOR_NAME_MAX, DonorEmailSchema, InKindDonorFieldsSchema, NO_DONOR_EMAIL_LABEL, type ReceiptState } from "@checkin/receipt-types";
 import { z } from "zod";
 import { db, type ReceiptUpdate, type Tx } from "../db";
 import type { Prisma } from "../generated/prisma/client";
@@ -305,16 +305,30 @@ async function checkTypedDonor(input: { isInKind: boolean; donor?: DonorInput },
   if (input.isInKind && input.donor && !("self" in input.donor)) await checkDonor?.(input.donor);
 }
 
-const DONOR_FIELDS = ["donorFirstName", "donorLastName", "donorCompanyName"] as const;
+const DONOR_FIELDS = ["donorFirstName", "donorLastName", "donorCompanyName", "donorEmail", "donorNoEmail"] as const;
+
+const auditValue = (v: string | boolean | null): string | null => (v === null ? null : String(v));
+
+const NO_VERIFIED_EMAIL = `Your account has no verified email to send the gift receipt to. Type your email, or tick "${NO_DONOR_EMAIL_LABEL}".`;
+
+/** The donor's email or the no-email box; "I am the donor" with neither takes the uploader's verified address. */
+function donorEmail(donor: DonorInput, actor: ReceiptPrincipal): { donorEmail: string | null; donorNoEmail: boolean } {
+  if (donor.noEmail) return { donorEmail: null, donorNoEmail: true };
+  if (donor.email) return { donorEmail: donor.email, donorNoEmail: false };
+  const verified = DonorEmailSchema.safeParse(actor.email ?? "");
+  if (!verified.success) throw new ServiceError(400, NO_VERIFIED_EMAIL);
+  return { donorEmail: verified.data, donorNoEmail: false };
+}
 
 /** "I am the donor" checks the profile name with the donor schema donations uses, and stores it as parsed. */
 function donorNames(donor: DonorInput, actor: ReceiptPrincipal) {
-  if (!("self" in donor)) return { donorFirstName: donor.firstName, donorLastName: donor.lastName, donorCompanyName: donor.companyName || null };
-  const profile = InKindDonorSchema.safeParse({ firstName: actor.firstName, lastName: actor.lastName, companyName: null });
+  const email = donorEmail(donor, actor);
+  if (!("self" in donor)) return { donorFirstName: donor.firstName, donorLastName: donor.lastName, donorCompanyName: donor.companyName || null, ...email };
+  const profile = InKindDonorFieldsSchema.pick({ firstName: true, lastName: true }).safeParse({ firstName: actor.firstName, lastName: actor.lastName });
   if (!profile.success) {
     throw new ServiceError(400, `Your profile name can't be used as the donor: it needs a first and last name, each up to ${DONOR_NAME_MAX} characters. Fix your profile name, or enter the donor's name.`);
   }
-  return { donorFirstName: profile.data.firstName, donorLastName: profile.data.lastName, donorCompanyName: null };
+  return { donorFirstName: profile.data.firstName, donorLastName: profile.data.lastName, donorCompanyName: null, ...email };
 }
 
 function ocrDetail(data: OcrData) {
@@ -1529,12 +1543,16 @@ export const receiptService = {
 
     const donor = input.isInKind && input.donor
       ? donorNames(input.donor, actor)
-      : { donorFirstName: null, donorLastName: null, donorCompanyName: null };
+      : { donorFirstName: null, donorLastName: null, donorCompanyName: null, donorEmail: null, donorNoEmail: false };
     const updated = await db.$transaction(async (tx) => {
       const locked = await lockForEdit(tx, row, EDITABLE, EDIT_STATE_MESSAGE);
       if (input.isInKind && locked.needsReimbursement) throw new ServiceError(400, "An in-kind receipt cannot be reimbursed");
       if (input.isInKind && locked.qbTxnId) throw new ServiceError(400, "This receipt is already in QuickBooks, so it can't be marked as a donation");
       if (!input.isInKind && locked.donorSync === "none") return false;
+      const before = { ...locked, ...(await tx.receipt.findUniqueOrThrow({ where: { id }, select: { donorEmail: true, donorNoEmail: true } })) };
+      if (before.isInKind && before.donorNoEmail && input.isInKind && !donor.donorNoEmail) {
+        throw new ServiceError(400, `"${NO_DONOR_EMAIL_LABEL}" is final once set`);
+      }
       await tx.receipt.update({ where: { id }, data: { isInKind: input.isInKind, donorSync: "pending", donorSyncSeq: { increment: 1 }, ...donor } });
       await audit(tx, id, actor, {
         action: "in_kind_updated",
@@ -1544,8 +1562,8 @@ export const receiptService = {
       });
       if (locked.isInKind && input.isInKind) {
         for (const field of DONOR_FIELDS) {
-          if (locked[field] === donor[field]) continue;
-          await audit(tx, id, actor, { action: "in_kind_updated", fieldChanged: field, valueBefore: locked[field], valueAfter: donor[field] });
+          if (before[field] === donor[field]) continue;
+          await audit(tx, id, actor, { action: "in_kind_updated", fieldChanged: field, valueBefore: auditValue(before[field]), valueAfter: auditValue(donor[field]) });
         }
       }
       return true;

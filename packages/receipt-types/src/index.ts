@@ -50,7 +50,17 @@ export type {
 } from "./completed-receipt";
 
 // X13 — receipt → donations in-kind donor contract
-export { InKindDonorSchema, DONOR_NAME_MAX, DONOR_COMPANY_MAX } from "./in-kind-donor";
+export {
+  InKindDonorSchema,
+  InKindDonorFieldsSchema,
+  DonorEmailSchema,
+  donorEmailRule,
+  DONOR_NAME_MAX,
+  DONOR_COMPANY_MAX,
+  DONOR_EMAIL_MAX,
+  DONOR_EMAIL_MISSING,
+  NO_DONOR_EMAIL_LABEL,
+} from "./in-kind-donor";
 export type { InKindDonor } from "./in-kind-donor";
 
 export {

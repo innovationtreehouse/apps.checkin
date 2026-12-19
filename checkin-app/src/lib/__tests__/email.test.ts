@@ -305,6 +305,17 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
         }));
     });
 
+    it("lets the message's own Reply-To header win, and sends only that one", async () => {
+        doMockIdentity = { from: 'Org <no-reply@org.test>', replyTo: ['board@org.test'] };
+        sendMock.mockResolvedValue({ data: { id: '1' }, error: null });
+        const { sendEmail: send } = await import('../email');
+
+        await send('to@org.test', 'Subject', '<p>hi</p>', { 'Reply-To': 'finance@org.test', 'Auto-Submitted': 'auto-generated' });
+        const message = sendMock.mock.calls[0][0];
+        expect(message.replyTo).toBe('finance@org.test');
+        expect(message.headers).toEqual({ 'Auto-Submitted': 'auto-generated' });
+    });
+
     it('omits Reply-To and headers unless they are set', async () => {
         doMockIdentity = { from: 'test@test.com' };
         sendMock.mockResolvedValue({ data: { id: '1' }, error: null });

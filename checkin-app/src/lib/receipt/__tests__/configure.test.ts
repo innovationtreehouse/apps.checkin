@@ -325,17 +325,24 @@ describe('receipt runtime: principal', () => {
 
     it('takes names and adulthood from the live Person, roles from the session', async () => {
         jest.mocked(sessionUser).mockResolvedValue({ id: 7, isBoardMember: true } as Session['user']);
-        prisma.person.findFirst = jest.fn().mockResolvedValue({ name: 'Pat Example', dateOfBirth: ADULT_DOB, isDeclaredAdult: null });
+        prisma.person.findFirst = jest.fn().mockResolvedValue({ name: 'Pat Example', dateOfBirth: ADULT_DOB, isDeclaredAdult: null, email: 'pat@example.org', _count: { accounts: 1 } });
         expect(await boundConfig().auth?.getPrincipal()).toEqual({
             id: 7,
             name: 'Pat Example',
             firstName: 'Pat',
             lastName: 'Example',
             isAdult: true,
+            email: 'pat@example.org',
             isBoardMember: true,
             addsPeople: true,
         });
         expect(jest.mocked(prisma.person.findFirst).mock.calls[0][0]).toMatchObject({ where: { id: 7 } });
+    });
+
+    it('gives "I am the donor" no email until a sign-in has verified it', async () => {
+        jest.mocked(sessionUser).mockResolvedValue({ id: 7 } as Session['user']);
+        prisma.person.findFirst = jest.fn().mockResolvedValue({ name: 'Pat Example', dateOfBirth: ADULT_DOB, isDeclaredAdult: null, email: 'pat@example.org', _count: { accounts: 0 } });
+        expect((await boundConfig().auth?.getPrincipal())?.email).toBeNull();
     });
 
     it('refuses a session whose Person is gone', async () => {

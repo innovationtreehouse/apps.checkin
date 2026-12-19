@@ -90,6 +90,8 @@ export const manualInKindService = {
           donorFirstName: donor.firstName,
           donorLastName: donor.lastName,
           donorCompanyName: donor.companyName,
+          donorEmail: donor.email,
+          donorNoEmail: donor.noEmail,
           donationDate,
           recordedByUserId: audit.actorUserId,
           recordedByUsername: audit.actorUsername ?? null,

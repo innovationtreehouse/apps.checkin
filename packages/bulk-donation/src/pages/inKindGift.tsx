@@ -2,10 +2,11 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { useParams } from "next/navigation";
-import { Alert, Anchor, Badge, Button, Group, NumberInput, Paper, Select, Stack, Switch, Table, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Checkbox, Group, NumberInput, Paper, Select, Stack, Switch, Table, Text, TextInput, Title } from "@mantine/core";
 import { act, api, errorMessage, isRefusal, loadError, ownerName, useCanWrite, useLoad, useOwners, when, type OwnerOption } from "../components/api";
 import { formatGtinDisplay } from "@checkin/gtin";
 import { formatCents } from "@checkin/money";
+import { DONOR_EMAIL_MAX, DonorEmailSchema, NO_DONOR_EMAIL_LABEL } from "@checkin/receipt-types";
 import { LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { IN_KIND_STATE, type InKindSource, type WaitingOn } from "../components/inKindState";
 
@@ -43,6 +44,11 @@ interface Gift {
   donorFirstName: string | null;
   donorLastName: string | null;
   donorCompanyName: string | null;
+  /** Sent to finance and the Board alone. */
+  donorEmail?: string | null;
+  donorNoEmail: boolean;
+  letterState: LetterState | null;
+  letterFailureReason: string | null;
   donorReplacedAt: string | null;
   replayConflictAt: string | null;
   outcome: string | null;
@@ -69,6 +75,17 @@ interface Gift {
   events: GiftEvent[];
 }
 
+type LetterState = "not_owed" | "waiting_for_ein" | "sending" | "sent" | "stuck" | "dismissed";
+
+const LETTER: Record<LetterState, { label: string; color: string }> = {
+  not_owed: { label: "Not owed: the donor has no email and wants no gift receipt", color: "gray" },
+  waiting_for_ein: { label: "Waiting for the org's EIN on Settings → Email", color: "yellow" },
+  sending: { label: "Sending", color: "blue" },
+  sent: { label: "Sent", color: "green" },
+  stuck: { label: "Stuck: it is on the Problems list with Retry", color: "red" },
+  dismissed: { label: "Dismissed on the Problems list", color: "gray" },
+};
+
 const OUTCOME: Record<string, string> = { ACCEPTED: "Accepted", REFUSED: "Refused", RETURNED: "Returned" };
 
 const EVENT: Record<string, string> = {
@@ -82,6 +99,8 @@ const EVENT: Record<string, string> = {
   IN_KIND_CAPITAL_DESIGNATED: "Capital designation set",
   IN_KIND_CAPITAL_PERIOD_SET: "Depreciation period set",
   IN_KIND_CAPITAL_REGISTERED: "Assets registered",
+  IN_KIND_DONOR_EMAIL_SET: "Donor email set",
+  IN_KIND_DONOR_LETTER_HANDED_OVER: "Donor letter handed to the outbox",
 };
 
 /** The one detail of an event's payload worth a reader's time: an outcome. */
@@ -98,6 +117,77 @@ function eventDetail(e: GiftEvent): string {
 function donorName(g: Gift): string {
   const person = [g.donorFirstName, g.donorLastName].filter(Boolean).join(" ");
   return [person, g.donorCompanyName].filter(Boolean).join(", ") || "—";
+}
+
+/**
+ * The donor's email and the thank-you letter. Finance corrects the address; a gift recorded with
+ * neither takes one first entry, an address or the no-email box, and the box is final.
+ */
+function LetterPanel({ gift, onReload }: { gift: Gift; onReload: () => void }) {
+  const canWrite = useCanWrite();
+  const [email, setEmail] = useState("");
+  const [noEmail, setNoEmail] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const firstEntry = !gift.donorEmail && !gift.donorNoEmail;
+  const valid = noEmail || DonorEmailSchema.safeParse(email).success;
+
+  async function save() {
+    setBusy(true);
+    try {
+      await api(`/in-kind/${gift.source}/${gift.id}/donor-email`, { method: "POST", body: JSON.stringify(noEmail ? { noEmail: true } : { email }) });
+      showSuccess("Donor email saved");
+      setEmail("");
+      setNoEmail(false);
+      onReload();
+    } catch (e) {
+      showError(errorMessage(e), { title: "Donor email not saved" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Stack gap="xs">
+      <Text size="sm">
+        Donor&apos;s email: {gift.donorNoEmail ? NO_DONOR_EMAIL_LABEL : gift.donorEmail ?? (gift.donorEmail === undefined ? "hidden" : "not recorded")}
+      </Text>
+      {gift.letterState ? (
+        <Group gap="xs">
+          <Text size="sm">Letter:</Text>
+          <Badge color={LETTER[gift.letterState].color} variant="light">{LETTER[gift.letterState].label}</Badge>
+        </Group>
+      ) : (
+        <Text size="sm" c="dimmed">{gift.outcome === "ACCEPTED" ? "No letter: this gift was accepted before donor letters began." : "A letter goes once the gift is accepted."}</Text>
+      )}
+      {gift.letterState === "stuck" && gift.letterFailureReason && <Text size="sm" c="red">{gift.letterFailureReason}</Text>}
+      {canWrite && !gift.donorNoEmail && (
+        <Group align="flex-end">
+          <TextInput
+            label={firstEntry ? "Donor's email" : "Correct the donor's email"}
+            type="email"
+            maxLength={DONOR_EMAIL_MAX}
+            value={noEmail ? "" : email}
+            disabled={noEmail}
+            onChange={(e) => setEmail(e.currentTarget.value)}
+          />
+          {firstEntry && (
+            <Checkbox
+              mb={8}
+              label={NO_DONOR_EMAIL_LABEL}
+              checked={noEmail}
+              onChange={(e) => {
+                setNoEmail(e.currentTarget.checked);
+                if (e.currentTarget.checked) setEmail("");
+              }}
+            />
+          )}
+          <Button size="xs" variant="light" loading={busy} disabled={!valid} onClick={() => void save()}>
+            Save
+          </Button>
+        </Group>
+      )}
+    </Stack>
+  );
 }
 
 /** Where the goods went: loaded under the gift's own source key, or received through its receipt. */
@@ -293,6 +383,11 @@ function InKindGiftPage({ source }: { source: InKindSource }) {
           <CapitalPanel gift={g} onDone={gift.reload} />
         </Paper>
       )}
+
+      <Paper withBorder p="sm">
+        <Text fw={500} size="sm" mb="xs">Donor letter</Text>
+        <LetterPanel gift={g} onReload={gift.reload} />
+      </Paper>
 
       <Paper withBorder p="sm">
         <Text fw={500} size="sm" mb="xs">Inventory</Text>

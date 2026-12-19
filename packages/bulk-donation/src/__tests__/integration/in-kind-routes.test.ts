@@ -91,13 +91,13 @@ function receipt(receiptId: string): CompletedReceipt {
 
 async function receiptGift(receiptId = R1): Promise<number> {
   await ingestInKind(receipt(receiptId));
-  await recordInKindDonor(orgId, receiptId, { firstName: "Jane", lastName: "Doe", companyName: null }, 0);
+  await recordInKindDonor(orgId, receiptId, { firstName: "Jane", lastName: "Doe", companyName: null, email: "donor@example.org", noEmail: false }, 0);
   return (await db.inKindDonation.findUniqueOrThrow({ where: { orgId_receiptId: { orgId, receiptId } } })).id;
 }
 
 const ACCEPT = { outcome: "accept", bucketId: 1, confirmOutsideDonorHousehold: true, confirmGoodsReceived: true };
 const MANUAL = {
-  donor: { firstName: "Sam", lastName: "Giver", companyName: null },
+  donor: { firstName: "Sam", lastName: "Giver", companyName: null, email: "donor@example.org", noEmail: false },
   donationDate: "2026-10-02",
   lines: [{ gtin13: DRILL, quantity: 1, suggestedValueCents: 4000 }],
 };
