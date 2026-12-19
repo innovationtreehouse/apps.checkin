@@ -1,6 +1,5 @@
 /**
- * QuickBooks drift: the cron step re-reads each app-created or matched QuickBooks entry through the windowed
- * readers, over an in-memory QBO company, and flags finance on edits. It only ever reads.
+ * QuickBooks drift: the cron step re-reads each app-created or matched QuickBooks entry by its id, over an in-memory QBO company, and flags finance on edits. It only ever reads.
  */
 import { it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Pacer, QuickBooksClient, qbKey, type QboBill, type QboPurchase } from "@checkin/quickbooks";
@@ -14,7 +13,7 @@ import { raiseFlag } from "../../services/flagService";
 
 const line = (amount: number, account: string) => ({ Amount: amount, AccountBasedExpenseLineDetail: { AccountRef: { value: account } } });
 
-/** Windowed Purchase/Bill reads only; any other request fails the test. */
+/** Purchase/Bill reads by id or date window only; any other request fails the test. */
 class FakeQbo {
   purchases: QboPurchase[] = [];
   bills: QboBill[] = [];
@@ -24,7 +23,13 @@ class FakeQbo {
   handle = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     this.methods.push(init?.method ?? "GET");
     if (this.down) return new Response(JSON.stringify({ Fault: { Error: [{ code: "3100" }] } }), { status: 503 });
-    const m = /FROM (Purchase|Bill) WHERE TxnDate >= '([\d-]+)' AND TxnDate <= '([\d-]+)'/.exec(new URL(String(input)).searchParams.get("query") ?? "");
+    const query = new URL(String(input)).searchParams.get("query") ?? "";
+    const byId = /FROM (Purchase|Bill) WHERE Id IN \('(\d+)'\)/.exec(query);
+    if (byId) {
+      const list = (byId[1] === "Purchase" ? this.purchases : this.bills).filter((t) => t.Id === byId[2]);
+      return new Response(JSON.stringify({ QueryResponse: list.length ? { [byId[1]]: list } : {} }), { status: 200, headers: { intuit_tid: "tid" } });
+    }
+    const m = /FROM (Purchase|Bill) WHERE TxnDate >= '([\d-]+)' AND TxnDate <= '([\d-]+)'/.exec(query);
     if (!m) throw new Error(`unexpected request ${String(input)}`);
     const list = (m[1] === "Purchase" ? this.purchases : this.bills).filter((t) => t.TxnDate >= m[2] && t.TxnDate <= m[3]);
     return new Response(JSON.stringify({ QueryResponse: list.length ? { [m[1]]: list } : {} }), { status: 200, headers: { intuit_tid: "tid" } });
@@ -136,12 +141,20 @@ describeDb("QB-3 drift", () => {
     expect(await driftFlag(id)).toMatchObject({ audience: "FINANCE", detail: "amount, accounts, vendor", checkedOffAt: null });
   });
 
-  it("flags an entry deleted, or re-dated out of the window, as missing", async () => {
-    const { id, entry } = await created("2026-09-10");
-    entry.TxnDate = "2026-10-30";
+  it("flags an entry deleted as missing", async () => {
+    const { id } = await created("2026-09-10");
+    qbo.purchases = [];
 
     await checkQbDrift();
     expect(await driftFlag(id)).toMatchObject({ detail: "missing" });
+  });
+
+  it("finds an entry finance re-dated far outside any match window, and flags its date", async () => {
+    const { id, entry } = await created("2026-09-10");
+    entry.TxnDate = "2027-03-01";
+
+    await checkQbDrift();
+    expect(await driftFlag(id)).toMatchObject({ detail: "date" });
   });
 
   it("flags an entry finance re-dated inside the window", async () => {
