@@ -23,6 +23,11 @@ import { Client } from 'pg';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+// The won dispute's balance records live in the Shopify mirror, which this tier does not run.
+jest.mock('@/lib/shopifyRead/client', () => ({
+    ...jest.requireActual('@/lib/shopifyRead/client'),
+    orderDisputesReturned: jest.fn().mockResolvedValue(true),
+}));
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),

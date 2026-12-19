@@ -191,8 +191,8 @@ export const paidOnOrder = (shopifyOrderId: string): Prisma.OrgMembershipProcess
  * Remember that an order was refunded, cancelled or disputed, once per order, so
  * no later payment or clearance activates a membership on it, and mark each
  * household application paid on it (`paymentReversedAt`). The first kind recorded
- * wins. A row the Board cleared as a won dispute (`clearWonDispute`) stays cleared on
- * a further dispute and blocks again on a refund or cancellation. The only code that
+ * wins. A row the Board cleared as a won dispute (`clearWonDispute`) blocks again on
+ * any later reversal, a further dispute included. The only code that
  * inserts OrderReversal.
  * Locks memberships, then applications, then the order: a payment stamped on the
  * order after the applications were read sends the transaction round again. Given an
@@ -209,11 +209,8 @@ export async function recordReversal(shopifyOrderId: string, kind: PaymentExcept
             const unlocked = await tx.orgMembershipProcess.count({ where: { ...paidOnOrder(shopifyOrderId), id: { notIn: ids } } });
             if (unlocked > 0) return null;
             await tx.orderReversal.createMany({ data: [{ shopifyOrderId, kind }], skipDuplicates: true });
-            if (kind !== "CHARGEBACK") {
-                await tx.orderReversal.updateMany({ where: { shopifyOrderId, clearedAt: { not: null } }, data: { clearedAt: null, kind, recordedAt: new Date() } });
-            }
-            const { recordedAt, kind: ledgerKind, clearedAt } = await tx.orderReversal.findUniqueOrThrow({ where: { shopifyOrderId }, select: { recordedAt: true, kind: true, clearedAt: true } });
-            if (clearedAt) return [];
+            await tx.orderReversal.updateMany({ where: { shopifyOrderId, clearedAt: { not: null } }, data: { clearedAt: null, kind, recordedAt: new Date() } });
+            const { recordedAt, kind: ledgerKind } = await tx.orderReversal.findUniqueOrThrow({ where: { shopifyOrderId }, select: { recordedAt: true, kind: true } });
             const unmarked = { ...paidOnOrder(shopifyOrderId), id: { in: ids }, paymentReversedAt: null };
             const marked = await tx.orgMembershipProcess.findMany({ where: unmarked, select: { id: true } });
             await tx.orgMembershipProcess.updateMany({ where: unmarked, data: { paymentReversedAt: recordedAt } });

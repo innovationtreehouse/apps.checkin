@@ -62,12 +62,12 @@ describe('a row the Board cleared as a won dispute', () => {
         });
     });
 
-    it('stays cleared on a further dispute and marks no application', async () => {
-        jest.mocked(prisma.orderReversal.findUniqueOrThrow).mockResolvedValue({ shopifyOrderId: '9', kind: 'CHARGEBACK', recordedAt: RECORDED_AT, clearedAt: RECORDED_AT });
+    it('blocks again on a further dispute', async () => {
+        await recordReversal('9', 'CHARGEBACK');
 
-        expect(await recordReversal('9', 'CHARGEBACK')).toEqual([]);
-
-        expect(prisma.orderReversal.updateMany).not.toHaveBeenCalled();
-        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+        expect(prisma.orderReversal.updateMany).toHaveBeenCalledWith({
+            where: { shopifyOrderId: '9', clearedAt: { not: null } },
+            data: { clearedAt: null, kind: 'CHARGEBACK', recordedAt: expect.any(Date) },
+        });
     });
 });

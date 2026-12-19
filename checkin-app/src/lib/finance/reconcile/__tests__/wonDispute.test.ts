@@ -9,13 +9,15 @@
 import prisma from '@/lib/prisma';
 import { clearWonDispute } from '@/lib/finance/reconcile/wonDispute';
 import { settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
+import { orderDisputesReturned } from '@/lib/shopifyRead/client';
 
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleHouseholdBg: jest.fn() }));
+jest.mock('@/lib/shopifyRead/client', () => ({ orderDisputesReturned: jest.fn() }));
 jest.mock('@/lib/prisma', () => {
     const tx = {
         orgMembershipProcess: { findMany: jest.fn(), count: jest.fn(), update: jest.fn() },
         orderReversal: { findUnique: jest.fn(), update: jest.fn() },
-        paymentException: { count: jest.fn(), updateMany: jest.fn() },
+        paymentException: { count: jest.fn(), updateMany: jest.fn(), findMany: jest.fn() },
         auditLog: { create: jest.fn() },
         $queryRaw: jest.fn().mockResolvedValue([]),
         $executeRaw: jest.fn().mockResolvedValue(0),
@@ -31,7 +33,7 @@ jest.mock('@/lib/prisma', () => {
 type Tx = {
     orgMembershipProcess: { findMany: jest.Mock; count: jest.Mock; update: jest.Mock };
     orderReversal: { findUnique: jest.Mock; update: jest.Mock };
-    paymentException: { count: jest.Mock; updateMany: jest.Mock };
+    paymentException: { count: jest.Mock; updateMany: jest.Mock; findMany: jest.Mock };
     auditLog: { create: jest.Mock };
 };
 const tx = (prisma as unknown as { tx: Tx }).tx;
@@ -49,6 +51,8 @@ beforeEach(() => {
     tx.orderReversal.findUnique.mockResolvedValue({ kind: 'CHARGEBACK', clearedAt: null });
     tx.paymentException.count.mockResolvedValue(0);
     tx.paymentException.updateMany.mockResolvedValue({ count: 1 });
+    tx.paymentException.findMany.mockResolvedValue([]);
+    jest.mocked(orderDisputesReturned).mockResolvedValue(true);
 });
 
 test('resolves the dispute, clears the row, unmarks the held application and settles its household', async () => {
@@ -61,7 +65,28 @@ test('resolves the dispute, clears the row, unmarks the held application and set
     expect(tx.orderReversal.update).toHaveBeenCalledWith({ where: { shopifyOrderId: '9' }, data: { clearedAt: expect.any(Date) } });
     expect(tx.orgMembershipProcess.update).toHaveBeenCalledWith({ where: { id: 4 }, data: { paymentReversedAt: null, bgClearedAt: null } });
     expect(tx.auditLog.create.mock.calls.map((c) => c[0].data.tableName)).toEqual(['PaymentException', 'OrgMembershipProcess']);
+    expect(tx.paymentException.updateMany).toHaveBeenCalledTimes(1);
     expect(settleHouseholdBg).toHaveBeenCalledWith(30);
+    expect(orderDisputesReturned).toHaveBeenCalledWith('gid://shopify/Order/9');
+});
+
+test("resolves the order's open held-back-activation problems with the same note", async () => {
+    tx.paymentException.findMany.mockResolvedValue([{ id: 11 }]);
+
+    await clearWonDispute(5, 7, 'Bank ruled for us');
+
+    expect(tx.paymentException.findMany).toHaveBeenCalledWith({
+        where: { shopifyOrderId: '9', kind: { in: ['CHARGEBACK', 'REVERSED_BEFORE_ACTIVATION'] }, status: { not: 'RESOLVED' } },
+        select: { id: true },
+    });
+    expect(tx.paymentException.updateMany).toHaveBeenLastCalledWith({
+        where: { id: { in: [11] } },
+        data: expect.objectContaining({ status: 'RESOLVED', resolutionNote: 'Bank ruled for us' }),
+    });
+    expect(tx.auditLog.create.mock.calls.filter((c) => c[0].data.tableName === 'PaymentException').map((c) => c[0].data.affectedEntityId)).toEqual([5, 11]);
+    expect(tx.paymentException.count).toHaveBeenCalledWith({
+        where: { shopifyOrderId: '9', kind: { in: ['REFUND', 'CANCELLED'] }, status: { not: 'RESOLVED' } },
+    });
 });
 
 test('leaves an active application active: unmarks it and settles nothing', async () => {
@@ -99,7 +124,20 @@ describe('refuses, changing nothing', () => {
         nothingWritten();
     });
 
-    it('an order with another open reversal problem', async () => {
+    it('a dispute the store does not show returned', async () => {
+        jest.mocked(orderDisputesReturned).mockResolvedValue(false);
+        await expect(clearWonDispute(5, 7, 'won')).rejects.toMatchObject({ status: 409 });
+        expect(tx.paymentException.count).not.toHaveBeenCalled();
+        nothingWritten();
+    });
+
+    it('a store whose payment records are not connected', async () => {
+        jest.mocked(orderDisputesReturned).mockResolvedValue(null);
+        await expect(clearWonDispute(5, 7, 'won')).rejects.toMatchObject({ status: 503 });
+        nothingWritten();
+    });
+
+    it('an order with an open refund or cancellation problem', async () => {
         tx.paymentException.count.mockResolvedValue(1);
         await expect(clearWonDispute(5, 7, 'won')).rejects.toMatchObject({ status: 409 });
         nothingWritten();
