@@ -20,6 +20,7 @@ function fakeTx() {
             updateMany: jest.fn().mockResolvedValue({ count: 1 }),
             findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 7 }),
         },
+        person: { findUnique: jest.fn().mockResolvedValue({ householdId: 99 }) },
         orgMembership: { findUnique: none() },
         programParticipant: { findFirst: none() },
         personRole: { findFirst: none() },
@@ -42,6 +43,23 @@ beforeEach(() => {
     tx = fakeTx();
     (withArchivedHouseholds as jest.Mock).mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx));
     (orgToday as jest.Mock).mockResolvedValue(new Date("2026-08-31T00:00:00Z"));
+});
+
+describe("archiveHousehold own-household refusal", () => {
+    it("refuses the actor's own household, and archives nothing", async () => {
+        tx.person.findUnique.mockResolvedValue({ householdId: 7 });
+        await expect(archiveHousehold(7, 1)).rejects.toMatchObject({
+            status: 403,
+            message: "You cannot archive your own household — someone outside your household must.",
+        });
+        expect(tx.household.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("archives another household", async () => {
+        await expect(archiveHousehold(7, 1)).resolves.toEqual({ id: 7 });
+        expect(tx.person.findUnique).toHaveBeenCalledWith({ where: { id: 1 }, select: { householdId: true } });
+        expect(tx.household.updateMany).toHaveBeenCalled();
+    });
 });
 
 describe("archiveHousehold program administrator refusal", () => {
