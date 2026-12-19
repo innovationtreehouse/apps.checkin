@@ -7,6 +7,7 @@ import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/li
 import { apiError } from "@/lib/api-response";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { DENIED_MARK_REFUSAL } from "@/lib/membership/volunteerDesignation";
 
 /**
  * Admin edit of a household's own info (name, address, emergency contact).
@@ -78,6 +79,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
                 return apiError("Household has no membership record", 400);
             }
             if (membership.isVolunteerFamily !== isVolunteerFamily) {
+                if (membership.status === "DENIED") return apiError(DENIED_MARK_REFUSAL, 409);
                 isVolunteerFamilyChange = { orgMembershipId: membership.id, oldValue: membership.isVolunteerFamily, newValue: isVolunteerFamily };
             }
         }

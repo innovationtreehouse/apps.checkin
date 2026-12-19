@@ -8,6 +8,7 @@ import { handler } from "@/security/handler";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { DENIED_MARK_REFUSAL } from "@/lib/membership/volunteerDesignation";
 
 export const dynamic = "force-dynamic";
 
@@ -61,7 +62,7 @@ export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (
             name: true,
             email: true,
             _count: { select: { accounts: true } },
-            household: { select: { id: true, name: true, orgMembership: { select: { id: true, isVolunteerFamily: true } } } },
+            household: { select: { id: true, name: true, orgMembership: { select: { id: true, status: true, isVolunteerFamily: true } } } },
         },
     });
     const holders = people.filter((p) => canonicalizeEmail(p.email!) === email);
@@ -85,6 +86,7 @@ export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (
         const { name: personName, household } = confirmable[0];
         const { id: householdId, name: householdName, orgMembership } = household;
         const membership = orgMembership!;
+        if (membership.status === "DENIED") return apiError(DENIED_MARK_REFUSAL, 409);
         if (body.confirmHouseholdId === undefined) {
             return NextResponse.json({
                 requiresConfirmation: true,
