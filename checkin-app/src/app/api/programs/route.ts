@@ -362,7 +362,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
     } catch (error: unknown) {
         if (newProgram) {
             await logBackendError(error, `POST /api/programs: program ${newProgram.id} created, a later step failed`);
-            return NextResponse.json({ success: true, program: newProgram, warning: newProgram.shopifyVariantId ? LINKED_BUT_UNFINISHED : CREATED_BUT_UNFINISHED });
+            return NextResponse.json({ success: true, program: newProgram, warning: newProgram.shopifyVariantId && newProgram.claimantShopifyVariantId ? LINKED_BUT_UNFINISHED : CREATED_BUT_UNFINISHED });
         }
         if (isProgramNameTaken(error)) return apiError(PROGRAM_NAME_TAKEN, 409);
         if (error instanceof ServiceError) return apiError(error.message, error.status);

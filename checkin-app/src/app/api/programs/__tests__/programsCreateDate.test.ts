@@ -211,6 +211,16 @@ describe('POST /api/programs — name', () => {
         expect(body.warning).not.toMatch(/Sync to Shopify/);
     });
 
+    it('keeps the Sync to Shopify warning when the reserved-seat product failed and a later step throws', async () => {
+        const { createShopifySingleVariantProgram, createClaimantProduct } = jest.requireMock('@/lib/shopify/products');
+        createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
+        createClaimantProduct.mockResolvedValueOnce(null);
+        (jest.requireMock('@/lib/shopify/stock').adjustProgramInventory as jest.Mock).mockRejectedValueOnce(new Error('connection lost'));
+        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        expect(res.status).toBe(200);
+        expect((await res.json()).warning).toMatch(/Run Sync to Shopify/);
+    });
+
     it('answers 500 when the program row fails to save', async () => {
         mockProgramCreate.mockRejectedValueOnce(new Error('connection lost'));
         const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
