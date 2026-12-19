@@ -113,7 +113,9 @@ jobs:
           BUNDLE="cd checkin-app && [ -f dev-rebuild-seed.mjs ] || { echo \"REFUSING: this image has no dev-rebuild-seed.mjs; merge it and let Deploy dev register a newer migrate task\"; exit 1; }"
           # The drop retries through deploy-dev's Aurora auto-pause wake-up; it is one statement, so a retry is safe.
           DROP="for i in 1 2 3 4 5; do printf '%s' \"\$REBUILD_SQL\" | npx prisma db execute --stdin && break; [ \"\$i\" = 5 ] && exit 1; echo \"attempt \$i failed — DB may be resuming from auto-pause; retrying in 20s\"; sleep 20; done"
-          BUILD="npx prisma migrate deploy && node dev-rebuild-seed.mjs"
+          # The seed imports NextAuth's config, which reads these at import; it never signs anyone in.
+          AUTH_PLACEHOLDERS="NEXTAUTH_SECRET=unused-by-rebuild GOOGLE_CLIENT_ID=unused-by-rebuild GOOGLE_CLIENT_SECRET=unused-by-rebuild"
+          BUILD="npx prisma migrate deploy && $AUTH_PLACEHOLDERS node dev-rebuild-seed.mjs"
 
           jq -n --arg cmd "$GUARD; $BUNDLE; $DROP; $BUILD" --rawfile sql checkin-app/scripts/dev-rebuild-drop.sql \
             '{cpu: "512", memory: "2048",

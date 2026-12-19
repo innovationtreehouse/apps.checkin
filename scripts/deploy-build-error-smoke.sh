@@ -161,8 +161,11 @@ else
   echo "::error::dev-data-check.mjs did not reach its refusal; output follows"; printf '%s\n' "$data_check"; failed=1
 fi
 
-# The dev rebuild seed bundle loads in the image and refuses this database before truncating it.
-rebuild_seed=$(docker run --rm --network "$NET" "${DB_ENV[@]}" -e CHECKIN_ENV=dev "$RUNNER_IMAGE" \
+# The dev rebuild seed bundle loads in the image and refuses this database before truncating it. The
+# auth placeholders match the ones db-rebuild-dev.yml passes.
+rebuild_seed=$(docker run --rm --network "$NET" "${DB_ENV[@]}" -e CHECKIN_ENV=dev \
+  -e NEXTAUTH_SECRET=unused-by-rebuild -e GOOGLE_CLIENT_ID=unused-by-rebuild -e GOOGLE_CLIENT_SECRET=unused-by-rebuild \
+  "$RUNNER_IMAGE" \
   node checkin-app/dev-rebuild-seed.mjs 2>&1 || true)
 if grep -qxF 'dev-rebuild-seed refused: not the dev database' <<<"$rebuild_seed"; then
   echo "ok   dev-rebuild-seed.mjs -> refused a database that is not dev's"
