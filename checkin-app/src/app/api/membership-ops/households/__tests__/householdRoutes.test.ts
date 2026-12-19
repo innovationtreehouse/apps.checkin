@@ -63,7 +63,7 @@ jest.mock("@/lib/prisma", () => {
         emergencyContact: { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
         account: { deleteMany: jest.fn() },
         $executeRaw: jest.fn(),
-        $queryRaw: jest.fn(),
+        $queryRaw: jest.fn().mockResolvedValue([]),
     };
     return {
         __esModule: true,
@@ -90,7 +90,7 @@ const db = prisma as unknown as {
     boardSettings: { findUnique: jest.Mock };
     orgMembershipProcess: { findMany: jest.Mock; groupBy: jest.Mock };
     auditLog: { findMany: jest.Mock };
-    tx: { person: { update: jest.Mock; updateMany: jest.Mock; findUnique: jest.Mock; findUniqueOrThrow: jest.Mock; count: jest.Mock } };
+    tx: { $queryRaw: jest.Mock; person: { update: jest.Mock; updateMany: jest.Mock; findUnique: jest.Mock; findUniqueOrThrow: jest.Mock; count: jest.Mock } };
 };
 
 function signIn(user: Record<string, unknown>) {
@@ -297,6 +297,17 @@ describe("admin routes returning a Household row", () => {
         db.household.findUnique.mockResolvedValue(HOUSEHOLD);
         db.orgMembership.findUnique.mockResolvedValue({ id: 30, status: "DENIED", memberSince: new Date(), isVolunteerFamily: !isVolunteerFamily });
         const res = await householdPATCH(request("http://localhost/api/membership-ops/households/10", "PATCH", { isVolunteerFamily }), { params: Promise.resolve({ id: "10" }) });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toMatch(/denied membership/);
+        expect(db.orgMembership.update).not.toHaveBeenCalled();
+    });
+
+    it("PATCH /api/membership-ops/households/[id] refuses the mark when a deny lands before the row lock", async () => {
+        signIn(SYSADMIN_ONLY);
+        db.household.findUnique.mockResolvedValue(HOUSEHOLD);
+        db.orgMembership.findUnique.mockResolvedValue({ id: 30, status: "ACTIVE", memberSince: new Date(), isVolunteerFamily: false });
+        db.tx.$queryRaw.mockResolvedValueOnce([{ status: "DENIED" }]);
+        const res = await householdPATCH(request("http://localhost/api/membership-ops/households/10", "PATCH", { isVolunteerFamily: true }), { params: Promise.resolve({ id: "10" }) });
         expect(res.status).toBe(409);
         expect((await res.json()).error).toMatch(/denied membership/);
         expect(db.orgMembership.update).not.toHaveBeenCalled();

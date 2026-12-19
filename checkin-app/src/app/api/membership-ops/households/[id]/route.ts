@@ -8,6 +8,10 @@ import { apiError } from "@/lib/api-response";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { DENIED_MARK_REFUSAL } from "@/lib/membership/volunteerDesignation";
+import type { OrgMembershipStatus } from "@/generated/prisma/client";
+
+/** A deny committed between the pre-check and the membership row lock. */
+class DeniedMarkError extends Error {}
 
 /**
  * Admin edit of a household's own info (name, address, emergency contact).
@@ -98,7 +102,8 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
 
         const updated = await prisma.$transaction(async (tx) => {
             // The membership row before the household row, the order archiving takes them in.
-            await tx.$queryRaw`SELECT id FROM "OrgMembership" WHERE "householdId" = ${id} FOR UPDATE`;
+            const [locked] = await tx.$queryRaw<{ status: OrgMembershipStatus }[]>`SELECT status FROM "OrgMembership" WHERE "householdId" = ${id} FOR UPDATE`;
+            if (isVolunteerFamilyChange && locked?.status === "DENIED") throw new DeniedMarkError();
             await lockLiveHouseholds(tx, [id]);
 
             // Emergency contact is its own entity; the admin editor maps onto the
@@ -175,6 +180,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
         return NextResponse.json({ household: updated });
     } catch (error) {
         if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
+        if (error instanceof DeniedMarkError) return apiError(DENIED_MARK_REFUSAL, 409);
         if (error instanceof EmergencyContactError) {
             return apiError(error.message, 400);
         }
