@@ -112,7 +112,7 @@ class TestOutboxDurability(unittest.TestCase):
 
 
 class TestOutboxOrderingAndDedup(unittest.TestCase):
-    def test_pending_rows_ordered_by_scanned_at(self):
+    def test_pending_rows_come_out_in_insert_order(self):
         with tempfile.TemporaryDirectory() as d:
             ob = Outbox(os.path.join(d, "outbox.db"))
             ob.enqueue("evt-b", "1", "2026-08-18T10:05:00+00:00")
@@ -120,7 +120,29 @@ class TestOutboxOrderingAndDedup(unittest.TestCase):
             ob.enqueue("evt-c", "3", "2026-08-18T10:10:00+00:00")
 
             ids = [r[0] for r in ob.pending_rows()]
-            self.assertEqual(ids, ["evt-a", "evt-b", "evt-c"])
+            self.assertEqual(ids, ["evt-b", "evt-a", "evt-c"])
+
+    def test_a_backward_clock_step_keeps_one_persons_scans_in_read_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            ob = Outbox(os.path.join(d, "outbox.db"))
+            ob.enqueue("evt-in", "7", "2026-08-18T10:05:00+00:00", intent="in")
+            ob.enqueue("evt-out", "7", "2026-08-18T09:55:00+00:00", intent="out")
+
+            self.assertEqual([r[0] for r in ob.pending_rows()], ["evt-in", "evt-out"])
+
+            sent = []
+
+            def send_fn(participant_id, client_event_id=None, **kwargs):
+                sent.append(client_event_id)
+                return ({"type": "checkin"}, 200, None)
+
+            def fake_sleep(secs):
+                if not ob.pending_rows():
+                    raise _StopLoop()
+
+            with self.assertRaises(_StopLoop):
+                replay_drain(ob, send_fn, push_fn=None, sleep_fn=fake_sleep)
+            self.assertEqual(sent, ["evt-in", "evt-out"])
 
     def test_enqueue_same_event_id_twice_is_a_noop(self):
         with tempfile.TemporaryDirectory() as d:
