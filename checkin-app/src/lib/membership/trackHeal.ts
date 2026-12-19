@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 import type { TxClient } from "@/lib/db-client";
 import { logger } from "@/lib/logger";
 import { recordAudit, systemActor } from "@/lib/auditActor";
-import { lockOrgMembershipRows, lockPersonRows, lockProcessRows } from "@/lib/lockOrder";
+import { healOwners, lockHealOwner, type HealOwner } from "@/lib/membership/healOwners";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { jsonField } from "@/lib/membership/checkStanding";
 import { AFTER_SUBMIT, BEFORE_SUBMIT, RECONCILE_ACTOR, scanTrackDrift, type TrackFinding } from "@/lib/membership/trackDrift";
@@ -54,7 +54,7 @@ export type TrackHealSummary = {
     failed: TrackFinding[];
 };
 
-type Unit = { orgMembershipId: number | null; personId: number | null; findings: TrackFinding[] };
+type Unit = HealOwner & { findings: TrackFinding[] };
 
 type HealRow = {
     id: number;
@@ -81,22 +81,13 @@ export async function healTrackDrift(now: Date = new Date()): Promise<TrackHealS
     const summary: TrackHealSummary = { healed: {}, failed: [] };
     if (flagged.length === 0) return summary;
 
-    const owners = await prisma.orgMembershipProcess.findMany({
-        where: { id: { in: [...new Set(flagged.map((f) => f.processId))] } },
-        select: { id: true, orgMembershipId: true, subjectPersonId: true },
-    });
-    const units = new Map<string, Unit>();
-    for (const owner of owners) {
-        const key = owner.orgMembershipId !== null ? `m${owner.orgMembershipId}` : owner.subjectPersonId !== null ? `p${owner.subjectPersonId}` : `r${owner.id}`;
-        const unit = units.get(key) ?? { orgMembershipId: owner.orgMembershipId, personId: owner.orgMembershipId === null ? owner.subjectPersonId : null, findings: [] };
-        unit.findings.push(...flagged.filter((f) => f.processId === owner.id));
-        units.set(key, unit);
-    }
+    const units: Unit[] = (await healOwners(flagged.map((f) => f.processId)))
+        .map((owner) => ({ ...owner, findings: flagged.filter((f) => owner.processIds.includes(f.processId)) }));
 
     const count = (cls: TrackDriftClass) => {
         summary.healed[cls] = (summary.healed[cls] ?? 0) + 1;
     };
-    for (const unit of units.values()) {
+    for (const unit of units) {
         try {
             await healUnit(unit, now, count);
         } catch (error) {
@@ -112,18 +103,8 @@ async function healUnit(unit: Unit, now: Date, count: (cls: TrackDriftClass) => 
     for (const f of unit.findings.filter((x) => x.cls === "reversal-not-in-ledger")) {
         for (let marked = await recordMissingReversal(f.processId); marked > 0; marked--) count(f.cls);
     }
-    const ids = [...new Set(unit.findings.map((f) => f.processId))];
     const written = await prisma.$transaction(async (tx) => {
-        let where: Prisma.OrgMembershipProcessWhereInput = { id: { in: ids } };
-        if (unit.orgMembershipId !== null) {
-            where = { orgMembershipId: unit.orgMembershipId };
-            await lockOrgMembershipRows(tx, [unit.orgMembershipId]);
-        } else if (unit.personId !== null) {
-            where = { subjectPersonId: unit.personId, orgMembershipId: null };
-            await lockPersonRows(tx, [unit.personId]);
-        }
-        const rows = await tx.orgMembershipProcess.findMany({ where, select: { id: true } });
-        await lockProcessRows(tx, rows.map((r) => r.id));
+        const { where } = await lockHealOwner(tx, unit);
 
         // Re-read under the locks: only what the report still finds is healed.
         const { findings } = await scanTrackDrift(tx, now, where);

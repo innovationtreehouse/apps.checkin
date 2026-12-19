@@ -23,6 +23,7 @@ export type DriftClass = {
 
 const MISSED_WRITE = "A write left this column out of step with the application. Nothing for the Board to change: report it to the developers as a missed write.";
 const LISTED_ONLY = "Listed for reading; nothing to do.";
+const HEAL_FAILED = "Nothing for the Board to change: report it to the developers. The next nightly run tries again.";
 
 /** The application-track classes. */
 export const TRACK_DRIFT_CLASSES = {
@@ -34,11 +35,7 @@ export const TRACK_DRIFT_CLASSES = {
     "track-archived-reason": { tier: "gate", title: "Close reason disagrees with whether the application is closed", action: MISSED_WRITE },
     "track-activated-at": { tier: "gate", title: "Activation time disagrees with whether the application is active", action: MISSED_WRITE },
     "track-payment-reversed-at": { tier: "gate", title: "Reversed-payment time disagrees with the reversal ledger", action: MISSED_WRITE },
-    "track-heal-failed": {
-        tier: "gate",
-        title: "The nightly heal of this application's track columns failed",
-        action: "Nothing for the Board to change: report it to the developers. The next nightly run tries again.",
-    },
+    "track-heal-failed": { tier: "gate", title: "The nightly heal of this application's track columns failed", action: HEAL_FAILED },
     "status-disagrees": {
         tier: "gate",
         title: "The step its facts give differs from its stored step",
@@ -102,6 +99,7 @@ export const SIGNING_DRIFT_CLASSES = {
         title: "Closed agreement filed as closed by the Board, with no record that the Board closed it",
         action: "Find why this agreement closed (a role removed, a newer signature, a merge, the person becoming a lead, the year ending, or the Board) and send the reason to the developers.",
     },
+    "signing-heal-failed": { tier: "gate", title: "The nightly heal of this agreement's or application's signing record failed", action: HEAL_FAILED },
     "known-request-held-for-resign": {
         tier: "known",
         title: "Closed application's signing request kept open as the household's re-sign",
@@ -141,6 +139,7 @@ export const PAYMENT_DRIFT_CLASSES = {
         title: "Manual payment filed as a certified payment, with no record of how it was made",
         action: "Find whether this payment was a Board grant or a certified payment, and send the answer to the developers.",
     },
+    "payment-heal-failed": { tier: "gate", title: "The nightly heal of this application's payment records failed", action: HEAL_FAILED },
     "info-duplicate-resolved-unrefunded": { tier: "info", title: "Duplicate payment resolved with no refund recorded", action: LISTED_ONLY },
 } satisfies Record<string, DriftClass>;
 

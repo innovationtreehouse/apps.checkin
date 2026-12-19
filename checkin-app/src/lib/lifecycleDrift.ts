@@ -5,8 +5,9 @@
  * `scanLifecycleViolations` runs each machine's OWN `validate` over every live
  * row, adds the application-track, signing and payment findings, and returns them —
  * read-only, shared by the System Status surface and the reconciler cron.
- * `runLifecycleReconcile` first heals enrollment I1 and the application-track
- * columns (`healTrackDrift`), then records
+ * `runLifecycleReconcile` first heals enrollment I1, the application-track
+ * columns (`healTrackDrift`), the signing requests (`healSigningDrift`) and the
+ * payment and plan-request rows (`healPaymentDrift`), then records
  * the findings the Problems list carries (`onProblems`), which it shows as alerts
  * (`driftProblemItems`).
  *
@@ -25,11 +26,15 @@ import { releaseStrandedHold } from "@/lib/programs/enrollmentCommands";
 import { changeProgramStockWith } from "@/lib/shopify/stock";
 import { isSaleEnded } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
-import { scanTrackDrift, type TrackFinding } from "@/lib/membership/trackDrift";
+import { scanTrackDrift } from "@/lib/membership/trackDrift";
 import { healTrackDrift } from "@/lib/membership/trackHeal";
 import { scanSigningDrift } from "@/lib/membership/signingDrift";
+import { healSigningDrift } from "@/lib/membership/signingHeal";
 import { scanPaymentDrift } from "@/lib/membership/paymentDrift";
-import { DRIFT_CLASSES, TRACK_DRIFT_CLASSES, driftClass, onProblems, type DriftTier, type TrackDriftClass } from "@/lib/lifecycleDriftClasses";
+import { healPaymentDrift } from "@/lib/membership/paymentHeal";
+import {
+    DRIFT_CLASSES, driftClass, onProblems, type DriftTier, type PaymentDriftClass, type SigningDriftClass, type TrackDriftClass,
+} from "@/lib/lifecycleDriftClasses";
 
 /** The Problems list's name for recorded off-diagram rows. */
 export const DRIFT_LIBRARY = "lifecycle";
@@ -121,7 +126,7 @@ export async function scanLifecycleViolations(): Promise<{
 
     const { findings } = await scanTrackDrift(prisma);
     for (const f of findings) {
-        const { tier, title } = TRACK_DRIFT_CLASSES[f.cls];
+        const { tier, title } = DRIFT_CLASSES[f.cls];
         violations.push({ model: "OrgMembershipProcess", key: `process ${f.processId}`, status: f.status, invariant: f.cls, tier, title });
     }
     const listed = [
@@ -150,6 +155,12 @@ export type ReconcileSummary = {
     healed: number;
     /** Application rows whose track columns were healed, by the class each heal fixed. */
     trackHealed: Partial<Record<TrackDriftClass, number>>;
+    /** Agreement and application rows whose signing request was healed, by the class each heal fixed. */
+    signingHealed: Partial<Record<SigningDriftClass, number>>;
+    /** Applications whose payment or plan-request rows were healed, by the class each heal fixed. */
+    paymentHealed: Partial<Record<PaymentDriftClass, number>>;
+    /** Refunded payment rows recorded for refunds and leftover orders no row recorded. */
+    refundRowsRecorded: number;
     /** Off-diagram rows not recorded by an earlier run. */
     newViolations: number;
     /** Heals that threw. Read by `withCron`. */
@@ -308,20 +319,25 @@ export async function withAcknowledgements(
 }
 
 /**
- * The reconciler sweep: heal enrollment I1 and the application-track columns,
- * record every remaining finding the Problems list carries, return a summary. Complementary
+ * The reconciler sweep: heal enrollment I1, the application-track columns, the
+ * signing requests and the payment rows, record every remaining finding the Problems list carries, return a summary. Complementary
  * to the order-driven `lib/finance/reconcile/` — this one is invariant-driven.
  */
 export async function runLifecycleReconcile(): Promise<ReconcileSummary> {
     // Heal first, so the post-heal scan doesn't re-report a row we just fixed.
     const enrollment = await healEnrollmentI1();
     const track = await healTrackDrift();
-    const trackHealed = Object.values(track.healed).reduce((sum, n) => sum + (n ?? 0), 0);
-    const healed = enrollment.healed + trackHealed;
-    const failedHeals = new Set(track.failed.map((f) => f.processId)).size;
+    const signing = await healSigningDrift();
+    const payment = await healPaymentDrift();
+    const healed = enrollment.healed + total(track.healed) + total(signing.healed) + total(payment.healed) + payment.refundRows;
+    const failedLines = [
+        ...failedHealLines("track-heal-failed", track.failed),
+        ...failedHealLines("signing-heal-failed", signing.failed),
+        ...failedHealLines("payment-heal-failed", payment.failed),
+    ];
 
     const { violations: all, scanned } = await scanLifecycleViolations();
-    const violations = [...all.filter((v) => onProblems(v.tier)), ...failedHealLines(track.failed)];
+    const violations = [...all.filter((v) => onProblems(v.tier)), ...failedLines];
     const newViolations = await recordDrift(violations);
 
     return {
@@ -331,14 +347,21 @@ export async function runLifecycleReconcile(): Promise<ReconcileSummary> {
         listed: all.length - all.filter((v) => onProblems(v.tier)).length,
         healed,
         trackHealed: track.healed,
+        signingHealed: signing.healed,
+        paymentHealed: payment.healed,
+        refundRowsRecorded: payment.refundRows,
         newViolations,
-        failed: enrollment.failed + failedHeals,
+        failed: enrollment.failed + failedLines.length,
     };
 }
 
-/** A Problems line for each application whose track heal threw. */
-function failedHealLines(findings: TrackFinding[]): LifecycleViolation[] {
-    const { tier, title } = TRACK_DRIFT_CLASSES["track-heal-failed"];
+const total = (healed: Partial<Record<string, number>>) => Object.values(healed).reduce((sum: number, n) => sum + (n ?? 0), 0);
+
+type FailedHeal = "track-heal-failed" | "signing-heal-failed" | "payment-heal-failed";
+
+/** A Problems line for each row whose heal threw. */
+function failedHealLines(cls: FailedHeal, findings: { processId: number; status: string }[]): LifecycleViolation[] {
+    const { tier, title } = DRIFT_CLASSES[cls];
     const rows = new Map(findings.map((f) => [f.processId, f.status]));
-    return [...rows].map(([processId, status]) => ({ model: "OrgMembershipProcess", key: `process ${processId}`, status, invariant: "track-heal-failed", tier, title }));
+    return [...rows].map(([processId, status]) => ({ model: "OrgMembershipProcess", key: `process ${processId}`, status, invariant: cls, tier, title }));
 }

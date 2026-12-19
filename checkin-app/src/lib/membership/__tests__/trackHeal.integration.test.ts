@@ -30,6 +30,10 @@ jest.mock('@/lib/membership/checkGate', () => {
     };
 });
 
+// The sweep's signing and payment heals have suites of their own; here they write nothing.
+jest.mock('@/lib/membership/signingHeal', () => ({ healSigningDrift: async () => ({ healed: {}, failed: [] }) }));
+jest.mock('@/lib/membership/paymentHeal', () => ({ healPaymentDrift: async () => ({ healed: {}, refundRows: 0, failed: [] }) }));
+
 const TAG = 'track-heal-test';
 const HEAL_ACTOR = 'cron:lifecycle-reconcile';
 const T = new Date('2026-11-01T12:00:00Z');

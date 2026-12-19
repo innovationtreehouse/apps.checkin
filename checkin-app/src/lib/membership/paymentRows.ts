@@ -88,7 +88,7 @@ export async function recordNonPayingRow(tx: TxClient, row: NonPayingRow): Promi
     return true;
 }
 
-type Refund = { refundedAt: Date; refundedBy: AuditActor; refundSource: RefundSource; refundReason: string };
+type Refund = { refundedAt: Date; refundedBy: AuditActor; refundSource: RefundSource; refundReason: string | null };
 
 /**
  * Records a refund on the application's unrefunded paying row, which then owes nothing. Returns false when it has
@@ -108,12 +108,62 @@ export async function refundPayingRow(tx: TxClient, processId: number, refund: R
     return count > 0;
 }
 
+type RefundedRow = {
+    processId: number;
+    kind: MembershipPaymentKind;
+    shopifyOrderId: string | null;
+    membershipYear: number | null;
+    recordedAt: Date | null;
+    recordedBy: AuditActor | null;
+    certificationNote: string | null;
+    /** The recorded refund, or null for an order refunded at a time nobody recorded. */
+    refund: Refund | null;
+};
+
+/** Records a payment that once paid its application and is already refunded. */
+export async function recordRefundedRow(tx: TxClient, row: RefundedRow): Promise<void> {
+    await tx.membershipPayment.create({
+        data: {
+            processId: row.processId,
+            kind: row.kind,
+            shopifyOrderId: row.shopifyOrderId,
+            membershipYear: row.membershipYear,
+            recordedAt: row.recordedAt,
+            recordedById: await livePersonId(tx, row.recordedBy),
+            certificationNote: row.certificationNote,
+            paying: true,
+            ...(row.refund === null
+                ? { refundSource: "UNKNOWN" as const }
+                : {
+                    refundedAt: row.refund.refundedAt,
+                    refundedById: await livePersonId(tx, row.refund.refundedBy),
+                    refundSource: row.refund.refundSource,
+                    refundReason: row.refund.refundReason,
+                }),
+        },
+    });
+}
+
+/**
+ * Makes the application's unrefunded non-paying row for `shopifyOrderId` its paying row,
+ * recorded at `recordedAt`, when it has no unrefunded paying row. Returns false when it has
+ * one or the order has no such row.
+ */
+export async function promoteToPayingRow(tx: TxClient, processId: number, shopifyOrderId: string, recordedAt: Date, refundOwedAt: Date | null): Promise<boolean> {
+    if (await tx.membershipPayment.count({ where: { processId, paying: true, refundSource: null } }) > 0) return false;
+    const { count } = await tx.membershipPayment.updateMany({
+        where: { processId, shopifyOrderId, paying: false, refundSource: null },
+        data: { paying: true, recordedAt, refundOwedAt },
+    });
+    return count > 0;
+}
+
 /** Sets when the application's unrefunded paying row became owed back. */
 export async function markPayingRowRefundOwed(tx: TxClient, processId: number, refundOwedAt: Date): Promise<void> {
     await tx.membershipPayment.updateMany({ where: { processId, paying: true, refundSource: null, refundOwedAt: null }, data: { refundOwedAt } });
 }
 
-type NewRequest = { processId: number; kind: ScholarshipRequestKind | null; year: number; requestedById: number; requestedAt: Date };
+type NewRequest = { processId: number; kind: ScholarshipRequestKind | null; year: number; requestedById: number | null; requestedAt: Date };
 
 /** Opens a plan request for an application that has none open. */
 export async function openPlanRequest(tx: TxClient, request: NewRequest): Promise<void> {

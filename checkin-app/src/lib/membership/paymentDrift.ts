@@ -179,10 +179,11 @@ const identity = (f: PaymentFinding) => `${f.key}|${f.cls}`;
  * not every write to them leaves an audit row, so a finding is kept only if a second read
  * of its applications finds it again. An application an audit row touched in the last
  * `IN_FLIGHT_MS` is listed as in flight instead, with its rows; that audit read comes
- * last, so a write committed during the scan is caught by it.
+ * last, so a write committed during the scan is caught by it. `processIds` limits the
+ * scan to those applications and their rows.
  */
-export async function scanPaymentDrift(db: DbClient, now: Date = new Date()): Promise<PaymentFinding[]> {
-    const first = await findMoneyDrift(db);
+export async function scanPaymentDrift(db: DbClient, now: Date = new Date(), processIds?: number[]): Promise<PaymentFinding[]> {
+    const first = await findMoneyDrift(db, processIds);
     const flagged = [...new Set(first.findings.flatMap((f) => f.processIds))];
     const again = flagged.length === 0 ? new Set<string>() : new Set((await findMoneyDrift(db, flagged)).findings.map(identity));
     const findings = first.findings.filter((f) => again.has(identity(f)));
