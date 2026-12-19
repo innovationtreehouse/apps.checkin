@@ -23,6 +23,12 @@ export interface HouseholdOwing {
     hasUnsignedApplication: boolean;
 }
 
+/** The open agreement to record as signed: the re-sign when one is open, since an application's signature also moves the application on. */
+function openProcessId(unsigned: { id: number; kind: string; status: string }[]): number | null {
+    const open = unsigned.filter((p) => p.status === "PENDING_EXTERNAL_ACTION");
+    return (open.find((p) => p.kind === "MEMBERSHIP_RESIGN") ?? open[0])?.id ?? null;
+}
+
 /** Highest recorded version among `rows`, or null when none records one. */
 export function highestVersion(rows: { agreementVersion: number | null }[]): number | null {
     const versions = rows.flatMap((r) => (r.agreementVersion === null ? [] : [r.agreementVersion]));
@@ -62,7 +68,7 @@ export async function householdsOwingResign(db: DbClient, floor: number, orgMemb
             householdName: m.household.name,
             signedVersion,
             requestOpen: unsigned.some((p) => p.status === "PENDING_EXTERNAL_ACTION"),
-            processId: unsigned.find((p) => p.status === "PENDING_EXTERNAL_ACTION")?.id ?? null,
+            processId: openProcessId(unsigned),
             hasOpenResign: unsigned.some((p) => p.kind === "MEMBERSHIP_RESIGN" && p.status === "PENDING_EXTERNAL_ACTION"),
             hasUnsignedApplication: unsigned.some(inFlight),
         });
