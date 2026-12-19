@@ -56,6 +56,7 @@ describe('expense tiering', () => {
             .flatMap(([model, fields]) => Object.entries(fields).filter(([, t]) => t === 'pii').map(([f]) => `${model}.${f}`))
             .sort();
         expect(pii).toEqual([
+            'Expense.boardAuthorizedByHousehold',
             'Expense.boardAuthorizedByUserId',
             'Expense.boardAuthorizedByUsername',
             'Expense.reimburseePersonId',
@@ -66,6 +67,7 @@ describe('expense tiering', () => {
             'ExpenseFlag.checkedOffByUserId',
             'ExpenseFlag.checkedOffByUsername',
             'ExpenseLineItem.capitalBudgetOwnerId',
+            'ExpenseLineSignoff.signerHousehold',
             'ExpenseLineSignoff.signerUserId',
             'ExpenseLineSignoff.signerUsername',
             'ExpenseOrgAuditLog.actorUserId',
@@ -81,6 +83,7 @@ describe('expense tiering', () => {
             'ExpenseReimburseeView.name',
             'ExpenseReimburseeView.personId',
             'ExpenseTaxApproval.approvedByUserId',
+            'LineItemOwnerApproval.decidedByHousehold',
             'LineItemOwnerApproval.decidedByUserId',
         ]);
     });

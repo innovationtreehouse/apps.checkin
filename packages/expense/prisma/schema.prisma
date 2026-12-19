@@ -231,6 +231,9 @@ model Expense {
   boardAuthorizedByUserId       Int?      @map("board_authorized_by_user_id")
   /// @sensitivity:pii
   boardAuthorizedByUsername     String?   @map("board_authorized_by_username")
+  // The recorder's household when they recorded it, the recorder included; empty for one recorded before it was kept.
+  /// @sensitivity:pii
+  boardAuthorizedByHousehold    Int[]     @default([]) @map("board_authorized_by_household")
   /// @sensitivity:internal
   boardAuthorizedAt             DateTime? @map("board_authorized_at")
   // The Everyday amount check and the limits it used, frozen when the expense is created, or on
@@ -398,6 +401,9 @@ model LineItemOwnerApproval {
   decidedAt         DateTime? @map("decided_at")
   /// @sensitivity:pii
   decidedByUserId   Int?      @map("decided_by_user_id")
+  // The approver's household when they approved, the approver included; empty for an approval made before it was kept.
+  /// @sensitivity:pii
+  decidedByHousehold Int[]    @default([]) @map("decided_by_household")
   /// @sensitivity:personal
   notes             String?
   // Finance made the line's bucket final while settling an exception: no further exception is raised on it.
@@ -820,6 +826,9 @@ model ExpenseLineSignoff {
   signerUserId   Int      @map("signer_user_id")
   /// @sensitivity:pii
   signerUsername String?  @map("signer_username")
+  // The signer's household when they signed, the signer included; empty for a seat signed before it was kept.
+  /// @sensitivity:pii
+  signerHousehold Int[]   @default([]) @map("signer_household")
   /// @sensitivity:internal
   signedAt       DateTime @default(now()) @map("signed_at")
 

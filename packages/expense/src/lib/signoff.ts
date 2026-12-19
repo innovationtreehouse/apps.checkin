@@ -331,10 +331,20 @@ export function approvableByCallerWhere(me: number, household: number[], buckets
       { OR: [{ needsReimbursement: false, reimburseePersonId: null }, { reimburseePersonId: { notIn: mine } }] },
       // A reimbursement line is approved once its submitter seat is signed.
       { OR: [{ needsReimbursement: false, approvals: { some: waiting } }, { needsReimbursement: true, approvals: { some: { ...waiting, lineItem: { signoffs: { some: { seat: "SUBMITTER" } } } } } }] },
-      // `me` signs no seat or Board step on it, and nobody in their household signs any step.
-      { lineItems: { none: { signoffs: { some: { signerUserId: { in: mine } } } } } },
-      { approvals: { none: { status: "approved", decidedByUserId: { in: mates } } } },
-      { OR: [{ boardAuthorizedByUserId: null }, { boardAuthorizedByUserId: { notIn: mine } }] },
+      // `me` signs no seat or Board step on it, and was in no signer's household when they signed.
+      // A signature with no household recorded reads the signer's current one.
+      { lineItems: { none: { signoffs: { some: { OR: [{ signerUserId: me }, { signerHousehold: { has: me } }, { signerHousehold: { isEmpty: true }, signerUserId: { in: mates } }] } } } } },
+      { approvals: { none: { status: "approved", OR: [{ decidedByHousehold: { has: me } }, { decidedByHousehold: { isEmpty: true }, decidedByUserId: { in: mates } }] } } },
+      {
+        OR: [
+          { boardAuthorizedByUserId: null },
+          {
+            boardAuthorizedByUserId: { not: me },
+            NOT: { boardAuthorizedByHousehold: { has: me } },
+            OR: [{ boardAuthorizedByHousehold: { isEmpty: false } }, { boardAuthorizedByUserId: { notIn: mates } }],
+          },
+        ],
+      },
     ],
   };
 }
