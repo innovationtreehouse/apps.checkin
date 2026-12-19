@@ -5,6 +5,7 @@
  * expense reads zero rows, and an expense in another bucket answers 404.
  */
 import { beforeEach, expect, it } from "vitest";
+import { qbKey } from "@checkin/quickbooks";
 import { describeDb } from "../helpers/db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, ORG } from "../helpers/seed";
 import { db } from "../../db";
@@ -57,6 +58,14 @@ describeDb("approver routes filter to the caller's buckets", () => {
     });
     as(APPROVER);
     expect(await call(expenses.detail, `/expenses/${expenseId}`, ids())).toMatchObject({ Expense: { id: expenseId }, ExpenseOutcomeNoticeView: null });
+  });
+
+  it("the bucket's approver is never sent the QuickBooks entry the drift check expects; finance is", async () => {
+    await db.expense.update({ where: { id: expenseId }, data: { qbMatchState: "CREATED", qbTxnId: "5000", qbTxnEntity: "Purchase", receiptDate: "2026-09-10" } });
+    as(APPROVER);
+    expect(await call(expenses.detail, `/expenses/${expenseId}`, ids())).toMatchObject({ Expense: { id: expenseId }, ExpenseExpectedQbEntry: null });
+    caller = principal(3, { isFinance: true });
+    expect(await call(expenses.detail, `/expenses/${expenseId}`, ids())).toMatchObject({ ExpenseExpectedQbEntry: { key: qbKey("expense", expenseId), txnDate: "2026-09-10" } });
   });
 
   it("the approver's owner-approval queue lists a line finance moved into their bucket", async () => {

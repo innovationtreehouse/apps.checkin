@@ -53,9 +53,9 @@ const expense = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function load(e: Record<string, unknown>, reasons: unknown[], extra: Record<string, unknown> = {}) {
+function load(e: Record<string, unknown>, reasons: unknown[], extra: Record<string, unknown> = {}, expected: unknown = null) {
   mockLoads = {
-    "/expenses/e1": { Expense: e, ExpenseQueueReason: reasons },
+    "/expenses/e1": { Expense: e, ExpenseQueueReason: reasons, ExpenseExpectedQbEntry: expected },
     "/expenses/e1/line-item-approvals": [],
     "/expenses/e1/signoffs": [],
     ...extra,
@@ -142,11 +142,20 @@ describe("the Reviews panel", () => {
     );
   });
 
+  const expected = { key: "expense:e1", amountCents: 1000, accounts: ["60"], vendorId: null, txnDate: "2026-10-01" };
+
   it("shows the posted and current values side by side", () => {
-    load(expense({ qbMatchState: "CREATED", flags: [drift] }), []);
+    load(expense({ qbMatchState: "CREATED", flags: [drift] }), [], {}, expected);
     wrap(<ExpenseDetailPage id="e1" />);
     expect(screen.getByRole("columnheader", { name: "Posted" })).toBeInTheDocument();
     expect(screen.getByRole("row", { name: "amount $10.00 $15.00" })).toBeInTheDocument();
+  });
+
+  it("shows the posted date beside a re-dated entry's date", () => {
+    const redated = { ...drift, detail: "date", observed: JSON.stringify({ date: "2026-10-05" }) };
+    load(expense({ qbMatchState: "CREATED", flags: [redated] }), [], {}, expected);
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.getByRole("row", { name: "date 2026-10-01 2026-10-05" })).toBeInTheDocument();
   });
 
   it("names a duplicate to void and a closed expense never posted, and hides a retired kind", () => {
