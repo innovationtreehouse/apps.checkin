@@ -197,13 +197,16 @@ Don't build the relay before the fleet needs it.
 
 ## 10. Open decisions
 
+**Decided:** each environment (dev, prod, ...) has its own dedicated monitoring
+Postgres and its own `MONITORING_DATABASE_URL` secret, so non-prod incidents never
+reach prod's outbox.
+
 - **CloudWatch-native vs SaaS (Datadog/Grafana/etc.) vs OpenTelemetry** as the standard —
   decide **before** replicating the pattern across 50 services; retrofitting is painful.
 - **Reserved concurrency = 1** is already a documented deployment requirement (prevents
   self-overlap; makes the reaper unambiguous).
 - Severity tiers, escalation, on-call rotation, and **alert-fatigue** controls (grouping,
   dedup) — these matter more at fleet scale than the metric choice.
-- Environment separation (dev/staging/prod) so non-prod noise doesn't page on-call.
 - Metric **cardinality budget** (per-store/per-order dimensions explode metric count/cost).
 - Tracing/correlation across multi-Lambda workflows (X-Ray / OTel; `correlationId` exists).
 - Runbook per alarm; ownership per service.

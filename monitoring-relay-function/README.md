@@ -46,7 +46,7 @@ accepted (an SNS FIFO topic + dedup id is the lever if duplicates ever become no
 | Env var | Purpose |
 | --- | --- |
 | `SNS_TOPIC_ARN` | topic all alerts publish to |
-| `MONITORING_DATABASE_URL` | dedicated monitoring Postgres (outbox) |
+| `MONITORING_DATABASE_URL` | dedicated monitoring Postgres (outbox), one per environment |
 | `MONITORING_ENV` | **required**, no default: `env` dimension, e.g. `prod` |
 | `MONITOR_NAME` | `service` dimension on the heartbeat + the unhealthy `serviceError` (default `monitoring-relay`) |
 | `RELAY_BATCH_LIMIT` | max rows per run (default 50) |
