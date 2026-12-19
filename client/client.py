@@ -777,7 +777,7 @@ def _roster_counts(visits, prior):
 
 
 def _overlay_pending(present, pending, arrivals=None):
-    """Apply undelivered scans (outbox.pending_rows(), scanned_at ASC) to a
+    """Apply undelivered scans (outbox.pending_rows(), in read order) to a
     presence set: the last intent per person wins. `arrivals` collects each
     queued IN's scan time."""
     for row in pending:
