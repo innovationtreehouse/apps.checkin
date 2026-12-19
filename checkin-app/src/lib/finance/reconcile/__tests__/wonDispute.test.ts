@@ -10,9 +10,11 @@ import prisma from '@/lib/prisma';
 import { clearWonDispute } from '@/lib/finance/reconcile/wonDispute';
 import { settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
 import { orderDisputesReturned } from '@/lib/shopifyRead/client';
+import { readLiveReversal } from '../liveOrder';
 
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleHouseholdBg: jest.fn() }));
 jest.mock('@/lib/shopifyRead/client', () => ({ orderDisputesReturned: jest.fn() }));
+jest.mock('../liveOrder', () => ({ readLiveReversal: jest.fn() }));
 jest.mock('@/lib/prisma', () => {
     const tx = {
         orgMembershipProcess: { findMany: jest.fn(), count: jest.fn(), update: jest.fn() },
@@ -53,6 +55,7 @@ beforeEach(() => {
     tx.paymentException.updateMany.mockResolvedValue({ count: 1 });
     tx.paymentException.findMany.mockResolvedValue([]);
     jest.mocked(orderDisputesReturned).mockResolvedValue(true);
+    jest.mocked(readLiveReversal).mockResolvedValue(null);
 });
 
 test('resolves the dispute, clears the row, unmarks the held application and settles its household', async () => {
@@ -133,6 +136,19 @@ describe('refuses, changing nothing', () => {
 
     it('a store whose payment records are not connected', async () => {
         jest.mocked(orderDisputesReturned).mockResolvedValue(null);
+        await expect(clearWonDispute(5, 7, 'won')).rejects.toMatchObject({ status: 503 });
+        nothingWritten();
+    });
+
+    it('an order the store shows refunded after the dispute', async () => {
+        jest.mocked(readLiveReversal).mockResolvedValue('REFUND');
+        await expect(clearWonDispute(5, 7, 'won')).rejects.toMatchObject({ status: 409 });
+        expect(readLiveReversal).toHaveBeenCalledWith('9');
+        nothingWritten();
+    });
+
+    it('a store that cannot be asked about the order', async () => {
+        jest.mocked(readLiveReversal).mockRejectedValue(new Error('down'));
         await expect(clearWonDispute(5, 7, 'won')).rejects.toMatchObject({ status: 503 });
         nothingWritten();
     });

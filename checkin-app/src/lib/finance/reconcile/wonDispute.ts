@@ -4,6 +4,7 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 import { lockOrgMembershipRows, lockProcessRows } from "@/lib/lockOrder";
 import { settleHouseholdBg } from "@/lib/membership/settleHouseholdBg";
 import { orderDisputesReturned } from "@/lib/shopifyRead/client";
+import { readLiveReversal } from "./liveOrder";
 import { REVERSAL_KINDS, lockOrderReversal, paidOnOrder, type PaymentExceptionKind } from "./exceptions";
 
 /** The order's reversal problems a won dispute settles: the chargeback itself and what it held back. */
@@ -16,9 +17,10 @@ const CLEARED_WITH: PaymentExceptionKind[] = ["CHARGEBACK", "REVERSED_BEFORE_ACT
  * Board's note; clears the order's ledger row; takes the reversal mark off the
  * applications paid on it; and sends a held application back through its
  * background-check settle, which activates it if the household still qualifies.
- * Refused unless the store's balance records show the disputed money returned, for a
- * ledger row first recorded as a refund or cancellation, and while the order has an
- * open refund or cancellation problem. Takes the locks recordReversal takes, in its
+ * Refused unless the store's balance records show the disputed money returned, while
+ * the store shows the order refunded or cancelled (the settle would block it again at
+ * once), for a ledger row first recorded as a refund or cancellation, and while the
+ * order has an open refund or cancellation problem. Takes the locks recordReversal takes, in its
  * order. Returns the ids of the applications it unmarked.
  */
 export async function clearWonDispute(exceptionId: number, actorId: number, note: string): Promise<number[]> {
@@ -29,6 +31,10 @@ export async function clearWonDispute(exceptionId: number, actorId: number, note
     const returned = await orderDisputesReturned(`gid://shopify/Order/${order}`);
     if (returned === null) throw new ServiceError(503, "The store's payment records are not connected, so the dispute's outcome cannot be checked.");
     if (!returned) throw new ServiceError(409, "The store's payment records do not show this dispute's money returned yet. Wait for the next sync, or check the dispute in Shopify.");
+    const live = await readLiveReversal(order).catch(() => {
+        throw new ServiceError(503, "The store could not be asked about this order. Try again shortly.");
+    });
+    if (live) throw new ServiceError(409, "The store shows this order refunded or cancelled, so the dispute's win does not release it. Record the refund instead.");
     const actor = personActor(actorId);
 
     const { unmarked, held } = await prisma.$transaction(async (tx) => {
