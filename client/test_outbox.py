@@ -51,7 +51,7 @@ class FakeState:
     def seed_from_attendance(self, att_data, pending=()):
         return
 
-    def take_local_close(self, participant_id):
+    def take_local_close(self, participant_id, read_at=None):
         return False
 
     def arm_local_close(self, participant_id, seconds, banner_html=None, wait_html=None):
@@ -60,7 +60,7 @@ class FakeState:
     def is_repeat_read(self, participant_id, read_at=None):
         return False
 
-    def in_close_wait(self, participant_id):
+    def in_close_wait(self, participant_id, read_at=None):
         return False
 
     def close_decision(self, participant_id):
