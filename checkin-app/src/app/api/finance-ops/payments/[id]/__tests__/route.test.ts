@@ -23,7 +23,11 @@ jest.mock('@/lib/shopifyRead/client', () => ({
         o.noteAttributes?.find((a) => a.key === key)?.value ?? null,
 }));
 
+jest.mock('@/lib/finance/reconcile/wonDispute', () => ({ clearWonDispute: jest.fn() }));
+
 import { PATCH } from '../route';
+import { ServiceError } from '@checkin/component-kit';
+import { clearWonDispute } from '@/lib/finance/reconcile/wonDispute';
 import prisma from '@/lib/prisma';
 import { ordersByLegacyIds } from '@/lib/shopifyRead/client';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
@@ -169,7 +173,9 @@ describe('PATCH /api/finance-ops/payments/[id] — request body', () => {
         ['malformed JSON', '{"action": "resolve"', 'Request body must be a JSON object'],
         ['a JSON null', 'null', 'Request body must be a JSON object'],
         ['a JSON array', '["resolve"]', 'Request body must be a JSON object'],
-        ['an unknown action', JSON.stringify({ action: 'delete' }), "action must be 'acknowledge' or 'resolve'"],
+        ['an unknown action', JSON.stringify({ action: 'delete' }), "action must be 'acknowledge', 'resolve' or 'dispute_won'"],
+        ['a won dispute with no note', JSON.stringify({ action: 'dispute_won' }), 'A won dispute needs a note saying how you know it was won'],
+        ['a won dispute with a blank note', JSON.stringify({ action: 'dispute_won', note: '  ' }), 'A won dispute needs a note saying how you know it was won'],
         ['a non-string note', JSON.stringify({ action: 'resolve', note: 42 }), 'note must be a string'],
     ])('refuses %s with a 400 and writes nothing', async (_label, body, message) => {
         const res = await callWithBody(body);
@@ -248,5 +254,34 @@ describe('PATCH /api/finance-ops/payments/[id] — status change and audit commi
         expect(res.status).toBe(500);
         expect(committed).toEqual([]);
         expect(prisma.paymentException.updateMany).not.toHaveBeenCalled();
+    });
+});
+
+describe('PATCH /api/finance-ops/payments/[id] — dispute won', () => {
+    const clear = jest.mocked(clearWonDispute);
+    const won = () => callWithBody(JSON.stringify({ action: 'dispute_won', note: ' Bank ruled for us on 12 Dec ' }));
+
+    beforeEach(() => {
+        clear.mockReset().mockResolvedValue([]);
+        exception.personId = 20;
+    });
+
+    it('clears the reversal with the trimmed note', async () => {
+        expect((await won()).status).toBe(200);
+        expect(clear).toHaveBeenCalledWith(5, ACTOR_ID, 'Bank ruled for us on 12 Dec');
+        expect(prisma.paymentException.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses one about the actor's own household before clearing anything", async () => {
+        exception.personId = 21;
+        expect((await won()).status).toBe(403);
+        expect(clear).not.toHaveBeenCalled();
+    });
+
+    it('answers a refusal with its status and message', async () => {
+        clear.mockRejectedValue(new ServiceError(409, 'This order was refunded or cancelled; only a dispute can be cleared.'));
+        const res = await won();
+        expect(res.status).toBe(409);
+        expect(await res.json()).toMatchObject({ error: 'This order was refunded or cancelled; only a dispute can be cleared.' });
     });
 });
