@@ -13,7 +13,7 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { lockFacility } from "@/lib/facilityLock";
 import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
 import { firstScheduledCloseAfter, nightlySchedule } from "@/lib/attendance/nightlySchedule";
-import { sendProblemsDigest, sinceLastDigest, type TonightLine } from "@/lib/problems";
+import { sendProblemsDigest, type TonightLine } from "@/lib/problems";
 import { unsignedRequestLines } from "@/lib/membership/signingExpiry";
 import { retryDueEmails, sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
@@ -266,7 +266,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         // 8. Tell the Board of each agreement request that crossed its expiry unsigned since the last nightly run.
         let unsignedRequests: number | null = null;
         try {
-            const lines = await unsignedRequestLines(await sinceLastDigest(runStartedAt));
+            const lines = await unsignedRequestLines(runStartedAt);
             tonight.push(...lines);
             unsignedRequests = lines.length;
         } catch (err) {

@@ -6,7 +6,8 @@ import { formatDate } from "@/lib/time";
 /** Days a signer has before the Zoho request expires; the request is created with this expiry. */
 export const CONTRACT_EXPIRATION_DAYS = 15;
 
-const EXPIRY_MS = CONTRACT_EXPIRATION_DAYS * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const EXPIRY_MS = CONTRACT_EXPIRATION_DAYS * DAY_MS;
 
 const DOCUMENT_LABEL: Record<AgreementDocument, string> = {
     MEMBERSHIP: "Membership agreement",
@@ -14,11 +15,26 @@ const DOCUMENT_LABEL: Record<AgreementDocument, string> = {
 };
 
 /**
- * A Board line for each open, unsigned request sent from the app whose expiry falls after
- * `from`, up to and including `to`. Consecutive nightly windows meet end to end, so each
- * request is listed on the one night it crosses. Names the addressee by name and id only.
+ * From the start of the last nightly run that completed, which reached this check, to the
+ * start of this one; the last 24 hours when none is recorded. A run that crashed earlier
+ * leaves its night to the next run, so consecutive windows meet end to end.
  */
-export async function unsignedRequestLines({ from, to }: { from: Date; to: Date }): Promise<{ text: string; board: true }[]> {
+async function sinceLastCompletedRun(runStartedAt: Date): Promise<{ from: Date; to: Date }> {
+    const previous = await prisma.cronRunLog.findFirst({
+        where: { job: "nightly", success: true, startedAt: { lt: runStartedAt } },
+        orderBy: { startedAt: "desc" },
+        select: { startedAt: true },
+    });
+    return { from: previous?.startedAt ?? new Date(runStartedAt.getTime() - DAY_MS), to: runStartedAt };
+}
+
+/**
+ * A Board line for each open, unsigned request sent from the app whose expiry falls in the
+ * window ending at `runStartedAt`, so each request is listed on the one night it crosses.
+ * Names the addressee by name and id only.
+ */
+export async function unsignedRequestLines(runStartedAt: Date): Promise<{ text: string; board: true }[]> {
+    const { from, to } = await sinceLastCompletedRun(runStartedAt);
     const [requests, timeZone] = await Promise.all([
         prisma.signingRequest.findMany({
             where: {

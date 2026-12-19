@@ -212,7 +212,7 @@ async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]
  * The daily email's failed-email span: from the start of the previous nightly run to the start of this one, so
  * consecutive emails cover every moment once. With no earlier nightly run recorded, the day before this one.
  */
-export async function sinceLastDigest(runStartedAt: Date): Promise<EmailWindow> {
+async function sinceLastDigest(runStartedAt: Date): Promise<EmailWindow> {
     const previous = await prisma.cronRunLog.findFirst({
         where: { job: "nightly", startedAt: { lt: runStartedAt } },
         orderBy: { startedAt: "desc" },

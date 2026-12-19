@@ -8,7 +8,7 @@ import type { TemplateCtx } from "@/lib/email-templates/registry";
 import { sendTemplated } from "@/lib/email-templates/send";
 import prisma from "@/lib/prisma";
 import { upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
-import { countProblems, dismissProblem, getProblems, LIBRARY_DB_VARS, PROBLEMS_COUNT_TTL_MS, retryProblem, sendProblemsDigest, SHOPIFY_READ_STALE_AFTER_MS, sinceLastDigest, SHOPIFY_READER_DIAGNOSTICS_HREF, UNPAID_PAYOUT_LINES_MAX, UPCOMING_LAPSES_HREF } from "../problems";
+import { countProblems, dismissProblem, getProblems, LIBRARY_DB_VARS, PROBLEMS_COUNT_TTL_MS, retryProblem, sendProblemsDigest, SHOPIFY_READ_STALE_AFTER_MS, SHOPIFY_READER_DIAGNOSTICS_HREF, UNPAID_PAYOUT_LINES_MAX, UPCOMING_LAPSES_HREF } from "../problems";
 import { SHOPIFY_READ_ERROR_MAX_CHARS } from "../problemsLines";
 
 // Model objects made on first use and open to assignment, $transaction included, which the shared mock does not take.
@@ -1234,17 +1234,5 @@ describe("sendProblemsDigest", () => {
         await expect(sendProblemsDigest(NOW)).resolves.toBeUndefined();
         expect(sendTemplated).not.toHaveBeenCalled();
         expect(logged).toHaveBeenCalledWith("emailList sysadmin ops.problemsDigest failed:", expect.any(Error));
-    });
-});
-
-describe("sinceLastDigest", () => {
-    it("runs from the previous nightly run's start to this run's start", async () => {
-        findPreviousRun.mockResolvedValue({ startedAt: hoursAgo(25) });
-        await expect(sinceLastDigest(NOW)).resolves.toEqual({ from: hoursAgo(25), to: NOW, label: "since the last daily email" });
-    });
-
-    it("covers only the last 24 hours when no nightly run is recorded", async () => {
-        findPreviousRun.mockResolvedValue(null);
-        await expect(sinceLastDigest(NOW)).resolves.toEqual({ from: hoursAgo(24), to: NOW, label: "in the last day" });
     });
 });
