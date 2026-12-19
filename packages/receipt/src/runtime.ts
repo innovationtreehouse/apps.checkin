@@ -118,6 +118,7 @@ export const inertProblemDismissals: ReceiptProblemDismissals = {
 /** Knows no org time zone: writes the UTC day. */
 export const inertOrgDates: ReceiptOrgDates = {
   day: async (at) => at.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" }),
+  today: async () => new Date().toISOString().slice(0, 10),
 };
 
 export const inertOcr: OcrProvider = {

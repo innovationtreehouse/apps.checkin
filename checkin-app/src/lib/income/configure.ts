@@ -193,5 +193,12 @@ export function configureRuntime(): void {
     classes: classSource(),
     savedClasses,
     alerts,
+    orgDay,
   });
+}
+
+/** The YYYY-MM-DD day `at` falls on in the org's display time zone. */
+async function orgDay(at: Date): Promise<string> {
+  const [{ calendarDayIn }, { resolveDisplayTimezone }] = await Promise.all([import("@/lib/time"), import("@/lib/appSettings")]);
+  return calendarDayIn(at, await resolveDisplayTimezone()).toISOString().slice(0, 10);
 }
