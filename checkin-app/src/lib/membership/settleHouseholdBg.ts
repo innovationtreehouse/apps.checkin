@@ -283,8 +283,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     if (STAMPS.includes(status)) {
         const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, bgClearedAt: null, ...fromWhere(status) }, data: { bgClearedAt: now } });
         if (!count) return { steps };
-        // Reviewers' Volunteer Family ticks are written when they are made; only the designation allowlist is applied here.
-        await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, false);
+        await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, ACTOR);
         await record({ status }, { bgCleared: true, reason: "household qualifies on its people's checks" });
         return { steps: [...steps, "cleared"], advanceExternal: status === "PENDING_EXTERNAL_ACTION" };
     }
@@ -298,7 +297,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
             data: { bgClearedAt: now, status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now },
         });
         if (!count) return { steps };
-        await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, false);
+        await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, ACTOR);
         await record({ status }, { status: "PENDING_EXTERNAL_ACTION", bgCleared: true, reason: `household qualifies on its people's checks; ${paid ? "paid but " : ""}the agreement is unsigned` });
         return { steps: [...steps, "cleared"] };
     }
@@ -316,7 +315,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
         // A joining application's activation makes the household a member again, which takes back a "won't renew" note.
         if (process.kind === "INITIAL") await clearNotRenewingInTx(tx, orgMembershipId, ACTOR, `joining application #${processId} activated`);
     }
-    await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, false);
+    await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, ACTOR);
     await record({ status }, { status: to, bgCleared: true, reason: "household qualifies on its people's checks", ...(refunded ? { refundedOrder: true } : {}) });
     const clearance: ClearanceOutcome = refunded
         ? { status: to, activated: false, processId, householdId: null, isInitial: false, refunded: { shopifyOrderId: process.shopifyOrderId! } }

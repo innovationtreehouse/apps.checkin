@@ -185,6 +185,8 @@ describe('Membership settings + volunteer designations API', () => {
         expect(delRes.status).toBe(200);
         const after = await prisma.volunteerDesignation.findUnique({ where: { id: designation.id } });
         expect(after).toBeNull();
+        const audit = await prisma.auditLog.findFirst({ where: { tableName: 'VolunteerDesignation', action: 'DELETE', affectedEntityId: designation.id, actorId: boardId } });
+        expect(audit?.oldData).toEqual({ email: `vol-${TAG}@example.com` });
     });
 
     it("shows an existing member's household and sets isVolunteerFamily only on confirm", async () => {
