@@ -4,7 +4,11 @@ import { initDb, prisma } from "../../db";
 import * as categories from "../../routes/categories";
 import * as subcategories from "../../routes/subcategories";
 import { resolveOrCreateCategory, resolveOrCreateSubcategory } from "../../services/categoryService";
+import { allocateAndInsertItem, createItem, resolveItemContext } from "../../services/itemService";
+import { allocateNextProvisionalGtin, approveProvisionalProposal, createProvisionalItem } from "../../services/provisionalGtinService";
+import { buildGtin13 } from "../../lib/gtin";
 import type { CatalogRouteCtx } from "../../contract";
+import type { Prisma } from "../../generated/prisma/client";
 
 const call = (method: string, body: object, id?: number): CatalogRouteCtx => ({
   req: new Request("http://test/catalog", { method, body: JSON.stringify(body) }),
@@ -121,5 +125,41 @@ describeDb("an active subcategory's number and name belong to one subcategory", 
     await prisma.subcategory.create({ data: { name: "Bolts", number: 5, categoryId: other.id } });
     await subcategories.create(call("POST", { name: "Bolts", number: 5, categoryId }));
     expect(await active()).toMatchObject([{ name: "Bolts", number: 5 }]);
+  });
+});
+
+describeDb("a Part ID carries its category's current letter", () => {
+  let categoryId: number;
+  let subcategoryId: number;
+  beforeEach(async () => {
+    categoryId = (await prisma.category.create({ data: { name: "Cat", letter: "A" } })).id;
+    subcategoryId = (await prisma.subcategory.create({ data: { name: "Sub", number: 1, categoryId } })).id;
+  });
+  const widget = () => ({ name: "Widget", categoryId, subcategoryId, usageBehavior: "Durable" as const });
+  const reletteredToK = (tx: Prisma.TransactionClient) => tx.category.update({ where: { id: categoryId }, data: { letter: "K" } });
+
+  it("a create racing a letter change takes the new letter", async () => {
+    const result = await racing(reletteredToK, () => createItem(widget()));
+    expect(result).toMatchObject({ status: "fulfilled", value: { gtin13: buildGtin13("K", 1, 1) } });
+  });
+
+  it("an approval racing a letter change takes the new letter", async () => {
+    const { gtin13 } = await allocateNextProvisionalGtin();
+    const proposal = await createProvisionalItem({
+      provisionalGtin13: gtin13, orgId: "org-1", orgName: "Org One", localUserId: 1, proposedName: "Widget",
+      proposedCategoryId: categoryId, proposedSubcategoryId: subcategoryId, proposedUsageBehavior: "Durable",
+    });
+    const result = await racing(reletteredToK, () => approveProvisionalProposal(proposal.id, 1, {}));
+    expect(result).toMatchObject({ status: "fulfilled", value: { realGtin13: buildGtin13("K", 1, 1) } });
+  });
+
+  it("a letter change racing a create gets a 409", async () => {
+    const ctx = await resolveItemContext(widget());
+    const result = await racing(
+      (tx) => allocateAndInsertItem(ctx, tx),
+      () => categories.update(call("PUT", { name: "Cat", letter: "K" }, categoryId)),
+    );
+    expect(result).toMatchObject(conflict);
+    expect(await prisma.category.findUniqueOrThrow({ where: { id: categoryId } })).toMatchObject({ letter: "A" });
   });
 });
