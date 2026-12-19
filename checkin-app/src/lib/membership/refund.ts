@@ -1,7 +1,7 @@
 import prisma from "@/lib/prisma";
 import type { OrgMembershipProcess } from "@/generated/prisma/client";
 import { ReviewError, applicantHousehold } from "@/lib/membership/review";
-import { DENY_CLOSE_REASON, fromWhere, refundLandsIn } from "@/lib/membership/lifecycle";
+import { DENY_CLOSE_REASON, fromWhere, isStoredStatus, refundLandsIn, type StoredStatus } from "@/lib/membership/lifecycle";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { personActor, systemActor, type AuditActor } from "@/lib/auditActor";
 import { lockProcessRows } from "@/lib/lockOrder";
@@ -55,7 +55,7 @@ async function recordStoreRefund(
 ): Promise<boolean> {
     const process = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, include: { orgMembership: { select: { status: true } } } });
     if (!process || !applies(process)) return false;
-    if (process.shopifyOrderId !== shopifyOrderId || !process.paidAt || !refundLandsIn(process.status)) return false;
+    if (process.shopifyOrderId !== shopifyOrderId || !process.paidAt || !landingOf(process.status)) return false;
     try {
         await applyRefund(process, systemActor(STORE_REFUND_ACTOR), `Store refund on order ${shopifyOrderId}`);
         return true;
@@ -66,9 +66,14 @@ async function recordStoreRefund(
     }
 }
 
+/** Where a refund lands the application, from the step it stores. */
+function landingOf(stored: OrgMembershipProcess["status"]): StoredStatus | null {
+    return isStoredStatus(stored) ? refundLandsIn(stored) : null;
+}
+
 async function applyRefund(process: OrgMembershipProcess, actor: AuditActor, reason: string) {
     if (!process.paidAt) throw new ReviewError("wrong_phase", "This application has no payment recorded.");
-    const to = refundLandsIn(process.status);
+    const to = landingOf(process.status);
     if (!to) throw new ReviewError("wrong_phase", "A refund can only be recorded on a paid application that has not become a membership.");
 
     return prisma.$transaction(async (tx) => {

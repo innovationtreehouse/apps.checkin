@@ -37,6 +37,7 @@ import {
     HOUSEHOLD_CLOSABLE_STATUSES,
     REFUND_LANDS_IN,
     refundLandsIn,
+    isStoredStatus,
     refundableApplication,
     RESTORABLE_STATUSES,
     LEGACY_REOPEN_STATUSES,
@@ -259,8 +260,8 @@ describe('isLegalTransition covers the declared edges', () => {
     // Owner ruling 2026-11-07: a refund applies at every paid step that never became a
     // membership, and lands in that step unpaid; a rejection is never erased.
     test('record refund applies to every open step, keeps each in place but a clearance wait, and never unblocks', () => {
-        for (const st of openProcess.statuses as readonly ProcessStatus[]) {
-            expect(refundLandsIn(st)).toBe(st === 'PENDING_BG_CLEARANCE' || st === 'PENDING_REFUND' ? 'PENDING_PAYMENT' : st);
+        for (const st of ALL_STATUSES.filter(isStoredStatus).filter((s) => openProcess.has({ status: s }))) {
+            expect(refundLandsIn(st)).toBe(st === 'PENDING_BG_CLEARANCE' ? 'PENDING_PAYMENT' : st);
         }
         expect(refundLandsIn('ACTIVE')).toBeNull();
         expect(refundLandsIn('ARCHIVED')).toBeNull();
@@ -271,12 +272,12 @@ describe('isLegalTransition covers the declared edges', () => {
 
     test('a refund on a denied household closes the application from every refundable step', () => {
         const closes = TRANSITIONS.filter((t) => t.event === 'recordRefund' && t.to === 'ARCHIVED').map((t) => t.from);
-        expect(closes.sort()).toEqual(Object.keys(REFUND_LANDS_IN).sort());
+        expect(closes.sort()).toEqual([...Object.keys(REFUND_LANDS_IN), 'PENDING_REFUND'].sort());
     });
 
     test('Record refund is offered on a paid row exactly where a refund lands somewhere', () => {
         for (const st of ALL_STATUSES) {
-            expect(refundableApplication.has({ status: st, paidAt: true })).toBe(refundLandsIn(st) !== null);
+            expect(refundableApplication.has({ status: st, paidAt: true })).toBe(isStoredStatus(st) ? refundLandsIn(st) !== null : true);
             expect(refundableApplication.has({ status: st, paidAt: false })).toBe(false);
         }
         expect(refundableApplication.where).toEqual({ status: { in: [...openProcess.statuses] }, paidAt: { not: null } });
@@ -329,10 +330,10 @@ describe('a paid application owed a refund (PENDING_REFUND)', () => {
         expect(refundableApplication.where.status).toEqual({ in: expect.arrayContaining(['PENDING_REFUND']) });
     });
 
-    test('a recorded refund lands it unpaid at payment, which the refund then closes from', () => {
-        expect(refundLandsIn('PENDING_REFUND')).toBe('PENDING_PAYMENT');
+    test('lands by the step it is held at, never by a fixed step, and its refund closes it', () => {
+        expect(isStoredStatus('PENDING_REFUND')).toBe(false);
+        expect(Object.keys(REFUND_LANDS_IN)).not.toContain('PENDING_REFUND');
         expect(TRANSITIONS.filter((t) => t.from === 'PENDING_REFUND').map((t) => [t.to, t.event])).toEqual([['ARCHIVED', 'recordRefund']]);
-        expect(RESTORABLE_STATUSES.has(refundLandsIn('PENDING_REFUND') ?? 'ACTIVE')).toBe(true);
     });
 
     test('a refund-owed renewal is under way', () => {

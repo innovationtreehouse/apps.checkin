@@ -118,6 +118,14 @@ export const LEGACY_STATUSES: readonly ProcessStatus[] = ["RENEWAL_PENDING_BG"];
 /** Statuses only the generated `derivedStatus` holds: no row stores one. */
 export const DERIVED_ONLY_STATUSES: readonly ProcessStatus[] = ["PENDING_REFUND"];
 
+/** A step a row can store: every status but the derived-only PENDING_REFUND. */
+export type StoredStatus = Exclude<ProcessStatus, "PENDING_REFUND">;
+
+/** Whether `status` is a step a row can store. */
+export function isStoredStatus(status: ProcessStatus): status is StoredStatus {
+    return status !== "PENDING_REFUND";
+}
+
 // ── In-flight sets: ONE source per kind ───────────────────────────────
 // Feeds the conditional `updateMany`/`findFirst` guards AND the index-parity test
 // (each partial unique index's `WHERE status IN (…)` must equal these). Callers
@@ -402,12 +410,11 @@ export const DENY_CLOSE_REASON = "household denied";
  * recorded. The background check is untouched. Every step keeps its place, unpaid,
  * except PENDING_BG_CLEARANCE, which only means "paid, check outstanding", so it
  * returns to PENDING_PAYMENT. BLOCKED stays BLOCKED: a refund never erases a rejection.
- * PENDING_REFUND, which only means "paid, refund owed", lands in PENDING_PAYMENT the
- * same way; its household is denied, so the refund closes it from there.
+ * Keyed by stored step only: a refund-owed row lands by the step it is held at.
  * ACTIVE and ARCHIVED are absent: a membership's fee is not refunded here, and a
  * closed application is never paid.
  */
-export const REFUND_LANDS_IN: Readonly<Partial<Record<ProcessStatus, ProcessStatus>>> = {
+export const REFUND_LANDS_IN: Readonly<Partial<Record<StoredStatus, StoredStatus>>> = {
     INTAKE: "INTAKE",
     PENDING_EXTERNAL_ACTION: "PENDING_EXTERNAL_ACTION",
     PENDING_BG_REVIEW: "PENDING_BG_REVIEW",
@@ -416,17 +423,22 @@ export const REFUND_LANDS_IN: Readonly<Partial<Record<ProcessStatus, ProcessStat
     BLOCKED: "BLOCKED",
     PENDING_RENEWAL: "PENDING_RENEWAL",
     RENEWAL_PENDING_BG: "RENEWAL_PENDING_BG",
-    PENDING_REFUND: "PENDING_PAYMENT",
-} satisfies Record<Exclude<ProcessStatus, "ACTIVE" | "ARCHIVED">, ProcessStatus>;
+} satisfies Record<Exclude<StoredStatus, "ACTIVE" | "ARCHIVED">, StoredStatus>;
 
-/** Where a recorded refund leaves an application at `status`, or null when no refund applies. */
-export function refundLandsIn(status: ProcessStatus): ProcessStatus | null {
-    return REFUND_LANDS_IN[status] ?? null;
+/** Where a recorded refund leaves an application stored at `held`, or null when no refund applies. */
+export function refundLandsIn(held: StoredStatus): StoredStatus | null {
+    return REFUND_LANDS_IN[held] ?? null;
 }
 
-/** A paid application the board can "Record refund" on: paid, at a step `REFUND_LANDS_IN` names. */
+/** The stored steps `REFUND_LANDS_IN` names: the steps a refund applies at. */
+const REFUNDABLE_STORED: readonly StoredStatus[] = ALL_STATUSES.filter(isStoredStatus).filter((s) => refundLandsIn(s) !== null);
+
+/**
+ * A paid application the board can "Record refund" on: paid, at a step `REFUND_LANDS_IN`
+ * names, or owed a refund.
+ */
 export const refundableApplication = defineStateSet<Where>()({
-    statuses: Object.keys(REFUND_LANDS_IN) as ProcessStatus[],
+    statuses: [...REFUNDABLE_STORED, "PENDING_REFUND"],
     flags: { paidAt: true },
 });
 
@@ -512,15 +524,14 @@ export const TRANSITIONS: readonly Transition<TState, string, ProcessKind>[] = [
     { from: "BLOCKED", to: "PENDING_BG_CLEARANCE", event: "boardResetReview", actor: "board", guardSite: "review.ts boardResetReview: process FOR UPDATE + COI (legacy household row, paid and signed)", legacy: true },
     { from: "BLOCKED", to: "PENDING_EXTERNAL_ACTION", event: "boardResetReview", actor: "board", guardSite: "review.ts boardResetReview: process FOR UPDATE + COI (legacy household row, unsigned, or unpaid with its check not started)", legacy: true },
     // Refund recorded by the board, or by a denied household's store refund: money undone, background check untouched. Every
-    // other step only loses paidAt (flag-only, no status edge). On a DENIED household the application closes instead,
-    // and a PENDING_REFUND row is always a DENIED household's, so its refund only closes it.
-    ...ALL_STATUSES.flatMap((from): Transition<TState, string, ProcessKind>[] => {
+    // other step only loses paidAt (flag-only, no status edge). On a DENIED household the application closes instead.
+    ...ALL_STATUSES.filter(isStoredStatus).flatMap((from): Transition<TState, string, ProcessKind>[] => {
         const to = refundLandsIn(from);
-        return to && to !== from && from !== "PENDING_REFUND"
+        return to && to !== from
             ? [{ from, to, event: "recordRefund", actor: "board/sysadmin", guardSite: "refund.ts OrgMembership FOR UPDATE (not DENIED) + updateMany CAS (paidAt set) + COI for a person" }]
             : [];
     }),
-    ...(Object.keys(REFUND_LANDS_IN) as ProcessStatus[]).map(
+    ...REFUNDABLE_STORED.map(
         (from): Transition<TState, string, ProcessKind> => ({
             from,
             to: "ARCHIVED",
@@ -530,6 +541,8 @@ export const TRANSITIONS: readonly Transition<TState, string, ProcessKind>[] = [
             ...(from === "RENEWAL_PENDING_BG" ? { legacy: true } : {}),
         }),
     ),
+    // A refund-owed row is always a DENIED household's, so its refund closes it.
+    { from: "PENDING_REFUND", to: "ARCHIVED", event: "recordRefund", actor: "board/sysadmin, or a store refund on a DENIED household", guardSite: "refund.ts OrgMembership FOR UPDATE (DENIED) + updateMany CAS (paidAt set) + COI for a person" },
     // Close application — unpaid steps only
     { from: "RENEWAL_PENDING_BG", to: "ARCHIVED", event: "archiveApplication", actor: "board", guardSite: "archive.ts updateMany CAS (status read, paidAt null) + COI", legacy: true },
     ...ARCHIVABLE_STATUSES.map(
