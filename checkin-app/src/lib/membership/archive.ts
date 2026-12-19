@@ -1,4 +1,4 @@
-import type { OrgMembershipProcess } from "@/generated/prisma/client";
+import type { CloseReason, OrgMembershipProcess, OrgMembershipProcessKind } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { ReviewError, applicantHousehold, reviewHouseholds, throwIfMoved, wrongPersonClosedAt } from "@/lib/membership/review";
@@ -10,8 +10,12 @@ import { personActor, type AuditActor } from "@/lib/auditActor";
 import { type DbClient, type TxClient } from "@/lib/db-client";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { lockProcessRows } from "@/lib/lockOrder";
-import { applicationYear, liveMembershipYear, membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
+import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
+import { membershipYearEnded, membershipYearLabel, reopenYearRefusal } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
+import { closePlanRequest, lockPaymentRows, markPayingRowRefundOwed } from "@/lib/membership/paymentRows";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");
@@ -77,7 +81,10 @@ export async function archiveApplication(processId: number, actorId: number) {
     if (refusal) throw new ReviewError("wrong_phase", refusal);
     await throwIfHoldsRejection(prisma, process);
 
+    const isReview = process.kind === "PERSON_BG";
     const closed = await prisma.$transaction(async (tx) => {
+        // A check review's close moves its households' gates, whose writer takes their membership rows first.
+        if (isReview) await lockAndFindDeniedHousehold(tx, households);
         await lockAndAssertNoConflict(tx, process, households, actorId, "close");
         // Under attest()'s process lock: a reject and a Board reset since the read leave the
         // status as read but hold a rejection, which the status CAS below cannot see.
@@ -85,9 +92,10 @@ export async function archiveApplication(processId: number, actorId: number) {
         await throwIfHoldsRejection(tx, process);
         // CAS on the status just read, still unpaid: a payment or a status change since
         // the read refuses instead of closing a paid or blocked row.
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere(process.status), paidAt: null },
-            data: { status: "ARCHIVED", archivedFromStatus: process.status, stageEnteredAt: new Date(), isPaymentPlanRequested: false },
+            data: { status: "ARCHIVED", archivedFromStatus: process.status, stageEnteredAt: now, isPaymentPlanRequested: false, archivedAt: now, archivedReason: boardCloseReason(process.kind) },
         });
         if (count !== 1) {
             // A concurrent close of this application won; it wrote the audit row and settles.
@@ -95,6 +103,9 @@ export async function archiveApplication(processId: number, actorId: number) {
             if (now?.status === "ARCHIVED") return false;
             throw new ReviewError("wrong_phase", "This application changed while you were looking at it. Reload and try again.");
         }
+        await closePlanRequest(tx, processId, "WITHDRAWN", { decidedBy: actorId, decidedAt: now, reason: null });
+        await copySigningToRequests(tx, [processId], "BOARD");
+        if (isReview) await refreshCheckGates(tx, households);
         await tx.auditLog.create({
             data: {
                 ...personActor(actorId),
@@ -117,6 +128,12 @@ export async function archiveApplication(processId: number, actorId: number) {
 }
 
 const HOUSEHOLD_KINDS = ["INITIAL", "RENEWAL"] as const;
+
+/** Why the Board's close closed a row: a household application's is the Board's, a check review's is the review's; an agreement row records none. */
+function boardCloseReason(kind: OrgMembershipProcessKind): CloseReason | null {
+    if (kind === "PERSON_BG") return "REVIEW_CLOSED";
+    return (HOUSEHOLD_KINDS as readonly string[]).includes(kind) ? "BOARD" : null;
+}
 
 /** What a close's audit row carries when the household was denied at the close: a denial's close, a refund's, or a restore's. */
 const DENIAL_CLOSE_MARKS: readonly (readonly ["reason" | "closeReason", string])[] = [
@@ -145,6 +162,17 @@ export function countOpenApplications(tx: TxClient, orgMembershipId: number) {
     return tx.orgMembershipProcess.count({ where: { orgMembershipId, kind: { in: [...HOUSEHOLD_KINDS] }, ...openProcess.where } });
 }
 
+/** A denial's paid open applications owe their refund: the application and its paying row record when. */
+async function markRefundsOwed(tx: TxClient, processIds: number[]) {
+    const now = new Date();
+    for (const processId of processIds) {
+        const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, paidAt: { not: null }, refundOwedAt: null }, data: { refundOwedAt: now } });
+        if (count === 0) continue;
+        await lockPaymentRows(tx, processId);
+        await markPayingRowRefundOwed(tx, processId, now);
+    }
+}
+
 /** The reason on the audit row of each application a household close closes. */
 const HOUSEHOLD_CLOSE_REASON = {
     deny: DENY_CLOSE_REASON,
@@ -170,15 +198,26 @@ export async function closeHouseholdApplications(
         throw new ReviewError("wrong_phase", "This household has an application with a payment recorded. Refund it in Shopify and record the refund first, then archive the household.");
     }
     const closing = open.filter((p) => !p.paidAt);
+    if (action === "deny") await markRefundsOwed(tx, open.filter((p) => p.paidAt).map((p) => p.id));
     if (action === "archive" && closing.some((p) => !(HOUSEHOLD_CLOSABLE_STATUSES as readonly string[]).includes(p.status))) {
         throw new ReviewError("wrong_phase", "This household has an application at a step an archive cannot close. Resolve that application first, then archive the household.");
     }
     for (const p of closing) {
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: p.id, ...fromWhere(p.status), paidAt: null },
-            data: { status: "ARCHIVED", archivedFromStatus: p.status, stageEnteredAt: new Date(), isPaymentPlanRequested: false },
+            data: {
+                status: "ARCHIVED",
+                archivedFromStatus: p.status,
+                stageEnteredAt: now,
+                isPaymentPlanRequested: false,
+                archivedAt: now,
+                archivedReason: action === "deny" ? "DENIAL" : "BOARD",
+            },
         });
         if (count !== 1) throw new ReviewError("wrong_phase", "An application in this household changed while you were acting on it. Reload and try again.");
+        await closePlanRequest(tx, p.id, "WITHDRAWN", { decidedBy: actor, decidedAt: now, reason: null });
+        await copySigningToRequests(tx, [p.id]);
         await tx.auditLog.create({
             data: {
                 ...actor,
@@ -202,7 +241,7 @@ export async function closeHouseholdApplications(
 async function reopenRefusal(tx: TxClient, process: OrgMembershipProcess, householdId: number | null, boundary: Date | null | undefined, today: Date): Promise<string | null> {
     const yearRefusal = process.kind === "PERSON_AGREEMENT"
         ? agreementYearRefusal(process.membershipYear, boundary, today)
-        : reopenYearRefusal(process.kind, applicationYear(process, boundary), boundary, today);
+        : reopenYearRefusal(process.kind, process.membershipYear, boundary, today);
     if (yearRefusal) return yearRefusal;
 
     const membership = householdId == null ? null : await tx.orgMembership.findUnique({ where: { householdId }, select: { status: true } });
@@ -304,17 +343,13 @@ export async function unarchiveApplication(processId: number, actorId: number) {
             if (refusal) throw new ReviewError("wrong_phase", refusal);
             const forgotRequest = householdId != null && process.zohoEnvelopeId != null && process.contractSignedAt == null
                 && await deniedSinceClose(tx, processId, householdId);
-            // A row closed with a payment and no year gets the year its payment falls in, as a payment stamps it.
-            const paidYear = process.paidAt && process.appliesToYear == null && (HOUSEHOLD_KINDS as readonly string[]).includes(process.kind)
-                ? liveMembershipYear(settings?.orgMembershipYearBoundary, process.paidAt)
-                : null;
-            const yearFill = paidYear == null ? {} : { appliesToYear: paidYear };
-
             const { count } = await tx.orgMembershipProcess.updateMany({
                 where: { id: processId, ...fromWhere("ARCHIVED") },
-                data: { status: target, archivedFromStatus: null, stageEnteredAt: new Date(), ...yearFill, ...(forgotRequest ? FORGET_SIGNING_REQUEST : {}) },
+                data: { status: target, archivedFromStatus: null, stageEnteredAt: new Date(), archivedAt: null, archivedReason: null, ...(forgotRequest ? FORGET_SIGNING_REQUEST : {}) },
             });
             if (count !== 1) return null; // a concurrent reopen won; it wrote the audit row
+            await copySigningToRequests(tx, [processId]);
+            await refreshCheckGates(tx, [householdId]);
             await tx.auditLog.create({
                 data: {
                     ...personActor(actorId),
@@ -322,7 +357,7 @@ export async function unarchiveApplication(processId: number, actorId: number) {
                     tableName: "OrgMembershipProcess",
                     affectedEntityId: processId,
                     oldData: { status: "ARCHIVED", ...(forgotRequest ? { zohoEnvelopeId: process.zohoEnvelopeId, zohoActionId: process.zohoActionId, zohoSignerPersonId: process.zohoSignerPersonId } : {}) },
-                    newData: { status: target, unarchived: true, ...yearFill, ...(forgotRequest ? { ...FORGET_SIGNING_REQUEST, reason: "household denied since close" } : {}) },
+                    newData: { status: target, unarchived: true, ...(forgotRequest ? { ...FORGET_SIGNING_REQUEST, reason: "household denied since close" } : {}) },
                 },
             });
             return { forgotRequest };

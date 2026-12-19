@@ -14,6 +14,7 @@ import { POST } from '@/app/api/scan/route';
 import prisma from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('@/lib/auth', () => ({
     authenticateRequest: jest.fn(),
@@ -226,8 +227,8 @@ describe('POST /api/scan — household standing never refuses a badge', () => {
         const personIds = [lapsedId, contactlessId];
         await prisma.visit.deleteMany({ where: { personId: { in: personIds } } });
         await prisma.rawBadgeLog.deleteMany({ where: { personId: { in: personIds } } });
-        await fixtureClient.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: householdIds } } } });
-        await fixtureClient.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: householdIds } } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         await prisma.emergencyContact.deleteMany({ where: { householdId: { in: householdIds } } });
         await prisma.person.deleteMany({ where: { id: { in: personIds } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });

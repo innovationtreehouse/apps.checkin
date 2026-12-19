@@ -16,6 +16,8 @@ import { attest, boardResetReview } from '@/lib/membership/review';
 import { archiveApplication, closeHouseholdApplications, lockOpenApplications, unarchiveApplication } from '@/lib/membership/archive';
 import { personActor } from '@/lib/auditActor';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
@@ -39,7 +41,7 @@ describe('payment-plan request ends when the application moves on', () => {
         await prisma.person.update({ where: { id: adult.id }, data: { isHouseholdLead: true } });
         const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE', isVolunteerFamily: false } });
         const process = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date(), isPaymentPlanRequested: true, ...fields },
+            data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), isPaymentPlanRequested: true, ...fields },
         });
         return { processId: process.id, householdId: household.id, orgMembershipId: membership.id, adultId: adult.id };
     }
@@ -69,8 +71,8 @@ describe('payment-plan request ends when the application moves on', () => {
         const processIds = processes.map((p) => p.id);
         await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: processIds } } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         const people = await prisma.person.findMany({ where: { householdId: { in: ids } }, select: { id: true } });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: people.map((p) => p.id) } } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });

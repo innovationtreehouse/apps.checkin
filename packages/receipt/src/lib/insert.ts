@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { db } from "../db";
+import { db, type Db, type Tx } from "../db";
 import type { Prisma } from "../generated/prisma/client";
 import { audit, type Actor } from "../repositories/receipt";
 import { ServiceError } from "@checkin/component-kit";
+import { create } from "@checkin/lifecycle";
+import { receiptMachine, type ReceiptStart } from "../workflows/receipt.machine";
 import type { ReceiptLimits } from "./limits";
 import { deleteStoredFiles, receiptFileKey, sha256Hex } from "./fileStorage";
 import { fileStore } from "../runtime";
@@ -26,7 +28,7 @@ export interface NewLine {
   lineNumber?: number;
 }
 
-export function toLineRows(lines: NewLine[]): Prisma.ReceiptLineItemCreateWithoutReceiptInput[] {
+export function toLineRows(lines: NewLine[]): Omit<Prisma.ReceiptLineItemCreateWithoutReceiptInput, "auditLogs">[] {
   return lines.map((li, i) => ({
     lineNumber: li.lineNumber ?? i + 1,
     description: li.description,
@@ -44,11 +46,9 @@ export interface NewReceipt {
   actor: Actor;
   file: Buffer;
   mimeType: string;
-  core?: Omit<
-    Prisma.ReceiptUncheckedCreateInput,
-    "id" | "orgId" | "uploadedByUserId" | "fileKey" | "fileSize" | "fileHash" | "mimeType" | "details" | "lineItems" | "auditLogs"
-  >;
-  detail: Omit<Prisma.ReceiptDetailUncheckedCreateWithoutReceiptInput, "orgId">;
+  core?: Omit<Prisma.ReceiptCreateManyInput, "id" | "orgId" | "uploadedByUserId" | "fileKey" | "fileSize" | "fileHash" | "mimeType">;
+  /** The details row; `state` is the machine's create state the receipt starts in. */
+  detail: Omit<Prisma.ReceiptDetailUncheckedCreateWithoutReceiptInput, "orgId" | "state" | "stage"> & { state: ReceiptStart };
   lines: NewLine[];
   auditAction: string;
   /** Enforce the daily upload limits for this insert (every upload; the FINANCE import has its own caps). */
@@ -56,7 +56,7 @@ export interface NewReceipt {
   /** A mailed receipt: the per-person count is of the person's own mailed receipts only, against this limit. */
   mailLimit?: number;
   /** Runs inside the insert's transaction, so a failure rolls the receipt back with it. */
-  afterInsert?: (tx: Prisma.TransactionClient, id: string) => Promise<unknown>;
+  afterInsert?: (tx: Tx, id: string) => Promise<unknown>;
 }
 
 /**
@@ -110,7 +110,7 @@ async function removingFilesOnFailure<T>(keys: string[], work: () => Promise<T>)
   }
 }
 
-async function insertInto(tx: Prisma.TransactionClient, id: string, fileKey: string, r: NewReceipt): Promise<void> {
+async function insertInto(tx: Tx, id: string, fileKey: string, r: NewReceipt): Promise<void> {
   const fileHash = sha256Hex(r.file);
   if (r.limits) await enforceUploadLimits(tx, r.orgId, r.actor.id, r.file.length, r.limits, r.mailLimit);
   await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${`${r.orgId}:${fileHash}`}, 0))`;
@@ -124,10 +124,11 @@ async function insertInto(tx: Prisma.TransactionClient, id: string, fileKey: str
       fileSize: r.file.length,
       fileHash,
       mimeType: r.mimeType,
-      details: { create: { ...r.detail, orgId: r.orgId } },
       lineItems: { create: toLineRows(r.lines) },
     },
   });
+  const { state, ...detail } = r.detail;
+  await create(tx, receiptMachine, { ...detail, id, orgId: r.orgId }, state);
   await audit(tx, id, r.actor, { action: r.auditAction });
   await r.afterInsert?.(tx, id);
 }
@@ -137,7 +138,7 @@ async function insertInto(tx: Prisma.TransactionClient, id: string, fileKey: str
  * so concurrent requests cannot all pass the same check; it is taken before the file-hash lock.
  */
 async function enforceUploadLimits(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   orgId: string,
   personId: number,
   bytes: number,
@@ -149,7 +150,7 @@ async function enforceUploadLimits(
 }
 
 async function checkUploadLimits(
-  client: Prisma.TransactionClient | typeof db,
+  client: Tx | Db,
   orgId: string,
   personId: number,
   bytes: number,

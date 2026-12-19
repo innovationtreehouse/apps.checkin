@@ -16,11 +16,13 @@ import {
     requestBelowWhere,
     SIGNING_KINDS,
 } from "@/lib/membership/agreementVersions";
-import { householdsOwingResign, peopleOwingResign } from "@/lib/membership/agreementResign";
+import { peopleOwingResign } from "@/lib/membership/agreementResign";
+import { householdsOwingResign } from "@/lib/membership/householdResign";
 import { createKva, KVA_KIND } from "@/lib/membership/keyVolunteerProcess";
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 import { fromWhere, openProcess } from "@/lib/membership/lifecycle";
-import { currentAgreementSince, openPersonAgreement, personLatestPaidYear } from "@/lib/membership/personAgreementTriggers";
+import { openPersonAgreement, personLatestPaidYear } from "@/lib/membership/personAgreementTriggers";
 
 /**
  * The Board adopts the next version of an agreement, or changes the minimum version
@@ -375,16 +377,18 @@ async function cancelRequests(tx: TxClient, open: Awaited<ReturnType<typeof requ
         const closes = CLOSES_ON_CANCEL.includes(process.kind);
         if (closes && process.status !== "PENDING_EXTERNAL_ACTION") continue;
         const where = { id: process.id, contractSignedAt: null, zohoEnvelopeId: process.zohoEnvelopeId, agreementVersion: process.agreementVersion };
+        const now = new Date();
         const { count: changed } = closes
             ? await tx.orgMembershipProcess.updateMany({
                   where: { ...where, ...fromWhere("PENDING_EXTERNAL_ACTION") },
-                  data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+                  data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
               })
             : await tx.orgMembershipProcess.updateMany({
                   where,
                   data: { zohoEnvelopeId: null, zohoActionId: null, zohoSignerPersonId: null, agreementVersion: null, agreementSha256: null, signatureSource: null },
               });
         if (changed !== 1) continue;
+        await copySigningToRequests(tx, [process.id], "SUPERSEDED");
         count++;
         await recordAudit(tx, actor, {
             action: "EDIT",
@@ -444,6 +448,7 @@ async function openHouseholdResigns(tx: TxClient, minimum: number, locked: Reado
         const created = await tx.orgMembershipProcess.create({
             data: { kind: "MEMBERSHIP_RESIGN", orgMembershipId: household.orgMembershipId, status: "PENDING_EXTERNAL_ACTION", membershipYear },
         });
+        await copySigningToRequests(tx, [created.id]);
         await recordAudit(tx, actor, {
             action: "CREATE",
             tableName: "OrgMembershipProcess",
@@ -456,15 +461,14 @@ async function openHouseholdResigns(tx: TxClient, minimum: number, locked: Reado
 }
 
 /**
- * Opens a fresh agreement for each adult whose own signature this membership year is
- * below `minimum`, through the same guard the nightly trigger uses. Runs after the
+ * Opens a fresh agreement for each adult whose own signature for their household's
+ * latest paid year is below `minimum`, through the same guard the nightly trigger uses. Runs after the
  * adoption commits; anyone it misses is opened by the nightly trigger.
  */
 async function openPersonAgreementsBelow(minimum: number, actorId: number): Promise<number> {
     const today = await orgToday(new Date());
-    const since = await currentAgreementSince(today);
     let opened = 0;
-    for (const person of await peopleOwingResign(prisma, minimum, since)) {
+    for (const person of await peopleOwingResign(prisma, minimum)) {
         if (person.requestOpen) continue;
         try {
             const year = await personLatestPaidYear(person.personId);

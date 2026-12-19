@@ -17,6 +17,8 @@ import { getServerSession } from 'next-auth/next';
 import * as shopify from '@/lib/shopify/discounts';
 import { verifyCheckout } from '@/lib/programs/checkoutSignature';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -70,8 +72,8 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         const householdIds = people.map((p) => p.householdId);
         if (householdIds.length) {
             const memberships = await prisma.orgMembership.findMany({ where: { householdId: { in: householdIds } }, select: { id: true } });
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: { in: memberships.map((m) => m.id) } } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: { in: memberships.map((m) => m.id) } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         }
         await fixtureClient.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
@@ -117,7 +119,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         settledHouseholdId = settled.householdId;
         const settledMembership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: settledHouseholdId } });
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: settledMembership.id, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: boundary.getUTCFullYear() },
+            data: { orgMembershipId: settledMembership.id, kind: 'RENEWAL', membershipYear: boundary.getUTCFullYear(), status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: boundary.getUTCFullYear() },
         });
 
         // A youth in the settled household — not its lead.
@@ -142,7 +144,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
             data: {
                 appliesToYear: boundary.getUTCFullYear() - 1,
                 startAt: new Date('2026-01-01'),
-                name: `Covered Prog ${TAG}`, phase: 'UPCOMING', endAt: coveredEndAt,
+                ...fixtureProgramName(`Covered Prog ${TAG}`), phase: 'UPCOMING', endAt: coveredEndAt,
                 shopifyVariantId: 'dev-mock-variant-discount-code-covered',
                 orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000,
             },
@@ -153,7 +155,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
             data: {
                 appliesToYear: boundary.getUTCFullYear(),
                 startAt: new Date('2026-01-01'),
-                name: `Uncovered Prog ${TAG}`, phase: 'UPCOMING', endAt: uncoveredEndAt,
+                ...fixtureProgramName(`Uncovered Prog ${TAG}`), phase: 'UPCOMING', endAt: uncoveredEndAt,
                 shopifyVariantId: 'dev-mock-variant-discount-code-uncovered',
                 orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000,
             },
@@ -165,7 +167,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         const statedEarlier = await prisma.program.create({
             data: {
                 startAt: new Date('2026-01-01'),
-                name: `Stated Earlier Prog ${TAG}`, phase: 'UPCOMING', endAt: uncoveredEndAt,
+                ...fixtureProgramName(`Stated Earlier Prog ${TAG}`), phase: 'UPCOMING', endAt: uncoveredEndAt,
                 appliesToYear: boundary.getUTCFullYear() - 1,
                 shopifyVariantId: 'dev-mock-variant-discount-code-stated-earlier',
                 orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000,
@@ -289,7 +291,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
             data: {
                 appliesToYear: boundary.getUTCFullYear() - 1,
                 startAt: new Date('2026-01-01'),
-                name: `Ended Prog ${TAG}`, phase: 'FINISHED', endAt: coveredEndAt,
+                ...fixtureProgramName(`Ended Prog ${TAG}`), phase: 'FINISHED', endAt: coveredEndAt,
                 shopifyVariantId: 'dev-mock-variant-discount-code-ended',
                 orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000,
                 participants: { create: { personId: unsettledPersonId, status: 'PENDING' } },

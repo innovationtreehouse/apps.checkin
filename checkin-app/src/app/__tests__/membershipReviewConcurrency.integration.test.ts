@@ -12,6 +12,7 @@ import { attest, ReviewError } from '@/lib/membership/review';
 import { normalizeAuditData } from '@/lib/auditPayload';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -52,8 +53,8 @@ async function wipe() {
     if (ids.length) {
         const processes = { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] };
         await prisma.backgroundCheckAttestation.deleteMany({ where: { process: processes } });
-        await prisma.orgMembershipProcess.deleteMany({ where: processes });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: processes });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
     }

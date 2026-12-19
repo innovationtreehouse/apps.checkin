@@ -18,7 +18,7 @@ import { householdWithMembership } from "@/lib/household/archived";
 import { unarchiveOnSignIn } from "@/lib/household/archiveAction";
 import { withAuroraResumeRetry } from "@/lib/auroraResumeRetry";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
-import { mintPersonId } from "@/lib/person/mintId";
+import { createPersonInHousehold, deletePerson } from "@/lib/person/householdCommands";
 import { nameWrite } from "@/lib/person/name";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { systemActor } from "@/lib/auditActor";
@@ -86,18 +86,14 @@ export async function createParticipantWithHousehold(data: {
     return withTx(db, async (tx) => {
         if (data.email) await removeAliasesForSignInEmail(tx, data.email, systemActor("system:google-sign-in"), "first_sign_in");
         const household = await tx.household.create({
-            data: { name: data.name?.trim() || data.email?.trim() || "Household" },
+            data: { name: data.name?.trim() || "Household" },
         });
-        const participant = await tx.person.create({
-            data: {
-                ...data,
-                id: await mintPersonId(tx),
-                householdId: household.id,
-                // ponytail: last manufactured name in the tree — a
-                // provider/flow that supplies no name must not block sign-in; the
-                // member can fix it later in their profile.
-                name: nameWrite(data.name) ?? nameWrite(data.email?.split("@")[0]) ?? "Member",
-            },
+        const participant = await createPersonInHousehold(tx, household.id, {
+            ...data,
+            // ponytail: last manufactured name in the tree — a
+            // provider/flow that supplies no name must not block sign-in; the
+            // member can fix it later in their profile.
+            name: nameWrite(data.name) ?? nameWrite(data.email?.split("@")[0]) ?? "Member",
         });
         await addFoundingHouseholdLead(tx, household.id, participant.id);
         return participant;
@@ -150,7 +146,7 @@ const patchedAdapter = {
     },
 
     deleteUser: async (id: string) => {
-        await prisma.person.delete({ where: { id: toDbId(id) } });
+        await deletePerson(prisma, toDbId(id));
     },
 
     // The crash this whole boundary exists to prevent: the stock linkAccount

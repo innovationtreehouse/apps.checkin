@@ -406,8 +406,6 @@ export function orgEventStep<E, S extends "duplicate" | "skipped" = never>(step:
 
 export interface OrgEventSweep<E> {
   limit: number;
-  /** Events recorded as failed, oldest first. */
-  failed: E[];
   /** The page of the org's events after an id, oldest first. Empty ends the read. */
   readPage(afterId: number): Promise<E[]>;
   idOf(event: E): number;
@@ -429,16 +427,12 @@ export interface OrgEventSweepResult {
   needsAlert: boolean;
 }
 
-/** The part of a run's cap that failed events may take ahead of new ones, so they can't starve them. */
-const RETRY_FIRST_SHARE = 0.1;
-
 /**
- * Catch-up sweep: retries a small share of the failed events, pages through all the org's events
- * and consumes those not in the ledger, then retries more failed events with the cap left. Reading
- * from the start means no event is missed however late it committed or however many later ids were
- * received. What stays undone is retried on the next run: an event that can't be recorded counts as
- * failed and, with no ledger row, is read again. A capped run that made progress drains itself on
- * later runs, so it needs no alert, and a retry that fails again only stays failed in the ledger.
+ * Catch-up sweep: pages through all the org's events and consumes those not in the ledger, so a
+ * failed event, which has a ledger row, waits for a person's retry. Reading from the start means no
+ * event is missed however late it committed or however many later ids were received. What stays
+ * undone is read again on the next run: an event that can't be recorded counts as failed and has no
+ * ledger row. A capped run that made progress drains itself on later runs, so it needs no alert.
  */
 export async function sweepOrgEvents<E>(sweep: OrgEventSweep<E>): Promise<OrgEventSweepResult> {
   const counts: Record<OrgEventOutcome, number> = { processed: 0, duplicate: 0, failed: 0, skipped: 0 };
@@ -450,16 +444,10 @@ export async function sweepOrgEvents<E>(sweep: OrgEventSweep<E>): Promise<OrgEve
       return "failed";
     }
   };
-  const retry = async (events: E[]) => {
-    for (const event of events) counts[await consume(event)]++;
-  };
-  const firstRetries = sweep.failed.slice(0, Math.ceil(sweep.limit * RETRY_FIRST_SHARE));
-  await retry(firstRetries);
-
   let unprocessed = 0;
   let unreadable = false;
   let notConnected = false;
-  let budget = sweep.limit - firstRetries.length;
+  let budget = sweep.limit;
   let newlyFailed = 0;
   try {
     // ponytail: rereads the org's whole event history daily; keep a low-water mark if it reaches millions.
@@ -487,10 +475,6 @@ export async function sweepOrgEvents<E>(sweep: OrgEventSweep<E>): Promise<OrgEve
     else unreadable = true;
     sweep.onUnreadable(err);
   }
-
-  const laterRetries = sweep.failed.slice(firstRetries.length, firstRetries.length + budget);
-  await retry(laterRetries);
-  unprocessed += sweep.failed.length - firstRetries.length - laterRetries.length;
 
   const needsAlert = newlyFailed > 0 || unreadable || (unprocessed > 0 && counts.processed === 0);
   return { counts, newlyFailed, unprocessed, unreadable, notConnected, needsAlert };

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { MEMBERSHIP_OPS_ADMIN_ROLES } from '@/lib/nav/sections/membershipOps';
-import { Button, Stack, Text, TextInput } from '@mantine/core';
+import { Button, Group, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { clearError, errorMessage, LoadError, showError, showSuccess } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
@@ -13,7 +13,7 @@ import { useOrgTime } from '@/components/TimezoneProvider';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { householdQueryMatcher, personQueryMatcher } from "@/lib/searchId";
-import type { GrantYear, Household, PendingGrant } from './households';
+import { householdName, type GrantYear, type Household, type PendingGrant } from './households';
 import { HouseholdsTable } from './HouseholdsTable';
 import { StatusReasonModal, type PendingStatusAction, type StatusAction } from './StatusReasonModal';
 import { GrantModal } from './GrantModal';
@@ -39,7 +39,10 @@ export default function AdminHouseholdsPage() {
   const today = orgToday();
   const router = useRouter();
 
-  const { data, error, reload } = useLoad<{ households: Household[]; grantYears?: GrantYear[]; renewalProductMissing?: string | null }>(ready ? '/api/membership-ops/households' : null);
+  const [showArchived, setShowArchived] = useState(false);
+  const { data, error, reload } = useLoad<{ households: Household[]; grantYears?: GrantYear[]; renewalProductMissing?: string | null }>(
+    ready ? `/api/membership-ops/households${showArchived ? '?includeArchived=1' : ''}` : null,
+  );
   const households = data?.households ?? [];
   // The year in progress and, inside the renewal window, the coming year.
   const [yearInProgress, comingYear] = data?.grantYears ?? [];
@@ -146,12 +149,10 @@ export default function AdminHouseholdsPage() {
     return <PageLoader />;
   }
 
-  // An unnamed household is listed as "Household #id", so that is what its name
-  // has to match on.
   const matchesHousehold = householdQueryMatcher(filter);
   const matchesPerson = personQueryMatcher(filter);
   const filtered = households.filter((h) =>
-    matchesHousehold({ id: h.id, name: h.name || `Household #${h.id}` }) ||
+    matchesHousehold({ id: h.id, name: householdName(h) }) ||
     (h.householdMembers?.some(matchesPerson) ?? false)
   );
 
@@ -167,12 +168,20 @@ export default function AdminHouseholdsPage() {
 
       {error && <LoadError what="the households" message={error} onRetry={reload} />}
 
-      <TextInput
-        placeholder="Filter by household or person name, email, or ID"
-        value={filter}
-        onChange={(e) => setFilter(e.currentTarget.value)}
-        maw={400}
-      />
+      <Group>
+        <TextInput
+          placeholder="Filter by household or person name, email, or ID"
+          value={filter}
+          onChange={(e) => setFilter(e.currentTarget.value)}
+          maw={400}
+          flex={1}
+        />
+        <Switch
+          label="Show archived households"
+          checked={showArchived}
+          onChange={(e) => setShowArchived(e.currentTarget.checked)}
+        />
+      </Group>
 
       {data && <HouseholdsTable
         filtered={filtered}

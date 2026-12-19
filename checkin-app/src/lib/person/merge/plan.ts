@@ -2,6 +2,7 @@ import type { Person, PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import type { AuthenticatedUser } from "@/types/auth";
 import { KIND_TO_MIRROR } from "@/lib/roles";
 import { bgSubjectKey, householdMembershipStatus, membershipMergeBlock, roleMergeBlock } from "./guard";
+import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from "./mergeRefusalCodes";
 
 // Fields eligible for a per-field conflict radio: both sides non-null and different.
 // `image` auto-backfills only (never a radio) so it's a separate list below.
@@ -22,8 +23,10 @@ const VALID_CHOICE_KEYS: readonly string[] = [...CONFLICT_FIELDS, IDENTITY_CHOIC
 export type MergeFields = Pick<Person, "name" | "phone" | "dateOfBirth" | "image" | "email" | "googleId" | "emailVerified" | "lastBackgroundCheck" | "lastWaiverSign">
     & Partial<Pick<Person, "emailUndeliverableAt">>;
 export type FieldChoices = Partial<Record<string, 'keep' | 'merge'>>;
+/** The keeper's columns a merge writes. */
+export type KeeperUpdate = Partial<Pick<Person, "name" | "phone" | "dateOfBirth" | "image" | "email" | "googleId" | "emailVerified" | "emailUndeliverableAt" | "lastBackgroundCheck" | "lastWaiverSign">>;
 export type Collision = { type: string; message: string };
-export type MergeRefusal = { status: 400 | 403 | 404 | 409; error: string; collisions?: Collision[] };
+export type MergeRefusal = { status: 400 | 403 | 404 | 409; error: string; code?: string; collisions?: Collision[] };
 
 const SUBJECT_INCLUDE = {
     programParticipants: { include: { program: { select: { name: true } } } },
@@ -142,18 +145,21 @@ export function roleMirrors(held: Set<PersonRoleKind>): Record<string, boolean> 
  * resolved as ONE unit (email + googleId + emailVerified), and the newer-date
  * auto-pick for the two compliance dates (never a radio).
  */
-export function resolveKeeperUpdate(keep: MergeFields, merge: MergeFields, choices: FieldChoices): Record<string, unknown> {
-    const data: Record<string, unknown> = {};
+export function resolveKeeperUpdate(keep: MergeFields, merge: MergeFields, choices: FieldChoices): KeeperUpdate {
+    const data: KeeperUpdate = {};
+    const adopt = <K extends keyof KeeperUpdate>(field: K, value: KeeperUpdate[K]) => {
+        data[field] = value;
+    };
 
     for (const field of AUTO_BACKFILL_FIELDS) {
         const keepVal = keep[field];
         const mergeVal = merge[field];
         if (field !== 'image' && valuesConflict(keepVal, mergeVal)) {
             const choice = choices[field] ?? 'keep';
-            if (choice === 'merge') data[field] = mergeVal;
+            if (choice === 'merge') adopt(field, mergeVal);
             // 'keep' -> no write, keeper's existing value stands.
         } else if (isEmpty(keepVal) && !isEmpty(mergeVal)) {
-            data[field] = mergeVal;
+            adopt(field, mergeVal);
         }
     }
 
@@ -204,7 +210,7 @@ export function subjectRefusal(keep: KeepSubject, merge: MergeSubject, actor: Au
     const householdOthersCount = merge.household?.householdMembers.filter(p => p.id !== merge.id).length || 0;
 
     if (merge.isHouseholdLead && householdOthersCount > 0) {
-        return { status: 400, error: "Cannot merge: the to-be-deleted participant is the lead of a household with other members." };
+        return { status: 400, error: "Cannot merge: the to-be-deleted participant is the lead of a household with other members.", code: HOUSEHOLD_LEAD_WITH_OTHERS_CODE };
     }
 
     // The count of people who would still be left to use the household's membership.
@@ -340,7 +346,7 @@ export function parseFieldChoices(keep: MergeFields, merge: MergeFields, raw: un
 }
 
 /** The keeper's update, refused when it would leave the survivor with no way to sign in. */
-export function planKeeperUpdate(keep: MergeFields, merge: MergeFields, choices: FieldChoices): { data: Record<string, unknown> } | { error: string } {
+export function planKeeperUpdate(keep: MergeFields, merge: MergeFields, choices: FieldChoices): { data: KeeperUpdate } | { error: string } {
     const data = resolveKeeperUpdate(keep, merge, choices);
     const finalEmail = 'email' in data ? data.email : keep.email;
     const finalGoogleId = 'googleId' in data ? data.googleId : keep.googleId;

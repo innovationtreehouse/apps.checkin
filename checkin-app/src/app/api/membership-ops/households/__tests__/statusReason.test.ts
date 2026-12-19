@@ -81,7 +81,7 @@ describe.each(ACTIONS)("POST $action", ({ action, body, message }) => {
     it("records the trimmed reason on the status change", async () => {
         const res = await post({ ...body, reason: "  payment lapsed  " });
         expect(res.status).toBe(200);
-        expect(statusChange).toHaveBeenCalledWith(expect.anything(), HOUSEHOLD, 7, action, expect.objectContaining({ reason: "payment lapsed" }));
+        expect(statusChange).toHaveBeenCalledWith(expect.anything(), HOUSEHOLD, { id: 7 }, action, expect.objectContaining({ reason: "payment lapsed" }));
     });
 });
 

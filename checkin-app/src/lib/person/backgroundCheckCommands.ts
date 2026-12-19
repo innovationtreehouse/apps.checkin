@@ -1,0 +1,23 @@
+/**
+ * Every write of a person's `lastBackgroundCheck`: a review's clearance, and a
+ * merge's keeper update, which takes the newer date along with the other columns
+ * the merge keeps. Each writes through {@link people}, the one writer of the
+ * column. The caller owns the locks, the audit row and every follow-on.
+ */
+import type { TxClient } from "@/lib/db-client";
+import { ownedDelegate } from "@/lib/lifecycle/machine";
+import type { KeeperUpdate } from "@/lib/person/merge/plan";
+
+/** The one writer of a person's check date. */
+const people = (tx: TxClient) => ownedDelegate(tx, "Person");
+
+/** Records person `personId`'s background check as cleared at `clearedAt`. */
+export async function recordBackgroundCheck(tx: TxClient, personId: number, clearedAt: Date): Promise<void> {
+    await people(tx).update({ where: { id: personId }, data: { lastBackgroundCheck: clearedAt } });
+}
+
+/** Writes a merge's keeper update, whose check date is the newer of the two people's. An empty update writes nothing. */
+export async function applyKeeperUpdate(tx: TxClient, keepId: number, data: KeeperUpdate): Promise<void> {
+    if (Object.keys(data).length === 0) return;
+    await people(tx).update({ where: { id: keepId }, data });
+}

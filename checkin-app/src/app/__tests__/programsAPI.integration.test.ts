@@ -14,6 +14,9 @@ import { classifications } from '@/security/generated/classifications';
 import { ORG_DOMAIN } from '@/lib/config';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 // Mock NextAuth
@@ -77,10 +80,10 @@ describe('Programs API Integration Tests', () => {
         // Create mock programs
         await prisma.program.createMany({
             data: [
-                { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Public API Test Program', phase: 'RUNNING', orgMemberOnly: false, minAge: 10, maxAge: 18, leadMentorNotificationSettings: { notifyRsvp: true } },
-                { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Draft API Test Program', phase: 'PLANNING', orgMemberOnly: false, leadMentorId: leadId },
-                { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Member Only API Test Program', phase: 'RUNNING', orgMemberOnly: true },
-                { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Public Member Only API Test Program', phase: 'RUNNING', orgMemberOnly: true, publiclyVisible: true }
+                { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Public API Test Program'), phase: 'RUNNING', orgMemberOnly: false, minAge: 10, maxAge: 18, leadMentorNotificationSettings: { notifyRsvp: true } },
+                { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Draft API Test Program'), phase: 'PLANNING', orgMemberOnly: false, leadMentorId: leadId },
+                { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Member Only API Test Program'), phase: 'RUNNING', orgMemberOnly: true },
+                { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Public Member Only API Test Program'), phase: 'RUNNING', orgMemberOnly: true, publiclyVisible: true }
             ]
         });
     });
@@ -176,7 +179,7 @@ describe('Programs API Integration Tests', () => {
                              orgMembership: {
                                  create: {
                                      status: 'NONE',
-                                     processes: { create: { kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', paidAt: new Date() } },
+                                     processes: { create: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', paidAt: new Date() } },
                                  },
                              },
                          },
@@ -196,8 +199,8 @@ describe('Programs API Integration Tests', () => {
                  const orgMemberOnly = programs.find((p: { name?: string }) => p.name === 'Member Only API Test Program');
                  expect(orgMemberOnly).toBeDefined();
              } finally {
-                 await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: paidPending.householdId } } });
-                 await prisma.orgMembership.deleteMany({ where: { householdId: paidPending.householdId } });
+                 await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: paidPending.householdId } } });
+                 await deleteMembershipsWithDependents(fixtureClient, { householdId: paidPending.householdId });
                  await prisma.person.delete({ where: { id: paidPending.id } });
              }
         });

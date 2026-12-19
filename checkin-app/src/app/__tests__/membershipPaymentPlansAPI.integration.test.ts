@@ -23,6 +23,8 @@ import { setMembershipYearBoundary, snapshotBoardSettings } from '@/test-helpers
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { REGISTRY } from '@/lib/email-templates/registry';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 
@@ -77,6 +79,7 @@ describe('Membership payment-plan routes', () => {
             data: {
                 orgMembershipId: m.id,
                 kind: 'INITIAL',
+                membershipYear: TEST_MEMBERSHIP_YEAR,
                 status: opts.status ?? 'PENDING_PAYMENT',
                 contractSignedAt: new Date(),
                 bgClearedAt: new Date(),
@@ -92,8 +95,8 @@ describe('Membership payment-plan routes', () => {
         const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }

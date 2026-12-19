@@ -4,12 +4,14 @@ import { orgToday } from "@/lib/appSettings";
 import { personActor } from "@/lib/auditActor";
 import { calculateAge } from "@/lib/time";
 import { backgroundCheckProvider } from "@/lib/membership/background-check/manual-adapter";
-import { checkValidForApplication } from "@/lib/membership/checkStanding";
+import { checkValidForApplication, checkValidForLiveYear } from "@/lib/membership/checkStanding";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { advanceExternalIfComplete, ExternalError } from "@/lib/membership/external";
 import { fromWhere, openProcess, personBgOpen } from "@/lib/membership/lifecycle";
 import { notifyReviewers } from "@/lib/membership/review";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 /**
  * "Check started": someone marks that a person's background check was started in
@@ -55,11 +57,11 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
         prisma.person.findUnique({ where: { id: subjectPersonId }, select: { id: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true } }),
     ]);
     if (!actor) throw new ExternalError("not_found", "Person not found.");
-    const privileged = actor.isSysadmin || actor.isBoardMember;
+    const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
     // Only the Board and sysadmins learn whether an id exists; anyone else is told only that they may not mark it.
-    if (!subject) throw privileged ? new ExternalError("not_found", "Person not found.") : notAllowed();
+    if (!subject) throw isSysAdminOrBoard ? new ExternalError("not_found", "Person not found.") : notAllowed();
     const leadsSubjectHousehold = actor.isHouseholdLead && actor.householdId !== null && actor.householdId === subject.householdId;
-    if (actor.id !== subject.id && !leadsSubjectHousehold && !privileged) throw notAllowed();
+    if (actor.id !== subject.id && !leadsSubjectHousehold && !isSysAdminOrBoard) throw notAllowed();
     const now = new Date();
     if (isKnownMinor(subject, await orgToday(now))) throw new ExternalError("wrong_phase", "A person under 18 is never background-checked.");
 
@@ -94,6 +96,7 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
                 },
             });
             emails.push(...await notifyReviewers(tx));
+            await refreshCheckGates(tx, [subject.householdId]);
             return { processId: created.id, stamped: true, settles: true };
         }
 
@@ -116,6 +119,7 @@ export async function markCheckStarted(subjectPersonId: number, actorId: number)
         } else if (fillsHousehold) {
             await tx.orgMembershipProcess.updateMany({ where: { id: review.id, requestedForHouseholdId: null }, data: { requestedForHouseholdId: subject.householdId } });
         }
+        await refreshCheckGates(tx, [subject.householdId]);
         return { processId: review.id, stamped: count === 1, settles: true };
     });
 
@@ -163,10 +167,10 @@ export async function checkStartedRows(callerId: number): Promise<CheckStartedRo
     const app = caller.householdId === null ? null : await prisma.orgMembershipProcess.findFirst({
         where: { orgMembership: { householdId: caller.householdId }, kind: { in: ["INITIAL", "RENEWAL"] }, ...openProcess.where },
         orderBy: { id: "desc" },
-        select: { appliesToYear: true, membershipYear: true, createdAt: true },
+        select: { id: true, kind: true, appliesToYear: true, membershipYear: true },
     });
     const [threshold, flagged] = await Promise.all([
-        checkValidForApplication(app ?? { appliesToYear: null, membershipYear: null, createdAt: today }),
+        app ? checkValidForApplication(app) : checkValidForLiveYear(today),
         prisma.orgMembershipProcess.findMany({
             where: { kind: "PERSON_BG", ...personBgOpen.where, OR: startedReviewsWhere(people.map((p) => p.id), caller.householdId) },
             select: { subjectPersonId: true },

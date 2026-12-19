@@ -18,6 +18,8 @@ import type * as Guard from '@/lib/household/archiveGuard';
 import { PrismaPg } from '@prisma/adapter-pg';
 import type * as FixtureClientModule from '@/lib/dev/fixtureClient';
 import { PrismaClient } from '@/generated/prisma/client';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
@@ -66,7 +68,7 @@ async function archivedHousehold() {
 async function program() {
     const now = new Date();
     const p = await prisma.program.create({
-        data: { name: `Program ${TAG}`, startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), enrollmentStatus: 'OPEN' },
+        data: { ...fixtureProgramName(`Program ${TAG}`), startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), enrollmentStatus: 'OPEN' },
     });
     programIds.push(p.id);
     return p;
@@ -112,12 +114,12 @@ afterAll(async () => {
     const reviewIds = reviews.map((r) => r.id);
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: reviewIds } } });
     await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: reviewIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { OR: [{ id: { in: reviewIds } }, { orgMembership: { householdId: { in: householdIds } } }] } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { OR: [{ id: { in: reviewIds } }, { orgMembership: { householdId: { in: householdIds } } }] } });
     await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.program.deleteMany({ where: { id: { in: programIds } } });
     await prisma.personRole.deleteMany({ where: { personId: { in: personIds } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await withArchivedHouseholds((tx) => tx.household.deleteMany({ where: { id: { in: householdIds } } }));
     await restoreBoardSettings();

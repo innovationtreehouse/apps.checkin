@@ -26,6 +26,8 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // The reviewer ping is exercised (notifyReviewers) but must not hit Resend.
@@ -65,7 +67,7 @@ async function makePerson(slug: string, householdId: number, data: Partial<{ dat
     });
 }
 async function attachToProgram(slug: string, personId: number) {
-    const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `${TAG} ${slug} program` } });
+    const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} ${slug} program`) } });
     await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
     return program.id;
 }
@@ -103,8 +105,8 @@ async function cleanup() {
     await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
     await prisma.programVolunteer.deleteMany({ where: { programId: { in: progIds } } });
     await prisma.program.deleteMany({ where: { id: { in: progIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: pids } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: pids } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { OR: [{ householdId: { in: ids } }, { id: { in: peopleIds } }] } });
     await prisma.household.deleteMany({ where: { id: { in: [...ids, ...peopleHhIds] } } });
 }

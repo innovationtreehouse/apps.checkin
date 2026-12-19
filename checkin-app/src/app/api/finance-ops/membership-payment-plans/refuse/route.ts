@@ -5,6 +5,7 @@ import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { fromWhere } from "@/lib/membership/lifecycle";
+import { closePlanRequest } from "@/lib/membership/paymentRows";
 
 // Denies a pending membership scholarship / payment-plan request — the sibling
 // of POST /api/finance-ops/membership-payment-plans (approve). It is finance's
@@ -67,6 +68,9 @@ export const POST = withAuth(
                     where: { id: processId, isPaymentPlanRequested: true, ...fromWhere('PENDING_PAYMENT') },
                     data: { isPaymentPlanRequested: false },
                 });
+                if (count === 1) {
+                    await closePlanRequest(tx, processId, "REFUSED", { decidedBy: auth.type === 'session' ? auth.user.id : null, decidedAt: new Date(), reason: null });
+                }
                 if (count === 1 && auth.type === 'session') {
                     await tx.auditLog.create({
                         data: {

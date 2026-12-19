@@ -4,8 +4,10 @@ import type { DbClient, TxClient } from "@/lib/db-client";
 import { fromWhere, personBgOpen } from "@/lib/membership/lifecycle";
 import { KVA_KIND, findSignedCurrentKva } from "@/lib/membership/keyVolunteerProcess";
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
+import { copySigningToRequests, moveSigningRequestPeople } from "@/lib/membership/signingRequestCopy";
 import { disputingReviews, loadCheckReviews } from "@/lib/membership/checkStanding";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
@@ -19,6 +21,8 @@ import { anyMergedAway } from "@/lib/person/archivedPeople";
 import { isBlankEmail, leadsUnfinishedProgram, LEADER_EMAIL_REQUIRED, LEADER_NEEDS_EMAIL } from "@/lib/programs/leaderEligibility";
 import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
+import { applyKeeperUpdate } from "@/lib/person/backgroundCheckCommands";
+import { deletePerson } from "@/lib/person/householdCommands";
 import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
 import {
     KEEP_INCLUDE,
@@ -32,6 +36,7 @@ import {
     subjectRefusal,
     type FieldChoices,
     type KeepSubject,
+    type KeeperUpdate,
     type MergeRefusal,
     type MergeSubject,
 } from "./plan";
@@ -63,7 +68,7 @@ const CHANGED_WHILE_MERGING: MergeRefusal = {
     error: "Cannot merge: one of these participants changed while merging. Reload and try again.",
 };
 
-type LiveSubjects = { keep: KeepSubject; merge: MergeSubject; keeperUpdate: Record<string, unknown> };
+type LiveSubjects = { keep: KeepSubject; merge: MergeSubject; keeperUpdate: KeeperUpdate };
 
 export type MergePlan = {
     keep: KeepSubject;
@@ -80,7 +85,7 @@ export type MergePlan = {
  */
 async function trustedLoginRefusal(
     db: DbClient,
-    plan: Pick<MergePlan, "emailChangeReason"> & { keepId: number; mergeId: number; keeperUpdate: Record<string, unknown> },
+    plan: Pick<MergePlan, "emailChangeReason"> & { keepId: number; mergeId: number; keeperUpdate: KeeperUpdate },
     actor: AuthenticatedUser | null,
 ): Promise<MergeRefusal | null> {
     const changesTrustedLogin = (await trustStatus(db, plan.mergeId)).isTrusted
@@ -171,7 +176,7 @@ async function ownHouseholdRefusal(db: DbClient, actor: AuthenticatedUser, keep:
  * over from the merged-away side, hasn't finished, or while it is its household's only
  * lead with an email, as a refusal, or null.
  */
-async function leaderEmailMergeRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject, keeperUpdate: Record<string, unknown>): Promise<MergeRefusal | null> {
+async function leaderEmailMergeRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject, keeperUpdate: KeeperUpdate): Promise<MergeRefusal | null> {
     const finalEmail = "email" in keeperUpdate ? keeperUpdate.email : keep.email;
     if (!isBlankEmail(finalEmail ?? null)) return null;
     if (!isBlankEmail(keep.email) && await leadsUnfinishedProgram(db, [keep.id])) return { status: 409, error: LEADER_EMAIL_REQUIRED };
@@ -188,13 +193,13 @@ async function treehouseMergeRefusal(db: DbClient, keep: KeepSubject, merge: Mer
 }
 
 /** A merge that gives a keeper in a family's household a Treehouse sign-in, as a refusal, or null. */
-async function treehouseSignInMergeRefusal(db: DbClient, keep: KeepSubject, keeperUpdate: Record<string, unknown>): Promise<MergeRefusal | null> {
+async function treehouseSignInMergeRefusal(db: DbClient, keep: KeepSubject, keeperUpdate: KeeperUpdate): Promise<MergeRefusal | null> {
     if (!("email" in keeperUpdate)) return null;
     return await refusesTreehouseSignIn(db, keep, keeperUpdate.email) ? { status: 409, error: TREEHOUSE_SIGN_IN_MERGE_REFUSAL } : null;
 }
 
 /** A merge that would change a disputed person's check facts, as a refusal, or null. */
-async function disputedCheckRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject, keeperUpdate: Record<string, unknown>): Promise<MergeRefusal | null> {
+async function disputedCheckRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject, keeperUpdate: KeeperUpdate): Promise<MergeRefusal | null> {
     const reviews = await loadCheckReviews(db, [keep.id, merge.id]);
     const blocked = await blockedApplicationsByLead(db, [keep, merge]);
     const side = (personId: number): CheckSide => {
@@ -282,7 +287,7 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
         await lockMergeRows(tx, keepId, mergeId, [keep.householdId, merge.householdId]);
         const live = await recheckSubjects(tx, plan, actor);
         await clearMergedIdentity(tx, mergeId);
-        await applyKeeperChoices(tx, keepId, live.keeperUpdate);
+        await applyKeeperUpdate(tx, keepId, live.keeperUpdate);
         await readdressToKeeper(tx, live);
 
         const moved = emptyTallies();
@@ -307,6 +312,8 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser | n
         for (const householdId of new Set([keep.householdId, merge.householdId])) {
             await reconcileHouseholdConflicts(tx, householdId);
         }
+        // The keeper may carry a newer check date or the other record's reviews, and one record has left its household.
+        await refreshCheckGates(tx, [keep.householdId, merge.householdId]);
         await auditMerge(tx, plan, live, actor, moved);
         const emails = await notifyBoardOfYouthLeads(tx, [live.keep]);
         return { personMergeId: archiveId, emails, recallRequestIds };
@@ -422,12 +429,6 @@ async function clearMergedIdentity(tx: TxClient, mergeId: number): Promise<void>
     });
 }
 
-/** 2. Apply the keeper update built from the live rows. */
-async function applyKeeperChoices(tx: TxClient, keepId: number, data: Record<string, unknown>): Promise<void> {
-    if (Object.keys(data).length > 0) {
-        await tx.person.update({ where: { id: keepId }, data });
-    }
-}
 
 /** Points both people's unsent and stuck emails at the address the keeper ends with, or none. */
 async function readdressToKeeper(tx: TxClient, { keep, merge, keeperUpdate }: LiveSubjects): Promise<void> {
@@ -559,9 +560,15 @@ async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: num
     // "Which staff member did this" facts, all SET NULL — left behind they
     // read as nobody once the row is deleted.
     moved.zohoSigners = (await tx.orgMembershipProcess.updateMany({ where: { zohoSignerPersonId: mergeId }, data: { zohoSignerPersonId: keepId } })).count;
+    await moveSigningRequestPeople(tx, keepId, mergeId);
     moved.attendanceConfirmations = (await tx.event.updateMany({ where: { attendanceConfirmedById: mergeId }, data: { attendanceConfirmedById: keepId } })).count;
     moved.facilityCloses = (await tx.facilityClose.updateMany({ where: { closedById: mergeId }, data: { closedById: keepId } })).count;
     moved.trustedAdultDecisions = (await tx.trustedAdultReview.updateMany({ where: { decidedById: mergeId }, data: { decidedById: keepId } })).count;
+    // Who recorded or refunded a membership payment, and who asked for or decided a plan request.
+    await tx.membershipPayment.updateMany({ where: { recordedById: mergeId }, data: { recordedById: keepId } });
+    await tx.membershipPayment.updateMany({ where: { refundedById: mergeId }, data: { refundedById: keepId } });
+    await tx.paymentPlanRequest.updateMany({ where: { requestedById: mergeId }, data: { requestedById: keepId } });
+    await tx.paymentPlanRequest.updateMany({ where: { decidedById: mergeId }, data: { decidedById: keepId } });
 
     // Earlier merges that named THIS record as their survivor: the archive
     // answers "where is this person now", and its toId is RESTRICT, so leaving
@@ -741,7 +748,7 @@ async function moveProgramAdministrators(tx: TxClient, keepId: number, mergeId: 
 /**
  * Receipt mail aliases follow the survivor, as its email does. An alias equal to
  * the survivor's final sign-in address is deleted: that address already
- * identifies it. Read after applyKeeperChoices, which may have swapped the email.
+ * identifies it. Read after applyKeeperUpdate, which may have swapped the email.
  */
 async function moveMailAliases(tx: TxClient, keepId: number, mergeId: number, moved: Tallies): Promise<void> {
     const keeper = await tx.person.findUniqueOrThrow({ where: { id: keepId }, select: { email: true } });
@@ -795,7 +802,7 @@ async function archiveMerge(tx: TxClient, keepId: number, merge: MergeSubject): 
  */
 async function deleteMergedPerson(tx: TxClient, mergeId: number): Promise<void> {
     try {
-        await tx.person.delete({ where: { id: mergeId } });
+        await deletePerson(tx, mergeId);
     } catch (error) {
         if (isPrismaError(error, "P2003")) throw new MergeRefusedError(CHANGED_WHILE_MERGING);
         throw error;
@@ -869,9 +876,10 @@ async function archiveDuplicatePersonBg(tx: TxClient, personId: number, actorId:
     for (const loser of losers) {
         // CAS on the open set: a concurrent attest that just cleared or blocked this
         // row wins, and we leave it alone.
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: loser.id, ...personBgOpen.where },
-            data: { status: "ARCHIVED", archivedFromStatus: loser.status, stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: loser.status, stageEnteredAt: now, archivedAt: now, archivedReason: "MERGE" },
         });
         if (count !== 1) continue;
         await tx.auditLog.create({
@@ -925,11 +933,13 @@ async function archiveDuplicateKva(tx: TxClient, personId: number, actorId: numb
     const recallRequestIds: string[] = [];
     for (const loser of losers) {
         // CAS on the open set: a signature that just landed on this row wins.
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: loser.id, kind: KVA_KIND, contractSignedAt: null, ...fromWhere("PENDING_EXTERNAL_ACTION") },
-            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
         });
         if (count !== 1) continue;
+        await copySigningToRequests(tx, [loser.id], "MERGE");
         await tx.auditLog.create({
             data: {
                 actorId,

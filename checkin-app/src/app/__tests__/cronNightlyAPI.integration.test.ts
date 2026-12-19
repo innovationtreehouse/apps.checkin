@@ -6,6 +6,7 @@ import prisma from '@/lib/prisma';
 import { sendEmail } from '@/lib/email';
 import { MAX_VISIT_MS } from '@/lib/visitTimes';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('@/lib/email', () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -68,7 +69,7 @@ describe('Cron Nightly API Integration Tests', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: 'Nightly Test Program',
+                ...fixtureProgramName('Nightly Test Program'),
                 leadMentorId: boardMemberId // Board member is also lead
             }
         });

@@ -10,7 +10,8 @@
  *    adjustProgramInventory, an AuditLog row records the heal, and the row then
  *    validates clean.
  *  - report-only: a non-I1 violation (membership `paidAt` on an INTAKE process)
- *    is recorded for the Problems list but NEVER mutated.
+ *    is recorded for the Problems list but NEVER mutated. Its stored step also
+ *    disagrees with its derived one, a second finding on the same row.
  *  - record: each off-diagram row keeps its first-reported time while it stays,
  *    and gets a new one when it leaves and returns; nothing goes through the
  *    Shopify failure channel.
@@ -36,6 +37,9 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { toRow, validate } from '@/lib/programs/enrollmentState';
 import { getServerSession } from 'next-auth/next';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/shopify/stock', () => ({
     __esModule: true,
@@ -71,7 +75,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         });
         selfId = self.id;
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `LCR Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`LCR Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT },
         });
         programId = program.id;
     });
@@ -79,7 +83,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     afterAll(async () => {
         await restoreBoardSettings();
         await fixtureClient.programParticipant.deleteMany({ where: { programId } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });
         await prisma.cronRunLog.deleteMany({ where: { job: 'lifecycle-reconcile' } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'PROBLEM_DISMISS', actorId: selfId } });
@@ -98,7 +102,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
 
     afterEach(async () => {
         await fixtureClient.programParticipant.deleteMany({ where: { programId } });
-        if (processIds.length) await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+        if (processIds.length) await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
         processIds.length = 0;
         await prisma.lifecycleDriftReport.deleteMany({});
         await prisma.problemDismissal.deleteMany({ where: { library: DRIFT_LIBRARY } });
@@ -197,13 +201,14 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     it('a second run keeps an unchanged row as first reported and adds a later one as new', async () => {
         const first = await offDiagramProcess();
         await runLifecycleReconcile();
-        const [before] = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${first}` } });
+        const [before] = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${first}`, invariant: 'intake-is-unpaid' } });
         const second = await offDiagramProcess();
 
         const summary = await runLifecycleReconcile();
 
-        expect(summary.newViolations).toBe(1);
-        const [after] = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${first}` } });
+        // The new row breaks its invariant and its stored step disagrees with its derived one.
+        expect(summary.newViolations).toBe(2);
+        const [after] = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${first}`, invariant: 'intake-is-unpaid' } });
         expect(after.firstReportedAt).toEqual(before.firstReportedAt);
         expect(await recorded()).toContain(`process ${second}: intake-is-unpaid`);
     });
@@ -214,7 +219,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
 
         await prisma.orgMembershipProcess.update({ where: { id }, data: { paidAt: null } });
         await runLifecycleReconcile();
-        expect(await prisma.lifecycleDriftReport.count({ where: { key: `process ${id}` } })).toBe(0);
+        expect(await prisma.lifecycleDriftReport.count({ where: { key: `process ${id}`, invariant: 'intake-is-unpaid' } })).toBe(0);
 
         await prisma.orgMembershipProcess.update({ where: { id }, data: { paidAt: new Date() } });
         const summary = await runLifecycleReconcile();
@@ -230,9 +235,9 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         await dismissProblem({ library: DRIFT_LIBRARY, step: 'intake-is-unpaid', id: `process ${id}` }, { userId: selfId }, 'Known legacy row');
 
         const listed = await withoutDismissed((await driftProblemItems()).map((i) => ({ ...i, library: DRIFT_LIBRARY })));
-        expect(listed.map((i) => i.id)).not.toContain(`process ${id}`);
+        expect(listed.filter((i) => i.step === 'intake-is-unpaid').map((i) => i.id)).not.toContain(`process ${id}`);
         const { violations } = await scanLifecycleViolations();
-        const [mine] = (await withAcknowledgements(violations)).filter((v) => v.key === `process ${id}`);
+        const [mine] = (await withAcknowledgements(violations)).filter((v) => v.key === `process ${id}` && v.invariant === 'intake-is-unpaid');
         expect(mine.acknowledgement).toMatchObject({ by: 'LCR Self', note: 'Known legacy row' });
     });
 
@@ -262,7 +267,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         // bgClearedAt: it has no membership, no payment and no background-check gate.
         // Judging it by the membership convergence reports every adult child who signs.
         const proc = await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', status: 'ACTIVE', subjectPersonId: selfId, contractSignedAt: new Date() },
+            data: { kind: 'PERSON_AGREEMENT', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'ACTIVE', subjectPersonId: selfId, contractSignedAt: new Date() },
         });
         processIds.push(proc.id);
 

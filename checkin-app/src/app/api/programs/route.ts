@@ -31,6 +31,7 @@ import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
 import { copyPriceRefusal, copyVolunteers, countLapsedChecks, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 
 // Public catalog projection: every Program column whose `/// @sensitivity:` tier
@@ -88,8 +89,8 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
 
     // The membership fee is settled, not "is a member": a paid household awaiting
     // background clearance sees members-only programs too.
-    const isStaff = Boolean(user && (user.isSysadmin || user.isBoardMember));
-    const canSeeMembersOnly = isStaff || (user ? await isMembershipFeeSettled(user.id) : false);
+    const isSysAdminOrBoard = hasAnyRole(user, SYSADMIN_OR_BOARD);
+    const canSeeMembersOnly = isSysAdminOrBoard || (user ? await isMembershipFeeSettled(user.id) : false);
 
     const andClauses: Record<string, unknown>[] = [];
 
@@ -103,7 +104,7 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
         andClauses.push({ OR: [{ orgMemberOnly: false }, { publiclyVisible: true }] });
     }
 
-    if (!isStaff) {
+    if (!isSysAdminOrBoard) {
         andClauses.push(user
             ? { OR: [{ phase: { not: 'PLANNING' } }, { leadMentorId: user.id }] }
             : { phase: { not: 'PLANNING' } });

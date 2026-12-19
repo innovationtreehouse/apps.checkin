@@ -14,6 +14,8 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
+import { testMembershipYear } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 
 const TAG = 'renewal-test';
@@ -43,8 +45,8 @@ describe('Membership renewal', () => {
         if (ids.length) {
             const processes = { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] };
             await prisma.backgroundCheckAttestation.deleteMany({ where: { process: processes } });
-            await prisma.orgMembershipProcess.deleteMany({ where: processes });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: processes });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
@@ -81,7 +83,7 @@ describe('Membership renewal', () => {
     afterAll(async () => {
         // Remove every process (and its attestations) this test's global sweeps opened.
         await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { gt: preMaxProcessId } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { gt: preMaxProcessId } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { gt: preMaxProcessId } } });
         await wipe();
         await prisma.membershipYearVariant.deleteMany({ where: { membershipYear: SWEEP_YEAR } });
         if (prevSweepYearRow) await prisma.membershipYearVariant.create({ data: prevSweepYearRow });
@@ -131,7 +133,7 @@ describe('Membership renewal', () => {
         // A completed renewal this cycle (early finisher, or the admin coming-year
         // override): terminal ACTIVE RENEWAL recording the live year.
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: now, appliesToYear: 2026 },
+            data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: 2026, status: 'ACTIVE', stageEnteredAt: now, appliesToYear: 2026 },
         });
 
         await runRenewalSweep(now);
@@ -153,7 +155,7 @@ describe('Membership renewal', () => {
         const now = new Date(Date.UTC(2026, 6, 1)); // Jul 1 — within the window
         const m = await makeActiveMembership(`Cleared ${appliesToYear}`, null, `cleared-${appliesToYear}-lead-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.orgMembershipId, kind: 'INITIAL', status: 'ACTIVE', stageEnteredAt: now, appliesToYear },
+            data: { orgMembershipId: m.orgMembershipId, kind: 'INITIAL', membershipYear: testMembershipYear(new Date(Date.UTC(2000, 7, 1))), status: 'ACTIVE', stageEnteredAt: now, appliesToYear },
         });
 
         await runRenewalSweep(now);
@@ -167,7 +169,7 @@ describe('Membership renewal', () => {
     it('beginRenewal with a valid parent background check: re-sign only — bgClearedAt stamped, signature opens payment', async () => {
         await setBoundary(new Date(Date.UTC(2000, 7, 1)));
         const m = await makeActiveMembership('Fresh', new Date()); // recent background check
-        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } });
+        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: testMembershipYear(new Date(Date.UTC(2000, 7, 1))), status: 'PENDING_RENEWAL' } });
         const out = await beginRenewal(proc.id, m.leadId);
         // A fresh agreement is signed every cycle; the still-valid background check is
         // pre-cleared, so the signature alone opens payment.
@@ -181,7 +183,7 @@ describe('Membership renewal', () => {
     it('beginRenewal with an expired background check requires signature + a lead\'s check started; payment opens; review clears in parallel', async () => {
         await setBoundary(new Date(Date.UTC(2000, 7, 1)));
         const m = await makeActiveMembership('Stale', null); // no background check on record
-        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } });
+        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: testMembershipYear(new Date(Date.UTC(2000, 7, 1))), status: 'PENDING_RENEWAL' } });
         const out = await beginRenewal(proc.id, m.leadId);
         // Same external step as a new applicant — the member must sign a fresh
         // agreement AND start their check; nothing sits in the review queue yet.
@@ -218,7 +220,7 @@ describe('Membership renewal', () => {
         const checkedOn = new Date(monthsBefore(passed, BG_RECHECK_MONTHS).getTime() + 5 * day);
         const m = await makeActiveMembership('Late', checkedOn);
         const proc = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', status: 'PENDING_RENEWAL', createdAt: new Date(passed.getTime() - 10 * day) },
+            data: { orgMembershipId: m.orgMembershipId, kind: 'RENEWAL', membershipYear: passed.getUTCFullYear(), status: 'PENDING_RENEWAL', createdAt: new Date(passed.getTime() - 10 * day) },
         });
         const out = await beginRenewal(proc.id, m.leadId);
         expect(out.status).toBe('PENDING_EXTERNAL_ACTION');

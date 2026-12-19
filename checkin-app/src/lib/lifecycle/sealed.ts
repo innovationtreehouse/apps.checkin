@@ -1,7 +1,8 @@
 /**
  * The app's sealed client: `@checkin/lifecycle`'s seal over the app's generated
- * client, with the app's registries. {@link Governed} names each machine's
- * columns; {@link Removed} names the models whose rows only `remove` deletes.
+ * client, with the app's registries. {@link Governed} names the columns and
+ * relation fields only a machine or a command module writes; {@link Removed} names
+ * the models whose rows only `remove` deletes.
  */
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import type * as lifecycle from "@checkin/lifecycle";
@@ -13,11 +14,20 @@ type TM = Prisma.TypeMap;
 export type ModelName = lifecycle.ModelName<TM>;
 export type Scalars<N extends ModelName> = lifecycle.Scalars<TM, N>;
 
-/** Each governed model and the columns its machine owns. */
+/** Each governed model and the columns and relation fields only its writer sets. */
 export type Registry = lifecycle.Registry<TM>;
 
-/** The machine registry the app's client is sealed by. */
-export type Governed = { OrgMembership: "status"; ProgramParticipant: "status" | "inventoryHeldAt" | "isPaymentPlanRequested" | "paymentPlanDeniedAt" | "feeHelpRequest" };
+/**
+ * The registry the app's client is sealed by. A person's household and check date
+ * are written only by `lib/person/householdCommands.ts` and `backgroundCheckCommands.ts`;
+ * the relation fields on both sides of the household relation set `householdId` too.
+ */
+export type Governed = {
+    OrgMembership: "status";
+    ProgramParticipant: "status" | "inventoryHeldAt" | "isPaymentPlanRequested" | "paymentPlanDeniedAt" | "feeHelpRequest";
+    Person: "householdId" | "household" | "lastBackgroundCheck";
+    Household: "householdMembers";
+};
 
 /** The models whose rows only their machine's `remove` deletes. */
 export type Removed = "ProgramParticipant";

@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
         // verifyKioskSignature rather than through authenticateRequest — the one
         // place that happens outside the chokepoint — so without this early
         // return, a caller carrying a VALID kiosk signature would still set
-        // isKiosk=true, reach isAdmin, and get the full roster + safety data even
+        // isKiosk=true, reach seesFullRoster, and get the full roster + safety data even
         // after the gate rejected them. See
         // tests/security/routeAuthDrift.test.ts rule 4.
         if (config.isStaging() && !user) {
@@ -83,9 +83,9 @@ export async function GET(req: NextRequest) {
         const building = buildingLink();
 
         // Determine access level
-        const isAdmin = isKiosk || user?.isSysadmin || user?.isBoardMember || user?.isKeyholder;
+        const seesFullRoster = isKiosk || user?.isSysadmin || user?.isBoardMember || user?.isKeyholder;
 
-        if (isAdmin) {
+        if (seesFullRoster) {
             // ⚠ corner count for the door display: parked scans awaiting
             // a human. An aggregate only — names and reasons stay on the panel.
             const needReview = await prisma.rawBadgeLog.count({

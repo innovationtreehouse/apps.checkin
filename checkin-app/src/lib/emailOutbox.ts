@@ -164,27 +164,28 @@ async function writeRow<K extends TemplateKey>(
     key: K,
     ctx: TemplateCtx<K>,
     fields: Pick<Prisma.EmailOutboxUncheckedCreateInput, "recipient" | "about" | "list" | "status" | "firstFailedAt" | "failureReason">,
+    idempotencyKey?: string,
 ): Promise<number> {
     const { subject, html } = await renderTemplated(db, key, ctx);
-    const row = await db.emailOutbox.create({
-        data: { templateKey: key, subject, html, idempotencyKey: `outbox-${randomUUID()}`, ...fields },
-        select: { id: true },
-    });
-    return row.id;
+    const data = { templateKey: key, subject, html, idempotencyKey: idempotencyKey ?? `outbox-${randomUUID()}`, ...fields };
+    if (!idempotencyKey) return (await db.emailOutbox.create({ data, select: { id: true } })).id;
+    await db.emailOutbox.createMany({ data: [data], skipDuplicates: true });
+    return (await db.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey }, select: { id: true } })).id;
 }
 
 /**
  * Writes the email `key` to a role list through `db`. While the list is unset or bounced the row
- * is written failed, so it is a stuck item; its Retry reads the address again.
+ * is written failed, so it is a stuck item; its Retry reads the address again. A row already under
+ * `idempotencyKey` is kept as it is.
  */
-export async function enqueueToList<K extends TemplateKey>(db: DbClient, list: EmailList, key: K, ctx: TemplateCtx<K>): Promise<number> {
+export async function enqueueToList<K extends TemplateKey>(db: DbClient, list: EmailList, key: K, ctx: TemplateCtx<K>, idempotencyKey?: string): Promise<number> {
     const target = await listTarget(list, db);
     const about = `${label(key)} to the ${listLabel(list)}`;
-    if (target.to !== null) return writeRow(db, key, ctx, { recipient: target.to, about, list });
+    if (target.to !== null) return writeRow(db, key, ctx, { recipient: target.to, about, list }, idempotencyKey);
     return writeRow(db, key, ctx, {
         recipient: "", about, list,
         status: "FAILED", firstFailedAt: new Date(), failureReason: target.reason,
-    });
+    }, idempotencyKey);
 }
 
 /** Writes the email `key` once per lead of the household through `db`. */
@@ -374,10 +375,11 @@ export async function outboxStatesByKey(keys: readonly string[], now = new Date(
 /**
  * Writes the alert `key` to a role list and sends it. It resolves once the row is written, so the
  * caller may record the alert as raised: from then a failed send is the outbox's stuck item.
- * Rejects only when the row could not be written.
+ * Rejects only when the row could not be written. A row already under `idempotencyKey` is kept as
+ * it is, so a repeat writes nothing and sends only a row still pending.
  */
-export async function postToList<K extends TemplateKey>(list: EmailList, key: K, ctx: TemplateCtx<K>): Promise<void> {
-    await deliverOutbox([await enqueueToList(prisma, list, key, ctx)]);
+export async function postToList<K extends TemplateKey>(list: EmailList, key: K, ctx: TemplateCtx<K>, idempotencyKey?: string): Promise<void> {
+    await deliverOutbox([await enqueueToList(prisma, list, key, ctx, idempotencyKey)]);
 }
 
 /** Writes the email `key` to a role list and sends it. Never rejects. */

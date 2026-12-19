@@ -12,6 +12,7 @@ import { getKeyVolunteerSelfStatus } from '@/lib/membership/keyVolunteer';
 import { currentKvaVersion, hasSignedCurrentKva } from '@/lib/membership/keyVolunteerProcess';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -69,7 +70,7 @@ describe('Key Volunteer Agreement service', () => {
         await prisma.auditLog.deleteMany({
             where: { OR: [{ actorId: { in: ids } }, { tableName: 'OrgMembershipProcess', affectedEntityId: { in: opened.map((p) => p.id) } }] },
         });
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: opened.map((p) => p.id) } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: opened.map((p) => p.id) } } });
         await prisma.agreementDocumentVersion.deleteMany({ where: { adoptedById: { in: ids } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId) } } });

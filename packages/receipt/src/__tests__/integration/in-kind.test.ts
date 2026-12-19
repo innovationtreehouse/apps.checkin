@@ -6,7 +6,7 @@ import { sendDonorSync } from "../../lib/donor-sync";
 import { importReceipts } from "../../services/importService";
 import { receiptRepo } from "../../repositories/receipt";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, FINANCE, TEST_ORG_ID, actAs, clearAll, configure, manualDetails, okOcr, recordingPorts, textFile, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
@@ -141,6 +141,23 @@ describeDb("in-kind mark and donor (X13)", () => {
     expect(ports.calls.withdrawals).toEqual([{ orgId: TEST_ORG_ID, receiptId: r.id, seq: 1 }]);
     const row = await db.receipt.findUniqueOrThrow({ where: { id: r.id } });
     expect(row).toMatchObject({ isInKind: false, donorFirstName: null, donorSync: "synced" });
+  });
+
+  it.each([
+    ["discarding", (id: string) => receiptService.discard(id, "submitter")],
+    [
+      "rejecting",
+      (id: string) => {
+        actAs(FINANCE);
+        return receiptService.rejectFinancial(id, "not ours");
+      },
+    ],
+  ])("%s an in-kind receipt sends withdrawInKind and drops the donor names", async (_, end) => {
+    const r = await uploadRead(textFile(), "text/plain", { details: badMath(), isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } });
+    await end(r.id);
+    expect(ports.calls.withdrawals).toEqual([{ orgId: TEST_ORG_ID, receiptId: r.id, seq: 1 }]);
+    const row = await db.receipt.findUniqueOrThrow({ where: { id: r.id } });
+    expect(row).toMatchObject({ isInKind: false, donorFirstName: null, donorLastName: null, donorSync: "synced" });
   });
 
   it("refuses the mark on a receipt already in QuickBooks", async () => {
@@ -321,7 +338,7 @@ describeDb("stale donor sends (in-kind findings K2–K4)", () => {
     const find = receiptRepo.find.bind(receiptRepo);
     vi.spyOn(receiptRepo, "find").mockImplementationOnce(async (id, orgId, uploadedByUserId) => {
       const row = await find(id, orgId, uploadedByUserId);
-      await db.receiptDetail.update({ where: { id: r.id }, data: { state: "receipt_finalized" } });
+      await placeIn({ id: r.id }, "receipt_finalized");
       return row;
     });
     await expect(receiptService.setInKind(r.id, { isInKind: false })).rejects.toMatchObject({ status: 400 });

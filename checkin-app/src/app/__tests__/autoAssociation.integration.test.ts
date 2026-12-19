@@ -4,6 +4,7 @@
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { findAssociatedEventAt, processVisitCheckout } from '@/lib/attendanceTransitions';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 describe('Auto-Association and Checkout Chunking Logic', () => {
     let programAId: number;
@@ -39,14 +40,14 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
         householdId = user.householdId;
 
         // Setup Programs
-        const progA = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Program A' } });
+        const progA = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program A') } });
         programAId = progA.id;
-        const progB = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Program B' } });
+        const progB = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program B') } });
         programBId = progB.id;
-        const progC = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Program C' } });
+        const progC = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program C') } });
         programCId = progC.id;
         const progD = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Program D', leadMentorId: participantId }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program D'), leadMentorId: participantId }
         });
         programDId = progD.id;
 

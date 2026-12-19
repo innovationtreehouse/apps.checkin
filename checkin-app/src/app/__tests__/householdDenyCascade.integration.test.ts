@@ -13,6 +13,8 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { DENIAL_REVOKE_REASON } from '@/lib/membership/denial';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -91,7 +93,7 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         unrelatedTaId = (await approvedTrustedAdult(unrelatedLead.householdId, unrelatedLeadId, unrelatedAdult.id, 'Unrelated Adult')).id;
 
         const program = await prisma.program.create({
-            data: { name: `${TAG} Robotics`, startAt: new Date('2026-09-01'), endAt: new Date('2027-05-31'), appliesToYear: 2026, phase: 'RUNNING' },
+            data: { ...fixtureProgramName(`${TAG} Robotics`), startAt: new Date('2026-09-01'), endAt: new Date('2027-05-31'), appliesToYear: 2026, phase: 'RUNNING' },
         });
         programId = program.id;
         await fixtureClient.programParticipant.create({ data: { programId, personId: deniedChildId, status: 'ACTIVE' } });
@@ -109,7 +111,7 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         await prisma.program.deleteMany({ where: { id: programId } });
         await prisma.trustedAdultReview.deleteMany({ where: { householdId: { in: households } } });
         await prisma.trustedAdult.deleteMany({ where: { householdId: { in: households } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: households } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: households } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: households } } });
     });

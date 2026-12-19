@@ -283,7 +283,7 @@ untouched. A new kind is needed because the household's signature is otherwise
 part of that application, which a re-sign must not reopen, and a
 `PERSON_AGREEMENT` on a lead is refused because it would shadow the household's
 signing flow. Its creator stamps `membershipYear` with the live membership year on
-the org's calendar day, in the same `create` (`membership-process-year.md`).
+the org's calendar day, in the same `create` (`docs/architecture/MEMBERSHIP_YEAR.md`).
 
 A household's joining or renewal signature at or above the minimum closes its
 open `MEMBERSHIP_RESIGN`, which would otherwise ask the household to sign the

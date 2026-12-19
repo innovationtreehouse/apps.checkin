@@ -57,7 +57,6 @@ export const GET = handler("GET /api/membership-ops/applications", async ({ req 
         },
     });
 
-    const settings = await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } });
     const noted = await prisma.orgMembership.findMany({
         where: { notRenewingYear: { not: null } },
         select: { householdId: true, notRenewingYear: true },
@@ -67,7 +66,7 @@ export const GET = handler("GET /api/membership-ops/applications", async ({ req 
     const rows = processes.map((p) => ({
         ...p,
         notRenewing: !!p.orgMembership
-            && isNotRenewingRenewal(p, notedYearOf.get(p.orgMembership.householdId) ?? null, settings?.orgMembershipYearBoundary),
+            && isNotRenewingRenewal(p, notedYearOf.get(p.orgMembership.householdId) ?? null),
     }));
     return { MembershipApplicationRow: rows };
 });

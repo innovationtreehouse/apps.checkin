@@ -15,6 +15,7 @@ import { EditPersonModal } from "./EditPersonModal";
 import { PeopleTable } from "./PeopleTable";
 import { AgreementYearModal } from "@/components/membership/AgreementYearModal";
 import type { EditForm, PersonRow, SortColumn } from "./participants";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 export default function AdminParticipantsIndex() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -22,12 +23,12 @@ export default function AdminParticipantsIndex() {
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const router = useRouter();
   // Client-side mirror of the write-verb matrix (UX only — the endpoints are the
-  // real guard). isStaff = full read/write access (household assign, edit-details,
+  // real guard). isSysAdminOrBoard = full read/write access (household assign, edit-details,
   // new person, roles). Operations gets the read-only directory
   // plus add-contact (canAddContact mirrors POST /api/membership-ops/contacts'
   // role gate: board + operations, sysadmin deliberately excluded there).
   const { user: me, ready } = useRequireRole(MEMBERSHIP_PEOPLE_ROLES);
-  const isStaff = !!me?.isBoardMember || !!me?.isSysadmin;
+  const isSysAdminOrBoard = hasAnyRole(me, SYSADMIN_OR_BOARD);
   const canAddContact = !!me?.isBoardMember || !!me?.isOperations;
   // The email decides who signs in as a person, so only the board changes it (with a reason).
   const canEditEmail = !!me?.isBoardMember;
@@ -197,7 +198,7 @@ export default function AdminParticipantsIndex() {
           <Text c="dimmed">Search and manage system people and households.</Text>
         </div>
         <Group>
-          {isStaff && <Button onClick={() => router.push('/membership-ops/people/new')}>+ New Person</Button>}
+          {isSysAdminOrBoard && <Button onClick={() => router.push('/membership-ops/people/new')}>+ New Person</Button>}
           {canAddContact && <Button variant="outline" onClick={() => setAddContactOpen(true)}>+ Add contact</Button>}
         </Group>
       </Group>
@@ -218,7 +219,7 @@ export default function AdminParticipantsIndex() {
               sortBy={sortBy}
               sortDir={sortDir}
               onToggleSort={toggleSort}
-              isStaff={isStaff}
+              isSysAdminOrBoard={isSysAdminOrBoard}
               onEditHousehold={setEditHouseholdId}
               onAssign={(p) => { setSelectedParticipant(p); setAssignModalOpen(true); }}
               onDetails={(p) => {
@@ -271,7 +272,7 @@ export default function AdminParticipantsIndex() {
         form={editForm}
         setForm={setEditForm}
         canEditEmail={canEditEmail}
-        isStaff={isStaff}
+        isSysAdminOrBoard={isSysAdminOrBoard}
         saving={savingDetails}
         onSubmit={handleEditParticipant}
         openingAgreement={openingAgreement}

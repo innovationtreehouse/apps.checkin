@@ -3,31 +3,18 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import QRCode from "qrcode";
 import { pdf } from "@react-pdf/renderer";
-import { Badge, Button, Checkbox, Group, Select, Stack, Text, TextInput } from "@mantine/core";
+import { Button, Checkbox, Group, Select, Stack, Text, TextInput } from "@mantine/core";
 import { LoadError, showError } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { FACILITY_AGGREGATE_ROLES } from "@/lib/nav/sections/facilityOps";
 import { PageLoader } from "@/components/ui/PageLoader";
-import { DataTable, type DataTableColumn } from "@/components/admin/DataTable";
 import BadgeDocument from "@/components/admin/BadgeDocument";
 import StickerDocument from "@/components/admin/StickerDocument";
 import { computeDisplayNames } from "@/components/admin/badgeNames";
 import { goesBy } from "@/lib/person/name";
-import { isLiveKeyholder } from "@/lib/visit/filters";
-import type { OrgMembershipStatus } from "@/generated/prisma/client";
-
-type ParticipantRow = {
-  id: number;
-  name: string | null;
-  nickname: string | null;
-  email: string | null;
-  isMember?: boolean;
-  isSysadmin?: boolean;
-  isBoardMember?: boolean;
-  isKeyholder?: boolean;
-  household?: { orgMembership?: { status: OrgMembershipStatus } | null } | null;
-};
+import { ParticipantTable, type ParticipantRow } from "./ParticipantTable";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 type SavedNickname = { id: number; nickname: string | null };
 type RosterMember = { id: number; name: string; nickname: string | null; year: string | null };
@@ -56,7 +43,7 @@ export default function PrintBadgesPage() {
   // Printing is board-or-operations, but a nickname is a write to the person's record
   // and rides the participant-edit gate. So operations prints badges and reads the
   // names; only board/sysadmin can change one.
-  const canEditNickname = !!user?.isSysadmin || !!user?.isBoardMember;
+  const canEditNickname = hasAnyRole(user, SYSADMIN_OR_BOARD);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -280,77 +267,6 @@ export default function PrintBadgesPage() {
   if (authLoading) return <PageLoader />;
   if (!ready) return null;
 
-  const columns: DataTableColumn<ParticipantRow>[] = [
-    {
-      header: (
-        <Checkbox
-          radius={2}
-          checked={visible.length > 0 && selectedVisible.length === visible.length}
-          onChange={toggleAll}
-          aria-label="Select all"
-        />
-      ),
-      render: (p) => (
-        <Checkbox
-          radius={2}
-          checked={selectedIds.has(p.id)}
-          onChange={() => toggleSelection(p.id)}
-          aria-label={`Select ${p.name ?? p.id}`}
-        />
-      ),
-    },
-    { header: 'ID', render: (p) => <Text span c="dimmed">#{p.id}</Text>, sortBy: (p) => p.id },
-    {
-      header: 'Name',
-      render: (p) => <Text fw={600}>{p.name || 'N/A'}</Text>,
-      sortBy: (p) => p.name,
-    },
-    ...(canEditNickname ? [{
-      header: 'Nickname',
-      render: (p: ParticipantRow) => (
-        <TextInput
-          size="xs"
-          w={130}
-          placeholder="Goes by…"
-          aria-label={`Nickname for ${p.name ?? `#${p.id}`}`}
-          value={nicknameDrafts[p.id] ?? p.nickname ?? ''}
-          onChange={(e) => editNickname(p.id, e.currentTarget.value)}
-          onBlur={(e) => commitNickname(p.id, e.currentTarget.value)}
-        />
-      ),
-      sortBy: (p: ParticipantRow) => p.nickname || null,
-    }] : []),
-    {
-      header: 'Printed Name',
-      render: (p) => <Text>{printedName(p)}</Text>,
-      sortBy: printedName,
-    },
-    {
-      header: 'Membership',
-      render: (p) => (p.isMember ? <Text c="green">Active</Text> : <Text c="red">Inactive</Text>),
-      sortBy: (p) => (p.isMember ? 'Active' : 'Inactive'),
-    },
-    {
-      // Blank here means blank on the badge — the renewal prompt, visible before printing.
-      header: 'Year',
-      render: (p) => <Text c={printedYears.get(p.id) ? undefined : 'dimmed'}>{printedYears.get(p.id) ?? 'Not renewed'}</Text>,
-      sortBy: (p) => printedYears.get(p.id),
-    },
-    {
-      header: 'Roles',
-      render: (p) => (
-        <Group gap={4}>
-          {p.isSysadmin && <Badge size="xs" color="red">ADMIN</Badge>}
-          {p.isBoardMember && <Badge size="xs" color="blue">BOARD</Badge>}
-          {isLiveKeyholder(p) && <Badge size="xs" color="orange">KEYHOLDER</Badge>}
-          {!p.isSysadmin && !p.isBoardMember && !isLiveKeyholder(p) && p.isMember && (
-            <Badge size="xs">TREEHOUSE MEMBER</Badge>
-          )}
-        </Group>
-      ),
-    },
-  ];
-
   return (
     <Stack>
       <Text c="dimmed">
@@ -398,15 +314,22 @@ export default function PrintBadgesPage() {
       {search.error ? (
         <LoadError what="participants" message={search.error} onRetry={search.reload} />
       ) : (
-        <DataTable
-          columns={columns}
+        <ParticipantTable
           rows={visible}
-          getRowKey={(p) => p.id}
           loading={search.loading}
           emptyMessage={hidden > 0
             ? `No active people match — ${hidden} hidden by the filter.`
             : "No participants found."}
-          rowProps={(p) => ({ bg: selectedIds.has(p.id) ? 'var(--mantine-color-blue-light)' : undefined })}
+          selectedIds={selectedIds}
+          allSelected={visible.length > 0 && selectedVisible.length === visible.length}
+          onToggle={toggleSelection}
+          onToggleAll={toggleAll}
+          canEditNickname={canEditNickname}
+          nicknameDrafts={nicknameDrafts}
+          onEditNickname={editNickname}
+          onCommitNickname={commitNickname}
+          printedName={printedName}
+          printedYears={printedYears}
         />
       )}
     </Stack>

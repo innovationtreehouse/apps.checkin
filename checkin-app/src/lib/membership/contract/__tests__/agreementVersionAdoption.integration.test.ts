@@ -10,6 +10,7 @@ import {
     type AdoptionResult,
 } from "@/lib/membership/contract/agreementVersionAdoption";
 
+import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
 /**
  * The adoption transaction against a real Postgres. Every step runs inside one
  * transaction the test rolls back, so the worker's database is left as it was.
@@ -56,6 +57,7 @@ describe("adoptAgreementVersions (integration)", () => {
                 const subject = await person(name);
                 return tx.orgMembershipProcess.create({
                     data: {
+                        membershipYear: TEST_MEMBERSHIP_YEAR,
                         kind,
                         subjectPersonId: subject.id,
                         status: signed ? "ACTIVE" : "PENDING_EXTERNAL_ACTION",
@@ -109,6 +111,15 @@ describe("adoptAgreementVersions (integration)", () => {
             expect(byId.get(personSigned.id)).toMatchObject({ agreementVersion: 7, signatureSource: "ZOHO" });
             expect(byId.get(personOpen.id)).toMatchObject({ agreementVersion: null, signatureSource: null });
             expect(rows.every((r) => r.agreementSha256 === null)).toBe(true);
+
+            const adopted = [grandfathered.id, boardRecorded.id, zoho.id, kvaOpen.id, personSigned.id];
+            const requests = await tx.signingRequest.findMany({
+                where: { id: { in: adopted } },
+                select: { id: true, agreementVersion: true, signatureSource: true },
+                orderBy: { id: "asc" },
+            });
+            expect(requests).toEqual(rows.filter((r) => adopted.includes(r.id)).sort((a, b) => a.id - b.id)
+                .map(({ id, agreementVersion, signatureSource }) => ({ id, agreementVersion, signatureSource })));
 
             const audits = await tx.auditLog.findMany({
                 where: { actorSystem: "migration:agreement-document-versions", tableName: "OrgMembershipProcess", affectedEntityId: personSigned.id },

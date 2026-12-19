@@ -14,3 +14,10 @@ export const shopifyReadErrorText = (error: string): string =>
 
 /** The longest note a Problems Dismiss keeps. */
 export const DISMISS_NOTE_MAX = 500;
+
+/** The Problems list's name for flagged addresses. */
+export const UNDELIVERABLE_LIBRARY = "email addresses";
+
+/** What the Problems list's dismiss button and its confirm button say for an item: clearing a flagged address says the address is good. */
+export const dismissLabels = (item: { library: string }): { button: string; confirm: string } =>
+    item.library === UNDELIVERABLE_LIBRARY ? { button: "Mark address good", confirm: "Confirm address good" } : { button: "Dismiss", confirm: "Confirm dismiss" };

@@ -14,13 +14,13 @@ import { PageContainer } from "@/components/ui/PageContainer";
 export default function MembershipOpsLayout({ children }: { children: React.ReactNode }) {
   const { data: session } = useSession();
   const sessionUser = session?.user;
-  const isAdmin = isMembershipOpsAdmin(sessionUser, null);
+  const isSysAdminOrBoard = isMembershipOpsAdmin(sessionUser, null);
   const { loading, ready } = useRequireRole(MEMBERSHIP_OPS_ROLES);
 
   // Fetch counts for reviewers too (not just admins), so the Review tab badges
   // work for a reviewer-only user.
   const canReview = canReviewMembership(sessionUser, null);
-  const todoCounts = useTodoCounts(isAdmin || canReview);
+  const todoCounts = useTodoCounts(isSysAdminOrBoard || canReview);
   const navLinks = visibleLinks(MEMBERSHIP_OPS, sessionUser, null);
 
   if (loading) {

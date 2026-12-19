@@ -15,6 +15,8 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -43,6 +45,7 @@ async function makeApplicant(data: { membership: 'NONE' | 'DENIED'; paid: boolea
         data: {
             orgMembershipId: m.id,
             kind: 'INITIAL',
+            membershipYear: TEST_MEMBERSHIP_YEAR,
             status: data.paid ? 'PENDING_BG_CLEARANCE' : 'PENDING_PAYMENT',
             contractSignedAt: now,
             bgConsentAt: now,
@@ -67,8 +70,8 @@ async function wipe() {
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } } });
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: processIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }

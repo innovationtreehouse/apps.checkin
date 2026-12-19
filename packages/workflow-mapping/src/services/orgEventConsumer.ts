@@ -145,7 +145,6 @@ export async function retryFailedOrgEvent(id: number): Promise<"processed" | "fa
 export async function catchUpOrgEvents(opts: { limit?: number } = {}): Promise<{ applied: number; failed: number; unprocessed: number; unreadable: boolean; notConnected?: true }> {
   const sweep = await sweepOrgEvents<OrgEventRecord>({
     limit: opts.limit ?? 500,
-    failed: [],
     readPage: async (after) => ports().catalogEventSource.eventsSince(await getOrgId(), after),
     idOf: (event) => event.id,
     async receivedIds(ids) {

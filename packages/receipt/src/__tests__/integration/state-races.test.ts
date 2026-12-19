@@ -1,10 +1,11 @@
+import type { ReceiptState } from "@checkin/receipt-types";
 import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import { Prisma } from "../../generated/prisma/client";
 import { pushReceipt, runFullFlow } from "../../lib/receipt-flow";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, FINANCE, actAs, actions, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
@@ -17,15 +18,15 @@ beforeEach(async () => {
 });
 
 /** ALICE's balanced receipt, never delivered, moved straight to `state`. */
-async function receiptIn(state: string, detail: Prisma.ReceiptDetailUncheckedUpdateInput = {}): Promise<string> {
+async function receiptIn(state: ReceiptState, detail: Prisma.ReceiptDetailUncheckedUpdateInput = {}): Promise<string> {
   const r = await uploadRead(textFile(), "text/plain", { details: manualDetails() });
   await db.receipt.update({ where: { id: r.id }, data: { pushedAt: null } });
-  await db.receiptDetail.update({ where: { id: r.id }, data: { state, ...detail } });
+  await placeIn({ id: r.id }, state, { ...detail });
   ports.calls.pushes.length = 0;
   return r.id;
 }
 
-const setState = (id: string, state: string) => Prisma.sql`UPDATE receipt_details SET state = ${state} WHERE id = ${id}`;
+const setState = (id: string, state: string) => Prisma.sql`UPDATE receipt_details SET state = ${state}, stage = ${state}::receipt_state WHERE id = ${id}`;
 
 /**
  * Runs `action` while another transaction holds `statements` uncommitted, and commits them once
@@ -243,7 +244,7 @@ describeDb("an edit racing the freeze", () => {
     expect(result).toMatchObject({ status: "rejected", reason: { status: 400 } });
     const after = await snapshot(id);
     expect(after.lines).toEqual(before.lines);
-    expect({ ...after.detail, state: "submitter_review" }).toEqual(before.detail);
+    expect({ ...after.detail, state: "submitter_review", stage: "submitter_review" }).toEqual(before.detail);
     expect(after.receipt).toEqual(before.receipt);
   });
 });

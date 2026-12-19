@@ -311,8 +311,9 @@ async function commitQbProcessing(orgId: string, expenseId: string, resubmittedB
 
     await advanceWorkflowInTx(tx, {
       expenseId,
+      orgId,
       currentState: "qb_pending",
-      event: { type: "QB_COMPLETE" },
+      event: "qbComplete",
       actor: SYSTEM_ACTOR,
       action: "qb_event_emitted",
     });
@@ -327,13 +328,14 @@ export async function checkAndProcessExpense(orgId: string, expenseId: string, r
   let expense = await db.expense.findFirst({ where: { id: expenseId } });
   if (!expense) return;
 
-  // A retry of a qb_error expense goes back to qb_pending, so the machine path for QB_COMPLETE holds.
+  // A retry of a qb_error expense goes back to qb_pending, so the machine path for qbComplete holds.
   if (expense.state === "qb_error") {
     await advanceWorkflow({
       db,
       expenseId,
+      orgId,
       currentState: "qb_error",
-      event: { type: "RESUBMIT" },
+      event: "resubmit",
       actor: SYSTEM_ACTOR,
       action: "qb_resubmitted",
     }).catch(unlessRaceLost);
@@ -350,8 +352,9 @@ export async function checkAndProcessExpense(orgId: string, expenseId: string, r
     await advanceWorkflow({
       db,
       expenseId,
+      orgId,
       currentState: "qb_pending",
-      event: { type: "QB_SKIPPED" },
+      event: "qbSkipped",
       actor: SYSTEM_ACTOR,
       action: "qb_skipped_backfill",
     }).catch(unlessRaceLost);
@@ -379,8 +382,9 @@ export async function checkAndProcessExpense(orgId: string, expenseId: string, r
     await advanceWorkflow({
       db,
       expenseId,
+      orgId,
       currentState: current.state,
-      event: { type: "QB_ERROR" },
+      event: "qbError",
       actor: SYSTEM_ACTOR,
       action: "qb_processing_failed",
       auditNotes: error,
@@ -419,8 +423,9 @@ async function processExpenseForQb(orgId: string, expenseId: string, expense: Ex
       await advanceWorkflow({
         db,
         expenseId,
+        orgId,
         currentState: "qb_pending",
-        event: { type: "HOLDS_CREATED" },
+        event: "holdsCreated",
         actor: SYSTEM_ACTOR,
         action: "qb_holds_created",
       });
@@ -433,8 +438,9 @@ async function processExpenseForQb(orgId: string, expenseId: string, expense: Ex
     await advanceWorkflow({
       db,
       expenseId,
+      orgId,
       currentState: "qb_on_hold",
-      event: { type: "HOLDS_RESOLVED" },
+      event: "holdsResolved",
       actor: SYSTEM_ACTOR,
       action: "qb_holds_resolved",
     });

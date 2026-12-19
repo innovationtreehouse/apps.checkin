@@ -7,7 +7,7 @@ jest.mock('@/lib/auth', () => ({
 }));
 jest.mock('@/lib/auditActor', () => ({ personActor: jest.fn(), recordAudit: jest.fn() }));
 jest.mock('@/lib/getKioskCertifications', () => ({ invalidateKioskCertificationsCache: jest.fn() }));
-const mockTx = { tool: { create: jest.fn(), update: jest.fn() } };
+const mockTx = { tool: { create: jest.fn(), update: jest.fn(), findUniqueOrThrow: jest.fn() } };
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: { $transaction: (cb: (t: typeof mockTx) => unknown) => cb(mockTx) },
@@ -34,6 +34,7 @@ const patch = (safetyGuide: unknown) =>
 beforeEach(() => {
     mockTx.tool.create.mockReset().mockImplementation(({ data }) => ({ id: 1, ...data }));
     mockTx.tool.update.mockReset().mockImplementation(({ data }) => ({ id: 1, ...data }));
+    mockTx.tool.findUniqueOrThrow.mockReset().mockResolvedValue({ id: 1, name: 'Saw', safetyGuide: null });
 });
 
 describe.each([

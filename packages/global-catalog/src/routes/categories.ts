@@ -48,12 +48,14 @@ export const update: CatalogRouteHandler = async ({ req, params }) => {
   const { name, letter } = await parseBody(req, bodySchema);
   const r = repo();
   const trimmedName = name.trim();
-  return conflictOnUniqueRace(async () => {
-    const existing = await r.findCategoryById(id);
+  return conflictOnUniqueRace(() => getDb().$transaction(async (tx) => {
+    // Item creates read the letter under FOR SHARE, so none can land under the letter this replaces.
+    await tx.$queryRaw`SELECT 1 FROM categories WHERE id = ${id} FOR UPDATE`;
+    const existing = await tx.category.findUnique({ where: { id } });
     if (!existing) throw httpError(404, "Category not found");
 
     if (existing.letter !== letter) {
-      if (await r.findItemInCategory(id)) {
+      if (await tx.item.findFirst({ where: { categoryId: id }, select: { gtin13: true } })) {
         throw httpError(409, "Cannot change letter: items exist in this category");
       }
       if (await r.findCategoryByLetterExcluding(letter, id)) {
@@ -63,8 +65,8 @@ export const update: CatalogRouteHandler = async ({ req, params }) => {
     if (existing.name !== trimmedName && (await r.findActiveCategoryByNameExcluding(trimmedName, id))) {
       throw httpError(409, "A category with that name already exists");
     }
-    return { Category: await r.updateCategory(id, { name: trimmedName, letter }) };
-  }, LETTER_TAKEN);
+    return { Category: await tx.category.update({ where: { id }, data: { name: trimmedName, letter } }) };
+  }), LETTER_TAKEN);
 };
 
 export const archive: CatalogRouteHandler = async ({ params }) => {

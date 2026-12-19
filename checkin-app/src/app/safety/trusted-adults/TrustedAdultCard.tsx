@@ -36,12 +36,13 @@ export function TrustedAdultCard({
     override: (reviewId: number, action: string, extra?: Record<string, unknown>) => Promise<void>;
     openPrompt: (cfg: NotePrompt) => void;
 }) {
+    const now = new Date();
     const latest = ta.reviews[0];
     const status = latest?.status ?? "PENDING_BOARD_REVIEW";
     const pending = status === "PENDING_BOARD_REVIEW";
     // Mirrors resetReview: a denial, or an approval in force that is not an approved change.
     const resettable = status === "DENIED"
-        || (latest?.status === "APPROVED" && latest.proposedName == null && isAuthorizedApproval(latest, new Date()));
+        || (latest?.status === "APPROVED" && latest.proposedName == null && isAuthorizedApproval(latest, now));
     const sharedVal = latest ? shared[latest.id] ?? "" : "";
     const prior = priorDecisionReview(ta.reviews);
     const priorMeta = prior?.decision ? PRIOR_DECISION_META[prior.decision] : null;
@@ -93,7 +94,7 @@ export function TrustedAdultCard({
     // /operational: an unexpired approval = still authorized). Then denying is
     // ambiguous — reject just this submission, or the adult outright — so the
     // board gets both "Deny" (approval stands) and "Deny & Revoke".
-    const hasLivePriorApproval = ta.reviews.some((r) => isAuthorizedApproval(r, new Date()));
+    const hasLivePriorApproval = ta.reviews.some((r) => isAuthorizedApproval(r, now));
     // No decision until the server has checked this link against the viewer's household.
     const unchecked = serverConflict === undefined;
     return (

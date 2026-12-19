@@ -21,6 +21,8 @@ import { withdrawOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { personActor } from '@/lib/auditActor';
 
+import { testMembershipYear } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -32,6 +34,9 @@ jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox
 const CHECK_REJECTED_EMAIL = -41;
 
 const TAG = 'person-based-bg-review-test';
+// A boundary a month ahead puts today inside the next year's renewal window.
+const BOUNDARY = new Date(Date.now() + 30 * 86400_000);
+const FIXTURE_YEAR = testMembershipYear(BOUNDARY);
 let seq = 0;
 let restoreBoardSettings: () => Promise<void> = async () => {};
 let revA: number, revB: number, revC: number, board: number;
@@ -54,6 +59,7 @@ async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACT
         data: {
             orgMembershipId: membership.id,
             kind: opts.kind ?? 'INITIAL',
+            membershipYear: FIXTURE_YEAR,
             status,
             contractSignedAt: opts.signed === false ? null : new Date(),
             bgConsentAt: opts.consent ? new Date() : null,
@@ -92,15 +98,15 @@ async function wipe() {
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.auditLog.deleteMany({ where: { OR: [{ tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } }, { tableName: 'OrgMembership', affectedEntityId: { in: memberships.map((m) => m.id) } }, { actorId: { in: personIds } }] } });
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }
 
 beforeAll(async () => {
     restoreBoardSettings = await snapshotBoardSettings();
-    const data = { bgRecheckMonths: 29, orgMembershipYearBoundary: new Date(Date.now() + 30 * 86400_000) };
+    const data = { bgRecheckMonths: 29, orgMembershipYearBoundary: BOUNDARY };
     await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data });
     await wipe();
     revA = await staff('RevA', 'isBackgroundCheckReviewer');

@@ -24,6 +24,7 @@ import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
 import { markContractSigned } from '@/lib/membership/external';
 import { currentKvaVersion } from '@/lib/membership/keyVolunteerProcess';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 /** Does this person hold OPERATIONS in the table? isOperations has no Person column. */
 async function hasOperationsRow(personId: number): Promise<boolean> {
@@ -70,7 +71,7 @@ describe('Admin Roles API Integration Tests', () => {
         const ids = existingUsers.map((u) => u.id);
         const processIds = (await prisma.orgMembershipProcess.findMany({ where: { subjectPersonId: { in: ids } }, select: { id: true } })).map((p) => p.id);
         await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: ids } }, { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } }] } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
     }
 
@@ -351,7 +352,7 @@ describe('Admin Roles API Integration Tests', () => {
         });
 
         afterAll(async () => {
-            await prisma.orgMembershipProcess.deleteMany({ where: { subjectPersonId: plainTargetId } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { subjectPersonId: plainTargetId } });
             await prisma.auditLog.deleteMany({ where: { affectedEntityId: plainTargetId } });
             await prisma.person.deleteMany({ where: { id: plainTargetId } });
         });
@@ -398,9 +399,9 @@ describe('Admin Roles API Integration Tests', () => {
 
         afterAll(async () => {
             if (deniedPersonId === undefined) return;
-            await prisma.orgMembershipProcess.deleteMany({ where: { subjectPersonId: deniedPersonId } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { subjectPersonId: deniedPersonId } });
             await prisma.auditLog.deleteMany({ where: { affectedEntityId: deniedPersonId } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: deniedHouseholdId } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: deniedHouseholdId });
             await prisma.person.deleteMany({ where: { id: deniedPersonId } });
         });
 
@@ -461,7 +462,7 @@ describe('Admin Roles API Integration Tests', () => {
         afterAll(async () => {
             const processIds = (await prisma.orgMembershipProcess.findMany({ where: { subjectPersonId: kvTargetId }, select: { id: true } })).map((p) => p.id);
             await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: kvBoardId }, { affectedEntityId: { in: [kvTargetId, ...processIds] } }] } });
-            await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
             await prisma.person.deleteMany({ where: { id: { in: [kvBoardId, kvTargetId] } } });
         });
 

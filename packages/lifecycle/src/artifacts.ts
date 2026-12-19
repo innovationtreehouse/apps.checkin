@@ -29,7 +29,36 @@ export type MachineSpec = {
     readonly accepting: readonly string[];
     /** Pseudo-states rendered as mermaid `[*]` (e.g. `∅`). */
     readonly origins: readonly string[];
+    /** Guarded choices among events, drawn as choice points and given a coverage column each. */
+    readonly routers?: readonly RouterSpec[];
+    /** Where the artifact is generated from and drift-checked, when not the app's machineSpecs.ts. */
+    readonly origin?: ArtifactOrigin;
 };
+
+export type ArtifactOrigin = { readonly source: string; readonly regenerate: string; readonly driftTest: string };
+
+const APP_ORIGIN: ArtifactOrigin = {
+    source: 'the machine module’s exported TRANSITIONS, via src/lib/lifecycle/machineSpecs.ts',
+    regenerate: 'npm run generate:lifecycle-artifacts',
+    driftTest: 'src/lib/lifecycle/__tests__/artifactsDrift.test.ts',
+};
+
+/** A router as the renderers take it: its source states, its destinations, and its choice points and their edges. */
+export type RouterSpec = {
+    readonly name: string;
+    readonly from: readonly string[];
+    readonly destinations: readonly string[];
+    readonly choices: readonly string[];
+    readonly edges: readonly Transition<string, string>[];
+};
+
+/** The transitions plus one edge from each router source to each of its destinations, for reachability. */
+function withRoutes(spec: MachineSpec): Transition<string, string, string>[] {
+    const routed = (spec.routers ?? []).flatMap((r) =>
+        r.from.flatMap((from) => r.destinations.map((to) => ({ from, to, event: r.name, actor: "system", guardSite: r.name }))),
+    );
+    return [...spec.transitions, ...routed];
+}
 
 const uniqSorted = (xs: readonly string[]): string[] => [...new Set(xs)].sort();
 
@@ -57,20 +86,23 @@ export function renderStateDiagram(spec: MachineSpec): string {
     const origins = new Set(spec.origins);
     const node = (s: string) => (origins.has(s) ? '[*]' : s);
 
+    const routers = spec.routers ?? [];
+    const choices = routers.flatMap((r) => r.choices.map((c) => `    state ${c} <<choice>>`));
     const edges = uniqSorted(
-        spec.transitions.map((t) => `    ${node(t.from)} --> ${node(t.to)}: ${edgeLabel(t)}`),
+        [...spec.transitions, ...routers.flatMap((r) => r.edges)].map((t) => `    ${node(t.from)} --> ${node(t.to)}: ${edgeLabel(t)}`),
     );
     // Explicit exit arrows for accepting terminals that aren't already `[*]`.
     const exits = uniqSorted(
         spec.accepting.filter((s) => !origins.has(s)).map((s) => `    ${s} --> [*]`),
     );
 
-    return ['```mermaid', 'stateDiagram-v2', ...edges, ...exits, '```'].join('\n');
+    return ['```mermaid', 'stateDiagram-v2', ...choices, ...edges, ...exits, '```'].join('\n');
 }
 
 export function renderCoverageMatrix(spec: MachineSpec): string {
     const rows = rowOrder(spec);
     const events = uniqSorted(spec.transitions.map((t) => t.event));
+    const routers = spec.routers ?? [];
 
     // (from, event) → sorted unique targets.
     const cell = new Map<string, Set<string>>();
@@ -78,19 +110,23 @@ export function renderCoverageMatrix(spec: MachineSpec): string {
         const key = `${t.from}\u0000${t.event}`;
         (cell.get(key) ?? cell.set(key, new Set()).get(key)!).add(t.to);
     }
+    for (const r of routers) {
+        for (const from of r.from) cell.set(`${from}\u0000${r.name}`, new Set(r.destinations));
+    }
+    const columns = [...events, ...routers.map((r) => r.name)];
     const at = (from: string, event: string): string => {
         const set = cell.get(`${from}\u0000${event}`);
         return set ? [...set].sort().join(', ') : '—';
     };
 
-    const header = `| state ╲ event | ${events.join(' | ')} |`;
-    const sep = `| --- | ${events.map(() => '---').join(' | ')} |`;
-    const body = rows.map((r) => `| ${r} | ${events.map((e) => at(r, e)).join(' | ')} |`);
+    const header = `| state ╲ event | ${columns.join(' | ')} |`;
+    const sep = `| --- | ${columns.map(() => '---').join(' | ')} |`;
+    const body = rows.map((r) => `| ${r} | ${columns.map((e) => at(r, e)).join(' | ')} |`);
     return [header, sep, ...body].join('\n');
 }
 
 export function renderReachabilityReport(spec: MachineSpec): string {
-    const r = reachability(spec.transitions, spec.allStates, spec.initials, spec.accepting);
+    const r = reachability(withRoutes(spec), spec.allStates, spec.initials, spec.accepting);
     const list = (xs: readonly string[]) => (xs.length ? uniqSorted(xs).join(', ') : '(none)');
     return [
         `- **Initial:** ${list(spec.initials)}`,
@@ -104,12 +140,13 @@ export function renderReachabilityReport(spec: MachineSpec): string {
 
 /** The full checked-in artifact for one machine. Ends with a trailing newline. */
 export function renderMachineArtifact(spec: MachineSpec): string {
+    const origin = spec.origin ?? APP_ORIGIN;
     return (
         [
             '<!-- GENERATED — do not edit by hand.',
-            '     Source: the machine module’s exported TRANSITIONS, via src/lib/lifecycle/machineSpecs.ts.',
-            '     Regenerate: npm run generate:lifecycle-artifacts',
-            '     Drift-checked by src/lib/lifecycle/__tests__/artifactsDrift.test.ts. -->',
+            `     Source: ${origin.source}.`,
+            `     Regenerate: ${origin.regenerate}`,
+            `     Drift-checked by ${origin.driftTest}. -->`,
             '',
             `# ${spec.title} — lifecycle artifacts`,
             '',

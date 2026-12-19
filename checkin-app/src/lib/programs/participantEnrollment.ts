@@ -28,6 +28,7 @@ import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergenc
 import { enrollByHandIn, readMatchedOrder, type MatchedOrder } from "@/lib/programs/enrollByHand";
 import { enrollPlace, reenrollPlace } from "@/lib/programs/enrollmentCommands";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 /** The session roles these rules read. */
 export type EnrollmentActor = Pick<AuthenticatedUser, "id" | "isSysadmin" | "isBoardMember" | "isFinance">;
@@ -72,7 +73,7 @@ export async function enrollParticipant(programId: number, personId: number, req
 
     const currentUserId = actor.id;
     const isSelfEnrollment = currentUserId === personId;
-    const isSysAdminOrBoard = actor.isSysadmin || actor.isBoardMember;
+    const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
     const isBoardOrFinance = !!(actor.isBoardMember || actor.isFinance);
 
     const participantData = await prisma.person.findUnique({
@@ -156,8 +157,8 @@ export async function enrollParticipant(programId: number, personId: number, req
     if (currentProgram.phase === 'FINISHED') return refuse(409, PROGRAM_ENDED_NO_CLAIMS);
 
     // Staff adding from the roster are exempt, so the front desk can fix the contact afterwards.
-    const isRosterStaff = (isSysAdminOrBoard || isBoardOrFinance) && !isConflicted;
-    if (!isRosterStaff && !(await householdMayEnrol(prisma, participantData?.householdId))) {
+    const mayManageRoster = (isSysAdminOrBoard || isBoardOrFinance) && !isConflicted;
+    if (!mayManageRoster && !(await householdMayEnrol(prisma, participantData?.householdId))) {
         return refuse(400, NO_EMERGENCY_CONTACT_TO_ENROL);
     }
 
@@ -299,7 +300,7 @@ export async function exitParticipant(programId: number, personId: number, reque
     const currentUserId = actor.id;
     const isSelfRemoval = currentUserId === personId;
     const isLeadMentor = currentProgram.leadMentorId === currentUserId;
-    const isSysAdminOrBoard = actor.isSysadmin || actor.isBoardMember;
+    const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
 
     // A household lead may withdraw only an unpaid enrollment: a paid
     // withdrawal (refund, restock) is the board's call. Enforced by the
@@ -317,15 +318,15 @@ export async function exitParticipant(programId: number, personId: number, reque
     // Staff removing a place in their own household (or their own) has a
     // conflict of interest (Ethics Policy Art. III §III.5): they keep only the
     // household's own unpaid withdrawal, and someone outside removes a paid place.
-    const isStaff = isLeadMentor || isSysAdminOrBoard;
-    const subject = isStaff && !isSelfRemoval
+    const isLeaderOrSysAdminOrBoard = isLeadMentor || isSysAdminOrBoard;
+    const subject = isLeaderOrSysAdminOrBoard && !isSelfRemoval
         ? await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true } })
         : null;
-    const isConflictedStaff = isStaff
+    const isConflictedStaff = isLeaderOrSysAdminOrBoard
         && (isSelfRemoval || await hasHouseholdConflict(prisma, currentUserId, subject?.householdId));
     // Only the Board removes a paid place, with a written reason (Standards of
     // Conduct §XVI.3). The Board role is read from the database, not the session.
-    const isBoardRemoval = isStaff && !isConflictedStaff
+    const isBoardRemoval = isLeaderOrSysAdminOrBoard && !isConflictedStaff
         && !!(await prisma.person.findUnique({ where: { id: currentUserId }, select: { isBoardMember: true } }))?.isBoardMember;
     const unpaidOnly = !(isBoardRemoval && reason);
     const unpaidWhere: Prisma.ProgramParticipantWhereInput = isHouseholdLeadPath || !isFree
@@ -403,7 +404,7 @@ export async function exitParticipant(programId: number, personId: number, reque
             if (isBoardRemoval) {
                 return refuse(400, "A written reason is required to remove a paid place.");
             }
-            if (isStaff) {
+            if (isLeaderOrSysAdminOrBoard) {
                 return refuse(403, "Only the Board removes a paid place.");
             }
             return refuse(403, isSelfRemoval

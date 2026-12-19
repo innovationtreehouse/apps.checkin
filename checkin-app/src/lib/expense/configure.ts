@@ -12,6 +12,7 @@
  * the books, is emailed to the receipt's uploader and the person reimbursed (purchaseOutcomeMail.ts).
  */
 import { configureExpense, QuickBooksNotConnectedError, reimburseeVendorId } from "@checkin/expense";
+import { paymentTypeOf } from "@checkin/expense/qb-write";
 import type { ExpensePosting, OutcomeMail, PeopleDirectory, QbReader, QbTxn, QbVendors, SignoffDirectory } from "@checkin/expense";
 import { dollarsToCents } from "@checkin/money";
 import { createVendor, type QboBill, type QboPurchase, type QboVendor } from "@checkin/quickbooks";
@@ -187,18 +188,8 @@ async function paymentAccountId(): Promise<string | null> {
   return (await (await import("@/lib/finance/booksMap")).booksMap.accounts()).EXPENSE_PAYMENT ?? null;
 }
 
-function paymentTypeOf(accountType: string | undefined): ExpensePosting["paymentType"] | null {
-  if (accountType === "Credit Card") return "CreditCard";
-  if (accountType === "Bank") return "Cash";
-  return null;
-}
-
-// ponytail: one email per refused account per process; a restart emails again.
-let refusedAlerted: string | null = null;
-
+/** Finance hears once about each refused account and type: the outbox keeps one row per key, across restarts and processes. */
 async function alertRefusedAccount(accountId: string, accountType: string | undefined): Promise<void> {
-  if (refusedAlerted === accountId) return;
-  refusedAlerted = accountId;
   const { postToList } = await import("@/lib/emailOutbox");
   const { config } = await import("@/lib/config");
   try {
@@ -206,10 +197,8 @@ async function alertRefusedAccount(accountId: string, accountType: string | unde
       accountId,
       accountKind: accountType ? `a ${accountType} account` : "not in QuickBooks",
       actionLink: `${config.baseUrl()}/books-map`,
-    });
+    }, `expense-payment-account-refused:${accountId}:${accountType ?? "missing"}`);
   } catch (err) {
-    // An alert that could not be written is tried again the next time the account is refused.
-    if (refusedAlerted === accountId) refusedAlerted = null;
     console.error("[expense] payment-account alert could not be written:", err);
   }
 }

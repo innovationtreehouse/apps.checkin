@@ -2,7 +2,7 @@ import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import { readQueued, receiptService } from "../../services/receiptService";
 import type { ReceiptLimits } from "../../lib/limits";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, BOB, actAs, clearAll, configure, failingOcr, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead, retryRead } from "../helpers/setup";
 
 const LOOSE: ReceiptLimits = {
@@ -112,7 +112,7 @@ describeDb("OCR call quota", () => {
   it("spends one call when two readers race for one queued receipt", async () => {
     withLimits({ ocrCallsPerPersonPerDay: 5 });
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails() });
-    await db.receiptDetail.update({ where: { id: r.id }, data: { state: "ocr_queued", ocrQueuedAt: new Date() } });
+    await placeIn({ id: r.id }, "ocr_queued", { ocrQueuedAt: new Date() });
     const claims = await Promise.all([readQueued(r.id, ALICE), readQueued(r.id, ALICE)]);
     expect(claims.sort()).toEqual(["read", "taken"]);
     expect(await db.receiptAuditLog.count({ where: { action: "ocr_call", userId: ALICE.id } })).toBe(1);

@@ -1,8 +1,8 @@
 // The reimbursement submitter's seat (Financial Policy Art. IX §IX.3). The person reimbursed signs
 // by confirming the receipt as read, or a Board member does on behalf of one with no account; the
 // seat on each line cites that confirmation.
-import type { Expense, Prisma } from "../generated/prisma/client";
-import { db, type Db } from "../db";
+import type { Expense } from "../generated/prisma/client";
+import { db, type Db, type Tx } from "../db";
 import type { SubmitterConfirmations } from "../contract";
 import { writeAudit } from "../lib/audit";
 import { liveIdOf } from "../lib/livePeople";
@@ -25,7 +25,7 @@ const TAKES_SUBMITTER_SEAT = { needsReimbursement: true, backfill: false, state:
  * confirmation.
  */
 export async function recordSubmitterSeats(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   expenseId: string,
   lineItemIds: number[],
   signer: Actor,
@@ -54,7 +54,7 @@ export async function recordSubmitterSeats(
 }
 
 /** Records the finance change that clears the submitter's confirmation, naming the fields it touched. */
-export async function auditConfirmationVoided(tx: Prisma.TransactionClient, actor: Actor, expenseId: string, fields: string[]): Promise<void> {
+export async function auditConfirmationVoided(tx: Tx, actor: Actor, expenseId: string, fields: string[]): Promise<void> {
   await writeAudit(tx, actor, { expenseId, action: SUBMITTER_CONFIRMATION_VOIDED, fieldChanged: fields.join(",") });
 }
 
@@ -62,7 +62,7 @@ export async function auditConfirmationVoided(tx: Prisma.TransactionClient, acto
  * A finance change to what was claimed or is paid on a reimbursement: clears the submitter seat on
  * every line and every step after it, each audited, so the person reimbursed confirms again.
  */
-export async function voidSubmitterConfirmation(tx: Prisma.TransactionClient, actor: Actor, expenseId: string, fields: string[]): Promise<void> {
+export async function voidSubmitterConfirmation(tx: Tx, actor: Actor, expenseId: string, fields: string[]): Promise<void> {
   await auditConfirmationVoided(tx, actor, expenseId, fields);
   await clearFrom(tx, actor, expenseId, null, "SUBMITTER", `finance changed ${fields.join(", ")}`);
 }

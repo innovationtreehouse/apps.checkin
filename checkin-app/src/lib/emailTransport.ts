@@ -125,7 +125,7 @@ export async function deliverEmail(to: string, rawSubject: string, html: string,
         // Nothing can be delivered without a key, and nothing may be sent without a
         // sender — an unverified From is rejected by Resend for every recipient.
         if (!resend || !from) {
-            console.log(`[Email (${resend ? 'no From address' : 'no RESEND_API_KEY'})] To: ${to} | Subject: ${subject}`);
+            console.log(`[Email (${resend ? 'no From address' : 'no RESEND_API_KEY'})] To: ${maskRecipient(to)} | Subject: ${subject}`);
             // Dev/local: capture the email so link/token flows are retrievable at /dev/sent-mail,
             // and report success so gating callers follow the prod happy-path. devToolsActive
             // fails safe to prod, so a prod box that somehow lost its key still fails loud.
@@ -164,7 +164,7 @@ export async function deliverEmail(to: string, rawSubject: string, html: string,
 
         if (error?.name === 'concurrent_idempotent_requests') return { outcome: "in_flight" };
         if (error) {
-            console.error(`[Email Error] Failed to send to ${to}:`, error);
+            console.error(`[Email Error] Failed to send to ${maskRecipient(to)}:`, error);
             // Deliberately no `html` in the log context — log-hygiene contract asserted in email.test.ts.
             await logFailure(error.message);
             return error.name === 'invalid_idempotent_request'
@@ -172,10 +172,10 @@ export async function deliverEmail(to: string, rawSubject: string, html: string,
                 : { outcome: "failed", reason: error.message, ...(isTransient(error.statusCode) && { transient: true }) };
         }
 
-        console.log(`[Email Sent] To: ${to} | Subject: ${subject}`);
+        console.log(`[Email Sent] To: ${maskRecipient(to)} | Subject: ${subject}`);
         return { outcome: "sent", messageId: data?.id ?? null };
     } catch (err) {
-        console.error(`[Email Exception] Failed to send to ${to}:`, err);
+        console.error(`[Email Exception] Failed to send to ${maskRecipient(to)}:`, err);
         await logFailure(err).catch(() => undefined);
         return { outcome: "failed", reason: err instanceof Error ? err.message : String(err) };
     }

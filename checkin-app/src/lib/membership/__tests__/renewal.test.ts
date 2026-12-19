@@ -20,6 +20,7 @@ const mockTx = {
     auditLog: { create: jest.fn() },
 };
 
+jest.mock('@/lib/membership/paymentRows');
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
@@ -32,7 +33,9 @@ jest.mock('@/lib/prisma', () => ({
 
 jest.mock('@/lib/membership/external', () => ({ advanceExternalIfComplete: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({ raiseDeniedHouseholdActivity: jest.fn() }));
+jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
+jest.mock('@/lib/membership/checkGate', () => ({ refreshCheckGates: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/payment', () => ({ yearVariantId: jest.fn() }));
 jest.mock('@/lib/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() }, logBackendError: jest.fn() }));
 
@@ -308,7 +311,7 @@ describe('runRenewalSweep skip-probe shape', () => {
         const windowStart = new Date('2026-06-01T05:00:00Z');
         expect(arg.select.processes.where).toEqual({
             OR: [
-                { kind: 'RENEWAL', status: { in: [...IN_FLIGHT_RENEWAL] }, createdAt: { gte: windowStart } },
+                { kind: 'RENEWAL', status: { in: [...IN_FLIGHT_RENEWAL] }, membershipYear: 2026 },
                 { kind: { in: ['INITIAL', 'RENEWAL'] }, ...handledThisCycleWhere(2026, windowStart) },
             ],
         });
@@ -355,7 +358,6 @@ describe('runRenewalSweep coming-year product', () => {
 describe("runRenewalSweep and an earlier year's renewal", () => {
     const boundary = new Date(Date.UTC(2000, 7, 1)); // Aug 1: the window opens Jun 1
     const now = new Date(Date.UTC(2026, 6, 15, 12)); // Jul 15, inside the 2026-2027 window
-    const windowStart = new Date('2026-06-01T05:00:00Z'); // Jun 1, midnight in Chicago
     const earlier = (rows: { id: number; status: string; paidAt: Date | null }[]) => {
         mockTx.orgMembershipProcess.findMany.mockResolvedValueOnce(rows.map(({ id }) => ({ id }))).mockResolvedValueOnce(rows);
     };
@@ -374,7 +376,7 @@ describe("runRenewalSweep and an earlier year's renewal", () => {
         earlier([{ id: 21, status: 'PENDING_EXTERNAL_ACTION', paidAt: null }]);
 
         await expect(runRenewalSweep(now)).resolves.toMatchObject({ opened: 1, skipped: 0 });
-        expect(mockTx.orgMembershipProcess.findMany.mock.calls[0][0].where).toEqual({ orgMembershipId: 3, kind: 'RENEWAL', status: { in: [...IN_FLIGHT_RENEWAL] }, createdAt: { lt: windowStart } });
+        expect(mockTx.orgMembershipProcess.findMany.mock.calls[0][0].where).toEqual({ orgMembershipId: 3, kind: 'RENEWAL', status: { in: [...IN_FLIGHT_RENEWAL] }, membershipYear: { lt: 2026 } });
         expect(mockTx.orgMembershipProcess.updateMany).toHaveBeenCalledWith({
             where: { id: 21, status: 'PENDING_EXTERNAL_ACTION', paidAt: null },
             data: expect.objectContaining({ status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION' }),
@@ -387,7 +389,7 @@ describe("runRenewalSweep and an earlier year's renewal", () => {
         expect(mockTx.orgMembershipProcess.create).toHaveBeenCalledWith({ data: { orgMembershipId: 3, kind: 'RENEWAL', status: 'PENDING_RENEWAL', membershipYear: 2026 } });
     });
 
-    it('never closes a renewal opened inside the window: the household is skipped', async () => {
+    it('never closes a renewal for the coming year: the household is skipped', async () => {
         prisma.orgMembership.findMany.mockResolvedValue([{ id: 3, processes: [{ id: 22 }] }]);
 
         await expect(runRenewalSweep(now)).resolves.toMatchObject({ opened: 0, skipped: 1 });

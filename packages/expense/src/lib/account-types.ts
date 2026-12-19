@@ -1,8 +1,8 @@
+import type { Tx } from "../db";
 // Which QuickBooks account types expense books to: a capital rule or
 // line takes Fixed Asset, every other rule or line an expense type. Saves read the app's copy of QuickBooks' accounts.
 import { ServiceError } from "@checkin/component-kit";
 import { LINE_ACCOUNT_TYPES, QUICKBOOKS_LIST_STALE, staleListRefusal } from "@checkin/quickbooks";
-import type { Prisma } from "../generated/prisma/client";
 import { getExpenseRuntime } from "../runtime";
 import { writeAudit } from "./audit";
 import type { Actor } from "./workflow-engine";
@@ -21,7 +21,7 @@ export async function refuseWrongType(qbAccount: string, allowed: readonly strin
 
 /** Drops a line's hand-set account, audited: it was checked against a capital designation that has since changed. */
 export async function dropHandSetAccount(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   actor: Actor,
   expenseId: string,
   line: { id: number; manualQbAccount: string | null },

@@ -24,6 +24,7 @@ import type { TxClient } from '@/lib/db-client';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { Client } from 'pg';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('@/lib/shopify/stock', () => ({
     adjustProgramInventory: jest.fn().mockResolvedValue(true),
@@ -79,7 +80,7 @@ async function child(status: 'PENDING' | 'ACTIVE', shopifyOrderId: string | null
 beforeAll(async () => {
     householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
     programId = (await prisma.program.create({
-        data: { appliesToYear: 2026, startAt: new Date('2999-06-01'), endAt: new Date('2999-12-31'), name: `Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-05-01'), shopifyVariantId: VARIANT, maxParticipants: 5 },
+        data: { appliesToYear: 2026, startAt: new Date('2999-06-01'), endAt: new Date('2999-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-05-01'), shopifyVariantId: VARIANT, maxParticipants: 5 },
     })).id;
 });
 

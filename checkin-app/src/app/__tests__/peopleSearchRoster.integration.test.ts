@@ -17,6 +17,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -63,10 +64,10 @@ describe('GET /api/people/search?roster=active', () => {
         const householdIds = [...new Set(rows.map(r => r.householdId).filter((id): id is number => id != null))];
         if (householdIds.length) {
             // Processes first: the OrgMembership FK is onDelete: Restrict.
-            await prisma.orgMembershipProcess.deleteMany({
+            await deleteProcessesWithDependents(fixtureClient, {
                 where: { orgMembership: { householdId: { in: householdIds } } },
             });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         }
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
         if (householdIds.length) {
@@ -89,7 +90,7 @@ describe('GET /api/people/search?roster=active', () => {
                 household: {
                     create: {
                         name: `HH ${slug} ${TAG}`,
-                        orgMembership: { create: { status, ...(process ? { processes: { create: process } } : {}) } },
+                        orgMembership: { create: { status, ...(process ? { processes: { create: { membershipYear: process.appliesToYear ?? LIVE_YEAR, ...process } } } : {}) } },
                     },
                 },
             },

@@ -215,7 +215,7 @@ const RECEIPTS: ReceiptSpec[] = [
     ] },
 ];
 
-const stateOf = async (id: string) => (await receiptDb.receiptDetail.findUniqueOrThrow({ where: { id } })).state;
+const stateOf = async (id: string) => (await receiptDb.receiptDetail.findUniqueOrThrow({ where: { id } })).stage;
 
 // The submitter confirms what they are asked to, then finance approves what it reviews.
 async function finalize(prisma: Db, submitter: string, id: string): Promise<void> {
@@ -260,7 +260,7 @@ async function seedReceipt(prisma: Db, spec: ReceiptSpec): Promise<string> {
         await receiptService.rejectFinancial(uploaded.id, "Personal purchase, not reimbursable");
     }
     const after = await receiptDb.receipt.findUniqueOrThrow({ where: { id: uploaded.id }, include: { details: true } });
-    console.log(`receipt ${spec.key}: ${after.details?.state ?? "?"}`);
+    console.log(`receipt ${spec.key}: ${after.details?.stage ?? "?"}`);
     return uploaded.id;
 }
 

@@ -19,6 +19,7 @@ import { membershipYearCycle, liveMembershipYear } from '@/lib/membership/renewa
 import { sendEmail } from '@/lib/email';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 const mockSendEmail = sendEmail as jest.Mock;
 const TAG = 'announce-recip-test';
@@ -35,8 +36,8 @@ describe('notifyNewProgramAnnounced recipient set (covered-member audience)', ()
         });
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
@@ -130,7 +131,7 @@ describe('notifyNewProgramAnnounced recipient set (covered-member audience)', ()
             // nothing and reads as lapsed once the boundary passes.
             await prisma.orgMembershipProcess.create({
                 data: {
-                    kind: 'INITIAL', status: 'ACTIVE', paidAt: new Date(), stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(AUG1, new Date()),
+                    kind: 'INITIAL', membershipYear: liveMembershipYear(AUG1, new Date()), status: 'ACTIVE', paidAt: new Date(), stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(AUG1, new Date()),
                     orgMembership: { connect: { householdId: (await prisma.household.findFirstOrThrow({ where: { name: `Covered HH ${TAG}` }, select: { id: true } })).id } },
                 },
             });

@@ -13,6 +13,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { variantSlotYears } from '@/lib/programYear';
 import { orgToday } from '@/lib/appSettings';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -37,7 +38,7 @@ describe('Membership settings + volunteer designations API', () => {
         const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
@@ -184,6 +185,8 @@ describe('Membership settings + volunteer designations API', () => {
         expect(delRes.status).toBe(200);
         const after = await prisma.volunteerDesignation.findUnique({ where: { id: designation.id } });
         expect(after).toBeNull();
+        const audit = await prisma.auditLog.findFirst({ where: { tableName: 'VolunteerDesignation', action: 'DELETE', affectedEntityId: designation.id, actorId: boardId } });
+        expect(audit?.oldData).toEqual({ email: `vol-${TAG}@example.com` });
     });
 
     it("shows an existing member's household and sets isVolunteerFamily only on confirm", async () => {

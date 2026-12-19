@@ -21,6 +21,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { toRow, classify, validate } from '@/lib/programs/enrollmentState';
 import { adjustProgramInventory } from '@/lib/shopify/stock';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('@/lib/shopify/stock', () => ({
     adjustProgramInventory: jest.fn().mockResolvedValue(true),
@@ -41,7 +42,7 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
         personId = person.id;
         // Single-pool (shopifyVariantId present).
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Redelivery Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-redeliv' },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Redelivery Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-redeliv' },
         });
         programId = program.id;
     });

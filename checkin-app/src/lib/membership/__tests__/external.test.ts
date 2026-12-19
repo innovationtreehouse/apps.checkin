@@ -44,6 +44,7 @@ jest.mock('@/lib/membership/review', () => ({
 }));
 
 jest.mock('@/lib/membership/agreementVersions', () => ({ agreementMinimum: jest.fn(), agreementBaselineVersion: jest.fn(), currentAgreementVersion: jest.fn() }));
+jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({ raiseDeniedHouseholdActivity: jest.fn() }));
 
@@ -216,7 +217,7 @@ describe('advanceExternalIfComplete', () => {
         const result = await advanceExternalIfComplete(20);
 
         // Allowlist matched now — the membership fee is read at PENDING_PAYMENT, before clearance.
-        expect(applyVolunteerFamilyStatus).toHaveBeenCalledWith(prisma, 42, 7, false);
+        expect(applyVolunteerFamilyStatus).toHaveBeenCalledWith(prisma, 42, 7, { actorId: 0, actorSystem: 'system:membership-external-advance' });
         expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
         expect(notifyReviewers).not.toHaveBeenCalled();
         expect(result).toEqual(advanced);
@@ -231,7 +232,7 @@ describe('advanceExternalIfComplete', () => {
 
         await advanceExternalIfComplete(20);
 
-        expect(applyVolunteerFamilyStatus).toHaveBeenCalledWith(prisma, 42, 7, false);
+        expect(applyVolunteerFamilyStatus).toHaveBeenCalledWith(prisma, 42, 7, { actorId: 0, actorSystem: 'system:membership-external-advance' });
         expect(notifyReviewers).not.toHaveBeenCalled();
     });
 
@@ -890,7 +891,7 @@ describe('markContractSigned', () => {
         }));
         expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith({
             where: { id: 57, contractSignedAt: null, status: 'PENDING_EXTERNAL_ACTION' },
-            data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', stageEnteredAt: expect.any(Date) },
+            data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', stageEnteredAt: expect.any(Date), archivedAt: expect.any(Date) },
         });
         expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ affectedEntityId: 57, newData: expect.objectContaining({ status: 'ARCHIVED' }) }) });
     });

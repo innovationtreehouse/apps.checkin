@@ -17,6 +17,9 @@ import { runReconcile } from "@/lib/finance/reconcile";
 import { signCheckout } from "@/lib/programs/checkoutSignature";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 
+import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
+import { fixtureProgramName } from '@/test-helpers/programName';
 jest.mock("@/lib/email", () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -89,6 +92,7 @@ async function applicant(email: string, status: "PENDING_PAYMENT" | "ACTIVE", sh
         data: {
             orgMembershipId: m.id,
             kind: "INITIAL",
+            membershipYear: TEST_MEMBERSHIP_YEAR,
             status,
             contractSignedAt: new Date(),
             bgClearedAt: new Date(),
@@ -105,7 +109,7 @@ async function enrollment(email: string) {
     const person = await fixtureClient.person.create({ data: { email, name: `Lead ${email}`, isHouseholdLead: true, householdId: hh.id } });
     const variantId = `variant-${email}`;
     const program = await prisma.program.create({
-        data: { appliesToYear: 2026, name: `Program ${TAG} ${email}`, startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
+        data: { appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG} ${email}`), startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
     });
     await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: person.id, status: "PENDING" } });
     return { programId: program.id, personId: person.id, variantId, checkoutSig: signCheckout(program.id, [person.id], hh.id) };
@@ -142,8 +146,8 @@ afterAll(async () => {
     const programs = await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
     const programIds = programs.map((p) => p.id);
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
     await prisma.program.deleteMany({ where: { id: { in: programIds } } });
     await prisma.person.deleteMany({ where: { householdId: { in: ids } } });

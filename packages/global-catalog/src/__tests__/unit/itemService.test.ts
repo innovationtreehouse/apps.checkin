@@ -77,8 +77,6 @@ describeDb("resolveItemContext", () => {
     const sub = await seedSubcategory(cat.id, "Hand Tools", 3);
     const ctx = await resolveItemContext({ name: "  Hammer  ", categoryId: cat.id, subcategoryId: sub.id, usageBehavior: "Durable" });
     expect(ctx.name).toBe("Hammer");
-    expect(ctx.categoryLetter).toBe("T");
-    expect(ctx.subcategoryNumber).toBe(3);
   });
 });
 

@@ -5,7 +5,7 @@
  * A fully signed line is frozen: clearing keeps it.
  */
 import { it, expect } from "vitest";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { db } from "../../db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedOrgSettings, seedSubmitterSeat, ORG } from "../helpers/seed";
 import { signLine } from "../../services/signoffService";
@@ -191,7 +191,7 @@ describeDb("going back clears every later step of the expense", () => {
   it("a qb_error expense, which has no outbox row, leaves its failed step when it goes back", async () => {
     const { id, li } = await postedExpense();
     await db.expenseEvent.deleteMany({ where: { expenseId: id } });
-    await db.expense.update({ where: { id }, data: { state: "qb_error", qbMatchState: "UNMATCHED" } });
+    await placeIn(id, "qb_error", { qbMatchState: "UNMATCHED" });
     await reopen(id, li);
     expect(await db.expense.findUniqueOrThrow({ where: { id } })).toMatchObject({ state: "owner_approval", qbFirstFailedAt: null, qbLastError: null });
   });
@@ -220,7 +220,7 @@ describeDb("going back clears every later step of the expense", () => {
   it("an expense whose capital review has opened does not go back, and its assets stay", async () => {
     for (const state of ["capital_review", "set_depreciation_cycle", "qb_pending"]) {
       const { id, li } = await postedExpense("POST_FAILED", true);
-      await db.expense.update({ where: { id }, data: { state } });
+      await placeIn(id, state);
       await expect(reopen(id, li)).rejects.toMatchObject({ status: 409 });
       expect((await db.expense.findUniqueOrThrow({ where: { id } })).state).toBe(state);
       expect(await db.lineItemOwnerApproval.findFirstOrThrow({ where: { lineItemId: li } })).toMatchObject({ status: "approved" });

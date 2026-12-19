@@ -123,9 +123,9 @@ export async function sweepExpiredFiles(now = new Date()): Promise<{ receiptFile
       orgId,
       fileKey: { not: null },
       OR: [
-        { details: { state: "receipt_finalized", OR: [{ receiptDate: { lt: approvedBefore } }, { receiptDate: null }] } },
+        { details: { stage: "receipt_finalized", OR: [{ receiptDate: { lt: approvedBefore } }, { receiptDate: null }] } },
         ...(["rejected", "discarded"] as const).map((state) => ({
-          details: { state },
+          details: { stage: state },
           auditLogs: { some: { action: { in: ENDING_ACTIONS[state] }, changedAt: { lt: endedBefore } } },
         })),
       ],
@@ -133,15 +133,15 @@ export async function sweepExpiredFiles(now = new Date()): Promise<{ receiptFile
     select: {
       id: true,
       fileKey: true,
-      details: { select: { state: true, receiptDate: true, approvedAt: true } },
+      details: { select: { stage: true, receiptDate: true, approvedAt: true } },
       auditLogs: { where: { action: { in: Object.values(ENDING_ACTIONS).flat() } }, select: { action: true, changedAt: true }, orderBy: { id: "desc" } },
     },
   });
   const fiscalYearEnd = fiscalYearEndMonth();
   const dueReceipts = receipts.flatMap(({ id, fileKey, details, auditLogs }) => {
     if (!fileKey || !details) return [];
-    const endedAt = auditLogs.find((a) => ENDING_ACTIONS[details.state].includes(a.action))?.changedAt ?? null;
-    const after = fileDeleteAfter({ ...details, endedAt }, fiscalYearEnd);
+    const endedAt = auditLogs.find((a) => ENDING_ACTIONS[details.stage].includes(a.action))?.changedAt ?? null;
+    const after = fileDeleteAfter({ ...details, state: details.stage, endedAt }, fiscalYearEnd);
     return after && after <= now ? [{ id, fileKey }] : [];
   });
   let receiptFiles = 0;
