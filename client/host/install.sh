@@ -8,6 +8,7 @@ KIOSK_USER=${1:?usage: install.sh <kiosk-user>}
 HERE=$(cd "$(dirname "$0")" && pwd)
 STATE=${KIOSK_STATE_DIR:-/var/lib/kiosk-host}
 CONF=${KIOSK_CONF:-/etc/kiosk/host.conf}
+KEY=${KIOSK_KEY:-/etc/kiosk/client.key}
 UNITS="kiosk-client.service kiosk-update.service kiosk-update.timer kiosk-urgent.service kiosk-urgent.timer kiosk-reboot.service kiosk-reboot.timer"
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
@@ -45,6 +46,12 @@ if [ ! -f "$STATE/current.env" ]; then
   echo "KIOSK_DIGEST=$digest" >"$STATE/current.env"
 fi
 
+# Only the container's user may read the signing key.
+if [ -f "$KEY" ]; then
+  chown "$KIOSK_UID" "$KEY"
+  chmod 600 "$KEY"
+fi
+
 KIOSK_HOME=$(getent passwd "$KIOSK_USER" | cut -d: -f6)
 AUTOSTART=$KIOSK_HOME/.config/openbox/autostart
 install -d -o "$KIOSK_USER" -g "$KIOSK_USER" "$KIOSK_HOME/.config" "$KIOSK_HOME/.config/openbox"
@@ -53,5 +60,6 @@ chown "$KIOSK_USER:$KIOSK_USER" "$AUTOSTART"
 grep -qF kiosk-browser "$AUTOSTART" || echo "/usr/local/bin/kiosk-browser &" >>"$AUTOSTART"
 
 echo "Installed. Before starting, put client.key and config.json in /etc/kiosk."
+[ -f "$KEY" ] || echo "After placing client.key, run: chown $KIOSK_UID $KEY && chmod 600 $KEY"
 echo "Stop the old kiosk loop and comment out its line in $AUTOSTART; going back during the soak restores it."
 echo "Then: systemctl enable --now kiosk-client.service kiosk-update.timer kiosk-urgent.timer kiosk-reboot.timer"

@@ -21,7 +21,9 @@ sudo client/host/install.sh <kiosk-user>
 ```
 
 Needs Docker with the buildx plugin, and `flock`. The closing lines it prints say
-what to set and what to start.
+what to set and what to start. It makes `/etc/kiosk/client.key` readable only by
+the container's user (`KIOSK_UID`, mode 0600), and the service sets that owner and
+strips any group or other access at each start.
 
 It turns on NTP; the nightly check logs a warning while the clock is not synced and updates anyway.
 
