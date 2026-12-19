@@ -59,6 +59,8 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           [ "$CONFIRM" = "$DEV_DB_NAME" ] || { echo "::error::confirm must be exactly $DEV_DB_NAME"; exit 1; }
+          # Deploy dev runs in its own per-commit concurrency group, so nothing here holds it off.
+          echo "Merging to main during this run starts a Deploy dev that can migrate or roll out mid-rebuild. Hold merges until it finishes, then re-run Deploy dev." >> "$GITHUB_STEP_SUMMARY"
 
       # For the drop SQL and scripts/dump-task-logs.sh.
       - name: Checkout
@@ -108,13 +110,13 @@ jobs:
             --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
             --query 'services[0].networkConfiguration' --output json)
 
-          # Guards first, so a wrong database or an image without the seed bundle drops nothing.
-          GUARD="case \"\$DATABASE_URL\" in *\"/$DEV_DB_NAME\"*) echo \"guard ok: database is $DEV_DB_NAME\";; *) echo \"REFUSING: DATABASE_URL does not point at $DEV_DB_NAME\"; exit 1;; esac"
-          BUNDLE="cd checkin-app && [ -f dev-rebuild-seed.mjs ] || { echo \"REFUSING: this image has no dev-rebuild-seed.mjs; merge it and let Deploy dev register a newer migrate task\"; exit 1; }"
-          # The drop retries through deploy-dev's Aurora auto-pause wake-up; it is one statement, so a retry is safe.
-          DROP="for i in 1 2 3 4 5; do printf '%s' \"\$REBUILD_SQL\" | npx prisma db execute --stdin && break; [ \"\$i\" = 5 ] && exit 1; echo \"attempt \$i failed — DB may be resuming from auto-pause; retrying in 20s\"; sleep 20; done"
           # The seed imports NextAuth's config, which reads these at import; it never signs anyone in.
           AUTH_PLACEHOLDERS="NEXTAUTH_SECRET=unused-by-rebuild GOOGLE_CLIENT_ID=unused-by-rebuild GOOGLE_CLIENT_SECRET=unused-by-rebuild"
+          # Guards first, so a wrong database, or a seed bundle that is missing or fails to load, drops nothing.
+          GUARD="case \"\$DATABASE_URL\" in *\"/$DEV_DB_NAME\"*) echo \"guard ok: database is $DEV_DB_NAME\";; *) echo \"REFUSING: DATABASE_URL does not point at $DEV_DB_NAME\"; exit 1;; esac"
+          BUNDLE="cd checkin-app && $AUTH_PLACEHOLDERS node dev-rebuild-seed.mjs --check || { echo \"REFUSING: dev-rebuild-seed.mjs is missing from this image or fails to load\"; exit 1; }"
+          # The drop retries through deploy-dev's Aurora auto-pause wake-up; it is one statement, so a retry is safe.
+          DROP="for i in 1 2 3 4 5; do printf '%s' \"\$REBUILD_SQL\" | npx prisma db execute --stdin && break; [ \"\$i\" = 5 ] && exit 1; echo \"attempt \$i failed — DB may be resuming from auto-pause; retrying in 20s\"; sleep 20; done"
           BUILD="npx prisma migrate deploy && $AUTH_PLACEHOLDERS node dev-rebuild-seed.mjs"
 
           jq -n --arg cmd "$GUARD; $BUNDLE; $DROP; $BUILD" --rawfile sql checkin-app/scripts/dev-rebuild-drop.sql \
