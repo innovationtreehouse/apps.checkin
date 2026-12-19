@@ -29,11 +29,13 @@ const buckets: Record<number, { isOrgLevel: boolean; ownerId: number | null; arc
     8: { isOrgLevel: true, ownerId: null },
     9: { isOrgLevel: false, ownerId: 2 },
     10: { isOrgLevel: false, ownerId: null, archivedAt: new Date('2026-10-01') },
+    11: { isOrgLevel: false, ownerId: 2, archivedAt: new Date('2026-10-01') },
 };
 // People the approver pickers can see: a live household's adult, youth and unknown age, and an archived household's adult.
+const tenYearsAgo = new Date(Date.UTC(new Date().getUTCFullYear() - 10, 0, 1));
 const people = [
     { id: 21, name: 'Ada Adult', dateOfBirth: new Date('1980-05-01'), householdArchived: false },
-    { id: 22, name: 'Yuri Youth', dateOfBirth: new Date('2015-05-01'), householdArchived: false },
+    { id: 22, name: 'Yuri Youth', dateOfBirth: tenYearsAgo, householdArchived: false },
     { id: 23, name: 'Una Unknown', dateOfBirth: null, householdArchived: false },
     { id: 24, name: 'Arch Adult', dateOfBirth: new Date('1980-05-01'), householdArchived: true },
 ];
@@ -253,14 +255,28 @@ describe('approvers on an archived bucket', () => {
 
     test.each([
         ['setting an owner', () => setBucketOwner(5, 10, 3)],
-        ['replacing an owner', () => setBucketOwner(5, 9, 3)],
-        ['removing an owner', () => setBucketOwner(5, 9, null)],
+        ['replacing an owner', () => setBucketOwner(5, 11, 3)],
+        ['removing an owner', () => setBucketOwner(5, 11, null)],
         ['adding a treasurer', () => setBucketTreasurer(5, 10, 3, true)],
         ['removing a treasurer', () => {
             tx.budgetOwnerTreasurer.findUnique.mockResolvedValue({ personId: 3 });
             return setBucketTreasurer(5, 10, 3, false);
         }],
     ])('refuses %s, writing nothing', async (_, change) => {
+        await expect(change()).rejects.toMatchObject(refused);
+        nothingWritten();
+    });
+
+    test('refuses as archived, not as own household, when the approver is in the actor\'s household', async () => {
+        await expect(setBucketOwner(1, 11, null)).rejects.toMatchObject(refused);
+        await expect(setBucketTreasurer(1, 10, 2, false)).rejects.toMatchObject(refused);
+        nothingWritten();
+    });
+
+    test.each([
+        ['an owner', () => setBucketOwner(5, 7, 3)],
+        ['a treasurer', () => setBucketTreasurer(5, 7, 3, true)],
+    ])('refuses %s once the locked bucket is archived, writing nothing', async (_, change) => {
         await expect(change()).rejects.toMatchObject(refused);
         nothingWritten();
     });

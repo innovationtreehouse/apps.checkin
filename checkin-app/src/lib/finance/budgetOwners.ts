@@ -245,11 +245,12 @@ export async function listApproverOptions() {
     return people.filter((p) => !isYouth(p.dateOfBirth, today)).map(({ id, name }) => ({ id, name }));
 }
 
-/** Refuses a missing or org-level bucket, a missing person, and the actor or their household. */
+/** Refuses a missing, org-level or archived bucket, a missing person, and the actor or their household. */
 async function assertMayName(actorId: number, budgetOwnerId: number, personId: number) {
-    const bucket = await prisma.budgetOwner.findUnique({ where: { id: budgetOwnerId }, select: { isOrgLevel: true } });
+    const bucket = await prisma.budgetOwner.findUnique({ where: { id: budgetOwnerId }, select: { isOrgLevel: true, archivedAt: true } });
     if (!bucket) throw notFound("Bucket not found");
     if (bucket.isOrgLevel) throw new ApiResponseError(409, ORG_LEVEL_HAS_NO_APPROVERS);
+    if (bucket.archivedAt) throw new ApiResponseError(409, ARCHIVED_BUCKET_APPROVERS_FIXED);
     const target = await prisma.person.findFirst({ where: { id: personId }, select: { householdId: true } });
     if (!target) throw notFound("Person not found");
     if (actorId === personId || (await hasHouseholdConflict(prisma, actorId, target.householdId))) {
