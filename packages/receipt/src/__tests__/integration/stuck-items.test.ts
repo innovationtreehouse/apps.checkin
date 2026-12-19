@@ -1,4 +1,4 @@
-/** The Problems list's read and retry ports: receipts stuck in the flow or on a failed push, timed by their first failure. */
+/** The Problems list's read and retry ports: receipts stuck in the flow, on a failed push or on a failed donor sync, timed by their first failure. */
 import type { ReceiptState } from "@checkin/receipt-types";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -39,7 +39,7 @@ const failure = (id: string) => db.receipt.findUniqueOrThrow({ where: { id }, se
 beforeEach(async () => {
   await clearAll();
   ports = recordingPorts();
-  configure({ receiptSink: ports.receiptSink });
+  configure({ receiptSink: ports.receiptSink, donorSink: ports.donorSink });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -102,6 +102,23 @@ describeDb("stuckItems", () => {
     await expect(retryStuckItem({ id: r.id, step: "push to mapping" })).rejects.toMatchObject({ status: 404 });
 
     expect(ports.calls.pushes).toHaveLength(sent);
+  });
+
+  it("a discarded in-kind receipt whose withdrawal failed is listed, and its retry sends the withdrawal", async () => {
+    const r = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptTotal: "1" }), isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } });
+    ports.fail.donor = true;
+    await receiptService.discard(r.id, "submitter");
+    const { firstFailedAt } = await failure(r.id);
+    expect(await stuckItems()).toEqual([{ id: r.id, step: "donor sync", href: `/receipts/${r.id}`, failedAt: firstFailedAt }]);
+    ports.fail.donor = false;
+
+    await retryStuckItem({ id: r.id, step: "donor sync" });
+
+    const withdrawal = { orgId: TEST_ORG_ID, receiptId: r.id, seq: 1 };
+    expect(ports.calls.withdrawals).toEqual([withdrawal, withdrawal]);
+    expect(await db.receipt.findUniqueOrThrow({ where: { id: r.id }, select: { donorSync: true } })).toEqual({ donorSync: "synced" });
+    expect(await failure(r.id)).toEqual({ firstFailedAt: null, lastError: null });
+    expect(await stuckItems()).toEqual([]);
   });
 
   it("a flow retry reruns the checks, and the receipt leaves flow_error with its failure cleared", async () => {
