@@ -60,6 +60,17 @@ describeDb("a category letter belongs to one category", () => {
   });
 });
 
+describeDb("an active category's name belongs to one category", () => {
+  it("a create racing a create with the same name gets a 409", async () => {
+    const result = await racing(
+      (tx) => tx.category.create({ data: { name: "Tools", letter: "K" } }),
+      () => categories.create(call("POST", { name: "Tools", letter: "L" })),
+    );
+    expect(result).toMatchObject({ status: "rejected", reason: { status: 409, message: "A category with that name already exists" } });
+    expect(await prisma.category.findMany({ where: { name: "Tools", archivedAt: null } })).toMatchObject([{ letter: "K" }]);
+  });
+});
+
 describeDb("an active subcategory's number and name belong to one subcategory", () => {
   let categoryId: number;
   beforeEach(async () => {
