@@ -16,6 +16,7 @@ import { POST as reassignPOST } from "@/app/api/membership-ops/people/[id]/house
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { householdCheckStandings } from "@/lib/membership/checkStanding";
 import { yearVariantId } from "@/lib/membership/payment";
+import { withArchivedHouseholds } from "@/lib/household/archived";
 
 // The archived-household guard has its own tests; here every household is live.
 jest.mock("@/lib/household/archiveGuard", () => ({
@@ -24,6 +25,10 @@ jest.mock("@/lib/household/archiveGuard", () => ({
     lockLiveHouseholdsOf: jest.fn(),
 }));
 
+jest.mock("@/lib/household/archived", () => {
+    const actual = jest.requireActual("@/lib/household/archived");
+    return { ...actual, withArchivedHouseholds: jest.fn(actual.withArchivedHouseholds) };
+});
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() }, logBackendError: jest.fn() }));
@@ -130,12 +135,25 @@ describe("GET /api/membership-ops/households", () => {
 
         const args = db.household.findMany.mock.calls[0][0];
         expect(args).not.toHaveProperty("include");
-        expect(Object.keys(args.select).sort()).toEqual(["householdMembers", "id", "name", "orgMembership"]);
+        expect(Object.keys(args.select).sort()).toEqual(["archivedAt", "householdMembers", "id", "name", "orgMembership"]);
         expect(Object.keys(args.select.orgMembership.select).sort()).toEqual(["id", "memberSince", "notRenewingYear", "processes", "status"]);
         const [row] = (await res.json()).households;
         expect(Object.keys(row).sort()).toEqual(["applicationStep", "awaitingPayment", "awaitingPaymentYear", "bgValidUntil", "householdMembers", "id", "name", "notRenewing", "orgMembership", "settledForComingYear", "validUntil"]);
         expect(row.orgMembership).toEqual({ status: "ACTIVE", memberSince: null });
         expect(row.notRenewing).toBeNull();
+    });
+
+    it("lists live households only by default, and archived ones too with includeArchived=1", async () => {
+        signIn({ isBoardMember: true });
+        db.household.findMany.mockResolvedValue([{ id: 10, name: "Gone", archivedAt: new Date("2026-11-01T00:00:00Z"), householdMembers: [], orgMembership: null }]);
+
+        await GET(request("http://localhost/api/membership-ops/households"));
+        expect(withArchivedHouseholds).not.toHaveBeenCalled();
+
+        const res = await GET(request("http://localhost/api/membership-ops/households?includeArchived=1"));
+        expect(res.status).toBe(200);
+        expect(withArchivedHouseholds).toHaveBeenCalledTimes(1);
+        expect((await res.json()).households[0].archivedAt).toBe("2026-11-01T00:00:00.000Z");
     });
 
     it("names the step of a household's newest application when it is before payment", async () => {
@@ -232,6 +250,13 @@ describe("GET /api/membership-ops/households gate", () => {
         mockSession.mockResolvedValue(null);
         const res = await GET(request("http://localhost/api/membership-ops/households"));
         expect(res.status).toBe(401);
+        expect(db.household.findMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses a caller who is neither sysadmin nor board the archived list with 403", async () => {
+        signIn({ isKeyholder: true, isOperations: true });
+        const res = await GET(request("http://localhost/api/membership-ops/households?includeArchived=1"));
+        expect(res.status).toBe(403);
         expect(db.household.findMany).not.toHaveBeenCalled();
     });
 

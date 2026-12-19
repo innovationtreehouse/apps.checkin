@@ -401,6 +401,45 @@ describe("membership-ops/households page", () => {
     expect(router.push).toHaveBeenCalledWith("/membership-ops/people/new?householdId=1");
   });
 
+  describe("the Show archived households switch", () => {
+    const archived = {
+      ...households,
+      households: [...households.households, {
+        id: 3, name: "The Gones", archivedAt: "2026-11-01T00:00:00.000Z", orgMembership: null,
+        householdMembers: [{ id: 30, name: "Al Gone", email: "al@example.com", isBoardMember: false }],
+      }],
+    };
+
+    it("starts off and asks for live households only", async () => {
+      setSession({ id: 1, isBoardMember: true });
+      const fetchMock = mockFetchJson({ "/api/membership-ops/households": households });
+      renderWithProviders(<AdminHouseholdsPage />);
+      await screen.findByText("The Smiths");
+
+      expect(screen.getByRole("switch", { name: "Show archived households" })).not.toBeChecked();
+      expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContainEqual(expect.stringContaining("includeArchived"));
+      expect(screen.queryByText("Archived")).not.toBeInTheDocument();
+    });
+
+    it("on, lists archived households marked Archived, opening their page and offering no changes", async () => {
+      setSession({ id: 1, isBoardMember: true });
+      mockFetchJson({
+        "/api/membership-ops/households?includeArchived=1": archived,
+        "/api/membership-ops/households": households,
+      });
+      renderWithProviders(<AdminHouseholdsPage />);
+      await screen.findByText("The Smiths");
+
+      fireEvent.click(screen.getByRole("switch", { name: "Show archived households" }));
+
+      const row = (await screen.findByText("The Gones")).closest("tr")!;
+      expect(within(row).getByText("Archived")).toBeInTheDocument();
+      expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Open to unarchive"]);
+      fireEvent.click(within(row).getByRole("button", { name: "Open to unarchive" }));
+      expect(router.push).toHaveBeenCalledWith("/membership-ops/households/3");
+    });
+  });
+
   it("shows no Grant when no year can be granted (no boundary set)", async () => {
     setSession({ id: 1, isBoardMember: true });
     mockFetchJson({ "/api/membership-ops/households": { ...households, grantYears: [] } });

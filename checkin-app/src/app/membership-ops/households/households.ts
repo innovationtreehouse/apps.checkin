@@ -18,6 +18,8 @@ export const EFFECT_VERB: Record<GrantEffect, string> = {
 export type Household = {
   id: number;
   name?: string | null;
+  // Set only on an archived household, listed when the Board shows archived households.
+  archivedAt?: string | null;
   orgMembership?: { status: HouseholdStatus; memberSince?: string | null } | null;
   // The live year is already settled: the member paid, or the Board granted it.
   settledForComingYear?: boolean;
