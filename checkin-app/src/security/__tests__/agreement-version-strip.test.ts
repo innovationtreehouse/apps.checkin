@@ -56,6 +56,7 @@ const resignRow = {
     signedVersion: 7,
     minimumVersion: 8,
     requestOpen: true,
+    processId: 42,
 };
 
 function tokensFor(endpoint: string, role: string): readonly Token[] {
