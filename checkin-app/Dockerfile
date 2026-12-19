@@ -83,6 +83,13 @@ RUN for script in dev-data-check adopt-agreement-versions dev-rebuild-seed; do \
         --banner:js="import{createRequire}from'node:module';const require=createRequire(import.meta.url);" \
         --outfile="/one-off/$script.mjs" || exit 1; \
     done
+# The dev setup scripts (.github/workflows/dev-setup.yml), bundled the same way.
+RUN for script in dev-store-setup dev-sandbox-setup; do \
+      npx --no-install esbuild "checkin-app/scripts/$script.ts" --bundle \
+        --platform=node --format=esm --tsconfig=checkin-app/tsconfig.json --log-level=warning \
+        --banner:js="import{createRequire}from'node:module';const require=createRequire(import.meta.url);" \
+        --outfile="/one-off/$script.mjs" || exit 1; \
+    done
 # Self-contained prisma CLI tree for the runner stage (see the COPY there):
 # copying node_modules/prisma + @prisma alone is NOT enough — @prisma/config
 # requires hoisted transitive deps (e.g. `effect`), which the deploy-build
@@ -147,6 +154,8 @@ COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/checkin-app/libraries.json ./checkin-app/libraries.json
 COPY --from=builder /app/scripts/each-library.sh ./scripts/each-library.sh
 COPY --from=builder /one-off/dev-data-check.mjs /one-off/adopt-agreement-versions.mjs /one-off/dev-rebuild-seed.mjs ./checkin-app/
+
+COPY --from=builder /one-off/dev-store-setup.mjs /one-off/dev-sandbox-setup.mjs ./checkin-app/
 
 EXPOSE 4000
 ENV PORT=4000
