@@ -89,7 +89,7 @@ async function family(status: 'NONE' | 'ACTIVE' = 'NONE') {
         data: { email: `adult-${n}-${TAG}@example.com`, name: 'Other Adult', isDeclaredAdult: true, householdId: household.id },
     });
     await prisma.emergencyContact.create({ data: { householdId: household.id, name: 'Out Of House', phone: '555-555-1212', phoneDigits: '5555551212', priority: 0 } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status } });
     return { householdId: household.id, orgMembershipId: membership.id, leadId: lead.id, adultId: adult.id };
 }
 

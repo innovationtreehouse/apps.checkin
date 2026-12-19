@@ -24,7 +24,7 @@ const orders: string[] = [];
 async function membership(): Promise<number> {
     const household = await prisma.household.create({ data: { name: `Family ${seq++} ${TAG}` } });
     householdIds.push(household.id);
-    return (await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } })).id;
+    return (await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'NONE' } })).id;
 }
 
 /** A joining application in a household of its own, waiting for payment, changed by the overrides. */

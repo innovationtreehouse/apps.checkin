@@ -95,7 +95,7 @@ async function fixture() {
     const n = seq++;
     const home = await prisma.household.create({ data: { name: `${TAG} home ${n}` } });
     const away = await prisma.household.create({ data: { name: `${TAG} away ${n}` } });
-    await fixtureClient.orgMembership.createMany({ data: [{ householdId: home.id, status: 'NONE' }, { householdId: away.id, status: 'NONE' }] });
+    await fixtureClient.orgMembership.createMany({ data: [{ memberSince: new Date("2026-01-01"), householdId: home.id, status: 'NONE' }, { memberSince: new Date("2026-01-01"), householdId: away.id, status: 'NONE' }] });
     await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true, isDeclaredAdult: true } });
     await fixtureClient.person.create({ data: { name: `Away lead ${n}`, email: `away-lead-${n}-${TAG}@example.com`, householdId: away.id, isHouseholdLead: true, isDeclaredAdult: true } });
     const subject = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: home.id, isDeclaredAdult: true } });

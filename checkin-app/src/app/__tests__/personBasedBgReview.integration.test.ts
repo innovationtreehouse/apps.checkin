@@ -54,7 +54,7 @@ async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACT
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: opts.leadCheck ?? null } });
     const lead2 = await fixtureClient.person.create({ data: { name: `Lead2 ${n}`, email: `lead2-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true } });
     const adult = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: opts.membership ?? 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
         data: {
             orgMembershipId: membership.id,

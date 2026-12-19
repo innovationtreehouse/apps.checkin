@@ -80,7 +80,7 @@ describe('Membership Intake API', () => {
             data: {
                 email: `active-${TAG}@example.com`,
                 name: 'Active Lead',
-                household: { create: { name: 'Active Flow HH', orgMembership: { create: { status: 'ACTIVE' } } } },
+                household: { create: { name: 'Active Flow HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
             },
         });
         activeLeadId = activeLead.id;
@@ -227,7 +227,7 @@ describe('Membership Intake API', () => {
         const owner = await fixtureClient.person.create({
             data: {
                 email: `renew-lead-${TAG}@example.com`, name: 'Renew Lead',
-                household: { create: { name: 'Renew HH', orgMembership: { create: { status: 'ACTIVE' } } } },
+                household: { create: { name: 'Renew HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
             },
         });
         const householdId = owner.householdId!;

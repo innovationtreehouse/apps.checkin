@@ -40,7 +40,7 @@ async function makeOwnHouseholdReview(status: 'PENDING_BG_REVIEW' | 'BLOCKED', n
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isBackgroundCheckReviewer: true } });
     const other = await fixtureClient.person.create({ data: { name: `Other lead ${TAG}`, householdId: hh.id, isHouseholdLead: true } });
-    await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({
         data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, subjectPersonId: named ? other.id : null, status, bgConsentAt: new Date() },
     });

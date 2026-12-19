@@ -46,7 +46,7 @@ const TAG = 'contract-sync-test';
  */
 async function makeApplicant(data: Record<string, unknown> = {}, opts: { checkStarted?: boolean } = {}): Promise<{ userId: number; processId: number }> {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({
         data: {
             orgMembershipId: m.id,

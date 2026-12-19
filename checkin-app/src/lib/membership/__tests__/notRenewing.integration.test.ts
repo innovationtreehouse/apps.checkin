@@ -23,7 +23,7 @@ async function renewingFamily() {
     const lead = await fixtureClient.person.create({
         data: { name: 'Lead', email: `lead-${TAG}-${household.id}@example.com`, householdId: household.id, isHouseholdLead: true, dateOfBirth: new Date('1980-01-01T00:00:00Z') },
     });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'ACTIVE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'ACTIVE' } });
     const renewal = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_RENEWAL' } });
     return { leadId: lead.id, orgMembershipId: membership.id, renewalId: renewal.id };
 }

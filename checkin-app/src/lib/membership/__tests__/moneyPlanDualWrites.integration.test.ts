@@ -49,7 +49,7 @@ describe('money and plan dual writes', () => {
         const n = seq++;
         const home = await prisma.household.create({ data: { name: `Family ${n} ${TAG}` } });
         const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true } });
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: home.id, status: opts.household ?? 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: home.id, status: opts.household ?? 'NONE' } });
         const process = await prisma.orgMembershipProcess.create({
             data: {
                 orgMembershipId: membership.id,

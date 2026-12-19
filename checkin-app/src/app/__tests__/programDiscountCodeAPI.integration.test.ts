@@ -99,7 +99,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         const unsettled = await fixtureClient.person.create({
             data: {
                 email: `unsettled-${TAG}@example.com`, name: 'Unsettled Member', isHouseholdLead: true, isDeclaredAdult: true,
-                household: { create: { name: `Unsettled HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } },
+                household: { create: { name: `Unsettled HH ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } },
             },
             select: { id: true, householdId: true },
         });
@@ -111,7 +111,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         const settled = await fixtureClient.person.create({
             data: {
                 email: `settled-${TAG}@example.com`, name: 'Settled Member', isHouseholdLead: true, isDeclaredAdult: true,
-                household: { create: { name: `Settled HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } },
+                household: { create: { name: `Settled HH ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } },
             },
             select: { id: true, householdId: true },
         });

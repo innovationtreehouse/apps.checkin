@@ -51,7 +51,7 @@ async function family(status: 'NONE' | 'ACTIVE' = 'NONE'): Promise<Family> {
     const adult = await fixtureClient.person.create({
         data: { email: `adult-${n}-${TAG}@example.com`, name: 'Other Adult', isDeclaredAdult: true, householdId: household.id },
     });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status } });
     return { householdId: household.id, orgMembershipId: membership.id, leadId: lead.id, adultId: adult.id };
 }
 

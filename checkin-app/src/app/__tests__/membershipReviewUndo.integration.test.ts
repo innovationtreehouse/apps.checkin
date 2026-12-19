@@ -41,7 +41,7 @@ async function makePendingProcess(): Promise<{ processId: number; leadA: number;
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
     const leadA = (await fixtureClient.person.create({ data: { name: `Lead A ${TAG}`, householdId: hh.id, isHouseholdLead: true } })).id;
     const leadB = (await fixtureClient.person.create({ data: { name: `Lead B ${TAG}`, householdId: hh.id, isHouseholdLead: true } })).id;
-    await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
     return { processId: proc.id, leadA, leadB };
 }

@@ -243,7 +243,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
             email: "tool.certifier@example.com",
             name: "Tool Certifier",
             phone: "555-555-0008",
-            household: { create: { name: "Tool Certifier Household", orgMembership: { create: { status: "ACTIVE" } } } },
+            household: { create: { name: "Tool Certifier Household", orgMembership: { create: { status: "ACTIVE", memberSince: await seedToday(prisma) } } } },
         },
     });
     await addFoundingHouseholdLead(prisma, toolCertifier.householdId, toolCertifier.id);
@@ -578,7 +578,7 @@ async function seedProgramPeople(prisma: Db): Promise<{ leadId: number; youthIds
             phone: "555-555-0014",
             dateOfBirth: yearsAgo(45),
             lastBackgroundCheck: new Date(),
-            household: { create: { name: "Program Lead Household", orgMembership: { create: { status: "ACTIVE" } } } },
+            household: { create: { name: "Program Lead Household", orgMembership: { create: { status: "ACTIVE", memberSince: await seedToday(prisma) } } } },
         },
     });
     await addHouseholdLead(prisma, lead.householdId, lead.id);
@@ -592,7 +592,7 @@ async function seedProgramPeople(prisma: Db): Promise<{ leadId: number; youthIds
             name: "Program Family Parent",
             phone: "555-555-0015",
             dateOfBirth: yearsAgo(42),
-            household: { create: { name: "Program Family", orgMembership: { create: { status: "ACTIVE" } } } },
+            household: { create: { name: "Program Family", orgMembership: { create: { status: "ACTIVE", memberSince: await seedToday(prisma) } } } },
         },
     });
     await addHouseholdLead(prisma, parent.householdId, parent.id);

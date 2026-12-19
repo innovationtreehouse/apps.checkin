@@ -27,7 +27,7 @@ const CLEARED_AT = new Date('2026-07-15T12:00:00.000Z');
 
 async function makeHousehold(slug: string, status?: 'ACTIVE' | 'REVOKED' | 'NONE') {
     const household = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
-    const membership = status ? await fixtureClient.orgMembership.create({ data: { householdId: household.id, status } }) : null;
+    const membership = status ? await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status } }) : null;
     return { householdId: household.id, membershipId: membership?.id ?? null };
 }
 

@@ -51,7 +51,7 @@ describe('Membership notifications API', () => {
 
         // A blocked application (for the board).
         const blkHh = await prisma.household.create({ data: { name: `Blk HH ${TAG}` } });
-        const m2 = await fixtureClient.orgMembership.create({ data: { householdId: blkHh.id, status: 'NONE' } });
+        const m2 = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: blkHh.id, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m2.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'BLOCKED' } });
 
         // An open payment problem (for the Board only).

@@ -267,7 +267,7 @@ describe('facility close record and departure log (real DB)', () => {
 
         it.each(['DENIED', 'REVOKED'] as const)('a keyholder whose household is %s cannot close: the scan is an ordinary checkout', async (status) => {
             asKiosk();
-            const denial = await fixtureClient.orgMembership.create({ data: { householdId: keyholder2.householdId, status } });
+            const denial = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: keyholder2.householdId, status } });
             try {
                 await open(keyholder2);
                 await open(member);

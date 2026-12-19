@@ -45,7 +45,7 @@ async function makePerson(role: string, data: { householdId?: number; isHousehol
 /** A household whose lead has an open signing request, closed by a board member from outside it. */
 async function closedApplication(data: Record<string, unknown> = {}) {
     const household = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'NONE' } });
     const lead = await makePerson('lead', { householdId: household.id, isHouseholdLead: true });
     const requestId = `zoho-${crypto.randomUUID()}`;
     const process = await prisma.orgMembershipProcess.create({
@@ -68,7 +68,7 @@ async function closedApplication(data: Record<string, unknown> = {}) {
 /** Like closedApplication, but left open: the board's denial is what closes it. */
 async function openApplication(data: Record<string, unknown> = {}) {
     const household = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'NONE' } });
     const lead = await makePerson('lead', { householdId: household.id, isHouseholdLead: true });
     const requestId = `zoho-${crypto.randomUUID()}`;
     const process = await prisma.orgMembershipProcess.create({

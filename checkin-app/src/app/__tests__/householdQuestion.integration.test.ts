@@ -47,7 +47,7 @@ const householdIds: number[] = [];
 
 async function household(status?: 'DENIED') {
     const h = await fixtureClient.household.create({
-        data: { name: `${TAG} household`, ...(status && { orgMembership: { create: { status } } }) },
+        data: { name: `${TAG} household`, ...(status && { orgMembership: { create: { memberSince: new Date("2026-01-01"), status } } }) },
     });
     householdIds.push(h.id);
     return h.id;

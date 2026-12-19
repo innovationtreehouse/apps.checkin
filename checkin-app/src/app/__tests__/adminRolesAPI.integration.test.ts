@@ -394,7 +394,7 @@ describe('Admin Roles API Integration Tests', () => {
             });
             deniedPersonId = person.id;
             deniedHouseholdId = person.householdId;
-            await fixtureClient.orgMembership.create({ data: { householdId: deniedHouseholdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: deniedHouseholdId, status: 'DENIED' } });
         });
 
         afterAll(async () => {

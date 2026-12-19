@@ -80,8 +80,8 @@ describe('GET /api/membership-audit/compliance — free-time check-ins with no a
             update: { orgMembershipYearBoundary: BOUNDARY_SEED },
         });
 
-        const hh = await fixtureClient.household.create({ data: { name: `${TAG} family`, orgMembership: { create: { status: 'ACTIVE' } } } });
-        const archived = await fixtureClient.household.create({ data: { name: `${TAG} archived`, archivedAt: NOW, orgMembership: { create: { status: 'ACTIVE' } } } });
+        const hh = await fixtureClient.household.create({ data: { name: `${TAG} family`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } });
+        const archived = await fixtureClient.household.create({ data: { name: `${TAG} archived`, archivedAt: NOW, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } });
         const nonMember = await prisma.household.create({ data: { name: `${TAG} non-member` } });
         const board = await makePerson('board', hh.id, { dateOfBirth: ADULT_DOB });
         await prisma.person.update({ where: { id: board.id }, data: { isBoardMember: true } });
