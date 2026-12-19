@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Person } from "@/generated/prisma/client";
+import type { Person, Visit } from "@/generated/prisma/client";
 import { apiJson } from "@/lib/api-response";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { getKioskDisplayName, getKioskDisplayNames } from "@/lib/kiosk-names";
@@ -38,6 +38,11 @@ export type WireContext = {
  */
 function scanParticipant(person: Person) {
     return { id: person.id, name: getKioskDisplayName(person) };
+}
+
+/** The visit fields a scan reply carries; the stored row holds columns no client may see. */
+function scanVisit(visit: Visit | null) {
+    return visit && { id: visit.id, arrivedAt: visit.arrivedAt, departedAt: visit.departedAt, facilityCloseId: visit.facilityCloseId };
 }
 
 function leftInBuilding(remaining: number) {
@@ -85,7 +90,7 @@ async function wireBody(result: ScanResult, ctx: WireContext): Promise<{ body: R
     switch (result.kind) {
         case "checkin":
             if (result.departedAtClose) {
-                return { body: { type: "checkin", message: "Checked in; departed at the close that followed", visit: result.visit }, status: 200 };
+                return { body: { type: "checkin", message: "Checked in; departed at the close that followed", visit: scanVisit(result.visit) }, status: 200 };
             }
             return {
                 body: {
@@ -95,7 +100,7 @@ async function wireBody(result: ScanResult, ctx: WireContext): Promise<{ body: R
                         ? `Warning: fewer than ${MIN_SUPERVISING_ADULTS} supervising adults are in the building.`
                         : undefined,
                     participant: scanParticipant(result.person),
-                    visit: result.visit,
+                    visit: scanVisit(result.visit),
                     signedRequest: ctx.signedRequest,
                 },
                 status: 200,
@@ -107,7 +112,7 @@ async function wireBody(result: ScanResult, ctx: WireContext): Promise<{ body: R
                     type: "checkout",
                     warning: departureWarning(result.supervisorsRemaining),
                     participant: scanParticipant(result.person),
-                    visit: result.visit,
+                    visit: scanVisit(result.visit),
                     facilityClosed: result.closed,
                     ...await closeOfferFields(result.closeOffer),
                     signedRequest: ctx.signedRequest,
