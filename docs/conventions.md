@@ -243,8 +243,7 @@ missed a row stored at a different time of day.
   - `@checkin/component-kit`: a library's errors, route parsing (`parseId`,
     `readJson`, `parseBody`) and runtime (`defineRuntime`, which gives `getOrgId`).
   - `@checkin/pg-kit`: the advisory lock, unique-race retries and the lazy Prisma
-    client. `monitoring-db` and `s-ingest-core` wrap the lock only to bind their
-    own database.
+    client. `s-ingest-core` wraps the lock only to bind its own database.
   - `@checkin/quickbooks`: moving a day for a books window (`shiftDate`).
   - `@checkin/money` and `@checkin/component-ui`: as the section above says.
 

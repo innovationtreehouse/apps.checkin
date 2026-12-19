@@ -136,9 +136,6 @@ own name typed into a Shopify checkout. DR-1 asks the owner to confirm this.
 | Shopify dev store | Orders, customers, and app-minted discount codes that the seed did not create | Admin API, through the live-test guard |
 | QuickBooks sandbox | Entries carrying the app's key marker | Sandbox-only script (DR-3) |
 
-The monitoring database is not reset; it holds telemetry about the instance, not
-member data. If it turns out to store request bodies, it joins the list.
-
 ### How it is proven gone
 
 The full reset ends with a read-only check, `dev-data-check`, that runs the same
