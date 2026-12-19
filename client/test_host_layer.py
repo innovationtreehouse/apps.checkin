@@ -491,9 +491,10 @@ class InstallTest(HostLayerCase):
         self.assertIn(f"run: chown 1000 {self.key} && chmod 600 {self.key}", result.stdout)
         self.assertFalse(any(self.key in line for line in self.log() if line.startswith("chown")))
 
-    def test_service_strips_group_and_other_access_before_start(self):
+    def test_service_gives_the_key_to_the_container_user_before_start(self):
         with open(os.path.join(HERE, "host", "kiosk-client.service")) as f:
-            self.assertIn("ExecStartPre=/bin/chmod go-rwx /etc/kiosk/client.key\n", f.read())
+            self.assertIn("ExecStartPre=/bin/chown ${KIOSK_UID} /etc/kiosk/client.key\n"
+                          "ExecStartPre=/bin/chmod go-rwx /etc/kiosk/client.key\n", f.read())
 
     def test_install_turns_on_ntp_and_survives_a_rerun(self):
         for _ in range(2):
