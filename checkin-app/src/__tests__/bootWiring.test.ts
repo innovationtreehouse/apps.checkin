@@ -133,6 +133,7 @@ const INCOME: Decided<income.IncomeConfig> = {
   quickBooksAccounts: "port",
   posting: "port",
   alerts: "port",
+  orgDay: "port",
   windowDays: "setting",
   dateGraceDays: "setting",
   reconcileFrom: "setting",

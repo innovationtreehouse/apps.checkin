@@ -2,7 +2,7 @@ import { STALE_CLAIM_MS, findMatch, qbKey, type MatchCandidate } from "@checkin/
 import { db } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import type { MirrorPayout, MirrorSource, PayoutMirror, QbDeposit } from "../contract";
-import { getIncomeConfig, isoDay } from "../runtime";
+import { getIncomeConfig, isoDay, orgDay } from "../runtime";
 import { recordAudit, type TxClient } from "./audit";
 import { depositsIn, type DayRange } from "./qb-deposits";
 import { readIncomeSettings } from "../services/settingsService";
@@ -161,7 +161,7 @@ export async function collectPayouts(mirror: PayoutMirror): Promise<PayoutFact[]
     facts.push({
       depositSource: DEPOSIT_SOURCE.SHOPIFY,
       payoutGid: p.payoutGid,
-      payoutDate: isoDay(p.issuedAt),
+      payoutDate: await orgDay(p.issuedAt),
       netCents: p.netCents,
       sumMismatch: txnNet !== p.netCents,
       source: p.source,
@@ -214,7 +214,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
   const sources = (Object.keys(banks) as (keyof typeof banks)[]).filter((s) => banks[s]);
 
   const benevityDays = (await readIncomeSettings(db, orgId)).benevityMatchWindowDays;
-  const today = isoDay(now);
+  const today = await orgDay(now);
   // Another lane's expected deposits are facts as income holds them; settled ones are past matching.
   const expected = await db.payoutReconciliation.findMany({
     where: { orgId, source: DEPOSIT_SOURCE.BENEVITY, status: { in: [RECON_STATUS.WAITING, RECON_STATUS.OPEN] } },
