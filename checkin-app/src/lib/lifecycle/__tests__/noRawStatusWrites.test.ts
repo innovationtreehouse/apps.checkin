@@ -52,6 +52,7 @@ const ALLOWLIST: Entry[] = [
     { file: 'app/api/programs/[id]/sync-shopify/route.ts', table: 'Program', count: 1, reason: 'spread of Shopify ids and stock bookkeeping; no sale column' },
     { file: 'app/api/programs/route.ts', table: 'Program', count: 2, reason: 'create spreads the name fields, then stores Shopify ids; the sale starts at its schema defaults' },
     { file: 'lib/programs/nextRun.ts', table: 'Program', count: 1, reason: 'next-run create spreads the name fields; the sale starts at its schema defaults' },
+    { file: 'lib/finance/reconcile/wonDispute.ts', table: 'OrgMembershipProcess', count: 1, reason: 'flag-only bgClearedAt release on a held step, under its row lock, so settle judges the check again' },
     { file: 'lib/membership/checkStarted.ts', table: 'OrgMembershipProcess', count: 1, reason: 'flag-only bgConsentAt stamp on a waiting check review' },
     { file: 'lib/membership/payment.ts', table: 'OrgMembershipProcess', count: 1, reason: 'flag-only or unreadable write; slice 2 declares it' },
     { file: 'lib/membership/settleHouseholdBg.ts', table: 'OrgMembershipProcess', count: 1, reason: 'flag-only bgClearedAt stamp on a waiting step' },

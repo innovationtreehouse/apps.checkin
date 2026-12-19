@@ -127,7 +127,7 @@ async function healUnit(unit: Unit, now: Date, count: (cls: TrackDriftClass) => 
 
 /**
  * Records the ledger row of the order a paid application stands on when the order still
- * has an unresolved reversal problem and no ledger row, and returns how many applications
+ * has an unresolved reversal problem and no uncleared ledger row, and returns how many applications
  * it marked. Runs outside the owner's
  * transaction: `recordReversal` takes its own locks, memberships first.
  */
@@ -135,7 +135,7 @@ async function recordMissingReversal(processId: number): Promise<number> {
     const row = await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId }, select: { shopifyOrderId: true, paidAt: true } });
     const order = row.shopifyOrderId;
     if (order === null || row.paidAt === null) return 0;
-    if (await prisma.orderReversal.findUnique({ where: { shopifyOrderId: order }, select: { shopifyOrderId: true } })) return 0;
+    if (await prisma.orderReversal.findUnique({ where: { shopifyOrderId: order, clearedAt: null }, select: { shopifyOrderId: true } })) return 0;
     const problem = await prisma.paymentException.findFirst({
         where: { shopifyOrderId: order, kind: { in: REVERSAL_KINDS }, status: { not: "RESOLVED" } },
         orderBy: { id: "asc" },

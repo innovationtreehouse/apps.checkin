@@ -232,7 +232,7 @@ export async function scanTrackDrift(
     const household = rows.filter((r) => HOUSEHOLD_KINDS.includes(r.kind));
     const paidOrders = [...new Set(household.flatMap((r) => (r.paidAt !== null && r.shopifyOrderId !== null ? [r.shopifyOrderId] : [])))];
 
-    const ledger = paidOrders.length === 0 ? [] : await db.orderReversal.findMany({ where: { shopifyOrderId: { in: paidOrders } }, select: { shopifyOrderId: true } });
+    const ledger = paidOrders.length === 0 ? [] : await db.orderReversal.findMany({ where: { shopifyOrderId: { in: paidOrders }, clearedAt: null }, select: { shopifyOrderId: true } });
     const reversed = new Set(ledger.map((l) => l.shopifyOrderId));
     const unresolved = paidOrders.length === 0 ? [] : await db.paymentException.findMany({
         where: { shopifyOrderId: { in: paidOrders }, kind: { in: REVERSAL_KINDS }, status: { not: "RESOLVED" } },

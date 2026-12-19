@@ -184,14 +184,16 @@ export const lockOrderReversal = (tx: TxClient, shopifyOrderId: string) =>
 const RECORD_REVERSAL_ATTEMPTS = 3;
 
 /** Household applications paid on this order: the ones a reversal of it holds. */
-const paidOnOrder = (shopifyOrderId: string): Prisma.OrgMembershipProcessWhereInput =>
+export const paidOnOrder = (shopifyOrderId: string): Prisma.OrgMembershipProcessWhereInput =>
     ({ shopifyOrderId, kind: { in: ["INITIAL", "RENEWAL"] }, paidAt: { not: null } });
 
 /**
  * Remember that an order was refunded, cancelled or disputed, once per order, so
  * no later payment or clearance activates a membership on it, and mark each
  * household application paid on it (`paymentReversedAt`). The first kind recorded
- * wins, and the Board cannot resolve it away. The only writer of OrderReversal.
+ * wins. A row the Board cleared as a won dispute (`clearWonDispute`) stays cleared on
+ * a further dispute and blocks again on a refund or cancellation. The only code that
+ * inserts OrderReversal.
  * Locks memberships, then applications, then the order: a payment stamped on the
  * order after the applications were read sends the transaction round again. Given an
  * actor, it writes an audit row for each application it marks. Returns the ids it marked.
@@ -207,7 +209,11 @@ export async function recordReversal(shopifyOrderId: string, kind: PaymentExcept
             const unlocked = await tx.orgMembershipProcess.count({ where: { ...paidOnOrder(shopifyOrderId), id: { notIn: ids } } });
             if (unlocked > 0) return null;
             await tx.orderReversal.createMany({ data: [{ shopifyOrderId, kind }], skipDuplicates: true });
-            const { recordedAt, kind: ledgerKind } = await tx.orderReversal.findUniqueOrThrow({ where: { shopifyOrderId }, select: { recordedAt: true, kind: true } });
+            if (kind !== "CHARGEBACK") {
+                await tx.orderReversal.updateMany({ where: { shopifyOrderId, clearedAt: { not: null } }, data: { clearedAt: null, kind, recordedAt: new Date() } });
+            }
+            const { recordedAt, kind: ledgerKind, clearedAt } = await tx.orderReversal.findUniqueOrThrow({ where: { shopifyOrderId }, select: { recordedAt: true, kind: true, clearedAt: true } });
+            if (clearedAt) return [];
             const unmarked = { ...paidOnOrder(shopifyOrderId), id: { in: ids }, paymentReversedAt: null };
             const marked = await tx.orgMembershipProcess.findMany({ where: unmarked, select: { id: true } });
             await tx.orgMembershipProcess.updateMany({ where: unmarked, data: { paymentReversedAt: recordedAt } });
@@ -230,18 +236,18 @@ export async function recordReversal(shopifyOrderId: string, kind: PaymentExcept
 }
 
 /**
- * When the reversal ledger recorded this order, or null. Inside a transaction it
+ * When the reversal ledger recorded this order, or null when it holds no uncleared row. Inside a transaction it
  * takes the order's reversal lock, as `isOrderReversed` does.
  */
 export async function orderReversalRecordedAt(tx: TxClient, shopifyOrderId: string | null): Promise<Date | null> {
     if (!shopifyOrderId) return null;
     await lockOrderReversal(tx, shopifyOrderId);
-    const row = await tx.orderReversal.findUnique({ where: { shopifyOrderId }, select: { recordedAt: true } });
+    const row = await tx.orderReversal.findUnique({ where: { shopifyOrderId, clearedAt: null }, select: { recordedAt: true } });
     return row?.recordedAt ?? null;
 }
 
 /**
- * True when the order's money went back: a recorded reversal, or an unresolved
+ * True when the order's money went back: an uncleared recorded reversal, or an unresolved
  * reversal problem on it. A refunded order never activates a membership; the
  * Board decides instead. Inside a transaction it takes the order's reversal lock,
  * so a refund recorded concurrently is either seen here or waits for the
@@ -249,7 +255,7 @@ export async function orderReversalRecordedAt(tx: TxClient, shopifyOrderId: stri
  */
 export async function isOrderReversed(db: DbClient, shopifyOrderId: string): Promise<boolean> {
     if (!isRootClient(db)) await lockOrderReversal(db, shopifyOrderId);
-    if (await db.orderReversal.findUnique({ where: { shopifyOrderId }, select: { shopifyOrderId: true } })) return true;
+    if (await db.orderReversal.findUnique({ where: { shopifyOrderId, clearedAt: null }, select: { shopifyOrderId: true } })) return true;
     const open = await db.paymentException.findFirst({
         where: { shopifyOrderId, kind: { in: REVERSAL_KINDS }, status: { not: "RESOLVED" } },
         select: { id: true },

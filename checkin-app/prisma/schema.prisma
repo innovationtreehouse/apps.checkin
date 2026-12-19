@@ -2508,8 +2508,8 @@ enum PaymentExceptionStatus {
   RESOLVED
 }
 
-/// An order whose money went back. Once a row exists, no payment or clearance
-/// activates anything on this order. Only recordReversal writes it.
+/// An order whose money went back. While a row is uncleared, no payment or
+/// clearance activates anything on this order. Only recordReversal inserts it.
 model OrderReversal {
   /// @sensitivity:internal
   shopifyOrderId String   @id
@@ -2518,6 +2518,9 @@ model OrderReversal {
   kind           String?
   /// @sensitivity:internal
   recordedAt     DateTime @default(now())
+  /// When the Board recorded the order's dispute as won; a later refund or cancellation sets it back to null.
+  /// @sensitivity:internal
+  clearedAt      DateTime?
 }
 
 /// A refund that put store lines back in stock, recorded once per refund.
