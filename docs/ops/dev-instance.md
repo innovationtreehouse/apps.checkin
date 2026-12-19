@@ -227,6 +227,20 @@ as the migrate role on the latest migrate image:
    seeded or the run fails. A library seed that fails, for example on QuickBooks,
    leaves the libraries empty and says so; the dashboard reset fills them. The
    Shopify-read mirror is left alone, and the external-id link is not run.
+4. `dev-data-check.mjs --strict` fails the run if any person or household is
+   neither seeded nor an org account.
+
+Ticking **full_reset** makes it the full reset (`docs/in-design/DEV_RESET.md`).
+Before the rebuild it empties the dev receipt-files bucket, every version and
+delete marker included, in a task that runs as the dev task role. Then it
+deletes the dev store's orders, customers and minted member discount codes
+through the live-test guard. The `dev-seed` catalog, the volunteer code and
+`citest-` objects stay, and any other product is listed but not deleted. The
+bucket and store names come from the dev app's task definition, and each step
+refuses unless `CHECKIN_ENV` is `dev` and the name is dev's. The store step
+needs the vendor-live job's dev-store credentials, and an app that holds
+`write_orders`, `write_customers` and `write_discounts`. Without those scopes
+it deletes nothing and fails. The QuickBooks sandbox is not touched.
 
 Every dev row and the `DevLedger` history are lost. Run it while no Deploy dev
 run is migrating, then re-run Deploy dev.

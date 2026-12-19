@@ -6,7 +6,12 @@
 #   2. `prisma migrate deploy` from an empty ledger;
 #   3. the dashboard reset's clean-out and reseed (dev-rebuild-seed.mjs), which
 #      also empties the library databases whose rows name checkin's ids. The
-#      Shopify-read mirror holds Shopify's ids, not checkin's, and is left alone.
+#      Shopify-read mirror holds Shopify's ids, not checkin's, and is left alone;
+#   4. dev-data-check --strict, which fails the run if any row is not seeded.
+# With full_reset (docs/in-design/DEV_RESET.md, PR 8) it first empties the dev
+# receipt-files bucket, every version included, as the dev task role, then clears
+# the dev store's orders, customers and minted discount codes through the
+# live-test guard. The QuickBooks sandbox is not touched.
 # Every dev row and the DevLedger history are lost. Do not run it while a Deploy
 # dev run is migrating. Re-run Deploy dev after it, so the service runs the
 # image the schema was built from.
@@ -31,6 +36,11 @@ on:
         description: "Type checkin_dev to drop and rebuild it. Every dev row is lost."
         required: true
         type: string
+      full_reset:
+        description: "Full reset: also empty the dev receipt-files bucket and clear the dev store's orders, customers and minted codes"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   id-token: write
@@ -49,6 +59,7 @@ env:
   DEV_DB_SECRET_NEW: "secret:checkin-dev/app-config-*:DATABASE_URL_DDL::"
   DEV_DB_SECRET_OLD: "secret:checkin-dev/database-url"
   DEV_DB_NAME: checkin_dev
+  DEV_TASK_ROLE: checkin-ecs-task-role-dev
 
 jobs:
   rebuild:
@@ -97,18 +108,79 @@ jobs:
           echo "family=$FAMILY taskRole=$TASK_ROLE execRole=$EXEC_ROLE dbSecret=$DB_SECRET image=$IMAGE"
 
           [ "$FAMILY" = "checkin-migrate-dev" ] || { echo "::error::task definition family is not checkin-migrate-dev"; exit 1; }
-          case "$TASK_ROLE" in *"checkin-ecs-task-role-dev"*) ;; *) echo "::error::taskRoleArn is not the dev task role: $TASK_ROLE"; exit 1 ;; esac
+          case "$TASK_ROLE" in *"$DEV_TASK_ROLE"*) ;; *) echo "::error::taskRoleArn is not the dev task role: $TASK_ROLE"; exit 1 ;; esac
           case "$EXEC_ROLE" in *"checkin-ecs-execution-role-dev"*) ;; *) echo "::error::executionRoleArn is not the dev execution role: $EXEC_ROLE"; exit 1 ;; esac
           case "$DB_SECRET" in *$DEV_DB_SECRET_NEW | *"$DEV_DB_SECRET_OLD"*) ;; *) echo "::error::DATABASE_URL secret is not checkin-dev's DDL connection string: $DB_SECRET"; exit 1 ;; esac
           [ "$PLAINTEXT_DB" = "0" ] || { echo "::error::task definition has a plaintext DATABASE_URL env override"; exit 1; }
 
+      # The bucket and store come from the dev app's own task definition, so nothing here names them.
+      - name: "Preflight: read dev's receipt bucket and store"
+        if: inputs.full_reset
+        run: |
+          set -euo pipefail
+          APP_TASKDEF_ARN=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+            --query 'services[0].taskDefinition' --output text)
+          APP_TASKDEF=$(aws ecs describe-task-definition --task-definition "$APP_TASKDEF_ARN" --query taskDefinition --output json)
+          appenv() { jq -r --arg n "$1" '.containerDefinitions[0].environment[]? | select(.name==$n) | .value' <<<"$APP_TASKDEF"; }
+          APP_ROLE=$(jq -r '.taskRoleArn' <<<"$APP_TASKDEF")
+          APP_ENV=$(appenv CHECKIN_ENV)
+          BUCKET=$(appenv RECEIPT_FILES_S3_BUCKET)
+          STORE=$(appenv SHOPIFY_STORE_DOMAIN)
+
+          case "$APP_ROLE" in *"$DEV_TASK_ROLE"*) ;; *) echo "::error::the app's task role is not the dev task role"; exit 1 ;; esac
+          [ "$APP_ENV" = "dev" ] || { echo "::error::the app's CHECKIN_ENV is not dev"; exit 1; }
+          [[ "$BUCKET" =~ ^checkin-receipt-files-dev-[0-9]{12}$ ]] || { echo "::error::RECEIPT_FILES_S3_BUCKET is not the dev receipt-files bucket"; exit 1; }
+          [[ "$STORE" == *.myshopify.com ]] || { echo "::error::SHOPIFY_STORE_DOMAIN is not a myshopify.com store"; exit 1; }
+          echo "DEV_RECEIPT_BUCKET=$BUCKET" >> "$GITHUB_ENV"
+          echo "DEV_SHOPIFY_STORE=$STORE" >> "$GITHUB_ENV"
+
+      # Needs the dev task role's delete grant on the bucket; without it the task fails with access denied.
+      - name: Empty the dev receipt-files bucket
+        if: inputs.full_reset
+        run: |
+          set -euo pipefail
+          WIPE="cd checkin-app && { [ -f dev-files-wipe.mjs ] || { echo \"REFUSING: dev-files-wipe.mjs is missing from this image\"; exit 1; }; } && node dev-files-wipe.mjs"
+          jq -n --arg cmd "$WIPE" --arg bucket "$DEV_RECEIPT_BUCKET" --arg region "$AWS_REGION" \
+            '{containerOverrides: [{name: "checkin-migrate", command: ["sh", "-c", $cmd],
+                environment: [{name: "CHECKIN_ENV", value: "dev"}, {name: "RECEIPT_FILES_S3_BUCKET", value: $bucket},
+                              {name: "AWS_REGION", value: $region}]}]}' \
+            > "$RUNNER_TEMP/files-overrides.json"
+          ./scripts/run-dev-migrate-task.sh "$RUNNER_TEMP/files-overrides.json" "Files wipe"
+
+      - uses: actions/setup-node@v5
+        if: inputs.full_reset
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        if: inputs.full_reset
+        run: npm ci
+
+      # lib/shopify/ imports the generated Prisma client. Generating needs only a valid-looking DATABASE_URL; it never connects.
+      - name: Generate Prisma Client
+        if: inputs.full_reset
+        working-directory: checkin-app
+        env:
+          DATABASE_URL: "postgresql://unused:unused@localhost:5432/unused"
+        run: npx prisma generate
+
+      # The live-test guard refuses the production store, and any store but SHOPIFY_LIVE_ALLOWED_DOMAIN.
+      - name: Clear the dev store
+        if: inputs.full_reset
+        working-directory: checkin-app
+        env:
+          CHECKIN_ENV: dev
+          SHOPIFY_STORE_DOMAIN: ${{ env.DEV_SHOPIFY_STORE }}
+          SHOPIFY_LIVE_ALLOWED_DOMAIN: ${{ vars.SHOPIFY_LIVE_ALLOWED_DOMAIN }}
+          SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_LIVE_CLIENT_ID }}
+          SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_LIVE_CLIENT_SECRET }}
+        run: npx tsx scripts/dev-store-wipe.ts
+
       - name: Run rebuild task
         run: |
           set -euo pipefail
-
-          NETWORK_CONFIG=$(aws ecs describe-services \
-            --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
-            --query 'services[0].networkConfiguration' --output json)
 
           # The seed imports NextAuth's config, which reads these at import; it never signs anyone in.
           AUTH_PLACEHOLDERS="NEXTAUTH_SECRET=unused-by-rebuild GOOGLE_CLIENT_ID=unused-by-rebuild GOOGLE_CLIENT_SECRET=unused-by-rebuild"
@@ -117,7 +189,7 @@ jobs:
           BUNDLE="cd checkin-app && $AUTH_PLACEHOLDERS node dev-rebuild-seed.mjs --check || { echo \"REFUSING: dev-rebuild-seed.mjs is missing from this image or fails to load\"; exit 1; }"
           # The drop retries through deploy-dev's Aurora auto-pause wake-up; it is one statement, so a retry is safe.
           DROP="for i in 1 2 3 4 5; do printf '%s' \"\$REBUILD_SQL\" | npx prisma db execute --stdin && break; [ \"\$i\" = 5 ] && exit 1; echo \"attempt \$i failed — DB may be resuming from auto-pause; retrying in 20s\"; sleep 20; done"
-          BUILD="npx prisma migrate deploy && $AUTH_PLACEHOLDERS node dev-rebuild-seed.mjs"
+          BUILD="npx prisma migrate deploy && $AUTH_PLACEHOLDERS node dev-rebuild-seed.mjs && node dev-data-check.mjs --strict"
 
           jq -n --arg cmd "$GUARD; $BUNDLE; $DROP; $BUILD" --rawfile sql checkin-app/scripts/dev-rebuild-drop.sql \
             '{cpu: "512", memory: "2048",
@@ -126,31 +198,4 @@ jobs:
                               {name: "SHOPIFY_READ_DATABASE_URL", value: ""}, {name: "SHOPIFY_READ_DB", value: ""}]}]}' \
             > "$RUNNER_TEMP/rebuild-overrides.json"
 
-          TASK_ARN=$(aws ecs run-task \
-            --cluster "$ECS_CLUSTER" \
-            --task-definition "$MIGRATE_TASK_FAMILY" \
-            --launch-type FARGATE \
-            --network-configuration "$NETWORK_CONFIG" \
-            --overrides "file://$RUNNER_TEMP/rebuild-overrides.json" \
-            --query 'tasks[0].taskArn' --output text)
-          echo "Rebuild task: $TASK_ARN"
-
-          # Each wait gives up after 10 minutes; a fresh migrate plus the reseed can take longer.
-          for _ in 1 2 3; do
-            aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" && break
-          done
-
-          EXIT_CODE=$(aws ecs describe-tasks \
-            --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
-            --query 'tasks[0].containers[0].exitCode' --output text)
-          echo "Rebuild exit code: $EXIT_CODE"
-
-          TASK_ID="${TASK_ARN##*/}"
-          echo "--- rebuild container logs (/ecs/checkin-migrate-dev) ---"
-          ./scripts/dump-task-logs.sh /ecs/checkin-migrate-dev "ecs/checkin-migrate/$TASK_ID"
-          echo "--- end rebuild container logs ---"
-
-          if [ "$EXIT_CODE" != "0" ]; then
-            echo "::error::Dev rebuild failed (exit $EXIT_CODE) — see container logs above"
-            exit 1
-          fi
+          ./scripts/run-dev-migrate-task.sh "$RUNNER_TEMP/rebuild-overrides.json" "Dev rebuild"

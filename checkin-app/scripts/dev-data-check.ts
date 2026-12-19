@@ -9,6 +9,7 @@ import { currentDatabase, DevDataCheckRefused, isAllowedDatabase, runDevDataChec
  *
  *   npm run dev-data-check                          (local, from checkin-app/)
  *   node checkin-app/dev-data-check.mjs             (dev, one-off task in the image)
+ *   node checkin-app/dev-data-check.mjs --strict    (as above, and exits 1 if anything is not seeded)
  */
 
 // Receipts are counted for information only; they are mostly anonymous and outside the check.
@@ -33,14 +34,18 @@ async function countReceipts(): Promise<number | "unavailable"> {
 }
 
 // Error text stays out of the output: workflow logs are public, and a connection error names hosts.
-async function main(): Promise<void> {
+async function main(): Promise<number> {
     const report = await runDevDataCheck(prisma);
     const receipts = await countReceipts();
     console.log(JSON.stringify({ ...report, receiptsForInformation: receipts }, null, 2));
+    const leftOver = report.people.notSeeded + report.households.notSeeded + report.linkedRows.length;
+    if (!process.argv.includes("--strict") || leftOver === 0) return 0;
+    console.error("dev-data-check: dev still holds data that is not seeded");
+    return 1;
 }
 
 main()
-    .then(() => process.exit(0))
+    .then((code) => process.exit(code))
     .catch((error: unknown) => {
         console.error(
             error instanceof DevDataCheckRefused ? "dev-data-check refused: not the dev database" : "dev-data-check failed",
