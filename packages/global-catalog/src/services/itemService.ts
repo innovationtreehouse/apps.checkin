@@ -25,8 +25,6 @@ export interface ResolvedItemContext {
   categoryId: number;
   subcategoryId: number;
   usageBehavior: UsageBehavior;
-  categoryLetter: string;
-  subcategoryNumber: number;
 }
 
 export interface CreatedItem {
@@ -52,8 +50,6 @@ export async function resolveItemContext(params: CreateItemParams): Promise<Reso
     categoryId: cat.id,
     subcategoryId: sub.id,
     usageBehavior: params.usageBehavior,
-    categoryLetter: cat.letter,
-    subcategoryNumber: sub.number,
   };
 }
 
@@ -63,15 +59,20 @@ export async function allocateAndInsertItem(
   createdByUserId?: number,
   createdByUsername?: string
 ): Promise<CreatedItem> {
+  // Holds the category row until tx ends, so its letter can't change under the Part ID built from it.
+  const [category] = await tx.$queryRaw<{ letter: string }[]>`SELECT letter FROM categories WHERE id = ${ctx.categoryId} FOR SHARE`;
+  if (!category) throw new ServiceError(404, "Category not found");
+  const { number: subcategoryNumber } = await tx.subcategory.findUniqueOrThrow({ where: { id: ctx.subcategoryId }, select: { number: true } });
+
   // Part IDs encode the subcategory number, not its id, so archived subcategories with that number count too.
   const agg = await tx.item.aggregate({
     _max: { sequence: true },
-    where: { categoryId: ctx.categoryId, subcategory: { number: ctx.subcategoryNumber } },
+    where: { categoryId: ctx.categoryId, subcategory: { number: subcategoryNumber } },
   });
   const nextSeq = (agg._max.sequence ?? 0) + 1;
   if (nextSeq >= 9999) throw new ServiceError(400, "Sequence number limit reached for this category/subcategory");
 
-  const gtin13 = buildGtin13(ctx.categoryLetter, ctx.subcategoryNumber, nextSeq);
+  const gtin13 = buildGtin13(category.letter, subcategoryNumber, nextSeq);
   await tx.item.create({
     data: {
       gtin13,
