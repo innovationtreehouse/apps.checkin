@@ -149,6 +149,18 @@ describeDb("recordInKindWithoutReceipt", () => {
     ]);
   });
 
+  it.each(["REFUSED", "RETURNED"])("does not load the goods of a %s gift", async (outcome) => {
+    applyFails = true;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { id } = await recordInKindWithoutReceipt(input);
+    await db.manualInKindDonation.update({ where: { id }, data: { decisionOutcome: outcome } });
+    applyFails = false;
+
+    await expect(loadInKindInventory(id)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/goods do not go into stock/) });
+    expect(applied).toEqual([]);
+    expect((await db.manualInKindDonation.findUniqueOrThrow({ where: { id } })).inventoryLoadedAt).toBeNull();
+  });
+
   it("does not load another org's donation", async () => {
     const { id } = await recordInKindWithoutReceipt(input);
     await expect(manualInKindService.loadInventory("other-org", id)).rejects.toMatchObject({ status: 404 });

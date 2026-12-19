@@ -121,7 +121,7 @@ export const manualInKindService = {
   },
 
   /**
-   * Load a recorded donation's goods. Safe to repeat: the callee is idempotent on `donation:<id>`.
+   * Load a recorded donation's goods, unless finance refused or returned the gift. Safe to repeat: the callee is idempotent on `donation:<id>`.
    * A failure is logged with its kind; a `data` one is inventory refusing it for good, and passes
    * through so the inventory manager is told to adjust stock by hand. A `bug`, such as a callee's
    * 401 or 403, is our wiring, never the viewer's permission: a 500 that says so.
@@ -129,6 +129,10 @@ export const manualInKindService = {
   async loadInventory(orgId: string, id: number): Promise<void> {
     const donation = await db.manualInKindDonation.findFirst({ where: { id, orgId }, include: { lines: true } });
     if (!donation) throw new ServiceError(404, "In-kind donation not found");
+    // An undecided gift loads: its goods arrive at entry, before finance decides.
+    if (donation.decisionOutcome === "REFUSED" || donation.decisionOutcome === "RETURNED") {
+      throw new ServiceError(409, `This gift was ${donation.decisionOutcome.toLowerCase()}; its goods do not go into stock`);
+    }
     try {
       await getInventoryApply().apply({
         receiptId: inventorySourceKey(donation.id),
