@@ -4,6 +4,7 @@ import { type AuditActor, personActor, systemActor } from "@/lib/auditActor";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { orgToday } from "@/lib/appSettings";
 import { membershipYearOf } from "@/lib/programYear";
+import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { ServiceError } from "@checkin/component-kit";
 import type { TxClient } from "@/lib/db-client";
 
@@ -56,8 +57,8 @@ async function archiveRefusal(tx: TxClient, householdId: number, membership: { s
 }
 
 /**
- * Board "Archive household": refuses with the reason while anything still ties the
- * household to the organisation, otherwise closes its open applications (blocked ones
+ * Board "Archive household": refuses the actor's own household, and refuses with the
+ * reason while anything still ties the household to the organisation, otherwise closes its open applications (blocked ones
  * included, the rejection kept in `archivedFromStatus` and the audit row) and sets
  * `archivedAt`, in one transaction.
  */
@@ -78,6 +79,10 @@ export async function archiveHousehold(householdId: number, actorId: number) {
         // The Household row last: every guarded write takes it, after any membership lock.
         await tx.$queryRaw`SELECT id FROM "Household" WHERE id = ${householdId} FOR UPDATE`;
 
+        // Under the Household lock, so an actor who moved in since the request is refused too.
+        if (await hasHouseholdConflict(tx, actorId, householdId)) {
+            throw new ServiceError(403, "You cannot archive your own household — someone outside your household must.");
+        }
         const refusal = await archiveRefusal(tx, householdId, membership ?? null);
         if (refusal) throw refuse(refusal);
         // Every writer of an application holds the membership row, so none can open while this one is held.
