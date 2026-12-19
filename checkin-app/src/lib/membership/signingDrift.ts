@@ -163,15 +163,12 @@ async function heldResignHouseholds(db: DbClient, orgMembershipIds: number[]): P
 
 export type SigningFinding = { processId: number; status: OrgMembershipProcessStatus; cls: SigningDriftClass | "info-settle-in-flight" };
 
-/**
- * Every signing finding over every agreement and application row. A row an audit row
- * touched in the last `IN_FLIGHT_MS`, itself or through its request, is listed as in
- * flight instead. That audit read comes last, so a write committed during the scan is
- * caught by it.
- */
-export async function scanSigningDrift(db: DbClient, now: Date = new Date()): Promise<SigningFinding[]> {
+type Classified = { findings: SigningFinding[]; requestIdOf: Map<number, number | null> };
+
+/** Every signing finding over the agreement and application rows in `processIds`, or over all of them. */
+async function findSigningDrift(db: DbClient, processIds?: number[]): Promise<Classified> {
     const copies = await db.orgMembershipProcess.findMany({
-        where: { kind: { in: [...AGREEMENT_KINDS, ...APPLICATION_KINDS] } },
+        where: { kind: { in: [...AGREEMENT_KINDS, ...APPLICATION_KINDS] }, ...(processIds === undefined ? {} : { id: { in: processIds } }) },
         select: {
             id: true, kind: true, status: true, orgMembershipId: true, subjectPersonId: true, signingRequestId: true,
             agreementVersion: true, agreementSha256: true, zohoEnvelopeId: true, zohoActionId: true, zohoClaimedAt: true,
@@ -179,8 +176,8 @@ export async function scanSigningDrift(db: DbClient, now: Date = new Date()): Pr
         },
         orderBy: { id: "asc" },
     });
-    const requestIdOf = (c: (typeof copies)[number]) => (AGREEMENT_KINDS.includes(c.kind) ? c.id : c.signingRequestId);
-    const requestIds = copies.flatMap((c) => { const id = requestIdOf(c); return id === null ? [] : [id]; });
+    const requestIdOf = new Map(copies.map((c) => [c.id, AGREEMENT_KINDS.includes(c.kind) ? c.id : c.signingRequestId]));
+    const requestIds = [...requestIdOf.values()].filter((id): id is number => id !== null);
     const requests = new Map((await db.signingRequest.findMany({
         where: { id: { in: requestIds } },
         select: {
@@ -189,7 +186,7 @@ export async function scanSigningDrift(db: DbClient, now: Date = new Date()): Pr
             signatureSource: true, archivedAt: true, archivedReason: true,
         },
     })).map((r) => [r.id, r]));
-    const requestOf = (c: (typeof copies)[number]) => { const id = requestIdOf(c); return id === null ? null : requests.get(id) ?? null; };
+    const requestOf = (c: (typeof copies)[number]) => { const id = requestIdOf.get(c.id) ?? null; return id === null ? null : requests.get(id) ?? null; };
 
     const boardClosed = copies.filter((c) => AGREEMENT_KINDS.includes(c.kind) && requestOf(c)?.archivedReason === "BOARD").map((c) => c.id);
     const closes = await latestCloses(db, boardClosed);
@@ -200,13 +197,29 @@ export async function scanSigningDrift(db: DbClient, now: Date = new Date()): Pr
         closeAudit: closes.get(c.id) ?? null,
         resignHeld: c.orgMembershipId !== null && held.has(c.orgMembershipId),
     }).map((cls) => ({ processId: c.id, status: c.status, cls })));
+    return { findings, requestIdOf };
+}
+
+/**
+ * Every signing finding over every agreement and application row. The rows and their
+ * requests are read in separate queries, and not every signing write leaves an audit
+ * row, so a finding is kept only if a second read of its row finds it again. A row an
+ * audit row touched in the last `IN_FLIGHT_MS`, itself or through its request, is listed
+ * as in flight instead. That audit read comes last, so a write committed during the scan
+ * is caught by it.
+ */
+export async function scanSigningDrift(db: DbClient, now: Date = new Date()): Promise<SigningFinding[]> {
+    const first = await findSigningDrift(db);
+    const flagged = [...new Set(first.findings.map((f) => f.processId))];
+    const again = flagged.length === 0 ? new Set<string>() : new Set((await findSigningDrift(db, flagged)).findings.map((f) => `${f.processId}|${f.cls}`));
+    const findings = first.findings.filter((f) => again.has(`${f.processId}|${f.cls}`));
 
     const recent = await writtenSince(db, new Date(now.getTime() - IN_FLIGHT_MS));
-    const inFlight = new Set(copies.filter((c) => {
-        const requestId = requestIdOf(c);
-        return recent.processes.has(c.id) || (requestId !== null && recent.requests.has(requestId));
-    }).map((c) => c.id));
+    const inFlight = new Set(findings.map((f) => f.processId).filter((id) => {
+        const requestId = first.requestIdOf.get(id) ?? null;
+        return recent.processes.has(id) || (requestId !== null && recent.requests.has(requestId));
+    }));
     const settled = findings.filter((f) => !inFlight.has(f.processId));
-    const skipped = copies.filter((c) => inFlight.has(c.id) && findings.some((f) => f.processId === c.id));
-    return [...settled, ...skipped.map((c): SigningFinding => ({ processId: c.id, status: c.status, cls: "info-settle-in-flight" }))];
+    const skipped = new Map(findings.filter((f) => inFlight.has(f.processId)).map((f) => [f.processId, f.status]));
+    return [...settled, ...[...skipped].map(([processId, status]): SigningFinding => ({ processId, status, cls: "info-settle-in-flight" }))];
 }
