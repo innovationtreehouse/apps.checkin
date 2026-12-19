@@ -588,8 +588,8 @@ drain window (`docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`).
    old-protocol paths, the server debounce, and stop writing the web
    `FacilityCloseVia` values. Add `supersededCloseId` to the pull-back's log
    row. No schema change (it is a field in the log row's data).
-4. **PR 3 — drop the three `Visit.forceClose*` columns** (a release after PR 2,
-   so no running code reads them). A contract-phase migration; live data in the
+4. **PR 3 — drop the three `Visit.forceClose*` columns** (a `vX.Y.0` release
+   after PR 2, so no running code reads them). A contract-phase migration; live data in the
    columns is transient dialog state, so nothing to preserve.
 5. **PR 4 — kiosk client** (K1–K8, plus the four additions: live only behind
    an empty queue, server-time stamps at protocol 8, the queue-depth header,

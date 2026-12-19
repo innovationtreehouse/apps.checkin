@@ -247,7 +247,7 @@ Per `docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`. Each line is one PR unle
 | 5b | Clear hold-failed and denied-with-no-hold rows; confirm no enrollment violations (section 4) | | People; gate for step 6 |
 | 6 | Stock writer removed from callers, enrollment states reduced, switch treated as always on | 2, cut over | Includes scripts, seed, tests, `shopify-live` |
 | 7 | Stock screens, manual-hold route and outbound entries removed | 7, route kills | Boundary change ships as its own certified decommission PR |
-| 8 | A later release, once 6 and 7 are fully rolled out: drop columns | 3, contract; 5, wrapped | Never with step 6 or 7 |
+| 8 | A later `vX.Y.0` release, once 6 and 7 are fully rolled out: drop columns | 3, contract; 5, wrapped | Never with step 6 or 7 |
 
 ## What gets deleted, only after a keep
 

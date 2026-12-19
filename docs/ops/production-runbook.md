@@ -25,6 +25,17 @@ Each `major.minor` is one branch, and every patch on it ships from that branch.
   same fix is on `main`.
 - **New line:** `git push origin main:refs/heads/rel/<major>.<minor>`.
 
+A migration that drops a table or column (`DROP TABLE`, `DROP COLUMN`, or the
+drop half of a rename) ships only in a `vX.Y.0` release, never in a patch
+release ([rule 3](DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md#3-contract-last--in-a-separate-later-release)).
+Its PR merges when that `.0` release is being cut. A patch release never carries
+one: if `main` holds a drop, don't sync `main` into an existing line; ship a
+hotfix, or cut the next `.0`. Before a patch release, this prints nothing:
+
+```bash
+git diff v<previous> origin/rel/<major>.<minor> -- '*/migrations/*.sql' | grep -iE '^\+.*DROP +(TABLE|COLUMN)'
+```
+
 ### 2. Check it on staging
 
 Any push to `rel/**` runs [`deploy-staging.yml`](../../.github/workflows/deploy-staging.yml),
