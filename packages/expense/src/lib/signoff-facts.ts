@@ -100,7 +100,7 @@ export interface ExpenseSignoffFacts {
 
 const unique = (ids: number[]) => [...new Set(ids)];
 
-/** Who signed a step, and their household when they signed; an empty household was not recorded. */
+/** Who signed a step, and their household when they signed; one without the signer was not recorded for them. */
 interface Signing {
   userId: number;
   household: number[];
@@ -181,8 +181,8 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
   const people = unique([...liveExpenses.flatMap(partiesOf), ...[...signersOf.values()].flat().map((s) => s.userId), ...owners]);
   const households = await dir.householdsOf(people);
   const householdOf = (id: number) => households.get(id) ?? [];
-  // A signature kept before households were recorded reads the signer's current household.
-  const seatedBy = (s: Signing) => (s.household.length > 0 ? s.household : householdOf(s.userId)).filter((id) => id !== s.userId);
+  // A signature with no household recorded, or one recorded for someone else, reads the signer's current household.
+  const seatedBy = (s: Signing) => (s.household.includes(s.userId) ? s.household : householdOf(s.userId)).filter((id) => id !== s.userId);
 
   const settingsByOrg = new Map<string, Promise<ExpenseSettings>>();
   const settingsOf = (orgId: string) => () => {

@@ -128,7 +128,8 @@ describeDb("a signer's household is the one they had when they signed", () => {
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3, 4, 9], households: [[3, 4]] }) });
     const id = await seedExpense({ state: "owner_approval" });
     const [a, b] = [await seedLineItem(id), await seedLineItem(id)];
-    for (const li of [a, b]) await approveLine(principal(2), id, await seedApproval(id, li, { budgetOwnerId: 100 }));
+    const approvals = [await seedApproval(id, a, { budgetOwnerId: 100 }), await seedApproval(id, b, { budgetOwnerId: 100 })];
+    for (const approvalId of approvals) await approveLine(principal(2), id, approvalId);
     await signLine(principal(3, { isFinance: true }), a, "TREASURER");
     bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3, 4, 9] }) });
 

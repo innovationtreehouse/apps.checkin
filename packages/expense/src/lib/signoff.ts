@@ -333,7 +333,7 @@ export function approvableByCallerWhere(me: number, household: number[], buckets
       { OR: [{ needsReimbursement: false, approvals: { some: waiting } }, { needsReimbursement: true, approvals: { some: { ...waiting, lineItem: { signoffs: { some: { seat: "SUBMITTER" } } } } } }] },
       // `me` signs no seat or Board step on it, and was in no signer's household when they signed.
       // A signature with no household recorded reads the signer's current one.
-      { lineItems: { none: { signoffs: { some: { OR: [{ signerUserId: { in: mine } }, { signerHousehold: { has: me } }, { signerHousehold: { isEmpty: true }, signerUserId: { in: mates } }] } } } } },
+      { lineItems: { none: { signoffs: { some: { OR: [{ signerUserId: me }, { signerHousehold: { has: me } }, { signerHousehold: { isEmpty: true }, signerUserId: { in: mates } }] } } } } },
       { approvals: { none: { status: "approved", OR: [{ decidedByHousehold: { has: me } }, { decidedByHousehold: { isEmpty: true }, decidedByUserId: { in: mates } }] } } },
       {
         OR: [
