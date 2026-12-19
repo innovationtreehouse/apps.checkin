@@ -213,7 +213,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         });
         const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: lead.householdId, status: 'NONE' } });
         const waiting = await fixtureClient.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('RENEWAL', 'PENDING_BG_CLEARANCE'), contractSignedAt: new Date() },
+            data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date() },
         });
         try {
             expect((await post({ householdId: lead.householdId, deny: true, reason: 'safeguarding' })).status).toBe(200);
