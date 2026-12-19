@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { ServiceError } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { lockOrgMembershipRows, lockProcessRows } from "@/lib/lockOrder";
-import { settleHouseholdBg } from "@/lib/membership/settleHouseholdBg";
+import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { orderDisputesReturned } from "@/lib/shopifyRead/client";
 import { readLiveReversal } from "./liveOrder";
 import { REVERSAL_KINDS, lockOrderReversal, paidOnOrder, type PaymentExceptionKind } from "./exceptions";
@@ -90,6 +90,6 @@ export async function clearWonDispute(exceptionId: number, actorId: number, note
         return { unmarked: marked.map((m) => m.id), held };
     });
 
-    for (const householdId of new Set(held)) await settleHouseholdBg(householdId);
+    for (const householdId of new Set(held)) await settleAfterEvent(householdId, "a won dispute", {}, { exceptionId });
     return unmarked;
 }

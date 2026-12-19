@@ -8,11 +8,11 @@
  */
 import prisma from '@/lib/prisma';
 import { clearWonDispute } from '@/lib/finance/reconcile/wonDispute';
-import { settleHouseholdBg } from '@/lib/membership/settleHouseholdBg';
+import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
 import { orderDisputesReturned } from '@/lib/shopifyRead/client';
 import { readLiveReversal } from '../liveOrder';
 
-jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleHouseholdBg: jest.fn() }));
+jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/shopifyRead/client', () => ({ orderDisputesReturned: jest.fn() }));
 jest.mock('../liveOrder', () => ({ readLiveReversal: jest.fn() }));
 jest.mock('@/lib/prisma', () => {
@@ -69,7 +69,7 @@ test('resolves the dispute, clears the row, unmarks the held application and set
     expect(tx.orgMembershipProcess.update).toHaveBeenCalledWith({ where: { id: 4 }, data: { paymentReversedAt: null, bgClearedAt: null } });
     expect(tx.auditLog.create.mock.calls.map((c) => c[0].data.tableName)).toEqual(['PaymentException', 'OrgMembershipProcess']);
     expect(tx.paymentException.updateMany).toHaveBeenCalledTimes(1);
-    expect(settleHouseholdBg).toHaveBeenCalledWith(30);
+    expect(settleAfterEvent).toHaveBeenCalledWith(30, 'a won dispute', {}, { exceptionId: 5 });
     expect(orderDisputesReturned).toHaveBeenCalledWith('gid://shopify/Order/9');
 });
 
@@ -100,7 +100,7 @@ test('leaves an active application active: unmarks it and settles nothing', asyn
     await clearWonDispute(5, 7, 'won');
 
     expect(tx.orgMembershipProcess.update).toHaveBeenCalledWith({ where: { id: 4 }, data: { paymentReversedAt: null } });
-    expect(settleHouseholdBg).not.toHaveBeenCalled();
+    expect(settleAfterEvent).not.toHaveBeenCalled();
 });
 
 describe('refuses, changing nothing', () => {
@@ -108,7 +108,7 @@ describe('refuses, changing nothing', () => {
         expect(tx.paymentException.updateMany).not.toHaveBeenCalled();
         expect(tx.orderReversal.update).not.toHaveBeenCalled();
         expect(tx.orgMembershipProcess.update).not.toHaveBeenCalled();
-        expect(settleHouseholdBg).not.toHaveBeenCalled();
+        expect(settleAfterEvent).not.toHaveBeenCalled();
     };
 
     it.each([
