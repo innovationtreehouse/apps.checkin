@@ -5,7 +5,8 @@
  * The Board adopting agreement versions against a real database: the preview,
  * the fingerprint confirmation, cancelling requests below a raised minimum, the
  * KVA and membership "now" fan-outs, the needs-to-re-sign list, and a household's
- * re-sign settling on its signature, and the nightly file check with the System
+ * re-sign settling on its signature, the Board recording a paper re-sign from
+ * the list through the Applications route, and the nightly file check with the System
  * status rows it feeds, and the Board changing a minimum without a new file. A
  * request recording no version counts as the version in use before any adoption.
  * The file read is mocked; S3 is not reached.
@@ -16,6 +17,8 @@ import { adoptAgreementVersion, AgreementAdoptionError, changeAgreementMinimum }
 import { agreementMinimum } from '@/lib/membership/agreementVersions';
 import { listAgreementResign } from '@/lib/membership/agreementResign';
 import { markContractSigned } from '@/lib/membership/external';
+import { POST as BOARD_EXTERNAL } from '@/app/api/membership-ops/applications/external/route';
+import { getServerSession } from 'next-auth/next';
 import { getIntakeState } from '@/lib/membership/intake';
 import { kvaMinimumVersion } from '@/lib/membership/keyVolunteerProcess';
 import { openPersonAgreement } from '@/lib/membership/personAgreementTriggers';
@@ -28,6 +31,7 @@ import { Client } from 'pg';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
+jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/membership/contract/agreementVersionFile', () => ({
     ...jest.requireActual('@/lib/membership/contract/agreementVersionFile'),
     readAgreementFile: jest.fn(),
@@ -35,6 +39,12 @@ jest.mock('@/lib/membership/contract/agreementVersionFile', () => ({
 }));
 
 const TAG = 'agreement-adoption-test';
+const signedIn = (id: number, isBoardMember: boolean) =>
+    (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isSysadmin: false, isBoardMember } });
+const recordPaper = (processId: number) => BOARD_EXTERNAL(new Request('http://localhost:4000/api/membership-ops/applications/external', {
+    method: 'POST',
+    body: JSON.stringify({ processId, action: 'mark-contract' }),
+}) as never);
 const readFile = readAgreementFile as jest.Mock;
 const fileWith = (sha256: string) => ({ ok: true, facts: { sha256, byteSize: 1234, pageCount: 3 } });
 // The two Key Volunteers also hold other roles, which a KVA raise must leave alone.
@@ -192,11 +202,49 @@ describe('adopting an agreement version', () => {
 
         const list = await listAgreementResign();
         const mine = list.filter((r) => r.householdName?.includes(TAG));
+        const resignA = await prisma.orgMembershipProcess.findFirstOrThrow({ where: { orgMembershipId: membershipAId, kind: 'MEMBERSHIP_RESIGN' } });
+        const childAgreement = await prisma.orgMembershipProcess.findFirstOrThrow({ where: { kind: 'PERSON_AGREEMENT', subjectPersonId: childAId, status: 'PENDING_EXTERNAL_ACTION' } });
         expect(mine).toEqual(expect.arrayContaining([
-            expect.objectContaining({ kind: 'HOUSEHOLD', householdName: `${TAG} lead-a`, signedVersion: 7, minimumVersion: 8, requestOpen: true }),
-            expect.objectContaining({ kind: 'HOUSEHOLD', householdName: `${TAG} lead-b`, signedVersion: 7, requestOpen: true }),
-            expect.objectContaining({ kind: 'PERSON', personId: childAId, signedVersion: 7, requestOpen: true }),
+            expect.objectContaining({ kind: 'HOUSEHOLD', householdName: `${TAG} lead-a`, signedVersion: 7, minimumVersion: 8, requestOpen: true, processId: resignA.id }),
+            expect.objectContaining({ kind: 'HOUSEHOLD', householdName: `${TAG} lead-b`, signedVersion: 7, requestOpen: true, processId: renewalBId }),
+            expect.objectContaining({ kind: 'PERSON', personId: childAId, signedVersion: 7, requestOpen: true, processId: childAgreement.id }),
         ]));
+    });
+
+    it("the Board records a paper re-sign from the list's process id; its own household and a non-Board caller are refused", async () => {
+        const leadD = await fixtureClient.person.create({
+            data: { email: `lead-d-${TAG}@example.com`, name: 'lead-d', isHouseholdLead: true, household: { create: { name: `${TAG} lead-d` } } },
+        });
+        const insider = await fixtureClient.person.create({
+            data: { email: `insider-d-${TAG}@example.com`, name: 'insider-d', isBoardMember: true, householdId: leadD.householdId, roles: { create: [{ role: 'BOARD' }] } },
+        });
+        const membershipD = await fixtureClient.orgMembership.create({ data: { householdId: leadD.householdId, status: 'ACTIVE' } });
+        try {
+            await prisma.orgMembershipProcess.create({
+                data: { kind: 'RENEWAL', orgMembershipId: membershipD.id, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
+            });
+            const resign = await prisma.orgMembershipProcess.create({
+                data: { kind: 'MEMBERSHIP_RESIGN', orgMembershipId: membershipD.id, status: 'PENDING_EXTERNAL_ACTION', membershipYear: liveYear },
+            });
+            const rowD = async () => (await listAgreementResign()).find((r) => r.kind === 'HOUSEHOLD' && r.householdId === leadD.householdId);
+            expect(await rowD()).toMatchObject({ requestOpen: true, processId: resign.id });
+
+            signedIn(leadD.id, false);
+            expect((await recordPaper(resign.id)).status).toBe(403);
+            signedIn(insider.id, true);
+            expect((await recordPaper(resign.id)).status).toBe(403);
+            expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: resign.id } })).toMatchObject({ status: 'PENDING_EXTERNAL_ACTION', contractSignedAt: null });
+
+            signedIn(boardId, true);
+            expect((await recordPaper(resign.id)).status).toBe(200);
+            expect(await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: resign.id } })).toMatchObject({
+                status: 'ACTIVE', contractSignedAt: expect.any(Date), signatureSource: 'BOARD_RECORDED', agreementVersion: 8,
+            });
+            expect(await rowD()).toBeUndefined();
+        } finally {
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: membershipD.id } });
+            await deleteMembershipsWithDependents(fixtureClient, { id: membershipD.id });
+        }
     });
 
     it('a household owing the "re-sign now" stays a member, its renewal untouched and nothing blocked', async () => {
