@@ -52,6 +52,7 @@ export type {
 // X13 — receipt → donations in-kind donor contract
 export {
   InKindDonorSchema,
+  InKindDonorEntrySchema,
   InKindDonorFieldsSchema,
   DonorEmailSchema,
   donorEmailRule,

@@ -33,7 +33,7 @@ export interface OwnerDirectory {
 }
 
 /** The in-kind donor entered at receipt upload (X13). Never null: upload requires a donor. */
-export { InKindDonorSchema, type InKindDonor } from "@checkin/receipt-types";
+export { InKindDonorSchema, InKindDonorEntrySchema, type InKindDonor } from "@checkin/receipt-types";
 
 /** A catalog item as the no-receipt in-kind picker shows it (X10). */
 export const CatalogItemSummarySchema = z.object({

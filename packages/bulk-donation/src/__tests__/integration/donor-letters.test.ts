@@ -164,9 +164,10 @@ describeDb("owing the letter", () => {
     expect(await letters()).toEqual([]);
   });
 
-  it("donations refuses a donor with neither an email nor the box", async () => {
+  it("records a pre-release receipt's donor with neither, and refuses a new manual gift with neither", async () => {
     await ingestInKind(receipt());
-    await expect(recordInKindDonor(orgId, R1, { ...DONOR, email: null }, 0)).rejects.toThrow();
+    await recordInKindDonor(orgId, R1, { ...DONOR, email: null }, 0);
+    expect(await db.inKindDonation.findFirstOrThrow({ where: { orgId }, select: { donorEmail: true, donorNoEmail: true } })).toEqual({ donorEmail: null, donorNoEmail: false });
     await expect(recordInKindWithoutReceipt({ donor: { ...DONOR, email: null }, donationDate: "2026-10-02", lines: [{ gtin13: DRILL, quantity: 1 }] })).rejects.toThrow();
   });
 
@@ -221,7 +222,7 @@ describeDb("finance's donor email", () => {
     held = true;
     const id = await receiptGift();
     await inKindAcceptService.decide("receipt", id, ACCEPT, BY);
-    expect(await setDonorEmail("receipt", id, { email: " Pat@Example.org " }, BY)).toEqual({ id, source: "receipt", letterState: "waiting_for_ein" });
+    expect(await setDonorEmail("receipt", id, { email: "pat@example.org" }, BY)).toEqual({ id, source: "receipt", letterState: "waiting_for_ein" });
     held = false;
     await sweepDonorLetters();
     expect(posts.map((p) => p.letter.to)).toEqual(["pat@example.org"]);

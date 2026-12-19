@@ -182,7 +182,7 @@ function LetterPanel({ gift, onReload }: { gift: Gift; onReload: () => void }) {
             />
           )}
           <Button size="xs" variant="light" loading={busy} disabled={!valid} onClick={() => void save()}>
-            Save
+            Set donor email
           </Button>
         </Group>
       )}

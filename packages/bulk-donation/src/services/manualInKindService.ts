@@ -3,7 +3,7 @@
 // into inventory under `donation:<id>` (X11).
 import { z } from "zod";
 import { db } from "../db";
-import { InKindDonorSchema, inventorySourceKey } from "../contract";
+import { InKindDonorEntrySchema, inventorySourceKey } from "../contract";
 import { catalogNotConnected, getCatalogLookup, getInventoryApply } from "../runtime";
 import { recordEvent } from "../repositories/audit";
 import type { AuditContext } from "../workflows/disbursement.actor";
@@ -18,7 +18,7 @@ export const MAX_IN_KIND_TOTAL_CENTS = 100_000_000;
 export const MAX_IN_KIND_DESCRIPTION = 500;
 
 export const ManualInKindInputSchema = z.object({
-  donor: InKindDonorSchema,
+  donor: InKindDonorEntrySchema,
   donationDate: z.iso.date(),
   lines: z
     .array(
