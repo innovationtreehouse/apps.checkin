@@ -66,9 +66,15 @@ async function recordStoreRefund(
     }
 }
 
-/** Where a refund lands the application, from the step it stores. */
-function landingOf(stored: OrgMembershipProcess["status"]): StoredStatus | null {
-    return isStoredStatus(stored) ? refundLandsIn(stored) : null;
+/**
+ * Where a refund lands the application, from the step it is held at. A refund-owed
+ * status names no held step, so it is refused rather than given a default landing.
+ */
+function landingOf(held: OrgMembershipProcess["status"]): StoredStatus | null {
+    if (!isStoredStatus(held)) {
+        throw new ReviewError("held_step_unknown", "This application's held step can't be read, so the refund was not recorded. Please report this to the system administrator.");
+    }
+    return refundLandsIn(held);
 }
 
 async function applyRefund(process: OrgMembershipProcess, actor: AuditActor, reason: string) {
