@@ -16,6 +16,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 const TAG = 'compliance-report-lib-test';
 const TODAY = new Date('2026-11-30T00:00:00.000Z');
@@ -90,7 +91,7 @@ describe('compliance report library', () => {
         id.revokedHh = (await makeHousehold('revoked', 'REVOKED')).householdId;
         const stuck = await makeHousehold('stuck', 'NONE');
         id.stuckHh = stuck.householdId;
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: stuck.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE' } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: stuck.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE') } });
 
         // Program people in a non-member household: unchecked, no DOB, and fresh.
         const programHh = await makeHousehold('program');
@@ -104,15 +105,15 @@ describe('compliance report library', () => {
         // A person whose own check review is blocked.
         const disputedHh = await makeHousehold('disputed');
         id.disputed = await makePerson('disputed', disputedHh.householdId);
-        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'BLOCKED', subjectPersonId: id.disputed, bgConsentAt: TODAY } });
+        await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', ...applicationTracks('PERSON_BG', 'BLOCKED'), subjectPersonId: id.disputed, bgConsentAt: TODAY } });
 
         // A household clearance that stamped both leads, consent marked by one of them.
         const stamped = await makeHousehold('stamped', 'NONE');
         id.stampedHh = stamped.householdId;
         id.alex = await makePerson('alex', stamped.householdId, { lead: true, lastBackgroundCheck: CLEARED_AT });
         id.sam = await makePerson('sam', stamped.householdId, { lead: true, lastBackgroundCheck: CLEARED_AT });
-        const cleared = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: stamped.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', bgConsentAt: CLEARED_AT, bgClearedAt: CLEARED_AT },
+        const cleared = await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: stamped.membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), bgConsentAt: CLEARED_AT, bgClearedAt: CLEARED_AT },
         });
         id.clearedProcess = cleared.id;
         await prisma.auditLog.create({ data: { actorId: id.alex, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: cleared.id, newData: { bgConsentAt: true } } });
@@ -128,7 +129,7 @@ describe('compliance report library', () => {
         const member = await makeHousehold('member', 'ACTIVE');
         await makePerson('member-lead', member.householdId, { lead: true, lastBackgroundCheck: FRESH_CHECK });
         id.awaiting = await makePerson('awaiting', member.householdId);
-        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.awaiting, status: 'PENDING_EXTERNAL_ACTION', membershipYear: 2026 } });
+        await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.awaiting, ...applicationTracks('PERSON_AGREEMENT', 'PENDING_EXTERNAL_ACTION'), membershipYear: 2026 } });
         id.visitor = await makePerson('visitor', member.householdId);
         const visit = (arrivedAt: Date) => prisma.visit.create({ data: { personId: id.visitor, arrivedAt, departedAt: arrivedAt, associatedEventId: null } });
         await visit(new Date('2026-10-01T18:00:00.000Z'));

@@ -17,6 +17,7 @@ import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 // Mock NextAuth
@@ -180,7 +181,7 @@ describe('Programs API Integration Tests', () => {
                                  create: {
                                      memberSince: new Date("2026-01-01"),
                                      status: 'NONE',
-                                     processes: { create: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', paidAt: new Date() } },
+                                     processes: { create: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE'), paidAt: new Date() } },
                                  },
                              },
                          },

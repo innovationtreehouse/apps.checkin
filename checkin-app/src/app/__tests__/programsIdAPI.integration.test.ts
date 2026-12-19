@@ -16,6 +16,7 @@ import { getServerSession } from 'next-auth/next';
 import { ORG_DOMAIN } from '@/lib/config';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
 
@@ -649,7 +650,7 @@ describe('Individual Program API Integration Tests', () => {
                                     create: {
                                         memberSince: new Date("2026-01-01"),
                                         status: 'NONE',
-                                        processes: { create: { kind: 'INITIAL', membershipYear: boundary.getUTCFullYear() - 1, status: 'PENDING_BG_CLEARANCE', paidAt: paidBeforeWindow, stageEnteredAt: paidBeforeWindow, appliesToYear: boundary.getUTCFullYear() - 1 } },
+                                        processes: { create: { kind: 'INITIAL', membershipYear: boundary.getUTCFullYear() - 1, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE'), paidAt: paidBeforeWindow, stageEnteredAt: paidBeforeWindow, appliesToYear: boundary.getUTCFullYear() - 1 } },
                                     },
                                 },
                             },
@@ -700,9 +701,9 @@ describe('Individual Program API Integration Tests', () => {
 
             // Must run last in this block: it moves the process off PENDING_BG_CLEARANCE.
             it('an unpaid application in review gets neither member pricing nor members-only access', async () => {
-                await prisma.orgMembershipProcess.updateMany({
+                await fixtureClient.orgMembershipProcess.updateMany({
                     where: { orgMembership: { householdId: paidPendingHouseholdId } },
-                    data: { status: 'PENDING_PAYMENT', paidAt: null },
+                    data: { ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), paidAt: null },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: paidPendingId } });
 

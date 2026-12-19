@@ -33,6 +33,7 @@ import { closePersonAgreementOnLead, openPersonAgreement } from '@/lib/membershi
 import { zohoSign } from '@/lib/membership/contract/zohoProvider';
 import { copySigningToRequests } from '@/lib/membership/signingRequestCopy';
 import type { OrgMembershipProcess, OrgMembershipProcessKind, SigningRequest } from '@/generated/prisma/client';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -152,8 +153,8 @@ const NEXT_YEAR = new Date().getUTCFullYear() + 1;
 /** A member household whose only signature is at version 1; returns its membership id. */
 async function signedAtVersionOne(): Promise<number> {
     const { orgMembershipId } = await family('ACTIVE');
-    await prisma.orgMembershipProcess.create({
-        data: { kind: 'INITIAL', orgMembershipId, status: 'ACTIVE', agreementVersion: 1, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: TEST_MEMBERSHIP_YEAR },
+    await fixtureClient.orgMembershipProcess.create({
+        data: { kind: 'INITIAL', orgMembershipId, ...applicationTracks('INITIAL', 'ACTIVE'), agreementVersion: 1, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: TEST_MEMBERSHIP_YEAR },
     });
     return orgMembershipId;
 }
@@ -291,7 +292,7 @@ describe('an application and its request', () => {
     it('gives a signing write on an open application with no request a request', async () => {
         const boardId = await board();
         const { orgMembershipId } = await family();
-        const bare = await prisma.orgMembershipProcess.create({ data: { kind: 'INITIAL', orgMembershipId, status: 'PENDING_EXTERNAL_ACTION', membershipYear: TEST_MEMBERSHIP_YEAR } });
+        const bare = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'INITIAL', orgMembershipId, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION'), membershipYear: TEST_MEMBERSHIP_YEAR } });
 
         await setZohoEnvelope(bare.id, `${TAG}-env-bare`, boardId);
         expect(await agreed(bare.id)).toMatchObject({ zohoEnvelopeId: `${TAG}-env-bare` });
@@ -349,7 +350,7 @@ describe('a raised minimum and a re-sign', () => {
 
         const resign = await prisma.$transaction(async (tx) => {
             const created = await tx.orgMembershipProcess.create({
-                data: { kind: 'MEMBERSHIP_RESIGN', orgMembershipId: owing, status: 'PENDING_EXTERNAL_ACTION', membershipYear: TEST_MEMBERSHIP_YEAR },
+                data: { kind: 'MEMBERSHIP_RESIGN', orgMembershipId: owing, ...applicationTracks('MEMBERSHIP_RESIGN', 'PENDING_EXTERNAL_ACTION'), membershipYear: TEST_MEMBERSHIP_YEAR },
             });
             await copySigningToRequests(tx, [created.id]);
             return created;

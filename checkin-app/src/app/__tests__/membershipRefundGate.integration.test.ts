@@ -23,6 +23,7 @@ import { Client } from 'pg';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 // The won dispute's balance records live in the Shopify mirror, which this tier does not run.
 jest.mock('@/lib/shopifyRead/client', () => ({
     ...jest.requireActual('@/lib/shopifyRead/client'),
@@ -63,8 +64,8 @@ async function makeApplicant(data: { status: 'PENDING_PAYMENT' | 'PENDING_BG_CLE
             shopifyOrderId: data.shopifyOrderId ?? null,
         },
     });
-    const review = await prisma.orgMembershipProcess.create({
-        data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: now },
+    const review = await fixtureClient.orgMembershipProcess.create({
+        data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: now },
     });
     return { processId: proc.id, reviewId: review.id, orgMembershipId: m.id, leadId: lead.id };
 }
@@ -255,11 +256,11 @@ describe('a refunded order never activates', () => {
                 const adult = await fixtureClient.person.create({ data: { email: `adult-${Math.random()}-${TAG}@example.com`, name: 'Adult', householdId: hh.id } });
                 const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
                 const now = new Date();
-                const proc = await prisma.orgMembershipProcess.create({
-                    data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: now, bgConsentAt: now, paidAt: now, shopifyOrderId: oid },
+                const proc = await fixtureClient.orgMembershipProcess.create({
+                    data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE'), contractSignedAt: now, bgConsentAt: now, paidAt: now, shopifyOrderId: oid },
                 });
-                const review = await prisma.orgMembershipProcess.create({
-                    data: { kind: 'PERSON_BG', subjectPersonId: adult.id, requestedForHouseholdId: hh.id, status: 'BLOCKED', bgConsentAt: now },
+                const review = await fixtureClient.orgMembershipProcess.create({
+                    data: { kind: 'PERSON_BG', subjectPersonId: adult.id, requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'BLOCKED'), bgConsentAt: now },
                 });
                 shopifyAnswers(unrefundedOrder);
                 expect(await settleHouseholdBg(hh.id)).toEqual(['blocked', 'paidReject']);
@@ -270,7 +271,7 @@ describe('a refunded order never activates', () => {
                 const { adultId, reviewId, ...app } = await blockPaid(oid);
                 const elsewhere = await prisma.household.create({ data: { name: `Elsewhere ${TAG} ${Math.random()}` } });
                 await fixtureClient.person.update({ where: { id: adultId }, data: { householdId: elsewhere.id } });
-                await prisma.orgMembershipProcess.update({ where: { id: reviewId }, data: { status: 'PENDING_BG_REVIEW' } });
+                await fixtureClient.orgMembershipProcess.update({ where: { id: reviewId }, data: applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW') });
                 await prisma.auditLog.create({ data: { actorId: 0, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: reviewId, oldData: { status: 'BLOCKED' }, newData: { status: 'PENDING_BG_REVIEW', action: 'board reset' } } });
                 return app;
             }
@@ -316,7 +317,7 @@ describe('a refunded order never activates', () => {
                 resetTokenCache();
                 global.fetch = jest.fn(async (url: string | URL | Request) => {
                     if (String(url).includes('access_token')) return new Response(JSON.stringify({ access_token: 't' }));
-                    await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: adult.id, requestedForHouseholdId: householdId, status: 'BLOCKED', bgConsentAt: new Date() } });
+                    await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: adult.id, requestedForHouseholdId: householdId, ...applicationTracks('PERSON_BG', 'BLOCKED'), bgConsentAt: new Date() } });
                     return unrefundedOrder();
                 }) as typeof fetch;
 
@@ -407,7 +408,7 @@ describe('a refunded order never activates', () => {
             expect(await isOrderReversed(tx, oid)).toBe(false);
             lockHeld();
             await released;
-            await tx.orgMembershipProcess.update({ where: { id: processId }, data: { status: 'PENDING_BG_CLEARANCE', paidAt: new Date(), shopifyOrderId: oid } });
+            await tx.orgMembershipProcess.update({ where: { id: processId }, data: { ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE'), paidAt: new Date(), shopifyOrderId: oid } });
         }, { timeout: 20_000 });
         await locked;
 

@@ -20,6 +20,7 @@ import type * as FixtureClientModule from '@/lib/dev/fixtureClient';
 import { PrismaClient } from '@/generated/prisma/client';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
@@ -298,7 +299,7 @@ describe('writes an archived household still takes', () => {
             data: { email: `reviewer-${TAG}@example.com`, name: 'Reviewer', isBackgroundCheckReviewer: true, household: { create: { name: `Reviewer HH ${TAG}` } } },
         });
         householdIds.push(reviewer.householdId);
-        const review = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: personId, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
+        const review = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: personId, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: new Date() } });
         const before = await archivedAt(householdId);
 
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: reviewer.id, isBackgroundCheckReviewer: true } });

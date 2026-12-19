@@ -30,6 +30,7 @@ import type { PersonRoleKind } from '@/generated/prisma/client';
 import { Client } from 'pg';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/membership/contract/agreementVersionFile', () => ({
@@ -81,35 +82,35 @@ describe('adopting an agreement version', () => {
         boardId = (await person('board', {}, ['BOARD'])).id;
         kvaSignedId = (await person('kva-signed', KVA_SIGNED_FLAGS, KVA_SIGNED_ROLES)).id;
         kvaOpenId = (await person('kva-open', KVA_OPEN_FLAGS, KVA_OPEN_ROLES)).id;
-        await prisma.orgMembershipProcess.create({
-            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaSignedId, status: 'ACTIVE', agreementVersion: 2, contractSignedAt: new Date() },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaSignedId, ...applicationTracks('KEY_VOLUNTEER_AGREEMENT', 'ACTIVE'), agreementVersion: 2, contractSignedAt: new Date() },
         });
-        staleKvaId = (await prisma.orgMembershipProcess.create({
-            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaOpenId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 2, zohoEnvelopeId: `kva-env-${TAG}` },
+        staleKvaId = (await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaOpenId, ...applicationTracks('KEY_VOLUNTEER_AGREEMENT', 'PENDING_EXTERNAL_ACTION'), agreementVersion: 2, zohoEnvelopeId: `kva-env-${TAG}` },
         })).id;
 
         // Household A: signed its renewal at 7; an adult child signed their own at 7.
         const leadA = await person('lead-a', { isHouseholdLead: true });
         leadAId = leadA.id;
         membershipAId = (await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: leadA.householdId, status: 'ACTIVE' } })).id;
-        await prisma.orgMembershipProcess.create({
-            data: { kind: 'RENEWAL', orgMembershipId: membershipAId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'RENEWAL', orgMembershipId: membershipAId, ...applicationTracks('RENEWAL', 'ACTIVE'), agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
         });
         childAId = (await fixtureClient.person.create({
             data: { email: `child-a-${TAG}@example.com`, name: 'child-a', householdId: leadA.householdId, isDeclaredAdult: true },
         })).id;
-        await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: childAId, status: 'ACTIVE', agreementVersion: 7, membershipYear: liveYear, contractSignedAt: new Date(), stageEnteredAt: new Date() },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: childAId, ...applicationTracks('PERSON_AGREEMENT', 'ACTIVE'), agreementVersion: 7, membershipYear: liveYear, contractSignedAt: new Date(), stageEnteredAt: new Date() },
         });
 
         // Household B: signed at 7 when it joined, now mid-renewal with a request at 7.
         const leadB = await person('lead-b', { isHouseholdLead: true });
         membershipBId = (await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: leadB.householdId, status: 'ACTIVE' } })).id;
-        await prisma.orgMembershipProcess.create({
-            data: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: membershipBId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date() },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: membershipBId, ...applicationTracks('INITIAL', 'ACTIVE'), agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date() },
         });
-        renewalBId = (await prisma.orgMembershipProcess.create({
-            data: { kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: membershipBId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 7, zohoEnvelopeId: `renewal-env-${TAG}`, zohoActionId: 'action' },
+        renewalBId = (await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: membershipBId, ...applicationTracks('RENEWAL', 'PENDING_EXTERNAL_ACTION'), agreementVersion: 7, zohoEnvelopeId: `renewal-env-${TAG}`, zohoActionId: 'action' },
         })).id;
     });
 
@@ -220,11 +221,11 @@ describe('adopting an agreement version', () => {
         });
         const membershipD = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: leadD.householdId, status: 'ACTIVE' } });
         try {
-            await prisma.orgMembershipProcess.create({
-                data: { kind: 'RENEWAL', orgMembershipId: membershipD.id, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
+            await fixtureClient.orgMembershipProcess.create({
+                data: { kind: 'RENEWAL', orgMembershipId: membershipD.id, ...applicationTracks('RENEWAL', 'ACTIVE'), agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
             });
-            const resign = await prisma.orgMembershipProcess.create({
-                data: { kind: 'MEMBERSHIP_RESIGN', orgMembershipId: membershipD.id, status: 'PENDING_EXTERNAL_ACTION', membershipYear: liveYear },
+            const resign = await fixtureClient.orgMembershipProcess.create({
+                data: { kind: 'MEMBERSHIP_RESIGN', orgMembershipId: membershipD.id, ...applicationTracks('MEMBERSHIP_RESIGN', 'PENDING_EXTERNAL_ACTION'), membershipYear: liveYear },
             });
             const rowD = async () => (await listAgreementResign()).find((r) => r.kind === 'HOUSEHOLD' && r.householdId === leadD.householdId);
             expect(await rowD()).toMatchObject({ requestOpen: true, processId: resign.id });
@@ -270,14 +271,14 @@ describe('adopting an agreement version', () => {
         const membershipC = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: leadC.householdId, status: 'ACTIVE' } });
         try {
             // Its paid renewal for this year was closed, so the household has no paid year.
-            await prisma.orgMembershipProcess.create({
-                data: { kind: 'RENEWAL', orgMembershipId: membershipC.id, status: 'ARCHIVED', agreementVersion: 7, contractSignedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
+            await fixtureClient.orgMembershipProcess.create({
+                data: { kind: 'RENEWAL', orgMembershipId: membershipC.id, ...applicationTracks('RENEWAL', 'ARCHIVED'), agreementVersion: 7, contractSignedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
             });
             const childC = await fixtureClient.person.create({
                 data: { email: `child-c-${TAG}@example.com`, name: 'child-c', householdId: leadC.householdId, isDeclaredAdult: true },
             });
-            await prisma.orgMembershipProcess.create({
-                data: { kind: 'PERSON_AGREEMENT', subjectPersonId: childC.id, status: 'ACTIVE', agreementVersion: 7, membershipYear: liveYear, contractSignedAt: new Date(), stageEnteredAt: new Date() },
+            await fixtureClient.orgMembershipProcess.create({
+                data: { kind: 'PERSON_AGREEMENT', subjectPersonId: childC.id, ...applicationTracks('PERSON_AGREEMENT', 'ACTIVE'), agreementVersion: 7, membershipYear: liveYear, contractSignedAt: new Date(), stageEnteredAt: new Date() },
             });
 
             const people = (await listAgreementResign()).filter((r) => r.kind === 'PERSON').map((r) => r.personId);
@@ -344,8 +345,8 @@ describe('adopting an agreement version', () => {
                 roles: { create: [{ role: 'KEY_VOLUNTEER' }] },
             },
         })).id;
-        const unstamped = await prisma.orgMembershipProcess.create({
-            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaUnstampedId, status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: `kva-unstamped-env-${TAG}` },
+        const unstamped = await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvaUnstampedId, ...applicationTracks('KEY_VOLUNTEER_AGREEMENT', 'PENDING_EXTERNAL_ACTION'), zohoEnvelopeId: `kva-unstamped-env-${TAG}` },
         });
 
         // A lower minimum comes only with an adoption.
@@ -449,8 +450,8 @@ describe('adopting an agreement version', () => {
         const adultId = (await fixtureClient.person.create({
             data: { email: `adult-d-${TAG}@example.com`, name: 'adult-d', householdId: lead.householdId, isDeclaredAdult: true },
         })).id;
-        await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, status: 'ACTIVE', agreementVersion: 10, membershipYear: liveYear, contractSignedAt: new Date(), stageEnteredAt: new Date() },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, ...applicationTracks('PERSON_AGREEMENT', 'ACTIVE'), agreementVersion: 10, membershipYear: liveYear, contractSignedAt: new Date(), stageEnteredAt: new Date() },
         });
         readFile.mockResolvedValue(fileWith('m11'));
         await adoptAgreementVersion(boardId, { document: 'MEMBERSHIP', minimumVersion: 11, resignTiming: 'NEXT_RENEWAL', sha256: 'm11' });

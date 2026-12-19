@@ -23,6 +23,7 @@ import { beginRenewal, createRenewalProcess } from '@/lib/membership/renewal';
 import { archiveOpenKvas, createKva } from '@/lib/membership/keyVolunteerProcess';
 import { closePersonAgreementOnLead } from '@/lib/membership/personAgreementTriggers';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -275,7 +276,7 @@ describe('the track columns follow every status write', () => {
         await prisma.$transaction((tx) => archiveOpenKvas(tx, { subjectPersonId: adultId }, ACTOR, 'role removed', 'RECALL'));
         expect(await agreed(kva.id)).toEqual(['ARCHIVED']);
 
-        const own = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, status: 'PENDING_EXTERNAL_ACTION', membershipYear: TEST_MEMBERSHIP_YEAR } });
+        const own = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, ...applicationTracks('PERSON_AGREEMENT', 'PENDING_EXTERNAL_ACTION'), membershipYear: TEST_MEMBERSHIP_YEAR } });
         await prisma.$transaction((tx) => closePersonAgreementOnLead(tx, adultId));
         expect(await agreed(own.id)).toEqual(['ARCHIVED']);
         expect((await row(own.id)).archivedReason).toBeNull();

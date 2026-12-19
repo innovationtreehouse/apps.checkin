@@ -11,6 +11,7 @@ import {
 } from "@/lib/membership/contract/agreementVersionAdoption";
 
 import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
+import { applicationTracks } from "@/test-helpers/applicationTracks";
 /**
  * The adoption transaction against a real Postgres. Every step runs inside one
  * transaction the test rolls back, so the worker's database is left as it was.
@@ -60,7 +61,7 @@ describe("adoptAgreementVersions (integration)", () => {
                         membershipYear: TEST_MEMBERSHIP_YEAR,
                         kind,
                         subjectPersonId: subject.id,
-                        status: signed ? "ACTIVE" : "PENDING_EXTERNAL_ACTION",
+                        ...applicationTracks(kind, signed ? "ACTIVE" : "PENDING_EXTERNAL_ACTION"),
                         agreementVersion: kind === "KEY_VOLUNTEER_AGREEMENT" ? 1 : null,
                         contractSignedAt: signed ? now : null,
                         zohoEnvelopeId,

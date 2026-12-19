@@ -17,6 +17,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { liveMembershipYear, membershipYearCycle } from '@/lib/membership/renewal';
 import { membershipYearLabel } from '@/lib/programYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -93,7 +94,7 @@ describe('Bulk renewal migration', () => {
         mB = await makeActive('B');
         // Already renewed for the coming year inside this window: must not be billed again.
         mHandled = await makeActive('Handled');
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: mHandled, kind: 'RENEWAL', membershipYear: liveMembershipYear(new Date(Date.now() + 30 * 86_400_000), new Date()), status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(new Date(Date.now() + 30 * 86_400_000), new Date()) } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: mHandled, kind: 'RENEWAL', membershipYear: liveMembershipYear(new Date(Date.now() + 30 * 86_400_000), new Date()), ...applicationTracks('RENEWAL', 'ACTIVE'), stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(new Date(Date.now() + 30 * 86_400_000), new Date()) } });
         comingYear = membershipYearCycle(await setBoundaryDaysAhead(30), new Date()).cycleStart.getUTCFullYear();
         prevComingRow = await prisma.membershipYearVariant.findUnique({ where: { membershipYear: comingYear } });
         await setComingRow();

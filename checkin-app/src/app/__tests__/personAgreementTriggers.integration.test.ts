@@ -29,6 +29,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks'
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 
@@ -63,8 +64,8 @@ async function makeMemberHousehold(slug: string, membershipStatus: 'ACTIVE' | 'N
 
 /** A settled application paying for membership year `year`. */
 function payFor(orgMembershipId: number, year: number) {
-    return prisma.orgMembershipProcess.create({
-        data: { orgMembershipId, kind: 'RENEWAL', status: 'ACTIVE', membershipYear: year, appliesToYear: year, paidAt: new Date() },
+    return fixtureClient.orgMembershipProcess.create({
+        data: { orgMembershipId, kind: 'RENEWAL', ...applicationTracks('RENEWAL', 'ACTIVE'), membershipYear: year, appliesToYear: year, paidAt: new Date() },
     });
 }
 
@@ -283,8 +284,8 @@ describe('PERSON_AGREEMENT triggers', () => {
             const hh = await makeMemberHousehold('earlier-year');
             const person = await makePerson('earlier-year-child', hh.id, CHILD);
             await attachToProgram('earlier-year', person.id);
-            await prisma.orgMembershipProcess.create({
-                data: { kind: 'PERSON_AGREEMENT', subjectPersonId: person.id, status: 'ACTIVE', membershipYear: PAID_YEAR - 1, contractSignedAt: new Date() },
+            await fixtureClient.orgMembershipProcess.create({
+                data: { kind: 'PERSON_AGREEMENT', subjectPersonId: person.id, ...applicationTracks('PERSON_AGREEMENT', 'ACTIVE'), membershipYear: PAID_YEAR - 1, contractSignedAt: new Date() },
             });
 
             await runPersonAgreementSweep(NOW);
@@ -375,8 +376,8 @@ describe('PERSON_AGREEMENT triggers', () => {
             const person = await makePerson('activation-child', hh.id, CHILD);
             await attachToProgram('activation', person.id, IN_THIS_YEAR);
 
-            const activating = await prisma.orgMembershipProcess.create({
-                data: { orgMembershipId: (await membershipOf(hh.id)).id, kind: 'INITIAL', status: 'ACTIVE', membershipYear: PAID_YEAR, appliesToYear: PAID_YEAR + 1, paidAt: NOW },
+            const activating = await fixtureClient.orgMembershipProcess.create({
+                data: { orgMembershipId: (await membershipOf(hh.id)).id, kind: 'INITIAL', ...applicationTracks('INITIAL', 'ACTIVE'), membershipYear: PAID_YEAR, appliesToYear: PAID_YEAR + 1, paidAt: NOW },
             });
 
             await openPersonAgreementForNewMember(hh.id, activating.id, NOW);

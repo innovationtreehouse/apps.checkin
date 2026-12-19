@@ -40,6 +40,7 @@ import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/shopify/stock', () => ({
     __esModule: true,
@@ -269,8 +270,8 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         // markContractSigned flips an individual agreement straight to ACTIVE with no
         // bgClearedAt: it has no membership, no payment and no background-check gate.
         // Judging it by the membership convergence reports every adult child who signs.
-        const proc = await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'ACTIVE', subjectPersonId: selfId, contractSignedAt: new Date() },
+        const proc = await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'PERSON_AGREEMENT', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('PERSON_AGREEMENT', 'ACTIVE'), subjectPersonId: selfId, contractSignedAt: new Date() },
         });
         processIds.push(proc.id);
         await fixtureClient.signingRequest.create({ data: { id: proc.id, document: 'MEMBERSHIP', subjectPersonId: selfId, contractSignedAt: proc.contractSignedAt } });
