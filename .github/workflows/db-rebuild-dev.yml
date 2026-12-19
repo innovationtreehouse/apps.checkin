@@ -7,11 +7,13 @@
 #   3. the dashboard reset's clean-out and reseed (dev-rebuild-seed.mjs), which
 #      also empties the library databases whose rows name checkin's ids. The
 #      Shopify-read mirror holds Shopify's ids, not checkin's, and is left alone;
-#   4. dev-data-check --strict, which fails the run if any row is not seeded.
-# With full_reset (docs/in-design/DEV_RESET.md, PR 8) it first empties the dev
-# receipt-files bucket, every version included, as the dev task role, then clears
+# With full_reset (docs/in-design/DEV_RESET.md, PR 8) it then empties the dev
+# receipt-files bucket, every version included, as the dev task role, and clears
 # the dev store's orders, customers and minted discount codes through the
-# live-test guard. The QuickBooks sandbox is not touched.
+# live-test guard. The wipes run after the rebuild, so a failed wipe never leaves
+# rows whose files are gone. The QuickBooks sandbox and the Shopify-read mirror
+# are not touched. Last, dev-data-check --strict fails the run if any row is not
+# seeded.
 # Every dev row and the DevLedger history are lost. Do not run it while a Deploy
 # dev run is migrating. Re-run Deploy dev after it, so the service runs the
 # image the schema was built from.
@@ -134,6 +136,28 @@ jobs:
           echo "DEV_RECEIPT_BUCKET=$BUCKET" >> "$GITHUB_ENV"
           echo "DEV_SHOPIFY_STORE=$STORE" >> "$GITHUB_ENV"
 
+      - name: Run rebuild task
+        run: |
+          set -euo pipefail
+
+          # The seed imports NextAuth's config, which reads these at import; it never signs anyone in.
+          AUTH_PLACEHOLDERS="NEXTAUTH_SECRET=unused-by-rebuild GOOGLE_CLIENT_ID=unused-by-rebuild GOOGLE_CLIENT_SECRET=unused-by-rebuild"
+          # Guards first, so a wrong database, or a seed bundle that is missing or fails to load, drops nothing.
+          GUARD="case \"\$DATABASE_URL\" in *\"/$DEV_DB_NAME\"*) echo \"guard ok: database is $DEV_DB_NAME\";; *) echo \"REFUSING: DATABASE_URL does not point at $DEV_DB_NAME\"; exit 1;; esac"
+          BUNDLE="cd checkin-app && $AUTH_PLACEHOLDERS node dev-rebuild-seed.mjs --check || { echo \"REFUSING: dev-rebuild-seed.mjs is missing from this image or fails to load\"; exit 1; }"
+          # The drop retries through deploy-dev's Aurora auto-pause wake-up; it is one statement, so a retry is safe.
+          DROP="for i in 1 2 3 4 5; do printf '%s' \"\$REBUILD_SQL\" | npx prisma db execute --stdin && break; [ \"\$i\" = 5 ] && exit 1; echo \"attempt \$i failed — DB may be resuming from auto-pause; retrying in 20s\"; sleep 20; done"
+          BUILD="npx prisma migrate deploy && $AUTH_PLACEHOLDERS node dev-rebuild-seed.mjs"
+
+          jq -n --arg cmd "$GUARD; $BUNDLE; $DROP; $BUILD" --rawfile sql checkin-app/scripts/dev-rebuild-drop.sql \
+            '{cpu: "512", memory: "2048",
+              containerOverrides: [{name: "checkin-migrate", command: ["sh", "-c", $cmd],
+                environment: [{name: "CHECKIN_ENV", value: "dev"}, {name: "REBUILD_SQL", value: $sql},
+                              {name: "SHOPIFY_READ_DATABASE_URL", value: ""}, {name: "SHOPIFY_READ_DB", value: ""}]}]}' \
+            > "$RUNNER_TEMP/rebuild-overrides.json"
+
+          ./scripts/run-dev-migrate-task.sh "$RUNNER_TEMP/rebuild-overrides.json" "Dev rebuild"
+
       # Needs the dev task role's delete grant on the bucket; without it the task fails with access denied.
       - name: Empty the dev receipt-files bucket
         if: inputs.full_reset
@@ -178,24 +202,13 @@ jobs:
           SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_LIVE_CLIENT_SECRET }}
         run: npx tsx scripts/dev-store-wipe.ts
 
-      - name: Run rebuild task
+      # Last, so it reads dev as the run leaves it.
+      - name: Check dev holds only seeded data
         run: |
           set -euo pipefail
-
-          # The seed imports NextAuth's config, which reads these at import; it never signs anyone in.
-          AUTH_PLACEHOLDERS="NEXTAUTH_SECRET=unused-by-rebuild GOOGLE_CLIENT_ID=unused-by-rebuild GOOGLE_CLIENT_SECRET=unused-by-rebuild"
-          # Guards first, so a wrong database, or a seed bundle that is missing or fails to load, drops nothing.
-          GUARD="case \"\$DATABASE_URL\" in *\"/$DEV_DB_NAME\"*) echo \"guard ok: database is $DEV_DB_NAME\";; *) echo \"REFUSING: DATABASE_URL does not point at $DEV_DB_NAME\"; exit 1;; esac"
-          BUNDLE="cd checkin-app && $AUTH_PLACEHOLDERS node dev-rebuild-seed.mjs --check || { echo \"REFUSING: dev-rebuild-seed.mjs is missing from this image or fails to load\"; exit 1; }"
-          # The drop retries through deploy-dev's Aurora auto-pause wake-up; it is one statement, so a retry is safe.
-          DROP="for i in 1 2 3 4 5; do printf '%s' \"\$REBUILD_SQL\" | npx prisma db execute --stdin && break; [ \"\$i\" = 5 ] && exit 1; echo \"attempt \$i failed — DB may be resuming from auto-pause; retrying in 20s\"; sleep 20; done"
-          BUILD="npx prisma migrate deploy && $AUTH_PLACEHOLDERS node dev-rebuild-seed.mjs && node dev-data-check.mjs --strict"
-
-          jq -n --arg cmd "$GUARD; $BUNDLE; $DROP; $BUILD" --rawfile sql checkin-app/scripts/dev-rebuild-drop.sql \
-            '{cpu: "512", memory: "2048",
+          jq -n --arg cmd "cd checkin-app && node dev-data-check.mjs --strict" \
+            '{cpu: "512", memory: "1024",
               containerOverrides: [{name: "checkin-migrate", command: ["sh", "-c", $cmd],
-                environment: [{name: "CHECKIN_ENV", value: "dev"}, {name: "REBUILD_SQL", value: $sql},
-                              {name: "SHOPIFY_READ_DATABASE_URL", value: ""}, {name: "SHOPIFY_READ_DB", value: ""}]}]}' \
-            > "$RUNNER_TEMP/rebuild-overrides.json"
-
-          ./scripts/run-dev-migrate-task.sh "$RUNNER_TEMP/rebuild-overrides.json" "Dev rebuild"
+                environment: [{name: "CHECKIN_ENV", value: "dev"}]}]}' \
+            > "$RUNNER_TEMP/check-overrides.json"
+          ./scripts/run-dev-migrate-task.sh "$RUNNER_TEMP/check-overrides.json" "Dev data check"
