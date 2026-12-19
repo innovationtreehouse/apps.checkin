@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
+import { isYouth } from "@/lib/time";
 import type { TxClient } from "@/lib/db-client";
 import { badRequest, forbidden, notFound, ApiResponseError } from "@/security/handler";
 import { personActor } from "@/lib/auditActor";
@@ -198,16 +199,21 @@ export async function archiveBudgetOwner(actorId: number, id: number) {
 }
 
 const ORG_LEVEL_HAS_NO_APPROVERS = "An org-level bucket has no owner or treasurers.";
+const ARCHIVED_BUCKET_APPROVERS_FIXED = "An archived bucket's owner and treasurers can't be changed.";
 
-/** Locks the bucket row, so a change to its org-level flag and a change to its approvers run one at a time. */
-async function lockBucket(tx: TxClient, budgetOwnerId: number): Promise<{ isOrgLevel: boolean } | undefined> {
-    const [bucket] = await tx.$queryRaw<{ isOrgLevel: boolean }[]>`SELECT "isOrgLevel" FROM "BudgetOwner" WHERE id = ${budgetOwnerId} FOR UPDATE`;
+type LockedBucket = { isOrgLevel: boolean; archivedAt: Date | null };
+
+/** Locks the bucket row, so a change to its org-level flag or archive state and a change to its approvers run one at a time. */
+async function lockBucket(tx: TxClient, budgetOwnerId: number): Promise<LockedBucket | undefined> {
+    const [bucket] = await tx.$queryRaw<LockedBucket[]>`SELECT "isOrgLevel", "archivedAt" FROM "BudgetOwner" WHERE id = ${budgetOwnerId} FOR UPDATE`;
     return bucket;
 }
 
-/** Locks the bucket and refuses once it is org-level, which it may have become since the caller checked. */
+/** Locks the bucket and refuses once it is org-level or archived, which it may have become since the caller checked. */
 async function lockProgramBucket(tx: TxClient, budgetOwnerId: number): Promise<void> {
-    if ((await lockBucket(tx, budgetOwnerId))?.isOrgLevel) throw new ApiResponseError(409, ORG_LEVEL_HAS_NO_APPROVERS);
+    const bucket = await lockBucket(tx, budgetOwnerId);
+    if (bucket?.isOrgLevel) throw new ApiResponseError(409, ORG_LEVEL_HAS_NO_APPROVERS);
+    if (bucket?.archivedAt) throw new ApiResponseError(409, ARCHIVED_BUCKET_APPROVERS_FIXED);
 }
 
 export type ApproverRole = "OWNER" | "TREASURER";
@@ -230,9 +236,13 @@ export async function listBucketApprovers(budgetOwnerId: number) {
     ];
 }
 
-/** Every person outside an archived household, by name, for the Board's owner and treasurer pickers. */
+/** Every adult or person of unknown age outside an archived household, by name, for the Board's owner and treasurer pickers. */
 export async function listApproverOptions() {
-    return prisma.person.findMany({ where: IN_LIVE_HOUSEHOLD, select: { id: true, name: true }, orderBy: { name: "asc" } });
+    const [people, today] = await Promise.all([
+        prisma.person.findMany({ where: IN_LIVE_HOUSEHOLD, select: { id: true, name: true, dateOfBirth: true }, orderBy: { name: "asc" } }),
+        orgToday(),
+    ]);
+    return people.filter((p) => !isYouth(p.dateOfBirth, today)).map(({ id, name }) => ({ id, name }));
 }
 
 /** Refuses a missing or org-level bucket, a missing person, and the actor or their household. */

@@ -10,9 +10,11 @@
  * awaited Board seat depends on it, and a restore brings an archived bucket back.
  * Archive is refused while any library still has unfinished work in the bucket.
  * Naming an owner or treasurer runs the background-check gate in the same
- * transaction; a clear, a removal or an unchanged name does not.
+ * transaction; a clear, a removal or an unchanged name does not. An archived
+ * bucket's approvers can't be changed. The pickers offer adults and people of
+ * unknown age in live households, never a youth.
  */
-import { archiveBudgetOwner, createBudgetOwner, findQuickBooksClass, listQuickBooksClasses, LOCAL_QUICKBOOKS_CLASSES, setBucketOwner, setBucketTreasurer, updateBudgetOwner, OWN_HOUSEHOLD_MESSAGE } from '../budgetOwners';
+import { archiveBudgetOwner, createBudgetOwner, findQuickBooksClass, listApproverOptions, listQuickBooksClasses, LOCAL_QUICKBOOKS_CLASSES, setBucketOwner, setBucketTreasurer, updateBudgetOwner, OWN_HOUSEHOLD_MESSAGE } from '../budgetOwners';
 import { getQuickBooks } from '@/lib/quickbooks/client';
 import { holdBucketLines, unfinishedBucketUses as expenseUses } from '@checkin/expense';
 import { ServiceError } from '@checkin/component-kit';
@@ -28,6 +30,13 @@ const buckets: Record<number, { isOrgLevel: boolean; ownerId: number | null; arc
     9: { isOrgLevel: false, ownerId: 2 },
     10: { isOrgLevel: false, ownerId: null, archivedAt: new Date('2026-10-01') },
 };
+// People the approver pickers can see: a live household's adult, youth and unknown age, and an archived household's adult.
+const people = [
+    { id: 21, name: 'Ada Adult', dateOfBirth: new Date('1980-05-01'), householdArchived: false },
+    { id: 22, name: 'Yuri Youth', dateOfBirth: new Date('2015-05-01'), householdArchived: false },
+    { id: 23, name: 'Una Unknown', dateOfBirth: null, householdArchived: false },
+    { id: 24, name: 'Arch Adult', dateOfBirth: new Date('1980-05-01'), householdArchived: true },
+];
 const tx = {
     budgetOwner: { create: jest.fn(), update: jest.fn(), findUnique: jest.fn() },
     budgetOwnerTreasurer: { findUnique: jest.fn(), create: jest.fn(), delete: jest.fn() },
@@ -55,6 +64,12 @@ jest.mock('@/lib/prisma', () => ({
                 Promise.resolve(where.id in households ? { householdId: households[where.id] } : null),
             findFirst: ({ where }: { where: { id: number } }) =>
                 Promise.resolve(where.id in households ? { householdId: households[where.id] } : null),
+            findMany: ({ where }: { where: { household?: { archivedAt: null } } }) =>
+                Promise.resolve(
+                    people
+                        .filter((p) => !(where.household?.archivedAt === null && p.householdArchived))
+                        .map(({ id, name, dateOfBirth }) => ({ id, name, dateOfBirth })),
+                ),
         },
         budgetOwner: {
             findUnique: ({ where, select }: { where: { id: number }; select: Record<string, unknown> }) => {
@@ -229,6 +244,42 @@ describe('approvers and the org-level flag, changed at once', () => {
     test('refuses a treasurer once the locked bucket is org-level, writing nothing', async () => {
         await expect(setBucketTreasurer(5, 7, 3, true)).rejects.toMatchObject(refused);
         nothingWritten();
+    });
+});
+
+describe('approvers on an archived bucket', () => {
+    beforeEach(() => tx.$queryRaw.mockResolvedValue([{ isOrgLevel: false, archivedAt: new Date('2026-10-01') }]));
+    const refused = { status: 409, message: "An archived bucket's owner and treasurers can't be changed." };
+
+    test.each([
+        ['setting an owner', () => setBucketOwner(5, 10, 3)],
+        ['replacing an owner', () => setBucketOwner(5, 9, 3)],
+        ['removing an owner', () => setBucketOwner(5, 9, null)],
+        ['adding a treasurer', () => setBucketTreasurer(5, 10, 3, true)],
+        ['removing a treasurer', () => {
+            tx.budgetOwnerTreasurer.findUnique.mockResolvedValue({ personId: 3 });
+            return setBucketTreasurer(5, 10, 3, false);
+        }],
+    ])('refuses %s, writing nothing', async (_, change) => {
+        await expect(change()).rejects.toMatchObject(refused);
+        nothingWritten();
+    });
+
+    test('a live bucket still takes an owner and a treasurer', async () => {
+        tx.$queryRaw.mockResolvedValue([{ isOrgLevel: false, archivedAt: null }]);
+        await setBucketOwner(5, 7, 3);
+        await setBucketTreasurer(5, 7, 3, true);
+        expect(tx.budgetOwner.update).toHaveBeenCalledWith({ where: { id: 7 }, data: { ownerId: 3 } });
+        expect(tx.budgetOwnerTreasurer.create).toHaveBeenCalledWith({ data: { budgetOwnerId: 7, personId: 3 } });
+    });
+});
+
+describe('listApproverOptions', () => {
+    test('offers adults and people of unknown age in live households, never a youth', async () => {
+        expect(await listApproverOptions()).toEqual([
+            { id: 21, name: 'Ada Adult' },
+            { id: 23, name: 'Una Unknown' },
+        ]);
     });
 });
 
