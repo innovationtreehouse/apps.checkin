@@ -20,7 +20,7 @@ import type { SigningDriftClass } from "@/lib/lifecycleDriftClasses";
 
 const AGREEMENT_KINDS: readonly OrgMembershipProcessKind[] = ["MEMBERSHIP_RESIGN", "PERSON_AGREEMENT", "KEY_VOLUNTEER_AGREEMENT"];
 const APPLICATION_KINDS: readonly OrgMembershipProcessKind[] = ["INITIAL", "RENEWAL"];
-const LEAD_CLOSE_ACTOR = "system:person-agreement-close-on-lead";
+export const LEAD_CLOSE_ACTOR = "system:person-agreement-close-on-lead";
 
 /** A process row's own copy of its signing state. */
 export type SigningCopy = {
@@ -139,7 +139,7 @@ export async function writtenSince(db: DbClient, since: Date): Promise<{ process
 }
 
 /** Each row's latest close audit row. */
-async function latestCloses(db: DbClient, ids: number[]): Promise<Map<number, CloseAudit>> {
+export async function latestCloses(db: DbClient, ids: number[]): Promise<Map<number, CloseAudit>> {
     if (ids.length === 0) return new Map();
     const rows = await db.auditLog.findMany({
         where: { tableName: "OrgMembershipProcess", affectedEntityId: { in: ids } },
@@ -210,10 +210,10 @@ async function findSigningDrift(db: DbClient, processIds?: number[]): Promise<Cl
  * row, so a finding is kept only if a second read of its row finds it again. A row an
  * audit row touched in the last `IN_FLIGHT_MS`, itself or through its request, is listed
  * as in flight instead. That audit read comes last, so a write committed during the scan
- * is caught by it.
+ * is caught by it. `processIds` limits the scan to those rows.
  */
-export async function scanSigningDrift(db: DbClient, now: Date = new Date()): Promise<SigningFinding[]> {
-    const first = await findSigningDrift(db);
+export async function scanSigningDrift(db: DbClient, now: Date = new Date(), processIds?: number[]): Promise<SigningFinding[]> {
+    const first = await findSigningDrift(db, processIds);
     const flagged = [...new Set(first.findings.map((f) => f.processId))];
     const again = flagged.length === 0 ? new Set<string>() : new Set((await findSigningDrift(db, flagged)).findings.map((f) => `${f.processId}|${f.cls}`));
     const findings = first.findings.filter((f) => again.has(`${f.processId}|${f.cls}`));
