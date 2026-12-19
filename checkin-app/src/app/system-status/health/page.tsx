@@ -1,7 +1,7 @@
 "use client";
 
 import { Stack } from "@mantine/core";
-import { BadgeScanChart, ConfigHealthBox, CronRunsBox, KioskHeartbeatBox, LeadEmailBox, ProblemsBox, SReadDiagnosticsBox, SystemVersionBox } from "@/components/admin/SystemHealthPanels";
+import { BadgeScanChart, ConfigHealthBox, CronRunsBox, KioskHeartbeatBox, ProblemsBox, SReadDiagnosticsBox, SystemVersionBox } from "@/components/admin/SystemHealthPanels";
 
 export default function SystemStatusHealthPage() {
   return (
@@ -9,8 +9,6 @@ export default function SystemStatusHealthPage() {
       <ProblemsBox />
 
       <ConfigHealthBox />
-
-      <LeadEmailBox />
 
       <CronRunsBox />
 
