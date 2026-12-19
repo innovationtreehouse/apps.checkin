@@ -110,8 +110,8 @@ const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem &
         env: "LOCAL_INVENTORY_DATABASE_URL",
         read: async () => (await import("@checkin/local-inventory")).stuckItems(),
         retry: async (item) => {
+            if (await loadGift(item.id)) return;
             await (await import("@checkin/local-inventory")).retryStuckItem(item);
-            await markGiftLoaded(item.id);
         },
     },
     {
@@ -146,18 +146,15 @@ const SOURCES: { library: string; env?: string; read: () => Promise<(StuckItem &
 const isWired = (s: { env?: string }): boolean => !s.env || Boolean(process.env[s.env]);
 
 /**
- * After a retried `donation:<id>` load applies, bulk-donation's own load replays it (a no-op) and
- * records the gift as loaded. Never fails the retry: the gift page's "Load again" does the same.
+ * Retries a `donation:<id>` load through bulk-donation, as the gift page's "Load again" does, so a
+ * refused or returned gift is refused and a loaded one is marked loaded. False for any other item.
  */
-async function markGiftLoaded(id: string): Promise<void> {
+async function loadGift(id: string): Promise<boolean> {
     const giftId = /^donation:(\d+)$/.exec(id)?.[1];
-    if (!giftId || !process.env.BULK_DONATION_DATABASE_URL) return;
-    try {
-        const gifts = await import("@checkin/bulk-donation");
-        await gifts.manualInKindService.loadInventory(await gifts.getOrgId(), Number(giftId));
-    } catch (err) {
-        logger.error(`[problems] ${id} loaded, but the gift could not be marked loaded:`, err);
-    }
+    if (!giftId || !process.env.BULK_DONATION_DATABASE_URL) return false;
+    const gifts = await import("@checkin/bulk-donation");
+    await gifts.manualInKindService.loadInventory(await gifts.getOrgId(), Number(giftId));
+    return true;
 }
 
 /** The database env var of each library the Problems list reads. */

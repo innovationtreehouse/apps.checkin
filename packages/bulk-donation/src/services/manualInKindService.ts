@@ -129,7 +129,7 @@ export const manualInKindService = {
   async loadInventory(orgId: string, id: number): Promise<void> {
     const donation = await db.manualInKindDonation.findFirst({ where: { id, orgId }, include: { lines: true } });
     if (!donation) throw new ServiceError(404, "In-kind donation not found");
-    // An undecided gift loads: its goods arrive at entry, before finance decides.
+    // Refused or returned goods never enter stock; an undecided gift loads, as its goods arrive at entry.
     if (donation.decisionOutcome === "REFUSED" || donation.decisionOutcome === "RETURNED") {
       throw new ServiceError(409, `This gift was ${donation.decisionOutcome.toLowerCase()}; its goods do not go into stock`);
     }
