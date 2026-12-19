@@ -72,7 +72,7 @@ describe('Membership EXTERNAL phase API', () => {
     async function makeProcess(name: string, envelopeId: string) {
         const hh = await prisma.household.create({ data: { name } });
         const lead = await fixtureClient.person.create({ data: { name: `Lead ${name}`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
         const p = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: envelopeId },
         });
@@ -343,7 +343,7 @@ describe('Membership EXTERNAL phase — background-check step', () => {
         const hh = await prisma.household.create({ data: { name: `Applicant ${TAG2}` } });
         const applicant = await fixtureClient.person.create({ data: { email: `applicant-${TAG2}@example.com`, name: 'Applicant', householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
         applicantId = applicant.id;
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
         const p = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', contractSignedAt: new Date() },
         });

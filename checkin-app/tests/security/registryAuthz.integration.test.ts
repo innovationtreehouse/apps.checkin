@@ -222,7 +222,7 @@ describe('Registry route admission gates', () => {
         participantIds.push(payingLead.id);
         householdIds.push(payingLead.householdId);
         payingLeadUser = { ...plainUser, id: payingLead.id, email: payingLead.email ?? '', householdId: payingLead.householdId };
-        const payingMembership = await fixtureClient.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
+        const payingMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: payingLead.householdId, status: 'NONE' } });
         payingMembershipId = payingMembership.id;
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: payingMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT' } });
 

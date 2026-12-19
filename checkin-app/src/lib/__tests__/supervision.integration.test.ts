@@ -53,7 +53,7 @@ describe('supervising adults (integration)', () => {
                 household: { create: { name: `${key} HH ${TAG}` } },
             },
         });
-        await fixtureClient.orgMembership.create({ data: { householdId: person.householdId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: person.householdId, status: 'ACTIVE' } });
         householdIds.push(person.householdId);
         people[key] = person;
         return person;

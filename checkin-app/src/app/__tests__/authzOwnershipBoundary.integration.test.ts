@@ -122,7 +122,7 @@ describe('Ownership-boundary authorization', () => {
         return p.id;
     }
     async function mkPendingProcess(householdId: number, status: 'PENDING_PAYMENT' | 'PENDING_RENEWAL', kind: 'INITIAL' | 'RENEWAL') {
-        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'NONE', isVolunteerFamily: false } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: 'NONE', isVolunteerFamily: false } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, membershipYear: TEST_MEMBERSHIP_YEAR, status, contractSignedAt: new Date() } });
     }
 

@@ -91,7 +91,7 @@ describe('adopting an agreement version', () => {
         // Household A: signed its renewal at 7; an adult child signed their own at 7.
         const leadA = await person('lead-a', { isHouseholdLead: true });
         leadAId = leadA.id;
-        membershipAId = (await fixtureClient.orgMembership.create({ data: { householdId: leadA.householdId, status: 'ACTIVE' } })).id;
+        membershipAId = (await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: leadA.householdId, status: 'ACTIVE' } })).id;
         await prisma.orgMembershipProcess.create({
             data: { kind: 'RENEWAL', orgMembershipId: membershipAId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
         });
@@ -104,7 +104,7 @@ describe('adopting an agreement version', () => {
 
         // Household B: signed at 7 when it joined, now mid-renewal with a request at 7.
         const leadB = await person('lead-b', { isHouseholdLead: true });
-        membershipBId = (await fixtureClient.orgMembership.create({ data: { householdId: leadB.householdId, status: 'ACTIVE' } })).id;
+        membershipBId = (await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: leadB.householdId, status: 'ACTIVE' } })).id;
         await prisma.orgMembershipProcess.create({
             data: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, orgMembershipId: membershipBId, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date() },
         });
@@ -218,7 +218,7 @@ describe('adopting an agreement version', () => {
         const insider = await fixtureClient.person.create({
             data: { email: `insider-d-${TAG}@example.com`, name: 'insider-d', isBoardMember: true, householdId: leadD.householdId, roles: { create: [{ role: 'BOARD' }] } },
         });
-        const membershipD = await fixtureClient.orgMembership.create({ data: { householdId: leadD.householdId, status: 'ACTIVE' } });
+        const membershipD = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: leadD.householdId, status: 'ACTIVE' } });
         try {
             await prisma.orgMembershipProcess.create({
                 data: { kind: 'RENEWAL', orgMembershipId: membershipD.id, status: 'ACTIVE', agreementVersion: 7, contractSignedAt: new Date(), bgClearedAt: new Date(), paidAt: new Date(), membershipYear: liveYear, appliesToYear: liveYear },
@@ -267,7 +267,7 @@ describe('adopting an agreement version', () => {
         const leadC = await fixtureClient.person.create({
             data: { email: `lead-c-${TAG}@example.com`, name: 'lead-c', isHouseholdLead: true, household: { create: { name: `${TAG} lead-c` } } },
         });
-        const membershipC = await fixtureClient.orgMembership.create({ data: { householdId: leadC.householdId, status: 'ACTIVE' } });
+        const membershipC = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: leadC.householdId, status: 'ACTIVE' } });
         try {
             // Its paid renewal for this year was closed, so the household has no paid year.
             await prisma.orgMembershipProcess.create({

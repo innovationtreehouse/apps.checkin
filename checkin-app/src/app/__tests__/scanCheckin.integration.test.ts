@@ -187,7 +187,7 @@ describe('POST /api/scan — household standing never refuses a badge', () => {
             },
         });
         const membership = await fixtureClient.orgMembership.create({
-            data: { householdId: person.householdId, status: 'ACTIVE' },
+            data: { memberSince: new Date("2026-01-01"), householdId: person.householdId, status: 'ACTIVE' },
         });
         await fixtureClient.orgMembershipProcess.create({
             data: {

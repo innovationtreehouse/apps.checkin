@@ -313,7 +313,7 @@ describe("countHouseholdsMissingValidContact — admin alarm", () => {
 
         // In-intake household with a flagged (invalid) contact -> should count.
         const hh = await makeHousehold("alarm-intake");
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh, status: "NONE" } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh, status: "NONE" } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, status: "INTAKE" } });
         await createContact(prisma, hh, { name: "Aunt May", phone: "555-555-2000" });
         await addMember(hh, { name: "Aunt May", phone: "555-555-2000" });
@@ -332,7 +332,7 @@ describe("countHouseholdsMissingValidContact — admin alarm", () => {
     it("also scopes an ACTIVE membership with no in-flight process", async () => {
         const before = await findHouseholdsMissingValidContact(prisma);
         const hh = await makeHousehold("alarm-active");
-        await fixtureClient.orgMembership.create({ data: { householdId: hh, status: "ACTIVE" } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh, status: "ACTIVE" } });
         const after = await findHouseholdsMissingValidContact(prisma);
         expect(after.length).toBe(before.length + 1);
         expect(after).toContain(hh);
@@ -340,7 +340,7 @@ describe("countHouseholdsMissingValidContact — admin alarm", () => {
 
     it("leaves out a household whose only application the board closed", async () => {
         const hh = await makeHousehold("alarm-closed");
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh, status: "NONE" } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh, status: "NONE" } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, status: "ARCHIVED" } });
         expect(await findHouseholdsMissingValidContact(prisma)).not.toContain(hh);
     });

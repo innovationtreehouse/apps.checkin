@@ -119,7 +119,7 @@ describe('Admin Households API Integration Tests', () => {
         // Create an existing active membership for household 2
         await fixtureClient.orgMembership.create({
             data: {
-                householdId: testHousehold2Id,
+                memberSince: new Date("2026-01-01"), householdId: testHousehold2Id,
                 status: 'ACTIVE'
             }
         });

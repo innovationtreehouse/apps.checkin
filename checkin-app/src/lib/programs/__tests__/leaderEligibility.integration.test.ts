@@ -33,7 +33,7 @@ describe('programLeaderIneligibility, mid-year', () => {
 
     async function memberCheckedOn(lastBackgroundCheck: Date) {
         const hh = await prisma.household.create({ data: { name: `Leader ${TAG}` } });
-        await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'ACTIVE' } });
         return fixtureClient.person.create({ data: { name: `Leader ${TAG}`, householdId: hh.id, isHouseholdLead: true, lastBackgroundCheck } });
     }
 

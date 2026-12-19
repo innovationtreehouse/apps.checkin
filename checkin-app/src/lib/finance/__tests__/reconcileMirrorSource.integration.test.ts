@@ -87,7 +87,7 @@ async function mirrorOrder(opts: {
 async function applicant(email: string, status: "PENDING_PAYMENT" | "ACTIVE", shopifyOrderId?: string) {
     const hh = await prisma.household.create({ data: { name: `HH ${TAG} ${email}` } });
     await fixtureClient.person.create({ data: { email, name: `Lead ${email}`, isHouseholdLead: true, householdId: hh.id } });
-    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: status === "ACTIVE" ? "ACTIVE" : "NONE" } });
+    const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: status === "ACTIVE" ? "ACTIVE" : "NONE" } });
     const proc = await prisma.orgMembershipProcess.create({
         data: {
             orgMembershipId: m.id,

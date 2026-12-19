@@ -50,7 +50,7 @@ async function household(status?: 'NONE' | 'ACTIVE' | 'DENIED' | 'REVOKED') {
         data: { email: `p${seq}-${TAG}@example.com`, name: `Member ${seq}`, household: { create: { name: `HH ${seq} ${TAG}` } } },
     });
     householdIds.push(person.householdId);
-    const membership = status ? await fixtureClient.orgMembership.create({ data: { householdId: person.householdId, status } }) : null;
+    const membership = status ? await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: person.householdId, status } }) : null;
     return { householdId: person.householdId, personId: person.id, membershipId: membership?.id ?? 0 };
 }
 

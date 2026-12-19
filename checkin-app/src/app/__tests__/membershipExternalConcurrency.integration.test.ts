@@ -43,7 +43,7 @@ async function makeExternalProcess(data: Record<string, unknown> = {}): Promise<
 async function makeApplicant(data: Record<string, unknown> = {}) {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
-    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({
         data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', ...data },
     });

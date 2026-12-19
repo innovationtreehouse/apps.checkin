@@ -54,9 +54,9 @@ describe('admin participant routes keep the own-household and denied rules', () 
 
     beforeAll(async () => {
         await wipe();
-        const own = await fixtureClient.household.create({ data: { name: `Own ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
-        const other = await fixtureClient.household.create({ data: { name: `Other ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
-        const denied = await fixtureClient.household.create({ data: { name: `Denied ${TAG}`, orgMembership: { create: { status: 'DENIED' } } } });
+        const own = await fixtureClient.household.create({ data: { name: `Own ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } });
+        const other = await fixtureClient.household.create({ data: { name: `Other ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } });
+        const denied = await fixtureClient.household.create({ data: { name: `Denied ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'DENIED' } } } });
         const sysadminHh = await prisma.household.create({ data: { name: `Sysadmin ${TAG}` } });
         ownHouseholdId = own.id;
         otherHouseholdId = other.id;
@@ -171,7 +171,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
 
     describe('intake save', () => {
         it('a DENIED household re-saving its standing second guardian gets no rejection and no board alert', async () => {
-            const household = await fixtureClient.household.create({ data: { name: `Denied intake ${TAG}`, orgMembership: { create: { status: 'DENIED' } } } });
+            const household = await fixtureClient.household.create({ data: { name: `Denied intake ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'DENIED' } } } });
             const first = await fixtureClient.person.create({ data: { email: `intake-first-${TAG}@example.com`, name: 'First Guardian', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id } });
             const second = await fixtureClient.person.create({ data: { email: `intake-second-${TAG}@example.com`, name: 'Second Guardian', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id } });
 

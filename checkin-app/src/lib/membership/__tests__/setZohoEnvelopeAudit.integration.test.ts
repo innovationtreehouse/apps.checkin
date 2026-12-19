@@ -22,7 +22,7 @@ describe('setZohoEnvelope and its audit row', () => {
     // One household per application: a household has at most one in-flight INITIAL.
     const application = async (label: string) => {
         const hh = await prisma.household.create({ data: { name: `HH ${label} ${TAG}` } });
-        const { id: orgMembershipId } = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const { id: orgMembershipId } = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
         return prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION' } });
     };
     const envelopeAudits = (processId: number) =>

@@ -121,7 +121,7 @@ describe('PERSON_BG triggers + subject-scoped clear + gate', () => {
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         const joiner = await makePerson('joiner-adult', hh.id, { dateOfBirth: ADULT_DOB });
         await attachToProgram('joiner', joiner.id);
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
         });
@@ -184,7 +184,7 @@ describe('PERSON_BG triggers + subject-scoped clear + gate', () => {
         const appHh = await makeHousehold('queueAppHh');
         const appLead = await makePerson('queue-app-lead', appHh.id);
         await prisma.person.update({ where: { id: appLead.id }, data: { isHouseholdLead: true } });
-        const appMembership = await fixtureClient.orgMembership.create({ data: { householdId: appHh.id, status: 'NONE' } });
+        const appMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: appHh.id, status: 'NONE' } });
         const household = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: appMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() },
         });
@@ -212,7 +212,7 @@ describe('PERSON_BG triggers + subject-scoped clear + gate', () => {
         await attachToProgram('secondlead-program-adult', programAdult.id);
         const programLead = await makeLead('secondlead-program-lead', hh.id, { dateOfBirth: ADULT_DOB });
         await attachToProgram('secondlead-program-lead', programLead.id);
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
         const proc = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
         });

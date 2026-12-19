@@ -172,19 +172,19 @@ export type _UpdateRefuses = Expect<Equal<Assignable<{ where: { id: 1 }; data: {
 export type _UpdateAccepts = Expect<Equal<Assignable<{ where: { id: 1 }; data: { isVolunteerFamily: true } }, Args["update"]>, true>>;
 export type _UpdateManyRefuses = Expect<Equal<Assignable<{ where: { id: 1 }; data: { status: "DENIED" } }, Args["updateMany"]>, false>>;
 export type _UpdateManyAccepts = Expect<Equal<Assignable<{ where: { id: 1 }; data: { notRenewingYear: null } }, Args["updateMany"]>, true>>;
-export type _CreateRefuses = Expect<Equal<Assignable<{ data: { householdId: 1; status: "ACTIVE" } }, Args["create"]>, false>>;
-export type _CreateAccepts = Expect<Equal<Assignable<{ data: { householdId: 1 } }, Args["create"]>, true>>;
-export type _CreateManyArrayRefuses = Expect<Equal<Assignable<{ data: { householdId: 1; status: "ACTIVE" }[] }, Args["createMany"]>, false>>;
-export type _CreateManyOneRefuses = Expect<Equal<Assignable<{ data: { householdId: 1; status: "ACTIVE" } }, Args["createMany"]>, false>>;
-export type _CreateManyAccepts = Expect<Equal<Assignable<{ data: { householdId: 1 }[]; skipDuplicates: true }, Args["createMany"]>, true>>;
+export type _CreateRefuses = Expect<Equal<Assignable<{ data: { householdId: 1; memberSince: Date; status: "ACTIVE" } }, Args["create"]>, false>>;
+export type _CreateAccepts = Expect<Equal<Assignable<{ data: { householdId: 1; memberSince: Date } }, Args["create"]>, true>>;
+export type _CreateManyArrayRefuses = Expect<Equal<Assignable<{ data: { householdId: 1; memberSince: Date; status: "ACTIVE" }[] }, Args["createMany"]>, false>>;
+export type _CreateManyOneRefuses = Expect<Equal<Assignable<{ data: { householdId: 1; memberSince: Date; status: "ACTIVE" } }, Args["createMany"]>, false>>;
+export type _CreateManyAccepts = Expect<Equal<Assignable<{ data: { householdId: 1; memberSince: Date }[]; skipDuplicates: true }, Args["createMany"]>, true>>;
 export type _UpsertUpdateRefuses = Expect<
-    Equal<Assignable<{ where: { householdId: 1 }; update: { status: "ACTIVE" }; create: { householdId: 1 } }, Args["upsert"]>, false>
+    Equal<Assignable<{ where: { householdId: 1 }; update: { status: "ACTIVE" }; create: { householdId: 1; memberSince: Date } }, Args["upsert"]>, false>
 >;
 export type _UpsertCreateRefuses = Expect<
-    Equal<Assignable<{ where: { householdId: 1 }; update: { isVolunteerFamily: true }; create: { householdId: 1; status: "ACTIVE" } }, Args["upsert"]>, false>
+    Equal<Assignable<{ where: { householdId: 1 }; update: { isVolunteerFamily: true }; create: { householdId: 1; memberSince: Date; status: "ACTIVE" } }, Args["upsert"]>, false>
 >;
 export type _UpsertAccepts = Expect<
-    Equal<Assignable<{ where: { householdId: 1 }; update: { isVolunteerFamily: true }; create: { householdId: 1 } }, Args["upsert"]>, true>
+    Equal<Assignable<{ where: { householdId: 1 }; update: { isVolunteerFamily: true }; create: { householdId: 1; memberSince: Date } }, Args["upsert"]>, true>
 >;
 
 // A nested write that sets the column is refused at any depth; other nested writes are not.
@@ -192,12 +192,12 @@ export type _NestedUpdateRefuses = Expect<
     Equal<Assignable<{ where: { id: 1 }; data: { orgMembership: { update: { status: "ACTIVE" } } } }, HouseholdArgs["update"]>, false>
 >;
 export type _NestedCreateRefuses = Expect<
-    Equal<Assignable<{ data: { name: "x"; orgMembership: { create: { status: "ACTIVE" } } } }, HouseholdArgs["create"]>, false>
+    Equal<Assignable<{ data: { name: "x"; orgMembership: { create: { memberSince: Date; status: "ACTIVE" } } } }, HouseholdArgs["create"]>, false>
 >;
 export type _NestedUpsertRefuses = Expect<
     Equal<
         Assignable<
-            { where: { id: 1 }; data: { orgMembership: { upsert: { create: { isVolunteerFamily: true }; update: { status: "ACTIVE" } } } } },
+            { where: { id: 1 }; data: { orgMembership: { upsert: { create: { memberSince: Date; isVolunteerFamily: true }; update: { status: "ACTIVE" } } } } },
             HouseholdArgs["update"]
         >,
         false
@@ -234,7 +234,7 @@ export type _ThreeHopRefuses = Expect<
         Assignable<
             {
                 where: { id: 1 };
-                data: { person: { update: { household: { update: { orgMembership: { create: { status: "ACTIVE" } } } } } } };
+                data: { person: { update: { household: { update: { orgMembership: { create: { memberSince: Date; status: "ACTIVE" } } } } } } };
             },
             VisitArgs["update"]
         >,
@@ -250,7 +250,7 @@ export type _ConnectOrCreateRefuses = Expect<
                     person: {
                         connectOrCreate: {
                             where: { id: 2 };
-                            create: { name: "x"; household: { create: { name: "x"; orgMembership: { create: { status: "ACTIVE" } } } } };
+                            create: { name: "x"; household: { create: { name: "x"; orgMembership: { create: { memberSince: Date; status: "ACTIVE" } } } } };
                         };
                     };
                 };
@@ -269,7 +269,7 @@ export type _ConnectOrCreateAccepts = Expect<
                     person: {
                         connectOrCreate: {
                             where: { id: 2 };
-                            create: { name: "x"; household: { create: { name: "x"; orgMembership: { create: { isVolunteerFamily: true } } } } };
+                            create: { name: "x"; household: { create: { name: "x"; orgMembership: { create: { memberSince: Date; isVolunteerFamily: true } } } } };
                         };
                     };
                 };

@@ -69,7 +69,7 @@ async function setBoundary(date: Date | null) {
 }
 
 async function makeMemberLead(label: string, email: string) {
-    const hh = await fixtureClient.household.create({ data: { name: `${label} ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
+    const hh = await fixtureClient.household.create({ data: { name: `${label} ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } });
     await fixtureClient.person.create({ data: { name: label, email, householdId: hh.id, isHouseholdLead: true } });
     return hh;
 }

@@ -186,7 +186,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         const lead = await fixtureClient.person.create({
             data: { email: `deny-close-${status}-${TAG}@example.com`, name: 'Deny Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: lead.householdId, status: 'NONE' } });
         const unpaid = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status, ...extra } });
         const paid = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
@@ -210,7 +210,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         const lead = await fixtureClient.person.create({
             data: { email: `deny-clearance-${TAG}@example.com`, name: 'Clearance Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: lead.householdId, status: 'NONE' } });
         const waiting = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date() },
         });
@@ -229,7 +229,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         const lead = await fixtureClient.person.create({
             data: { email: `deny-legacy-${TAG}@example.com`, name: 'Legacy Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: lead.householdId, status: 'NONE' } });
         const legacy = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'RENEWAL_PENDING_BG' },
         });
@@ -247,7 +247,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         const lead = await fixtureClient.person.create({
             data: { email: `restore-${TAG}@example.com`, name: 'Restore Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'DENIED' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: lead.householdId, status: 'DENIED' } });
         const paid = await prisma.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
         });

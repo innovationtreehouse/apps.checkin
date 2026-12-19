@@ -230,7 +230,7 @@ describe('Program Participants API Integration Tests', () => {
         // Treehouse Member (household carries the ACTIVE OrgMembership) + the
         // members-only program they are the only eligible enroller for.
         const memberHousehold = await fixtureClient.household.create({
-            data: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT }
+            data: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT }
         });
         memberHouseholdId = memberHousehold.id;
         const member = await fixtureClient.person.create({
@@ -707,6 +707,7 @@ describe('Program Participants API Integration Tests', () => {
                              ...WITH_EMERGENCY_CONTACT,
                              orgMembership: {
                                  create: {
+                                     memberSince: new Date("2026-01-01"),
                                      status: 'NONE',
                                      processes: { create: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', paidAt: new Date() } },
                                  },

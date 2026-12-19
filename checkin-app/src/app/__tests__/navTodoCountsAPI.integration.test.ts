@@ -66,7 +66,7 @@ describe('Nav todo-counts API', () => {
         // Membership with one member-actionable process (PENDING_PAYMENT) and one
         // reviewer-owned process (PENDING_BG_REVIEW).
         const membership = await fixtureClient.orgMembership.create({
-            data: { householdId: householdAId, status: 'ACTIVE' },
+            data: { memberSince: new Date("2026-01-01"), householdId: householdAId, status: 'ACTIVE' },
         });
         orgMembershipId = membership.id;
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date() } });
@@ -387,7 +387,7 @@ describe('Nav todo-counts API', () => {
         // `orgMembershipId` — that one already holds an in-flight INITIAL and an in-flight
         // RENEWAL process from beforeAll, and membership_one_inflight_initial /
         // membership_one_inflight_renewal each allow only one per membership.
-        const reviewerMembership = await fixtureClient.orgMembership.create({ data: { householdId: householdBId, status: 'ACTIVE' } });
+        const reviewerMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: householdBId, status: 'ACTIVE' } });
         const reviewerProcs = await prisma.$transaction([
             prisma.orgMembershipProcess.create({ data: { orgMembershipId: reviewerMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_REVIEW', contractSignedAt: new Date() } }),
             prisma.orgMembershipProcess.create({ data: { orgMembershipId: reviewerMembership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'RENEWAL_PENDING_BG' } }),

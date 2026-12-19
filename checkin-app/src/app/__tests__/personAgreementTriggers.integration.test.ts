@@ -56,7 +56,7 @@ let TWO_YEARS_AGO: Span;
 
 async function makeMemberHousehold(slug: string, membershipStatus: 'ACTIVE' | 'NONE' = 'ACTIVE') {
     const hh = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: membershipStatus } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: membershipStatus } });
     if (membershipStatus === 'ACTIVE') await payFor(membership.id, PAID_YEAR);
     return hh;
 }
@@ -270,7 +270,7 @@ describe('PERSON_AGREEMENT triggers', () => {
 
         it('opens nothing for a member household that has paid for no year', async () => {
             const hh = await prisma.household.create({ data: { name: `${TAG} unpaid` } });
-            await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+            await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'ACTIVE' } });
             const person = await makePerson('unpaid-child', hh.id, CHILD);
             await attachToProgram('unpaid', person.id);
 

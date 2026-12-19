@@ -647,6 +647,7 @@ describe('Individual Program API Integration Tests', () => {
                                 name: 'Test HH',
                                 orgMembership: {
                                     create: {
+                                        memberSince: new Date("2026-01-01"),
                                         status: 'NONE',
                                         processes: { create: { kind: 'INITIAL', membershipYear: boundary.getUTCFullYear() - 1, status: 'PENDING_BG_CLEARANCE', paidAt: paidBeforeWindow, stageEnteredAt: paidBeforeWindow, appliesToYear: boundary.getUTCFullYear() - 1 } },
                                     },

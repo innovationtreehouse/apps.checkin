@@ -133,7 +133,7 @@ describe('Admin Participant Household API Integration Tests', () => {
         ] as const)('refuses moving someone %s -> 409, unchanged, and raises it to the board', async (_label, deniedSide) => {
             const subject = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId }, select: { householdId: true } });
             const deniedHouseholdId = deniedSide === 'source' ? subject.householdId : testHouseholdId;
-            await fixtureClient.orgMembership.create({ data: { householdId: deniedHouseholdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: deniedHouseholdId, status: 'DENIED' } });
             try {
                 const res = await POST(moveReq(testParticipantId, { householdId: testHouseholdId }), { params: Promise.resolve({ id: String(testParticipantId) }) });
                 expect(res.status).toBe(409);
@@ -152,7 +152,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             const spy = jest.spyOn(prisma, '$transaction').mockImplementationOnce((async (fn: unknown) => {
                 // A concurrent move into `denied` commits, then the household is denied.
                 await fixtureClient.person.update({ where: { id: testParticipantId }, data: { householdId: denied.id } });
-                await fixtureClient.orgMembership.upsert({ where: { householdId: denied.id }, create: { householdId: denied.id, status: 'DENIED' }, update: {} });
+                await fixtureClient.orgMembership.upsert({ where: { householdId: denied.id }, create: { memberSince: new Date("2026-01-01"), householdId: denied.id, status: 'DENIED' }, update: {} });
                 return realTransaction(fn);
             }) as unknown as typeof prisma.$transaction);
             try {
