@@ -472,7 +472,7 @@ export const authOptions: NextAuthOptions = {
                     if (!dbParticipant.household && !token.impersonatedBy) {
                         await withAuroraResumeRetry(() => unarchiveOnSignIn(dbParticipant.householdId, dbParticipant.id));
                     }
-                    dbParticipant.household ??= await householdWithMembership(dbParticipant.householdId);
+                    dbParticipant.household ??= { ...await householdWithMembership(dbParticipant.householdId), householdMembers: [] };
                     // Stamp authority claims, applying the household login gate (a board
                     // "Deny Membership" forces denied=true and strips every role flag).
                     assignParticipantClaims(token, dbParticipant, await orgToday());
@@ -519,7 +519,7 @@ export const authOptions: NextAuthOptions = {
                 // Re-stamp claims on every request so a board "Deny Membership" takes effect
                 // within the token's refresh window (updateAge), not only at next sign-in.
                 // assignParticipantClaims forces denied=true and clears all roles when DENIED.
-                dbParticipant.household ??= await householdWithMembership(dbParticipant.householdId);
+                dbParticipant.household ??= { ...await householdWithMembership(dbParticipant.householdId), householdMembers: [] };
                 assignParticipantClaims(token, dbParticipant, await orgToday());
             }
             return token;

@@ -1096,7 +1096,7 @@ describe('saveIntake', () => {
         await saveIntake(1, {
             children: [
                 { id: 4, name: 'Existing Kid' },
-                { name: 'New Kid' },
+                { name: 'New Kid', dob: '2015-01-01' },
             ],
         });
 
@@ -1105,7 +1105,7 @@ describe('saveIntake', () => {
             data: { name: 'Existing Kid' },
         });
         expect(prisma.person.create).toHaveBeenCalledWith({
-            data: { id: MINTED_ID, householdId: 7, name: 'New Kid', allergies: null },
+            data: { id: MINTED_ID, householdId: 7, name: 'New Kid', dateOfBirth: new Date('2015-01-01T00:00:00Z'), isDeclaredAdult: false, allergies: null },
         });
     });
 

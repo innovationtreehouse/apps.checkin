@@ -422,6 +422,7 @@ describe("AdminParticipantsIndex", () => {
             expect(await screen.findByText("Add Contact")).toBeInTheDocument();
             fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "Dup" } });
             fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "foo@x.com" } });
+            fireEvent.click(screen.getByLabelText("Over 25"));
 
             fireEvent.click(screen.getByRole("button", { name: "Add" }));
 
