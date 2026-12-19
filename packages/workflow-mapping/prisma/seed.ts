@@ -27,7 +27,7 @@ function receipt(receiptId: string, vendorName: string, lines: Array<[string, nu
     taxCents: 0,
     shippingCents: 0,
     discountCents: 0,
-    receiptTotalCents: lines.length * 500,
+    receiptTotalCents: lines.reduce((sum, [, quantity]) => sum + 500 * quantity, 0),
     receiptDate: "2026-10-01",
     needsReimbursement: false,
     reimbursementFor: null,

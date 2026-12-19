@@ -41,10 +41,6 @@ describe("S2 intake — contract guard", () => {
   it("rejects a malformed payload", async () => {
     await expect(receiveCompletedReceipt({ receiptId: "x" })).rejects.toThrow();
   });
-
-  it("refuses a receipt whose lines, shipping, tax and discount do not add up to its total", async () => {
-    await expect(receiveCompletedReceipt({ ...allRecognized, receiptTotalCents: 3001 })).rejects.toMatchObject({ status: 422, message: expect.stringContaining("add up to $30.00, not its total $30.01") });
-  });
 });
 
 describeDb("S2 intake — has-non-inventory fixture", () => {
@@ -66,6 +62,11 @@ describeDb("S2 intake — has-non-inventory fixture", () => {
 });
 
 describeDb("S2 intake — all-recognized-gtin fixture", () => {
+  it("refuses a receipt whose lines, shipping, tax and discount do not add up to its total, and stores nothing", async () => {
+    await expect(receiveCompletedReceipt({ ...allRecognized, receiptTotalCents: 3001 })).rejects.toMatchObject({ status: 422, message: expect.stringContaining("add up to $30.00, not its total $30.01") });
+    expect(await snapshot(allRecognized.receiptId)).toMatchObject({ expenses: 0, lines: 0, payloads: [] });
+  });
+
   it("persists the expense, its lines and an applied payload row, and starts the flow", async () => {
     expect(await receiveCompletedReceipt(allRecognized)).toEqual({ receiptId: allRecognized.receiptId, status: "created" });
 
