@@ -415,6 +415,8 @@ export interface ReceiptFileStore {
 export interface ReceiptOrgDates {
   /** The day `at` falls on in the org's time zone, as the host writes a date. */
   day(at: Date): Promise<string>;
+  /** Today in the org's time zone, as YYYY-MM-DD. */
+  today(): Promise<string>;
 }
 
 /** A stuck item a person took off the host's Problems list, keyed by its step, id and the failure time it was listed with. */

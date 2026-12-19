@@ -7,7 +7,7 @@
  * the empty receipt DB (docker-compose.flow.yml). The S1 push into workflow-mapping is
  * covered by receipt-pipeline.flow.test.ts.
  */
-import { api, BASE, loginAs, readReceipt, untilRead, type Session } from "./helpers";
+import { api, BASE, loginAs, orgToday, readReceipt, untilRead, type Session } from "./helpers";
 
 const SUBMITTER = "inventory.manager@example.com";
 const OTHER_VIEWER = "keyholder1@example.com";
@@ -28,7 +28,10 @@ interface Receipt {
 }
 
 const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-const today = new Date().toISOString().slice(0, 10);
+let today: string;
+beforeAll(async () => {
+  today = await orgToday();
+});
 const cookie = (s: Session) => [...s.jar].map(([k, v]) => `${k}=${v}`).join("; ");
 
 const details = (retailer: string, receiptDate = today) => ({

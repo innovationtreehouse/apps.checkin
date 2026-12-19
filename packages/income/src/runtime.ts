@@ -75,6 +75,8 @@ export interface IncomeConfig {
   dateGraceDays?: number;
   /** Earliest payout date to reconcile. Defaults to the oldest payout in the mirror. */
   reconcileFrom?: Date;
+  /** The YYYY-MM-DD day `at` falls on in the org's time zone. Unbound, the UTC day. */
+  orgDay?: (at: Date) => Promise<string>;
 }
 
 export const incomeRuntime = defineRuntime<IncomeConfig, IncomePrincipal>("income");
@@ -106,4 +108,10 @@ export const assertOrg = incomeRuntime.assertOrg;
 /** YYYY-MM-DD in UTC, the format CSV payout dates and QB txnDates use. */
 export function isoDay(d: Date): string {
   return d.toISOString().slice(0, 10);
+}
+
+/** The day a moment falls on in the org's time zone, the calendar QuickBooks dates deposits in. */
+export function orgDay(at: Date): Promise<string> {
+  const bound = getIncomeConfig().orgDay;
+  return bound ? bound(at) : Promise.resolve(isoDay(at));
 }

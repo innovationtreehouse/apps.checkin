@@ -12,6 +12,7 @@ import type { FailureKind } from "@checkin/component-kit";
 import { DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { ZodError } from "zod";
 import { OCR_FILE_REFUSED, OcrDataSchema, type OcrData, type OcrProvider, type OcrResult } from "../contract";
+import { ports } from "../runtime";
 
 const MODEL = "claude-opus-5-5";
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
@@ -194,13 +195,13 @@ export function createAnthropicOcr(apiKey: string | undefined): OcrProvider {
   };
 }
 
-/** Deterministic local adapter (CHECKIN_ENV=local, flow tests, dev seed). */
+/** Deterministic local adapter (CHECKIN_ENV=local, flow tests, dev seed): a receipt dated the org's today. */
 export const fixtureOcr: OcrProvider = {
   extract: async () => ({
     success: true,
     data: {
       retailer: "Fixture Hardware",
-      receiptDate: new Date().toISOString().slice(0, 10),
+      receiptDate: await ports().orgDates.today(),
       currency: "USD",
       shipping: 0,
       tax: 0,
