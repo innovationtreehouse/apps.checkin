@@ -17,7 +17,7 @@ import { DRIFT_LIBRARY, runLifecycleReconcile } from '@/lib/lifecycleDrift';
 import type { PaymentDriftClass } from '@/lib/lifecycleDriftClasses';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 
-/** An application whose paying-row write throws, set by the failed-heal test. */
+/** An application whose paying-row or refunded-row write throws, set by the failed-heal tests. */
 let mockFailingProcess: number | null = null;
 
 jest.mock('@/lib/membership/paymentRows', () => {
@@ -27,6 +27,10 @@ jest.mock('@/lib/membership/paymentRows', () => {
         recordPayingRow: async (...args: Parameters<typeof actual.recordPayingRow>) => {
             if (args[1].processId === mockFailingProcess) throw new Error('payment row write failed');
             return actual.recordPayingRow(...args);
+        },
+        recordRefundedRow: async (...args: Parameters<typeof actual.recordRefundedRow>) => {
+            if (args[1].processId === mockFailingProcess) throw new Error('refunded row write failed');
+            return actual.recordRefundedRow(...args);
         },
     };
 });
@@ -239,6 +243,20 @@ describe('the payment heal', () => {
         expect(requests).toEqual([expect.objectContaining({ outcome: 'REFUSED', decidedById: h.deciderId, decidedAt: T2, reason: null })]);
     });
 
+    it('payment-plan-request: closes a request asked again after a refusal as withdrawn by the later payment', async () => {
+        const h = await household();
+        const shopifyOrderId = order();
+        const id = await application(h.orgMembershipId, { ...paid, paidAt: T2, shopifyOrderId });
+        await fixtureClient.paymentPlanRequest.create({ data: { processId: id, kind: 'PAYMENT_PLAN', year: Y, requestedAt: T0, outcome: 'REFUSED', decidedById: h.deciderId, decidedAt: T } });
+        const asked = await fixtureClient.paymentPlanRequest.create({ data: { processId: id, kind: 'PAYMENT_PLAN', year: Y, requestedAt: T0 } });
+        await audit(id, { isPaymentPlanRequested: true }, { paymentPlanDenied: true, isPaymentPlanRequested: false }, T, { actorId: h.deciderId, actorSystem: null });
+        await storeSettle(id, T2);
+
+        const { requests } = await healOnce(id, ['payment-paid-at', 'payment-plan-request']);
+
+        expect(requests.find((r) => r.id === asked.id)).toEqual(expect.objectContaining({ outcome: 'WITHDRAWN', decidedAt: T2, decidedById: null }));
+    });
+
     it('payment-plan-request: copies the kind the family asked again with', async () => {
         const id = await application((await household()).orgMembershipId, { isPaymentPlanRequested: true, scholarshipRequestKind: 'PAYMENT_PLAN', paymentPlanYear: Y });
         await fixtureClient.paymentPlanRequest.create({ data: { processId: id, kind: 'SCHOLARSHIP', year: Y, requestedAt: T } });
@@ -353,5 +371,20 @@ describe('what the payment heal leaves alone', () => {
         expect(await rowsOf(healing)).toHaveLength(1);
         const recorded = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${failing}` } });
         expect(recorded.map((r) => r.invariant).filter((i) => i.startsWith('payment')).sort()).toEqual(['payment-heal-failed', 'payment-paid-at']);
+    });
+
+    it('lists a failed heal of an application only the refund rules found', async () => {
+        const shopifyOrderId = order();
+        const failing = await application((await household()).orgMembershipId, { shopifyOrderId });
+        await audit(failing, { paidAt: T.toISOString(), shopifyOrderId }, { paidAt: null, refundRecorded: true }, T2);
+        mockFailingProcess = failing;
+        jest.spyOn(logger, 'error').mockImplementation(() => {});
+
+        const summary = await runLifecycleReconcile();
+
+        expect(summary.failed).toBeGreaterThanOrEqual(1);
+        expect(await rowsOf(failing)).toEqual([]);
+        const recorded = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${failing}` } });
+        expect(recorded.map((r) => r.invariant)).toContain('payment-heal-failed');
     });
 });

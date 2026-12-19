@@ -39,8 +39,8 @@ export type PaymentHealSummary = {
     healed: Partial<Record<PaymentDriftClass, number>>;
     /** Refunded rows recorded by the backfill's refund and leftover-order rules. */
     refundRows: number;
-    /** The findings of each owner whose heal threw: left as they were, for Problems. */
-    failed: PaymentFinding[];
+    /** Each application of an owner whose heal threw, found by the report or the refund rules: left as it was, for Problems. */
+    failed: { processId: number; status: string }[];
 };
 
 const isHealed = (f: PaymentFinding): f is PaymentFinding & { cls: PaymentDriftClass } => f.cls !== "info-settle-in-flight" && HEALED.has(f.cls);
@@ -65,7 +65,8 @@ export async function healPaymentDrift(now: Date = new Date()): Promise<PaymentH
             summary.refundRows += refundRows;
         } catch (error) {
             logger.error(`[lifecycle-reconcile] payment heal failed for processes ${owner.processIds.join(", ")}:`, error);
-            summary.failed.push(...flagged.filter((f) => f.processIds.some((id) => owner.processIds.includes(id))));
+            const rows = await prisma.orgMembershipProcess.findMany({ where: { id: { in: owner.processIds } }, select: { id: true, status: true } });
+            summary.failed.push(...rows.map((r) => ({ processId: r.id, status: r.status })));
         }
     }
     return summary;
@@ -328,7 +329,10 @@ async function healApplication(tx: TxClient, id: number, now: Date): Promise<Pri
     // 6. An open request old code ended, closed with the outcome its audit row records.
     const open = await openRequest();
     if (!app.isPaymentPlanRequested && open) {
-        const since = audits.filter((a) => a.timestamp >= open.requestedAt);
+        // A decision an earlier closed request already records is not this request's.
+        const lastClosed = await tx.paymentPlanRequest.findFirst({ where: { processId: id, decidedAt: { not: null } }, orderBy: { decidedAt: "desc" }, select: { decidedAt: true } });
+        const after = lastClosed?.decidedAt ?? null;
+        const since = audits.filter((a) => a.timestamp >= open.requestedAt && (after === null || a.timestamp > after));
         const decision = since.filter((a) => outcomeOf(a) !== "WITHDRAWN").at(-1);
         const ended = decision ?? since.find(endsRequest);
         const outcome = decision ? outcomeOf(decision) : "WITHDRAWN";

@@ -333,7 +333,7 @@ export async function runLifecycleReconcile(): Promise<ReconcileSummary> {
     const failedLines = [
         ...failedHealLines("track-heal-failed", track.failed),
         ...failedHealLines("signing-heal-failed", signing.failed),
-        ...failedHealLines("payment-heal-failed", payment.failed.flatMap((f) => f.processIds.map((processId) => ({ processId, status: f.status })))),
+        ...failedHealLines("payment-heal-failed", payment.failed),
     ];
 
     const { violations: all, scanned } = await scanLifecycleViolations();
