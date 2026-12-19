@@ -343,7 +343,7 @@ function dismissFailure(status: number | null): string {
 }
 
 // Mirrors CronJobStatus in lib/cronRuns.ts (its dates arrive JSON-serialized).
-type CronJob = { job: string; lastSuccessAt: string | null; stale: boolean; lastError?: string; lastErrorAt?: string };
+type CronJob = { job: string; lastSuccessAt: string | null; stale: boolean | null; lastError?: string; lastErrorAt?: string };
 
 /** "3 hours ago" / "2 days ago" — coarse on purpose; the exact stamp is the title text. */
 function timeAgo(iso: string): string {

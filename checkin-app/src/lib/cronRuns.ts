@@ -1,34 +1,117 @@
+import { Cron } from "croner";
+import { isTimeZone } from "./attendance/nightlySchedule";
+import { config } from "./config";
 import prisma from "./prisma";
 
+/** The routes under /api/cron/, one per job; a test keeps this list equal to the route directories. */
+export const CRON_ROUTES = [
+    "lifecycle-reconcile",
+    "nightly",
+    "pending-participants",
+    "post-event",
+    "qbo-posting",
+    "reconcile-shopify",
+    "trusted-adult-expiry",
+] as const;
+
+/** How long after a due time a job has to complete its run before it counts as late. */
+export const CRON_GRACE_MS = 2 * 60 * 60 * 1000;
+
+/** The jobs `CRON_SCHEDULES` lists, each with its parsed schedule where the entry is valid, and a line per fault. */
+export type CronSchedules = { listed: Set<string>; schedules: Map<string, Cron>; problems: string[] } | { listed: null; problems: string[] };
+
 /**
- * How long a job may go without a successful run before it counts as stale.
- *
- * ONE coarse constant for every job, deliberately — there is no per-job schedule
- * here and there must not be one. The schedule and the caller live in a separate
- * infra repository (an EventBridge rule invoking a Lambda that calls the route),
- * so any expected-interval table copied into this repo would rot the moment
- * someone retimes a job there, and would then either cry wolf or go quiet. 48h is
- * picked to be unfalsifiable in both directions: generous enough that a daily job
- * can miss a run, a deploy window, or a clock skew without alarming, and strict
- * enough that a job which genuinely stopped surfaces within two days.
+ * An AWS six-field `cron(minute hour day-of-month month day-of-week year)` expression as a croner seven-part
+ * pattern, or what is wrong with it. Croner reads `?` as "the current time", so it becomes `*`.
  */
-export const CRON_STALE_AFTER_MS = 48 * 60 * 60 * 1000;
+function cronerPattern(schedule: unknown): string | { fault: string } {
+    const fields = typeof schedule === "string" ? /^cron\((.*)\)$/.exec(schedule.trim())?.[1].trim().split(/\s+/) : undefined;
+    if (!fields || fields.length !== 6) return { fault: "is not a six-field cron() expression" };
+    return ["0", ...fields.map((f) => (f === "?" ? "*" : f))].join(" ");
+}
+
+/** Parses one entry, or says what is wrong with it. */
+function readEntry(entry: unknown): { job: string; cron: Cron } | { job?: string; fault: string } {
+    if (typeof entry !== "object" || entry === null || !("job" in entry) || typeof entry.job !== "string") return { fault: "has no job name" };
+    const { job } = entry;
+    const timezone = "timezone" in entry ? entry.timezone : undefined;
+    if (typeof timezone !== "string" || !isTimeZone(timezone)) return { job, fault: `timezone ${JSON.stringify(timezone)} is not an IANA zone` };
+    const pattern = cronerPattern("schedule" in entry ? entry.schedule : undefined);
+    if (typeof pattern !== "string") return { job, fault: `schedule ${pattern.fault}` };
+    try {
+        // AWS numbers weekdays 1=SUN..7=SAT, croner's Quartz numbering.
+        return { job, cron: new Cron(pattern, { timezone, mode: "7-part", alternativeWeekdays: true }) };
+    } catch (err) {
+        return { job, fault: `schedule is not a valid cron expression (${err instanceof Error ? err.message : String(err)})` };
+    }
+}
+
+/**
+ * The schedules infrastructure runs, from `CRON_SCHEDULES` (`[{job, schedule, timezone}]`, AWS `cron(...)` expressions).
+ * Unset or unreadable: `listed` is null and no job's lateness is known. A faulty entry is listed with no schedule.
+ */
+export function readCronSchedules(raw: string | null = config.cronSchedules()): CronSchedules {
+    if (!raw) return { listed: null, problems: ["Scheduled jobs: CRON_SCHEDULES is not set, so whether any job is late is unknown"] };
+    let entries: unknown;
+    try {
+        entries = JSON.parse(raw);
+    } catch {
+        return { listed: null, problems: ["Scheduled jobs: CRON_SCHEDULES is not JSON, so whether any job is late is unknown"] };
+    }
+    if (!Array.isArray(entries)) return { listed: null, problems: ["Scheduled jobs: CRON_SCHEDULES is not a list, so whether any job is late is unknown"] };
+
+    const listed = new Set<string>();
+    const schedules = new Map<string, Cron>();
+    const problems: string[] = [];
+    entries.forEach((entry: unknown, i) => {
+        const read = readEntry(entry);
+        if (read.job !== undefined && listed.has(read.job)) {
+            problems.push(`Scheduled job ${read.job}: CRON_SCHEDULES lists it more than once`);
+            schedules.delete(read.job);
+            return;
+        }
+        if (read.job !== undefined) listed.add(read.job);
+        if ("cron" in read) schedules.set(read.job, read.cron);
+        else problems.push(read.job === undefined ? `Scheduled jobs: CRON_SCHEDULES entry ${i + 1} ${read.fault}` : `Scheduled job ${read.job}: ${read.fault}`);
+    });
+    return { listed, schedules, problems };
+}
+
+/**
+ * The Problems lines about the schedules themselves: `CRON_SCHEDULES` unset or faulty, a route it does not schedule,
+ * and a job it schedules that has no route.
+ */
+export function cronScheduleProblems(schedules: CronSchedules = readCronSchedules()): string[] {
+    if (schedules.listed === null) return schedules.problems;
+    const { listed } = schedules;
+    const routes = new Set<string>(CRON_ROUTES);
+    return [
+        ...schedules.problems,
+        ...CRON_ROUTES.filter((r) => !listed.has(r)).map((r) => `Scheduled job ${r}: has a route but no schedule in CRON_SCHEDULES`),
+        ...[...listed].filter((j) => !routes.has(j)).map((j) => `Scheduled job ${j}: CRON_SCHEDULES schedules it but there is no such route`),
+    ];
+}
+
+/**
+ * The due time a job's run must follow to be on time: the latest one at least the grace before `now`, so a run due
+ * within the grace is judged against the one before it. Null when the schedule has never come due.
+ */
+export function lastDueAt(cron: Cron, now: Date): Date | null {
+    return cron.previousRuns(1, new Date(now.getTime() - CRON_GRACE_MS))[0] ?? null;
+}
 
 /**
  * Two independent signals per job, because "did it run" and "did it work" are
  * different questions and one boolean cannot answer both:
- *   - `lastSuccessAt`/`stale` — did the sweep RUN. Only a run that never completed
- *     (a throw, or the route's own error envelope) holds this back. Null for a job
- *     that has recorded runs but never completed one; such a job is never stale.
+ *   - `lastSuccessAt`/`stale` — did the sweep RUN on time. Late (`stale`) when no run has completed since its last
+ *     due time (see {@link lastDueAt}), a job that has never run included; null when its schedule is unknown.
+ *     Only a run that never completed (a throw, or the route's own error envelope) holds `lastSuccessAt` back.
  *   - `lastError` — was the latest run CLEAN. Set from that run's error, or from its
  *     failures by kind other than `data`, so a sweep that ran last night and failed
- *     4 rows reads as fresh-but-unhealthy rather than as stopped. A failure the job has since recovered from is history, not
- *     a status: the next clean run clears it.
+ *     4 rows reads as on-time-but-unhealthy rather than as stopped. A failure the job has since recovered from is
+ *     history, not a status: the next clean run clears it.
  */
-export type CronJobStatus = { job: string; lastError?: string; lastErrorAt?: Date } & (
-    | { lastSuccessAt: Date; stale: boolean }
-    | { lastSuccessAt: null; stale: false }
-);
+export type CronJobStatus = { job: string; lastSuccessAt: Date | null; stale: boolean | null; lastError?: string; lastErrorAt?: Date };
 
 /** Route slug for the run ledger: the last path segment of /api/cron/<job>. */
 export function cronJobName(url: string): string {
@@ -74,13 +157,6 @@ export async function recordCronRun(job: string, startedAt: Date, success: boole
 /**
  * Most recent COMPLETED run per job — the "did it run" half. A partial sweep counts:
  * it ran, so it must not read as stopped. Whether it was clean is {@link lastRunByJob}.
- *
- * Only jobs with a recorded success appear here. A route that has never run is not
- * reported as stale, because the app has no way to know whether infra schedules
- * it at all — absence of evidence isn't a missed run, and it also keeps the badge
- * from firing on all nine routes the moment this table ships. The corollary: a job
- * that stops and stays stopped drops off the list once the 90-day purge takes its
- * last success, long after the badge has been red about it.
  */
 async function lastSuccessByJob(): Promise<Map<string, Date>> {
     const rows = await prisma.cronRunLog.groupBy({
@@ -125,28 +201,23 @@ export function failuresError(failuresByKind: unknown): string | null {
 }
 
 /**
- * Every job that has recorded a run, most-stale first so the problems are at the top
- * of the panel; a job that has never completed a run comes first, failing. Carries the latest run's error — a red row that names what
- * broke is actionable; one that only says "stopped" sends the reader to CloudWatch.
+ * Every route, every job `CRON_SCHEDULES` lists and every job that has recorded a run, those that never completed a
+ * run first and then oldest success first, so the problems are at the top of the panel. Carries the latest run's
+ * error — a red row that names what broke is actionable; one that only says "stopped" sends the reader to CloudWatch.
  *
  * The two halves are read independently on purpose: a sweep that ran last night and
  * failed 4 of 200 rows gets a fresh `lastSuccessAt` AND a `lastError`. Judging both
  * off one flag is what let "9 of 10 rows processed" render as "job not running".
  */
-export async function getCronJobStatuses(now: Date = new Date()): Promise<CronJobStatus[]> {
+export async function getCronJobStatuses(now: Date = new Date(), schedules: CronSchedules = readCronSchedules()): Promise<CronJobStatus[]> {
     const [successes, latestRuns] = await Promise.all([lastSuccessByJob(), lastRunByJob()]);
+    const jobs = new Set<string>([...CRON_ROUTES, ...(schedules.listed ?? []), ...latestRuns.keys()]);
 
-    const neverCompleted: CronJobStatus[] = [...latestRuns.values()]
-        .filter((run) => !successes.has(run.job))
-        .map((run) => ({
-            job: run.job,
-            lastSuccessAt: null,
-            stale: false,
-            lastError: run.error ?? failuresError(run.failuresByKind) ?? "unknown error",
-            lastErrorAt: run.finishedAt,
-        }));
-    const completed: CronJobStatus[] = [...successes.entries()]
-        .map(([job, lastSuccessAt]) => {
+    return [...jobs]
+        .map((job): CronJobStatus => {
+            const lastSuccessAt = successes.get(job) ?? null;
+            const cron = schedules.listed === null ? undefined : schedules.schedules.get(job);
+            const dueAt = cron ? lastDueAt(cron, now) : null;
             // Only the LATEST run's error is a status; the next clean run clears it.
             const latest = latestRuns.get(job);
             const failures = latest ? failuresError(latest.failuresByKind) : null;
@@ -154,17 +225,16 @@ export async function getCronJobStatuses(now: Date = new Date()): Promise<CronJo
             return {
                 job,
                 lastSuccessAt,
-                stale: now.getTime() - lastSuccessAt.getTime() > CRON_STALE_AFTER_MS,
+                stale: cron ? dueAt !== null && (lastSuccessAt === null || lastSuccessAt < dueAt) : null,
                 ...(unclean ? { lastError: latest.error ?? failures ?? "unknown error", lastErrorAt: latest.finishedAt } : {}),
             };
         })
-        .sort((a, b) => a.lastSuccessAt.getTime() - b.lastSuccessAt.getTime());
-    return [...neverCompleted, ...completed];
+        .sort((a, b) => (a.lastSuccessAt?.getTime() ?? -Infinity) - (b.lastSuccessAt?.getTime() ?? -Infinity) || a.job.localeCompare(b.job));
 }
 
 /**
  * Count of jobs needing attention — the nav-badge number. BOTH halves: a job that
- * stopped running, and a job that runs nightly but cannot finish its work. Counting
+ * is late, and a job that runs nightly but cannot finish its work. Counting
  * only staleness would let a sweep fail every row forever behind a green pill.
  *
  * ponytail: shares getCronJobStatuses' two reads rather than keeping a leaner

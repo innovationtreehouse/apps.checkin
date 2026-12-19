@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 import { ServiceError } from "@checkin/component-kit";
-import { getCronJobStatuses } from "@/lib/cronRuns";
+import { cronScheduleProblems, getCronJobStatuses } from "@/lib/cronRuns";
 import { logBackendError } from "@/lib/logger";
 import type { TemplateCtx } from "@/lib/email-templates/registry";
 import { sendTemplated } from "@/lib/email-templates/send";
@@ -22,7 +22,7 @@ jest.mock("@/lib/prisma", () => ({
         },
     }),
 }));
-jest.mock("@/lib/cronRuns", () => ({ getCronJobStatuses: jest.fn() }));
+jest.mock("@/lib/cronRuns", () => ({ getCronJobStatuses: jest.fn(), cronScheduleProblems: jest.fn(() => []) }));
 jest.mock("@/lib/email-templates/send", () => ({ sendTemplated: jest.fn() }));
 jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBackendError: jest.fn() }));
 jest.mock("@checkin/receipt", () => ({ stuckItems: jest.fn(), problemNotices: jest.fn(), retryStuckItem: jest.fn(), dismissStuckItem: jest.fn() }));
@@ -1050,6 +1050,22 @@ describe("sendProblemsDigest", () => {
         await sendProblemsDigest(NOW);
 
         expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
+    });
+
+    it("sends a scheduled job that has never run once it is late", async () => {
+        jest.mocked(getCronJobStatuses).mockResolvedValue([{ job: "qbo-posting", lastSuccessAt: null, stale: true }]);
+
+        await sendProblemsDigest(NOW);
+
+        expect(digestCtx().items).toBe("Scheduled job qbo-posting: has never run");
+    });
+
+    it("sends the lines about the job schedules themselves", async () => {
+        jest.mocked(cronScheduleProblems).mockReturnValueOnce(["Scheduled job post-event: has a route but no schedule in CRON_SCHEDULES"]);
+
+        await sendProblemsDigest(NOW);
+
+        expect(digestCtx().items).toBe("Scheduled job post-event: has a route but no schedule in CRON_SCHEDULES");
     });
 
     it("counts a job that has not run on time", async () => {

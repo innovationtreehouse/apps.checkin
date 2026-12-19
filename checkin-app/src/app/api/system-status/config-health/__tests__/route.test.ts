@@ -116,9 +116,7 @@ describe('GET /api/system-status/config-health — auth gate', () => {
     it('carries the cron run ledger alongside the config checks', async () => {
         const res = await call({ type: 'session', user: { isSysadmin: false, isBoardMember: true } });
         const body = await res.json();
-        expect(body.cronJobs).toEqual([
-            { job: 'nightly', lastSuccessAt: LAST_SUCCESS.toISOString(), stale: expect.any(Boolean) },
-        ]);
+        expect(body.cronJobs).toContainEqual({ job: 'nightly', lastSuccessAt: LAST_SUCCESS.toISOString(), stale: null });
     });
 
     it('carries the receipt flow problems, the libraries\' own lines, and any library it could not read', async () => {

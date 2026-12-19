@@ -1,7 +1,7 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { config } from "@/lib/config";
-import { getCronJobStatuses, type CronJobStatus } from "@/lib/cronRuns";
+import { cronScheduleProblems, getCronJobStatuses, type CronJobStatus } from "@/lib/cronRuns";
 import type { TxClient } from "@/lib/db-client";
 import { emailList } from "@/lib/emailRecipients";
 import { dismissOutboxEmail, OUTBOX_LIBRARY, outboxStuckItems, retryOutboxEmail } from "@/lib/emailOutbox";
@@ -272,6 +272,7 @@ const COUNT_SOURCES: { library: string; notices: (now: Date, emailWindow: EmailW
     { library: "Shopify reader", notices: shopifyReaderNotices },
     { library: "Shopify payouts", notices: unpaidPayoutNotices },
     { library: "agreement files", notices: async () => (await import("@/lib/membership/agreementFileCheck")).agreementFileNotices() },
+    { library: "scheduled jobs", notices: async () => cronScheduleProblems().map((text) => ({ text, href: null })) },
 ];
 
 /** Where the compliance page lists the checks that lapse before the next membership year. */
@@ -380,7 +381,7 @@ export async function withoutDismissed<T extends DismissalKey>(items: T[], since
  * Every stuck item across the receipt flow and membership that no person has dismissed (an alert: acknowledged
  * after `acknowledgedSince`, read from the nightly runs unless given), oldest first, and the
  * count lines (`notices`): the libraries' own, failed email sends (with `forPage`, every one not marked resolved;
- * otherwise those in `emailWindow`, the day before `now` unless given, and those older still not marked resolved), the Shopify reader's, unpaid Shopify payouts, and agreement files failing the nightly check, plus the
+ * otherwise those in `emailWindow`, the day before `now` unless given, and those older still not marked resolved), the Shopify reader's, unpaid Shopify payouts, agreement files failing the nightly check, and faults in the job schedules, plus the
  * page-only lines when `forPage` is set. A source whose read fails is named in `unread`.
  */
 export async function getProblems(
@@ -507,7 +508,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[
         const age = (at: Date) => now.getTime() - at.getTime();
         const alerts = items.filter((i) => i.alert);
         const stuck = items.filter((i) => !i.alert && age(i.failedAt) > DAY_MS);
-        const stale = jobs.filter((j): j is CronJobStatus & { lastSuccessAt: Date } => j.stale && j.lastSuccessAt !== null);
+        const stale = jobs.filter((j) => j.stale);
         const failing = jobs.filter(failingJob);
         const neverCompleted = await firstRunOfNeverCompleted(jobs);
         if (alerts.length === 0 && stuck.length === 0 && stale.length === 0 && failing.length === 0 && unread.length === 0 && notices.length === 0 && tonight.length === 0 && quickBooks.length === 0) return;
@@ -518,7 +519,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[
             ...quickBooks,
             ...alerts.map((i) => i.detail ?? `${i.library}, ${i.step}: ${i.id}, raised ${when(i.failedAt)}`),
             ...stuck.map((i) => `${i.library}, ${i.step}: ${i.id}, stuck since ${when(i.failedAt)}`),
-            ...stale.map((j) => `Scheduled job ${j.job}: last ran ${when(j.lastSuccessAt)}`),
+            ...stale.map((j) => `Scheduled job ${j.job}: ${j.lastSuccessAt ? `last ran ${when(j.lastSuccessAt)}` : "has never run"}`),
             ...failing.map((j) => `Scheduled job ${j.job}: last run reported failures, ${when(j.lastErrorAt)}`),
             ...unread.map(unreadLine),
             ...notices.map((n) => n.text),
@@ -528,7 +529,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[
         const forBoard =
             tonight.some((t) => t.board) ||
             [...alerts, ...stuck].some((i) => age(i.failedAt) > BOARD_AFTER_MS) ||
-            stale.some((j) => age(j.lastSuccessAt) > BOARD_AFTER_MS) ||
+            stale.some((j) => j.lastSuccessAt && age(j.lastSuccessAt) > BOARD_AFTER_MS) ||
             neverCompleted.some((firstRanAt) => age(firstRanAt) > BOARD_AFTER_MS);
         await emailList("sysadmin", "ops.problemsDigest", ctx);
         if (forBoard) await emailList("board", "ops.problemsDigest", ctx);
