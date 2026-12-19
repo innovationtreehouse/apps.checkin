@@ -164,6 +164,25 @@ describe('expense stripper', () => {
         });
     });
 
+    describe('the QuickBooks entry the drift check expects, on the detail read', () => {
+        const route = () => getRoute('GET /api/expense/expenses/[id]');
+        const view = (role: string) => route()?.orderedView.find(([r]) => r === role)?.[1] ?? [];
+        const entry = { key: 'expense:e-1', amountCents: 4200, accounts: ['60', '61'], vendorId: '77', txnDate: '2026-09-10' };
+
+        it('is returned by the detail route and logged as a view of the expense', () => {
+            expect(route()?.returns).toContain('ExpenseExpectedQbEntry');
+            expect(route()?.financeView?.records).toContainEqual({ key: 'ExpenseExpectedQbEntry', id: { param: 'id' }, model: 'Expense' });
+        });
+
+        it.each(['isFinance', 'isBoardMember'])('reaches the %s view', (role) => {
+            expect(strip('ExpenseExpectedQbEntry', entry, view(role))).toEqual(entry);
+        });
+
+        it('passes only its classified fields', () => {
+            expect(strip('ExpenseExpectedQbEntry', { ...entry, reimbursementFor: 'Pat Doe' }, FINANCE_VIEW)).toEqual(entry);
+        });
+    });
+
     it('an internal-only view strips who signed, through the line relation too', () => {
         const signoff = { id: 1, expenseId: 'e-1', lineItemId: 3, seat: 'TREASURER', signerUserId: 9, signerUsername: 'jordan' };
         expect(strip('ExpenseLineSignoff', signoff, INTERNAL_ONLY)).toEqual({ id: 1, expenseId: 'e-1', lineItemId: 3, seat: 'TREASURER' });
