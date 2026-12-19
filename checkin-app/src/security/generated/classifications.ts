@@ -247,6 +247,7 @@ export const classifications = {
         devSigningTarget: 'internal',
         emailFromAddress: 'public',
         emailReplyToAddress: 'public',
+        taxIdNumber: 'public',
         boardEmailAddress: 'internal',
         financeContactEmail: 'public',
         financeAlertEmailAddress: 'internal',

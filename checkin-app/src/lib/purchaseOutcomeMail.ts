@@ -47,7 +47,7 @@ export function wantsPurchaseOutcomes(notificationSettings: unknown): boolean {
   return settings.emailPurchaseOutcomes !== false;
 }
 
-function writtenDate(receiptDate: string | null): string {
+export function writtenDate(receiptDate: string | null): string {
   if (!receiptDate) return "—";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(receiptDate)) return receiptDate;
   const d = new Date(`${receiptDate}T00:00:00Z`);

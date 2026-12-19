@@ -54,19 +54,26 @@ async function purchaseOutcomes(receiptIds: string[]): Promise<Map<string, Purch
 /**
  * The signed-in person as a receipt principal; null for any session checkin refuses or one
  * that names no Person. Names and adulthood come from the Person row: the uploader's
- * names fill "I am the donor", and only an adult may ask to be reimbursed.
+ * names, and their email once a sign-in has verified it, fill "I am the donor", and only an
+ * adult may ask to be reimbursed.
  */
 async function getPrincipal(): Promise<ReceiptPrincipal | null> {
   const user = await sessionUser();
   if (!user) return null;
-  const [{ default: prisma }, { isKnownAdult }, { orgToday }] = await Promise.all([import("@/lib/prisma"), import("@/lib/programAge"), import("@/lib/appSettings")]);
+  const [{ default: prisma }, { isKnownAdult }, { orgToday }, { isSignInVerified }] = await Promise.all([
+    import("@/lib/prisma"),
+    import("@/lib/programAge"),
+    import("@/lib/appSettings"),
+    import("@/lib/person/filters"),
+  ]);
   const person = await prisma.person.findFirst({
     where: { id: user.id },
-    select: { name: true, dateOfBirth: true, isDeclaredAdult: true },
+    select: { name: true, dateOfBirth: true, isDeclaredAdult: true, email: true, _count: { select: { accounts: true } } },
   });
   if (!person) return null;
   return {
     ...toPrincipal(user.id, person.name, isKnownAdult(person, await orgToday())),
+    email: isSignInVerified(person) ? person.email : null,
     isBoardMember: user.isBoardMember === true,
     addsPeople: user.isFinance === true || user.isOperations === true || user.isBoardMember === true,
   };

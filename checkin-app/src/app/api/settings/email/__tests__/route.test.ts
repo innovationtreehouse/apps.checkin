@@ -124,3 +124,22 @@ describe('PUT /api/settings/email — group and contact addresses', () => {
         expect(upsert.mock.calls[0][0].update).toEqual({ emailReplyToAddress: 'info@example.org' });
     });
 });
+
+describe('PUT /api/settings/email — the org EIN', () => {
+    it.each([['12-3456789'], ['123456789'], [' 12-3456789 ']])('stores %p as NN-NNNNNNN', async (value) => {
+        const res = await put({ taxIdNumber: value });
+        expect(res.status).toBe(200);
+        expect(upsert.mock.calls[0][0].update).toEqual({ taxIdNumber: '12-3456789' });
+    });
+
+    it('clears it back to unset on blank', async () => {
+        await put({ taxIdNumber: '  ' });
+        expect(upsert.mock.calls[0][0].update).toEqual({ taxIdNumber: null });
+    });
+
+    it.each([['12-345678'], ['1234567890'], ['AB-1234567']])('refuses %p and writes nothing', async (value) => {
+        const res = await put({ taxIdNumber: value });
+        expect(res.status).toBe(400);
+        expect(upsert).not.toHaveBeenCalled();
+    });
+});

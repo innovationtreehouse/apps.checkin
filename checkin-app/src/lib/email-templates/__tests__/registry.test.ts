@@ -4,12 +4,19 @@ import { findUnknownTokens, substituteTokens, type TokenSpecs } from "../tokens"
 const TOKEN_RE = /\{\{\s*(\w+)\s*\}\}/g;
 const used = (s: string) => [...s.matchAll(TOKEN_RE)].map((m) => m[1]);
 
+/** Tokens an editor may add that the default copy leaves out. */
+const OPTIONAL_TOKENS: Record<string, string[]> = { "donation.inKindThanks": ["donorName"] };
+
 describe("email template registry", () => {
     it("holds every templated email", () => {
-        expect(Object.keys(REGISTRY)).toHaveLength(66);
+        expect(Object.keys(REGISTRY)).toHaveLength(67);
     });
 
-    describe.each(Object.entries(REGISTRY))("%s", (_key, spec) => {
+    it("gives the donor letter for a gift of goods no token for a value, a total or a bucket", () => {
+        expect(Object.keys(REGISTRY["donation.inKindThanks"].allowedTokens).sort()).toEqual(["dateGiven", "donorName", "goods", "orgName", "taxIdNumber"]);
+    });
+
+    describe.each(Object.entries(REGISTRY))("%s", (key, spec) => {
         it("has a non-blank default subject and body", () => {
             expect(spec.defaultSubject.trim()).not.toBe("");
             expect(spec.defaultBody.trim()).not.toBe("");
@@ -22,7 +29,8 @@ describe("email template registry", () => {
 
         it("uses every allowed token in its defaults", () => {
             const inDefaults = new Set([...used(spec.defaultSubject), ...used(spec.defaultBody)]);
-            expect(Object.keys(spec.allowedTokens).filter((t) => !inDefaults.has(t))).toEqual([]);
+            const optional = OPTIONAL_TOKENS[key] ?? [];
+            expect(Object.keys(spec.allowedTokens).filter((t) => !inDefaults.has(t) && !optional.includes(t))).toEqual([]);
         });
 
         it("has a sample value for exactly its allowed tokens", () => {

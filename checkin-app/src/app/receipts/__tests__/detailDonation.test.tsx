@@ -80,7 +80,7 @@ describe("marking a receipt as a donation after upload", () => {
     expect(sendMock.mock.calls[0].slice(0, 3)).toEqual(["/r1/in-kind", "PUT", { isInKind: true, donor: { self: true } }]);
   });
 
-  it("sends a named donor, and holds Save until the donor's name is filled in", async () => {
+  it("sends a named donor, and holds Save until the donor's name and email are filled in", async () => {
     renderPage();
     fireEvent.click(donationBox()!);
     fireEvent.click(screen.getByText("Someone else donated"));
@@ -89,9 +89,11 @@ describe("marking a receipt as a donation after upload", () => {
     fireEvent.change(screen.getByLabelText("Donor last name", { exact: false }), { target: { value: "   " } });
     expect(saveDonation()).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Donor last name", { exact: false }), { target: { value: "Lovelace" } });
+    expect(saveDonation()).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Donor's email", { exact: false }), { target: { value: "ada@example.org" } });
     fireEvent.click(saveDonation());
     await waitFor(() => expect(sendMock).toHaveBeenCalled());
-    expect(sendMock.mock.calls[0][2]).toEqual({ isInKind: true, donor: { firstName: "Ada", lastName: "Lovelace", companyName: null } });
+    expect(sendMock.mock.calls[0][2]).toEqual({ isInKind: true, donor: { firstName: "Ada", lastName: "Lovelace", companyName: null, email: "ada@example.org" } });
   });
 
   it("holds Save after a save that keeps the donation mark on", async () => {
@@ -100,6 +102,7 @@ describe("marking a receipt as a donation after upload", () => {
     fireEvent.click(screen.getByText("Someone else donated"));
     fireEvent.change(screen.getByLabelText("Donor first name", { exact: false }), { target: { value: "Ada" } });
     fireEvent.change(screen.getByLabelText("Donor last name", { exact: false }), { target: { value: "Lovelace" } });
+    fireEvent.change(screen.getByLabelText("Donor's email", { exact: false }), { target: { value: "ada@example.org" } });
     fireEvent.click(saveDonation());
     await waitFor(() => expect(saveDonation()).toBeDisabled());
     expect(sendMock).toHaveBeenCalledTimes(1);

@@ -1,11 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useViewer, useUrlPage, showError, showSuccess, showWarning } from "@checkin/component-ui";
-import { ActionIcon, Badge, Button, Group, NumberInput, Paper, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { ActionIcon, Badge, Button, Checkbox, Group, NumberInput, Paper, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { act, api, errorMessage, isRefusal, loadError, paged, useLoad, when } from "../components/api";
 import { formatGtinDisplay } from "@checkin/gtin";
 import { dollarsToCents, formatCents } from "@checkin/money";
-import { DONOR_COMPANY_MAX, DONOR_NAME_MAX } from "@checkin/receipt-types";
+import { DONOR_COMPANY_MAX, DONOR_EMAIL_MAX, DONOR_NAME_MAX, DonorEmailSchema, NO_DONOR_EMAIL_LABEL } from "@checkin/receipt-types";
 import { LoadError, Pager } from "@checkin/component-ui";
 
 interface LineRow { id: number; gtin13: string; description: string | null; quantity: number; valueCents: number | null; suggestedValueCents: number | null }
@@ -62,6 +62,8 @@ export default function ManualInKindPage() {
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [companyName, setCompanyName] = useState("");
+  const [email, setEmail] = useState("");
+  const [noEmail, setNoEmail] = useState(false);
   const [donationDate, setDonationDate] = useState(today());
   const [lines, setLines] = useState<FormLine[]>([]);
   const [search, setSearch] = useState("");
@@ -79,7 +81,8 @@ export default function ManualInKindPage() {
   }
 
   const showDonor = (rows.data ?? []).some((r) => r.donorLastName !== undefined);
-  const ready = firstName.trim() !== "" && lastName.trim() !== "" && lines.length > 0 && !!donationDate;
+  const emailReady = noEmail || DonorEmailSchema.safeParse(email).success;
+  const ready = firstName.trim() !== "" && lastName.trim() !== "" && emailReady && lines.length > 0 && !!donationDate;
 
   function addItem(gtin13: string | null) {
     const item = found.find((i) => i.gtin13 === gtin13);
@@ -97,7 +100,7 @@ export default function ManualInKindPage() {
     setSaving(true);
     try {
       const body = JSON.stringify({
-        donor: { firstName: firstName.trim(), lastName: lastName.trim(), companyName: companyName.trim() || null },
+        donor: { firstName: firstName.trim(), lastName: lastName.trim(), companyName: companyName.trim() || null, email: noEmail ? null : email, noEmail },
         donationDate,
         lines: lines.map((l) => ({
           gtin13: l.gtin13,
@@ -107,7 +110,7 @@ export default function ManualInKindPage() {
         })),
       });
       const res = await api<{ inventoryLoaded: boolean }>("/in-kind/manual", { method: "POST", body });
-      setFirstName(""); setLastName(""); setCompanyName(""); setDonationDate(today()); setLines([]);
+      setFirstName(""); setLastName(""); setCompanyName(""); setEmail(""); setNoEmail(false); setDonationDate(today()); setLines([]);
       if (res.inventoryLoaded) showSuccess("Gift recorded and loaded into inventory");
       else showWarning("Gift recorded, but loading it into inventory failed. Use Retry load in the list.", { autoClose: 4000 });
       rows.reload();
@@ -133,6 +136,27 @@ export default function ManualInKindPage() {
               <TextInput label="Donor last name" required maxLength={DONOR_NAME_MAX} value={lastName} onChange={(e) => setLastName(e.currentTarget.value)} />
               <TextInput label="Company (optional)" maxLength={DONOR_COMPANY_MAX} value={companyName} onChange={(e) => setCompanyName(e.currentTarget.value)} />
               <TextInput label="Date given" type="date" required value={donationDate} onChange={(e) => setDonationDate(e.currentTarget.value)} />
+            </Group>
+            <Group grow align="flex-start">
+              <TextInput
+                label="Donor's email"
+                description="The gift receipt goes here"
+                type="email"
+                required={!noEmail}
+                disabled={noEmail}
+                maxLength={DONOR_EMAIL_MAX}
+                value={noEmail ? "" : email}
+                onChange={(e) => setEmail(e.currentTarget.value)}
+              />
+              <Checkbox
+                mt="lg"
+                label={NO_DONOR_EMAIL_LABEL}
+                checked={noEmail}
+                onChange={(e) => {
+                  setNoEmail(e.currentTarget.checked);
+                  if (e.currentTarget.checked) setEmail("");
+                }}
+              />
             </Group>
             <Select
               label="Add a catalog item"

@@ -23,13 +23,13 @@ export class ReceiptStateConflictError extends Error {
 
 /**
  * A receipt and its details, flattened, without the file or its failure record (read on its own, for its own page),
- * without `ocrQueuedAt`, which only the drain's own query orders by. Its `state` is the enum column `stage`; the text copy is left out.
+ * without the donor's email or no-email box (donations holds them for the gift's page), without `ocrQueuedAt`, which only the drain's own query orders by. Its `state` is the enum column `stage`; the text copy is left out.
  */
-type OmittedColumns = "fileBlob" | "fileKey" | "fileSize" | "donorSyncSeq" | "firstFailedAt" | "lastError";
+type OmittedColumns = "fileBlob" | "fileKey" | "fileSize" | "donorSyncSeq" | "firstFailedAt" | "lastError" | "donorEmail" | "donorNoEmail";
 export type ReceiptRow = Omit<Receipt, OmittedColumns> & Omit<ReceiptDetail, "id" | "orgId" | "ocrQueuedAt" | "state" | "stage"> & { state: ReceiptDetail["stage"] };
 
 const listShape = {
-  omit: { fileBlob: true, fileKey: true, fileSize: true, donorSyncSeq: true, firstFailedAt: true, lastError: true },
+  omit: { fileBlob: true, fileKey: true, fileSize: true, donorSyncSeq: true, firstFailedAt: true, lastError: true, donorEmail: true, donorNoEmail: true },
   include: { details: true },
 } as const;
 
@@ -61,6 +61,8 @@ const DONOR_WITHDRAWN = {
   donorFirstName: null,
   donorLastName: null,
   donorCompanyName: null,
+  donorEmail: null,
+  donorNoEmail: false,
   donorSync: "pending",
   donorSyncSeq: { increment: 1 },
 } as const satisfies ReceiptUpdate;

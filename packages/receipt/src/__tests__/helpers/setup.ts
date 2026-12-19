@@ -9,10 +9,10 @@ import { readsInFlight, receiptService } from "../../services/receiptService";
 
 export const TEST_ORG_ID = "00000000-0000-0000-0000-000000000001";
 
-export const ALICE: ReceiptPrincipal = { id: 101, name: "alice", firstName: "Alice", lastName: "Adams", isAdult: true };
-export const BOB: ReceiptPrincipal = { id: 102, name: "bob", firstName: "Bob", lastName: "Baker", isAdult: true };
-export const FINANCE: ReceiptPrincipal = { id: 900, name: "finn", firstName: "Finn", lastName: "Ance", isAdult: true };
-export const MINOR: ReceiptPrincipal = { id: 103, name: "kid", firstName: "Kit", lastName: "Kid", isAdult: false };
+export const ALICE: ReceiptPrincipal = { id: 101, name: "alice", firstName: "Alice", lastName: "Adams", isAdult: true, email: "alice@example.org" };
+export const BOB: ReceiptPrincipal = { id: 102, name: "bob", firstName: "Bob", lastName: "Baker", isAdult: true, email: "bob@example.org" };
+export const FINANCE: ReceiptPrincipal = { id: 900, name: "finn", firstName: "Finn", lastName: "Ance", isAdult: true, email: "finn@example.org" };
+export const MINOR: ReceiptPrincipal = { id: 103, name: "kid", firstName: "Kit", lastName: "Kid", isAdult: false, email: "kid@example.org" };
 
 /** The acting principal; tests switch it with `actAs`. */
 let current: ReceiptPrincipal | null = ALICE;
