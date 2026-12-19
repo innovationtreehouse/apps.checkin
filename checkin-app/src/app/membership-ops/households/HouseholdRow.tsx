@@ -7,7 +7,7 @@ import { formatDateOnly } from '@/lib/time';
 import { membershipYearLabel } from '@/lib/programYear';
 import { isMembershipLapsed } from '@/lib/membership/lapsed';
 import { applicationStepRefusal, renewalProductMissingMessage } from '@/lib/membership/grantRefusals';
-import { EFFECT_VERB, type GrantEffect, type GrantYear, type Household, type PendingGrant } from './households';
+import { EFFECT_VERB, householdName, type GrantEffect, type GrantYear, type Household, type PendingGrant } from './households';
 
 const effectFor = (awaitingPayment: boolean, status?: string): GrantEffect =>
   awaitingPayment ? "grant" : status === "ACTIVE" ? "openRenewal" : "openApplication";
@@ -43,6 +43,7 @@ export function HouseholdRow({
   renewalProductMissing, navigate, onEdit, onRevoke, onSetDenied, onOpenGrant,
 }: HouseholdRowActions & { household: Household }) {
   const status = household.orgMembership?.status;
+  const archived = !!household.archivedAt;
   // A household with no membership row is NONE, the status the server reads for it.
   const expectedStatus = status ?? "NONE";
   const hasActiveMembership = status === "ACTIVE";
@@ -80,8 +81,11 @@ export function HouseholdRow({
             style={{ cursor: "pointer" }}
             onClick={() => navigate(`/membership-ops/households/${household.id}`)}
           >
-            {household.name || `Household #${household.id}`}
+            {householdName(household)}
           </Text>
+          {archived && (
+            <Badge color="gray" variant="filled" size="sm">Archived</Badge>
+          )}
           {hasBrokenEmail && (
             <Tooltip label="A household member's email is undeliverable — update their address">
               <Badge color="red" variant="filled" size="sm" style={{ cursor: "default" }}>
@@ -142,6 +146,16 @@ export function HouseholdRow({
       </Table.Td>
       <Table.Td>{fmtDate(household.bgValidUntil)}</Table.Td>
       <Table.Td>
+        {archived ? (
+          // An archived household refuses every change; its page offers Unarchive.
+          <Button
+            size="xs" fz={15}
+            variant="light"
+            onClick={() => navigate(`/membership-ops/households/${household.id}`)}
+          >
+            Open to unarchive
+          </Button>
+        ) : (
         <Stack gap="xs" align="flex-start">
         <Group gap="xs" wrap="nowrap">
           <Button
@@ -228,6 +242,7 @@ export function HouseholdRow({
           </Button>
         )}
         </Stack>
+        )}
       </Table.Td>
     </Table.Tr>
   );

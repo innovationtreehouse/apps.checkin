@@ -11,6 +11,7 @@ import type { ExpensePrincipal, ExpenseRouteHandler } from "../contract";
 import { getExpenseRuntime, getOrgId } from "../runtime";
 import { callerId } from "../lib/caller";
 import { stuckNoticeReason } from "../lib/outcome-notices";
+import { expectedEntryOf } from "../lib/expense-qb-drift";
 import { liveIdOf, withLiveParties, withLiveParty } from "../lib/livePeople";
 import { APPROVABLE_STATUSES, CLOSED_STATES, SEATS, type FilledSeat } from "../lib/signoff";
 import {
@@ -165,6 +166,8 @@ export const detail: ExpenseRouteHandler = async ({ params, principal }) => {
     ExpenseQueueReason: scope.all ? await expenseReasons(principal, params.id) : [],
     ExpenseWaitingOn: stored ? await waitingOnLabels([stored]) : [],
     ExpenseOutcomeNoticeView: scope.all ? await stuckNoticeReason(params.id) : null,
+    // `internal` tier: the stripper keeps it for a bucket approver, so only scope.all is sent it.
+    ExpenseExpectedQbEntry: scope.all && stored ? expectedEntryOf(stored, stored.lineItems) : null,
   };
 };
 

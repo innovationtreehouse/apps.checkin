@@ -22,7 +22,7 @@ import { archiveApplication, closeHouseholdApplications, lockOpenApplications, u
 import { beginRenewal, createRenewalProcess } from '@/lib/membership/renewal';
 import { archiveOpenKvas, createKva } from '@/lib/membership/keyVolunteerProcess';
 import { closePersonAgreementOnLead } from '@/lib/membership/personAgreementTriggers';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -106,7 +106,7 @@ async function wipe() {
     const processIds = (await prisma.orgMembershipProcess.findMany({ where: processes, select: { id: true } })).map((p) => p.id);
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.emergencyContact.deleteMany({ where: { householdId: { in: ids } } });
     await prisma.person.deleteMany({ where: { id: { in: people } } });
@@ -272,7 +272,7 @@ describe('the track columns follow every status write', () => {
         const { adultId } = await family();
         const kva = await prisma.$transaction((tx) => createKva(tx, adultId, 1, ACTOR));
         expect(await agreed(kva.id)).toEqual(['PENDING_EXTERNAL_ACTION']);
-        await prisma.$transaction((tx) => archiveOpenKvas(tx, { subjectPersonId: adultId }, ACTOR, 'role removed'));
+        await prisma.$transaction((tx) => archiveOpenKvas(tx, { subjectPersonId: adultId }, ACTOR, 'role removed', 'RECALL'));
         expect(await agreed(kva.id)).toEqual(['ARCHIVED']);
 
         const own = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_AGREEMENT', subjectPersonId: adultId, status: 'PENDING_EXTERNAL_ACTION', membershipYear: TEST_MEMBERSHIP_YEAR } });

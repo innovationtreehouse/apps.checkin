@@ -14,7 +14,8 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings, setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { ORG_DOMAIN } from '@/lib/config';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
 
@@ -122,17 +123,17 @@ describe('Individual Program API Integration Tests', () => {
 
         // Create mock programs
         const publicProgram = await prisma.program.create({
-            data: { appliesToYear: new Date(Date.now() + 45 * 24 * 60 * 60 * 1000).getUTCFullYear() - 1, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), endAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), name: 'Public Prog ID API Test', phase: 'RUNNING', orgMemberOnly: false, leadMentorId: leadId }
+            data: { appliesToYear: new Date(Date.now() + 45 * 24 * 60 * 60 * 1000).getUTCFullYear() - 1, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), endAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), ...fixtureProgramName('Public Prog ID API Test'), phase: 'RUNNING', orgMemberOnly: false, leadMentorId: leadId }
         });
         publicProgramId = publicProgram.id;
 
         const orgMemberOnlyProgram = await prisma.program.create({
-            data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Member Only Prog ID API Test', phase: 'RUNNING', orgMemberOnly: true, leadMentorId: leadId }
+            data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Member Only Prog ID API Test'), phase: 'RUNNING', orgMemberOnly: true, leadMentorId: leadId }
         });
         orgMemberOnlyProgramId = orgMemberOnlyProgram.id;
 
         const publicMemberOnlyProgram = await prisma.program.create({
-            data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Public Member Only Prog ID API Test', phase: 'RUNNING', orgMemberOnly: true, publiclyVisible: true, leadMentorId: leadId }
+            data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Public Member Only Prog ID API Test'), phase: 'RUNNING', orgMemberOnly: true, publiclyVisible: true, leadMentorId: leadId }
         });
         publicMemberOnlyProgramId = publicMemberOnlyProgram.id;
 
@@ -224,9 +225,9 @@ describe('Individual Program API Integration Tests', () => {
              (getServerSession as jest.Mock).mockResolvedValue(null);
              const base = { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2999-12-31'), phase: 'RUNNING' as const, enrollmentStatus: 'OPEN' as const, leadMentorId: leadId };
              const [open, full, ended] = await Promise.all([
-                 prisma.program.create({ data: { ...base, name: 'Open Prog ID API Test', offSaleAt: new Date('2999-01-01'), maxParticipants: 5 } }),
-                 prisma.program.create({ data: { ...base, name: 'Full Prog ID API Test', offSaleAt: new Date('2999-01-01'), maxParticipants: 0 } }),
-                 prisma.program.create({ data: { ...base, name: 'Ended Prog ID API Test', offSaleAt: new Date('2020-01-01') } }),
+                 prisma.program.create({ data: { ...base, ...fixtureProgramName('Open Prog ID API Test'), offSaleAt: new Date('2999-01-01'), maxParticipants: 5 } }),
+                 prisma.program.create({ data: { ...base, ...fixtureProgramName('Full Prog ID API Test'), offSaleAt: new Date('2999-01-01'), maxParticipants: 0 } }),
+                 prisma.program.create({ data: { ...base, ...fixtureProgramName('Ended Prog ID API Test'), offSaleAt: new Date('2020-01-01') } }),
              ]);
              try {
                  const closedBy = async (id: number) => {
@@ -263,15 +264,15 @@ describe('Individual Program API Integration Tests', () => {
              expect(data.leadMentor.id).toBe(leadId);
         });
 
-        it('should block common users from viewing member-only programs', async () => {
+        it('answers a common user on a hidden member-only program exactly as for a missing id', async () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } });
+             const get = (id: number) => GET(new Request(`http://localhost:4000/api/programs/${id}`, { method: 'GET' }) as unknown as import("next/server").NextRequest, createParams(id) as unknown as never);
 
-             const req = new Request(`http://localhost:4000/api/programs/${orgMemberOnlyProgramId}`, { method: 'GET' });
-             const res = await GET(req as unknown as import("next/server").NextRequest, createParams(orgMemberOnlyProgramId) as unknown as never);
-             expect(res.status).toBe(403);
-             
-             const data = await res.json();
-             expect(data.error).toMatch(/Forbidden/);
+             const hidden = await get(orgMemberOnlyProgramId);
+             const missing = await get(2147483647);
+             expect(hidden.status).toBe(404);
+             expect(missing.status).toBe(404);
+             expect(await hidden.json()).toEqual(await missing.json());
         });
 
         it('should allow active members to view member-only programs', async () => {
@@ -570,7 +571,7 @@ describe('Individual Program API Integration Tests', () => {
             });
 
             const pastBoundaryProgram = await prisma.program.create({
-                data: { appliesToYear: boundary.getUTCFullYear(), offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), name: 'Past Boundary Prog ID API Test', phase: 'UPCOMING', endAt: new Date(boundary.getTime() + 10 * DAY_MS) },
+                data: { appliesToYear: boundary.getUTCFullYear(), offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), ...fixtureProgramName('Past Boundary Prog ID API Test'), phase: 'UPCOMING', endAt: new Date(boundary.getTime() + 10 * DAY_MS) },
             });
             pastBoundaryProgramId = pastBoundaryProgram.id;
         });
@@ -609,7 +610,7 @@ describe('Individual Program API Integration Tests', () => {
         it('prices a program by its stated membership year, not its end date, and returns the year', async () => {
             const statedYear = boundary.getUTCFullYear() - 1;
             const stated = await prisma.program.create({
-                data: { appliesToYear: statedYear, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), name: 'Stated Year Prog ID API Test', phase: 'UPCOMING', endAt: new Date(boundary.getTime() + 10 * DAY_MS) },
+                data: { appliesToYear: statedYear, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), ...fixtureProgramName('Stated Year Prog ID API Test'), phase: 'UPCOMING', endAt: new Date(boundary.getTime() + 10 * DAY_MS) },
             });
             try {
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: memberId } });
@@ -660,7 +661,7 @@ describe('Individual Program API Integration Tests', () => {
             });
 
             afterAll(async () => {
-                await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: paidPendingHouseholdId } } });
+                await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: paidPendingHouseholdId } } });
                 await deleteMembershipsWithDependents(fixtureClient, { householdId: paidPendingHouseholdId });
                 await prisma.person.deleteMany({ where: { id: paidPendingId } });
             });
@@ -711,7 +712,7 @@ describe('Individual Program API Integration Tests', () => {
 
                 const memberOnlyReq = new Request(`http://localhost:4000/api/programs/${orgMemberOnlyProgramId}`, { method: 'GET' });
                 const memberOnlyRes = await GET(memberOnlyReq as unknown as import("next/server").NextRequest, createParams(orgMemberOnlyProgramId) as unknown as never);
-                expect(memberOnlyRes.status).toBe(403);
+                expect(memberOnlyRes.status).toBe(404);
             });
         });
     });
@@ -801,7 +802,7 @@ describe('Individual Program API Integration Tests', () => {
         it('clamps publiclyVisible to false when PATCHed onto a public (non-members-only) program', async () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
              const prog = await prisma.program.create({
-                 data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Clamp Public Prog ID API Test', phase: 'RUNNING', orgMemberOnly: false, publiclyVisible: false, leadMentorId: leadId },
+                 data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Clamp Public Prog ID API Test'), phase: 'RUNNING', orgMemberOnly: false, publiclyVisible: false, leadMentorId: leadId },
              });
              try {
                  const req = new Request(`http://localhost:4000/api/programs/${prog.id}`, { method: 'PATCH', body: JSON.stringify({ publiclyVisible: true }) });
@@ -819,7 +820,7 @@ describe('Individual Program API Integration Tests', () => {
         it('clears publiclyVisible when a members-only program is flipped to public', async () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
              const prog = await prisma.program.create({
-                 data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Clamp Flip Prog ID API Test', phase: 'RUNNING', orgMemberOnly: true, publiclyVisible: true, leadMentorId: leadId },
+                 data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Clamp Flip Prog ID API Test'), phase: 'RUNNING', orgMemberOnly: true, publiclyVisible: true, leadMentorId: leadId },
              });
              try {
                  const req = new Request(`http://localhost:4000/api/programs/${prog.id}`, { method: 'PATCH', body: JSON.stringify({ orgMemberOnly: false }) });
@@ -870,7 +871,7 @@ describe('Individual Program API Integration Tests', () => {
 
             const noLeadProgram = await prisma.program.create({
                 data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'),
-                    name: 'No Lead Prog ID API Test',
+                    ...fixtureProgramName('No Lead Prog ID API Test'),
                     phase: 'PLANNING',
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2026-12-31'),
@@ -880,13 +881,13 @@ describe('Individual Program API Integration Tests', () => {
             noLeadProgramId = noLeadProgram.id;
 
             const noEventsProgram = await prisma.program.create({
-                data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), name: 'No Events Prog ID API Test', phase: 'PLANNING', startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: leadId }
+                data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), ...fixtureProgramName('No Events Prog ID API Test'), phase: 'PLANNING', startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: leadId }
             });
             noEventsProgramId = noEventsProgram.id;
 
             const finishedProgram = await prisma.program.create({
                 data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'),
-                    name: 'Finished Prog ID API Test',
+                    ...fixtureProgramName('Finished Prog ID API Test'),
                     phase: 'FINISHED',
                     enrollmentStatus: 'CLOSED',
                     startAt: new Date('2026-01-01'),
@@ -899,7 +900,7 @@ describe('Individual Program API Integration Tests', () => {
 
             const validPublishProgram = await prisma.program.create({
                 data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'),
-                    name: 'Valid Publish Prog ID API Test',
+                    ...fixtureProgramName('Valid Publish Prog ID API Test'),
                     phase: 'PLANNING',
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2026-12-31'),
@@ -1135,7 +1136,7 @@ describe('Individual Program API Integration Tests', () => {
         beforeEach(async () => {
             restoreBoundary = await setMembershipYearBoundary();
             programId = (await prisma.program.create({
-                data: { appliesToYear: 2025, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-03-01'), endAt: new Date('2026-06-01'), name: 'Year Boundary Prog ID API Test', phase: 'PLANNING', leadMentorId: leadId },
+                data: { appliesToYear: 2025, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-03-01'), endAt: new Date('2026-06-01'), ...fixtureProgramName('Year Boundary Prog ID API Test'), phase: 'PLANNING', leadMentorId: leadId },
             })).id;
         });
 
@@ -1187,7 +1188,7 @@ describe('Individual Program API Integration Tests', () => {
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2026-12-31'),
                     offSaleAt: new Date('2999-01-01'),
-                    name: 'Prog ID API Test Shopify Capacity',
+                    ...fixtureProgramName('Prog ID API Test Shopify Capacity'),
                     phase: 'RUNNING',
                     leadMentorId: leadId,
                     orgMemberPriceCents: 5000,
@@ -1203,7 +1204,7 @@ describe('Individual Program API Integration Tests', () => {
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2026-12-31'),
                     offSaleAt: new Date('2999-01-01'),
-                    name: 'Prog ID API Test Shopify Uncapped',
+                    ...fixtureProgramName('Prog ID API Test Shopify Uncapped'),
                     phase: 'RUNNING',
                     leadMentorId: leadId,
                     orgMemberPriceCents: 5000,
@@ -1277,7 +1278,7 @@ describe('Individual Program API Integration Tests', () => {
                     appliesToYear: 2026,
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2026-12-31'),
-                    name: 'Prog ID API Test Shopify Sale Ended',
+                    ...fixtureProgramName('Prog ID API Test Shopify Sale Ended'),
                     phase: 'RUNNING',
                     leadMentorId: leadId,
                     orgMemberPriceCents: 5000,
@@ -1309,7 +1310,7 @@ describe('Individual Program API Integration Tests', () => {
                     appliesToYear: 2026,
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2026-12-31'),
-                    name: 'Prog ID API Test Shopify Sale Ended Cut',
+                    ...fixtureProgramName('Prog ID API Test Shopify Sale Ended Cut'),
                     phase: 'RUNNING',
                     leadMentorId: leadId,
                     orgMemberPriceCents: 5000,
@@ -1339,7 +1340,7 @@ describe('Individual Program API Integration Tests', () => {
                     appliesToYear: 2026,
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2099-12-31'),
-                    name: 'Prog ID API Test Sale Ended Hidden',
+                    ...fixtureProgramName('Prog ID API Test Sale Ended Hidden'),
                     phase: 'RUNNING',
                     leadMentorId: leadId,
                     shopifyProductId: 'dev-mock-product-hidden',
@@ -1374,7 +1375,7 @@ describe('Individual Program API Integration Tests', () => {
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2099-12-31'),
                     appliesToYear: 2098,
-                    name: 'Prog ID API Test Sale Ended Start Move',
+                    ...fixtureProgramName('Prog ID API Test Sale Ended Start Move'),
                     phase: 'RUNNING',
                     leadMentorId: leadId,
                     enrollmentStatus: 'CLOSED',
@@ -1409,7 +1410,7 @@ describe('Individual Program API Integration Tests', () => {
                     appliesToYear: 2026,
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2099-12-31'),
-                    name: 'Prog ID API Test Sale Ended Reopen',
+                    ...fixtureProgramName('Prog ID API Test Sale Ended Reopen'),
                     phase: 'RUNNING',
                     leadMentorId: leadId,
                     enrollmentStatus: 'CLOSED',
@@ -1442,7 +1443,7 @@ describe('Individual Program API Integration Tests', () => {
                     appliesToYear: 2026,
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2099-12-31'),
-                    name: 'Prog ID API Test Sale Ended Sysadmin',
+                    ...fixtureProgramName('Prog ID API Test Sale Ended Sysadmin'),
                     phase: 'RUNNING',
                     leadMentorId: leadId,
                     enrollmentStatus: 'CLOSED',
@@ -1471,7 +1472,7 @@ describe('Individual Program API Integration Tests', () => {
                     appliesToYear: 2026,
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2099-12-31'),
-                    name: 'Prog ID API Test Sale Ended Restock',
+                    ...fixtureProgramName('Prog ID API Test Sale Ended Restock'),
                     phase: 'RUNNING',
                     leadMentorId: leadId,
                     orgMemberPriceCents: 5000,
@@ -1523,18 +1524,18 @@ describe('Individual Program API Integration Tests', () => {
 
         beforeAll(async () => {
             const freeProgram = await prisma.program.create({
-                data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), name: 'Free Prog ID API Test', startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: leadId },
+                data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), ...fixtureProgramName('Free Prog ID API Test'), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: leadId },
             });
             freeProgramId = freeProgram.id;
 
             const pricedNoVariant = await prisma.program.create({
-                data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), name: 'Priced No Variant Prog ID API Test', startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: leadId, orgMemberPriceCents: 2500 },
+                data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), ...fixtureProgramName('Priced No Variant Prog ID API Test'), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: leadId, orgMemberPriceCents: 2500 },
             });
             pricedNoVariantProgramId = pricedNoVariant.id;
 
             const pricedWithVariant = await prisma.program.create({
                 data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'),
-                    name: 'Priced With Variant Prog ID API Test',
+                    ...fixtureProgramName('Priced With Variant Prog ID API Test'),
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2026-12-31'),
                     leadMentorId: leadId,
@@ -1768,7 +1769,7 @@ describe('Individual Program API Integration Tests', () => {
             leadBId = (await mk('pay-lead-b', hhB.id, true)).id;
             kidBId = (await mk('pay-kid-b', hhB.id)).id;
             programId = (await prisma.program.create({
-                data: { appliesToYear: 2026, name: 'Pay Status Prog ID API Test', startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), phase: 'RUNNING', leadMentorId: leadId },
+                data: { appliesToYear: 2026, ...fixtureProgramName('Pay Status Prog ID API Test'), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), phase: 'RUNNING', leadMentorId: leadId },
             })).id;
             await fixtureClient.programParticipant.createMany({
                 data: [
@@ -1860,7 +1861,7 @@ describe('Individual Program API Integration Tests', () => {
             kidId = (await fixtureClient.person.create({ data: { email: 'rosterage-kid-prog-id-api-test@example.com', name: 'Age Kid', householdId: hhId, dateOfBirth: new Date(Date.UTC(2014, 2, 2)) } })).id;
             unknownId = (await fixtureClient.person.create({ data: { email: 'rosterage-unknown-prog-id-api-test@example.com', name: 'Unknown Age Kid', householdId: hhId } })).id;
             programId = (await prisma.program.create({
-                data: { appliesToYear: 2026, name: 'Roster Age Prog ID API Test', startAt: new Date('2026-03-01'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
+                data: { appliesToYear: 2026, ...fixtureProgramName('Roster Age Prog ID API Test'), startAt: new Date('2026-03-01'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
             })).id;
             await fixtureClient.programParticipant.createMany({
                 data: [
@@ -1917,7 +1918,7 @@ describe('Individual Program API Integration Tests', () => {
                 data: { householdId: hhId, name: FLAGGED_NAME, phone: '555-0302', phoneDigits: '5550302', priority: 0, conflictParticipantId: parentInHhId, conflictedAt: new Date() },
             });
             programId = (await prisma.program.create({
-                data: { appliesToYear: 2026, name: 'Roster Contact Prog ID API Test', startAt: new Date('2026-03-01'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
+                data: { appliesToYear: 2026, ...fixtureProgramName('Roster Contact Prog ID API Test'), startAt: new Date('2026-03-01'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
             })).id;
             await fixtureClient.programParticipant.create({ data: { programId, personId: kidId, status: 'ACTIVE' } });
         });
@@ -1965,7 +1966,7 @@ describe('Individual Program API Integration Tests', () => {
             kid10Id = (await fixtureClient.person.create({ data: { email: 'age10-prog-id-api-test@example.com', name: 'Ten Year Canary', householdId: hhId, dateOfBirth: new Date(Date.UTC(2016, 0, 1)) } })).id;
             kid15Id = (await fixtureClient.person.create({ data: { email: 'age15-prog-id-api-test@example.com', name: 'Fifteen Year Canary', householdId: hhId, dateOfBirth: new Date(Date.UTC(2011, 0, 1)) } })).id;
             programId = (await prisma.program.create({
-                data: { appliesToYear: 2026, name: 'Age Recheck Prog ID API Test', startAt: new Date('2026-06-15'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
+                data: { appliesToYear: 2026, ...fixtureProgramName('Age Recheck Prog ID API Test'), startAt: new Date('2026-06-15'), endAt: new Date('2026-08-31'), phase: 'UPCOMING', leadMentorId: leadId },
             })).id;
             await fixtureClient.programParticipant.createMany({
                 data: [

@@ -368,7 +368,9 @@ describe('receipt runtime: Problems list dismissals', () => {
     type Wanted = { library: string; step: string; itemId: string; failedAt: Date };
     const dismissedAt = (rows: Wanted[]) =>
         jest.fn().mockImplementation(async ({ where }: { where: { OR: Wanted[] } }) =>
-            rows.filter((d) => where.OR.some((w) => w.library === d.library && w.step === d.step && w.itemId === d.itemId && w.failedAt.getTime() === d.failedAt.getTime())));
+            rows
+                .filter((d) => where.OR.some((w) => w.library === d.library && w.step === d.step && w.itemId === d.itemId && w.failedAt.getTime() === d.failedAt.getTime()))
+                .map((d) => ({ ...d, dismissedAt: CAPTURED })));
     const emails = [
         { id: '3', failedAt: CAPTURED, receivedAt: CAPTURED },
         { id: '7', failedAt: CAPTURED, receivedAt: CAPTURED },

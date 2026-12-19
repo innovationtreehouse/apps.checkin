@@ -14,6 +14,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { DENIAL_REVOKE_REASON } from '@/lib/membership/denial';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -92,7 +93,7 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         unrelatedTaId = (await approvedTrustedAdult(unrelatedLead.householdId, unrelatedLeadId, unrelatedAdult.id, 'Unrelated Adult')).id;
 
         const program = await prisma.program.create({
-            data: { name: `${TAG} Robotics`, startAt: new Date('2026-09-01'), endAt: new Date('2027-05-31'), appliesToYear: 2026, phase: 'RUNNING' },
+            data: { ...fixtureProgramName(`${TAG} Robotics`), startAt: new Date('2026-09-01'), endAt: new Date('2027-05-31'), appliesToYear: 2026, phase: 'RUNNING' },
         });
         programId = program.id;
         await fixtureClient.programParticipant.create({ data: { programId, personId: deniedChildId, status: 'ACTIVE' } });

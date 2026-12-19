@@ -19,6 +19,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { runExpirySweep } from '@/lib/trusted-adult/service';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({
@@ -83,7 +84,7 @@ describe('Trusted Adults API', () => {
         outsiderId = (await fixtureClient.person.create({ data: { name: 'Out', householdId: outsiderHh } })).id;
 
         // Program led by programLeadId with the family's child enrolled.
-        const prog = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Prog ${TAG}`, leadMentorId: programLeadId } });
+        const prog = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog ${TAG}`), leadMentorId: programLeadId } });
         programId = prog.id;
         await fixtureClient.programParticipant.create({ data: { programId, personId: childId, status: 'ACTIVE' } });
     });

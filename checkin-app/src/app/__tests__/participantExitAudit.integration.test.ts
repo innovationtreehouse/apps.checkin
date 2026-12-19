@@ -14,6 +14,7 @@ import { systemActor } from '@/lib/auditActor';
 import { DELETE } from '@/app/api/programs/[id]/participants/route';
 import { getServerSession } from 'next-auth/next';
 import type { TxClient } from "@/lib/db-client";
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -39,7 +40,7 @@ describe('participant exit and its audit commit together', () => {
         await wipe();
         personId = (await fixtureClient.person.create({ data: { email: `kid-${TAG}@example.com`, name: 'kid', household: { create: { name: TAG } } } })).id;
         programId = (await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2027-12-31'), name: TAG, maxParticipants: 10 },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2027-12-31'), ...fixtureProgramName(TAG), maxParticipants: 10 },
         })).id;
         await fixtureClient.programParticipant.create({ data: { programId, personId, status: 'ACTIVE', shopifyOrderId: '9001' } });
     });

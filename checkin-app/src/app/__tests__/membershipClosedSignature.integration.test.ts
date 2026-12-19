@@ -21,7 +21,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/contract/zohoClient', () => ({
     getAccessToken: jest.fn().mockResolvedValue('test-token'),
@@ -111,7 +111,7 @@ async function wipe() {
     const ids = households.map((h) => h.id);
     const processes = await prisma.orgMembershipProcess.findMany({ where: { orgMembership: { householdId: { in: ids } } }, select: { id: true } });
     await prisma.paymentException.deleteMany({ where: { processId: { in: processes.map((p) => p.id) } } });
-    await prisma.orgMembershipProcess.deleteMany({
+    await deleteProcessesWithDependents(fixtureClient, {
         where: { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }, { subjectPerson: { email: { contains: TAG } } }] },
     });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });

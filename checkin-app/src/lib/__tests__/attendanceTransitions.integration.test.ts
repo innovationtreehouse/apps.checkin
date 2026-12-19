@@ -12,6 +12,7 @@ import { findAssociatedEventAt, processVisitCheckout } from '@/lib/attendanceTra
 import { MAX_VISIT_MS } from '@/lib/visitTimes';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 const TAG = 'attendance-transitions-test';
 const HOUR = 60 * 60 * 1000;
@@ -24,7 +25,7 @@ describe('attendanceTransitions', () => {
 
     beforeAll(async () => {
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `AT Program ${TAG}`, enrollmentStatus: 'OPEN' },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`AT Program ${TAG}`), enrollmentStatus: 'OPEN' },
         });
         programId = program.id;
 

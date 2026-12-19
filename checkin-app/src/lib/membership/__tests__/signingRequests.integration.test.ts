@@ -7,7 +7,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { personActor, systemActor, type AuditActor } from '@/lib/auditActor';
 import type { OrgMembershipProcess, OrgMembershipProcessKind, Prisma, SigningRequest } from '@/generated/prisma/client';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 /**
  * The migration's copy of signing state into SigningRequest, extracted between its
@@ -56,7 +56,7 @@ async function wipe() {
         select: { id: true },
     })).map((p) => p.id);
     await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await prisma.signingRequest.deleteMany({
         where: { OR: [{ id: { in: processIds } }, { orgMembershipId: { in: membershipIds } }, { subjectPersonId: { in: people } }] },
     });

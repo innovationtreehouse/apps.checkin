@@ -12,6 +12,7 @@ import { certifyPaymentPlan } from '@/lib/membership/payment';
 import { POST as approve } from '../route';
 import { POST as refuse } from '../refuse/route';
 
+jest.mock('@/lib/membership/paymentRows');
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/membership/payment', () => ({
     ...jest.requireActual('@/lib/membership/payment'),

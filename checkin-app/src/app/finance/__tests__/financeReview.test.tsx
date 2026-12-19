@@ -9,15 +9,17 @@ let mockIsFinance = true;
 let mockReceiptLoads: Record<string, { data: unknown; error: string | null; status?: number }> = {};
 let mockExpenseLoads: Record<string, { data: unknown; error: string | null; status?: number }> = {};
 const mockReloadCounts = jest.fn();
-const mockReceiptLoad = jest.fn((path: string | null) => ({ data: null, error: null, ...(path === null ? {} : mockReceiptLoads[path]), reload: path === "/queue-counts" ? mockReloadCounts : jest.fn() }));
-const mockExpenseLoad = jest.fn((path: string | null) => ({ data: null, error: null, ...(path === null ? {} : mockExpenseLoads[path]), reload: jest.fn() }));
+const mockReloadReceipts = jest.fn();
+const mockReloadExpenses = jest.fn();
+const mockReceiptLoad = jest.fn((path: string | null) => ({ data: null, error: null, ...(path === null ? {} : mockReceiptLoads[path]), reload: path === "/queue-counts" ? mockReloadCounts : mockReloadReceipts }));
+const mockExpenseLoad = jest.fn((path: string | null) => ({ data: null, error: null, ...(path === null ? {} : mockExpenseLoads[path]), reload: mockReloadExpenses }));
 
 jest.mock("next/navigation", () => ({
   useSearchParams: () => mockSearch,
   useRouter: () => ({ push: jest.fn(), replace: mockReplace }),
 }));
 const mockShow = jest.fn();
-jest.mock("@mantine/notifications", () => ({ notifications: { show: (...args: unknown[]) => mockShow(...args), update: jest.fn() } }));
+jest.mock("@mantine/notifications", () => ({ notifications: { show: (...args: unknown[]) => mockShow(...args), update: jest.fn(), hide: jest.fn() } }));
 jest.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: 2, isFinance: mockIsFinance, isBoardMember: !mockIsFinance } } }) }));
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
@@ -246,7 +248,7 @@ describe("the receipt tabs", () => {
     expect(screen.queryByText("Couldn't load the part-mapping apply-failed count")).not.toBeInTheDocument();
   });
 
-  it("shows a failed receipt count load as a chip that stays up, naming the route, never inline", () => {
+  it("shows a failed receipt count load as a chip that stays up, naming the route, never the raw error", () => {
     mockReceiptLoads["/queue-counts"] = { data: null, error: "Internal Server Error", status: 500 };
     wrap();
     expect(mockShow).toHaveBeenCalledWith(expect.objectContaining({
@@ -340,7 +342,7 @@ describe("the expense tabs", () => {
 });
 
 describe("load failures", () => {
-  it("shows a failed expense count load as a chip that stays up, naming the route, never inline", () => {
+  it("shows a failed expense count load as a chip that stays up, naming the route, never the raw error", () => {
     mockExpenseLoads["/finance-queue/counts"] = { data: null, error: "Internal Server Error", status: 500 };
     wrap();
     expect(mockShow).toHaveBeenCalledWith(expect.objectContaining({
@@ -363,6 +365,33 @@ describe("load failures", () => {
       autoClose: false,
     }));
     expect(screen.queryByText(/Internal Server Error/)).not.toBeInTheDocument();
+  });
+
+  it("ends Loading… when the counts fail with no ?queue=, and Retry reloads them", () => {
+    mockReceiptLoads["/queue-counts"] = { data: null, error: "Internal Server Error", status: 500 };
+    wrap();
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    expect(screen.getByText("Couldn't load the receipt tab counts")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mockReloadCounts).toHaveBeenCalled();
+  });
+
+  it("offers Retry on a receipt tab that fails to load", () => {
+    mockSearch = new URLSearchParams("queue=financial_review");
+    mockReceiptLoads["?state=financial_review"] = { data: null, error: "Internal Server Error", status: 500 };
+    wrap();
+    expect(screen.getByText("GET /api/receipts?state=financial_review failed on the server (HTTP 500); the server log names the cause under that route.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mockReloadReceipts).toHaveBeenCalled();
+  });
+
+  it("offers Retry on an expense tab that fails to load", () => {
+    mockSearch = new URLSearchParams("queue=expenses");
+    mockExpenseLoads["/finance-queue?tab=expenses"] = { data: null, error: "Forbidden" };
+    wrap();
+    expect(screen.getByText("Couldn't load the Expenses tab")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mockReloadExpenses).toHaveBeenCalled();
   });
 
   it("passes a refusal's own words through", () => {

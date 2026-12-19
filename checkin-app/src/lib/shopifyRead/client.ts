@@ -506,12 +506,15 @@ export async function orderLegacyIdsPresent(legacyIds: string[]): Promise<Set<st
     return new Set(rows.flatMap((r) => (r.legacyId === null ? [] : [r.legacyId])));
 }
 
+/** The Shopify Payments balance-transaction types that open or settle a dispute. */
+const DISPUTE_TXN_TYPES = ["DISPUTE_WITHDRAWAL", "DISPUTE_REVERSAL", "CHARGEBACK_HOLD", "CHARGEBACK_HOLD_RELEASE"];
+
 /**
- * Chargeback/dispute balance transactions per order, among the given GIDs; an order
- * with none is absent. Shopify Payments surfaces a dispute as a signed balance
- * transaction whose `type` names the dispute — this distinguishes a chargeback
- * (CRITICAL) from an ordinary refund, and a rising count is a new dispute event.
- * Case-insensitive match so 'dispute'/'chargeback'/'adjustment' variants all match.
+ * Disputes still open or lost per order, among the given GIDs; an order with none is
+ * absent. A dispute withdraws the disputed amount (DISPUTE_WITHDRAWAL) or holds it
+ * (CHARGEBACK_HOLD); a won dispute returns it (DISPUTE_REVERSAL, CHARGEBACK_HOLD_RELEASE).
+ * An order counts while its withdrawals are not returned in full or a hold is unreleased.
+ * The count is the disputes opened, so a rising count is a new dispute.
  * Only API-synced disputes on real, API-synced orders count.
  */
 export async function orderDisputeCounts(orderGids: string[]): Promise<Map<string, number>> {
@@ -519,19 +522,23 @@ export async function orderDisputeCounts(orderGids: string[]): Promise<Map<strin
     const db = await getClient();
     if (!db) return new Map();
     const txns = await db.shopBalanceTransaction.findMany({
-        where: {
-            orderGid: { in: orderGids },
-            AND: [apiSource()],
-            OR: [
-                { type: { contains: "dispute", mode: "insensitive" } },
-                { type: { contains: "chargeback", mode: "insensitive" } },
-            ],
-        },
-        select: { orderGid: true },
+        where: { orderGid: { in: orderGids }, AND: [apiSource()], type: { in: DISPUTE_TXN_TYPES } },
+        select: { orderGid: true, type: true, amountCents: true },
     });
+    const byOrder = new Map<string, { withdrawals: number; withdrawnNet: number; holds: number; releases: number }>();
+    for (const { orderGid, type, amountCents } of txns) {
+        if (orderGid === null) continue;
+        const t = byOrder.get(orderGid) ?? { withdrawals: 0, withdrawnNet: 0, holds: 0, releases: 0 };
+        if (type === "DISPUTE_WITHDRAWAL") t.withdrawals++;
+        if (type === "DISPUTE_WITHDRAWAL" || type === "DISPUTE_REVERSAL") t.withdrawnNet += amountCents;
+        if (type === "CHARGEBACK_HOLD") t.holds++;
+        if (type === "CHARGEBACK_HOLD_RELEASE") t.releases++;
+        byOrder.set(orderGid, t);
+    }
     const counts = new Map<string, number>();
-    for (const { orderGid } of txns) {
-        if (orderGid !== null) counts.set(orderGid, (counts.get(orderGid) ?? 0) + 1);
+    for (const [gid, t] of byOrder) {
+        const outstanding = (t.withdrawals > 0 && t.withdrawnNet < 0) || t.holds > t.releases;
+        if (outstanding) counts.set(gid, Math.max(t.withdrawals, t.holds));
     }
     if (counts.size === 0) return counts;
     const real = await db.shopOrder.findMany({

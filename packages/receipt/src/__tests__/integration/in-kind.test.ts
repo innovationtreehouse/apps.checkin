@@ -143,6 +143,23 @@ describeDb("in-kind mark and donor (X13)", () => {
     expect(row).toMatchObject({ isInKind: false, donorFirstName: null, donorSync: "synced" });
   });
 
+  it.each([
+    ["discarding", (id: string) => receiptService.discard(id, "submitter")],
+    [
+      "rejecting",
+      (id: string) => {
+        actAs(FINANCE);
+        return receiptService.rejectFinancial(id, "not ours");
+      },
+    ],
+  ])("%s an in-kind receipt sends withdrawInKind and drops the donor names", async (_, end) => {
+    const r = await uploadRead(textFile(), "text/plain", { details: badMath(), isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } });
+    await end(r.id);
+    expect(ports.calls.withdrawals).toEqual([{ orgId: TEST_ORG_ID, receiptId: r.id, seq: 1 }]);
+    const row = await db.receipt.findUniqueOrThrow({ where: { id: r.id } });
+    expect(row).toMatchObject({ isInKind: false, donorFirstName: null, donorLastName: null, donorSync: "synced" });
+  });
+
   it("refuses the mark on a receipt already in QuickBooks", async () => {
     const { results } = await importReceipts([
       {

@@ -198,13 +198,14 @@ describeDb("the person reimbursed confirms, not the uploader", () => {
     expect(await receiptService.listConfirmations()).toEqual([]);
   });
 
-  it("a reimbursee whose membership lapsed confirms their own receipt; confirming grants nothing else", async () => {
+  it("a reimbursee whose membership lapsed confirms their own receipt and reads it; confirming grants no change", async () => {
     const id = await uploadFor(LAPSED.id);
     actAs(LAPSED);
     expect(await receiptService.listConfirmations()).toEqual([expect.objectContaining({ id })]);
     await receiptService.confirmAsReimbursee(id);
     expect(ports.calls.pushes[0].submitterConfirmation).toMatchObject({ confirmedByPersonId: LAPSED.id });
-    await expect(receiptService.get(id, "submitter")).rejects.toMatchObject({ status: 404 });
+    expect(await receiptService.get(id, "submitter")).toMatchObject({ id, reimburseePersonId: LAPSED.id });
+    await expect(receiptService.discard(id, "submitter")).rejects.toMatchObject({ status: 404 });
   });
 
   it("an unrelated person neither lists nor confirms it", async () => {

@@ -17,12 +17,12 @@ export const dynamic = "force-dynamic";
 export const GET = handler("GET /api/trusted-adults/operational", async ({ auth }) => {
     if (auth.type !== "session") throw unauthorized();
     const u = auth.user;
-    const privileged = u.isSysadmin || u.isBoardMember || u.isKeyholder;
+    const isSysAdminBoardOrKeyholder = u.isSysadmin || u.isBoardMember || u.isKeyholder;
 
     const authorized = authorizedReview(new Date());
     const where: Prisma.TrustedAdultWhereInput = { household: { archivedAt: null }, reviews: { some: authorized } };
 
-    if (!privileged) {
+    if (!isSysAdminBoardOrKeyholder) {
         // Program leads: households of children enrolled in programs they lead or core-vol.
         const led = await prisma.program.findMany({
             where: { leadMentorId: u.id },

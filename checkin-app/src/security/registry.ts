@@ -975,8 +975,9 @@ defineRoute({
 
 // The needs-to-re-sign list on the membership compliance page: households and
 // adults whose membership signature this cycle is below the minimum. It sits
-// with the compliance page's other lists, sysadmin-or-board. Names, versions and
-// whether a request is open; no contact detail, as the Board follows up in person.
+// with the compliance page's other lists, sysadmin-or-board. Names, versions,
+// whether a request is open and its process id, which the Board's "Record paper
+// signature" posts; no contact detail, as the Board follows up in person.
 defineRoute({
     endpoint: 'GET /api/membership-audit/agreement-resign',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },

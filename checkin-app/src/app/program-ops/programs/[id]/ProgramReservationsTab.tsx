@@ -15,6 +15,7 @@ type Candidate = { personId: number; name: string | null; previousStatus: string
 type Administrator = { personId: number; person: { name: string | null; email?: string | null } };
 type ReservationBatch = { reserved: number; confirmationDeadline: string | null; insideReminderWindow: boolean };
 type StaffedRun = { id: number; name: string; phase: string; reservationsEnabled: boolean; confirmationDeadline: string | null };
+type StaffedRuns = { Program: StaffedRun[]; ProgramReservationSetup: { programId: number; remindersSaved: boolean }[] };
 
 const RESERVABLE = new Set(['eligible', 'membership']);
 
@@ -306,9 +307,10 @@ function MoveReservation({ programId, personId, name, reload }: {
   const [saving, setSaving] = useState(false);
   const opened = useRef(false);
   const moveButton = useRef<HTMLButtonElement>(null);
-  const { data, error, reload: reloadRuns } = useLoad<{ programs: StaffedRun[] }>(open ? '/api/programs/reservation-staffed' : null);
+  const { data, error, reload: reloadRuns } = useLoad<{ programs: StaffedRuns }>(open ? '/api/programs/reservation-staffed' : null);
   const today = useOrgTime().today().getTime();
-  const runs = (data?.programs ?? []).filter((r) => r.reservationsEnabled && String(r.id) !== programId
+  const saved = new Set(data?.programs.ProgramReservationSetup.filter((s) => s.remindersSaved).map((s) => s.programId));
+  const runs = (data?.programs.Program ?? []).filter((r) => r.reservationsEnabled && saved.has(r.id) && String(r.id) !== programId
     && r.confirmationDeadline !== null && new Date(r.confirmationDeadline).getTime() > today);
 
   useEffect(() => {

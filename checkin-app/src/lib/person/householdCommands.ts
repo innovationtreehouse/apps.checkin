@@ -5,12 +5,12 @@
  * locks, the transaction, the audit row and every follow-on.
  */
 import type { Prisma } from "@/generated/prisma/client";
-import type { DbClient, TxClient } from "@/lib/db-client";
+import type { TxClient } from "@/lib/db-client";
 import { ownedDelegate } from "@/lib/lifecycle/machine";
 import { mintPersonId } from "@/lib/person/mintId";
 
 /** The one writer of a person's household. */
-const people = (db: DbClient) => ownedDelegate(db, "Person");
+const people = (tx: TxClient) => ownedDelegate(tx, "Person");
 
 /** A new person's columns, without the id the command mints, the household it places them in, or a check date. */
 export type NewPersonData = Omit<Prisma.PersonUncheckedCreateInput, "id" | "householdId" | "lastBackgroundCheck">;
@@ -38,11 +38,11 @@ export async function moveToHousehold(tx: TxClient, personId: number, from: numb
     return count;
 }
 
-/** Runs after a person is deleted, on the delete's client. No rule acts on it yet. */
-async function afterPersonDeleted(): Promise<void> {}
+/** Runs after a person is deleted. No rule acts on it yet. */
+function afterPersonDeleted(): void {}
 
 /** Deletes person `personId`, which takes them out of their household. */
-export async function deletePerson(db: DbClient, personId: number): Promise<void> {
-    await people(db).delete({ where: { id: personId } });
-    await afterPersonDeleted();
+export async function deletePerson(tx: TxClient, personId: number): Promise<void> {
+    await people(tx).delete({ where: { id: personId } });
+    afterPersonDeleted();
 }

@@ -15,7 +15,7 @@ import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
  *   refunds/create        → REFUND
  *   orders/cancelled      → CANCELLED
  *   disputes/create       → CHARGEBACK (critical)
- *   disputes/update       → CHARGEBACK
+ *   disputes/update       → CHARGEBACK, unless the dispute is won
  *
  * Each maps the affected Shopify order id to the membership process / program
  * enrollment it activated and raises a PaymentException (board decides — we never
@@ -29,6 +29,8 @@ interface ReversalPayload {
     // orders/cancelled: the order object → id. refunds/create: the refund's id. refunds/create & disputes/*: order_id.
     id?: number | string;
     order_id?: number | string;
+    // disputes/* only: needs_response, under_review, charge_refunded, accepted, won or lost.
+    status?: string;
     // refunds/create only.
     refund_line_items?: {
         quantity?: number;
@@ -89,7 +91,10 @@ export const POST = withWebhook({ provider: "shopify", verify: (req, rawBody) =>
     const orderId = topic === "orders/cancelled" ? payload.id : payload.order_id;
 
     let outcome: string;
-    if (!kind) {
+    if (topic === "disputes/update" && payload.status === "won") {
+        outcome = `${topic}: dispute on order ${orderId ?? "unknown"} won — nothing raised`;
+        logger.info(`[SHOPIFY REVERSAL] ${outcome}`);
+    } else if (!kind) {
         outcome = `unhandled topic ${topic} — ignored`;
         logger.info(`[SHOPIFY REVERSAL] ${outcome}`);
     } else if (orderId == null) {

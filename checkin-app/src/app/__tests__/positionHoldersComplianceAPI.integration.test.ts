@@ -17,6 +17,7 @@ import { checkValidFromForYear, type PositionHolderRow } from '@/lib/membership/
 import { liveMembershipYear } from '@/lib/programYear';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -70,9 +71,9 @@ describe('compliance report: positionHolders', () => {
 
         const startAt = new Date(Date.now() - 30 * DAY);
         const endAt = new Date(Date.now() + 365 * DAY);
-        const program = await prisma.program.create({ data: { name: `This year ${TAG}`, appliesToYear: liveYear, startAt, endAt } });
-        const nextYear = await prisma.program.create({ data: { name: `Next year ${TAG}`, appliesToYear: liveYear + 1, startAt, endAt, leadMentorId: await person('leader', { lastBackgroundCheck: validFrom }) } });
-        const ended = await prisma.program.create({ data: { name: `Ended ${TAG}`, appliesToYear: liveYear, startAt: new Date(Date.now() - 60 * DAY), endAt: new Date(Date.now() - 2 * DAY) } });
+        const program = await prisma.program.create({ data: { ...fixtureProgramName(`This year ${TAG}`), appliesToYear: liveYear, startAt, endAt } });
+        const nextYear = await prisma.program.create({ data: { ...fixtureProgramName(`Next year ${TAG}`), appliesToYear: liveYear + 1, startAt, endAt, leadMentorId: await person('leader', { lastBackgroundCheck: validFrom }) } });
+        const ended = await prisma.program.create({ data: { ...fixtureProgramName(`Ended ${TAG}`), appliesToYear: liveYear, startAt: new Date(Date.now() - 60 * DAY), endAt: new Date(Date.now() - 2 * DAY) } });
 
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: await person('volunteer') } });
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: await person('core', { lastBackgroundCheck: validFrom }), isCore: true } });

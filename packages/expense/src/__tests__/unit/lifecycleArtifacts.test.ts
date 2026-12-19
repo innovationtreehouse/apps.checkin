@@ -1,0 +1,16 @@
+/** The expense machine's checked-in artifact matches a fresh render; `UPDATE_ARTIFACTS=1` rewrites it. */
+import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { renderMachineArtifact } from "@checkin/lifecycle";
+import { describe, expect, it } from "vitest";
+import { EXPENSE_SPEC } from "../../workflows/expense.artifacts";
+
+const path = fileURLToPath(new URL(`../../../../../docs/generated/lifecycle/${EXPENSE_SPEC.name}.md`, import.meta.url));
+
+describe("expense lifecycle artifact", () => {
+  it("is current", () => {
+    const fresh = renderMachineArtifact(EXPENSE_SPEC);
+    if (process.env.UPDATE_ARTIFACTS === "1") writeFileSync(path, fresh, "utf8");
+    expect(readFileSync(path, "utf8")).toBe(fresh);
+  });
+});

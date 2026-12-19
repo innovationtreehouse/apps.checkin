@@ -1,166 +1,60 @@
 /**
- * Workflow state machine and its invariants.
- *
- * Every state mutation in the app is gated by these invariants
- * (assertLegalTransition / assertExpectedState). Tests cover both legal branches
- * (guards routing to the right next state) and illegal transitions that MUST
- * throw, which is what prevents an expense from skipping or repeating a stage.
+ * The expense machine's routing and its refusals. Tests cover the routers' branches (the facts
+ * picking the right next state) and the moves the machine has no edge for, which is what stops an
+ * expense skipping or repeating a stage.
  */
 import { describe, it, expect } from "vitest";
-import { createActor } from "xstate";
-import { expenseMachine } from "../../workflows/expense.machine";
-import {
-  assertLegalTransition,
-  assertExpectedState,
-  isLegalTransition,
-  legalEventTypes,
-  isTerminalState,
-} from "../../workflows/expense.invariants";
+import { route } from "@checkin/lifecycle";
+import { expenseMachine, FINAL_STATES, type ExpenseMove } from "../../workflows/expense.machine";
+import { allApprovalsTerminal, capitalReviewSubmitted, flowStarted } from "../../workflows/expense.routing";
 
-/** Drive the machine from `initial` through a sequence of events; return state. */
-function run(events: Parameters<typeof expenseMachine.transition>[1][]): string {
-  const actor = createActor(expenseMachine).start();
-  for (const e of events) actor.send(e);
-  const value = actor.getSnapshot().value;
-  actor.stop();
-  return String(value);
-}
+const to = (event: ExpenseMove) => expenseMachine.events[event].to;
+const leaves = (state: string, event: ExpenseMove) => expenseMachine.events[event].from.some((s) => s === state);
 
-describe("expense machine — guard-driven branching", () => {
-  it("routes resolved owners straight to owner_approval", () => {
-    expect(run([{ type: "FLOW_STARTED", allOwnersResolved: true }])).toBe("owner_approval");
+describe("expense machine — routed branching", () => {
+  it("routes resolved owners straight to owner_approval, unresolved to assign_ownership", () => {
+    expect(to(route(flowStarted, "pending", { allOwnersResolved: true }))).toBe("owner_approval");
+    expect(to(route(flowStarted, "pending", { allOwnersResolved: false }))).toBe("assign_ownership");
   });
 
-  it("routes unresolved owners to assign_ownership", () => {
-    expect(run([{ type: "FLOW_STARTED", allOwnersResolved: false }])).toBe("assign_ownership");
-  });
-
-  it("routes capital expenses into capital_review after approval", () => {
-    expect(
-      run([
-        { type: "FLOW_STARTED", allOwnersResolved: true },
-        { type: "ALL_APPROVALS_TERMINAL", hasCapital: true, anyRejected: false },
-      ]),
-    ).toBe("capital_review");
-  });
-
-  it("skips capital_review straight to qb_pending when no capital", () => {
-    expect(
-      run([
-        { type: "FLOW_STARTED", allOwnersResolved: true },
-        { type: "ALL_APPROVALS_TERMINAL", hasCapital: false, anyRejected: false },
-      ]),
-    ).toBe("qb_pending");
-  });
-
-  it("routes to the rejected terminal state when any approval is rejected", () => {
-    expect(
-      run([
-        { type: "FLOW_STARTED", allOwnersResolved: true },
-        { type: "ALL_APPROVALS_TERMINAL", hasCapital: false, anyRejected: true },
-      ]),
-    ).toBe("rejected");
-  });
-
-  it("anyRejected wins over hasCapital — a rejected line refuses the whole expense", () => {
-    expect(
-      run([
-        { type: "FLOW_STARTED", allOwnersResolved: true },
-        { type: "ALL_APPROVALS_TERMINAL", hasCapital: true, anyRejected: true },
-      ]),
-    ).toBe("rejected");
+  it("routes owner approval's end by rejection, then capital", () => {
+    const end = (anyRejected: boolean, hasCapital: boolean) => to(route(allApprovalsTerminal, "owner_approval", { anyRejected, hasCapital }));
+    expect(end(false, true)).toBe("capital_review");
+    expect(end(false, false)).toBe("qb_pending");
+    expect(end(true, false)).toBe("rejected");
+    expect(end(true, true)).toBe("rejected");
   });
 
   it("requires depreciation only when capital items remain", () => {
-    expect(
-      run([
-        { type: "FLOW_STARTED", allOwnersResolved: true },
-        { type: "ALL_APPROVALS_TERMINAL", hasCapital: true, anyRejected: false },
-        { type: "CAPITAL_REVIEW_SUBMITTED", hasCapitalItems: true },
-      ]),
-    ).toBe("set_depreciation_cycle");
-  });
-
-  it("reaches the terminal qb_complete via the full happy path", () => {
-    expect(
-      run([
-        { type: "FLOW_STARTED", allOwnersResolved: true },
-        { type: "ALL_APPROVALS_TERMINAL", hasCapital: true, anyRejected: false },
-        { type: "CAPITAL_REVIEW_SUBMITTED", hasCapitalItems: true },
-        { type: "DEPRECIATION_SET" },
-        { type: "QB_COMPLETE" },
-      ]),
-    ).toBe("qb_complete");
+    expect(to(route(capitalReviewSubmitted, "capital_review", { hasCapitalItems: true }))).toBe("set_depreciation_cycle");
+    expect(to(route(capitalReviewSubmitted, "capital_review", { hasCapitalItems: false }))).toBe("qb_pending");
+    expect(to("setDepreciation")).toBe("qb_pending");
   });
 
   it("models the hold/resolve loop in QB processing", () => {
-    expect(
-      run([
-        { type: "FLOW_STARTED", allOwnersResolved: true },
-        { type: "ALL_APPROVALS_TERMINAL", hasCapital: false, anyRejected: false },
-        { type: "HOLDS_CREATED" },
-      ]),
-    ).toBe("qb_on_hold");
-    expect(
-      run([
-        { type: "FLOW_STARTED", allOwnersResolved: true },
-        { type: "ALL_APPROVALS_TERMINAL", hasCapital: false, anyRejected: false },
-        { type: "HOLDS_CREATED" },
-        { type: "HOLDS_RESOLVED" },
-      ]),
-    ).toBe("qb_pending");
+    expect(leaves("qb_pending", "holdsCreated") && to("holdsCreated")).toBe("qb_on_hold");
+    expect(leaves("qb_on_hold", "holdsResolved") && to("holdsResolved")).toBe("qb_pending");
   });
 });
 
-describe("invariants — legal vs illegal transitions", () => {
-  it("accepts a legal transition", () => {
-    expect(() =>
-      assertLegalTransition("pending", { type: "FLOW_STARTED", allOwnersResolved: true }),
-    ).not.toThrow();
-  });
-
-  it("throws on an event the current state does not accept", () => {
-    expect(() =>
-      assertLegalTransition("pending", { type: "QB_COMPLETE" }),
-    ).toThrow();
-  });
-
-  it("throws when the resulting state is not the expected one", () => {
-    expect(() =>
-      assertExpectedState(
-        "pending",
-        { type: "FLOW_STARTED", allOwnersResolved: false },
-        { hasCapital: false },
-        "owner_approval", // actually routes to assign_ownership
-      ),
-    ).toThrow();
-  });
-
-  it("reports legal event types per state", () => {
-    expect(isLegalTransition("qb_pending", "QB_ERROR")).toBe(true);
-    expect(isLegalTransition("qb_pending", "FLOW_STARTED")).toBe(false);
-    expect(legalEventTypes("owner_approval")).toContain("ALL_APPROVALS_TERMINAL");
+describe("expense machine — legal vs illegal moves", () => {
+  it("refuses an event the state does not leave by", () => {
+    expect(leaves("pending", "qbComplete")).toBe(false);
+    expect(leaves("qb_pending", "qbError")).toBe(true);
+    expect(() => route(flowStarted, "qb_pending", { allOwnersResolved: true })).toThrow();
   });
 
   it("returns an expense in a QuickBooks step to owner approval when an approval reopens", () => {
-    for (const state of ["qb_pending", "qb_on_hold", "qb_error"]) {
-      expect(isLegalTransition(state, "APPROVAL_REOPENED")).toBe(true);
-    }
-    expect(
-      run([
-        { type: "FLOW_STARTED", allOwnersResolved: true },
-        { type: "ALL_APPROVALS_TERMINAL", hasCapital: false, anyRejected: false },
-        { type: "APPROVAL_REOPENED" },
-      ]),
-    ).toBe("owner_approval");
+    for (const state of ["qb_pending", "qb_on_hold", "qb_error"]) expect(leaves(state, "reopenApproval")).toBe(true);
+    expect(to("reopenApproval")).toBe("owner_approval");
     for (const state of ["pending", "assign_ownership", "owner_approval", "capital_review", "set_depreciation_cycle", "qb_complete", "qb_skipped", "rejected"]) {
-      expect(isLegalTransition(state, "APPROVAL_REOPENED")).toBe(false);
+      expect(leaves(state, "reopenApproval")).toBe(false);
     }
   });
 
-  it("recognizes the terminal state", () => {
-    expect(isTerminalState("qb_complete")).toBe(true);
-    expect(isTerminalState("rejected")).toBe(true);
-    expect(isTerminalState("qb_pending")).toBe(false);
+  it("never leaves a final state", () => {
+    for (const state of FINAL_STATES) {
+      expect(Object.values(expenseMachine.events).some((spec) => spec.from.some((s) => s === state))).toBe(false);
+    }
   });
 });

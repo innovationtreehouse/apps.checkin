@@ -10,6 +10,7 @@ import { liveYearRenewalBar, type RenewalBar } from "@/lib/membership/grant";
 import { isMembershipLapsed } from "@/lib/membership/lapsed";
 import { membershipValidThrough } from "@/lib/orgMembership";
 import { orgToday } from "@/lib/appSettings";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 export type RenewalOffer = {
     /** A lead may open the renewal now. */
@@ -103,6 +104,7 @@ async function openUnderLock(orgMembershipId: number, householdId: number, userI
             if (open.some((p) => p.status === "BLOCKED")) return "blocked";
             if (open.length > 0) return "open";
             const process = await tx.orgMembershipProcess.create({ data: { orgMembershipId, kind: "RENEWAL", status: "PENDING_RENEWAL", membershipYear } });
+            await copySigningToRequests(tx, [process.id]);
             await refreshCheckGates(tx, [householdId]);
             await tx.auditLog.create({
                 data: {

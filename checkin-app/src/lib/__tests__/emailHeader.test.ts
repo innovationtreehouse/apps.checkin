@@ -15,6 +15,7 @@ describe('isValidEmailHeader', () => {
         '@no-local.org',
         'spaces in@addr.org',
         'Name <not-an-email>',
+        'Name <a@b.c>',
     ])('rejects %s', (v) => expect(isValidEmailHeader(v)).toBe(false));
 });
 

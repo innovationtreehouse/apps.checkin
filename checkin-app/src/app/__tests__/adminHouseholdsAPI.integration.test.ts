@@ -15,7 +15,8 @@ import { bgValidUntilBoundary } from '@/lib/membership/renewal';
 import { membershipYearOf } from '@/lib/programYear';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -126,7 +127,7 @@ describe('Admin Households API Integration Tests', () => {
         // Enroll the household-2 member in a program so the single-household
         // (?id=) branch has an enrollment to surface for the detail view.
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Households API Test Program' }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Households API Test Program') }
         });
         testProgramId = program.id;
         await fixtureClient.programParticipant.create({
@@ -142,7 +143,7 @@ describe('Admin Households API Integration Tests', () => {
         await prisma.program.deleteMany({
             where: { id: testProgramId }
         });
-        await prisma.orgMembershipProcess.deleteMany({
+        await deleteProcessesWithDependents(fixtureClient, {
             where: { orgMembership: { householdId: { in: [testHousehold1Id, testHousehold2Id] } } }
         });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: [testHousehold1Id, testHousehold2Id] } });

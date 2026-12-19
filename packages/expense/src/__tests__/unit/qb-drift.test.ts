@@ -2,7 +2,8 @@
 import { describe, it, expect } from "vitest";
 import { qbKey, type QboBill } from "@checkin/quickbooks";
 import { todaysSlice } from "@checkin/quickbooks";
-import { baselineOf, driftOf, observedOf, type PostedEntry } from "../../lib/expense-qb-drift";
+import { baselineOf, driftOf, expectedEntryOf, observedOf, type PostedEntry } from "../../lib/expense-qb-drift";
+import { postedValues } from "../../lib/flags";
 
 const key = qbKey("expense", "e1");
 const posted: PostedEntry = { key, amountCents: 1000, accounts: ["60", "61"], vendorId: "77" };
@@ -83,6 +84,27 @@ describe("observedOf", () => {
     const classed = entry({ Line: [classedLine] });
     const plain = entry({ Line: [line(10, "62")] });
     expect(observedOf(classed, ["accounts"])).toBe(observedOf(plain, ["accounts"]));
+  });
+});
+
+describe("expectedEntryOf", () => {
+  const expense = { id: "e1", qbMatchState: "CREATED", qbTxnEntity: "Bill", qbVendorId: "77", receiptDate: "2026-09-10", qbMatchBaseline: null };
+  const lineOf = (totalPriceCents: number, qbAccountId: string | null) =>
+    ({ totalPriceCents, allocatedTaxCents: null, allocatedShippingCents: null, allocatedDiscountCents: null, qbAccountId });
+
+  it("a created expense expects what the drain posted, its date included", () => {
+    expect(expectedEntryOf(expense, [lineOf(300, "61"), lineOf(700, "60")])).toEqual({ ...posted, accounts: ["61", "60"], txnDate: "2026-09-10" });
+  });
+
+  it("skips the accounts when a line has none, and expects nothing of an expense not in QuickBooks", () => {
+    expect(expectedEntryOf(expense, [lineOf(1000, null)])?.accounts).toBeUndefined();
+    expect(expectedEntryOf({ ...expense, qbMatchState: "UNMATCHED" }, [])).toBeNull();
+  });
+
+  it("a re-dated entry drifts on its date alone, and the Posted column shows the posted date", () => {
+    const expected = expectedEntryOf(expense, [lineOf(300, "61"), lineOf(700, "60")]);
+    expect(expected && driftOf(expected, entry({ TxnDate: "2026-09-11" }))).toEqual(["date"]);
+    expect(postedValues(expected).date).toBe("2026-09-10");
   });
 });
 

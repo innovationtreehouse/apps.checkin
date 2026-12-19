@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import type { MembershipPaymentKind } from "@/generated/prisma/client";
 import { ServiceError } from "@checkin/component-kit";
 import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
@@ -13,7 +14,7 @@ import { variantSaleState, type VariantSaleState } from "@/lib/shopify/products"
 import { HOUSEHOLD, raiseDeniedHouseholdActivity, stampMemberSinceOnJoin, type HouseholdStatus } from "@/lib/membership/householdStatus";
 import { HOUSEHOLD_CHANGED } from "@/lib/membership/grantRefusals";
 import { apply } from "@/lib/lifecycle/machine";
-import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
+import { isOrderReversed, lockOrderReversal, orderReversalRecordedAt } from "@/lib/finance/reconcile/exceptions";
 import { recordUnreportedReversal } from "@/lib/finance/reconcile/liveOrder";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { endedPaymentPlanYearRefusal, membershipYearEnded, membershipYearLabel } from "@/lib/programYear";
@@ -23,6 +24,7 @@ import { lockProcessRows } from "@/lib/lockOrder";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from "@/lib/household/leads";
+import { closePlanRequest, lockOpenPlanRequests, paymentRowForOrder, recordNonPayingRow, recordPayingRow } from "@/lib/membership/paymentRows";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
 const settleModule = () => import("@/lib/membership/settleHouseholdBg");
@@ -251,6 +253,9 @@ async function settle(
             ? await tx.$queryRaw<{ householdId: number; status: HouseholdStatus }[]>`SELECT "householdId", status FROM "OrgMembership" WHERE id = ${ref.orgMembershipId} FOR UPDATE`
             : [];
         await lockProcessRows(tx, [processId]);
+        await lockOpenPlanRequests(tx, processId);
+        // The order's lock before the late-notice guard: one order named by two applications is recorded once.
+        if (opts.shopifyOrderId) await lockOrderReversal(tx, opts.shopifyOrderId);
         const found = await tx.orgMembershipProcess.findUnique({ where: { id: processId } });
         if (!found) throw new PaymentError("not_found", "Application not found.");
         const process = asHouseholdProcess(found);
@@ -288,13 +293,28 @@ async function settle(
             }
         }
 
+        // The late-notice guard reads both the application's order and the payment rows.
         if (opts.shopifyOrderId && process.shopifyOrderId === opts.shopifyOrderId) return { outcome: "noop" as const };
+        const recorded = opts.shopifyOrderId ? await paymentRowForOrder(tx, opts.shopifyOrderId) : null;
+        if (recorded) {
+            // Money a denied household is owed back goes to the Board again on a retried notice.
+            const owedHere = recorded.processId === processId && !recorded.paying && recorded.refundOwedAt !== null;
+            return owedHere && membership.status === "DENIED"
+                ? { outcome: "denied" as const, householdId: membership.householdId }
+                : { outcome: "noop" as const };
+        }
         if (opts.shopifyOrderId && (await isOrderReversed(tx, opts.shopifyOrderId))) return { outcome: "refunded" as const };
+        const now = new Date();
+        const paidYear = appliesToYear ?? appliedForYear;
         // DENIED before "already paid": any money reaching a denied household goes to the Board as DENIED activity.
-        if (membership.status === "DENIED") return { outcome: "denied" as const, householdId: membership.householdId };
+        if (membership.status === "DENIED") {
+            if (opts.shopifyOrderId && openProcess.has(process)) {
+                await recordNonPayingRow(tx, { processId, shopifyOrderId: opts.shopifyOrderId, membershipYear: paidYear, recordedAt: now, refundOwedAt: now });
+            }
+            return { outcome: "denied" as const, householdId: membership.householdId };
+        }
         if (process.paidAt || process.status === "ACTIVE") return { outcome: "nothing_due" as const };
 
-        const now = new Date();
         const certificationNote = opts.via === "manual" && opts.reason && opts.reason.trim() !== "" ? opts.reason : undefined;
         const payMeta = {
             ...(opts.shopifyOrderId ? { shopifyOrderId: opts.shopifyOrderId } : {}),
@@ -306,6 +326,17 @@ async function settle(
         const closesRequest = opts.via === "manual" && opts.requireRequested === true;
         const approvalAudit = closesRequest ? { paymentPlanApproved: true, isPaymentPlanRequested: false } : {};
         const isGrant = opts.via === "manual" && opts.grantedYear !== undefined;
+        const payingRow = {
+            processId,
+            kind: paymentKind(opts.via, isGrant),
+            shopifyOrderId: opts.shopifyOrderId ?? null,
+            membershipYear: paidYear,
+            recordedAt: now,
+            recordedBy: opts.via === "manual" ? actor : null,
+            certificationNote: certificationNote ?? null,
+        };
+        // The order the application is paid on after this write, and whether the reversal ledger holds it.
+        const paymentReversedAt = await orderReversalRecordedAt(tx, opts.shopifyOrderId ?? process.shopifyOrderId);
         const grantAudit = {
             ...(isGrant ? { grantedYear: opts.grantedYear, reason: opts.reason ?? null } : {}),
             ...(opts.via === "manual" ? { appliesToYear, membershipYear: appliedForYear, ...(yearMismatch ? { acknowledgeYearMismatch: true } : {}) } : {}),
@@ -322,9 +353,10 @@ async function settle(
             // Stays BLOCKED (stageEnteredAt untouched); refund needed.
             const { count } = await tx.orgMembershipProcess.updateMany({
                 where: { id: processId, ...fromWhere("BLOCKED"), paidAt: null },
-                data: { paidAt: now, appliesToYear, ...payMeta },
+                data: { paidAt: now, paymentReversedAt, appliesToYear, ...payMeta },
             });
             if (count === 0) return { outcome: "nothing_due" as const };
+            await recordPayingRow(tx, { ...payingRow, planRequestId: null });
             await tx.auditLog.create({
                 data: {
                     ...actor,
@@ -370,10 +402,16 @@ async function settle(
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("PENDING_PAYMENT"), paidAt: null, ...(closesRequest ? { isPaymentPlanRequested: true } : {}) },
             // Leaving PENDING_PAYMENT ends any payment-plan request, approved or not.
-            data: { paidAt: now, stageEnteredAt: now, appliesToYear, ...payMeta, status: activating ? "ACTIVE" : heldAt, isPaymentPlanRequested: false, ...(disputed ? { bgClearedAt: null } : {}) },
+            data: { paidAt: now, paymentReversedAt, stageEnteredAt: now, appliesToYear, ...payMeta, status: activating ? "ACTIVE" : heldAt, ...(activating ? { activatedAt: now } : {}), isPaymentPlanRequested: false, ...(disputed ? { bgClearedAt: null } : {}) },
         });
         // Under the row lock the status can't have moved; if it did, roll the household write back.
         if (count === 0) throw new PaymentError("wrong_phase", "This application is not awaiting payment.");
+        const planRequestId = await closePlanRequest(tx, processId, closesRequest ? "APPROVED" : "WITHDRAWN", {
+            decidedBy: actor,
+            decidedAt: now,
+            reason: closesRequest ? certificationNote ?? null : null,
+        });
+        await recordPayingRow(tx, { ...payingRow, planRequestId: closesRequest ? planRequestId : null });
         await tx.auditLog.create({
             data: {
                 ...actor,
@@ -426,6 +464,11 @@ async function settle(
     return result;
 }
 
+function paymentKind(via: SettleOpts["via"], isGrant: boolean): MembershipPaymentKind {
+    if (via === "payment") return "STORE_ORDER";
+    return isGrant ? "BOARD_GRANT" : "PLAN_CERTIFIED";
+}
+
 async function auditNoItem(tx: TxClient, processId: number, status: "BLOCKED" | "PENDING_PAYMENT", shopifyOrderId?: string) {
     await tx.auditLog.create({
         data: {
@@ -436,6 +479,29 @@ async function auditNoItem(tx: TxClient, processId: number, status: "BLOCKED" | 
             oldData: { status },
             newData: { status, via: "payment", noMembershipItem: true, shopifyOrderId: shopifyOrderId ?? null },
         },
+    });
+}
+
+/**
+ * Records a paid store order on an open application of a DENIED household, found by the
+ * nightly pass rather than a payment notice, as money owed back: what settle records for
+ * the same order. A reversed order, an application's own order, or a closed application
+ * records nothing.
+ */
+export async function recordDeniedHouseholdOrder(processId: number, shopifyOrderId: string): Promise<void> {
+    const ref = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, select: { orgMembershipId: true } });
+    if (!ref?.orgMembershipId) return;
+    const orgMembershipId = ref.orgMembershipId;
+    await prisma.$transaction(async (tx) => {
+        const [membership] = await tx.$queryRaw<{ status: HouseholdStatus }[]>`SELECT status FROM "OrgMembership" WHERE id = ${orgMembershipId} FOR UPDATE`;
+        await lockProcessRows(tx, [processId]);
+        await lockOpenPlanRequests(tx, processId);
+        await lockOrderReversal(tx, shopifyOrderId);
+        const process = await tx.orgMembershipProcess.findUnique({ where: { id: processId } });
+        if (membership?.status !== "DENIED" || !process || !openProcess.has(process) || process.shopifyOrderId === shopifyOrderId) return;
+        if (await isOrderReversed(tx, shopifyOrderId)) return;
+        const now = new Date();
+        await recordNonPayingRow(tx, { processId, shopifyOrderId, membershipYear: householdYear(asHouseholdProcess(process)), recordedAt: now, refundOwedAt: now });
     });
 }
 

@@ -237,12 +237,15 @@ function withTable<X extends EngineTypes, N extends ModelName<TM<X>>, T>(
     return "$transaction" in db ? (db as Transacting<X["tx"]>).$transaction(run) : run(db as X["tx"]);
 }
 
+/** The model names `Client` has a delegate for: each key but the `$` methods, capitalised. */
+export type DelegateModel<Client> = { [K in keyof Client & string]: K extends `$${string}` ? never : Capitalize<K> }[keyof Client & string];
+
 /**
  * Model `N`'s delegate on `db` with `Client`'s own types, so its sealed columns are
  * writable. Held only by the command module that owns columns no status machine
  * moves; it runs on `db` as given and opens no transaction.
  */
-export function ownedDelegate<Client, N extends string>(db: object, model: N): Client[Uncapitalize<N> & keyof Client] {
+export function ownedDelegate<Client, N extends DelegateModel<Client>>(db: object, model: N): Client[Uncapitalize<N> & keyof Client] {
     return delegateOf<Client[Uncapitalize<N> & keyof Client]>(db, model);
 }
 

@@ -7,12 +7,12 @@ import { RoleBadge } from "@/components/ui/RoleBadge";
 import { ROLE_FLAGS } from "@/lib/roles";
 import type { PersonRow, SortColumn } from "./participants";
 
-export function PeopleTable({ results, sortBy, sortDir, onToggleSort, isStaff, onEditHousehold, onAssign, onDetails }: {
+export function PeopleTable({ results, sortBy, sortDir, onToggleSort, isSysAdminOrBoard, onEditHousehold, onAssign, onDetails }: {
   results: PersonRow[];
   sortBy: SortColumn;
   sortDir: "asc" | "desc";
   onToggleSort: (col: SortColumn) => void;
-  isStaff: boolean;
+  isSysAdminOrBoard: boolean;
   onEditHousehold: (householdId: number) => void;
   onAssign: (person: PersonRow) => void;
   onDetails: (person: PersonRow) => void;
@@ -62,10 +62,10 @@ export function PeopleTable({ results, sortBy, sortDir, onToggleSort, isStaff, o
             <Table.Th>
               <Group gap={4} wrap="nowrap">
                 Roles
-                {isStaff && <Text component={Link} href="/membership-ops/roles" size="xs" c="blue">Manage</Text>}
+                {isSysAdminOrBoard && <Text component={Link} href="/membership-ops/roles" size="xs" c="blue">Manage</Text>}
               </Group>
             </Table.Th>
-            {isStaff && <Table.Th>Actions</Table.Th>}
+            {isSysAdminOrBoard && <Table.Th>Actions</Table.Th>}
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -82,7 +82,7 @@ export function PeopleTable({ results, sortBy, sortDir, onToggleSort, isStaff, o
                   ))}
                 </Group>
               </Table.Td>
-              {isStaff && (
+              {isSysAdminOrBoard && (
                 <Table.Td>
                   <Group gap="xs" wrap="nowrap">
                     {p.household ? (

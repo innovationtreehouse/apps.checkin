@@ -115,7 +115,7 @@ beforeEach(() => jest.clearAllMocks());
 describe('starting the next run is refused', () => {
     it('when the run already has a next run', async () => {
         const previous = await previousRun();
-        await prisma.program.create({ data: { name: `${TAG} existing next ${seq}`, appliesToYear: YEAR, startAt: new Date('2099-04-01'), endAt: new Date('2099-06-30'), previousRunId: previous.id } });
+        await prisma.program.create({ data: { ...programNameFields(`${TAG} existing next ${seq}`), appliesToYear: YEAR, startAt: new Date('2099-04-01'), endAt: new Date('2099-06-30'), previousRunId: previous.id } });
 
         await expect(start(previous.id, free)).rejects.toMatchObject({ status: 409, message: 'This run already has a next run.' });
         expect(await nextRuns(previous.id)).toHaveLength(1);

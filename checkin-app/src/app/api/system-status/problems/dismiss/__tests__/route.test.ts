@@ -120,6 +120,16 @@ describe('POST /api/system-status/problems/dismiss', () => {
         logged.mockRestore();
     });
 
+    it('answers 400, with no library text, when the library refuses a failed step with no note', async () => {
+        signIn({ isBoardMember: true });
+        dismiss.mockRejectedValue(new ServiceError(400, 'No note for Pat Example'));
+
+        const res = await press();
+
+        expect(res.status).toBe(400);
+        expect(await res.text()).not.toMatch(/Pat/);
+    });
+
     it('passes a note, trimmed, with the dismissal', async () => {
         signIn({ isSysadmin: true });
         dismiss.mockResolvedValue();

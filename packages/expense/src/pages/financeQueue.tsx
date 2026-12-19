@@ -1,5 +1,5 @@
 "use client";
-import { FAILURE_TEXT, showError } from "@checkin/component-ui";
+import { clearError, FAILURE_TEXT, LoadError, showError } from "@checkin/component-ui";
 import { formatCents } from "@checkin/money";
 import { useEffect } from "react";
 import Link from "next/link";
@@ -24,24 +24,25 @@ export function loadFailure(path: string, error: string, status: number | null):
     : `GET ${path} answered: ${wordless ? `HTTP ${status}` : error}`;
 }
 
-/** A failed load as a red chip that stays up until dismissed. */
+/** A failed load as a red chip that stays up until dismissed, or until a later load of the same path works. */
 export function useLoadFailedChip(id: string, what: string, path: string, error: string | null, status: number | null): void {
   useEffect(() => {
     if (error) showError(loadFailure(path, error, status), { key: id, title: `Couldn't load ${what}` });
+    else clearError(id);
   }, [id, what, path, error, status]);
 }
 
 const COUNTS_PATH = "/finance-queue/counts";
 
 /** The expense tabs' counts, reloaded whenever a write tells the nav to refetch. A failed load shows as a chip. */
-export function useFinanceQueueCounts(): { counts: FinanceQueueCounts | null; error: string | null } {
+export function useFinanceQueueCounts(): { counts: FinanceQueueCounts | null; error: string | null; status: number | null; reload: () => void } {
   const { data, error, status, reload } = useLoad<FinanceQueueCounts>(COUNTS_PATH);
   useLoadFailedChip("finance-queue-counts", "the expense tab counts", `/api/expense${COUNTS_PATH}`, error, status);
   useEffect(() => {
     window.addEventListener("nav-counts-mutated", reload);
     return () => window.removeEventListener("nav-counts-mutated", reload);
   }, [reload]);
-  return { counts: data, error };
+  return { counts: data, error, status, reload };
 }
 
 function waited(since: string): string {
@@ -80,7 +81,7 @@ export function FinanceQueueList({ tab, counts, reason, returnHref, onReason }: 
     window.addEventListener("nav-counts-mutated", rows.reload);
     return () => window.removeEventListener("nav-counts-mutated", rows.reload);
   }, [rows.reload]);
-  if (rows.error) return null;
+  if (rows.error) return <LoadError what={`the ${label} tab`} message={loadFailure(`/api/expense${path}`, rows.error, rows.status)} onRetry={rows.reload} />;
   if (!rows.data) return <Text c="dimmed">Loading…</Text>;
 
   const codes = [...new Set(rows.data.flatMap((r) => r.reasons.map((x) => x.code)))];

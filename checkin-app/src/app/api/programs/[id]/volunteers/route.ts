@@ -13,6 +13,7 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positionCheck";
 import { parsePersonId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 /** A ServiceError's answer, keeping its code so the picker can ask for the check acknowledgement. */
 function serviceErrorResponse(error: ServiceError) {
@@ -48,7 +49,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
 
         const currentUserId = auth.user.id;
         const isLeadMentor = currentProgram.leadMentorId === currentUserId;
-        const isSysAdminOrBoard = auth.user.isSysadmin || auth.user.isBoardMember;
+        const isSysAdminOrBoard = hasAnyRole(auth.user, SYSADMIN_OR_BOARD);
 
         if (!isLeadMentor && !isSysAdminOrBoard) {
             return apiError("Forbidden: Not authorized to assign volunteers", 403);
@@ -121,7 +122,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
 
         const currentUserId = auth.user.id;
         const isLeadMentor = currentProgram.leadMentorId === currentUserId;
-        const isSysAdminOrBoard = auth.user.isSysadmin || auth.user.isBoardMember;
+        const isSysAdminOrBoard = hasAnyRole(auth.user, SYSADMIN_OR_BOARD);
 
         if (!isLeadMentor && !isSysAdminOrBoard) {
             return apiError("Forbidden: Not authorized to remove volunteers", 403);
@@ -180,7 +181,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
 
         const currentUserId = auth.user.id;
         const isLeadMentor = currentProgram.leadMentorId === currentUserId;
-        const isSysAdminOrBoard = auth.user.isSysadmin || auth.user.isBoardMember;
+        const isSysAdminOrBoard = hasAnyRole(auth.user, SYSADMIN_OR_BOARD);
 
         if (!isLeadMentor && !isSysAdminOrBoard) {
             return apiError("Forbidden: Not authorized to modify volunteers", 403);

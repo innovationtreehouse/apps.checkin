@@ -96,16 +96,16 @@ headers. It keeps Expense, Check, Bill, Credit Card Expense and Credit Card Cred
 rows, matched by the amount's size whatever its sign, and drops every other type,
 printing a count of each; a Bill Payment would count its Bill twice. It writes:
 
-- `work/prep/review.json`, as below. A report row is named `report-row-N`, its
-  row in the export counting the title rows. These names are not QuickBooks ids;
-  the `--qb` run below replaces this file.
+- `work/prep/dry-run-review.json`: every unit left out, with the reason. A report
+  row is named `report-row-N`, its row in the export counting the title rows.
+  These names are not QuickBooks ids.
 - `work/prep/dry-run-matched.csv`: each matched receipt beside the report row it
   matched, to read.
 
 It prints how many receipts matched, how many went to review for each reason, and
 how many report rows no receipt matched. It writes no batches, because the report
-carries no QuickBooks transaction ids, and leaves any batches already there as
-they were. Re-run it as often as needed.
+carries no QuickBooks transaction ids, and leaves any `review.json` and batches
+from a `--qb` run as they were. Re-run it as often as needed.
 
 ### Building the batches
 

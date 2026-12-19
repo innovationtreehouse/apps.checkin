@@ -15,6 +15,9 @@ import { createProvisionalItemMapService } from "./provisionalItemMapService";
 import { readExpenseSettings } from "./settingsService";
 import { recordSubmitterSeats } from "./submitterSeatService";
 import { ServiceError } from "@checkin/component-kit";
+import { formatCents, receiptMath } from "@checkin/money";
+import { create } from "@checkin/lifecycle";
+import { expenseMachine } from "../workflows/expense.machine";
 
 /** A stored payload as the contract reads it now, so a code it normalizes does not count as a difference. */
 function asParsed(payloadJson: string): string {
@@ -40,6 +43,11 @@ async function receive(raw: unknown, { replay }: { replay: boolean }): Promise<{
 
   const existingPayload = await db.receivedExpensePayload.findFirst({ where: { receiptId }, select: { status: true, payloadJson: true } });
   if (existingPayload?.status === "applied") return { receiptId, status: "already_applied" };
+
+  const { differenceCents } = receiptMath(receipt.lineItems, receipt.shippingCents, receipt.taxCents, receipt.discountCents, receipt.receiptTotalCents);
+  if (differenceCents !== 0) {
+    throw new ServiceError(422, `Receipt ${receipt.receiptId}'s lines, shipping, tax and discount add up to ${formatCents(receipt.receiptTotalCents + differenceCents)}, not its total ${formatCents(receipt.receiptTotalCents)}`);
+  }
 
   // Once the expense exists it was built from the stored payload, so a replay must match it.
   const payloadJson = JSON.stringify(receipt);
@@ -160,34 +168,31 @@ async function createExpense(receipt: CompletedReceipt): Promise<void> {
   await db.$transaction(async (tx) => {
     const settings = await readExpenseSettings(tx, receipt.orgId);
     const review = receiptReviewOf(receipt);
-    await tx.expense.create({
-      data: {
-        id: receipt.receiptId,
-        orgId: receipt.orgId,
-        submitterId: receipt.submitterId,
-        vendorName: receipt.vendorName,
-        receiptNumber: receipt.receiptNumber,
-        orderNumber: receipt.orderNumber,
-        currency: receipt.currency,
-        taxCents: receipt.taxCents,
-        shippingCents: receipt.shippingCents,
-        discountCents: receipt.discountCents,
-        receiptTotalCents: receipt.receiptTotalCents,
-        receiptDate: receipt.receiptDate,
-        needsReimbursement: receipt.needsReimbursement,
-        reimbursementFor: receipt.reimbursementFor,
-        reimburseePersonId,
-        submittedAt: new Date(receipt.submittedAt),
-        state: "pending",
-        backfill: receipt.backfill,
-        everydayWithinLimits: withinEverydayLimits(
-          { receiptTotalCents: receipt.receiptTotalCents, unitPricesCents: receipt.lineItems.map((li) => li.unitPriceCents) },
-          settings,
-        ),
-        everydayTotalLimitCents: settings.everydayTotalLimitCents,
-        everydayItemLimitCents: settings.everydayItemLimitCents,
-        receiptReview: review ? { create: review } : undefined,
-      },
+    await create(tx, expenseMachine, {
+      id: receipt.receiptId,
+      orgId: receipt.orgId,
+      submitterId: receipt.submitterId,
+      vendorName: receipt.vendorName,
+      receiptNumber: receipt.receiptNumber,
+      orderNumber: receipt.orderNumber,
+      currency: receipt.currency,
+      taxCents: receipt.taxCents,
+      shippingCents: receipt.shippingCents,
+      discountCents: receipt.discountCents,
+      receiptTotalCents: receipt.receiptTotalCents,
+      receiptDate: receipt.receiptDate,
+      needsReimbursement: receipt.needsReimbursement,
+      reimbursementFor: receipt.reimbursementFor,
+      reimburseePersonId,
+      submittedAt: new Date(receipt.submittedAt),
+      backfill: receipt.backfill,
+      everydayWithinLimits: withinEverydayLimits(
+        { receiptTotalCents: receipt.receiptTotalCents, unitPricesCents: receipt.lineItems.map((li) => li.unitPriceCents) },
+        settings,
+      ),
+      everydayTotalLimitCents: settings.everydayTotalLimitCents,
+      everydayItemLimitCents: settings.everydayItemLimitCents,
+      receiptReview: review ? { create: review } : undefined,
     });
 
     const lineItemIds: number[] = [];

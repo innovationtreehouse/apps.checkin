@@ -31,6 +31,10 @@ jest.mock('@/lib/programs/leaderlessCheck', () => ({
     leaderlessProgramsCheck: async () => ({ id: 'programs-without-leader', label: 'Programs or sessions with no leader', ok: true, detail: '0 programs, 0 sessions' }),
 }));
 
+jest.mock('@/lib/statusValuesCheck', () => ({
+    statusValuesCheck: async () => ({ id: 'status-values-outside-allowed', label: 'Status values outside the allowed set', ok: true, detail: '0 in all 17 columns.' }),
+}));
+
 jest.mock('@/lib/problems', () => ({
     getProblems: jest.fn(async () => ({
         items: [{ library: 'expense', id: 'e1', step: 'intake', href: '/receipts/e1', failedAt: new Date('2026-11-01T12:00:00.000Z') }],

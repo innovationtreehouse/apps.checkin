@@ -120,6 +120,33 @@ export function lineRoundingAgrees(totalCents: number, quantity: number, unitPri
   return Math.abs(totalCents - quantity * unitPriceCents) < lineRoundingAllowance(quantity) - NOISE;
 }
 
+export interface MathLine {
+  quantity: number;
+  unitPriceCents: number;
+}
+
+export interface StoredLine extends MathLine {
+  /** As printed, or quantity × unit price rounded where the receipt prints none. */
+  totalPriceCents: number;
+}
+
+export interface ReceiptMath {
+  /** Line totals + shipping + tax − discount, minus the receipt total, in cents. */
+  differenceCents: number;
+  /** Positions of lines whose total no rounding of quantity × unit price explains. */
+  disagreeing: number[];
+  /** Whether every line agrees and the lines add up to the receipt total exactly. */
+  balanced: boolean;
+}
+
+/** The check that a receipt's lines add up to its total, shared by the receipt pipeline and expense intake. */
+export function receiptMath(lines: StoredLine[], shippingCents: number, taxCents: number, discountCents: number, receiptTotalCents: number): ReceiptMath {
+  const disagreeing = lines.flatMap((l, i) => (lineRoundingAgrees(l.totalPriceCents, l.quantity, l.unitPriceCents) ? [] : [i]));
+  const lineSum = lines.reduce((sum, l) => sum + l.totalPriceCents, 0);
+  const differenceCents = lineSum + shippingCents + taxCents - discountCents - receiptTotalCents;
+  return { differenceCents, disagreeing, balanced: disagreeing.length === 0 && differenceCents === 0 };
+}
+
 /**
  * Canonical money display formatter. Input is INTEGER CENTS; output is a localized
  * currency string with thousands grouping and the currency's symbol, e.g.

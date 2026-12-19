@@ -5,6 +5,13 @@ import type { ExpensePosting, OutboundBag } from "./contract";
 import { allocateCents } from "@checkin/money";
 import type { Expense, ExpenseLineItem } from "./db/schema";
 
+/** How an expense pays from its payment account: a credit card by card, a bank account by cash; any other type pays nothing. */
+export function paymentTypeOf(accountType: string | undefined): ExpensePosting["paymentType"] | null {
+  if (accountType === "Credit Card") return "CreditCard";
+  if (accountType === "Bank") return "Cash";
+  return null;
+}
+
 export type LineAmounts = Pick<ExpenseLineItem, "totalPriceCents" | "allocatedTaxCents" | "allocatedShippingCents" | "allocatedDiscountCents">;
 
 /** What a line posts: its price plus its share of tax and shipping, less its share of the discount. */

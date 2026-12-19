@@ -2,7 +2,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { Anchor, Badge, Table, Text } from "@mantine/core";
-import { FAILURE_TEXT, showError } from "@checkin/component-ui";
+import { clearError, FAILURE_TEXT, LoadError, showError } from "@checkin/component-ui";
 import { formatCents } from "@checkin/money";
 import { useLoad, type ReceiptListRow } from "../components/api";
 import ReceiptTable from "../components/ReceiptTable";
@@ -13,17 +13,19 @@ const DUPLICATE_QUEUE_PATH = "/duplicate-queue";
 export { NOT_PUSHED, OTHER_QUEUES, QUEUES, isOtherQueue, isReceiptQueue, reviewHref } from "../components/reviewQueue";
 export { QueueCount, queueBadge, useQueueCounts, type QueueBadge, type QueueCounts } from "../components/queueCounts";
 
-/** A chip that stays while the queue at `path` can't be read, naming the route and the cause. */
-function useLoadErrorChip(error: string | null, status: number | null, path: string, id: string, route: string) {
+/** Why the queue at `route` can't be read, naming the route; a server failure's cause is in the server log under it. */
+function failureText(error: string, status: number | null, route: string): string {
+  const wordless = error === FAILURE_TEXT && status !== null;
+  const server = error === "Internal Server Error" || (wordless && status >= 500);
+  return server ? `GET ${route} failed on the server (HTTP ${status}); the server log names the cause under that route.` : `GET ${route} answered: ${wordless ? `HTTP ${status}` : error}`;
+}
+
+/** A chip that stays while the queue at `route` can't be read, and goes once a load of it works. */
+function useLoadErrorChip(error: string | null, status: number | null, id: string, route: string) {
   useEffect(() => {
-    if (!error) return;
-    const wordless = error === FAILURE_TEXT && status !== null;
-    const server = error === "Internal Server Error" || (wordless && status >= 500);
-    showError(
-      server ? `GET ${route} failed on the server (HTTP ${status}); the server log names the cause under that route.` : `GET ${route} answered: ${wordless ? `HTTP ${status}` : error}`,
-      { key: id, title: "Couldn't load these receipts" },
-    );
-  }, [error, status, path, id, route]);
+    if (error) showError(failureText(error, status, route), { key: id, title: "Couldn't load these receipts" });
+    else clearError(id);
+  }, [error, status, id, route]);
 }
 
 interface DuplicateQueueRow {
@@ -45,7 +47,9 @@ function waited(since: string | null): string {
 /** The Duplicates tab: one row per group of matching receipts, opening its oldest held member. */
 function DuplicateQueueList() {
   const list = useLoad<DuplicateQueueRow[]>(DUPLICATE_QUEUE_PATH);
-  useLoadErrorChip(list.error, list.status, DUPLICATE_QUEUE_PATH, "receipt-queue-duplicate_flagged", `/api/receipts${DUPLICATE_QUEUE_PATH}`);
+  const route = `/api/receipts${DUPLICATE_QUEUE_PATH}`;
+  useLoadErrorChip(list.error, list.status, "receipt-queue-duplicate_flagged", route);
+  if (list.error) return <LoadError what="these receipts" message={failureText(list.error, list.status, route)} onRetry={list.reload} />;
   if (!list.data) return null;
   if (list.data.length === 0) return <Text c="dimmed">No receipts.</Text>;
   return (
@@ -85,7 +89,9 @@ function DuplicateQueueList() {
 function PlainQueueList({ queue }: { queue: string }) {
   const path = queueListPath(queue);
   const list = useLoad<ReceiptListRow[]>(path);
-  useLoadErrorChip(list.error, list.status, path, `receipt-queue-${queue || "all"}`, `/api/receipts${path}`);
+  const route = `/api/receipts${path}`;
+  useLoadErrorChip(list.error, list.status, `receipt-queue-${queue || "all"}`, route);
+  if (list.error) return <LoadError what="these receipts" message={failureText(list.error, list.status, route)} onRetry={list.reload} />;
   return list.data ? <ReceiptTable rows={list.data} delivery={queue === NOT_PUSHED} detailHref={(id) => reviewDetailHref(id, queue)} /> : null;
 }
 

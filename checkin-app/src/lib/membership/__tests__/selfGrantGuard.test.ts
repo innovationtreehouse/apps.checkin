@@ -85,7 +85,8 @@ describe("self-grant writers", () => {
     }
 
     // The dev seed writes grants as the seed, with no acting person to refuse, and never runs in prod.
-    // The check-date commands write for their callers, which are writers here by the command's name.
+    // The check-date commands write for their callers, which are writers here by `recordBackgroundCheck`'s name.
+    // A merge's `applyKeeperUpdate` is out of scope: the merge has its own guard.
     const EXEMPT = new Set(["lib/dev/seedScenario.ts", "lib/person/backgroundCheckCommands.ts"]);
 
     const writers = sourceFiles(srcRoot)

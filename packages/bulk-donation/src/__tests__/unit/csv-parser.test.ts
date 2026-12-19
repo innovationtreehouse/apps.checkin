@@ -117,6 +117,11 @@ describe('parseBenevityCsv', () => {
     expect(result[0].currency).toBe('USD');
   });
 
+  it('refuses a flat-export row in a foreign currency', () => {
+    expect(() => parseBenevityCsv(toCsv([makeRow(), makeRow({ 'Transaction ID': 'TXN-002', 'Donation Currency': 'eur' })])))
+      .toThrow('Could not import the CSV (1 problem):\nline 3 (TXN-002), "Donation Currency": "EUR" is not USD; only USD gifts can be imported');
+  });
+
   it('filters out rows with empty transactionId', () => {
     const valid = makeRow({ 'Transaction ID': 'TXN-VALID' });
     const empty = makeRow({ 'Transaction ID': '' });
@@ -352,11 +357,10 @@ describe('Donations Report layout', () => {
       .toThrow('Could not import the CSV (1 problem):\nline 15, Totals, "Total Donation to be Acknowledged": report says $1,700.01, gifts add up to $1,700.00');
   });
 
-  it('still names the column and amounts of a mismatch when the Currency cell is not a code', () => {
-    const offByOne = 'Totals,,,,,,,,,,,,,,,,,,"1,700.01","3,200.00",0.00,0.00';
-    const csv = report({ totals: offByOne }).toString().replace(/,USD,/g, ',US Dollar,').replace('Currency,USD', 'Currency,US Dollar');
+  it('refuses a gift whose Currency is not USD, naming the line and the code', () => {
+    const csv = report().toString().replace(/,USD,/g, ',CAD,').replace('Currency,USD', 'Currency,CAD');
     expect(() => parseBenevityCsv(Buffer.from(csv)))
-      .toThrow('line 15, Totals, "Total Donation to be Acknowledged": report says $1,700.01, gifts add up to $1,700.00 (shown in USD; the file\'s Currency "US Dollar" is not a currency code)');
+      .toThrow('"Currency": "CAD" is not USD; only USD gifts can be imported');
   });
 
   it('reads the gifts unchecked when there is no Totals row', () => {

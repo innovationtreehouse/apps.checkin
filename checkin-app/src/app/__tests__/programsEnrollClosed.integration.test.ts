@@ -11,6 +11,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolvedValue(true) }));
@@ -40,7 +41,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
         const user = await fixtureClient.person.create({ data: { email: `user-${TAG}@example.com`, name: 'Self Enroller', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } } });
         userId = user.id;
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Closed ${TAG}`, phase: 'RUNNING', enrollmentStatus: 'CLOSED', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Closed ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'CLOSED', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
         });
         closedProgramId = program.id;
     });
@@ -67,7 +68,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
 
     it('refuses a new claim once the off-sale date has arrived, before the daily sweep closes it', async () => {
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), name: `Sale Ended ${TAG}`, phase: 'RUNNING', enrollmentStatus: 'OPEN', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), ...fixtureProgramName(`Sale Ended ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'OPEN', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
         });
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
         const req = new Request(`http://localhost:4000/api/programs/${program.id}/participants`, {
@@ -82,7 +83,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
 
     it('still sends a claim made in time back to its checkout after the sale ended', async () => {
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), name: `Sale Ended Claim ${TAG}`, phase: 'RUNNING', enrollmentStatus: 'OPEN', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), ...fixtureProgramName(`Sale Ended Claim ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'OPEN', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
         });
         await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: userId, status: 'PENDING' } });
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });

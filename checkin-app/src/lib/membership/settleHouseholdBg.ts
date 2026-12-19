@@ -29,6 +29,7 @@ import {
 import { findSelfGrantRefusal, refuseSelfGrant, type GrantSubject } from "@/lib/membership/selfGrantGuard";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { BLOCK_REASON, recordedBlock, refreshCheckGates } from "@/lib/membership/checkGate";
+import { closePlanRequest } from "@/lib/membership/paymentRows";
 
 /**
  * Moves a household's open application to match its people's check standing:
@@ -264,6 +265,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
             data: { status: "BLOCKED", stageEnteredAt: new Date(), isPaymentPlanRequested: false },
         });
         if (!count) return { steps };
+        await closePlanRequest(tx, processId, "WITHDRAWN", { decidedBy: ACTOR, decidedAt: new Date(), reason: null });
         await record({ status }, { status: "BLOCKED", reason: BLOCK_REASON, blockingReviewIds: blockingNow });
         return { steps: process.paidAt ? ["blocked", "paidReject"] : ["blocked"] };
     }
@@ -281,8 +283,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     if (STAMPS.includes(status)) {
         const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, bgClearedAt: null, ...fromWhere(status) }, data: { bgClearedAt: now } });
         if (!count) return { steps };
-        // Reviewers' Volunteer Family ticks are written when they are made; only the designation allowlist is applied here.
-        await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, false);
+        await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, ACTOR);
         await record({ status }, { bgCleared: true, reason: "household qualifies on its people's checks" });
         return { steps: [...steps, "cleared"], advanceExternal: status === "PENDING_EXTERNAL_ACTION" };
     }
@@ -296,7 +297,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
             data: { bgClearedAt: now, status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now },
         });
         if (!count) return { steps };
-        await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, false);
+        await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, ACTOR);
         await record({ status }, { status: "PENDING_EXTERNAL_ACTION", bgCleared: true, reason: `household qualifies on its people's checks; ${paid ? "paid but " : ""}the agreement is unsigned` });
         return { steps: [...steps, "cleared"] };
     }
@@ -304,7 +305,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
     const to: OrgMembershipProcessStatus = refunded ? "PENDING_BG_CLEARANCE" : paid ? "ACTIVE" : "PENDING_PAYMENT";
     const { count } = await tx.orgMembershipProcess.updateMany({
         where: { id: processId, bgClearedAt: null, ...fromWhere(status) },
-        data: { bgClearedAt: now, status: to, stageEnteredAt: now },
+        data: { bgClearedAt: now, status: to, stageEnteredAt: now, ...(to === "ACTIVE" ? { activatedAt: now } : {}) },
     });
     if (!count) return { steps };
     if (to === "ACTIVE") {
@@ -314,7 +315,7 @@ async function settleInTx(tx: TxClient, processId: number, householdId: number, 
         // A joining application's activation makes the household a member again, which takes back a "won't renew" note.
         if (process.kind === "INITIAL") await clearNotRenewingInTx(tx, orgMembershipId, ACTOR, `joining application #${processId} activated`);
     }
-    await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, false);
+    await applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, ACTOR);
     await record({ status }, { status: to, bgCleared: true, reason: "household qualifies on its people's checks", ...(refunded ? { refundedOrder: true } : {}) });
     const clearance: ClearanceOutcome = refunded
         ? { status: to, activated: false, processId, householdId: null, isInitial: false, refunded: { shopifyOrderId: process.shopifyOrderId! } }

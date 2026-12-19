@@ -6,10 +6,9 @@ import { insertReceiptsTogether } from "../../lib/insert";
 import { pushReceipt } from "../../lib/receipt-flow";
 import { DEFAULT_LIMITS } from "../../lib/limits";
 import { importReceipts } from "../../services/importService";
-import { inertPersonIds } from "../../runtime";
 import { receiptService } from "../../services/receiptService";
 import { describeDb, placeIn } from "../helpers/db";
-import { ALICE, FINANCE, TEST_ORG_ID, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
+import { ALICE, FINANCE, TEST_ORG_ID, actAs, actions, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, unmergedPersonIds, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
@@ -224,10 +223,10 @@ describeDb("a push whose finance decider cannot be looked up", () => {
     configure({
       receiptSink: ports.receiptSink,
       personIds: {
-        ...inertPersonIds,
+        ...unmergedPersonIds,
         liveIds: async (ids) => {
           if (peopleDown && ids.length === 1 && ids[0] === FINANCE.id) throw new KindedError("system", "people down");
-          return inertPersonIds.liveIds(ids);
+          return unmergedPersonIds.liveIds(ids);
         },
       },
     });

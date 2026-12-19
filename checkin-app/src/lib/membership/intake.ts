@@ -36,6 +36,7 @@ import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
 import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 /**
  * Membership intake service — the write/read model behind the "Join the
@@ -263,6 +264,7 @@ export async function startIntake(userId: number) {
             const process = await tx.orgMembershipProcess.create({
                 data: { orgMembershipId: membership.id, kind: "INITIAL", status: "INTAKE", membershipYear },
             });
+            await copySigningToRequests(tx, [process.id]);
             await refreshCheckGates(tx, [householdId]);
 
             await tx.auditLog.create({

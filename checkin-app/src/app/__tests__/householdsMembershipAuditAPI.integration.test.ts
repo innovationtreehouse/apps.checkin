@@ -22,7 +22,7 @@ import { getServerSession } from 'next-auth/next';
 import { config } from '@/lib/config';
 import { HOUSEHOLD_CHANGED } from '@/lib/membership/grantRefusals';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -181,7 +181,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
             where: { householdId: { in: ids.map(u => u.householdId) } }, select: { id: true },
         });
         // Processes FK onto membership with onDelete Restrict — clear them first.
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: { in: memberships.map(m => m.id) } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: { in: memberships.map(m => m.id) } } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids.map(u => u.householdId) } });
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
         await prisma.household.deleteMany({ where: { id: { in: ids.map(u => u.householdId) } } });

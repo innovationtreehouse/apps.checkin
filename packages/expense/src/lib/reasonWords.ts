@@ -32,7 +32,10 @@ export function reasonText(r: QueueReason, currency: string): string {
     }
     case "QB_POST_HELD": return r.detail ? capitalized(r.detail) : "Closed but not posted";
     case "BOARD_APPROVAL": return `Board approval of a ${money(r.amountCents)} purchase not recorded`;
-    case "SIGNER_HELD": return "No Board member without a conflict can sign; held";
+    case "SIGNER_HELD":
+      return r.detail === "SUBMITTER"
+        ? "Neither the person reimbursed nor a Board member without a conflict can confirm the reimbursement; held"
+        : "No Board member without a conflict can sign; held";
   }
 }
 

@@ -193,14 +193,22 @@ export function missingSeats(facts: SignoffFacts, filled: FilledSeat[]): Seat[] 
 
 /**
  * Seats nobody independent is left to sign: no eligible signer and no Board member who could
- * stand in under the same conflict, step and household rules. Such a line is held, and shows in
- * the finance queue as a held signer.
+ * stand in under the same conflict, step and household rules. The submitter seat is held only
+ * when neither the person reimbursed nor any Board member on their behalf may fill it. Such a
+ * line is held, and shows in the finance queue as a held signer.
  */
 export function blockedSeats(facts: SignoffFacts, filled: FilledSeat[]): Seat[] {
-  return missingSeats(facts, filled).filter(
-    (s): s is Exclude<Seat, "SUBMITTER"> =>
-      s !== "SUBMITTER" && availableSigners(facts, filled, s).length === 0 && !facts.board.some(canSign(facts, filled, s)),
+  return missingSeats(facts, filled).filter((s) =>
+    s === "SUBMITTER"
+      ? submitterSeatHeld(facts, filled)
+      : availableSigners(facts, filled, s).length === 0 && !facts.board.some(canSign(facts, filled, s)),
   );
+}
+
+function submitterSeatHeld(facts: SignoffFacts, filled: FilledSeat[]): boolean {
+  if (facts.reimburseeUnknown) return false;
+  const reimbursee = facts.reimburseeId ?? facts.submitterId;
+  return [reimbursee, ...facts.board].every((id) => submitterSeatRefusal(facts, filled, id) !== null);
 }
 
 const REIMBURSEE_UNKNOWN = "the reimbursee is unknown; FINANCE names them before any sign-off";

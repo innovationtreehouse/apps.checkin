@@ -20,6 +20,7 @@ import { GET as EVENT_GET } from '@/app/api/events/[id]/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -67,7 +68,7 @@ describe('GET /api/events/[id] — roster visit times reach program staff', () =
         const program = await prisma.program.create({
             data: {
                 appliesToYear: 2026,
-                name: `Prog ${TAG}`,
+                ...fixtureProgramName(`Prog ${TAG}`),
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
                 leadMentorId: leadId,
@@ -78,7 +79,7 @@ describe('GET /api/events/[id] — roster visit times reach program staff', () =
         // A program the staff above have nothing to do with — its event is the
         // negative case.
         const otherProgram = await prisma.program.create({
-            data: { appliesToYear: 2026, name: `Other prog ${TAG}`, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31') },
+            data: { appliesToYear: 2026, ...fixtureProgramName(`Other prog ${TAG}`), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31') },
         });
 
         const makeEvent = (programId: number, label: string) => prisma.event.create({

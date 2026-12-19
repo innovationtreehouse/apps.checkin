@@ -15,6 +15,7 @@ const tx = {
 /** The household status the refund reads under the membership lock. */
 const householdAt = (status: string) => tx.$queryRaw.mockResolvedValue([{ status }]);
 
+jest.mock('@/lib/membership/paymentRows');
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
@@ -26,6 +27,7 @@ jest.mock('@/lib/membership/review', () => ({
     ...jest.requireActual('@/lib/membership/review'),
     applicantHousehold: jest.fn().mockResolvedValue(5),
 }));
+jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 
 const findUnique = jest.mocked(prisma.orgMembershipProcess.findUnique);

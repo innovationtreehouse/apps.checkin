@@ -19,6 +19,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
@@ -47,7 +48,7 @@ describe('Program Age Start-Date Basis (authenticated route)', () => {
         const program = await prisma.program.create({
             data: {
                 appliesToYear: 2026,
-                name: 'Age StartDate Test Program',
+                ...fixtureProgramName('Age StartDate Test Program'),
                 minAge: 14,
                 startAt: new Date('2026-09-01T00:00:00.000Z'),
                 endAt: new Date('2027-06-01T00:00:00.000Z'),

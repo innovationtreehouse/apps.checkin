@@ -24,6 +24,7 @@ import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { deadlineMoveWarnings, parseReminderDays, passedReminderDays, REMINDERS_FIRST } from "@/lib/programs/reservationRules";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 export interface ProgramEditor {
     id: number;
@@ -144,7 +145,7 @@ export async function authorizeProgramEdit(programId: number, actor: ProgramEdit
     if (!program) return refuse("not_found", "Program not found");
 
     const isLeadMentor = program.leadMentorId === actor.id;
-    const isSysAdminOrBoard = actor.isSysadmin || actor.isBoardMember;
+    const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
     if (!isLeadMentor && !isSysAdminOrBoard) {
         return refuse("forbidden", "Forbidden: Only Admin, Board Members, or Program Leaders can edit");
     }
@@ -160,7 +161,7 @@ const SALE_ENDED_REOPEN = "Sales for this program have ended. To reopen enrollme
  */
 export async function updateProgram(currentProgram: Program, patch: ProgramPatch, actor: ProgramEditor): Promise<ProgramUpdateResult> {
     const programId = currentProgram.id;
-    const isSysAdminOrBoard = actor.isSysadmin || actor.isBoardMember;
+    const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
     const today = await orgToday();
 
     const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, orgMemberPrice, nonOrgMemberPrice, shopifyProductId, shopifyVariantId } = patch;

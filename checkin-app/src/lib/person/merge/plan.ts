@@ -2,6 +2,7 @@ import type { Person, PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import type { AuthenticatedUser } from "@/types/auth";
 import { KIND_TO_MIRROR } from "@/lib/roles";
 import { bgSubjectKey, householdMembershipStatus, membershipMergeBlock, roleMergeBlock } from "./guard";
+import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from "./mergeRefusalCodes";
 
 // Fields eligible for a per-field conflict radio: both sides non-null and different.
 // `image` auto-backfills only (never a radio) so it's a separate list below.
@@ -25,7 +26,7 @@ export type FieldChoices = Partial<Record<string, 'keep' | 'merge'>>;
 /** The keeper's columns a merge writes. */
 export type KeeperUpdate = Partial<Pick<Person, "name" | "phone" | "dateOfBirth" | "image" | "email" | "googleId" | "emailVerified" | "emailUndeliverableAt" | "lastBackgroundCheck" | "lastWaiverSign">>;
 export type Collision = { type: string; message: string };
-export type MergeRefusal = { status: 400 | 403 | 404 | 409; error: string; collisions?: Collision[] };
+export type MergeRefusal = { status: 400 | 403 | 404 | 409; error: string; code?: string; collisions?: Collision[] };
 
 const SUBJECT_INCLUDE = {
     programParticipants: { include: { program: { select: { name: true } } } },
@@ -209,7 +210,7 @@ export function subjectRefusal(keep: KeepSubject, merge: MergeSubject, actor: Au
     const householdOthersCount = merge.household?.householdMembers.filter(p => p.id !== merge.id).length || 0;
 
     if (merge.isHouseholdLead && householdOthersCount > 0) {
-        return { status: 400, error: "Cannot merge: the to-be-deleted participant is the lead of a household with other members." };
+        return { status: 400, error: "Cannot merge: the to-be-deleted participant is the lead of a household with other members.", code: HOUSEHOLD_LEAD_WITH_OTHERS_CODE };
     }
 
     // The count of people who would still be left to use the household's membership.

@@ -190,8 +190,9 @@ the key is set in the infra repo and cannot be read from this one.
 receipt's organisation. Its diagram is generated into
 `docs/generated/lifecycle/receipt.md`. The engine's `create` makes every receipt, in
 `uploaded` or `ocr_queued`. The receipt client (`src/db`) is sealed: no model write
-outside the engine can set `state` or its enum copy `stage`, and a scan test refuses
-raw SQL that does. The database refuses a `state` the machine does not name.
+outside the engine can set `stage`, the enum column every read uses, or its text
+copy `state`, and a scan test refuses raw SQL that writes either. The database
+refuses a `state` the machine does not name.
 `RUN_PIPELINE` is a router (`receipt.routing.ts`, guards in
 `receipt.guards.ts`): from `uploaded` or `flow_error` it picks the event of the
 first match:
@@ -503,7 +504,10 @@ counts as stuck by its state alone once `PUSH_GRACE_MS` (ten minutes) has passed
 finalize, so a push that crashed or could not record its failure is still found. A failure that
 cannot be recorded is logged with the receipt id. `stuckItems()` lists stuck receipts for the
 Problems list with no error text, timed by `firstFailedAt`, or failing that by the finalize. `retryStuckItem({ id, step })`
-runs the step once ("flow" or "push to mapping"), and nothing retries by itself. It answers 404
+runs the step once ("flow" or "push to mapping"), and nothing retries by itself. A receipt outside
+`flow_error` and finalize whose donor sync failed and is still pending (a discarded in-kind receipt
+whose withdrawal failed, say) is listed as step "donor sync"; its Retry sends the receipt's current
+in-kind state once, under its `donorSyncSeq`. It answers 404
 for a receipt not stuck in that step and 409 when the receipt is still stuck afterwards. Finance sees
 `lastError` on the receipt's own page.
 

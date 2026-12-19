@@ -234,6 +234,9 @@ export function appKeyOf(entry: { PrivateNote?: string }): string | undefined {
   return keys.size ? [...keys].join(" ") : undefined;
 }
 
+/** Every app key a QuickBooks entry's memo carries. */
+export const appKeysOf = (entry: { PrivateNote?: string }): string[] => appKeyOf(entry)?.split(" ") ?? [];
+
 function privateNote(memo: string | undefined, key: string, env: QboEnv): string {
   if (memo !== undefined && KEY_MARKER.test(memo)) throw new Error("QBO memo must not carry an app key marker");
   const tagged = env === "sandbox" ? `${TEST_NOTE_MARKER} [checkin:${key}]` : `[checkin:${key}]`;

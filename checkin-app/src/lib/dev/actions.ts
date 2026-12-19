@@ -7,17 +7,8 @@ import { truncateDevDatabases } from "@/lib/dev/reset";
 import { recordLedger, recentActivity, type LedgerEntry } from "@/lib/dev/ledger";
 import { linkDevExternalIds } from "@/lib/dev/link";
 import { DevLinkError } from "@/lib/dev/linkError";
-import {
-    seedBaseline,
-    createFamily,
-    createProgram,
-    createEvent,
-    createCheckins,
-} from "@/lib/dev/seed-helpers";
-import { seedScenario } from "@/lib/dev/seedScenario";
-import { seedStates } from "@/lib/dev/seedStates";
-import { seedLibraries } from "@/lib/dev/seedLibraries";
-import { seedPipeline } from "@/lib/dev/seedPipeline";
+import { createFamily, createProgram, createEvent, createCheckins } from "@/lib/dev/seed-helpers";
+import { reseedCheckin, reseedLibraries } from "@/lib/dev/reseed";
 
 /**
  * The dev dashboard's server actions (docs/ops/dev-instance.md, "The dev dashboard"). Every export is fenced by
@@ -84,12 +75,9 @@ export async function resetDevInstance(): Promise<ResetResult> {
     return { ok: true, summary: [`Dev instance reset to baseline.`, detail && `Skipped databases (${detail}).`, linked].filter(Boolean).join(" ") };
 }
 
-// The scenario's people and buckets come before the library seeds and the pipeline, which name them.
 async function reseed(prisma: FixtureClient): Promise<void> {
-    await seedBaseline(prisma);
-    await seedScenario(prisma);
-    await seedStates(prisma);
-    if ((await seedLibraries(prisma, { includeWaiting: true })).length === 0) await seedPipeline(prisma);
+    await reseedCheckin(prisma);
+    await reseedLibraries(prisma);
 }
 
 // ── Ledger reader (for the dashboard activity line + reset confirm dialog) ──

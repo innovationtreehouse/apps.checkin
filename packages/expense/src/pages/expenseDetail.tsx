@@ -7,11 +7,11 @@ import { formatGtinDisplay } from "@checkin/gtin";
 import { formatCents } from "@checkin/money";
 import { NOT_SENT, QB_OFF, STATE_COLORS, STATE_LABELS } from "../lib/expense-constants";
 import type { ExpenseWaitingOn } from "../lib/waiting-on";
-import { reviewKindOf, type ReviewKind } from "../lib/flags";
+import { postedValues, reviewKindOf, type ReviewKind } from "../lib/flags";
+import type { PostedEntry } from "../lib/expense-qb-drift";
 import type { QueueReason, ReasonCode } from "../lib/reasons";
 import { REASON_PLACE, reasonText } from "../lib/reasonWords";
 import { backToQueue, lineWaitsOnViewer } from "../lib/backToQueue";
-import { lineCents } from "../qb-write";
 import { api, goTo, send, useLoad, useRoles } from "../components/api";
 import { bucketChoices, type Bucket as LocalOwner } from "../lib/buckets";
 import { LoadError } from "@checkin/component-ui";
@@ -107,7 +107,7 @@ interface Bucket {
 }
 
 /** The detail response: the bag, or the expense alone when the reasons were stripped. */
-type Detail = Expense | { Expense: Expense; ExpenseQueueReason?: QueueReason[]; ExpenseWaitingOn?: ExpenseWaitingOn[]; ExpenseOutcomeNoticeView?: { failureReason: string | null } | null };
+type Detail = Expense | { Expense: Expense; ExpenseQueueReason?: QueueReason[]; ExpenseWaitingOn?: ExpenseWaitingOn[]; ExpenseOutcomeNoticeView?: { failureReason: string | null } | null; ExpenseExpectedQbEntry?: PostedEntry | null };
 const expenseOf = (d: Detail | null) => (d && "Expense" in d ? d.Expense : d);
 /** The state label the route derived; null when the response carried none. */
 const waitingOnOf = (d: Detail | null) => (d && "Expense" in d ? (d.ExpenseWaitingOn?.[0]?.label ?? null) : null);
@@ -115,6 +115,8 @@ const waitingOnOf = (d: Detail | null) => (d && "Expense" in d ? (d.ExpenseWaiti
 const reasonsOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseQueueReason ?? null : null);
 /** Why the outcome email is stuck; null when it is not, or the viewer may not see it. */
 const stuckNoticeOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseOutcomeNoticeView ?? null : null);
+/** The QuickBooks entry the drift check expects; null when the viewer may not see it. */
+const expectedEntryOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseExpectedQbEntry ?? null : null);
 
 const REVIEW_LABEL: Record<ReviewKind, { title: string; act: string }> = {
   QB_DUPLICATE_TO_VOID: { title: "Duplicate entry in QuickBooks needs voiding", act: "I voided it" },
@@ -286,33 +288,14 @@ function ReasonsAlert({ reasons, currency }: { reasons: QueueReason[]; currency:
   );
 }
 
-interface PostedEntry {
-  key?: string;
-  amountCents: number;
-  accounts: string[];
-  vendorId: string | null;
-}
-
-/** What the app expects QuickBooks to hold: what the drain posted, or the entry as it was when matched. */
-function expectedEntry(e: Expense): PostedEntry | null {
-  if (e.qbMatchState === "MATCHED") return e.qbMatchBaseline ? (JSON.parse(e.qbMatchBaseline) as PostedEntry) : null;
-  return {
-    key: "this expense's app key",
-    amountCents: e.lineItems.reduce((sum, l) => sum + lineCents(l), 0),
-    accounts: e.lineItems.map((l) => l.qbAccountId ?? "").sort(),
-    vendorId: e.qbTxnEntity === "Bill" ? e.qbVendorId ?? null : null,
-  };
-}
-
 /** The drifted fields: what the app posted or matched beside what QuickBooks shows now. */
-function DriftValues({ e, observed }: { e: Expense; observed: string | null | undefined }) {
+function DriftValues({ e, expected, observed }: { e: Expense; expected: PostedEntry | null; observed: string | null | undefined }) {
   const now = JSON.parse(observed ?? "{}") as Record<string, unknown>;
-  const was = expectedEntry(e);
   const show = (field: string, v: unknown) =>
     field === "amount" && typeof v === "number" ? formatCents(v, e.currency)
     : Array.isArray(v) ? v.join(", ") || "—"
     : v == null ? "—" : String(v);
-  const stored: Record<string, unknown> = { missing: "present", amount: was?.amountCents, accounts: was?.accounts, vendor: was?.vendorId, key: was?.key ?? null };
+  const stored: Record<string, unknown> = postedValues(expected);
   const rows = Object.keys(now);
   if (rows.length === 0) return null;
   return (
@@ -334,7 +317,7 @@ function DriftValues({ e, observed }: { e: Expense; observed: string | null | un
 }
 
 /** The open reviews, each closed with a required note saying what finance did. */
-function ReviewsPanel({ e, reviews, onDecided }: { e: Expense; reviews: { flag: Flag; kind: ReviewKind }[]; onDecided: () => void }) {
+function ReviewsPanel({ e, expected, reviews, onDecided }: { e: Expense; expected: PostedEntry | null; reviews: { flag: Flag; kind: ReviewKind }[]; onDecided: () => void }) {
   const [notes, setNotes] = useState<Record<number, string>>({});
   return (
     <Paper withBorder p="sm">
@@ -346,7 +329,7 @@ function ReviewsPanel({ e, reviews, onDecided }: { e: Expense; reviews: { flag: 
             <Stack key={flag.id} gap="xs">
               <Text size="sm" fw={500}>{REVIEW_LABEL[kind].title}</Text>
               {flag.detail && <Text size="sm" c="dimmed">{flag.detail}</Text>}
-              {kind === "QB_DRIFT" && <DriftValues e={e} observed={flag.observed} />}
+              {kind === "QB_DRIFT" && <DriftValues e={e} expected={expected} observed={flag.observed} />}
               <Textarea
                 label="What finance did"
                 required
@@ -728,7 +711,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
 
       <AccountHoldsPanel expenseId={e.id} holds={e.holds ?? []} lines={e.lineItems} currency={e.currency} isFinance={isFinance} onChanged={() => void decided()} onRefused={reloadAll} />
 
-      {isFinance && reviews.length > 0 && <ReviewsPanel e={e} reviews={reviews} onDecided={() => void decided()} />}
+      {isFinance && reviews.length > 0 && <ReviewsPanel e={e} expected={expectedEntryOf(expense.data)} reviews={reviews} onDecided={() => void decided()} />}
 
       {statuses.some((s) => s.mayRecordBoardAuthorization) && (
         <Paper withBorder p="sm">

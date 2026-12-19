@@ -21,7 +21,7 @@ import { membershipYearStart } from '@/lib/programYear';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -71,7 +71,7 @@ describe('membership compliance report', () => {
         const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const hhIds = hhs.map(h => h.id);
         const ms = await prisma.orgMembership.findMany({ where: { householdId: { in: hhIds } }, select: { id: true } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { OR: [{ orgMembershipId: { in: ms.map(m => m.id) } }, { subjectPerson: { householdId: { in: hhIds } } }] } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { OR: [{ orgMembershipId: { in: ms.map(m => m.id) } }, { subjectPerson: { householdId: { in: hhIds } } }] } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
         await prisma.person.deleteMany({ where: { OR: [{ email: { contains: TAG } }, { householdId: { in: hhIds } }] } });
         await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
