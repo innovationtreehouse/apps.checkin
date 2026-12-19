@@ -178,6 +178,8 @@ routes, auth, and DB together.
 from `client/Dockerfile` on the flow stack, with a throwaway signing key and a
 fake `evdev` fed from a pipe. Run it with `npm run test:flow:kiosk`, a Docker-backed
 tier: ask first. CI runs it on arm64 for PRs touching `client/**` or kiosk routes.
+Its check, "Kiosk image flow tests (arm64)", is required: it runs on every PR and in
+the merge queue, and passes at once when no kiosk path changed.
 It does not cover the real scanner, Chromium or the host's systemd units.
 Its browser tier, `checkin-app/kiosk-flow/*.kiosk-e2e.ts`, drives Chromium on the
 kiosk's own page through the same harness (`npm run test:e2e:kiosk`, Docker-backed:
