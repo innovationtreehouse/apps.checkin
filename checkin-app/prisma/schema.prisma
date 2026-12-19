@@ -1976,10 +1976,9 @@ model Visit {
   /// @sensitivity:internal
   forceCloseWarnedAt DateTime?
 
-  /// Confirm token minted with that warning and returned to the kiosk. Only a
-  /// scan echoing it force-closes, so an ordinary double-tap cannot; validity
-  /// is by issuance, not elapsed time, so a confirm queued through an outage
-  /// still closes when it lands. @sensitivity:internal
+  /// Force-close confirm token a kiosk once echoed back; whoever holds one
+  /// could close the building, so it never leaves the server.
+  /// @sensitivity:secret
   forceCloseToken   String?
   /// Who was shown the web close choice the token answers; a web confirm from
   /// anyone else fails as if the token did not match. Null for a kiosk token.
