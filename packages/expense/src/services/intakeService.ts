@@ -15,6 +15,7 @@ import { createProvisionalItemMapService } from "./provisionalItemMapService";
 import { readExpenseSettings } from "./settingsService";
 import { recordSubmitterSeats } from "./submitterSeatService";
 import { ServiceError } from "@checkin/component-kit";
+import { formatCents, receiptMath } from "@checkin/money";
 import { create } from "@checkin/lifecycle";
 import { expenseMachine } from "../workflows/expense.machine";
 
@@ -37,6 +38,10 @@ export async function receiveCompletedReceipt(
 
 async function receive(raw: unknown, { replay }: { replay: boolean }): Promise<{ receiptId: string; status: "created" | "already_applied" | "accepted" }> {
   const receipt = CompletedReceiptSchema.parse(raw);
+  const { differenceCents } = receiptMath(receipt.lineItems, receipt.shippingCents, receipt.taxCents, receipt.discountCents, receipt.receiptTotalCents);
+  if (differenceCents !== 0) {
+    throw new ServiceError(422, `Receipt ${receipt.receiptId}'s lines, shipping, tax and discount add up to ${formatCents(receipt.receiptTotalCents + differenceCents)}, not its total ${formatCents(receipt.receiptTotalCents)}`);
+  }
   await assertOrg(receipt.orgId);
   const { receiptId } = receipt;
 

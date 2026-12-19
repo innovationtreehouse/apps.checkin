@@ -41,6 +41,10 @@ describe("S2 intake — contract guard", () => {
   it("rejects a malformed payload", async () => {
     await expect(receiveCompletedReceipt({ receiptId: "x" })).rejects.toThrow();
   });
+
+  it("refuses a receipt whose lines, shipping, tax and discount do not add up to its total", async () => {
+    await expect(receiveCompletedReceipt({ ...allRecognized, receiptTotalCents: 3001 })).rejects.toMatchObject({ status: 422, message: expect.stringContaining("add up to $30.00, not its total $30.01") });
+  });
 });
 
 describeDb("S2 intake — has-non-inventory fixture", () => {
@@ -85,7 +89,7 @@ describeDb("S2 intake — all-recognized-gtin fixture", () => {
 
   it("intake raises no flag: a reimbursement without a reimbursee, tax and a large total each show as a queue reason instead", async () => {
     bindPorts({ signoff: directory({}) });
-    await receiveCompletedReceipt({ ...allRecognized, needsReimbursement: true, taxCents: 125, receiptTotalCents: 250_000 });
+    await receiveCompletedReceipt({ ...allRecognized, needsReimbursement: true, taxCents: 125, shippingCents: 246_875, receiptTotalCents: 250_000 });
     expect(await db.expenseFlag.count()).toBe(0);
     const finance = principal(3, { isFinance: true });
     const codes = async (tab: "expenses" | "board") => (await financeQueueRows(finance, tab)).flatMap((r) => r.reasons.map((x) => x.code));
@@ -388,7 +392,7 @@ describeDb("S2 intake — expense owns a payload once it is stored", () => {
     await receiveCompletedReceipt(allRecognized);
     await db.receivedExpensePayload.updateMany({ data: { status: "received" } });
 
-    await expect(receiveCompletedReceipt({ ...allRecognized, taxCents: allRecognized.taxCents + 1 })).rejects.toMatchObject({ status: 409 });
+    await expect(receiveCompletedReceipt({ ...allRecognized, taxCents: allRecognized.taxCents + 1, receiptTotalCents: 3001 })).rejects.toMatchObject({ status: 409 });
     expect(JSON.parse((await snapshot(allRecognized.receiptId)).payloads[0].payloadJson).taxCents).toBe(allRecognized.taxCents);
   });
 });
