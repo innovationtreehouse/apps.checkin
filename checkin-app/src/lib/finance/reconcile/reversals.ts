@@ -380,9 +380,12 @@ async function recordDeniedStoreRefunds(): Promise<{ raised: number; handled: Se
     return { raised, handled };
 }
 
-/** Paid and still waiting on its check: it must not activate, so the Board hears at once. */
+/**
+ * Paid and still waiting on its check, so it must not activate, or paid and owed a
+ * refund: the Board hears at once.
+ */
 function awaitsCheck(status: string): boolean {
-    return status === "PENDING_BG_CLEARANCE" || status === "PENDING_BG_REVIEW";
+    return status === "PENDING_BG_CLEARANCE" || status === "PENDING_BG_REVIEW" || status === "PENDING_REFUND";
 }
 
 /**
@@ -395,7 +398,7 @@ export function membershipReversalVerdict(status: string, kind: PaymentException
 }
 
 /** The steps whose paid order is also audited for a dropped membership item and an unentitled volunteer code. */
-const ITEM_AUDITED_STATUSES = new Set(["ACTIVE", "PENDING_BG_CLEARANCE"]);
+const ITEM_AUDITED_STATUSES = new Set(["ACTIVE", "PENDING_BG_CLEARANCE", "PENDING_REFUND"]);
 
 export async function reconcileReversals(): Promise<number> {
     const denied = await recordDeniedStoreRefunds();

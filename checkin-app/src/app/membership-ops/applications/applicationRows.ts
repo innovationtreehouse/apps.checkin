@@ -50,6 +50,7 @@ const STATUS_COLORS: Record<string, string> = {
   BLOCKED: "red",
   PENDING_RENEWAL: "teal",
   RENEWAL_PENDING_BG: "grape",
+  PENDING_REFUND: "red",
 };
 
 const KIND_LABELS: Record<string, string> = {
@@ -66,8 +67,8 @@ export const kindLabel = (kind: string) => KIND_LABELS[kind] ?? kind;
 export const statusColor = (status: string) => STATUS_COLORS[status] || "gray";
 // The "Not renewing" tag filters through the status filter's param, under a value no status takes.
 export const NOT_RENEWING = "not-renewing";
-export const statusLabel = (status: string) =>
-  status === NOT_RENEWING ? "Not renewing" : status === "ARCHIVED" ? "CLOSED" : status.replace(/_/g, " ");
+const STATUS_LABELS: Record<string, string> = { [NOT_RENEWING]: "Not renewing", ARCHIVED: "CLOSED", PENDING_REFUND: "REFUND OWED" };
+export const statusLabel = (status: string) => STATUS_LABELS[status] ?? status.replace(/_/g, " ");
 
 // A check review in the reviewer queue. ONE definition, shared with the server:
 // awaitingBgReview.has — client-safe (booleans in, no Prisma).

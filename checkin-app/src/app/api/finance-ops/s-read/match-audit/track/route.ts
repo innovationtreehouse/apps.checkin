@@ -8,6 +8,7 @@ import { recordPaymentException, type PaymentExceptionNotice } from "@/lib/finan
 import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
+import { PAYMENT_BASIS_AUDITED_STATUSES } from "@/lib/membership/lifecycle";
 import { isPaid } from "@/lib/finance/reconcile/orderStatus";
 import { explain } from "@/lib/finance/reconcile/reasons";
 
@@ -92,8 +93,8 @@ async function trackMembership(tx: TxClient, processId: number): Promise<Payment
         select: { status: true, kind: true, shopifyOrderId: true, manualPaymentById: true },
     });
     if (!p) throw new ApiResponseError(404, "Membership process not found");
-    // Only the population the audit sweeps: ACTIVE/PENDING_BG_CLEARANCE, INITIAL/RENEWAL.
-    const swept = (p.status === "ACTIVE" || p.status === "PENDING_BG_CLEARANCE") && (p.kind === "INITIAL" || p.kind === "RENEWAL");
+    // Only the population the audit sweeps: the audited steps, INITIAL/RENEWAL.
+    const swept = PAYMENT_BASIS_AUDITED_STATUSES.includes(p.status) && (p.kind === "INITIAL" || p.kind === "RENEWAL");
     if (!swept) throw new ApiResponseError(409, "Not an active membership activation");
     // Two distinct gaps, two distinct kinds: an order recorded-but-absent from the
     // mirror is PAYMENT_UNVERIFIABLE (a payment IS on record, just unverifiable);
