@@ -22,6 +22,8 @@ export interface AgreementResignRow {
     signedVersion: number | null;
     minimumVersion: number;
     requestOpen: boolean;
+    /** The open request's process, which the Board's "Record paper signature" marks signed. */
+    processId: number | null;
 }
 
 /** An adult owing their own agreement again for their household's latest paid year. */
@@ -32,6 +34,7 @@ export interface PersonOwing {
     householdName: string | null;
     signedVersion: number | null;
     requestOpen: boolean;
+    processId: number | null;
 }
 
 /**
@@ -50,7 +53,7 @@ export async function peopleOwingResign(db: DbClient, floor: number): Promise<Pe
             household: { select: { name: true } },
             personBgProcesses: {
                 where: { OR: [signed, { kind: "PERSON_AGREEMENT", status: "PENDING_EXTERNAL_ACTION" }] },
-                select: { status: true, agreementVersion: true, membershipYear: true },
+                select: { id: true, status: true, agreementVersion: true, membershipYear: true },
             },
         },
         orderBy: { id: "asc" },
@@ -69,6 +72,7 @@ export async function peopleOwingResign(db: DbClient, floor: number): Promise<Pe
             householdName: p.household.name,
             signedVersion,
             requestOpen: p.personBgProcesses.some((r) => r.status === "PENDING_EXTERNAL_ACTION"),
+            processId: p.personBgProcesses.find((r) => r.status === "PENDING_EXTERNAL_ACTION")?.id ?? null,
         }];
     });
 }
@@ -88,6 +92,7 @@ export async function listAgreementResign(): Promise<AgreementResignRow[]> {
             signedVersion: h.signedVersion,
             minimumVersion: floor,
             requestOpen: h.requestOpen,
+            processId: h.processId,
         })),
         ...people.map((p): AgreementResignRow => ({
             kind: "PERSON",
@@ -98,6 +103,7 @@ export async function listAgreementResign(): Promise<AgreementResignRow[]> {
             signedVersion: p.signedVersion,
             minimumVersion: floor,
             requestOpen: p.requestOpen,
+            processId: p.processId,
         })),
     ];
 }

@@ -16,6 +16,8 @@ export interface HouseholdOwing {
     signedVersion: number | null;
     /** An agreement is open for a lead to sign: a re-sign, or the household's application. */
     requestOpen: boolean;
+    /** The open agreement's process, which "Record paper signature" marks signed. */
+    processId: number | null;
     hasOpenResign: boolean;
     /** An unsigned joining or renewal application, which signs the current version itself. */
     hasUnsignedApplication: boolean;
@@ -42,7 +44,7 @@ export async function householdsOwingResign(db: DbClient, floor: number, orgMemb
             household: { select: { name: true } },
             processes: {
                 where: { kind: { in: ["INITIAL", "RENEWAL", "MEMBERSHIP_RESIGN"] }, status: { not: "ARCHIVED" } },
-                select: { kind: true, status: true, agreementVersion: true, contractSignedAt: true },
+                select: { id: true, kind: true, status: true, agreementVersion: true, contractSignedAt: true },
             },
         },
         orderBy: { householdId: "asc" },
@@ -60,6 +62,7 @@ export async function householdsOwingResign(db: DbClient, floor: number, orgMemb
             householdName: m.household.name,
             signedVersion,
             requestOpen: unsigned.some((p) => p.status === "PENDING_EXTERNAL_ACTION"),
+            processId: unsigned.find((p) => p.status === "PENDING_EXTERNAL_ACTION")?.id ?? null,
             hasOpenResign: unsigned.some((p) => p.kind === "MEMBERSHIP_RESIGN" && p.status === "PENDING_EXTERNAL_ACTION"),
             hasUnsignedApplication: unsigned.some(inFlight),
         });
