@@ -65,7 +65,7 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
   const [boardNeeded, facts, filled] = open
     ? await Promise.all([boardApprovalNeeded(db, expense), signoffFactsByLine(db, expense, { readOnly }), filledSeatsByLine(db, expense.id)])
     : [false, new Map(), new Map()];
-  const signerHeld = [...facts].some(([lineId, f]) => blockedSeats(f, filled.get(lineId) ?? []).length > 0);
+  const held = [...facts].flatMap(([lineId, f]) => blockedSeats(f, filled.get(lineId) ?? []));
   const lastFailure = expense.qbMatchState === "NEEDS_FINANCE" ? await lastPostError(expenseId) : null;
   const vendorLinked =
     expense.qbMatchState === "AMBIGUOUS" && expense.needsReimbursement && expense.reimburseePersonId !== null
@@ -80,7 +80,8 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
     approvals: expense.approvals,
     heldLines: new Set(expense.holds.map((h) => h.lineItemId)).size,
     boardApprovalNeeded: boardNeeded,
-    signerHeld,
+    signerHeld: held.length > 0,
+    submitterHeld: held.includes("SUBMITTER"),
     lastPostError: lastFailure,
     reimburseeVendorLinked: vendorLinked,
     missingClass: await missingClass(expense, expense.approvals.map((a) => a.budgetOwnerId)),
