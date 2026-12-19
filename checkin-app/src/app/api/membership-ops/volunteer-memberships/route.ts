@@ -5,6 +5,7 @@ import { canonicalizeEmail } from "@/lib/emailNormalize";
 import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, type ProcessStatus } from "@/lib/membership/lifecycle";
 import type { OrgMembershipStatus } from "@/generated/prisma/client";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
+import { SIGN_IN_VERIFIED_PERSON } from "@/lib/person/filters";
 
 export const dynamic = "force-dynamic";
 
@@ -97,7 +98,7 @@ export const GET = handler("GET /api/membership-ops/volunteer-memberships", asyn
     ]);
 
     // Resolve designated emails through the SAME rule that grants the fee —
-    // canonicalizeEmail against HOUSEHOLD LEADS (review.ts applyVolunteerFamilyStatus).
+    // canonicalizeEmail against sign-in-verified HOUSEHOLD LEADS (review.ts applyVolunteerFamilyStatus).
     // Matching any looser (case-only, or any household member) would show a
     // standing the engine will never produce.
     //
@@ -106,7 +107,7 @@ export const GET = handler("GET /api/membership-ops/volunteer-memberships", asyn
     const wanted = new Set(designations.map((d) => canonicalizeEmail(d.email)));
     const leads = wanted.size
         ? await prisma.person.findMany({
-              where: { email: { not: null }, ...leadMembersWhere(), ...IN_LIVE_HOUSEHOLD },
+              where: { email: { not: null }, ...leadMembersWhere(), ...IN_LIVE_HOUSEHOLD, ...SIGN_IN_VERIFIED_PERSON },
               select: {
                   email: true,
                   household: {

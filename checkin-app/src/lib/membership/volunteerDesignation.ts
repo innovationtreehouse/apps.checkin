@@ -25,3 +25,6 @@ export async function designatedEmailRefusalForBoard(): Promise<string> {
     const { replyTo } = await getEmailSenderIdentity();
     return designatedEmailRefusal(replyTo?.[0]);
 }
+
+/** Shown when a Board write would set or clear a denied household's Volunteer Family mark. */
+export const DENIED_MARK_REFUSAL = "This household has been denied membership, so its Volunteer Family mark can't change.";

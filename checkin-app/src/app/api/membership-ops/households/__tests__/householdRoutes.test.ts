@@ -54,19 +54,22 @@ jest.mock("@/lib/membership/payment", () => ({
 }));
 jest.mock("@/lib/prisma", () => {
     const household = { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() };
+    const orgMembership = { findUnique: jest.fn(), update: jest.fn() };
     const tx = {
         household,
+        orgMembership,
         person: { update: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), findMany: jest.fn().mockResolvedValue([]), count: jest.fn() },
         auditLog: { create: jest.fn() },
         emergencyContact: { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
         account: { deleteMany: jest.fn() },
         $executeRaw: jest.fn(),
-        $queryRaw: jest.fn(),
+        $queryRaw: jest.fn().mockResolvedValue([]),
     };
     return {
         __esModule: true,
         default: {
             household,
+            orgMembership,
             boardSettings: { findUnique: jest.fn().mockResolvedValue(null) },
             orgMembershipProcess: { findMany: jest.fn().mockResolvedValue([]), groupBy: jest.fn().mockResolvedValue([]) },
             person: { findUnique: jest.fn() },
@@ -82,11 +85,12 @@ const SYSADMIN_ONLY = { isSysadmin: true };
 const mockSession = getServerSession as jest.Mock;
 const db = prisma as unknown as {
     household: { findUnique: jest.Mock; findMany: jest.Mock; update: jest.Mock };
+    orgMembership: { findUnique: jest.Mock; update: jest.Mock };
     person: { findUnique: jest.Mock };
     boardSettings: { findUnique: jest.Mock };
     orgMembershipProcess: { findMany: jest.Mock; groupBy: jest.Mock };
     auditLog: { findMany: jest.Mock };
-    tx: { person: { update: jest.Mock; updateMany: jest.Mock; findUnique: jest.Mock; findUniqueOrThrow: jest.Mock; count: jest.Mock } };
+    tx: { $queryRaw: jest.Mock; person: { update: jest.Mock; updateMany: jest.Mock; findUnique: jest.Mock; findUniqueOrThrow: jest.Mock; count: jest.Mock } };
 };
 
 function signIn(user: Record<string, unknown>) {
@@ -286,6 +290,36 @@ describe("admin routes returning a Household row", () => {
         const res = await householdPATCH(request("http://localhost/api/membership-ops/households/10", "PATCH", { name: "Renamed" }), { params: Promise.resolve({ id: "10" }) });
         expect(res.status).toBe(409);
         expect(db.household.update).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])("PATCH /api/membership-ops/households/[id] refuses to set a denied household's Volunteer Family mark to %s", async (isVolunteerFamily) => {
+        signIn(SYSADMIN_ONLY);
+        db.household.findUnique.mockResolvedValue(HOUSEHOLD);
+        db.orgMembership.findUnique.mockResolvedValue({ id: 30, status: "DENIED", memberSince: new Date(), isVolunteerFamily: !isVolunteerFamily });
+        const res = await householdPATCH(request("http://localhost/api/membership-ops/households/10", "PATCH", { isVolunteerFamily }), { params: Promise.resolve({ id: "10" }) });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toMatch(/denied membership/);
+        expect(db.orgMembership.update).not.toHaveBeenCalled();
+    });
+
+    it("PATCH /api/membership-ops/households/[id] refuses the mark when a deny lands before the row lock", async () => {
+        signIn(SYSADMIN_ONLY);
+        db.household.findUnique.mockResolvedValue(HOUSEHOLD);
+        db.orgMembership.findUnique.mockResolvedValue({ id: 30, status: "ACTIVE", memberSince: new Date(), isVolunteerFamily: false });
+        db.tx.$queryRaw.mockResolvedValueOnce([{ status: "DENIED" }]);
+        const res = await householdPATCH(request("http://localhost/api/membership-ops/households/10", "PATCH", { isVolunteerFamily: true }), { params: Promise.resolve({ id: "10" }) });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toMatch(/denied membership/);
+        expect(db.orgMembership.update).not.toHaveBeenCalled();
+    });
+
+    it("PATCH /api/membership-ops/households/[id] sets a revoked household's Volunteer Family mark", async () => {
+        signIn(SYSADMIN_ONLY);
+        db.household.findUnique.mockResolvedValue(HOUSEHOLD);
+        db.orgMembership.findUnique.mockResolvedValue({ id: 30, status: "REVOKED", memberSince: new Date(), isVolunteerFamily: false });
+        const res = await householdPATCH(request("http://localhost/api/membership-ops/households/10", "PATCH", { isVolunteerFamily: true }), { params: Promise.resolve({ id: "10" }) });
+        expect(res.status).toBe(200);
+        expect(db.orgMembership.update).toHaveBeenCalledWith({ where: { id: 30 }, data: { isVolunteerFamily: true } });
     });
 
     it("PUT /api/membership-ops/people/[id]", async () => {

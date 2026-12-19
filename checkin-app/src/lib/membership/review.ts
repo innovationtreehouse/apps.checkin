@@ -401,7 +401,8 @@ async function nameSubject(tx: TxClient, reviewerId: number, processId: number, 
 /**
  * Ruling D: a reviewer's Volunteer Family tick is written on the review's requested
  * household at once, as its own audited change, and only on a review of one of that
- * household's leads. It only ever sets the status; removing it is a Board edit.
+ * household's leads. It only ever sets the status; removing it is a Board edit. A denied
+ * household's mark can't change, so the tick is skipped there and the decision still lands.
  */
 async function markVolunteerFamily(tx: TxClient, reviewerId: number, householdId: number | null, processId: number, subjectPersonId: number) {
     if (householdId === null) throw new ReviewError("invalid_input", "This background check was not requested by a household, so it cannot mark a Volunteer Family.");
@@ -409,9 +410,9 @@ async function markVolunteerFamily(tx: TxClient, reviewerId: number, householdId
     if (subject?.householdId !== householdId || !subject.isHouseholdLead) {
         throw new ReviewError("invalid_input", "Only a review of one of the household's leads can mark a Volunteer Family.");
     }
-    const membership = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true, isVolunteerFamily: true } });
+    const membership = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true, status: true, isVolunteerFamily: true } });
     if (!membership) throw new ReviewError("invalid_input", "The household this check was requested for has no membership to mark.");
-    if (membership.isVolunteerFamily) return;
+    if (membership.isVolunteerFamily || membership.status === "DENIED") return;
     await throwIfOwnHousehold(tx, reviewerId, { householdId }, { isVolunteerFamily: true });
     await tx.orgMembership.update({ where: { id: membership.id }, data: { isVolunteerFamily: true } });
     await tx.auditLog.create({
