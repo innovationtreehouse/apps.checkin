@@ -54,6 +54,17 @@ export async function recordFailure(client: Client, receiptId: string, err: unkn
   await client.$executeRaw`UPDATE "receipts" SET "first_failed_at" = COALESCE("first_failed_at", NOW()), "last_error" = ${lastError} WHERE "id" = ${receiptId}`;
 }
 
+/** A discarded or rejected receipt drops its donor as a cleared in-kind mark does; `sendDonorSync` then withdraws it from donations. */
+const WITHDRAWS_DONOR: ReadonlySet<string> = new Set(["discarded", "rejected"]);
+const DONOR_WITHDRAWN = {
+  isInKind: false,
+  donorFirstName: null,
+  donorLastName: null,
+  donorCompanyName: null,
+  donorSync: "pending",
+  donorSyncSeq: { increment: 1 },
+} as const satisfies ReceiptUpdate;
+
 /** A step that succeeds leaves the receipt no longer stuck. */
 export const CLEARED = { firstFailedAt: null, lastError: null } as const;
 
@@ -133,6 +144,9 @@ export const receiptRepo = {
       });
       if (!moved.applied) throw new ReceiptStateConflictError(row.state, moved.at ?? undefined);
       if (set.core && Object.keys(set.core).length) await client.receipt.update({ where: { id: row.id }, data: set.core });
+      if (WITHDRAWS_DONOR.has(receiptMachine.events[event].to)) {
+        await client.receipt.updateMany({ where: { id: row.id, donorSync: { not: "none" } }, data: DONOR_WITHDRAWN });
+      }
     };
     await (tx ? write(tx) : db.$transaction(write));
   },

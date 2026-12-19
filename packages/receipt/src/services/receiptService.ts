@@ -588,10 +588,12 @@ async function afterReading(id: string, actor: Actor | null): Promise<void> {
 }
 
 /**
- * Settles the message of a receipt that may just have stopped counting, discarded or rejected. Its
- * change is already committed, so a failure here is logged; a body left at `uploaded` meets the stuck sweep.
+ * Withdraws a discarded or rejected receipt's donor from donations and settles the message of a
+ * receipt that may just have stopped counting. Its change is already committed, so a failure here is
+ * logged; a body left at `uploaded` meets the stuck sweep.
  */
-async function afterLeaving(id: string): Promise<void> {
+async function afterLeaving(id: string, actor: Actor | null): Promise<void> {
+  await sendDonorSync(id, actor);
   const message = await mailMessageOf(id);
   if (message) await settleLogged(message.orgId, message.gmailMessageId);
 }
@@ -689,7 +691,10 @@ async function discardBodyCopy(id: string, siblingIds: string[]): Promise<boolea
       throw err;
     },
   );
-  if (discarded) await recheck(orgId, held, null);
+  if (discarded) {
+    await sendDonorSync(id, null);
+    await recheck(orgId, held, null);
+  }
   return discarded;
 }
 
@@ -947,7 +952,7 @@ async function decideGroup(
   });
   await sendOutcomeNotices(decided);
   await recheck(row.orgId, decided, actor);
-  for (const member of decided) await afterLeaving(member);
+  for (const member of decided) await afterLeaving(member, actor);
   const after = await load(id, "finance", actor);
   const holder = after.state === "duplicate_flagged" ? await checkDuplicate(after) : null;
   if (holder) {
@@ -1248,7 +1253,7 @@ export const receiptService = {
     const members = await memberIds(row.orgId, id);
     await step(row, "discard", {}, actor, "discarded");
     await recheck(row.orgId, members, null);
-    await afterLeaving(id);
+    await afterLeaving(id, actor);
     return load(id, access, actor);
   },
 
@@ -1283,7 +1288,7 @@ export const receiptService = {
       for (const flagged of flaggedAgainst) await audit(tx, flagged.id, actor, { action: "suspected_original_rejected", valueAfter: row.id });
     });
     await sendOutcomeNotices([id]);
-    await afterLeaving(id);
+    await afterLeaving(id, actor);
     return load(id, "finance", actor);
   },
 
@@ -1471,6 +1476,7 @@ export const receiptService = {
     const row = await loadForChange(id, "submitter", actor);
     const members = await memberIds(row.orgId, id);
     await step(row, "discardBySubmitter", {}, actor, "discarded");
+    await sendDonorSync(id, actor);
     await recheck(row.orgId, members, null);
     return toSubmitterView(await load(id, "submitter", actor));
   },
