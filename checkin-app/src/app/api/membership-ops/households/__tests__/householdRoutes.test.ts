@@ -16,6 +16,7 @@ import { POST as reassignPOST } from "@/app/api/membership-ops/people/[id]/house
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { householdCheckStandings } from "@/lib/membership/checkStanding";
 import { yearVariantId } from "@/lib/membership/payment";
+import { withArchivedHouseholds } from "@/lib/household/archived";
 
 // The archived-household guard has its own tests; here every household is live.
 jest.mock("@/lib/household/archiveGuard", () => ({
@@ -24,6 +25,10 @@ jest.mock("@/lib/household/archiveGuard", () => ({
     lockLiveHouseholdsOf: jest.fn(),
 }));
 
+jest.mock("@/lib/household/archived", () => {
+    const actual = jest.requireActual("@/lib/household/archived");
+    return { ...actual, withArchivedHouseholds: jest.fn(actual.withArchivedHouseholds) };
+});
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() }, logBackendError: jest.fn() }));
@@ -140,16 +145,14 @@ describe("GET /api/membership-ops/households", () => {
 
     it("lists live households only by default, and archived ones too with includeArchived=1", async () => {
         signIn({ isBoardMember: true });
-        const tx = (prisma as unknown as { tx: { $executeRaw: jest.Mock } }).tx;
         db.household.findMany.mockResolvedValue([{ id: 10, name: "Gone", archivedAt: new Date("2026-11-01T00:00:00Z"), householdMembers: [], orgMembership: null }]);
 
         await GET(request("http://localhost/api/membership-ops/households"));
-        expect(tx.$executeRaw).not.toHaveBeenCalled();
+        expect(withArchivedHouseholds).not.toHaveBeenCalled();
 
         const res = await GET(request("http://localhost/api/membership-ops/households?includeArchived=1"));
         expect(res.status).toBe(200);
-        expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
-        expect(String(tx.$executeRaw.mock.calls[0][0])).toContain("app.include_archived");
+        expect(withArchivedHouseholds).toHaveBeenCalledTimes(1);
         expect((await res.json()).households[0].archivedAt).toBe("2026-11-01T00:00:00.000Z");
     });
 
