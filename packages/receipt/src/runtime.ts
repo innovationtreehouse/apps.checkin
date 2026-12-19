@@ -61,15 +61,20 @@ export const inertSubmitterConfirmations: SubmitterConfirmations = {
   confirmable: async () => [],
 };
 
-/** Knows no households: only the uploader and the reimbursee themselves are refused. */
+// The conflict check reads both: unbound, they refuse rather than clear a conflicted approver.
 export const inertHouseholds: ReceiptHouseholds = {
-  householdOf: async () => [],
+  householdOf: async () => {
+    throw new NotWiredError("ReceiptHouseholds.householdOf");
+  },
 };
 
-/** Knows no merges: every id names itself. */
 export const inertPersonIds: ReceiptPersonIds = {
-  liveIds: async (personIds) => new Map(personIds.map((id) => [id, id])),
-  storedIdsOf: async (personId) => [personId],
+  liveIds: async () => {
+    throw new NotWiredError("ReceiptPersonIds.liveIds");
+  },
+  storedIdsOf: async () => {
+    throw new NotWiredError("ReceiptPersonIds.storedIdsOf");
+  },
 };
 
 /** Knows nobody: every mailed receipt is held for finance. */
