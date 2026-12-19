@@ -14,6 +14,7 @@ import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { COPY_PRICE_REQUIRED } from '@/lib/programs/copy';
+import { notifyCoreVolunteerChange } from '@/lib/notifications';
 import { SELF_GRANT_REFUSAL_MESSAGE } from '@/lib/membership/selfGrantGuard';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -22,7 +23,7 @@ import { fixtureProgramName } from '@/test-helpers/programName';
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/membership/positionCheck', () => ({ ...jest.requireActual('@/lib/membership/positionCheck'), emailAfterAssignment: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolvedValue(undefined), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/notifications', () => ({ notifyCoreVolunteerChange: jest.fn().mockResolvedValue(undefined), sendNotification: jest.fn().mockResolvedValue(undefined), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const TAG = 'program-copy-test';
@@ -157,6 +158,7 @@ describe('copying a program', () => {
         expect(copied.volunteers.map(({ personId, isCore }) => ({ personId, isCore }))).toEqual(
             [{ personId: coreId, isCore: true }, { personId: plainId, isCore: false }, { personId: youthCoreId, isCore: false }].sort((a, b) => a.personId - b.personId),
         );
+        expect(jest.mocked(notifyCoreVolunteerChange).mock.calls.filter(([p]) => p.id === program.id)).toEqual([[expect.objectContaining({ id: program.id }), coreId, true]]);
 
         const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'Program', action: 'CREATE', affectedEntityId: program.id } });
         expect(audit.newData).toMatchObject({ copiedFromProgramId: sourceId });

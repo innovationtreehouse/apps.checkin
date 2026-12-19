@@ -15,7 +15,7 @@ import { SELF_GRANT_REFUSAL_MESSAGE, SELF_GRANT_REFUSAL_TABLE } from '@/lib/memb
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { emailAfterAssignment } from '@/lib/membership/positionCheck';
 import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
-import { sendNotification } from '@/lib/notifications';
+import { notifyCoreVolunteerChange, sendNotification } from '@/lib/notifications';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import prisma from '@/lib/prisma';
 import type { NextRequest } from 'next/server';
@@ -23,7 +23,7 @@ import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ ...jest.requireActual('@/lib/notifications'), sendNotification: jest.fn().mockResolvedValue(true) }));
+jest.mock('@/lib/notifications', () => ({ ...jest.requireActual('@/lib/notifications'), sendNotification: jest.fn().mockResolvedValue(true), notifyCoreVolunteerChange: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({
     ...jest.requireActual('@/lib/membership/personAgreementTriggers'),
     openPersonAgreementOnEngage: jest.fn().mockResolvedValue(null),
@@ -294,6 +294,8 @@ describe('a start', () => {
 
         expect(sendNotification).toHaveBeenCalledTimes(1);
         expect(sendNotification).toHaveBeenCalledWith(leader.id, 'PROGRAM_ASSIGNMENT', { programName: name, programId: run.id });
+        expect(notifyCoreVolunteerChange).toHaveBeenCalledTimes(1);
+        expect(notifyCoreVolunteerChange).toHaveBeenCalledWith(expect.objectContaining({ id: run.id, name }), core.id, true);
         expect(jest.mocked(openPersonAgreementOnEngage).mock.calls.map(([id]) => id).sort((a, b) => a - b))
             .toEqual([leader.id, administrator.id, core.id, plain.id].sort((a, b) => a - b));
         expect(emailAfterAssignment).not.toHaveBeenCalled();

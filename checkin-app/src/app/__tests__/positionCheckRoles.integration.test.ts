@@ -11,6 +11,7 @@ import { PATCH } from '@/app/api/roles/route';
 import prisma from '@/lib/prisma';
 import { orgToday } from '@/lib/appSettings';
 import { sendEmail } from '@/lib/email';
+import { REGISTRY } from '@/lib/email-templates/registry';
 import { retryProblem } from '@/lib/problems';
 import { checkEmailStuckItems, positionCheckThreshold } from '@/lib/membership/positionCheck';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
@@ -21,6 +22,9 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
 
+// The background-check notice, apart from the role and core-volunteer notices the same saves send.
+const checkEmails = () => jest.mocked(sendEmail).mock.calls.filter(([, subject]) => subject === REGISTRY['membership.positionNeedsCheck'].defaultSubject);
+const sentSubjects = () => jest.mocked(sendEmail).mock.calls.map(([to, subject]) => [to, subject]);
 const TAG = 'position-check-roles';
 const DAY = 86_400_000;
 let restoreBoardSettings: () => Promise<void>;
@@ -80,7 +84,7 @@ describe('a grantee without a current check', () => {
         expect((await first.json()).code).toBe(CHECK_ACKNOWLEDGEMENT_CODE);
         expect(await holds(grantee.id)).toBe(false);
         expect(await acks(grantee.id)).toHaveLength(0);
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(checkEmails()).toHaveLength(0);
 
         const second = await patch({ targetUserId: grantee.id, isKeyholder: true, acknowledgeCheck: true });
         expect(second.status).toBe(200);
@@ -89,8 +93,9 @@ describe('a grantee without a current check', () => {
         expect(more).toHaveLength(0);
         expect(ack).toMatchObject({ actorId: boardId, action: 'CREATE', newData: { position: 'KEYHOLDER' } });
         expect(ack.timestamp).toBeInstanceOf(Date);
-        expect(sendEmail).toHaveBeenCalledTimes(1);
-        expect(jest.mocked(sendEmail).mock.calls[0][0]).toBe(grantee.email);
+        expect(checkEmails()).toHaveLength(1);
+        expect(checkEmails()[0][0]).toBe(grantee.email);
+        expect(sentSubjects()).toContainEqual([grantee.email, 'You now hold Keyholder']);
         expect(await checkEmailStuckItems()).not.toContainEqual(expect.objectContaining({ id: String(ack.id) }));
     });
 
@@ -99,8 +104,9 @@ describe('a grantee without a current check', () => {
         expect((await patch({ targetUserId: grantee.id, isKeyholder: true, isOperations: true, acknowledgeCheck: true })).status).toBe(200);
 
         expect((await acks(grantee.id)).map((a) => (a.newData as { position: string }).position).sort()).toEqual(['KEYHOLDER', 'OPERATIONS']);
-        expect(sendEmail).toHaveBeenCalledTimes(1);
-        const html = jest.mocked(sendEmail).mock.calls[0][2];
+        expect(checkEmails()).toHaveLength(1);
+        expect(sentSubjects()).toEqual(expect.arrayContaining([[grantee.email, 'You now hold Keyholder'], [grantee.email, 'You now hold Operations']]));
+        const html = checkEmails()[0][2];
         expect(html).toContain('Keyholder');
         expect(html).toContain('Operations');
     });
@@ -118,21 +124,21 @@ describe('a grantee with a current check', () => {
         expect((await patch({ targetUserId: grantee.id, isKeyholder: true })).status).toBe(200);
         expect(await holds(grantee.id)).toBe(true);
         expect(await acks(grantee.id)).toHaveLength(0);
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(checkEmails()).toHaveLength(0);
     });
 
     it('counts a check dated exactly on the yardstick date', async () => {
         const threshold = await positionCheckThreshold(prisma, await orgToday());
         const grantee = await person({ lastBackgroundCheck: dateOnly(threshold!) });
         expect((await patch({ targetUserId: grantee.id, isKeyholder: true })).status).toBe(200);
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(checkEmails()).toHaveLength(0);
     });
 });
 
 it('never warns about an under-18 grantee', async () => {
     const grantee = await person({ dateOfBirth: new Date(Date.now() - 12 * 365 * DAY) });
     expect((await patch({ targetUserId: grantee.id, isKeyholder: true })).status).toBe(200);
-    expect(sendEmail).not.toHaveBeenCalled();
+    expect(checkEmails()).toHaveLength(0);
 });
 
 describe('a failed email', () => {
@@ -151,9 +157,9 @@ describe('a failed email', () => {
         jest.mocked(sendEmail).mockResolvedValue(true);
         await retryProblem(item, { userId: boardId, username: null });
         expect(await checkEmailStuckItems()).not.toContainEqual(expect.objectContaining({ id: item.id }));
-        expect(sendEmail).toHaveBeenCalledTimes(3);
+        expect(checkEmails()).toHaveLength(3);
 
         await expect(retryProblem(item, { userId: boardId, username: null })).rejects.toMatchObject({ status: 404 });
-        expect(sendEmail).toHaveBeenCalledTimes(3);
+        expect(checkEmails()).toHaveLength(3);
     });
 });
