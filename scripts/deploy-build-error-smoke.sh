@@ -161,6 +161,15 @@ else
   echo "::error::dev-data-check.mjs did not reach its refusal; output follows"; printf '%s\n' "$data_check"; failed=1
 fi
 
+# The dev rebuild seed bundle loads in the image and refuses this database before truncating it.
+rebuild_seed=$(docker run --rm --network "$NET" "${DB_ENV[@]}" -e CHECKIN_ENV=dev "$RUNNER_IMAGE" \
+  node checkin-app/dev-rebuild-seed.mjs 2>&1 || true)
+if grep -qxF 'dev-rebuild-seed refused: not the dev database' <<<"$rebuild_seed"; then
+  echo "ok   dev-rebuild-seed.mjs -> refused a database that is not dev's"
+else
+  echo "::error::dev-rebuild-seed.mjs did not reach its refusal; output follows"; printf '%s\n' "$rebuild_seed"; failed=1
+fi
+
 # The agreement adoption bundle loads in the image and refuses a run that names no adopter.
 adopt=$(docker run --rm --network "$NET" "${DB_ENV[@]}" "$RUNNER_IMAGE" \
   node checkin-app/adopt-agreement-versions.mjs 2>&1 || true)

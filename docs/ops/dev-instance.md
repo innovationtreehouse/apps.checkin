@@ -211,6 +211,26 @@ Deliberately not `prisma migrate reset`: this runs from a live server action on
 an always-on shared instance without dropping and rebuilding the schema. Schema
 drift is caught by the migration pipeline, not by this button.
 
+### Rebuild
+
+When dev's schema itself has drifted from one built by the current migrations,
+the **Rebuild the dev database** workflow (`.github/workflows/db-rebuild-dev.yml`,
+dispatched by hand, confirmed by typing `checkin_dev`) rebuilds it. One task, run
+as the migrate role on the latest migrate image:
+
+1. `checkin-app/scripts/dev-rebuild-drop.sql` empties checkin's `public` schema.
+   The schema itself stays, because the DML role's grants and default privileges
+   are set on it; dropping the database would need the infra bootstrap, which
+   rotates the dev passwords.
+2. `prisma migrate deploy` rebuilds it from an empty ledger.
+3. `dev-rebuild-seed.mjs` runs the reset's clean-out and reseed. Checkin is
+   seeded or the run fails. A library seed that fails, for example on QuickBooks,
+   leaves the libraries empty and says so; the dashboard reset fills them. The
+   Shopify-read mirror is left alone, and the external-id link is not run.
+
+Every dev row and the `DevLedger` history are lost. Run it while no Deploy dev
+run is migrating, then re-run Deploy dev.
+
 ### The ledger
 
 `DevLedger` records the last login, impersonation, macro, and reset, **attributed

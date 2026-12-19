@@ -1,0 +1,152 @@
+# One-off, human-triggered rebuild of the DEV checkin database from the current
+# migrations, so its schema matches one built the way prod's and CI's are
+# (docs/ops/dev-instance.md, "Rebuild"). One task, as the migrate role:
+#   1. empties schema public (checkin-app/scripts/dev-rebuild-drop.sql), keeping
+#      the schema and the DML role's grants on it;
+#   2. `prisma migrate deploy` from an empty ledger;
+#   3. the dashboard reset's clean-out and reseed (dev-rebuild-seed.mjs), which
+#      also empties the library databases whose rows name checkin's ids. The
+#      Shopify-read mirror holds Shopify's ids, not checkin's, and is left alone.
+# Every dev row and the DevLedger history are lost. Do not run it while a Deploy
+# dev run is migrating. Re-run Deploy dev after it, so the service runs the
+# image the schema was built from.
+#
+# Runs against the LATEST checkin-migrate-dev task-definition revision, and
+# refuses before dropping anything if that image has no dev-rebuild-seed.mjs.
+#
+# DEV-ONLY, with the same layers as db-resolve-rolled-back-dev.yml:
+#   1. IAM: the workflow can only assume checkin-deploy-dev, whose iam:PassRole
+#      is scoped to the dev task/execution roles.
+#   2. Preflight step: asserts the assumed identity, the task definition's
+#      family/roles, and that its DATABASE_URL secret is checkin-dev's.
+#   3. In-container guards: the shell refuses unless DATABASE_URL names
+#      checkin_dev, the drop refuses any other database, and the seed refuses
+#      any connection that is not a dev database.
+name: Rebuild the dev database
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type checkin_dev to drop and rebuild it. Every dev row is lost."
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: db-rebuild-dev
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+  ECS_CLUSTER: checkin-dev
+  ECS_SERVICE: checkin-dev
+  MIGRATE_TASK_FAMILY: checkin-migrate-dev
+  DEPLOY_ROLE: arn:aws:iam::639595353568:role/checkin-deploy-dev
+  DEV_DB_SECRET_NEW: "secret:checkin-dev/app-config-*:DATABASE_URL_DDL::"
+  DEV_DB_SECRET_OLD: "secret:checkin-dev/database-url"
+  DEV_DB_NAME: checkin_dev
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Confirm the database name
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          [ "$CONFIRM" = "$DEV_DB_NAME" ] || { echo "::error::confirm must be exactly $DEV_DB_NAME"; exit 1; }
+
+      # For the drop SQL and scripts/dump-task-logs.sh.
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: "Preflight: verify everything points at DEV"
+        run: |
+          set -euo pipefail
+
+          IDENTITY_ARN=$(aws sts get-caller-identity --query Arn --output text)
+          echo "Assumed identity: $IDENTITY_ARN"
+          case "$IDENTITY_ARN" in
+            *"assumed-role/checkin-deploy-dev/"*) ;;
+            *) echo "::error::identity is not the checkin-deploy-dev role"; exit 1 ;;
+          esac
+
+          TASKDEF=$(aws ecs describe-task-definition \
+            --task-definition "$MIGRATE_TASK_FAMILY" \
+            --query taskDefinition --output json)
+
+          FAMILY=$(jq -r '.family' <<<"$TASKDEF")
+          TASK_ROLE=$(jq -r '.taskRoleArn' <<<"$TASKDEF")
+          EXEC_ROLE=$(jq -r '.executionRoleArn' <<<"$TASKDEF")
+          DB_SECRET=$(jq -r '.containerDefinitions[0].secrets[] | select(.name=="DATABASE_URL") | .valueFrom' <<<"$TASKDEF")
+          PLAINTEXT_DB=$(jq -r '[.containerDefinitions[0].environment[]? | select(.name=="DATABASE_URL")] | length' <<<"$TASKDEF")
+          IMAGE=$(jq -r '.containerDefinitions[0].image' <<<"$TASKDEF")
+
+          echo "family=$FAMILY taskRole=$TASK_ROLE execRole=$EXEC_ROLE dbSecret=$DB_SECRET image=$IMAGE"
+
+          [ "$FAMILY" = "checkin-migrate-dev" ] || { echo "::error::task definition family is not checkin-migrate-dev"; exit 1; }
+          case "$TASK_ROLE" in *"checkin-ecs-task-role-dev"*) ;; *) echo "::error::taskRoleArn is not the dev task role: $TASK_ROLE"; exit 1 ;; esac
+          case "$EXEC_ROLE" in *"checkin-ecs-execution-role-dev"*) ;; *) echo "::error::executionRoleArn is not the dev execution role: $EXEC_ROLE"; exit 1 ;; esac
+          case "$DB_SECRET" in *$DEV_DB_SECRET_NEW | *"$DEV_DB_SECRET_OLD"*) ;; *) echo "::error::DATABASE_URL secret is not checkin-dev's DDL connection string: $DB_SECRET"; exit 1 ;; esac
+          [ "$PLAINTEXT_DB" = "0" ] || { echo "::error::task definition has a plaintext DATABASE_URL env override"; exit 1; }
+
+      - name: Run rebuild task
+        run: |
+          set -euo pipefail
+
+          NETWORK_CONFIG=$(aws ecs describe-services \
+            --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+            --query 'services[0].networkConfiguration' --output json)
+
+          # Guards first, so a wrong database or an image without the seed bundle drops nothing.
+          GUARD="case \"\$DATABASE_URL\" in *\"/$DEV_DB_NAME\"*) echo \"guard ok: database is $DEV_DB_NAME\";; *) echo \"REFUSING: DATABASE_URL does not point at $DEV_DB_NAME\"; exit 1;; esac"
+          BUNDLE="cd checkin-app && [ -f dev-rebuild-seed.mjs ] || { echo \"REFUSING: this image has no dev-rebuild-seed.mjs; merge it and let Deploy dev register a newer migrate task\"; exit 1; }"
+          # The drop retries through deploy-dev's Aurora auto-pause wake-up; it is one statement, so a retry is safe.
+          DROP="for i in 1 2 3 4 5; do printf '%s' \"\$REBUILD_SQL\" | npx prisma db execute --stdin && break; [ \"\$i\" = 5 ] && exit 1; echo \"attempt \$i failed — DB may be resuming from auto-pause; retrying in 20s\"; sleep 20; done"
+          BUILD="npx prisma migrate deploy && node dev-rebuild-seed.mjs"
+
+          jq -n --arg cmd "$GUARD; $BUNDLE; $DROP; $BUILD" --rawfile sql checkin-app/scripts/dev-rebuild-drop.sql \
+            '{cpu: "512", memory: "2048",
+              containerOverrides: [{name: "checkin-migrate", command: ["sh", "-c", $cmd],
+                environment: [{name: "CHECKIN_ENV", value: "dev"}, {name: "REBUILD_SQL", value: $sql},
+                              {name: "SHOPIFY_READ_DATABASE_URL", value: ""}, {name: "SHOPIFY_READ_DB", value: ""}]}]}' \
+            > "$RUNNER_TEMP/rebuild-overrides.json"
+
+          TASK_ARN=$(aws ecs run-task \
+            --cluster "$ECS_CLUSTER" \
+            --task-definition "$MIGRATE_TASK_FAMILY" \
+            --launch-type FARGATE \
+            --network-configuration "$NETWORK_CONFIG" \
+            --overrides "file://$RUNNER_TEMP/rebuild-overrides.json" \
+            --query 'tasks[0].taskArn' --output text)
+          echo "Rebuild task: $TASK_ARN"
+
+          # Each wait gives up after 10 minutes; a fresh migrate plus the reseed can take longer.
+          for _ in 1 2 3; do
+            aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" && break
+          done
+
+          EXIT_CODE=$(aws ecs describe-tasks \
+            --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' --output text)
+          echo "Rebuild exit code: $EXIT_CODE"
+
+          TASK_ID="${TASK_ARN##*/}"
+          echo "--- rebuild container logs (/ecs/checkin-migrate-dev) ---"
+          ./scripts/dump-task-logs.sh /ecs/checkin-migrate-dev "ecs/checkin-migrate/$TASK_ID"
+          echo "--- end rebuild container logs ---"
+
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "::error::Dev rebuild failed (exit $EXIT_CODE) — see container logs above"
+            exit 1
+          fi
