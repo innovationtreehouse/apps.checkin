@@ -264,15 +264,15 @@ describe('Individual Program API Integration Tests', () => {
              expect(data.leadMentor.id).toBe(leadId);
         });
 
-        it('should block common users from viewing member-only programs', async () => {
+        it('answers a common user on a hidden member-only program exactly as for a missing id', async () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } });
+             const get = (id: number) => GET(new Request(`http://localhost:4000/api/programs/${id}`, { method: 'GET' }) as unknown as import("next/server").NextRequest, createParams(id) as unknown as never);
 
-             const req = new Request(`http://localhost:4000/api/programs/${orgMemberOnlyProgramId}`, { method: 'GET' });
-             const res = await GET(req as unknown as import("next/server").NextRequest, createParams(orgMemberOnlyProgramId) as unknown as never);
-             expect(res.status).toBe(403);
-             
-             const data = await res.json();
-             expect(data.error).toMatch(/Forbidden/);
+             const hidden = await get(orgMemberOnlyProgramId);
+             const missing = await get(2147483647);
+             expect(hidden.status).toBe(404);
+             expect(missing.status).toBe(404);
+             expect(await hidden.json()).toEqual(await missing.json());
         });
 
         it('should allow active members to view member-only programs', async () => {
@@ -712,7 +712,7 @@ describe('Individual Program API Integration Tests', () => {
 
                 const memberOnlyReq = new Request(`http://localhost:4000/api/programs/${orgMemberOnlyProgramId}`, { method: 'GET' });
                 const memberOnlyRes = await GET(memberOnlyReq as unknown as import("next/server").NextRequest, createParams(orgMemberOnlyProgramId) as unknown as never);
-                expect(memberOnlyRes.status).toBe(403);
+                expect(memberOnlyRes.status).toBe(404);
             });
         });
     });

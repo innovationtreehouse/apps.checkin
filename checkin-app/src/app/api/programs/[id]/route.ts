@@ -3,7 +3,7 @@ import { leadMembersWhere, personHouseholdHasAdultLead } from "@/lib/household/l
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
 import { authenticateRequest } from "@/lib/auth";
 import prisma from "@/lib/prisma";
-import { ApiResponseError, handler, notFound, forbidden, badRequest, unauthorized } from "@/security/handler";
+import { ApiResponseError, handler, notFound, badRequest, unauthorized } from "@/security/handler";
 import { getRoute, type Role } from "@/security/core";
 import { isActiveOrgMember, isMembershipFeeSettled, isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMembership";
 import { parseId } from "@checkin/component-kit";
@@ -244,10 +244,9 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     // catalogue (publiclyVisible) — then anyone may view its detail, but the
     // enrollment route still gates joining on a settled membership. The membership fee is settled,
     // not "is a member": a paid household awaiting background clearance is admitted.
+    // Anyone else gets the missing-program 404, so the answer never shows which ids exist.
     if (program.orgMemberOnly && !program.publiclyVisible && !seesWholeProgram) {
-        if (!sessionUser) throw notFound('Program not found');
-        const membershipFeeSettled = await isMembershipFeeSettled(sessionUser.id);
-        if (!membershipFeeSettled) throw forbidden('Forbidden: Treehouse Members-only program');
+        if (!sessionUser || !(await isMembershipFeeSettled(sessionUser.id))) throw notFound('Program not found');
     }
 
     // Anonymous and non-enrolled callers get the catalog fields and counts only.
