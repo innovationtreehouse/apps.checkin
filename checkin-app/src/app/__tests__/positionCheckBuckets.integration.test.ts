@@ -5,8 +5,8 @@
  * Naming a bucket owner or treasurer whose background check isn't current: the
  * Board's PUT answers 409 CHECK_ACKNOWLEDGEMENT_REQUIRED until the request
  * acknowledges it, then saves, audits the acknowledgement and emails the person
- * once. A current check, an under-18, a cleared owner and a removed treasurer
- * pass with no warning and no email. A failed email is a stuck item on the
+ * once. A current check, a cleared owner and a removed treasurer pass with no
+ * warning and no email; an under-18 is refused. A failed email is a stuck item on the
  * Problems list until Retry sends it.
  */
 import { PUT as OWNER_PUT } from '@/app/api/budget-owners/[id]/owner/route';
@@ -164,10 +164,14 @@ it('names a person with a current check with no warning and no email', async () 
     expect(sendEmail).not.toHaveBeenCalled();
 });
 
-it('never warns about an under-18', async () => {
+it('refuses an under-18 as owner or treasurer, leaving the approvers as they were', async () => {
     const b = await bucket();
     const youth = await person({ dateOfBirth: new Date(Date.now() - 12 * 365 * DAY) });
-    expect((await treasurer('PUT', b.id, youth.id)).status).toBe(200);
+    expect((await putOwner(b.id, { personId: youth.id, acknowledgeCheck: true })).status).toBe(409);
+    expect((await treasurer('PUT', b.id, youth.id)).status).toBe(409);
+    expect(await ownerOf(b.id)).toBeNull();
+    expect(await isTreasurer(b.id, youth.id)).toBe(false);
+    expect(await acks(youth.id)).toHaveLength(0);
     expect(sendEmail).not.toHaveBeenCalled();
 });
 

@@ -335,6 +335,14 @@ describe("budgets org-level and restore", () => {
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Bucket restored." })));
   });
 
+  it("offers no Approvers on an archived bucket", async () => {
+    mockServer(ok, { buckets: archived });
+    renderWithProviders(<BudgetsPage />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Show archived" }));
+    await screen.findByRole("button", { name: "Restore" });
+    expect(screen.queryByRole("button", { name: "Approvers" })).not.toBeInTheDocument();
+  });
+
   it("offers Restore only on an archived bucket", async () => {
     mockServer(ok);
     renderWithProviders(<BudgetsPage />);
