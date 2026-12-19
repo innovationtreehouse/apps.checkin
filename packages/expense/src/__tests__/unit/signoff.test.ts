@@ -411,7 +411,7 @@ describe("one person signs one step of an expense", () => {
 });
 
 describe("a held submitter seat", () => {
-  // The Board authorization's recorder (5) signs the BOARD step and joins the reimbursee's household.
+  // The reimbursee (1) is in the household the Board authorization's recorder (5) had when they recorded it, as after a person merge.
   const recorderJoined: SignoffFacts = {
     ...pending,
     seatedHouseholds: [1, 5],

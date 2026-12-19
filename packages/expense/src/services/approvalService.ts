@@ -7,7 +7,7 @@ import { getExpenseRuntime, getOrgId } from "../runtime";
 import { actorOf, callerId } from "../lib/caller";
 import { writeAudit } from "../lib/audit";
 import { checkApprovalAutoTransition, checkOwnershipAutoTransition, deriveSystemApprovals, liveBucketIds } from "../lib/financial-flow";
-import { clearFrom, isConflicted, filledSeatsByLine, lockBucketLines, lockExpense, signoffFactsByLine } from "../lib/signoff-facts";
+import { clearFrom, householdAtSigning, isConflicted, filledSeatsByLine, lockBucketLines, lockExpense, signoffFactsByLine } from "../lib/signoff-facts";
 import { APPROVABLE_STATUSES, CLOSED_STATES, approvalRefusal, approvesAsStandIn, lineKind, reimburseeUnknown, systemApproves } from "../lib/signoff";
 import { createExpenseRepository } from "../repositories/expense";
 import { createPartOwnerRepository } from "../repositories/partOwner";
@@ -106,7 +106,7 @@ async function approveLocked(
     throw new ServiceError(400, "A Board member approving in place of the bucket's approvers gives the reason");
   }
   const notes = standIn ? text : null;
-  await transition(tx, approval, { status: "approved", decidedAt: new Date(), decidedByUserId: actor.userId, notes });
+  await transition(tx, approval, { status: "approved", decidedAt: new Date(), decidedByUserId: actor.userId, decidedByHousehold: await householdAtSigning(actor.userId), notes });
   await writeAudit(tx, actor, {
     expenseId: expense.id,
     action: standIn ? "line_item_approved_board_stand_in" : "line_item_approved",

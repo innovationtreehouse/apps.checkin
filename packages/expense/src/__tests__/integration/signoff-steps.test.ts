@@ -7,6 +7,7 @@ import { describeDb } from "../helpers/db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedSubmitterSeat, ORG } from "../helpers/seed";
 import { recordBoardAuthorization, setReimbursee, signLine } from "../../services/signoffService";
 import { approveLine, financeAssign, raiseException } from "../../services/approvalService";
+import { submitterConfirmations } from "../../services/submitterSeatService";
 
 const refused = (pattern: RegExp) => ({ status: 403, message: expect.stringMatching(pattern) });
 
@@ -107,6 +108,32 @@ describeDb("one step per signer across an expense's lines", () => {
     await approveLine(principal(3, { isFinance: true }), id, approvalId);
     await expect(signLine(principal(3, { isFinance: true }), li, "TREASURER")).rejects.toMatchObject(refused(/another (seat|step)|approved the line/));
     await signLine(principal(9, { isFinance: true }), li, "TREASURER");
+  });
+});
+
+describeDb("a signer's household is the one they had when they signed", () => {
+  it("the Board authorization's recorder joining the reimbursee's household afterwards does not bar the reimbursee", async () => {
+    // A reimbursement at the Board-review total; FINANCE 5 records the authorization, then joins reimbursee 1's household.
+    bindPorts({ signoff: directory({ finance: [5], board: [6] }) });
+    const id = await seedExpense({ state: "owner_approval", needsReimbursement: true, reimburseePersonId: 1, receiptTotalCents: 200_000 });
+    await seedLineItem(id, { unitPriceCents: 200_000 });
+    await recordBoardAuthorization(principal(5, { isFinance: true }), id, "Board minutes, item 6");
+    bindPorts({ signoff: directory({ finance: [5], board: [6], households: [[1, 5]] }) });
+
+    await expect(submitterConfirmations.confirm(id, 1, { id: 1, name: "r" }, null)).resolves.toBe(true);
+  });
+
+  it("someone in the signer's household when they signed is refused, after leaving it too", async () => {
+    // FINANCE 3 signs the Treasurer seat while sharing a household with FINANCE 4, who then leaves it.
+    bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3, 4, 9], households: [[3, 4]] }) });
+    const id = await seedExpense({ state: "owner_approval" });
+    const [a, b] = [await seedLineItem(id), await seedLineItem(id)];
+    for (const li of [a, b]) await approveLine(principal(2), id, await seedApproval(id, li, { budgetOwnerId: 100 }));
+    await signLine(principal(3, { isFinance: true }), a, "TREASURER");
+    bindPorts({ signoff: directory({ approvers: { 100: [2] }, finance: [3, 4, 9] }) });
+
+    await expect(signLine(principal(4, { isFinance: true }), b, "TREASURER")).rejects.toMatchObject(refused(/household/));
+    await signLine(principal(9, { isFinance: true }), b, "TREASURER");
   });
 });
 
