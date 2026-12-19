@@ -28,8 +28,9 @@ export const INITIAL_PHASES: IntakePhase[] = [
 /**
  * Stepper position for a status: how many INITIAL_PHASES steps are complete.
  * PENDING_BG_CLEARANCE (paid, awaiting the check) sits between Payment and
- * Member — payment shows complete, Member is the pending current step. BLOCKED
- * and other off-track statuses return -1 (handled with an inline alert).
+ * Member — payment shows complete, Member is the pending current step.
+ * PENDING_REFUND (paid, refund owed) is held at the same place. BLOCKED and other
+ * off-track statuses return -1 (handled with an inline alert).
  */
 export function stepperActiveIndex(status: OrgMembershipProcessStatus | null): number {
     switch (status) {
@@ -39,6 +40,7 @@ export function stepperActiveIndex(status: OrgMembershipProcessStatus | null): n
         case "PENDING_BG_REVIEW": return 2;
         case "PENDING_PAYMENT": return 2;
         case "PENDING_BG_CLEARANCE": return 3;
+        case "PENDING_REFUND": return 3;
         case "ACTIVE": return 4;
         default: return -1;
     }

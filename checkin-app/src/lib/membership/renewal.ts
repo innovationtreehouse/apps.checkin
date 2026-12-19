@@ -38,14 +38,16 @@ export { nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membership
 
 /**
  * A household application that stops another from starting: one in flight (one
- * open household application at a time), or a BLOCKED one, which only the board
- * moves on (reset or override).
+ * open household application at a time), a BLOCKED one, which only the board
+ * moves on (reset or override), or a paid one owed a refund, which stays open
+ * until the board records the refund.
  */
 export const householdApplicationOpenOrBlockedWhere: Prisma.OrgMembershipProcessWhereInput = {
     OR: [
         { kind: "INITIAL", status: { in: [...IN_FLIGHT_INITIAL] } },
         { kind: "RENEWAL", status: { in: [...IN_FLIGHT_RENEWAL] } },
         { kind: { in: ["INITIAL", "RENEWAL"] }, status: "BLOCKED" },
+        { kind: { in: ["INITIAL", "RENEWAL"] }, status: "PENDING_REFUND" },
     ],
 };
 

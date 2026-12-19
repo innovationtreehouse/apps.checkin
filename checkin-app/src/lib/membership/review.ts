@@ -68,7 +68,8 @@ export class ReviewError extends ServiceError {
             | "invalid_subject"
             | "invalid_input"
             | "not_undoable"
-            | "shopify_unavailable",
+            | "shopify_unavailable"
+            | "held_step_unknown",
         message: string,
     ) {
         super(REVIEW_ERROR_STATUS[code], message, code);
