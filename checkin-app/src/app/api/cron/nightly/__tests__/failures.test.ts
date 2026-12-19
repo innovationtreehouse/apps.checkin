@@ -7,6 +7,7 @@ import { processVisitCheckout } from '@/lib/attendanceTransitions';
 import { runPersonAgreementSweep } from '@/lib/membership/personAgreementTriggers';
 import { sendProblemsDigest } from '@/lib/problems';
 import { checkAgreementFiles } from '@/lib/membership/agreementFileCheck';
+import { unsignedRequestLines } from '@/lib/membership/signingExpiry';
 import { processPostEventEmails } from '@/lib/postEventEmails';
 import { inRun, newRun } from '@/lib/finishRun';
 import { retryDueEmails } from '@/lib/emailOutbox';
@@ -106,6 +107,17 @@ describe('nightly cron failures', () => {
 
         expect(await res.json()).toMatchObject({ failed: 1, agreementFiles: null });
         expect(sendProblemsDigest).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails the run when the unsigned agreement request check throws, and says so in tonight\'s email', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(unsignedRequestLines).mockRejectedValueOnce(new Error('database unreachable'));
+        jest.mocked(sendProblemsDigest).mockClear();
+
+        await expect(GET(new Request('http://localhost/api/cron/nightly'))).rejects.toThrow('database unreachable');
+
+        expect(jest.mocked(sendProblemsDigest).mock.calls.at(-1)?.[1]).toEqual([{ text: expect.stringContaining('could not list agreement requests') }]);
     });
 
     it("sends tonight's automatic email retries before the Problems email, so a failed retry is on it", async () => {
