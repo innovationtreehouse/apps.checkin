@@ -19,7 +19,7 @@ const prismaCtor = jest.fn();
 const db = {
     shopOrder: { findMany: jest.fn() },
     shopOrderLine: { findMany: jest.fn() },
-    shopBalanceTransaction: { findMany: jest.fn() },
+    shopBalanceTransaction: { findMany: jest.fn(), count: jest.fn() },
     shopPayout: { findMany: jest.fn(), findFirst: jest.fn() },
     syncRun: { findFirst: jest.fn() },
     $queryRaw: jest.fn(),
@@ -393,6 +393,26 @@ describe('order reads', () => {
 
         expect(await freshClient().orderDisputeCounts(['won'])).toEqual(new Map());
         expect(db.shopOrder.findMany).not.toHaveBeenCalled();
+    });
+
+    it('orderDisputesReturned is true only once a return is synced and nothing is outstanding', async () => {
+        db.shopBalanceTransaction.count.mockResolvedValue(0);
+        expect(await freshClient().orderDisputesReturned('g')).toBe(false);
+
+        db.shopBalanceTransaction.count.mockResolvedValue(1);
+        db.shopBalanceTransaction.findMany.mockResolvedValue([
+            { orderGid: 'g', type: 'DISPUTE_WITHDRAWAL', amountCents: -5000 },
+            { orderGid: 'g', type: 'DISPUTE_REVERSAL', amountCents: 2000 },
+        ]);
+        db.shopOrder.findMany.mockResolvedValue([{ shopifyGid: 'g' }]);
+        expect(await freshClient().orderDisputesReturned('g')).toBe(false);
+
+        db.shopBalanceTransaction.findMany.mockResolvedValue([
+            { orderGid: 'g', type: 'DISPUTE_WITHDRAWAL', amountCents: -5000 },
+            { orderGid: 'g', type: 'DISPUTE_REVERSAL', amountCents: 5000 },
+        ]);
+        expect(await freshClient().orderDisputesReturned('g')).toBe(true);
+        expect(whereOf(db.shopBalanceTransaction.count)).toEqual({ orderGid: 'g', AND: [API_SOURCE], type: { in: ['DISPUTE_REVERSAL', 'CHARGEBACK_HOLD_RELEASE'] } });
     });
 });
 

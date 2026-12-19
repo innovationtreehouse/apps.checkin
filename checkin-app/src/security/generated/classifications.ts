@@ -648,6 +648,7 @@ export const classifications = {
         shopifyOrderId: 'internal',
         kind: 'internal',
         recordedAt: 'internal',
+        clearedAt: 'internal',
     },
     RefundRestock: {
         refundId: 'internal',

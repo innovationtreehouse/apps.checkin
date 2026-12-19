@@ -12,7 +12,7 @@ import { recordReversal } from '@/lib/finance/reconcile/exceptions';
 jest.mock('@/lib/prisma', () => {
     const client = {
         orgMembershipProcess: { findMany: jest.fn(), count: jest.fn(), updateMany: jest.fn() },
-        orderReversal: { createMany: jest.fn(), findUniqueOrThrow: jest.fn() },
+        orderReversal: { createMany: jest.fn(), updateMany: jest.fn(), findUniqueOrThrow: jest.fn() },
         $queryRaw: jest.fn().mockResolvedValue([]),
         $executeRaw: jest.fn().mockResolvedValue(0),
         $transaction: jest.fn(),
@@ -27,7 +27,7 @@ const count = jest.mocked(prisma.orgMembershipProcess.count);
 beforeEach(() => {
     jest.clearAllMocks();
     jest.mocked(prisma.orgMembershipProcess.findMany).mockResolvedValue([]);
-    jest.mocked(prisma.orderReversal.findUniqueOrThrow).mockResolvedValue({ shopifyOrderId: '9', kind: 'REFUND', recordedAt: RECORDED_AT });
+    jest.mocked(prisma.orderReversal.findUniqueOrThrow).mockResolvedValue({ shopifyOrderId: '9', kind: 'REFUND', recordedAt: RECORDED_AT, clearedAt: null });
 });
 
 test('records the reversal once no payment on the order slipped past its locks', async () => {
@@ -48,4 +48,26 @@ test('throws after three attempts that each found an unlocked payment, recording
     expect(prisma.$transaction).toHaveBeenCalledTimes(3);
     expect(prisma.orderReversal.createMany).not.toHaveBeenCalled();
     expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+});
+
+describe('a row the Board cleared as a won dispute', () => {
+    beforeEach(() => count.mockResolvedValue(0));
+
+    it('blocks again on a refund', async () => {
+        await recordReversal('9', 'REFUND');
+
+        expect(prisma.orderReversal.updateMany).toHaveBeenCalledWith({
+            where: { shopifyOrderId: '9', clearedAt: { not: null } },
+            data: { clearedAt: null, kind: 'REFUND', recordedAt: expect.any(Date) },
+        });
+    });
+
+    it('blocks again on a further dispute', async () => {
+        await recordReversal('9', 'CHARGEBACK');
+
+        expect(prisma.orderReversal.updateMany).toHaveBeenCalledWith({
+            where: { shopifyOrderId: '9', clearedAt: { not: null } },
+            data: { clearedAt: null, kind: 'CHARGEBACK', recordedAt: expect.any(Date) },
+        });
+    });
 });
