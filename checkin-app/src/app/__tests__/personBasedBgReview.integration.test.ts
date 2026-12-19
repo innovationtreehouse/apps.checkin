@@ -275,6 +275,15 @@ describe('ruling D: the Volunteer Family tick', () => {
         expect((await prisma.backgroundCheckAttestation.findFirstOrThrow({ where: { processId: reviewId } })).isMarkedVolunteerFamily).toBe(false);
     });
 
+    it('lands a rejection with the tick on a denied household and leaves its mark unchanged', async () => {
+        const f = await family();
+        const reviewId = await unnamedReview(f);
+        await fixtureClient.orgMembership.update({ where: { id: f.orgMembershipId }, data: { status: 'DENIED' } });
+        await attest(revA, reviewId, { result: 'REJECT', note: 'concerning', isMarkedVolunteerFamily: true, subjectPersonIds: [f.leadId] });
+        expect((await row(reviewId)).status).toBe('BLOCKED');
+        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: f.orgMembershipId } })).isVolunteerFamily).toBe(false);
+    });
+
     it('refuses the tick on a review no household asked for', async () => {
         const f = await family();
         const own = await ownReview(f.adultId);
