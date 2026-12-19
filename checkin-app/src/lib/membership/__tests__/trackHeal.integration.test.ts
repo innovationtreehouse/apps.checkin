@@ -13,7 +13,7 @@ import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '
 import { scanTrackDrift } from '@/lib/membership/trackDrift';
 import { logger } from '@/lib/logger';
 import { DRIFT_LIBRARY, runLifecycleReconcile } from '@/lib/lifecycleDrift';
-import type { TrackDriftClass } from '@/lib/lifecycleDriftClasses';
+import { TRACK_DRIFT_CLASSES, type TrackDriftClass } from '@/lib/lifecycleDriftClasses';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 
 /** A household whose gate refresh throws, set by the failed-heal test. */
@@ -304,6 +304,6 @@ describe('what the track heal leaves alone', () => {
         expect(await healAudits(failing)).toEqual([]);
         expect((await row(healing)).submittedAt).not.toBeNull();
         const recorded = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${failing}` } });
-        expect(recorded.map((r) => r.invariant).sort()).toEqual(['track-check-gate', 'track-heal-failed']);
+        expect(recorded.map((r) => r.invariant).filter((i) => i in TRACK_DRIFT_CLASSES).sort()).toEqual(['track-check-gate', 'track-heal-failed']);
     });
 });

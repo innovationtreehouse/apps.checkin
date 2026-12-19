@@ -9,7 +9,7 @@ import type { DbClient } from "@/lib/db-client";
 import { householdOwesResignNow } from "@/lib/membership/householdResign";
 import { jsonField } from "@/lib/membership/checkStanding";
 import { fromWhere } from "@/lib/membership/lifecycle";
-import { IN_FLIGHT_MS } from "@/lib/membership/trackDrift";
+import { IN_FLIGHT_MS, RECONCILE_ACTOR } from "@/lib/membership/trackDrift";
 import type { SigningDriftClass } from "@/lib/lifecycleDriftClasses";
 
 /*
@@ -124,10 +124,14 @@ export function classifySigning(copy: SigningCopy, request: SigningRequestRow | 
     return hits;
 }
 
-/** Process ids and request ids an audit row touched since `since`. */
+/** Process ids and request ids an audit row touched since `since`, the sweep's own heals aside. */
 export async function writtenSince(db: DbClient, since: Date): Promise<{ processes: Set<number>; requests: Set<number> }> {
     const rows = await db.auditLog.findMany({
-        where: { tableName: { in: ["OrgMembershipProcess", "SigningRequest"] }, timestamp: { gte: since } },
+        where: {
+            tableName: { in: ["OrgMembershipProcess", "SigningRequest"] },
+            timestamp: { gte: since },
+            OR: [{ actorSystem: null }, { actorSystem: { not: RECONCILE_ACTOR } }],
+        },
         select: { tableName: true, affectedEntityId: true },
     });
     const ids = (table: string) => new Set(rows.filter((r) => r.tableName === table).map((r) => r.affectedEntityId));
