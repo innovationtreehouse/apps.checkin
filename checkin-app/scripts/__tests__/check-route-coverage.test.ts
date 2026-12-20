@@ -202,6 +202,20 @@ describe("findOrphanRegistryEntries", () => {
         expect(found[0].message).toContain("stale");
         expect(found[0].message).toContain("exports no PATCH");
     });
+
+    it("errors when the route file was deleted", () => {
+        const found = findOrphanRegistryEntries(
+            ["DELETE /api/gone"], new Set(), new Set(), new Set(), new Set(["/api/gone"]));
+        expect(found).toHaveLength(1);
+        expect(found[0].severity).toBe("error");
+        expect(found[0].message).toContain("was deleted");
+    });
+
+    it("trusts a live route file over a deletion in its history", () => {
+        const found = findOrphanRegistryEntries(
+            ["GET /api/back"], new Set(["GET /api/back"]), new Set(["/api/back"]), new Set(), new Set(["/api/back"]));
+        expect(found).toEqual([]);
+    });
 });
 
 describe("registry-first markers", () => {
