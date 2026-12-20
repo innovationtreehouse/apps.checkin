@@ -94,6 +94,13 @@ describeDb("S1 — replay and org", () => {
     await expect(ingestReceipt({ ...buildReceiptPayload(), reimburseePersonId: 0 })).rejects.toThrow();
   });
 
+  it("a tip stays on the receipt and adds no line to map", async () => {
+    const payload = { ...buildReceiptPayload({ lineCount: 2 }), tipCents: 400, receiptTotalCents: 420 };
+    const res = await ingestReceipt(payload);
+    const lines = await db.receivedReceiptLineStatus.findMany({ where: { receivedReceiptId: res.id } });
+    expect(lines.map((l) => l.receiptLineItemId).sort()).toEqual(payload.lineItems.map((li) => li.receiptLineItemId).sort());
+  });
+
   it("a receipt that omits isInKind is a purchase", async () => {
     const { isInKind: _omit, ...payload } = buildReceiptPayload();
     const res = await ingestReceipt(payload);

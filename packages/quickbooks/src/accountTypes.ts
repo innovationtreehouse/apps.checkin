@@ -27,6 +27,7 @@ export const BOOKS_MAP_ROLE_ACCOUNT_TYPES: Record<BooksMapRole, readonly string[
   SHOPIFY_CUSTOM_ITEMS: LINE_ACCOUNT_TYPES.customItem,
   BENEVITY_BANK: ["Bank"],
   EXPENSE_PAYMENT: ["Bank", "Credit Card"],
+  EXPENSE_TIP: EXPENSE,
   INKIND_INCOME: INCOME,
   INKIND_CLEARING: ["Bank", "Other Current Asset", "Other Current Liability"],
 };

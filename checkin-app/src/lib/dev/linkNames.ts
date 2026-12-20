@@ -149,6 +149,7 @@ export const DEV_SEED_ACCOUNTS: readonly { name: string; accountType: string; ac
     { name: "Vehicle expenses:Parking & tolls", accountType: "Other Expense" },
     { name: "Vehicle expenses:Vehicle fines & penalties", accountType: "Other Expense" },
     { name: "Vehicle expenses:Vehicle gas & fuel", accountType: "Other Expense" },
+    { name: "Tips & gratuities", accountType: "Expense" },
 ];
 
 /** The sandbox account each books-map role books to, by full name. */
@@ -160,6 +161,7 @@ export const DEV_SEED_ROLE_ACCOUNTS: Record<BooksMapRole, string> = {
     SHOPIFY_CUSTOM_ITEMS: "Sales of Product Revenue",
     BENEVITY_BANK: "Checking",
     EXPENSE_PAYMENT: "Credit Card",
+    EXPENSE_TIP: "Tips & gratuities",
     INKIND_INCOME: "Contributed income:In-kind donations",
     INKIND_CLEARING: "In-kind Clearing",
 };

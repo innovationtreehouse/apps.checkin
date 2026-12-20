@@ -68,6 +68,7 @@ const snapshot = async (li: number) =>
 const posting = {
   client: new QuickBooksClient({ current: async () => "tok" }, { env: "sandbox", realmId: "123" }, new Pacer({ perSecond: 1e6, maxInFlight: 1e6 })),
   paymentAccountId: "35",
+  tipAccountId: null,
   paymentType: "CreditCard" as const,
   prod: false,
   sweepIncomplete: async () => {},

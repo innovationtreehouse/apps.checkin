@@ -51,6 +51,7 @@ export const EXTRACT_SCHEMA = {
     currency: { type: "string", description: "3-letter currency code, default USD" },
     shipping: { type: "number", description: "Shipping cost, 0 if not present" },
     tax: { type: "number", description: "Tax amount, 0 if not present" },
+    tip: { type: "number", description: "Tip or gratuity amount, 0 if not present; never a line item" },
     discount: { type: "number", description: "Total discount or coupon amount, 0 if not present" },
     receiptTotalText: {
       type: "string",
@@ -59,7 +60,7 @@ export const EXTRACT_SCHEMA = {
     receiptTotal: { type: "number", description: "Total amount paid; omit if no total is shown" },
     lineItems: { type: "array", description: "All line items on the receipt", items: lineItemSchema },
   },
-  required: ["retailer", "receiptDate", "currency", "shipping", "tax", "discount", "lineItems"],
+  required: ["retailer", "receiptDate", "currency", "shipping", "tax", "tip", "discount", "lineItems"],
 };
 
 const INSTRUCTION =
@@ -77,6 +78,7 @@ export function mapRawToOcrData(raw: Record<string, unknown>): OcrData {
     currency: String(raw.currency ?? "").trim().toUpperCase() || DEFAULT_CURRENCY,
     shipping: Number(raw.shipping ?? 0),
     tax: Number(raw.tax ?? 0),
+    tip: Number(raw.tip ?? 0),
     discount: Number(raw.discount ?? 0),
     receiptTotalText: raw.receiptTotalText ? String(raw.receiptTotalText) : undefined,
     receiptTotal: totalFromText ?? (raw.receiptTotal == null ? null : Number(raw.receiptTotal)),
@@ -205,6 +207,7 @@ export const fixtureOcr: OcrProvider = {
       currency: "USD",
       shipping: 0,
       tax: 0,
+      tip: 0,
       discount: 0,
       receiptTotal: 12.5,
       lineItems: [{ description: "Fixture widget", quantity: 1, unitPrice: 12.5, isDelayed: false }],

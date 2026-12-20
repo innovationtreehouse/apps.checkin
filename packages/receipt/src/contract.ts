@@ -165,6 +165,8 @@ export const OcrDataSchema = z.object({
   currency: z.string().regex(CURRENCY_CODE),
   shipping: DollarsSchema,
   tax: DollarsSchema,
+  // A stored reading without a tip has none.
+  tip: DollarsSchema.default(0),
   discount: DollarsSchema,
   // Null when the reading found no total; the submitter fills it in.
   receiptTotal: DollarsSchema.nullable(),

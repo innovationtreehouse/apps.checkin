@@ -1,0 +1,5 @@
+BEGIN;
+
+ALTER TABLE "expenses" ADD COLUMN "tip_cents" INTEGER NOT NULL DEFAULT 0;
+
+COMMIT;

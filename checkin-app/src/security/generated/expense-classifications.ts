@@ -48,6 +48,7 @@ export const classifications = {
         currency: 'internal',
         taxCents: 'internal',
         shippingCents: 'internal',
+        tipCents: 'internal',
         discountCents: 'internal',
         receiptTotalCents: 'internal',
         receiptDate: 'internal',
@@ -399,7 +400,7 @@ export const relations = {
 } as const;
 
 export const marks = {
-    Expense: ['submitterId', 'vendorName', 'taxCents', 'shippingCents', 'discountCents', 'receiptTotalCents', 'reimbursementFor', 'reimburseePersonId'],
+    Expense: ['submitterId', 'vendorName', 'taxCents', 'shippingCents', 'tipCents', 'discountCents', 'receiptTotalCents', 'reimbursementFor', 'reimburseePersonId'],
     ExpenseReceiptReview: ['approvedTaxCents'],
     ExpenseTaxApproval: ['taxCents'],
     ExpenseLineItem: ['unitPriceCents', 'totalPriceCents', 'allocatedTaxCents', 'allocatedShippingCents', 'allocatedDiscountCents'],

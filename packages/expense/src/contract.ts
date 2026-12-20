@@ -294,6 +294,8 @@ export interface ExpensePosting {
   client: QuickBooksClient;
   paymentAccountId: string;
   paymentType: "Cash" | "CreditCard";
+  /** The account an expense's tip books to, from the books map; null while finance has not picked one. */
+  tipAccountId: string | null;
   /** The client talks to the production QuickBooks API. Outside prod only an isTestData expense from a "TEST-" vendor posts; prod never posts one. */
   prod: boolean;
   /** Tells finance the daily orphan sweep read a full page, so some entries went unchecked. */

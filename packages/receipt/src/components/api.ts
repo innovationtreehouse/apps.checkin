@@ -96,6 +96,7 @@ export interface ReceiptConfirmation {
   currency: string;
   shippingCents: number;
   taxCents: number;
+  tipCents: number;
   discountCents: number;
   receiptTotalCents: number | null;
   onBehalf: boolean;

@@ -77,6 +77,8 @@ export const CompletedReceiptSchema = z.object({
     .default(DEFAULT_CURRENCY),
   taxCents: cents,
   shippingCents: cents,
+  // A payload without a tip has none.
+  tipCents: cents.default(0),
   discountCents: cents,
   receiptTotalCents: cents,
   receiptDate: z.string().nullable(),

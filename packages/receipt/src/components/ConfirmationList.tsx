@@ -13,6 +13,7 @@ const CHANGED_FIELD_LABELS: Record<string, string> = {
   currency: "currency",
   shippingCents: "shipping",
   taxCents: "tax",
+  tipCents: "tip",
   discountCents: "discount",
   receiptTotalCents: "total",
   reimbursee: "reimbursee",
@@ -45,6 +46,7 @@ export default function ConfirmationList({ empty = null }: { empty?: React.React
           <Stack gap="xs">
             <Text fw={500}>
               {c.retailer ?? "—"}, {c.receiptDate ?? "—"}: {formatCents(c.receiptTotalCents)} (tax {formatCents(c.taxCents)}, shipping {formatCents(c.shippingCents)}
+              {c.tipCents ? `, tip ${formatCents(c.tipCents)}` : ""}
               {c.discountCents ? `, discount ${formatCents(c.discountCents)}` : ""})
               {c.onBehalf && <Badge ml="xs" size="sm">For a person with no account</Badge>}
             </Text>

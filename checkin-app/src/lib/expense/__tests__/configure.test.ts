@@ -270,7 +270,7 @@ describe("expense posting binding", () => {
   ])("binds the guarded client and the books map's account; a %s account pays by %s", async (accountType, paymentType) => {
     const client = clientWith("sandbox", accountType);
     getQuickBooks.mockResolvedValue(client);
-    await expect((await ports()).posting()).resolves.toEqual({ client, paymentAccountId: "41", paymentType, prod: false, sweepIncomplete: expect.any(Function) });
+    await expect((await ports()).posting()).resolves.toEqual({ client, paymentAccountId: "41", paymentType, tipAccountId: null, prod: false, sweepIncomplete: expect.any(Function) });
   });
 
   it("takes prod from the client's own environment, not a separate flag", async () => {

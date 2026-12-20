@@ -47,6 +47,7 @@ beforeEach(() => {
       posting: async () => ({
         client: new QuickBooksClient({ current: async () => "tok" }, { env: "sandbox", realmId: "123" }, new Pacer({ perSecond: 1e6, maxInFlight: 1e6 })),
         paymentAccountId: "41",
+        tipAccountId: null,
         paymentType: "CreditCard",
         prod: false,
         sweepIncomplete: async () => {},

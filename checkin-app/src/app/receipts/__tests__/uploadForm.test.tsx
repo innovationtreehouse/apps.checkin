@@ -85,6 +85,7 @@ describe("Manual receipt upload", () => {
       receiptTotal: "18",
       tax: "0",
       shipping: "0",
+      tip: "0",
       discount: "2",
       lineItems: [
         { description: "Bolts", partNumber: "B-100", manufacturer: "Fastenal", quantity: 1, unitPrice: 10, isDelayed: true },

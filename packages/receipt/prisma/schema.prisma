@@ -167,6 +167,9 @@ model ReceiptDetail {
   taxCents                   Int       @default(0) @map("tax_cents")
   /// @sensitivity:internal
   /// @financeMark
+  tipCents                   Int       @default(0) @map("tip_cents")
+  /// @sensitivity:internal
+  /// @financeMark
   discountCents              Int       @default(0) @map("discount_cents")
   /// @sensitivity:internal
   /// @financeMark

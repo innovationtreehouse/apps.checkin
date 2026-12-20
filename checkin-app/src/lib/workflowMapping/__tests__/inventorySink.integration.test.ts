@@ -109,6 +109,7 @@ async function seedReceipt(receiptId: string): Promise<{ id: number; lineIds: nu
         currency: 'USD',
         taxCents: 0,
         shippingCents: 0,
+        tipCents: 0,
         discountCents: 0,
         receiptTotalCents: 1000,
         receiptDate: null,

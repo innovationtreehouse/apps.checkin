@@ -9,6 +9,7 @@ export const BOOKS_MAP_ROLE_LABELS: Record<BooksMapRole, string> = {
   SHOPIFY_CUSTOM_ITEMS: "Shopify: custom items",
   BENEVITY_BANK: "Benevity disbursements: bank account",
   EXPENSE_PAYMENT: "Organisation card",
+  EXPENSE_TIP: "Expenses: tips",
   INKIND_INCOME: "Gifts of goods: in-kind income",
   INKIND_CLEARING: "Gifts of goods: clearing account (finance's past bookings)",
 };

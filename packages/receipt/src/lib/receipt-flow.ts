@@ -12,18 +12,12 @@ import { route } from "@checkin/lifecycle";
 import { NEUTRAL_CONTEXT, type ReceiptMachineContext } from "../workflows/receipt.guards";
 import type { ReceiptEvent } from "../workflows/receipt.machine";
 import { runPipeline } from "../workflows/receipt.routing";
-import { disagreementText, receiptMath, type StoredLine } from "./lineMath";
+import { disagreementText, receiptMath, type ReceiptCharges, type StoredLine } from "./lineMath";
 import { missingDetails, missingDetailsNote } from "./missingDetails";
 import { describeCorrection, submitterCorrections } from "./submitterCorrections";
 
-export function validateLineItemMath(
-  lineItems: StoredLine[],
-  shippingCents: number,
-  taxCents: number,
-  discountCents: number,
-  receiptTotalCents: number,
-): boolean {
-  return receiptMath(lineItems, shippingCents, taxCents, discountCents, receiptTotalCents).balanced;
+export function validateLineItemMath(lineItems: StoredLine[], charges: ReceiptCharges, receiptTotalCents: number): boolean {
+  return receiptMath(lineItems, charges, receiptTotalCents).balanced;
 }
 
 type ReviewSettings = Pick<ReceiptOrgSettings, "taxExempt" | "requireFinanceReviewWithTax" | "enforceReceiptAgeLimit" | "receiptAgeLimitDays">;
@@ -209,6 +203,7 @@ async function deliver(tx: Tx, receiptId: string, orgId: string, actor: Actor | 
     currency: row.currency,
     taxCents: row.taxCents,
     shippingCents: row.shippingCents,
+    tipCents: row.tipCents,
     discountCents: row.discountCents,
     receiptTotalCents: row.receiptTotalCents,
     receiptDate: row.receiptDate ?? null,
@@ -323,7 +318,7 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
     const settings = await getOrgSettings(orgId);
     // A receipt with no lines can balance, but delivery requires at least one line.
     const noLines = lineItems.length === 0;
-    const math = receiptMath(lineItems, row.shippingCents, row.taxCents, row.discountCents, total);
+    const math = receiptMath(lineItems, row, total);
     const valid = !noLines && math.balanced;
     const disagreeing = math.disagreeing.map((i) => disagreementText(lineItems[i], i));
     const { taxReview, ageReview, futureReview, corrected, corrections, ageLimitDays, diffDays } = await reviewFlags(row, settings);

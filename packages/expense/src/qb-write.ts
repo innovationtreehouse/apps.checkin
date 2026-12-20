@@ -117,11 +117,26 @@ function lineClasses(stripped: OutboundBag, lines: WriteLineRow[]): Map<number, 
 }
 
 /**
+ * The expense's tip as a line of its own on the books map's tip account, in the Class of the line
+ * that books the most; null when there is no tip.
+ */
+type WriteLine = { amountCents: number; accountId: string; classId: string; description: string };
+
+function tipLine(expense: Row, lines: WriteLineRow[], classes: Map<number, string>, tipAccountId: string | null): WriteLine | { unpostable: string } | { error: string } | null {
+  if (!("tipCents" in expense)) return notPassed("the expense's tip");
+  const tipCents = int(expense, "tipCents") ?? 0;
+  if (tipCents === 0) return null;
+  if (!tipAccountId) return { unpostable: "the expense has a tip and the books map has no tips account" };
+  const largest = lines.reduce((a, b) => (b.amountCents > a.amountCents ? b : a));
+  return { amountCents: tipCents, accountId: tipAccountId, classId: classes.get(largest.id)!, description: "Tip" };
+}
+
+/**
  * The entry to create, from the rows the outbound gateway passed; each line keeps its own account
  * and its bucket's Class. A field the write needs that did not pass fails the post; one that passed
  * empty makes the expense unpostable.
  */
-export function composeWrite(stripped: OutboundBag, posting: Pick<ExpensePosting, "paymentType" | "paymentAccountId">): Built {
+export function composeWrite(stripped: OutboundBag, posting: Pick<ExpensePosting, "paymentType" | "paymentAccountId" | "tipAccountId">): Built {
   const [expense] = rowsOf(stripped.Expense);
   if (!expense || !("receiptDate" in expense)) return notPassed("the expense's receipt date");
   const txnDate = text(expense, "receiptDate");
@@ -145,12 +160,15 @@ export function composeWrite(stripped: OutboundBag, posting: Pick<ExpensePosting
   const accounts = new Map(lines.map((l) => [l.id, l.account!]));
   const classes = lineClasses(stripped, lines);
   if ("noClass" in classes) return classes;
-  const writeLines = lines.map((l) => ({
+  const writeLines: WriteLine[] = lines.map((l) => ({
     amountCents: l.amountCents,
     accountId: accounts.get(l.id)!,
     classId: classes.get(l.id)!,
     description: l.description,
   }));
+  const tip = tipLine(expense, lines, classes, posting.tipAccountId);
+  if (tip && !("amountCents" in tip)) return tip;
+  if (tip) writeLines.push(tip);
   const memo = text(expense, "vendorName") ?? undefined;
 
   if (needsReimbursement) {

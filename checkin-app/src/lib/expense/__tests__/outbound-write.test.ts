@@ -2,14 +2,15 @@
 import { composeWrite } from "@checkin/expense/qb-write";
 import { outboundCall } from "@/security/outbound";
 
-const POSTING = { paymentType: "CreditCard" as const, paymentAccountId: "41" };
+const POSTING = { paymentType: "CreditCard" as const, paymentAccountId: "41", tipAccountId: null };
 const REIMBURSEE = "Pat Example";
 
 /** The rows the poster reads for a reimbursement, pii included, as Prisma returns them. */
-function rows() {
+function rows(tipCents = 0) {
   return {
     Expense: {
       id: "e1",
+      tipCents,
       orgId: "org-1",
       receiptDate: "2026-09-10",
       needsReimbursement: true,
@@ -53,6 +54,11 @@ describe("expense QuickBooks write through quickbooks.create", () => {
       },
       lineAccounts: new Map([[1, "60"], [2, "61"]]),
     });
+  });
+
+  it("a tip passes the gateway and posts on the tips account", async () => {
+    const built = await outboundCall("quickbooks.create", rows(250), async (stripped) => composeWrite(stripped, { ...POSTING, tipAccountId: "88" }));
+    expect(built).toMatchObject({ write: { fields: { lines: [{ accountId: "60" }, { accountId: "61" }, { amountCents: 250, accountId: "88", classId: "97", description: "Tip" }] } } });
   });
 
   it("pii fields never reach the write", async () => {

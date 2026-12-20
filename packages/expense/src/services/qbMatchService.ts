@@ -134,12 +134,12 @@ async function loadExpense(expenseId: string) {
 const MATCHABLE_STATES = ["UNMATCHED", "AMBIGUOUS", "UNBOOKED", "POST_FAILED", "NEEDS_FINANCE"];
 
 /**
- * The total the poster would book: every line plus the expense's tax and shipping, less its discount.
+ * The total the poster would book: every line plus the expense's tax, shipping and tip, less its discount.
  * Read from the expense, since line allocations are set only once the expense is processed.
  */
 function postedTotalCents(expense: Awaited<ReturnType<typeof loadExpense>>): number {
   const lines = expense.lineItems.reduce((sum, l) => sum + l.totalPriceCents, 0);
-  return lines + expense.taxCents + expense.shippingCents - expense.discountCents;
+  return lines + expense.taxCents + expense.shippingCents + expense.tipCents - expense.discountCents;
 }
 
 async function candidatesFor(expense: Awaited<ReturnType<typeof loadExpense>>): Promise<{ entity: QbMatchEntity; txns: QbTxn[] }> {
