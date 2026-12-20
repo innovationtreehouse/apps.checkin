@@ -7,7 +7,7 @@
 #   3. the dashboard reset's clean-out and reseed (dev-rebuild-seed.mjs), which
 #      also empties the library databases whose rows name checkin's ids. The
 #      Shopify-read mirror holds Shopify's ids, not checkin's, and is left alone;
-# With full_reset (docs/in-design/DEV_RESET.md, PR 8) it then empties the dev
+# With full_reset (docs/ops/dev-instance.md, "Full reset") it then empties the dev
 # receipt-files bucket, every version included, as the dev task role, and clears
 # the dev store's orders, customers and minted discount codes through the
 # live-test guard. The wipes run after the rebuild, so a failed wipe never leaves

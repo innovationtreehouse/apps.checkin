@@ -6,7 +6,7 @@ import {
     devSeedProgramHandle,
 } from "@/lib/dev/linkNames";
 
-// One-time setup of the dev store's `dev-seed` catalog (docs/in-design/DEV_RESET.md, "Shopify dev store").
+// One-time setup of the dev store's `dev-seed` catalog (docs/ops/dev-instance.md, "Setup scripts").
 // Creates only what is missing; never changes or deletes an existing product, variant or discount.
 
 export const DEV_SEED_TAG = "dev-seed";

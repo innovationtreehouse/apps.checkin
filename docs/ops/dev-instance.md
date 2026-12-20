@@ -228,28 +228,103 @@ as the migrate role on the latest migrate image:
    leaves the libraries empty and says so; the dashboard reset fills them. The
    Shopify-read mirror is left alone, and the external-id link is not run.
 
-Ticking **full_reset** makes it the full reset (`docs/in-design/DEV_RESET.md`).
-After the rebuild it empties the dev receipt-files bucket, every version and
-delete marker included, in a task that runs as the dev task role. Then it
-deletes the dev store's orders, customers and minted member discount codes
-through the live-test guard. The `dev-seed` catalog, the volunteer code and
-`citest-` objects stay, and any other product is listed but not deleted. The
-wipes run after the rebuild, so a wipe that fails leaves no database row whose
-file is gone. The bucket and store names come from the dev app's task
-definition, and the run refuses before the rebuild unless they are dev's. The
-store step needs the vendor-live job's dev-store credentials, and an app that
-holds `write_orders`, `write_customers` and `write_discounts`. Without those
-scopes it deletes nothing and fails. The QuickBooks sandbox is not touched.
-
-The full reset does not empty the Shopify-read mirror: only the app's DML role
-may truncate it, and the rebuild runs as the migrate role. Press the
-dashboard's Reset after a full reset to empty it.
-
-Every run ends with `dev-data-check.mjs --strict`, which fails the run if any
-person or household is neither seeded nor an org account.
+Every run, full reset or not, ends with the dev-data check in strict mode
+(below).
 
 Every dev row and the `DevLedger` history are lost. Run it while no Deploy dev
 run is migrating, then re-run Deploy dev.
+
+### Full reset
+
+The full reset clears what the dashboard Reset cannot reach: files and the
+Shopify dev store. To run it, dispatch **Rebuild the dev database**
+(`.github/workflows/db-rebuild-dev.yml`) with `confirm` set to `checkin_dev` and
+**full_reset** ticked.
+
+It runs the rebuild above, then:
+
+1. Empties the dev receipt-files bucket, every object version and delete marker
+   included, in a task that runs as the dev task role.
+2. Deletes the dev store's orders, customers and the member discount codes the
+   app minted, through the live-test guard in `shopify-live/guard.ts`. The
+   `dev-seed` catalog, the volunteer discount code and `citest-` objects stay.
+   Any other product is listed in the log, not deleted, so a hand-made product
+   is never lost.
+
+The wipes run after the rebuild, so a wipe that fails leaves no database row
+whose file is gone. The bucket and store names come from the dev app's task
+definition, and the run refuses before the rebuild unless they are dev's. The
+store step needs the vendor-live job's dev-store credentials, and an app that
+holds `write_orders`, `write_customers` and `write_discounts`. Without those
+scopes it deletes nothing and fails.
+
+It leaves alone:
+
+- **The QuickBooks sandbox.** Nothing is deleted there (see *Rules both resets
+  keep*).
+- **The Shopify-read mirror.** Only the app's DML role may truncate it, and the
+  rebuild runs as the migrate role. Press the dashboard's Reset after a full
+  reset to empty it, and to run the external-id link.
+- **Backups and logs.** Aurora's automated backups and CloudWatch logs keep
+  older data until their retention windows expire.
+
+### Setup scripts
+
+The reset's link step looks up QuickBooks Classes and accounts and Shopify
+products, variants and the volunteer discount code by the names in
+`checkin-app/src/lib/dev/linkNames.ts`, and writes their ids. It only reads:
+a name it cannot find fails the reset, naming each missing object. Two setup
+scripts create those objects once, and the resets never delete them:
+
+- **`sandbox-setup`** creates the Classes the seeded buckets name and the
+  accounts the books-map roles name in the QuickBooks sandbox. It refuses
+  anything but the allowlisted sandbox realm through the sandbox API with
+  development keys. An inactive record, or an account of the wrong type, is
+  reported for a person to fix in QuickBooks.
+- **`dev-store-setup`** creates the `dev-seed-membership` product with a variant
+  per membership year, each seeded program's products, all tagged `dev-seed`,
+  and the volunteer discount code. It refuses any store but the one the
+  live-test guard allows.
+
+Each creates only what is missing and never changes or deletes a record, so
+either is safe to re-run. Run it whenever the reset reports an object it cannot
+find, for example after the sandbox company is reset by hand.
+
+On dev, dispatch **Run a dev setup script** (`.github/workflows/dev-setup.yml`)
+and pick the script. It runs as a one-off task on the dev app's task
+definition, so no secret leaves AWS; `sandbox-setup` uses the QuickBooks
+refresher's token. On a laptop, run `npm run sandbox-setup -w @checkin/quickbooks`
+from the repo root (with a token file from
+`npm run consent -w @checkin/quickbooks`) or
+`npm run dev-store-setup` from `checkin-app/`; each script's header lists the
+variables it needs.
+
+### The dev-data check
+
+`dev-data-check` reports how much non-seeded data dev holds. It counts the
+people and households that are neither seeded `@example.com` personas nor org
+accounts, the rows that point at them, and, for information, the receipts. It
+reads only, and prints table names and counts, never a name, email or id. It
+refuses to read a database that is not the environment's own.
+
+Run `npm run dev-data-check` from `checkin-app/` against a local database. On
+dev it runs as the last step of every rebuild, as
+`node checkin-app/dev-data-check.mjs --strict`, which fails the run if any
+person or household is not seeded.
+
+### Rules both resets keep
+
+- **The app never deletes a QuickBooks sandbox entry.** Entries that earlier
+  seeds posted stay there.
+- **Seed external ids get a fresh suffix each reset.** The income and
+  bulk-donation seeds suffix every fixed external id (Shopify payout gids,
+  Benevity disbursement ids) with a value minted once per seed run. A posting's
+  QuickBooks key comes from these ids, and the app adopts an existing entry
+  whose key and amount match, so a new post never matches an entry an earlier
+  reset left.
+- **Ids keep counting up.** The truncate never uses `RESTART IDENTITY`, so a key
+  built from an autoincrement id is new after every reset.
+  `checkin-app/src/lib/dev/__tests__/reset.test.ts` pins this.
 
 ### The ledger
 

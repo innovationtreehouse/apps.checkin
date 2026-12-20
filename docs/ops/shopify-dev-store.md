@@ -48,7 +48,7 @@ live in the per-year rows (`MembershipYearVariant`), entered per environment in
 re-matches against the same rule — a closed loop. **We never seed a placeholder
 id** (O4): a made-up id would fail the real store's variant-match guard. On
 cloud-dev the dashboard reset instead looks up the dev store's own variants by
-name and writes their ids (O4, DR-4), so the variant check passes.
+name and writes their ids (O4), so the variant check passes.
 
 **One shared team dev store, owned by cloud-dev** — not per-developer. A store
 has one `orders/paid` URL, so two devs tunnelling at once clobber each other;
@@ -80,7 +80,7 @@ the `dev-seed-membership` product and one product per seeded program; the
 dashboard reset links their ids (O4). The dev-store setup script (`npm run dev-store-setup`, from `checkin-app/`)
 also creates the volunteer discount code, and the dashboard reset writes it to
 `BoardSettings.volunteerFamilyDiscountCode`, so dev's Settings → Membership
-carries both the membership variants and the code (DR-4). Local laptops that want the *real*
+carries both the membership variants and the code. Local laptops that want the *real*
 checkout UI put a tunnel in front of `localhost:4000` (URL churns each restart →
 re-register with `shopify:webhook`); most local work just needs "a paid webhook
 lands and activates," which the mock delivers with zero infra.
@@ -96,7 +96,7 @@ out of scope.
 - **O1.** Decided: a dev store exists, so no Partner-org work blocks this.
 - **O2.** Decided: cloud-dev's address, `ops-dev.innovationtreehouse.org`, is
   stable across redeploys, so there is no re-register on deploy.
-- **O4.** Decided (DR-4 in `docs/in-design/DEV_RESET.md`): the dashboard reset
+- **O4.** Decided: the dashboard reset
   links the dev store's per-year membership variants (`MembershipYearVariant`)
   and the seeded programs' products by name — the `dev-seed-membership` handle
   with one variant per year titled with its opening year, and a
@@ -106,7 +106,7 @@ out of scope.
   the reset, naming it; the reset never creates one, and the dev-store setup
   script does. The reset also finds the volunteer discount code named in `linkNames.ts`
   and writes it to `BoardSettings.volunteerFamilyDiscountCode`; a code it cannot
-  find fails the reset the same way, and the setup script creates it (DR-4).
+  find fails the reset the same way, and the setup script creates it.
 - **O5.** A dev store lets us *test* the checkout flow but doesn't change who can
   redeem the volunteer code (#278) or which process a payment credits (#2694).
   Both are out of scope here.
