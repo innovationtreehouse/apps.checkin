@@ -350,6 +350,23 @@ export const REGISTRY = {
         defaultSubject: "Budgets: the bucket {{bucketName}} can't take lines",
         defaultBody: "{{issue}} {{actionLink}}",
     },
+    "finance.bucketApproverAdded": {
+        allowedTokens: { name: text, role: text, bucketName: text, actionLink: link("here") },
+        sampleCtx: { name: "Alex Rivera", role: "the owner", bucketName: "Robotics", actionLink: SAMPLE_URL },
+        defaultSubject: "You are now {{role}} of the {{bucketName}} budget",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are now {{role}} of the Innovation Treehouse budget bucket {{bucketName}}, so you approve its expenses.\n\n"
+            + "You can see it {{actionLink}}.\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
+    "finance.bucketApproverRemoved": {
+        allowedTokens: { name: text, role: text, bucketName: text },
+        sampleCtx: { name: "Alex Rivera", role: "the owner", bucketName: "Robotics" },
+        defaultSubject: "You are no longer {{role}} of the {{bucketName}} budget",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are no longer {{role}} of the Innovation Treehouse budget bucket {{bucketName}}, so you no longer approve its expenses.\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
     "finance.incomeSweepIncomplete": {
         allowedTokens: { since: text, actionLink: link("Open income reconciliation") },
         sampleCtx: { since: "2026-10-01", actionLink: SAMPLE_URL },

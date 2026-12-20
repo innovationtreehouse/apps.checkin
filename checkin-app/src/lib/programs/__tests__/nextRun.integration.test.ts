@@ -15,7 +15,7 @@ import { SELF_GRANT_REFUSAL_MESSAGE, SELF_GRANT_REFUSAL_TABLE } from '@/lib/memb
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { emailAfterAssignment } from '@/lib/membership/positionCheck';
 import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
-import { notifyCoreVolunteerChange, sendNotification } from '@/lib/notifications';
+import { deliverOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import prisma from '@/lib/prisma';
 import type { NextRequest } from 'next/server';
@@ -23,7 +23,7 @@ import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ ...jest.requireActual('@/lib/notifications'), sendNotification: jest.fn().mockResolvedValue(true), notifyCoreVolunteerChange: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({
     ...jest.requireActual('@/lib/membership/personAgreementTriggers'),
     openPersonAgreementOnEngage: jest.fn().mockResolvedValue(null),
@@ -77,6 +77,7 @@ const start = (previousId: number, form: NextRunForm, actor = { id: board.id, is
 const nextRuns = (previousId: number) => prisma.program.findMany({ where: { previousRunId: previousId } });
 
 async function wipe() {
+    await prisma.emailOutbox.deleteMany({ where: { OR: [{ recipient: { contains: TAG } }, { about: { contains: TAG } }] } });
     const people = await prisma.person.findMany({ where: { email: { contains: TAG } }, select: { id: true, householdId: true } });
     const ids = people.map((p) => p.id);
     const programs = (await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } })).map((p) => p.id);
@@ -292,10 +293,12 @@ describe('a start', () => {
             .toEqual([{ personId: core.id, isCore: true }, { personId: plain.id, isCore: false }]);
         expect(await prisma.auditLog.count({ where: { action: 'CREATE', tableName: 'Program', affectedEntityId: run.id, actorId: board.id } })).toBe(1);
 
-        expect(sendNotification).toHaveBeenCalledTimes(1);
-        expect(sendNotification).toHaveBeenCalledWith(leader.id, 'PROGRAM_ASSIGNMENT', { programName: name, programId: run.id });
-        expect(notifyCoreVolunteerChange).toHaveBeenCalledTimes(1);
-        expect(notifyCoreVolunteerChange).toHaveBeenCalledWith(expect.objectContaining({ id: run.id, name }), core.id, true);
+        const emails = await prisma.emailOutbox.findMany({ where: { about: { contains: name } }, select: { templateKey: true, idempotencyKey: true, status: true }, orderBy: { id: 'asc' } });
+        expect(emails).toEqual([
+            { templateKey: 'program.assignment', idempotencyKey: `program-created:${run.id}`, status: 'PENDING' },
+            { templateKey: 'program.coreVolunteerAdded', idempotencyKey: `core-volunteer-added:${run.id}:${core.id}:copied`, status: 'PENDING' },
+        ]);
+        expect(deliverOutbox).toHaveBeenCalledWith(expect.arrayContaining([expect.any(Number), expect.any(Number)]));
         expect(jest.mocked(openPersonAgreementOnEngage).mock.calls.map(([id]) => id).sort((a, b) => a - b))
             .toEqual([leader.id, administrator.id, core.id, plain.id].sort((a, b) => a - b));
         expect(emailAfterAssignment).not.toHaveBeenCalled();

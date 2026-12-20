@@ -11,7 +11,12 @@ import { updateProgram } from '@/lib/programs/update';
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn() } }));
 jest.mock('@/lib/programAnnounce', () => ({ maybeAnnounceOnOpen: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('@/lib/notifications', () => ({ notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
+}));
 jest.mock('@/lib/shopify/stock', () => ({ STOCK_BOOKKEEPING_RESET: {} }));
 jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));

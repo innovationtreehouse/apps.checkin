@@ -37,7 +37,7 @@ const KEY_WINDOW_MARGIN_MS = 30 * 1000;
 const NO_ANSWER = "No answer from the mail provider within 15 minutes; it may or may not have been delivered";
 const IN_FLIGHT = "The mail provider was still processing an earlier try";
 const DECIDE = "Over a day old: Retry may deliver a second copy, so decide whether it should still go";
-const NO_ADDRESS = "The person this email is for no longer has an email address";
+const NO_ADDRESS = "The person this email is for has no email address on file";
 
 /** The Problems list's name for each outbox email. */
 const LABELS: Partial<Record<TemplateKey, string>> = {
@@ -99,6 +99,15 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "finance.incomeBucketUnusable": "Income bucket alert",
     "finance.incomeSweepIncomplete": "Income orphan-check alert",
     "finance.bucketClassUnusable": "Budget bucket Class alert",
+    "role.granted": "Role-granted email",
+    "role.revoked": "Role-removed email",
+    "program.assignment": "Program-created email",
+    "program.leaderAssigned": "Program-leader email",
+    "program.leaderRemoved": "Program-leader-removed email",
+    "program.coreVolunteerAdded": "Core-volunteer email",
+    "program.coreVolunteerRemoved": "Core-volunteer-removed email",
+    "finance.bucketApproverAdded": "Bucket-approver email",
+    "finance.bucketApproverRemoved": "Bucket-approver-removed email",
 };
 
 const label = (key: TemplateKey): string => LABELS[key] ?? `"${key}" email`;
@@ -188,6 +197,34 @@ export async function enqueueToList<K extends TemplateKey>(db: DbClient, list: E
         recipient: "", about, list,
         status: "FAILED", firstFailedAt: new Date(), failureReason: target.reason,
     }, idempotencyKey);
+}
+
+/** An email to one person about one change, under a key that names the change. */
+export interface PersonNotice<K extends TemplateKey> {
+    personId: number;
+    key: K;
+    /** The template values, given the person's name. */
+    ctx: (name: string) => TemplateCtx<K>;
+    /** The change, as the Problems list names it, e.g. "Board member granted". */
+    change: string;
+    idempotencyKey: string;
+}
+
+/**
+ * Writes `notice` to the person's address through `db`. With no address on file the row is
+ * written failed, so it is a stuck item naming the person and the change; a bounced address
+ * fails at send. A row already under the key is kept as it is.
+ */
+export async function enqueueToPerson<K extends TemplateKey>(db: DbClient, notice: PersonNotice<K>): Promise<number> {
+    const person = await db.person.findUnique({ where: { id: notice.personId }, select: { name: true, email: true } });
+    const name = person?.name?.trim() ?? "";
+    const about = `${label(notice.key)} to ${name || `person #${notice.personId}`}: ${notice.change}`;
+    const ctx = notice.ctx(name);
+    if (person?.email) return writeRow(db, notice.key, ctx, { recipient: person.email, about }, notice.idempotencyKey);
+    return writeRow(db, notice.key, ctx, {
+        recipient: "", about,
+        status: "FAILED", firstFailedAt: new Date(), failureReason: NO_ADDRESS,
+    }, notice.idempotencyKey);
 }
 
 /** Writes the email `key` once per lead of the household through `db`. */

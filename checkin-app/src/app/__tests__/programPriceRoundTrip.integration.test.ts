@@ -26,9 +26,14 @@ jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
-jest.mock('@/lib/notifications', () => ({ notifyCoreVolunteerChange: jest.fn().mockResolvedValue(undefined),
-    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
+jest.mock('@/lib/notifications', () => ({
     sendNotification: jest.fn(),
+}));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
 }));
 // Avoid hitting the real Shopify API; the route tolerates a null result.
 jest.mock('@/lib/shopify/products', () => ({

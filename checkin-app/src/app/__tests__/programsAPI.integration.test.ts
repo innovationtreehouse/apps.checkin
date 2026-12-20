@@ -25,9 +25,14 @@ jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 // Mock Notifications
-jest.mock('@/lib/notifications', () => ({ notifyCoreVolunteerChange: jest.fn().mockResolvedValue(undefined),
-    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
+jest.mock('@/lib/notifications', () => ({
     sendNotification: jest.fn()
+}));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
 }));
 
 describe('Programs API Integration Tests', () => {

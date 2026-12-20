@@ -25,8 +25,12 @@ import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({
     sendNotification: jest.fn(),
-    notifyRoleChanges: jest.fn().mockResolvedValue(undefined),
-    notifyCoreVolunteerChange: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
 }));
 
 process.env.DATABASE_URL = process.env.DML_DATABASE_URL;

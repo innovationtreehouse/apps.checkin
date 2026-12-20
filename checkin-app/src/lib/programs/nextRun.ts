@@ -10,10 +10,11 @@ import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/se
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
-import { sendNotification } from "@/lib/notifications";
+import { enqueueNewProgramLeader } from "@/lib/changeNotices";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { parseProgramName, resolveProgramYear } from "@/lib/programs/update";
-import { copyPriceRefusal, copyVolunteers, countLapsedChecks, notifyCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers } from "@/lib/programs/copy";
+import { copyPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers } from "@/lib/programs/copy";
 
 /** The "Start next run" form: the new run's dates and price, and optionally its name and stated year. */
 export type NextRunForm = {
@@ -96,8 +97,9 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
 
     let created: { id: number; name: string; leadMentorId: number | null };
     let ackIds: number[];
+    let emails: number[];
     try {
-        ({ created, ackIds } = await prisma.$transaction(async (tx) => {
+        ({ created, ackIds, emails } = await prisma.$transaction(async (tx) => {
             const staff = [...(leader ? [leader.id] : []), ...administrators.map((a) => a.personId), ...source.volunteers.map((v) => v.personId)];
             await lockLiveHouseholdsOf(tx, staff);
             const run = await tx.program.create({
@@ -138,7 +140,8 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
                 });
             }
             const ids = await copyVolunteers(tx, run.id, source.volunteers, actor.id, acknowledged, today);
-            return { created: run, ackIds: ids };
+            const emailIds = [...await enqueueNewProgramLeader(tx, run), ...await enqueueCopiedCoreVolunteers(tx, run, source.volunteers)];
+            return { created: run, ackIds: ids, emails: emailIds };
         }));
     } catch (e) {
         if (isProgramNameTaken(e)) throw new ServiceError(409, `${PROGRAM_NAME_TAKEN} Give the next run its own name.`);
@@ -148,12 +151,11 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
 
     if (created.leadMentorId !== null) {
         await openPersonAgreementOnEngage(created.leadMentorId);
-        await sendNotification(created.leadMentorId, "PROGRAM_ASSIGNMENT", { programName: created.name, programId: created.id });
     }
     for (const a of administrators) await openPersonAgreementOnEngage(a.personId);
     for (const v of source.volunteers) await openPersonAgreementOnEngage(v.personId);
     for (const ackId of ackIds) await emailAfterAssignment([ackId], actor.id);
-    await notifyCopiedCoreVolunteers(created, source.volunteers);
+    await deliverOutbox(emails);
 
     return { programId: created.id, notice: copyNotice(source.skippedVolunteerIds.length, source.demotedCoreIds.length, skippedAdministrators, (nonOrgMemberCents ?? 0) > 0) };
 }

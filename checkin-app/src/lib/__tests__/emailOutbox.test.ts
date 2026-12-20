@@ -56,6 +56,10 @@ let rows: OutboxRow[] = [];
 let nextId = 1;
 let boardAddress: string | null = "board@example.org";
 let boardBouncedAt: Date | null = null;
+const people: Record<number, { name: string; email: string | null }> = {
+    5: { name: "Pat Lee", email: "pat@example.org" },
+    6: { name: "Sam Roe", email: null },
+};
 
 const outbox = {
     create: jest.fn(async ({ data }: { data: Partial<OutboxRow> }) => {
@@ -108,7 +112,10 @@ const mockPrisma = {
     emailOutbox: outbox,
     emailTemplate: { findUnique: jest.fn(async () => null) },
     boardSettings: { findUnique: jest.fn(async () => ({ boardEmailAddress: boardAddress, boardEmailBouncedAt: boardBouncedAt, financeAlertEmailAddress: "finance@example.org" })) },
-    person: { findMany: jest.fn(async () => [{ email: "lead@example.org" }, { email: "LEAD@example.org" }, { email: "other@example.org" }]) },
+    person: {
+        findMany: jest.fn(async () => [{ email: "lead@example.org" }, { email: "LEAD@example.org" }, { email: "other@example.org" }]),
+        findUnique: jest.fn(async ({ where }: { where: { id: number } }) => people[where.id] ?? null),
+    },
     household: { findUnique: jest.fn(async () => ({ name: "Smith" })) },
 };
 
@@ -139,6 +146,7 @@ import {
     enqueueToEach,
     enqueueToHouseholdLeads,
     enqueueToList,
+    enqueueToPerson,
     FAILED_STEP,
     outboxStatesByKey,
     outboxStuckItems,
@@ -259,6 +267,59 @@ describe("enqueue and send", () => {
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({ idempotencyKey: "k-1", status: "SENT" });
         expect(mockDeliver).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("an email to a person about a change", () => {
+    const notice = (personId: number) => ({
+        personId,
+        key: "role.granted" as const,
+        ctx: (name: string) => ({ name, role: "Keyholder" }),
+        change: "Keyholder granted",
+        idempotencyKey: `role-change:${personId}`,
+    });
+    const stuck = async () => (await outboxStuckItems()).map((i) => i.detail);
+
+    it("writes it to the person's address, named for them and the change, and keeps one row per key", async () => {
+        const id = await enqueueToPerson(db, notice(5));
+        expect(await enqueueToPerson(db, notice(5))).toBe(id);
+        expect(rows).toHaveLength(1);
+        expect(row(id)).toMatchObject({ status: "PENDING", recipient: "pat@example.org", about: "Role-granted email to Pat Lee: Keyholder granted", idempotencyKey: "role-change:5" });
+        expect(row(id).html).toContain("Pat Lee");
+    });
+
+    it("is a stuck item when the send fails, and Retry sends it once under the same key", async () => {
+        const id = await enqueueToPerson(db, notice(5));
+        mockDeliver.mockResolvedValue({ outcome: "failed", reason: "Invalid `to` field" });
+        await deliverOutbox([id]);
+        expect(await stuck()).toEqual([expect.stringMatching(/^Role-granted email to Pat Lee: Keyholder granted\. Invalid `to` field/)]);
+
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_1" });
+        await retryOutboxEmail({ id: String(id), step: FAILED_STEP });
+        await expect(retryOutboxEmail({ id: String(id), step: FAILED_STEP })).rejects.toMatchObject({ status: 404 });
+        await deliverOutbox([id]);
+        await sweepEmailOutbox();
+        expect(mockDeliver).toHaveBeenCalledTimes(2);
+        expect(mockDeliver.mock.calls.map(([, , , o]) => o.idempotencyKey)).toEqual([providerKey("role-change:5", "pat@example.org"), providerKey("role-change:5", "pat@example.org")]);
+        expect(await stuck()).toEqual([]);
+    });
+
+    it("is a stuck item naming the person and the change when their address bounced", async () => {
+        const id = await enqueueToPerson(db, notice(5));
+        mockDeliver.mockResolvedValue({ outcome: "undeliverable", reason: "The address bounced" });
+        await deliverOutbox([id]);
+        expect(await stuck()).toEqual([expect.stringMatching(/^Role-granted email to Pat Lee: Keyholder granted\. The address bounced/)]);
+    });
+
+    it("is a stuck item naming the person and the change when they have no address, and is never sent", async () => {
+        const id = await enqueueToPerson(db, notice(6));
+        expect(row(id)).toMatchObject({ status: "FAILED", recipient: "" });
+        expect(await stuck()).toEqual([expect.stringMatching(/^Role-granted email to Sam Roe: Keyholder granted\. The person this email is for has no email address on file/)]);
+
+        await deliverOutbox([id]);
+        await sweepEmailOutbox();
+        await expect(retryOutboxEmail({ id: String(id), step: FAILED_STEP })).rejects.toMatchObject({ status: 409 });
+        expect(mockDeliver).not.toHaveBeenCalled();
     });
 });
 
@@ -973,7 +1034,7 @@ describe("an address that changes while a send is out", () => {
 
         expect(mockDeliver).toHaveBeenCalledTimes(1);
         expect(await outboxStuckItems()).toEqual([expect.objectContaining({
-            id: String(id), step: FAILED_STEP, detail: expect.stringContaining("no longer has an email address"),
+            id: String(id), step: FAILED_STEP, detail: expect.stringContaining("has no email address on file"),
         })]);
     });
 

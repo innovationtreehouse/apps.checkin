@@ -1,4 +1,4 @@
-import { sendNotification, notifyNewProgramAnnounced, notifyLeaderChange, notifyRoleChanges, notifyCoreVolunteerChange, sendCheckinNotifications } from '../notifications';
+import { sendNotification, notifyNewProgramAnnounced, sendCheckinNotifications } from '../notifications';
 import { sendEmail } from '../email';
 import { logIntegrationError } from '../logger';
 import { isActiveOrgMemberThrough } from '../orgMembership';
@@ -54,113 +54,6 @@ describe('sendNotification return contract', () => {
         mockFindUnique.mockResolvedValue(null);
         await expect(sendNotification(1, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' })).resolves.toBe(true);
         expect(mockSendEmail).not.toHaveBeenCalled();
-    });
-
-    it('PROGRAM_ASSIGNMENT sends the welcome email with a manage link, not the generic "System Action" copy', async () => {
-        mockFindUnique.mockResolvedValue({ email: 'lead@b.com', name: 'Lead', notificationSettings: {} });
-        mockSendEmail.mockResolvedValue(true);
-
-        await sendNotification(7, 'PROGRAM_ASSIGNMENT', { programName: 'FLL Team A', programId: 42 });
-
-        expect(mockSendEmail).toHaveBeenCalledTimes(1);
-        const [to, subject, html] = mockSendEmail.mock.calls[0];
-        expect(to).toBe('lead@b.com');
-        expect(subject).toBe('Your Innovation Treehouse Program has been Created!');
-        expect(html).not.toContain('System Action');
-        expect(html).toContain('FLL Team A');
-        expect(html).toContain('/program-ops/programs/42');
-        expect(html).toContain('href=');
-    });
-});
-
-describe('notifyLeaderChange', () => {
-    const program = { id: 42, name: 'FLL Team A' };
-    const people: Record<number, { email: string; name: string; notificationSettings: object }> = {
-        7: { email: 'old@b.com', name: 'Old Lead', notificationSettings: {} },
-        9: { email: 'new@b.com', name: 'New Lead', notificationSettings: {} },
-    };
-
-    beforeEach(() => {
-        jest.clearAllMocks();
-        mockSendEmail.mockResolvedValue(true);
-        mockFindUnique.mockImplementation(({ where }: { where: { id: number } }) => Promise.resolve(people[where.id] ?? null));
-    });
-
-    const sentTo = (to: string) => mockSendEmail.mock.calls.find(([addr]) => addr === to);
-
-    it('emails the new leader the program link and the previous leader that they no longer lead it', async () => {
-        await notifyLeaderChange(program, 7, 9);
-
-        expect(mockSendEmail).toHaveBeenCalledTimes(2);
-        const [, newSubject, newHtml] = sentTo('new@b.com')!;
-        expect(newSubject).toBe('You now lead FLL Team A');
-        expect(newHtml).toContain('/program-ops/programs/42');
-        expect(newHtml).not.toMatch(/Created|initialized|first couple of events/);
-        const [, oldSubject, oldHtml] = sentTo('old@b.com')!;
-        expect(oldSubject).toBe('You no longer lead FLL Team A');
-        expect(oldHtml).toContain('Old Lead');
-        expect(oldHtml).not.toContain('/program-ops/programs/42');
-    });
-
-    it('emails only the new leader when the program had none', async () => {
-        await notifyLeaderChange(program, null, 9);
-        expect(mockSendEmail.mock.calls.map(([to]) => to)).toEqual(['new@b.com']);
-    });
-
-    it('sends nothing when the leader stays the same', async () => {
-        await notifyLeaderChange(program, 7, 7);
-        expect(mockSendEmail).not.toHaveBeenCalled();
-    });
-});
-
-describe('notifyRoleChanges and notifyCoreVolunteerChange', () => {
-    const people: Record<number, { email: string; name: string }> = {
-        7: { email: 'old@b.com', name: 'Old Holder' },
-        9: { email: 'new@b.com', name: 'New Holder' },
-    };
-
-    beforeEach(() => {
-        jest.clearAllMocks();
-        mockSendEmail.mockResolvedValue(true);
-        mockFindUnique.mockImplementation(({ where }: { where: { id: number } }) => Promise.resolve(people[where.id] ?? null));
-    });
-
-    const subjects = () => Object.fromEntries(mockSendEmail.mock.calls.map(([to, subject]) => [to, subject]));
-
-    it('emails a person granted a role that they now hold it', async () => {
-        await notifyRoleChanges([{ personId: 9, flag: 'isBackgroundCheckReviewer', on: true }]);
-        expect(subjects()).toEqual({ 'new@b.com': 'You now hold Background-check reviewer' });
-        expect(mockSendEmail.mock.calls[0][2]).toContain('New Holder');
-    });
-
-    it('emails a person whose role was revoked that they no longer hold it', async () => {
-        await notifyRoleChanges([{ personId: 7, flag: 'isKeyVolunteer', on: false }]);
-        expect(subjects()).toEqual({ 'old@b.com': 'You no longer hold Key Volunteer' });
-    });
-
-    it('emails both people when a role moves from one to the other', async () => {
-        await notifyRoleChanges([
-            { personId: 7, flag: 'isKeyholder', on: false },
-            { personId: 9, flag: 'isKeyholder', on: true },
-        ]);
-        expect(subjects()).toEqual({ 'old@b.com': 'You no longer hold Keyholder', 'new@b.com': 'You now hold Keyholder' });
-    });
-
-    it('emails nobody when no role changed', async () => {
-        await notifyRoleChanges([]);
-        expect(mockSendEmail).not.toHaveBeenCalled();
-    });
-
-    it('emails a volunteer made core, with the program link', async () => {
-        await notifyCoreVolunteerChange({ id: 42, name: 'FLL Team A' }, 9, true);
-        const [to, subject, html] = mockSendEmail.mock.calls[0];
-        expect([to, subject]).toEqual(['new@b.com', 'You are now a core volunteer for FLL Team A']);
-        expect(html).toContain('/program-ops/programs/42');
-    });
-
-    it('emails a volunteer who stops being core', async () => {
-        await notifyCoreVolunteerChange({ id: 42, name: 'FLL Team A' }, 7, false);
-        expect(subjects()).toEqual({ 'old@b.com': 'You are no longer a core volunteer for FLL Team A' });
     });
 });
 
