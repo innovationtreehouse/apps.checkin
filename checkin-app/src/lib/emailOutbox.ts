@@ -55,6 +55,7 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "board.programAgeMisfit": "Program-age-misfit email",
     "board.youthHouseholdLead": "Under-18-lead email",
     "board.notRenewing": "Not-renewing email",
+    "board.supervisionMonthly": "Monthly supervision report",
     "program.reservation.changes": "Reservation-changes email",
     "program.reservation.reminder": "Reservation reminder",
     "program.reservation.released": "Reservation-released email",

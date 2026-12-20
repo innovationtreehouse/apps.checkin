@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import type { TxClient } from "@/lib/db-client";
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
@@ -34,6 +35,7 @@ export const POST = handler('POST /api/facility/visits/restore', async ({ req, a
         const overlaps = await findVisitOverlaps(tx, current.personId, { arrivedAt: current.arrivedAt, departedAt: current.departedAt }, visitId);
         if (overlaps.openSince) return { openSince: overlaps.openSince };
 
+        const twoDeep = await twoDeepProbe(tx, correctionSpan(null, current));
         const restored = await tx.visit.update({
             where: { id: visitId },
             data: { deletedAt: null, deletedById: null },
@@ -46,7 +48,7 @@ export const POST = handler('POST /api/facility/visits/restore', async ({ req, a
                 affectedEntityId: visitId,
                 secondaryAffectedEntity: current.personId,
                 oldData: JSON.parse(JSON.stringify(current)),
-                newData: JSON.parse(JSON.stringify({ ...restored, type: "staff_restore", ...overlapFlag(overlaps.closedIds, createSignificance()) })),
+                newData: JSON.parse(JSON.stringify({ ...restored, type: "staff_restore", ...overlapFlag(overlaps.closedIds, createSignificance()), ...(await twoDeep.after()) })),
             },
         });
         return "restored";

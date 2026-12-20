@@ -15,6 +15,7 @@ import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
 import { firstScheduledCloseAfter, nightlySchedule } from "@/lib/attendance/nightlySchedule";
 import { sendProblemsDigest, type TonightLine } from "@/lib/problems";
 import { unsignedRequestLines } from "@/lib/membership/signingExpiry";
+import { sendBoardMonthlyReport } from "@/lib/attendance/boardMonthlyReport";
 import { retryDueEmails, sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
 import { reportTo } from "@/lib/finishRun";
@@ -54,7 +55,7 @@ async function runReservationSteps(now: Date) {
 
 export const GET = withCron(() => duringNightlyRun(async () => {
     const runStartedAt = new Date();
-    // Lines for tonight's Problems email: failed checkouts and abandoned keyholders.
+    // Lines for tonight's Problems email: failed checkouts.
     const tonight: TonightLine[] = [];
     try {
         // A keyholder's recorded close whose sweep never ran departs people at
@@ -155,11 +156,11 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             invalidateAttendanceCache();
 
             // Every visit the sweep closed is a missed badge-out, recorded in the
-            // SYSTEM_NOTIFY audit row. An abandoned keyholder means the facility may
-            // have been left open, so it also goes in tonight's Problems email, copied to the Board, even
-            // when its own checkout failed — but not when someone else departed the
-            // visit before the sweep took the lock. The flag alone is not authority:
-            // only those the shared keyholder filter keeps are named.
+            // SYSTEM_NOTIFY audit row. That row also names each keyholder still in,
+            // for the Board's monthly report, even when their own checkout failed,
+            // but not when someone else departed the visit before the sweep took the
+            // lock. The flag alone is not authority: only those the shared keyholder
+            // filter keeps are named.
             const nameOf = (v: (typeof abandonedVisits)[number]) => v.person.name || v.person.email;
             const flagged = [...forceClosed, ...stillOpen].filter(v => v.person.isKeyholder);
             const liveIds = new Set(flagged.length === 0 ? [] : (await prisma.person.findMany({
@@ -168,10 +169,6 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             })).map(p => p.id));
             const keyholders = flagged.filter(v => liveIds.has(v.personId));
             abandonedKeyholders = keyholders.length;
-            if (abandonedKeyholders > 0) {
-                const who = keyholders.map(v => `person ${v.personId} (visit ${v.id})`).join(', ');
-                tonight.push({ text: `Nightly close found keyholders still checked in, so the facility may have been left open: ${who}`, board: true });
-            }
             const keyholderNames = keyholders.map(nameOf).join(', ');
             const closedNames = forceClosed.map(nameOf).join(', ');
 
@@ -185,7 +182,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
                         action: 'CREATE',
                         tableName: 'SYSTEM_NOTIFY',
                         affectedEntityId: 0,
-                        newData: { message } as unknown as never
+                        newData: { message, keyholderVisitIds: keyholders.map(v => v.id) }
                     }
                 });
             }
@@ -277,6 +274,15 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             throw err;
         }
 
+        // 9. The Board's supervision report for the month just ended, written the first night its outbox row is missing.
+        let boardMonthlyReport: Awaited<ReturnType<typeof sendBoardMonthlyReport>> = null;
+        try {
+            boardMonthlyReport = await sendBoardMonthlyReport(now);
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: the Board's monthly supervision report could not be written:", err);
+        }
+
         return NextResponse.json({
             success: true,
             // Checkouts and agreement opens this run swallowed. withCron reads it and records the run
@@ -293,7 +299,8 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             reservations,
             emailOutbox,
             agreementFiles,
-            unsignedRequests
+            unsignedRequests,
+            boardMonthlyReport
         });
     } finally {
         // The daily Problems email goes out even when a step above throws, after tonight's automatic email retries.

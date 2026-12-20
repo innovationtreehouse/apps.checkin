@@ -13,6 +13,7 @@ import { lockFacility } from '@/lib/facilityLock';
 import { Prisma } from '@/generated/prisma/client';
 import { DELETE, GET, PATCH } from '../route';
 
+jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/attendance/close', () => ({ correctCloseTime: jest.fn().mockResolvedValue(undefined) }));
