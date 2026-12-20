@@ -33,11 +33,39 @@ with it. Three classes only a live store answers:
 - **Credentials a run needs:** `SHOPIFY_STORE_DOMAIN` and
   `SHOPIFY_LIVE_ALLOWED_DOMAIN` (both the dev store), plus `SHOPIFY_CLIENT_ID` /
   `SHOPIFY_CLIENT_SECRET` for the dev store app. Scopes: `write_products`,
-  `write_inventory`, `write_discounts`, `read_locations`.
+  `write_inventory`, `write_discounts`, `read_locations`, and `write_orders`
+  for the checkout.
 - **The filenames are load-bearing.** Suites are `*.shopify-live.ts`, not
   `*.test.ts`, which keeps them structurally invisible to every other jest
   invocation — including the coverage scripts, which override the ignore list on
   the command line and would otherwise pick them up. Keep the suffix.
+
+## The checkout
+
+`shopify-live/checkout.shopify-checkout.ts` is a Playwright spec, run by
+`playwright.shopify-live.config.ts` (the only config that matches
+`*.shopify-checkout.ts`) in the same `shopify` job, after the jest suite. It buys
+one seat of a `citest-` product (stock 3, `deny`) through the password-protected
+storefront with a cart link from the app's own builder (`buildShopifyCheckoutUrl`,
+ids in the reserved `citest` range) and the Bogus gateway, then reads the order
+back at the pinned Admin API version, refunds it with restock, and cancels and
+deletes it. Its tests carry SHOP-14, 15 and 16; the plan of record is "The
+Shopify checkout" in `docs/ops/vendor-assumptions.md`. ops-dev receives the
+order's `orders/paid` webhook and ignores it as a test order.
+
+- **By hand:** `npx playwright install chromium`, then
+  `npx playwright test --config playwright.shopify-live.config.ts` from
+  `checkin-app/`, with the suite's credentials plus
+  `SHOPIFY_LIVE_STOREFRONT_PASSWORD`.
+- **Store settings it needs:** `write_orders` on the dev store app, and the
+  Bogus gateway turned on.
+- **Could not run.** The guard and the storefront password are checked when the
+  spec loads, so a refusal leaves no test result. A bot challenge skips every
+  test; the spec never tries to solve one. Either way the report job opens
+  `Vendor checks could not run: shopify-checkout`.
+- **No traces or screenshots.** They would carry the checkout's pages into an
+  artifact, so the config turns them off; the password is posted to the
+  storefront's form directly, so no step records it.
 
 ## Dev-store-only — never relax this
 
@@ -64,7 +92,7 @@ never runs there. The janitor goes through the same guard.
 
 Every resource the suite creates is titled `citest-…` (minted discount codes use
 a reserved `PRG9999999xx-` program-id range instead, since their title is the
-code) and is registered the moment its id is known, so a failed assertion still
+code; the checkout's order is cancelled and deleted by the spec itself) and is registered the moment its id is known, so a failed assertion still
 cleans up in `afterAll`.
 
 `scripts/shopify-live-janitor.ts` sweeps tagged resources before each run with a

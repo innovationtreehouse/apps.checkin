@@ -1,7 +1,7 @@
 // Run: node --test .github/scripts/vendor-issues.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { couldNotRunTitle, failingTitle, parseRegister, plan } from './vendor-issues.mjs';
+import { CHECKOUT, couldNotRunTitle, failingTitle, mergeReports, parseRegister, plan } from './vendor-issues.mjs';
 
 const register = parseRegister(
     [
@@ -79,4 +79,47 @@ test('no sample opens only after three reports in a row without the ID', () => {
     const thrice = plan({ register, run, open: new Map(), vendors: shopify({ report: only01, previous: [only01, only01] }) });
     assert.deepEqual(kinds(thrice), [`create ${failingTitle('SHOP-03')}`]);
     assert.match(thrice[0].body, /No sample/);
+});
+
+const playwright = (...tests) => ({
+    suites: [{ title: 'checkout.shopify-checkout.ts', specs: [], suites: [{ title: 'live', specs: tests.map(([title, status]) => ({ title, tests: [{ status }] })) }] }],
+});
+
+test('the checkout report joins the suite report', () => {
+    const { report: merged, checkout } = mergeReports(
+        report(['[SHOP-01] a', 'passed']),
+        playwright(['[SHOP-03] c', 'unexpected'], ['[SHOP-03] d', 'expected'], ['[SHOP-03] e', 'skipped']),
+    );
+    assert.ok(checkout);
+    const actions = plan({ register, run, open: new Map(), vendors: shopify({ report: merged }) });
+    assert.deepEqual(kinds(actions), [`create ${failingTitle('SHOP-03')}`]);
+    assert.match(actions[0].body, /- \[SHOP-03\] c\n/);
+    assert.doesNotMatch(actions[0].body, /\[SHOP-03\] [de]/);
+});
+
+test('a checkout with no test run (load error, bot challenge, missing) could not run; the suite still reports', () => {
+    const suite = report(['[SHOP-01] a', 'passed']);
+    for (const pw of [null, { suites: [], errors: [{ message: 'x' }] }, playwright(['[SHOP-03] c', 'skipped'])]) {
+        const { report: merged, checkout } = mergeReports(suite, pw);
+        assert.equal(checkout, null);
+        assert.equal(merged, suite);
+        const actions = plan({
+            register,
+            run,
+            open: new Map(),
+            vendors: { ...shopify({ report: merged }), [CHECKOUT]: { result: 'success', report: checkout, previous: [] } },
+        });
+        assert.deepEqual(kinds(actions), [`create ${couldNotRunTitle(CHECKOUT)}`]);
+    }
+});
+
+test('a checkout that reports closes its could-not-run', () => {
+    const { checkout } = mergeReports(report(), playwright(['[SHOP-03] c', 'expected']));
+    const actions = plan({
+        register,
+        run,
+        open: new Map([[couldNotRunTitle(CHECKOUT), 4]]),
+        vendors: { [CHECKOUT]: { result: 'success', report: checkout, previous: [] } },
+    });
+    assert.deepEqual(kinds(actions), [`close ${couldNotRunTitle(CHECKOUT)}`]);
 });

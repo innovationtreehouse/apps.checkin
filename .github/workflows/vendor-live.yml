@@ -15,7 +15,8 @@ name: Vendor live checks
 #   variables: SHOPIFY_LIVE_ENABLED=true,
 #              SHOPIFY_LIVE_ALLOWED_DOMAIN=treehouse-dev-4folhtgx.myshopify.com
 #   secrets:   SHOPIFY_LIVE_CLIENT_ID / SHOPIFY_LIVE_CLIENT_SECRET — the DEV
-#              store app's credentials (same app the ops-dev deploy uses).
+#              store app's credentials (same app the ops-dev deploy uses);
+#              SHOPIFY_LIVE_STOREFRONT_PASSWORD — the dev storefront's password.
 
 on:
   schedule:
@@ -33,7 +34,7 @@ jobs:
   shopify:
     if: vars.SHOPIFY_LIVE_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       CHECKIN_ENV: dev # real-store code paths; never the local mock
       SHOPIFY_STORE_DOMAIN: treehouse-dev-4folhtgx.myshopify.com
@@ -69,7 +70,21 @@ jobs:
         run: npx tsx scripts/shopify-live-janitor.ts
 
       - name: Run live contract suite
+        id: suite
         run: npm run test:shopify-live -- --json --outputFile=report.json
+
+      # The checkout runs whenever the suite ran, red or green; a guard refusal
+      # in the janitor stops the job before either.
+      - name: Install Chromium
+        id: chromium
+        if: ${{ !cancelled() && (steps.suite.outcome == 'success' || steps.suite.outcome == 'failure') }}
+        run: npx playwright install --with-deps chromium
+
+      - name: Run live checkout
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        env:
+          SHOPIFY_LIVE_STOREFRONT_PASSWORD: ${{ secrets.SHOPIFY_LIVE_STOREFRONT_PASSWORD }}
+        run: npx playwright test --config playwright.shopify-live.config.ts
 
       # Sweep again even on failure — a red run must not leak catalog objects.
       # 0-hour cutoff: everything citest-tagged goes, including this run's.
@@ -86,7 +101,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: vendor-report-shopify
-          path: checkin-app/report.json
+          path: |
+            checkin-app/report.json
+            checkin-app/checkout-report.json
           if-no-files-found: ignore
           retention-days: 90
 

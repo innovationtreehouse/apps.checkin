@@ -5,7 +5,7 @@
 // vendor's response or a failure message.
 //
 // Env: NEEDS (toJSON(needs) of the report job), REPORTS_DIR (holding
-// vendor-report-<vendor>/report.json), REGISTER, EVENT_NAME, RUN_ID, RUN_URL, HEAD_SHA,
+// vendor-report-<vendor>/report.json, and for shopify checkout-report.json), REGISTER, EVENT_NAME, RUN_ID, RUN_URL, HEAD_SHA,
 // GH_REPO. Only a scheduled run writes to issues; any other run logs the plan.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -32,8 +32,10 @@ export function parseRegister(markdown) {
     return rows;
 }
 
-// ponytail: reads the jest/vitest JSON shape only; the Playwright checkout (vendor PR 3) adds its own.
-/** id → { failed: titles[], passed: titles[] } from a runner's JSON report. */
+/** The issue unit for the Playwright checkout, which runs inside the shopify job. */
+export const CHECKOUT = 'shopify-checkout';
+
+/** id → { failed: titles[], passed: titles[] } from a jest or vitest JSON report. */
 export function resultsById(report) {
     const out = new Map();
     for (const file of report.testResults ?? []) {
@@ -45,6 +47,32 @@ export function resultsById(report) {
         }
     }
     return out;
+}
+
+/** A Playwright JSON report in the jest shape resultsById reads; null when no test passed or failed. */
+export function fromPlaywright(report) {
+    const assertionResults = [];
+    const walk = (suite) => {
+        for (const spec of suite.specs ?? []) {
+            for (const t of spec.tests ?? []) {
+                const status = { expected: 'passed', unexpected: 'failed' }[t.status];
+                if (status) assertionResults.push({ title: spec.title, status });
+            }
+        }
+        for (const child of suite.suites ?? []) walk(child);
+    };
+    for (const suite of report?.suites ?? []) walk(suite);
+    return assertionResults.length ? { testResults: [{ assertionResults }] } : null;
+}
+
+/**
+ * One vendor's report from its runner reports: the checkout's results join the
+ * shopify suite's, and `checkout` is null when the checkout could not run.
+ */
+export function mergeReports(report, checkoutReport) {
+    const checkout = fromPlaywright(checkoutReport);
+    if (!report || !checkout) return { report, checkout };
+    return { report: { testResults: [...(report.testResults ?? []), ...checkout.testResults] }, checkout };
 }
 
 /**
@@ -74,7 +102,7 @@ export function plan({ register, vendors, open, run }) {
             touch(
                 couldNotRunTitle(vendor),
                 `The ${vendor} checks ended (${result}) before the runner wrote a report: a guard refused, ` +
-                    `credentials failed, or the job broke earlier. See the run's log.\n\n${where}`,
+                    `credentials failed, a checkout met a bot challenge, or the job broke earlier. See the run's log.\n\n${where}`,
             );
             continue;
         }
@@ -108,6 +136,8 @@ function readJson(path) {
     return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null;
 }
 
+const readReports = (dir) => mergeReports(readJson(join(dir, 'report.json')), readJson(join(dir, 'checkout-report.json')));
+
 /** The given vendor's reports from the two scheduled runs before this one. */
 function previousReports(vendor, runId) {
     const runs = JSON.parse(
@@ -123,7 +153,7 @@ function previousReports(vendor, runId) {
         } catch {
             return null;
         }
-        return readJson(join(dir, 'report.json'));
+        return readReports(dir).report;
     });
 }
 
@@ -132,12 +162,15 @@ function main() {
     const live = env.EVENT_NAME === 'schedule';
     const register = parseRegister(readFileSync(env.REGISTER, 'utf8'));
     const needs = JSON.parse(env.NEEDS);
-    const vendors = Object.fromEntries(
-        Object.entries(needs).map(([vendor, { result }]) => {
-            const report = readJson(join(env.REPORTS_DIR, `vendor-report-${vendor}`, 'report.json'));
-            return [vendor, { result, report, previous: report ? previousReports(vendor, env.RUN_ID) : [] }];
-        }),
-    );
+    const vendors = {};
+    for (const [vendor, { result }] of Object.entries(needs)) {
+        const { report, checkout } = readReports(join(env.REPORTS_DIR, `vendor-report-${vendor}`));
+        vendors[vendor] = { result, report, previous: report ? previousReports(vendor, env.RUN_ID) : [] };
+        // A shopify job that wrote no report already opens its own could-not-run.
+        if (vendor === 'shopify' && (report || result === 'skipped')) {
+            vendors[CHECKOUT] = { result, report: checkout, previous: [] };
+        }
+    }
     const open = new Map(
         JSON.parse(gh(['issue', 'list', '--state', 'open', '--label', LABEL, '--limit', '500', '--json', 'number,title'])).map(
             (i) => [i.title, i.number],
