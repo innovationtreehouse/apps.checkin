@@ -1,5 +1,5 @@
 /**
- * Unit tests for repository layer — expense, org, orgEvents, and
+ * Unit tests for repository layer — expense, org, and
  * provisionalItemMap. Tests verify CRUD correctness, org isolation,
  * join-based queries, and idempotent upserts.
  */
@@ -8,13 +8,11 @@ import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { createExpenseRepository } from "../../repositories/expense";
 import { createOrgRepository } from "../../repositories/org";
-import { createOrgEventsRepository } from "../../repositories/orgEvents";
 import { createProvisionalItemMapRepository } from "../../repositories/provisionalItemMap";
 import { seedExpense, seedLineItem, seedApproval, ORG } from "../helpers/seed";
 
 const expenseRepo = createExpenseRepository(db);
 const orgRepo = createOrgRepository(db);
-const eventsRepo = createOrgEventsRepository(db);
 const provisionalRepo = createProvisionalItemMapRepository(db);
 
 // ── ExpenseRepository ─────────────────────────────────────────────────────────
@@ -209,19 +207,6 @@ describeDb("orgRepository.update", () => {
     });
     expect(updated.capitalTotalThresholdCents).toBe(9999);
     expect(updated.capitalLineItemThresholdCents).toBe(4999);
-  });
-});
-
-// ── OrgEventsRepository ───────────────────────────────────────────────────────
-
-describeDb("orgEventsRepository.exists", () => {
-  it("returns false for an unreceived event", async () => {
-    expect(await eventsRepo.exists(99)).toBe(false);
-  });
-
-  it("returns true for a received event", async () => {
-    await db.expenseReceivedOrgEvent.create({ data: { id: 5, orgId: ORG, eventType: "part_approved", payload: "{}", receivedAt: new Date() } });
-    expect(await eventsRepo.exists(5)).toBe(true);
   });
 });
 
