@@ -51,16 +51,16 @@ above. It imports nothing from the suites, so it needs no credentials.
 | SHOP-04 | Shopify keeps an idempotency key for 24 hours. | `lib/shopify/stock.ts` (parks a pending write older than that) | unchecked: proving a lower bound needs a 24-hour wait inside one run; Shopify's docs |
 | SHOP-05 | `IDEMPOTENCY_CONCURRENT_REQUEST` is the transient code for a resend that overlaps the first. | `lib/shopify/stock.ts` | unchecked: cannot be provoked reliably |
 | SHOP-06 | An inventory write at an inactive or unknown location is rejected. | `lib/shopify/stock.ts` | unchecked: the dev store has one location |
-| SHOP-07 | A tracked variant with the `deny` inventory policy refuses to oversell. | `lib/shopify/products.ts` | unchecked: the suite reads back that the variant is stored with `deny`, but only a checkout can show the refusal; planned with the SHOP-14 checkout |
+| SHOP-07 | A tracked variant with the `deny` inventory policy refuses to oversell. | `lib/shopify/products.ts` | unchecked: the suite reads back that the variant is stored with `deny`, but only a checkout past the stock can show the refusal, and the SHOP-14 checkout buys within it |
 | SHOP-08 | Creating a product with its variant inline avoids Shopify's "Default Title" variant colliding with it. | `lib/shopify/products.ts` `createShopifySingleVariantProgram` | `product-inventory.shopify-live.ts` |
 | SHOP-09 | A fixed-amount discount with `appliesOnEachItem: true` takes the amount off every unit, not once per cart. | `lib/shopify/discounts.ts` | `discount.shopify-live.ts` |
 | SHOP-10 | `discountCodeBasicCreate` needs `write_discounts` only, not the REST `write_price_rules` scope. | `lib/shopify/discounts.ts` | covered: the SHOP-09 mint in `discount.shopify-live.ts` runs with only `write_discounts` granted and fails without it |
 | SHOP-11 | The client-credentials token lasts 24 hours. | `lib/shopify/client.ts` (caches for 23 h 55 min) | unchecked: planned, assert the grant's `expires_in`, when present, is at least 86,100 s |
 | SHOP-12 | The install's granted scopes read back through `currentAppInstallation`, and a `write_X` grant includes `read_X`. | `lib/shopify/accessScopes.ts` | unchecked: planned, run `checkShopifyScopes` against the dev store and expect nothing missing |
 | SHOP-13 | `productUpdate` sets status `UNLISTED`, which the REST product resource cannot. | `lib/shopify/products.ts` (reserved-seat product) | unchecked: planned, set a `citest-` product UNLISTED and read the status back |
-| SHOP-14 | A test-mode checkout takes the bought seat out of stock, as a real order does. | `app/api/webhooks/shopify/route.ts` → `lib/finance/reconcile/reversals.ts` `returnTestOrderStock` | unchecked: planned, the checkout spec `checkout.shopify-checkout.ts` |
-| SHOP-15 | Cart-link attributes arrive on the order as `note_attributes`; the order carries `test: true`, `line_items[].current_quantity`, line `properties` and `discount_codes` in the shapes the handler reads. | `app/api/webhooks/shopify/route.ts`, `…/reversals/route.ts` | unchecked: planned, the checkout spec reads the order back at the pinned version |
-| SHOP-16 | A refund with restock puts the seat back in stock without the app's help. | `app/api/webhooks/shopify/reversals/route.ts` | unchecked: planned, the checkout spec refunds its order with restock and expects `available` back up |
+| SHOP-14 | A test-mode checkout takes the bought seat out of stock, as a real order does. | `app/api/webhooks/shopify/route.ts` → `lib/finance/reconcile/reversals.ts` `returnTestOrderStock` | `checkout.shopify-checkout.ts` |
+| SHOP-15 | Cart-link attributes arrive on the order as `note_attributes`; the order carries `test: true`, `line_items[].current_quantity`, line `properties` and `discount_codes` in the shapes the handler reads. | `app/api/webhooks/shopify/route.ts`, `…/reversals/route.ts` | `checkout.shopify-checkout.ts` |
+| SHOP-16 | A refund with restock puts the seat back in stock without the app's help. | `app/api/webhooks/shopify/reversals/route.ts` | `checkout.shopify-checkout.ts` |
 | SHOP-17 | `orders/paid` and the four reversal topics reach ops-dev, signed with the store's webhook secret. | `lib/webhookAuth.ts`, webhook routes | unchecked: the dev store's subscriptions were made in the store admin, which the Admin API cannot list; ops-dev's delivery log (Settings → Shopify Webhook) shows each delivery |
 | SHOP-18 | Shopify waits 5 seconds for a webhook reply and stops retrying within 48 hours. | `lib/shopifyWebhookReceipt.ts`, `lib/shopify/stock.ts` (deferred push) | unchecked: Shopify's docs |
 | SHOP-19 | "Send test notification" uses the fixed sample order id `820982911946154508`. | `lib/shopifyWebhookReceipt.ts` `isShopifyTestNotification` | unchecked: Shopify's docs; a changed id makes a sample delivery look real, which the handler then refuses for lack of cart attributes |
@@ -147,8 +147,9 @@ code once it merges; until then each Check reads `pending: group-sync`.
 
 ## How the checks run
 
-Today only the Shopify suite runs, weekly, from the `shopify` job of
-`.github/workflows/vendor-live.yml`; `docs/ops/shopify-live-tests.md` covers it.
+Today only the Shopify suite and the Shopify checkout run, weekly, from the
+`shopify` job of `.github/workflows/vendor-live.yml`;
+`docs/ops/shopify-live-tests.md` covers them.
 The rest of this section describes the weekly runner each vendor joins as its
 checks are built. Nothing here touches a production account, and the checks
 gate no deploy.
@@ -299,6 +300,12 @@ way the nightly browser-test job does.
   opens or updates `Vendor checks could not run: <vendor>`, closed by that
   vendor's next run that reports. A vendor that could not run touches none of
   its per-assumption issues, so a dead runner neither opens nor closes them.
+- **The checkout.** It runs in the `shopify` job, and its results join the
+  suite's. When the suite reported but the checkout ran no test (its guard or
+  password check refused, Chromium failed to install, or a bot challenge skipped
+  it), the script opens or updates `Vendor checks could not run: shopify-checkout`,
+  closed by the next run in which the checkout reports. Such a run counts
+  toward No sample for none of the checkout's IDs.
 - **No sample.** The script reads the previous two runs' reports (artifacts are
   kept 90 days); an ID with "no sample" in all three opens its issue with that
   reason.
