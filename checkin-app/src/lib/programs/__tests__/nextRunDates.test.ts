@@ -9,7 +9,7 @@ import { resolveProgramYear } from '@/lib/programs/update';
 
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
-    default: { program: { findUnique: jest.fn() }, $transaction: jest.fn() },
+    default: { program: { findUnique: jest.fn() }, person: { findUniqueOrThrow: jest.fn() }, $transaction: jest.fn() },
 }));
 jest.mock('@/lib/programs/update', () => ({
     ...jest.requireActual('@/lib/programs/update'),
@@ -21,7 +21,8 @@ const valid = { startAt: '2099-04-01', endAt: '2099-06-30' };
 
 beforeEach(() => {
     jest.clearAllMocks();
-    (prisma.program.findUnique as jest.Mock).mockResolvedValue({ id: 5, name: 'Robotics', leadMentorId: null, nextRun: null, administrators: [] });
+    (prisma.program.findUnique as jest.Mock).mockResolvedValue({ id: 5, name: 'Robotics', leadMentorId: 7, nextRun: null, administrators: [] });
+    (prisma.person.findUniqueOrThrow as jest.Mock).mockResolvedValue({ id: 7, householdId: 3, email: 'lead@example.com' });
 });
 
 it.each([
