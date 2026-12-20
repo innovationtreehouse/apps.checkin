@@ -142,6 +142,14 @@ function readJson(path) {
 
 const readReports = (dir) => mergeReports(readJson(join(dir, 'report.json')), readJson(join(dir, 'checkout-report.json')));
 
+/** A vendor's reports from REPORTS_DIR/vendor-report-<vendor>/; throws on a report outside any vendor folder. */
+export function vendorReports(reportsDir, vendor) {
+    if (existsSync(join(reportsDir, 'report.json'))) {
+        throw new Error(`${reportsDir}/report.json has no vendor folder; each artifact must unpack into ${reportsDir}/<name>/`);
+    }
+    return readReports(join(reportsDir, `vendor-report-${vendor}`));
+}
+
 /** The given vendor's reports from the two scheduled runs before this one. */
 function previousReports(vendor, runId) {
     const runs = JSON.parse(
@@ -168,7 +176,7 @@ function main() {
     const needs = JSON.parse(env.NEEDS);
     const vendors = {};
     for (const [vendor, { result }] of Object.entries(needs)) {
-        const { report, checkout } = readReports(join(env.REPORTS_DIR, `vendor-report-${vendor}`));
+        const { report, checkout } = vendorReports(env.REPORTS_DIR, vendor);
         vendors[vendor] = { result, report, previous: report ? previousReports(vendor, env.RUN_ID) : [], checkoutRan: checkout !== null };
         // A shopify job that wrote no report already opens its own could-not-run.
         if (vendor === 'shopify' && (report || result === 'skipped')) {

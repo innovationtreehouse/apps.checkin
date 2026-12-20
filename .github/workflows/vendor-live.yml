@@ -205,12 +205,14 @@ jobs:
             .github/scripts
             docs/ops
 
+      # gh nests each artifact in reports/<name>/ even when one matches;
+      # download-artifact unpacks a lone match into reports/ itself.
       - name: Download this run's reports
-        uses: actions/download-artifact@v7
         continue-on-error: true
-        with:
-          pattern: vendor-report-*
-          path: reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh run download "${{ github.run_id }}" -p 'vendor-report-*' -D reports
 
       - name: Open, update or close issues
         env:
