@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import prisma from "@/lib/prisma";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
+import { fixtureProgramName } from "@/test-helpers/programName";
 import { computeDesiredState, type DesiredTarget } from "../desiredState";
 
 const TAG = `ds${Date.now()}`;
@@ -23,13 +24,13 @@ describe("computeDesiredState", () => {
         const hh = await prisma.household.create({ data: { name: `${TAG} ${name}`, archivedAt: o.archived ? NOW : null } });
         households.push(hh.id);
         if (o.status) {
-            const ms = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: o.status } });
+            const ms = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: o.status, memberSince: new Date("2026-01-01") } });
             if (o.settled) await prisma.orgMembershipProcess.create({ data: { orgMembershipId: ms.id, kind: "RENEWAL", status: "ACTIVE", membershipYear: 2026, appliesToYear: 2026 } });
         }
         return hh.id;
     }
     async function person(key: string, householdId: number, data: { dob?: Date; lead?: boolean; email?: boolean } = {}) {
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             data: {
                 name: `${TAG} ${key}`, householdId, dateOfBirth: data.dob ?? ADULT, isHouseholdLead: data.lead ?? false,
                 email: data.email === false ? null : `${key}-${TAG}@people.example.org`,
@@ -82,8 +83,8 @@ describe("computeDesiredState", () => {
         await person("shLead", shared, { lead: true });
         await person("shKid", shared, { dob: KID });
 
-        const mk = (name: string, extra: object) => prisma.program.create({
-            data: { name: `${TAG} ${name}`, startAt: NOW, endAt: NOW, appliesToYear: 2026, phase: "RUNNING", ...extra },
+        const mk = (name: string, extra: object) => fixtureClient.program.create({
+            data: { ...fixtureProgramName(`${TAG} ${name}`), startAt: NOW, endAt: NOW, appliesToYear: 2026, phase: "RUNNING", ...extra },
         });
         const prev = await mk("prev", {
             ...SUMMER,

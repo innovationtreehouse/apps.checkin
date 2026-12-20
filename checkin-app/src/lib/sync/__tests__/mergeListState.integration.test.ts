@@ -1,6 +1,8 @@
 /** @jest-environment node */
 import prisma from "@/lib/prisma";
 import { executeMerge, prepareMerge } from "@/lib/person/merge/execute";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
+import { fixtureProgramName } from "@/test-helpers/programName";
 
 jest.mock("@/lib/email", () => ({ runPaced: async (t: Array<() => Promise<unknown>>) => { for (const f of t) await f(); }, sendEmail: jest.fn().mockResolvedValue(true) }));
 
@@ -16,7 +18,7 @@ describe("person merge and list-sync rows", () => {
     beforeEach(async () => {
         houseId = (await prisma.household.create({ data: { name: `${TAG} h` } })).id;
         actorHouseId = (await prisma.household.create({ data: { name: `${TAG} a` } })).id;
-        const p = (name: string, householdId: number) => prisma.person.create({ data: { name: `${TAG} ${name}`, email: `${name}-${TAG}@example.com`, householdId } });
+        const p = (name: string, householdId: number) => fixtureClient.person.create({ data: { name: `${TAG} ${name}`, email: `${name}-${TAG}@example.com`, householdId } });
         keep = (await p("keep", houseId)).id;
         gone = (await p("gone", houseId)).id;
         actor = (await p("actor", actorHouseId)).id;
@@ -46,7 +48,7 @@ describe("person merge and list-sync rows", () => {
         const keeperRow = await mk(keep, { lastIntent: "IN", lastIntentAt: new Date(), lastIntentSource: "APP" });
         await mk(gone, { lastIntent: "IN", lastIntentAt: new Date(), lastIntentSource: "APP" });
         await mk(gone, { lastIntent: "OUT", lastIntentAt: new Date(), lastIntentSource: "BOARD", lastIntentActorId: gone }, other);
-        const program = await prisma.program.create({ data: { name: `${TAG} p`, startAt: new Date(), endAt: new Date(), appliesToYear: 2026 } });
+        const program = await fixtureClient.program.create({ data: { ...fixtureProgramName(`${TAG} p`), startAt: new Date(), endAt: new Date(), appliesToYear: 2026 } });
         await prisma.programExternalContact.create({ data: { programId: program.id, email: `x-${TAG}@example.org`, createdById: gone } });
 
         const r = await prepareMerge(null, keep, gone, CHOICES);
