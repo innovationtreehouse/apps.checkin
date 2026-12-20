@@ -173,6 +173,15 @@ file and `QBO_ENVIRONMENT=sandbox`. The test deposits go into the bank account n
 sandbox company has both. It creates up to two `[checkin-test]` Deposits per run. Never run it against
 production.
 
+## Weekly live checks
+
+`live/*.qbo-live.ts` check, against the sandbox, the QuickBooks behaviour the register
+`docs/ops/vendor-assumptions.md` lists under `QBO-nn`. Only `vitest.live.config.ts` matches them, and
+only the `quickbooks` job of `.github/workflows/vendor-live.yml` runs it, on `main`: the job takes an
+access token from the dev refresher, and `live/guard.ts` refuses it unless it is for the
+`QBO_SANDBOX_REALM_ALLOWED` realm and from the `QBO_DEV_CLIENT_ID` keys. The register's "How the
+checks run" covers the rest.
+
 ## Sandbox setup for the dev reset
 
 `npm run sandbox-setup -w @checkin/quickbooks` creates, in the dev sandbox, the Classes and accounts

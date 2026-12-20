@@ -22,7 +22,7 @@ import type {
   GroundTruthRecord,
 } from "./types";
 
-const MINOR_VERSION = "70";
+export const MINOR_VERSION = "70";
 const PAGE_SIZE = 1000; // QBO's MAXRESULTS ceiling
 /** Widest window a reader accepts, so a reader can never walk QuickBooks history. */
 export const MAX_WINDOW_DAYS = 93;

@@ -1,0 +1,82 @@
+// QBO-06, 07, 08 and 12: the reads the closed-books gate and the name lookups rely on. The sandbox
+// books are closed with "Required password" at whatever date they show; the open path creates dated today.
+import { beforeAll, describe, expect, it } from "vitest";
+import { QboRequestError, appKeyOf, type TxnWrite } from "../src/client";
+import { CREATE } from "../src/internal";
+import type { QboPreferences } from "../src/types";
+import { sandboxAccounts, type SandboxAccounts } from "./accounts";
+import { RUN, liveClient, vendorcheckKey } from "./target";
+
+const client = liveClient();
+const today = new Date().toISOString().slice(0, 10);
+let accounts: SandboxAccounts;
+
+const deposit = (txnDate: string): TxnWrite => ({
+  entity: "Deposit",
+  fields: { txnDate, depositToAccountId: accounts.bank, lines: [{ amountCents: 1_00, accountId: accounts.income }], memo: "vendor check" },
+});
+
+beforeAll(async () => {
+  accounts = await sandboxAccounts(client);
+});
+
+describe("closed books", () => {
+  it("[QBO-06] Preferences reads as one row", async () => {
+    const rows = await client.query<QboPreferences>("SELECT * FROM Preferences");
+    expect(rows).toHaveLength(1);
+  });
+
+  it("[QBO-06] BookCloseDate reads as a date before today", async () => {
+    const closeDate = await client.bookCloseDate();
+    expect(closeDate).not.toBeNull();
+    expect(closeDate! < today).toBe(true);
+  });
+
+  it("[QBO-07] a create dated on the close date fails with fault 6210", async () => {
+    const closeDate = await client.bookCloseDate();
+    expect(closeDate).not.toBeNull();
+    const err = await client[CREATE](deposit(closeDate!), vendorcheckKey(RUN, "closed")).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(QboRequestError);
+    expect((err as QboRequestError).codes).toContain("6210");
+  });
+
+  it("[QBO-07] a create dated today is accepted", async () => {
+    const { Id } = await client[CREATE](deposit(today), vendorcheckKey(RUN, "open"));
+    expect(Id).toMatch(/^\d+$/);
+  });
+});
+
+describe("created-since", () => {
+  it("[QBO-08] finds a Deposit just created, by its key", async () => {
+    const since = new Date(Date.now() - 60_000);
+    const key = vendorcheckKey(RUN, "since");
+    const { Id } = await client[CREATE](deposit(today), key);
+    const { entries } = await client.createdSince("Deposit", since);
+    expect(entries.filter((d) => appKeyOf(d)?.split(" ").includes(key)).map((d) => d.Id)).toEqual([Id]);
+  });
+
+  for (const entity of ["Deposit", "Purchase", "Bill", "JournalEntry"] as const) {
+    it(`[QBO-08] filters and orders ${entity} by CreateTime, oldest first`, async () => {
+      const { entries } = await client.createdSince(entity, new Date("2000-01-01T00:00:00Z"));
+      const times = entries.map((e) => Date.parse(e.MetaData?.CreateTime ?? ""));
+      expect(times.every((t, i) => !Number.isNaN(t) && (i === 0 || times[i - 1] <= t))).toBe(true);
+    });
+  }
+});
+
+describe("name lookups", () => {
+  it("[QBO-12] finds a nested Class by its Parent:Child name", async (ctx) => {
+    const nested = (await client.classes()).find((c) => c.FullyQualifiedName.includes(":") && c.Active !== false);
+    if (!nested) return ctx.skip();
+    expect((await client.classNamed(nested.FullyQualifiedName))?.Id).toBe(nested.Id);
+  });
+
+  it("[QBO-12] finds a nested account by its Parent:Child name", async (ctx) => {
+    const nested = (await client.accounts()).find((a) => a.FullyQualifiedName.includes(":"));
+    if (!nested) return ctx.skip();
+    expect((await client.accountNamed(nested.FullyQualifiedName))?.Id).toBe(nested.Id);
+  });
+});
