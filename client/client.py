@@ -348,6 +348,7 @@ class AttendanceState:
         self.local_close_wait_until = 0.0  # monotonic clock, end of the wait before the countdown
         self.local_close_deadline = 0.0  # monotonic clock, end of that countdown
         self.local_close_banner = None   # (html, seconds, wait_html) re-shown when that window slides
+        self.local_close_shown = (0.0, 0.0)  # monotonic span the countdown showed before its last restart
         self.last_read = {}          # participant id -> monotonic time of its last read
         self.scan_protocol = 1       # server-advertised scan generation; drain holds below ours
         self.last_browser_seen = time.monotonic()
@@ -456,11 +457,15 @@ class AttendanceState:
         with self.lock:
             self.local_close_participant = pid
             self.local_close_banner = (banner_html, seconds, wait_html)
+            self.local_close_shown = (0.0, 0.0)
             return self._restart_close_window(time.monotonic())
 
     def _restart_close_window(self, now):
-        """Caller holds the lock. Starts the wait, then the countdown, from now."""
+        """Caller holds the lock. Starts the wait, then the countdown, from now,
+        and keeps the span the replaced countdown showed, if it showed."""
         banner_html, seconds, wait_html = self.local_close_banner
+        if self.local_close_wait_until < now:
+            self.local_close_shown = (self.local_close_wait_until, min(self.local_close_deadline, now))
         self.local_close_wait_until = now + REPEAT_READ_SECONDS
         self.local_close_deadline = self.local_close_wait_until + seconds
         if not banner_html:
@@ -477,7 +482,15 @@ class AttendanceState:
         pid = int(participant_id)
         read_at = time.monotonic() if read_at is None else read_at
         with self.lock:
-            return self.local_close_participant == pid and read_at < self.local_close_wait_until
+            return (self.local_close_participant == pid and read_at < self.local_close_wait_until
+                    and not self._countdown_showed_at(read_at))
+
+    def _countdown_showed_at(self, read_at):
+        """Caller holds the lock. True if a countdown of this prompt showed at
+        read_at: the live one, or the one a later restart replaced."""
+        start, end = self.local_close_shown
+        return (self.local_close_wait_until <= read_at < self.local_close_deadline
+                or start <= read_at < end)
 
     def slide_close(self, participant_id, read_at=None):
         """A held badge's read: restart its close prompt, wait first. Returns
@@ -505,12 +518,13 @@ class AttendanceState:
             pid = None
         read_at = time.monotonic() if read_at is None else read_at
         with self.lock:
-            live = self.local_close_wait_until <= read_at < self.local_close_deadline
+            live = self._countdown_showed_at(read_at)
             mine = live and pid is not None and self.local_close_participant == pid
             self.local_close_participant = None
             self.local_close_wait_until = 0.0
             self.local_close_deadline = 0.0
             self.local_close_banner = None
+            self.local_close_shown = (0.0, 0.0)
             return mine
 
     def is_repeat_read(self, participant_id, read_at=None):
