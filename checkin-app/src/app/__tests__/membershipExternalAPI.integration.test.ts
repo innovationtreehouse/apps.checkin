@@ -13,6 +13,7 @@ import { GET as ADMIN_LIST } from '@/app/api/membership-ops/applications/route';
 import { GET as MEMBERSHIP_GET } from '@/app/api/membership/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { getServerSession } from 'next-auth/next';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
@@ -96,7 +97,7 @@ describe('Membership EXTERNAL phase API', () => {
         process.env.ZOHO_WEBHOOK_SECRET = SECRET;
         await wipe();
 
-        const board = await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: "Test HH" } } } });
+        const board = await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: "Test HH" } } } });
         boardId = board.id;
         const user = await fixtureClient.person.create({ data: { email: `user-${TAG}@example.com`, name: 'User', household: { create: { name: "Test HH" } } } });
         plainUserId = user.id;
@@ -123,7 +124,7 @@ describe('Membership EXTERNAL phase API', () => {
         // A board member inside the applicant household: marking the contract would
         // advance it with no Zoho envelope and no signature behind it.
         const insider = await fixtureClient.person.create({
-            data: { email: `insider-${TAG}@example.com`, name: 'Insider Board', isBoardMember: true, householdId: hhB },
+            data: { email: `insider-${TAG}@example.com`, name: 'Insider Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), householdId: hhB },
         });
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: insider.id, isSysadmin: true, isBoardMember: true } });
 
@@ -335,7 +336,7 @@ describe('Membership EXTERNAL phase — background-check step', () => {
         process.env.AVERITY_CONSENT_URL = AVERITY_URL;
         await wipe2();
 
-        const board = await fixtureClient.person.create({ data: { email: `board-${TAG2}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: "Test HH" } } } });
+        const board = await fixtureClient.person.create({ data: { email: `board-${TAG2}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: "Test HH" } } } });
         boardId2 = board.id;
 
         // Applicant household with an in-flight process already past the contract:

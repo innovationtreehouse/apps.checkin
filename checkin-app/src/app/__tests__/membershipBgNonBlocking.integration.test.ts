@@ -23,6 +23,7 @@ import { beginRenewal } from '@/lib/membership/renewal';
 import { systemActor } from '@/lib/auditActor';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { sendEmail } from '@/lib/email';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -57,6 +58,7 @@ async function makeReviewer(label: string): Promise<number> {
             email: `${label}-${TAG}@example.com`,
             name: label,
             isBackgroundCheckReviewer: true,
+            roles: roleRows({ isBackgroundCheckReviewer: true }),
             household: { create: { name: `${label} HH ${TAG}` } },
         },
     });
@@ -66,7 +68,7 @@ async function makeReviewer(label: string): Promise<number> {
 /** A board member (notifyBoardPaidReject's recipient) in their own household. */
 async function makeBoardMember(): Promise<number> {
     const r = await fixtureClient.person.create({
-        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
+        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: `Board HH ${TAG}` } } },
     });
     return r.id;
 }
@@ -437,7 +439,7 @@ describe('background check is non-blocking', () => {
 
         // Promoting that same lead to sysadmin does not buy a way through: the guard
         // reads the household relationship, not the actor's roles.
-        await prisma.person.update({ where: { id: leadId }, data: { isSysadmin: true, isBoardMember: true } });
+        await prisma.person.update({ where: { id: leadId }, data: { isSysadmin: true, isBoardMember: true, roles: roleRows({ isSysadmin: true, isBoardMember: true }) } });
         await expect(certifyPaymentPlan(processId, leadId, { year: await yearOf(processId) })).rejects.toMatchObject({ code: 'forbidden' });
         expect(await statusOf(processId)).toBe('PENDING_PAYMENT');
     });
@@ -451,7 +453,7 @@ describe('background check is non-blocking', () => {
         expect(await statusOf(processId)).toBe('BLOCKED');
 
         // A household lead wiping their OWN blocked check = self-dealing → forbidden.
-        await prisma.person.update({ where: { id: leadId }, data: { isSysadmin: true, isBoardMember: true } });
+        await prisma.person.update({ where: { id: leadId }, data: { isSysadmin: true, isBoardMember: true, roles: roleRows({ isSysadmin: true, isBoardMember: true }) } });
         await expect(boardResetReview(reviewId, leadId, { reason: 'start over' })).rejects.toMatchObject({ code: 'same_household_applicant' });
         expect(await statusOf(processId)).toBe('BLOCKED');
         expect(await prisma.backgroundCheckAttestation.count({ where: { processId: reviewId } })).toBe(1);

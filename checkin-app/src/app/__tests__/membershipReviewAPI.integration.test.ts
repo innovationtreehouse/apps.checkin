@@ -12,6 +12,7 @@ import { normalizeAuditData } from '@/lib/auditPayload';
 import { POST as OVERRIDE } from '@/app/api/membership-ops/applications/review-override/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows, type FixtureRoles } from '@/lib/dev/fixtureRoles';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
@@ -80,10 +81,10 @@ describe('Membership BG review API', () => {
     beforeAll(async () => {
         await wipe();
         restorePolicy = await setBgRecheckPolicy();
-        const mk = async (slug: string, role: object, householdId?: number) => {
+        const mk = async (slug: string, role: FixtureRoles, householdId?: number) => {
             const data = householdId
-                ? { email: `${slug}-${TAG}@example.com`, name: slug, householdId, ...role }
-                : { email: `${slug}-${TAG}@example.com`, name: slug, household: { create: { name: `${slug} HH ${TAG}` } }, ...role };
+                ? { email: `${slug}-${TAG}@example.com`, name: slug, householdId, ...role, roles: roleRows(role) }
+                : { email: `${slug}-${TAG}@example.com`, name: slug, household: { create: { name: `${slug} HH ${TAG}` } }, ...role, roles: roleRows(role) };
             return fixtureClient.person.create({ data });
         };
         const r1 = await mk('rev1', { isBackgroundCheckReviewer: true });

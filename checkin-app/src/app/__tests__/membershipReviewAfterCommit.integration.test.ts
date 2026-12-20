@@ -13,6 +13,7 @@ import { notifyBoardCheckRejected, notifyBoardPaidReject } from '@/lib/membershi
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
@@ -32,7 +33,7 @@ const TAG = 'review-after-commit-test';
 
 async function makeReviewer(label: string) {
     const p = await fixtureClient.person.create({
-        data: { email: `${label}-${TAG}@example.com`, name: label, isBackgroundCheckReviewer: true, household: { create: { name: `${label} HH ${TAG}` } } },
+        data: { email: `${label}-${TAG}@example.com`, name: label, isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }), household: { create: { name: `${label} HH ${TAG}` } } },
     });
     return p.id;
 }

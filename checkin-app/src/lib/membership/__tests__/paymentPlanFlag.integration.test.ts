@@ -9,6 +9,7 @@
 import { GET as queueGet } from '@/app/api/finance-ops/membership-payment-plans/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { activateByProcessId } from '@/lib/membership/payment';
 import { grantMembership } from '@/lib/membership/grant';
 import { recordRefund } from '@/lib/membership/refund';
@@ -83,11 +84,11 @@ describe('payment-plan request ends when the application moves on', () => {
     beforeAll(async () => {
         await wipe();
         const board = await fixtureClient.person.create({
-            data: { name: 'Flag Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board ${TAG}` } } },
+            data: { name: 'Flag Board', email: `board-${TAG}@example.com`, isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: `Board ${TAG}` } } },
         });
         boardId = board.id;
         const secondBoard = await fixtureClient.person.create({
-            data: { name: 'Flag Board Two', email: `board2-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board Two ${TAG}` } } },
+            data: { name: 'Flag Board Two', email: `board2-${TAG}@example.com`, isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: `Board Two ${TAG}` } } },
         });
         secondBoardId = secondBoard.id;
     });

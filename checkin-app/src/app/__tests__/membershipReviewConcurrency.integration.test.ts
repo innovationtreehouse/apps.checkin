@@ -12,6 +12,7 @@ import { attest, ReviewError } from '@/lib/membership/review';
 import { normalizeAuditData } from '@/lib/auditPayload';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 
@@ -29,6 +30,7 @@ async function makeReviewer(label: string): Promise<number> {
             email: `${label}-${TAG}@example.com`,
             name: label,
             isBackgroundCheckReviewer: true,
+            roles: roleRows({ isBackgroundCheckReviewer: true }),
             household: { create: { name: `${label} HH ${TAG}` } },
         },
     });
