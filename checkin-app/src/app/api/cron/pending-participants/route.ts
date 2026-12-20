@@ -23,13 +23,14 @@ type PendingWarningKey = "participant.pendingWarning.day1" | "participant.pendin
  * Writes the warning to the household leads ∪ participant through the email outbox and sends it;
  * a failed send is a stuck item on the Problems list. No household → nothing to email. A warning
  * that could not be written is logged and returns false, and the run goes on to the next household.
+ * `once` keys the rows, so a rerun the same day writes no second copy and resends nothing.
  */
-async function notifyHousehold(householdId: number | null | undefined, personId: number, personName: string, key: PendingWarningKey, programName: string): Promise<boolean> {
+async function notifyHousehold(householdId: number | null | undefined, personId: number, personName: string, key: PendingWarningKey, programName: string, once: string): Promise<boolean> {
     if (!householdId) return true;
     try {
         const recipients = await resolveHouseholdRecipients(householdId, personId);
         const whom = `the household of ${personName} for ${programName}`;
-        await deliverOutbox(await enqueueToEach(prisma, recipients.map((r) => r.email), key, { programName }, whom));
+        await deliverOutbox(await enqueueToEach(prisma, recipients.map((r) => r.email), key, { programName }, whom, once));
         return true;
     } catch (err) {
         logger.error(`[pending-participants] ${key} for person ${personId} could not be written:`, err);
@@ -97,7 +98,8 @@ export const GET = withCron(async () => {
                     : diffDays === 3
                         ? "participant.pendingWarning.day3"
                         : "participant.pendingWarning.day1";
-                if (await notifyHousehold(record.person.householdId, record.personId, record.person.name ?? `person #${record.personId}`, key, record.program.name)) warnedCount++;
+                const once = `${key}:${record.programId}:${record.personId}:${record.pendingSince.getTime()}`;
+                if (await notifyHousehold(record.person.householdId, record.personId, record.person.name ?? `person #${record.personId}`, key, record.program.name, once)) warnedCount++;
                 else failed++;
                 if (diffDays === 3) {
                     approachingDigest.push({ name: record.person.name ?? "(no name on file)", programName: record.program.name, diffDays });

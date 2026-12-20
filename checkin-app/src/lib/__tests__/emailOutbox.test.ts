@@ -505,6 +505,14 @@ describe("an email to a list of addresses", () => {
             ["b@example.org", "Unpaid-place day-6 warning to the household of Sam for Robotics", "PENDING"],
         ]);
     });
+
+    it("under one idempotency key, writes each address once however often it is called", async () => {
+        const write = () => enqueueToEach(db, ["a@example.org", "b@example.org"], "participant.pendingWarning.day6", { programName: "Robotics" }, "the household of Sam for Robotics", "warn:1");
+        const first = await write();
+        expect(await write()).toEqual(first);
+        expect(rows).toHaveLength(2);
+        expect(new Set(rows.map((r) => r.idempotencyKey)).size).toBe(2);
+    });
 });
 
 describe("an unset list", () => {

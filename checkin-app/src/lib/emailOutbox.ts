@@ -238,11 +238,17 @@ export async function enqueueToHouseholdLeads<K extends TemplateKey>(db: DbClien
     return enqueueToEach(db, addresses, key, ctx, `the ${household?.name ?? `#${householdId}`} household leads`);
 }
 
-/** Writes the email `key` once per address through `db`; `whom` follows its name on the Problems list. */
-export async function enqueueToEach<K extends TemplateKey>(db: DbClient, addresses: readonly string[], key: K, ctx: TemplateCtx<K>, whom: string): Promise<number[]> {
+/**
+ * Writes the email `key` once per address through `db`; `whom` follows its name on the Problems list.
+ * With `idempotencyKey`, an address that already has a row under it gets no second one.
+ */
+export async function enqueueToEach<K extends TemplateKey>(db: DbClient, addresses: readonly string[], key: K, ctx: TemplateCtx<K>, whom: string, idempotencyKey?: string): Promise<number[]> {
     const about = `${label(key)} to ${whom}`;
     const ids: number[] = [];
-    for (const to of addresses) ids.push(await enqueueTemplated(db, key, to, ctx, about));
+    for (const to of addresses) {
+        const perAddress = idempotencyKey && `${idempotencyKey}:${createHash("sha256").update(to.toLowerCase()).digest("hex").slice(0, 16)}`;
+        ids.push(await writeRow(db, key, ctx, { recipient: to, about }, perAddress || undefined));
+    }
     return ids;
 }
 
