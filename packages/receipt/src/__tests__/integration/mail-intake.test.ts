@@ -1316,6 +1316,25 @@ describeDb("mail intake over a sender's daily upload limit", () => {
     expect(receipt).toMatchObject({ uploadedByUserId: ALICE.id, intakeSource: "email" });
   });
 
+  it("refuses a deferred file whose stored copy is gone, so its message's reply tells the sender", async () => {
+    withLimits({ mailUploadsPerPersonPerDay: 1 });
+    send("m1");
+    send("m2");
+    expect(await runMail()).toMatchObject({ receipts: 1, overLimit: 1 });
+    const deferred = await db.receiptMailItem.findFirstOrThrow({ where: { status: "deferred" } });
+    await db.receiptMailItem.update({ where: { id: deferred.id }, data: { fileKey: "mail-items/gone" } });
+
+    withLimits({ mailUploadsPerPersonPerDay: 30 });
+    mail.messages.clear();
+    expect(await runMail()).toMatchObject({ receipts: 0, failed: 1 });
+    const item = await db.receiptMailItem.findUniqueOrThrow({ where: { id: deferred.id } });
+    expect(item).toMatchObject({ status: "refused", refusal: { file: "an attachment", reason: "lost" } });
+    const reply = await db.receiptMailReply.findUniqueOrThrow({ where: { gmailMessageId: "m2" } });
+    expect(reply.refusals).toEqual([{ file: "an attachment", reason: "lost" }]);
+
+    expect(await runMail()).toMatchObject({ failed: 0 });
+  });
+
   it("discards a deferred body that repeats its message's attachment once it is retried", async () => {
     withLimits({ mailUploadsPerPersonPerDay: 1 });
     send("m1", { parts: [{ mimeType: "text/plain", body: { data: b64(textReceipt("Order total 5.00")) } }, attachment("a", pdf("a"))] });
