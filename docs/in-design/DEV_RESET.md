@@ -34,10 +34,12 @@ resetting, and the real data stays.
   membership checkout and program checkout work with no hand setup.
 - **A full reset** is a new GitHub workflow, run by hand or on a schedule. It does
   everything the button does and also clears the connected services: uploaded
-  files, Shopify dev-store orders and customers, and the entries the app posted
-  to the QuickBooks sandbox. A retention rule keeps the dev receipt mailbox
-  clear. It ends with a check that
+  files and Shopify dev-store orders and customers. A retention rule keeps the
+  dev receipt mailbox clear. It ends with a check that
   reports any row that does not look seeded.
+- **The QuickBooks sandbox keeps what the app posted.** Each reset gives the
+  seed's external ids a fresh suffix, so a new post never matches an entry an
+  earlier reset left there (DR-3).
 - **The services are set up once.** The Classes, accounts, products and variants
   the seed needs are created once by idempotent scripts and never deleted. The
   reset only looks them up and stores their ids.
@@ -56,10 +58,8 @@ Principles:
   every entry point, and production holds no credential they could use.
 - **Only production reaches the real company.** The full reset touches only the
   allowlisted sandbox realm, through the existing QuickBooks guards.
-- **The app never reaches into the books to fix something.** The QuickBooks
-  sandbox wipe deletes entries. It runs only from the workflow, against the
-  sandbox, and never from the app's posting path or the dashboard. Owner
-  question DR-3 asks whether that reading is right.
+- **The app never reaches into the books to fix something.** Nothing in either
+  reset deletes a QuickBooks entry, sandbox included (DR-3).
 
 The repo's standing rule that audit logs are not dropped because nothing reads
 them is covered under *What cannot be removed* below.
@@ -134,7 +134,6 @@ own name typed into a Shopify checkout. DR-1 asks the owner to confirm this.
 | Receipt-files bucket and uploaded-files storage, dev | Every object, every version | `DeleteObjects` over the dev bucket, including noncurrent versions if versioning is on |
 | Dev receipt mailbox | Every message older than seven days | A Workspace retention rule on that mailbox, set once by an admin (DR-5); the app's mail grant is read-only |
 | Shopify dev store | Orders, customers, and app-minted discount codes that the seed did not create | Admin API, through the live-test guard |
-| QuickBooks sandbox | Entries carrying the app's key marker | Sandbox-only script (DR-3) |
 
 ### How it is proven gone
 
@@ -147,8 +146,7 @@ queries anyone could run by hand and writes its result to `DevLedger`:
 - the dev bucket holds no object dated before the reset, and the mailbox no
   message older than seven days;
 - the dev store holds no order, and no customer or product outside the seed's
-  tags and the live-test suite's `citest-` prefix;
-- the sandbox holds no entry with the app's key marker dated before the reset.
+  tags and the live-test suite's `citest-` prefix.
 
 The same check runs on demand before a reset, so the first run measures how much
 real data dev holds today. It reads; it never deletes.
@@ -279,14 +277,16 @@ never deletes, what the full reset wipes, and what nothing touches.
   Class or account it cannot find, for example after the sandbox company is reset
   by hand. On dev it runs from the **Run a dev setup script** workflow, with the
   refresher's token.
-- **Wiped by a full reset:** Deposits, Purchases, Bills and Journal Entries
-  carrying the app's key marker, found with the same created-since read the
-  closed-books checks use. The closing date is set back to a fixed value so the
-  closed-books gate behaves the same after every reset; I have not verified that
-  the API accepts a write to the closing-date preference, and if it does not,
-  setting it stays a by-hand step in the setup notes.
-- **Left alone:** Intuit's sample company, every entry without the app's marker,
-  and the company itself. Intuit's developer portal can reset a sandbox company
+- **Wiped by a full reset:** nothing. The entries an earlier reset's seed posted
+  stay in the sandbox (DR-3).
+- **Kept from matching:** the app adopts an existing entry whose key and amount
+  match its own, and its keys come from source ids. The income and bulk-donation
+  seeds give every fixed external id (Shopify payout gids, Benevity disbursement
+  ids) a suffix minted once per seed run, so their keys are new after each
+  reset. Keys built from autoincrement ids stay new because the truncate keeps
+  identity sequences; a unit test on the reset pins that. Expense keys are uuids.
+- **Left alone:** Intuit's sample company, every entry in it, the app's own
+  entries, and the company itself. Intuit's developer portal can reset a sandbox company
   to its sample data; that is a by-hand recovery step, not part of the reset,
   because I have not confirmed that the company keeps its realm id, and the
   allowlisted realm is fixed in infrastructure configuration.
@@ -350,14 +350,13 @@ may reach QuickBooks or Shopify without going through its guard.
 |---|---|---|
 | Who | Any org member on dev, or anyone on a laptop | Anyone with Actions access, or a schedule (DR-2) |
 | Where it runs | The dev app's server action | A GitHub workflow that runs a one-off task on dev's ECS cluster, with dev's task definition |
-| Covers | Every database, seed, link | All of that, plus files, dev store, sandbox entries, and the check |
+| Covers | Every database, seed, link | All of that, plus files, dev store, and the check |
 | Gate | `assertDevActor` (unchanged) | Dev-scoped deploy role, preflight on the task definition, in-container `CHECKIN_ENV` check; the same three layers as the dev ledger-reconcile workflow |
 | Time, estimated | Under a minute | Under ten minutes, bounded by Shopify and QuickBooks rate limits |
 | Cost | None | One short Fargate task, a few cents |
 
 The full reset is not a dashboard button because a server action is bounded by
-the request timeout, and because deleting QuickBooks entries does not belong in
-code the app runs while serving traffic.
+the request timeout.
 
 `local` keeps its own path: the CLI seed and each package's `db:seed`, with no
 external services to touch.
@@ -377,10 +376,9 @@ Stable ids; a resolved question keeps its number.
   dashboard's activity line. Weekly keeps the privacy exposure to days, and the
   macros rebuild a test scenario in seconds.
 - **DR-3. May the full reset delete the app's own entries from the QuickBooks
-  sandbox?** Recommendation: yes, entries with the app's key marker only, from the
-  workflow only, never from the dashboard or the posting path. The alternative is
-  to leave them; after a reset the app no longer knows them, and they show up to
-  the matcher as entries finance booked.
+  sandbox?** Decided: no. The app never deletes sandbox entries. Each reset
+  gives the seed's external ids a fresh suffix, so a new post's key never
+  matches an entry an earlier reset left (*QuickBooks sandbox*, above).
 - **DR-4. Seed the Shopify membership variant on dev?** Decided: yes, by
   looking up the dev store's own variant, which reverses O4 in the dev-store doc.
   The owner also ruled that dev's Settings → Membership carries the volunteer
@@ -424,8 +422,10 @@ entry ships first in its own PR.
 7. **Link step** (app): read-only lookups after the seed; updates
    `shopify-dev-store.md` O4 to match DR-4.
 8. **Full-reset workflow and script** (app): files, dev store, then the PR 4
-   reset, then the check. Sandbox wipe left out until DR-3.
-9. **Sandbox entry wipe** (`packages/quickbooks/scripts`), if DR-3 is yes.
+   reset, then the check.
+9. **Fresh seed ids per reset** (app and libraries): the income and
+   bulk-donation seeds suffix their external ids per run; a test pins that the
+   truncate keeps identity sequences.
 10. **Docs:** fold the standing parts into `docs/ops/dev-instance.md` and delete
     this file.
 

@@ -10,7 +10,7 @@ import { watchPage, type PageWatch } from "./support/pageErrors";
 import { BOARD, FINANCE, MEMBER, releaseLibraries, type Undo } from "./support/seedState";
 import { signIn } from "./support/session";
 
-const SEED_PAYOUT = "gid://shopify/ShopifyPaymentsPayout/seed-1";
+const SEED_PAYOUT_PREFIX = "gid://shopify/ShopifyPaymentsPayout/s1-";
 const REASON_FIELD = "Reason (dismiss, exclude, or match a deposit whose amount differs)";
 
 const undo: Undo[] = [];
@@ -42,19 +42,19 @@ test.describe("income in the browser", () => {
     // Settling is final and no route reopens a row, so only the stack's first run has one to settle.
     const queue = await api<Array<{ payoutGid: string; status: string }>>(session, "/api/income/reconciliation");
     expect(queue.status).toBe(200);
-    const settleable = queue.json.some((r) => r.payoutGid === SEED_PAYOUT && r.status === "OPEN");
+    const settleable = queue.json.some((r) => r.payoutGid.startsWith(SEED_PAYOUT_PREFIX) && r.status === "OPEN");
     if (!settleable) await context.close();
     test.skip(!settleable, "an earlier run on this stack settled the seed's open row");
     const page = await context.newPage();
     const watch = watchPage(page);
     await page.goto("/income/reconciliation");
-    const row = page.getByRole("row").filter({ hasText: SEED_PAYOUT });
+    const row = page.getByRole("row").filter({ hasText: SEED_PAYOUT_PREFIX });
     await row.getByText("Resolve", { exact: true }).click();
     await page.getByLabel(REASON_FIELD).fill("E2E: deposited by hand");
     await page.getByRole("button", { name: "Dismiss", exact: true }).click();
     await expect(row).toHaveCount(0);
     await page.reload();
-    await expect(page.getByRole("row").filter({ hasText: SEED_PAYOUT })).toHaveCount(0);
+    await expect(page.getByRole("row").filter({ hasText: SEED_PAYOUT_PREFIX })).toHaveCount(0);
     await noProblems(watch, "settle a reconciliation row");
     await context.close();
   });
