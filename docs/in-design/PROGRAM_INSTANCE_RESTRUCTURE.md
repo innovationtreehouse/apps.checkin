@@ -285,7 +285,7 @@ Keeps: only the Board and sysadmins set a price or a store variant; the off-sale
 
 1. [sec] Remove `programsLed`/`programsCoreVolIn` and the `programId` bindings (§5 step 4).
 2. [app] Stop minting `programsLed`; grep-to-zero the old fields across `src` and all three test roots.
-3. [mig] In a later release: drop `Program`'s operational columns (§2, keep prices and whatever Q2–Q4 leave), the two `@ignore` legacy variant columns, child `programId`s and `Event.programId`; set child `instanceId` NOT NULL; swap the composite PKs to `[instanceId, personId]`. Hand-written SQL. No leader-column rename here: renaming `ProgramInstance.leadMentorId` in the release that ships readers of the new name breaks deploy rule 3 (draining old tasks fail on the missing column). That rename belongs to the separate leader rename (Q6).
+3. [mig] In a later `vX.Y.0` release: drop `Program`'s operational columns (§2, keep prices and whatever Q2–Q4 leave), the two `@ignore` legacy variant columns, child `programId`s and `Event.programId`; set child `instanceId` NOT NULL; swap the composite PKs to `[instanceId, personId]`. Hand-written SQL. No leader-column rename here: renaming `ProgramInstance.leadMentorId` in the release that ships readers of the new name breaks deploy rule 3 (draining old tasks fail on the missing column). That rename belongs to the separate leader rename (Q6).
 
 Keeps: every rule above, on the contracted schema.
 

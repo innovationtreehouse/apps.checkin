@@ -327,6 +327,9 @@ on the thread. Do not leave it and start something else.
   reaches prod at once, and two ordered PRs merged before the same release
   lose their order. A draft opened early is based on `main`, not on the
   earlier PR's branch.
+- **A table or column drop ships only in a `vX.Y.0` release**, never in a
+  patch release. Its PR stays in draft, or unmerged, until that `.0` release is
+  being cut (`docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md` rule 3).
 
 ## AI review and approval
 
