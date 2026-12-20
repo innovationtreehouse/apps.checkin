@@ -760,6 +760,7 @@ export const classifications = {
         templateKey: 'internal',
         recipient: 'pii',
         list: 'internal',
+        recipientPersonId: 'internal',
         subject: 'personal',
         html: 'personal',
         headers: 'internal',
