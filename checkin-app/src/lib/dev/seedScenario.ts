@@ -174,24 +174,30 @@ export async function seedScenario(prisma: Db): Promise<void> {
 }
 
 export async function createFamily(prisma: Db, family: FamilySpec): Promise<Person[]> {
-    const household = await prisma.household.create({
-        data: { name: family.name, line1: family.line1, city: "Austin", state: "TX", postalCode: "78701" },
+    const personData = (spec: PersonSpec, householdId: number) => ({
+        name: spec.name,
+        email: spec.email ?? null,
+        phone: spec.phone ?? null,
+        dateOfBirth: yearsAgo(spec.age, spec.age === 17 ? -21 : 40),
+        householdId,
+        lastBackgroundCheck: spec.age >= 18 && family.bgMonthsAgo !== undefined ? monthsAgo(family.bgMonthsAgo) : null,
     });
-    const created: Person[] = [];
-    for (const spec of [family.lead, ...family.others]) {
+    // The household, its lead and the lead flag commit together, so the household never has members but no lead.
+    const lead = await prisma.$transaction(async (tx) => {
+        const { id: householdId } = await tx.household.create({
+            data: { name: family.name, line1: family.line1, city: "Austin", state: "TX", postalCode: "78701" },
+        });
+        const person = await tx.person.create({ data: { id: await mintPersonId(tx), ...personData(family.lead, householdId) } });
+        await addHouseholdLead(tx, householdId, person.id);
+        return person;
+    });
+    const household = { id: lead.householdId };
+    const created: Person[] = [lead];
+    for (const spec of family.others) {
         created.push(await prisma.$transaction(async (tx) => tx.person.create({
-            data: {
-                id: await mintPersonId(tx),
-                name: spec.name,
-                email: spec.email ?? null,
-                phone: spec.phone ?? null,
-                dateOfBirth: yearsAgo(spec.age, spec.age === 17 ? -21 : 40),
-                householdId: household.id,
-                lastBackgroundCheck: spec.age >= 18 && family.bgMonthsAgo !== undefined ? monthsAgo(family.bgMonthsAgo) : null,
-            },
+            data: { id: await mintPersonId(tx), ...personData(spec, household.id) },
         })));
     }
-    await addHouseholdLead(prisma, household.id, created[0].id);
     if (family.emergencyContact !== false) {
         const phone = `555-301-${String(household.id).padStart(4, "0")}`;
         await prisma.emergencyContact.create({

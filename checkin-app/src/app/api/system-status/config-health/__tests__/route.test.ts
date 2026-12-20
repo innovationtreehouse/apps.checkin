@@ -75,6 +75,7 @@ describe('GET /api/system-status/config-health — auth gate', () => {
         expect(body.checks.some((c: { id: string }) => c.id === 'zoho-esign')).toBe(true);
         expect(body.checks.some((c: { id: string }) => c.id === 'quickbooks-connection')).toBe(true);
         expect(body.checks.some((c: { id: string }) => c.id === 'programs-without-leader')).toBe(true);
+        expect(body.checks.some((c: { id: string }) => c.id === 'households-without-lead')).toBe(true);
         // Never leaks secret values — only booleans + labels + detail.
         for (const c of body.checks) {
             expect(typeof c.ok).toBe('boolean');
