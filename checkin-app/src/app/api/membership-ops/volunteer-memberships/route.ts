@@ -6,6 +6,9 @@ import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, type ProcessStatus } from "@/lib/
 import type { OrgMembershipStatus } from "@/generated/prisma/client";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { SIGN_IN_VERIFIED_PERSON } from "@/lib/person/filters";
+import { orgToday } from "@/lib/appSettings";
+import { isMembershipLapsed } from "@/lib/membership/lapsed";
+import { lastSettledYears, membershipYearCycle, validThroughShown } from "@/lib/membership/renewal";
 
 export const dynamic = "force-dynamic";
 
@@ -15,17 +18,17 @@ export const dynamic = "force-dynamic";
  * the family's membership fee, not of a person.
  */
 export type VolunteerRowStatus =
-    /** Volunteer membership, ACTIVE. */
+    /** Volunteer membership, ACTIVE and not lapsed. */
     | "VOLUNTEER"
     /** Volunteer household part-way through intake or renewal. */
     | "IN_PROGRESS"
     /** Volunteer household whose application a BG reviewer rejected — board-actionable. */
     | "BLOCKED"
-    /** Volunteer household with no live application left (archived or abandoned). */
+    /** Volunteer household with no current membership and no live application. */
     | "INACTIVE"
     /** Designated email with no volunteer membership yet. */
     | "DESIGNATED"
-    /** Designated email whose household holds an ACTIVE full-price membership; the designation only bites at renewal. */
+    /** Designated email whose household holds a current full-price membership; the designation only bites at renewal. */
     | "NEXT_RENEWAL"
     /** Volunteer membership the board revoked or denied. */
     | "REVOKED";
@@ -72,12 +75,30 @@ const processStatus = (processes: { status: ProcessStatus }[]) =>
  */
 const isRevoked = (status: OrgMembershipStatus | undefined) => status === "REVOKED" || status === "DENIED";
 
+/**
+ * The ACTIVE memberships among `ids` whose valid-through day is behind the org's
+ * today: the date `membershipValidThrough` gives, read for the whole roster at once.
+ */
+async function lapsedMemberships(ids: number[]): Promise<Set<number>> {
+    if (ids.length === 0) return new Set();
+    const [settings, today] = await Promise.all([
+        prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } }),
+        orgToday(),
+    ]);
+    const boundary = settings?.orgMembershipYearBoundary;
+    if (!boundary) return new Set();
+    const cycle = membershipYearCycle(boundary, today);
+    const years = await lastSettledYears(ids);
+    return new Set(ids.filter((id) => isMembershipLapsed(validThroughShown(boundary, cycle, years.get(id) ?? null), today)));
+}
+
 /** GET — the volunteer roster: current volunteer households + pre-designated emails. */
 export const GET = handler("GET /api/membership-ops/volunteer-memberships", async () => {
     const [memberships, designations] = await Promise.all([
         prisma.orgMembership.findMany({
             where: { isVolunteerFamily: true, household: { archivedAt: null } },
             select: {
+                id: true,
                 status: true,
                 memberSince: true,
                 household: {
@@ -116,6 +137,7 @@ export const GET = handler("GET /api/membership-ops/volunteer-memberships", asyn
                           name: true,
                           orgMembership: {
                               select: {
+                                  id: true,
                                   status: true,
                                   memberSince: true,
                                   processes: LIVE_PROCESS_SELECT,
@@ -138,10 +160,15 @@ export const GET = handler("GET /api/membership-ops/volunteer-memberships", asyn
         if (wanted.has(key) && !householdByEmail.has(key)) householdByEmail.set(key, p.household);
     }
 
+    const lapsed = await lapsedMemberships(
+        [...memberships, ...leads.map((p) => p.household.orgMembership)].flatMap((m) => (m?.status === "ACTIVE" ? [m.id] : [])),
+    );
+    const isCurrent = (m: { id: number; status: OrgMembershipStatus } | null) => m?.status === "ACTIVE" && !lapsed.has(m.id);
+
     const rows: VolunteerRow[] = memberships.map((m) => ({
         key: `hh:${m.household.id}`,
         status:
-            m.status === "ACTIVE"
+            isCurrent(m)
                 ? "VOLUNTEER"
                 : isRevoked(m.status)
                   ? "REVOKED"
@@ -150,7 +177,7 @@ export const GET = handler("GET /api/membership-ops/volunteer-memberships", asyn
         householdName: m.household.name,
         leads: m.household.householdMembers.map((p) => p.name ?? "Unnamed"),
         email: m.household.householdMembers.find((p) => p.email)?.email ?? null,
-        memberSince: m.status === "ACTIVE" ? m.memberSince.toISOString() : null,
+        memberSince: isCurrent(m) ? m.memberSince.toISOString() : null,
         designations: [],
     }));
 
@@ -171,7 +198,7 @@ export const GET = handler("GET /api/membership-ops/volunteer-memberships", asyn
         const row: VolunteerRow = {
             key: `des:${d.id}`,
             status:
-                membership?.status === "ACTIVE"
+                isCurrent(membership)
                     ? "NEXT_RENEWAL"
                     : isRevoked(membership?.status)
                       ? "REVOKED"
@@ -180,7 +207,7 @@ export const GET = handler("GET /api/membership-ops/volunteer-memberships", asyn
             householdName: household?.name ?? null,
             leads: household?.householdMembers.map((p) => p.name ?? "Unnamed") ?? [],
             email: d.email,
-            memberSince: membership?.status === "ACTIVE" ? membership.memberSince.toISOString() : null,
+            memberSince: membership && isCurrent(membership) ? membership.memberSince.toISOString() : null,
             designations: [ref],
         };
         rows.push(row);
