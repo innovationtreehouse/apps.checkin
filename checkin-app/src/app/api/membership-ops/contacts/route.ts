@@ -10,6 +10,9 @@ import { apiError } from "@/lib/api-response";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { orgToday } from "@/lib/appSettings";
 import { AGE_REQUIRED_REFUSAL, normalizeAdultDob } from "@/lib/person/adultDob";
+import { isYouth, parseDateOnly } from "@/lib/time";
+
+const CONTACT_YOUTH_REFUSAL = "A contact leads a household of their own, so they must be 18 or over. Add someone younger to their family's household instead.";
 
 // Email-only contact creation for Board + Operations; do NOT add 'isSysadmin'.
 export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async (req, auth) => {
@@ -21,7 +24,15 @@ export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async
         if (!dob && !over25) {
             return NextResponse.json({ error: AGE_REQUIRED_REFUSAL, fields: ["dob"] }, { status: 400 });
         }
-        const age = normalizeAdultDob(dob || null, await orgToday(), !!over25);
+        const birthDate = dob ? parseDateOnly(String(dob)) : null;
+        if (birthDate && isNaN(birthDate.getTime())) {
+            return NextResponse.json({ error: "Enter the date of birth as a date.", fields: ["dob"] }, { status: 400 });
+        }
+        const today = await orgToday();
+        if (birthDate && isYouth(birthDate, today)) {
+            return NextResponse.json({ error: CONTACT_YOUTH_REFUSAL, fields: ["dob"] }, { status: 400 });
+        }
+        const age = normalizeAdultDob(birthDate, today, !!over25);
 
         // Dup check MUST normalize the key the same way the write extension lowercases
         // (prismaEmailNormalize.ts) — else a case-variant misses here and 500s on the

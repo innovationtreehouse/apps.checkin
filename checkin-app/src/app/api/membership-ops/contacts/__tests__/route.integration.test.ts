@@ -225,12 +225,27 @@ describe('POST /api/membership-ops/contacts', () => {
 
     it('stores a given date of birth and leaves it out of the response', async () => {
         asSession({ id: opsId, isOperations: true });
-        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'Young Contact', email: `young-${CREATED_TAG}@example.com`, dob: '2012-03-04' }));
+        const dob = `${new Date().getUTCFullYear() - 21}-03-04`;
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'Adult Contact', email: `adult-${CREATED_TAG}@example.com`, dob }));
         expect(res.status).toBe(200);
         const data = await res.json();
         expect(data.participant).not.toHaveProperty('dateOfBirth');
         const created = await prisma.person.findUnique({ where: { id: data.participant.id } });
-        expect(created?.dateOfBirth?.toISOString().slice(0, 10)).toBe('2012-03-04');
+        expect(created?.dateOfBirth?.toISOString().slice(0, 10)).toBe(dob);
+    });
+
+    it.each([
+        ['under 18, since a contact leads their own household', `${new Date().getUTCFullYear() - 12}-03-04`, /must be 18 or over/],
+        ['that is not a date', 'not-a-date', /as a date/],
+    ])('400s a date of birth %s, creating no one', async (_case, dob, message) => {
+        asSession({ id: boardId, isBoardMember: true });
+        const email = `bad-dob-${CREATED_TAG}@example.com`;
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'Bad Dob', email, dob }));
+        expect(res.status).toBe(400);
+        const data = await res.json();
+        expect(data.fields).toEqual(['dob']);
+        expect(data.error).toMatch(message);
+        expect(await prisma.person.findUnique({ where: { email } })).toBeNull();
     });
 
     it('creates a household + lead for an operations-only actor (the RBAC rework follow-on)', async () => {
