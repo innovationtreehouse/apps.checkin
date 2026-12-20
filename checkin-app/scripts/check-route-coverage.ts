@@ -8,6 +8,7 @@
  *      defineFileRoute for a file route served through fileHandler().
  *   2. Every registry entry corresponds to an existing route file. A route file that names a
  *      registered verb it does not serve yet carries a `// registry-first: <VERB>` marker line.
+ *      An entry whose route file git history shows deleted is an error, not a pending route.
  *   3. Migrated routes (listed in scripts/migrated-routes.txt) must NOT call NextResponse.json / Response.json directly.
  *   4. Calls to third-party hosts (THIRD_PARTY_HOST_RE) live only in APP_THIRD_PARTY_FETCH_FILES.
  *   4b. In packages/* and *-function source (tests, fixtures and generated code excluded), any
@@ -218,24 +219,29 @@ export function findRegisteredNotHandlerServed(
 /** Registry entries no route method serves, split by which half is missing.
  *  No route FILE, or a file whose `registry-first` marker names the verb, is the
  *  sanctioned register-first state — inert, nothing serves the endpoint — so it
- *  warns. A file that exists but exports no such verb and has no marker is live
- *  policy/code drift, so it blocks. */
+ *  warns. A file that exists but exports no such verb and has no marker, or a
+ *  route file that was deleted, is live policy/code drift, so it blocks. */
 export function findOrphanRegistryEntries(
     registered: Iterable<string>,
     routeMethods: ReadonlySet<string>,
     routePaths: ReadonlySet<string>,
     pendingMethods: ReadonlySet<string> = new Set(),
+    deletedPaths: ReadonlySet<string> = new Set(),
 ): Finding[] {
     return Array.from(registered)
         .filter(key => !routeMethods.has(key))
         .map(key => {
             const [method, routePath] = key.split(' ');
             const stale = routePaths.has(routePath) && !pendingMethods.has(key);
+            const deleted = !routePaths.has(routePath) && deletedPaths.has(routePath);
             return {
-                severity: stale ? ('error' as const) : ('warn' as const),
+                severity: stale || deleted ? ('error' as const) : ('warn' as const),
                 rule: 'orphan-registry',
                 file: 'src/security/registry.ts',
-                message: stale
+                message: deleted
+                    ? `registry entry ${key} is stale — the route file at ${routePath} was deleted. ` +
+                      `Drop the entry, or restore the route file with a \`// registry-first: ${method}\` line.`
+                    : stale
                     ? `registry entry ${key} is stale — ${routePath} has a route file, but it ` +
                       `exports no ${method}. Drop the entry, restore the export, or mark it ` +
                       `pending with a \`// registry-first: ${method}\` line.`
@@ -334,6 +340,23 @@ function findRouteFiles(dir: string, out: string[] = []): string[] {
         else if (entry.name === 'route.ts' || entry.name === 'route.tsx') out.push(full);
     }
     return out;
+}
+
+/** Endpoint paths whose route file git history shows deleted. A shallow clone has
+ *  no history to read, so it warns and returns nothing. */
+function loadDeletedRoutePaths(): Set<string> {
+    const shallow = execSync('git rev-parse --is-shallow-repository', { cwd: REPO_ROOT, encoding: 'utf-8' }).trim();
+    if (shallow === 'true') {
+        report('warn', 'deleted-route-history', 'src/app/api',
+            'shallow clone — cannot tell a deleted route file from one not yet written');
+        return new Set();
+    }
+    const out = execSync('git log --relative --diff-filter=D --name-only --format= -- src/app/api', {
+        cwd: REPO_ROOT, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024,
+    });
+    return new Set(out.split('\n')
+        .filter(f => /\/route\.tsx?$/.test(f))
+        .map(f => fileToEndpointPath(path.join(REPO_ROOT, f))));
 }
 
 function fileToEndpointPath(file: string): string {
@@ -526,7 +549,7 @@ function main() {
         }
     }
 
-    findings.push(...findOrphanRegistryEntries(registered, allRouteEndpoints, allRoutePaths, pendingRouteEndpoints));
+    findings.push(...findOrphanRegistryEntries(registered, allRouteEndpoints, allRoutePaths, pendingRouteEndpoints, loadDeletedRoutePaths()));
     findings.push(...findStaleDirectJsonEntries(directJsonAllowance));
 
     // Keep the ratchet honest: a baseline entry whose route no longer exists

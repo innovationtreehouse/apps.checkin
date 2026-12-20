@@ -249,6 +249,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           ref: ${{ inputs.ref }}   # empty on push/PR = default ref; the tag when called by deploy-prod
+          fetch-depth: 0   # check-route-coverage reads deleted route files from history
 
       - name: Setup Node.js
         if: needs.changes.outputs.app == 'true'
