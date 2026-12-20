@@ -162,19 +162,24 @@ function ApplicationsBoard() {
     card.focus({ preventScroll: true });
   }, [highlight, active]);
   // A link from another page names an application in the hash; a closed one is on the closed list.
-  const linked = useRef<number | null | undefined>(undefined);
+  // The closed list is asked for at most once, so unticking it while it loads is never undone.
+  const linked = useRef<{ id: number; closedAsked: boolean } | null | undefined>(undefined);
   useEffect(() => {
     if (!data) return;
-    if (linked.current === undefined) linked.current = linkedApplicationId(window.location.hash);
-    const id = linked.current;
-    if (id === null) return;
-    if (rows.some((r) => r.id === id)) {
+    if (linked.current === undefined) {
+      const id = linkedApplicationId(window.location.hash);
+      linked.current = id === null ? null : { id, closedAsked: false };
+    }
+    const target = linked.current;
+    if (target === null) return;
+    if (rows.some((r) => r.id === target.id)) {
       linked.current = null;
-      jump(id);
-    } else if (!showArchived) {
-      setShowArchived(true);
+      jump(target.id);
+    } else if (target.closedAsked || showArchived) {
+      linked.current = null;
     } else {
-      linked.current = null;
+      linked.current = { id: target.id, closedAsked: true };
+      setShowArchived(true);
     }
   }, [data, rows, showArchived, jump]);
   useEffect(() => {
