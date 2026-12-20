@@ -942,6 +942,30 @@ describe("sendProblemsDigest", () => {
         expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3\nNightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)");
     });
 
+    describe("on a second run the same night", () => {
+        beforeEach(() => {
+            findPreviousRun.mockResolvedValue({ startedAt: hoursAgo(2) });
+            currentPostingWarnings.mockResolvedValue([{ lane: "income", cause: "throttled", text: "QuickBooks throttled the income run 3 runs in a row." }]);
+        });
+
+        it("sends nothing more when it has no lines of its own", async () => {
+            await sendProblemsDigest(NOW);
+            expect(sendTemplated).not.toHaveBeenCalled();
+        });
+
+        it("sends when it found something itself", async () => {
+            await sendProblemsDigest(NOW, [{ text: "Nightly close could not check out visit 7, person 3" }]);
+            expect(digestCtx().items).toMatch(/^Nightly close could not check out visit 7, person 3/);
+        });
+    });
+
+    it("sends the next night's email after a run the night before", async () => {
+        findPreviousRun.mockResolvedValue({ startedAt: hoursAgo(24) });
+        currentPostingWarnings.mockResolvedValue([{ lane: "income", cause: "throttled", text: "QuickBooks throttled the income run 3 runs in a row." }]);
+        await sendProblemsDigest(NOW);
+        expect(digestCtx().items).toBe("QuickBooks posting: QuickBooks throttled the income run 3 runs in a row.");
+    });
+
     it("emails the QuickBooks posting warnings in force, whichever run went first", async () => {
         currentPostingWarnings.mockResolvedValue([{ lane: "income", cause: "throttled", text: "QuickBooks throttled the income run 3 runs in a row." }]);
         await sendProblemsDigest(NOW);
@@ -1209,6 +1233,17 @@ describe("sendProblemsDigest", () => {
             expect(findPreviousRun).toHaveBeenCalledWith(expect.objectContaining({ where: { job: "nightly", startedAt: { lt: runStartedAt } } }));
             expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: previousStart, lte: runStartedAt }, OR: NOT_WRITTEN_RESOLVED } });
             expect(digestCtx().items).toBe("Emails failed to send: 2 since the last daily email");
+        });
+
+        it("counts from the first run of the previous night when a second run that night sent no email", async () => {
+            const firstRun = hoursAgo(26);
+            findPreviousRun.mockResolvedValueOnce({ startedAt: hoursAgo(24) }).mockResolvedValueOnce({ startedAt: firstRun });
+            windowFailures(1);
+
+            await sendProblemsDigest(NOW, [], runStartedAt);
+
+            expect(findPreviousRun).toHaveBeenLastCalledWith(expect.objectContaining({ where: { job: "nightly", startedAt: { gte: hoursAgo(36), lte: hoursAgo(24) } } }));
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: firstRun, lte: runStartedAt }, OR: NOT_WRITTEN_RESOLVED } });
         });
 
         it("counts the day before this run when no earlier nightly run is recorded", async () => {

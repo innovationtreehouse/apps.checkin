@@ -18,6 +18,7 @@ import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
 import { outreachNotOwed } from "@/lib/outreach/outbox";
 import { inLapseWarningWindow, nextYearStart, upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
 import { formatDate, formatDateOnly, formatDateTime } from "@/lib/time";
+import { SAME_NIGHT_MS } from "@/lib/visitTimes";
 
 /** The name the Problems list gives the receipt library's items. */
 export const RECEIPT_LIBRARY = "receipt";
@@ -208,17 +209,28 @@ async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]
     ];
 }
 
-/**
- * The daily email's failed-email span: from the start of the previous nightly run to the start of this one, so
- * consecutive emails cover every moment once. With no earlier nightly run recorded, the day before this one.
- */
-async function sinceLastDigest(runStartedAt: Date): Promise<EmailWindow> {
+/** When the latest nightly run before `before` started, or null if none is recorded. */
+async function previousNightlyStart(before: Date): Promise<Date | null> {
     const previous = await prisma.cronRunLog.findFirst({
-        where: { job: "nightly", startedAt: { lt: runStartedAt } },
+        where: { job: "nightly", startedAt: { lt: before } },
         orderBy: { startedAt: "desc" },
         select: { startedAt: true },
     });
-    return previous ? { from: previous.startedAt, to: runStartedAt, label: "since the last daily email" } : lastDay(runStartedAt);
+    return previous?.startedAt ?? null;
+}
+
+/**
+ * The start of the first run of the night the previous nightly run belongs to. The daily email's failed-email span
+ * runs from it to the start of this run, so consecutive emails cover every moment once, even when a second run that
+ * night sent no email.
+ */
+async function previousNightStart(previous: Date): Promise<Date> {
+    const first = await prisma.cronRunLog.findFirst({
+        where: { job: "nightly", startedAt: { gte: new Date(previous.getTime() - SAME_NIGHT_MS), lte: previous } },
+        orderBy: { startedAt: "asc" },
+        select: { startedAt: true },
+    });
+    return first?.startedAt ?? previous;
 }
 
 /** How long the Shopify store copy may go without a completed scheduled read before it is listed. */
@@ -496,10 +508,19 @@ export type TonightLine = { text: string; board?: boolean };
 export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[] = [], runStartedAt = now): Promise<void> {
     try {
         await checkSignIns();
-        const emailWindow = await sinceLastDigest(runStartedAt).catch((err: unknown) => {
+        const previousStart = await previousNightlyStart(runStartedAt).catch((err: unknown) => {
             logger.error("[problems] could not read the previous nightly run; counting failed emails over the last day:", err);
-            return lastDay(runStartedAt);
+            return null;
         });
+        // A finished run's email already went tonight; a second run that night sends one only for lines of its own.
+        if (previousStart && runStartedAt.getTime() - previousStart.getTime() < SAME_NIGHT_MS && tonight.length === 0) return;
+        const windowStart = previousStart && await previousNightStart(previousStart).catch((err: unknown) => {
+            logger.error("[problems] could not read the previous night's first run; counting failed emails from its last:", err);
+            return previousStart;
+        });
+        const emailWindow: EmailWindow = windowStart
+            ? { from: windowStart, to: runStartedAt, label: "since the last daily email" }
+            : lastDay(runStartedAt);
         const [{ items, unread, notices }, jobs, quickBooks, timeZone] = await Promise.all([
             getProblems(now, { emailWindow, acknowledgedSince: runStartedAt }),
             getCronJobStatuses(),

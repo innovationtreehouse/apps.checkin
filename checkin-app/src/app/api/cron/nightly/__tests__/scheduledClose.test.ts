@@ -38,7 +38,7 @@ const ON_TIME = new Date('2026-12-14T04:50:00Z');
 
 async function departureFor(arrivedAt: string, runAt: Date): Promise<string> {
     const tx = {
-        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) },
+        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(({ data }: { data: { closedAt: Date } }) => Promise.resolve({ id: 1, closedAt: data.closedAt })) },
         visit: {
             findMany: jest.fn().mockResolvedValue([
                 { id: 7, personId: 3, arrivedAt: new Date(arrivedAt), departedAt: null, departedVia: null, person: { email: 'm@example.com', isKeyholder: false } },
@@ -87,5 +87,55 @@ describe('nightly close departure time', () => {
     it('departs at the run time with no schedule', async () => {
         jest.mocked(nightlySchedule).mockReturnValue(null);
         expect(await departureFor('2026-12-11T16:00:00Z', ON_TIME)).toBe(ON_TIME.toISOString());
+    });
+});
+
+describe('a second run the same night', () => {
+    const FIRST_CLOSE = { id: 5, closedAt: ON_TIME };
+    const RERUN_AT = new Date(ON_TIME.getTime() + 2 * 3_600_000);
+    const visit = (id: number, arrivedAt: Date) =>
+        ({ id, personId: id, arrivedAt, departedAt: null, departedVia: null, person: { email: 'm@example.com', isKeyholder: false } });
+
+    async function rerun(visits: ReturnType<typeof visit>[]) {
+        const tx = {
+            facilityClose: { findFirst: jest.fn().mockResolvedValue(FIRST_CLOSE), create: jest.fn(({ data }: { data: { closedAt: Date } }) => Promise.resolve({ id: 6, closedAt: data.closedAt })) },
+            visit: { findMany: jest.fn().mockResolvedValue(visits) },
+            $executeRaw: jest.fn(),
+            $queryRaw: jest.fn().mockResolvedValue([]),
+            auditLog: { createMany: jest.fn() },
+        };
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
+        jest.mocked(processVisitCheckout).mockClear();
+        jest.useFakeTimers({ now: RERUN_AT, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'queueMicrotask'] });
+        try {
+            await GET(new Request('http://localhost/api/cron/nightly'));
+        } finally {
+            jest.useRealTimers();
+        }
+        const departures = jest.mocked(processVisitCheckout).mock.calls.map(([visitId, at, , , closeId]) => [visitId, at.toISOString(), closeId]);
+        return { created: tx.facilityClose.create.mock.calls.length, departures };
+    }
+
+    beforeEach(() => {
+        jest.mocked(nightlySchedule).mockReturnValue(null);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+    });
+
+    it('records no close when the first run left nobody inside', async () => {
+        expect(await rerun([])).toEqual({ created: 0, departures: [] });
+    });
+
+    it('departs a visit the first run left open at that run\'s close, recording no close of its own', async () => {
+        expect(await rerun([visit(7, new Date('2026-12-13T16:00:00Z'))])).toEqual({
+            created: 0,
+            departures: [[7, ON_TIME.toISOString(), 5]],
+        });
+    });
+
+    it('gives only an arrival after the first close a close of its own, at the second run\'s time', async () => {
+        expect(await rerun([visit(7, new Date('2026-12-13T16:00:00Z')), visit(8, new Date(ON_TIME.getTime() + 60_000))])).toEqual({
+            created: 1,
+            departures: [[7, ON_TIME.toISOString(), 5], [8, RERUN_AT.toISOString(), 6]],
+        });
     });
 });

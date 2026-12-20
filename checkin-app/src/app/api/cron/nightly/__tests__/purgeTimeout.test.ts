@@ -37,7 +37,7 @@ const EXPLICIT = { maxWait: 5_000, timeout: 15_000 };
 
 function makeTx() {
     return {
-        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) },
+        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(({ data }: { data: { closedAt: Date } }) => Promise.resolve({ id: 1, closedAt: data.closedAt })) },
         visit: { findMany: jest.fn().mockResolvedValue([{ id: 7, personId: 3, departedAt: null, departedVia: null, person: {} }]) },
         $executeRaw: jest.fn(),
         $queryRaw: jest.fn().mockResolvedValue([]),
