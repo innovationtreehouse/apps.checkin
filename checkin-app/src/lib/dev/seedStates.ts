@@ -1,5 +1,6 @@
 import type { Person } from "@/generated/prisma/client";
 import type { FixtureClient } from "@/lib/dev/fixtureClient";
+import type { AuthenticatedUser } from "@/types/auth";
 import { withTx } from "@/lib/db-client";
 import { normalizePhone } from "@/lib/phone";
 import { mintPersonId } from "@/lib/person/mintId";
@@ -192,8 +193,9 @@ async function seedPersonStates(prisma: Db, byEmail: (email: string) => Promise<
         await addFoundingHouseholdLead(tx, own.id, person.id);
         return person;
     });
-    const prepared = await prepareMerge(null, rosa.id, duplicate.id, { name: "keep", phone: "keep", dateOfBirth: "keep", identity: "keep" });
-    if ("plan" in prepared) await executeMerge(prepared.plan, null);
+    const boardUser: AuthenticatedUser = { ...boardRole, isKeyholder: false, isBackgroundCheckReviewer: false, isOperations: false };
+    const prepared = await prepareMerge(boardUser, rosa.id, duplicate.id, { name: "keep", phone: "keep", dateOfBirth: "keep", identity: "keep" });
+    if ("plan" in prepared) await executeMerge(prepared.plan, boardUser);
     else console.log(`merge refused: ${JSON.stringify(prepared.refused)}`);
 
     // Trusted adults: an approval that lapsed, and one replaced by its approved renewal.
