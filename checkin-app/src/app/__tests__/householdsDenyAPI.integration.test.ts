@@ -17,7 +17,7 @@ import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/generated/prisma/client';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({
@@ -49,7 +49,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
             where: { email: { contains: TAG } }, select: { id: true },
         });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: leaked.map(u => u.id) } } });
-        await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+        await deletePeopleWithDependents(fixtureClient, { email: { contains: TAG } });
 
         // Acting board member (in their own household).
         const board = await fixtureClient.person.create({
@@ -78,7 +78,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         await prisma.auditLog.deleteMany({ where: { actorId: { in: ids.map(u => u.id) } } });
         await deleteProcessesWithDependents(fixtureClient, { where: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: { in: ids.map(u => u.id) } } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids.map(u => u.householdId) } });
-        await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+        await deletePeopleWithDependents(fixtureClient, { email: { contains: TAG } });
         await prisma.household.deleteMany({ where: { id: { in: ids.map(u => u.householdId) } } });
     });
 

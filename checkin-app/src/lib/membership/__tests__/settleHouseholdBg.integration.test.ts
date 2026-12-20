@@ -65,9 +65,12 @@ async function sendBack(reviewId: number, action: 'board reset' | 'rejector chan
     await prisma.auditLog.create({ data: { actorId: 0, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: reviewId, oldData: { status: from }, newData: { status: 'PENDING_BG_REVIEW', action } } });
 }
 
-/** The wrong-person reset: the review returns to no subject, then a reviewer names `personId`. */
-async function renameSubject(reviewId: number, personId: number) {
-    await fixtureClient.orgMembershipProcess.update({ where: { id: reviewId }, data: { ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), subjectPersonId: null } });
+/**
+ * The wrong-person reset of a review `householdId` asked for: the review returns to no
+ * subject, then a reviewer names `personId`.
+ */
+async function renameSubject(reviewId: number, householdId: number, personId: number) {
+    await fixtureClient.orgMembershipProcess.update({ where: { id: reviewId }, data: { ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), requestedForHouseholdId: householdId, subjectPersonId: null } });
     await prisma.auditLog.create({ data: { actorId: 0, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: reviewId, oldData: { status: 'BLOCKED' }, newData: { status: 'PENDING_BG_REVIEW', action: 'board reset', subjectPersonId: null } } });
     await prisma.orgMembershipProcess.update({ where: { id: reviewId }, data: { subjectPersonId: personId } });
 }
@@ -224,7 +227,7 @@ describe('settleHouseholdBg — clearing', () => {
         const f = await family();
         const elsewhere = await family();
         const reviewId = await checkReview(elsewhere.otherId, 'BLOCKED', 'board reset');
-        await renameSubject(reviewId, f.otherId);
+        await renameSubject(reviewId, elsewhere.householdId, f.otherId);
         const id = await application(f.orgMembershipId, 'PENDING_PAYMENT');
         expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
         expect((await row(id)).bgClearedAt).not.toBeNull();

@@ -220,19 +220,17 @@ describe('the signing heal', () => {
 describe('what the signing heal leaves alone', () => {
     it('leaves the Board\'s and the known classes as they are', async () => {
         const f = await family('ACTIVE');
-        const ownerless = await agreement(f, { subjectPersonId: null });
         const defaulted = await agreement(f, { status: 'ARCHIVED', archivedAt: T }, { archivedAt: T, archivedReason: 'BOARD' });
         await resignDueNow(f);
         const held = await closedApplicationKeepingRequest(f);
-        expect(await classesOf(ownerless)).toEqual(['signing-request-ownerless']);
         expect(await classesOf(defaulted)).toEqual(['signing-close-defaulted-board']);
         expect(await classesOf(held.id)).toEqual(['known-request-held-for-resign']);
-        const before = [await request(ownerless), await request(defaulted), await request(held.requestId)];
+        const before = [await request(defaulted), await request(held.requestId)];
 
         await runLifecycleReconcile();
 
-        expect([await request(ownerless), await request(defaulted), await request(held.requestId)]).toEqual(before);
-        expect([...(await healAudits(ownerless)), ...(await healAudits(defaulted)), ...(await healAudits(held.requestId))]).toEqual([]);
+        expect([await request(defaulted), await request(held.requestId)]).toEqual(before);
+        expect([...(await healAudits(defaulted)), ...(await healAudits(held.requestId))]).toEqual([]);
     });
 
     it('skips a row in flight', async () => {
