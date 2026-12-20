@@ -5,6 +5,7 @@ import {
     citestCartLink,
     isBotChallenge,
     orderForProduct,
+    restockTypeFor,
     type CheckoutOrder,
 } from "../../../shopify-live/checkoutHelpers";
 import { CITEST_PROGRAM_ID_BASE } from "../../../shopify-live/guard";
@@ -48,9 +49,14 @@ describe("shopify checkout helpers", () => {
             test: true,
             note_attributes: [],
             discount_codes: [],
-            line_items: [{ id: 1, product_id: productId, variant_id: 2, quantity: 1, current_quantity: 1, properties: [] }],
+            line_items: [{ id: 1, product_id: productId, variant_id: 2, quantity: 1, current_quantity: 1, fulfillable_quantity: 1, properties: [] }],
         });
         expect(orderForProduct([order(1, 10), order(2, null), order(3, 30)], "30")?.id).toBe(3);
         expect(orderForProduct([order(1, 10)], "30")).toBeNull();
+    });
+
+    it("restocks an unfulfilled seat with cancel and a fulfilled one with return", () => {
+        expect(restockTypeFor({ fulfillable_quantity: 1 })).toBe("cancel");
+        expect(restockTypeFor({ fulfillable_quantity: 0 })).toBe("return");
     });
 });

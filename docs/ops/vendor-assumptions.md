@@ -218,6 +218,8 @@ A Playwright spec, `checkin-app/shopify-live/checkout.shopify-checkout.ts`:
    version, and asserts SHOP-15's fields.
 4. Reads `available` again; SHOP-14 passes when it dropped by one.
 5. Refunds the order with restock and reads `available` once more (SHOP-16).
+   The app never fulfills a seat, so the line is unfulfilled and the restock
+   type is `cancel`; Shopify documents `return` for delivered items only.
 6. Cancels and deletes the order; the janitor deletes the product.
 
 The spec never solves a bot challenge. If Shopify shows one, the spec stops and
