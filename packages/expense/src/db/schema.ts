@@ -52,5 +52,4 @@ export type NewAccountMapping = Prisma.AccountMappingCreateInput;
 export type NewExpenseQbAccount = Prisma.ExpenseQbAccountCreateInput;
 export type NewProvisionalItemMap = Prisma.ProvisionalItemMapCreateInput;
 export type NewProvisionalResolution = Prisma.ExpenseProvisionalResolutionCreateInput;
-export type NewReceivedOrgEvent = Prisma.ExpenseReceivedOrgEventCreateInput;
 export type NewReceivedExpensePayload = Prisma.ReceivedExpensePayloadUncheckedCreateInput;

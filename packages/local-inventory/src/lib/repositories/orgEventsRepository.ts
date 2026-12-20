@@ -1,6 +1,5 @@
-import type { Prisma } from "../../generated/prisma/client";
 import type { Db } from "../db/index";
-import type { InventoryReceivedOrgEvent, ReceivedOrgEventStatus } from "../db/schema";
+import type { InventoryReceivedOrgEvent } from "../db/schema";
 
 export function createOrgEventsRepository(db: Db) {
   return {
@@ -17,17 +16,6 @@ export function createOrgEventsRepository(db: Db) {
     async exists(id: number): Promise<boolean> {
       const row = await db.inventoryReceivedOrgEvent.findFirst({ where: { id } });
       return row != null;
-    },
-
-    async insert(data: Prisma.InventoryReceivedOrgEventCreateInput): Promise<void> {
-      await db.inventoryReceivedOrgEvent.create({ data });
-    },
-
-    async updateStatus(id: number, status: ReceivedOrgEventStatus, failureReason?: string | null): Promise<void> {
-      await db.inventoryReceivedOrgEvent.update({
-        where: { id },
-        data: { status, failureReason: failureReason ?? null },
-      });
     },
 
     async findMany(orgId: string): Promise<InventoryReceivedOrgEvent[]> {
