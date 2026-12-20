@@ -195,13 +195,14 @@ defineRoute({
     // Bag: { Program } with volunteers (ProgramVolunteer → participant Person),
     // participants (ProgramParticipant → participant Person → household Household
     // → emergencyContacts EmergencyContact), events (Event), leadMentor (Person);
-    // { ProgramRosterAge }, each roster person's age at the program's start; and
-    // { ProgramReservationSetup }, whether the reminder schedule is saved.
-    returns: ['Program', 'ProgramParticipant', 'ProgramVolunteer', 'Person', 'Household', 'EmergencyContact', 'Event', 'ProgramRosterAge', 'ProgramReservationSetup'],
+    // { ProgramRosterAge }, each roster person's age at the program's start;
+    // { ProgramReservationSetup }, whether the reminder schedule is saved; and
+    // { ProgramStaffCheck }, whether each volunteer's and administrator's check has lapsed.
+    returns: ['Program', 'ProgramParticipant', 'ProgramVolunteer', 'Person', 'Household', 'EmergencyContact', 'Event', 'ProgramRosterAge', 'ProgramReservationSetup', 'ProgramStaffCheck'],
     // Each roster row says who is enrolled, though its fields are public tier:
     // only staff and an enrolled household receive these rows. The catalog fields and
     // _count (spots remaining) stay public.
-    rosterModels: ['ProgramParticipant', 'ProgramVolunteer', 'ProgramRosterAge'],
+    rosterModels: ['ProgramParticipant', 'ProgramVolunteer', 'ProgramRosterAge', 'ProgramStaffCheck'],
     orderedView: [
         ['isSysadmin',             ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public', 'roster']],
         ['isBoardMember',          ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public', 'roster']],
@@ -222,10 +223,13 @@ defineRoute({
         //
         // Still out of reach: the family's home address (Household.line1..postalCode
         // are 'internal', above every token here).
+        // their_led_program_staff:internal: the leader sees which of their own
+        // run's staff have a lapsed background check, as a yes or no.
         ['programLeadMentor',    ['their_program_participants:pii',
                                   'their_program_participants:personal',
                                   'their_program_households:pii',
                                   'their_program_households:personal',
+                                  'their_led_program_staff:internal',
                                   'member', 'public', 'roster']],
         ['programCoreVolunteer', ['their_program_participants:pii',
                                   'their_program_participants:personal',

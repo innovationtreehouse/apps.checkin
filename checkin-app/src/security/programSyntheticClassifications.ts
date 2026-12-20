@@ -13,6 +13,12 @@
  * need not ship. `age` carries the `personal` tier of Person.dateOfBirth, and
  * its scope bindings mirror Person's, so it reaches the viewers the date does.
  *
+ * ProgramStaffCheck — whether one of a run's volunteers or administrators has a
+ * lapsed background check (GET /api/programs/[id]), as a yes or no: no check
+ * date or result ships. It derives from Person.lastBackgroundCheck, so
+ * `bgCheckLapsed` carries that field's `internal` tier; the run's leader reaches
+ * it through their_led_program_staff, bound on `programId`.
+ *
  * UnconfirmedStockRow / UnconfirmedStockSettlement — the board's unconfirmed
  * Shopify stock screen (GET /api/finance-ops/shopify-stock and its settle POST):
  * a program's parked stock change, its owed carry, when it went unconfirmed and
@@ -101,6 +107,11 @@ export const classifications = {
   ProgramRosterAge: {
     personId: "public",
     age: "personal",
+  },
+  ProgramStaffCheck: {
+    personId: "public",
+    programId: "public",
+    bgCheckLapsed: "internal",
   },
   CarryOverCandidate: {
     personId: "public",

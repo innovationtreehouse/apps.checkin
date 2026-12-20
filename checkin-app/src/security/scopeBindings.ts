@@ -122,6 +122,10 @@ export const SCOPE_BINDINGS = {
         their_own: { field: 'personId', eqCtx: 'selfId' },
         their_program_participants: { field: 'personId', inCtx: 'participantIdsInScopePrograms' },
     },
+    // A run's staff check reaches the run's leader alone, not its core volunteers.
+    ProgramStaffCheck: {
+        their_led_program_staff: { field: 'programId', inCtx: 'programsLed' },
+    },
     ProgramVolunteer: {
         their_program_participants: {
             field: 'programId',
