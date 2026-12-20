@@ -456,6 +456,26 @@ describe('the link of an unlinked certified payment to its approved plan', () =>
         expect(await healAudits(id)).toEqual([]);
     });
 
+    it('leaves a certified payment for a year its approved plan is not for', async () => {
+        const { id } = await unlinkedPairOn({ membershipYear: Y - 1 });
+        const before = await rowsOf(id);
+
+        await runLifecycleReconcile();
+
+        expect(await rowsOf(id)).toEqual(before);
+        expect(await healAudits(id)).toEqual([]);
+        expect(await findingsOn(id)).toEqual(['payment-grant-as-certified', 'payment-approval-unlinked']);
+    });
+
+    it('leaves a certified payment with no year recorded', async () => {
+        const { id } = await unlinkedPairOn({ membershipYear: null });
+
+        await runLifecycleReconcile();
+
+        expect(await rowsOf(id)).toEqual([expect.objectContaining({ planRequestId: null })]);
+        expect(await findingsOn(id)).toEqual(expect.arrayContaining(['payment-grant-as-certified', 'payment-approval-unlinked']));
+    });
+
     it('leaves a certified payment whose approved plan is on another application', async () => {
         const h = await household();
         const paidHere = await application(h.orgMembershipId, paid);
