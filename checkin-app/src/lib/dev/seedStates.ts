@@ -20,7 +20,7 @@ import { markCheckStarted } from "@/lib/membership/checkStarted";
 import { attest } from "@/lib/membership/review";
 import { openPersonAgreementForBoard } from "@/lib/membership/personAgreementTriggers";
 import { setRoleFlag } from "@/lib/roles";
-import { addHouseholdLead } from "@/lib/household/leads";
+import { addFoundingHouseholdLead, addHouseholdLead } from "@/lib/household/leads";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { prepareMerge, executeMerge } from "@/lib/person/merge/execute";
 import { createTrustedAdult, decideReview, renewTrustedAdult, runExpirySweep } from "@/lib/trusted-adult/service";
@@ -184,10 +184,14 @@ async function seedPersonStates(prisma: Db, byEmail: (email: string) => Promise<
 
     // Two records for one person, merged.
     const rosa = await byEmail("rosa.delgado@example.com");
-    const own = await prisma.household.create({ data: { name: "Rosa M. Delgado Household" } });
-    const duplicate = await prisma.$transaction(async (tx) => tx.person.create({
-        data: { id: await mintPersonId(tx), name: "Rosa M. Delgado", email: "rosa.m.delgado@example.com", phone: rosa.phone, isDeclaredAdult: true, householdId: own.id },
-    }));
+    const duplicate = await prisma.$transaction(async (tx) => {
+        const own = await tx.household.create({ data: { name: "Rosa M. Delgado Household" } });
+        const person = await tx.person.create({
+            data: { id: await mintPersonId(tx), name: "Rosa M. Delgado", email: "rosa.m.delgado@example.com", phone: rosa.phone, isDeclaredAdult: true, householdId: own.id },
+        });
+        await addFoundingHouseholdLead(tx, own.id, person.id);
+        return person;
+    });
     const prepared = await prepareMerge(null, rosa.id, duplicate.id, { name: "keep", phone: "keep", dateOfBirth: "keep", identity: "keep" });
     if ("plan" in prepared) await executeMerge(prepared.plan, null);
     else console.log(`merge refused: ${JSON.stringify(prepared.refused)}`);
