@@ -29,7 +29,7 @@ import { agreementVersionChecks, checkAgreementFiles, currentAgreementFileFailur
 import type { PersonRoleKind } from '@/generated/prisma/client';
 import { Client } from 'pg';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -129,7 +129,7 @@ describe('adopting an agreement version', () => {
         await prisma.agreementMinimumChange.deleteMany({ where: { changedById: { in: ids } } });
         await prisma.integrationErrorLog.deleteMany({ where: { source: AGREEMENT_FILE_SOURCE } });
         await deleteMembershipsWithDependents(fixtureClient, { id: { in: [membershipAId, membershipBId] } });
-        await prisma.person.deleteMany({ where: { id: { in: ids } } });
+        await deletePeopleWithDependents(fixtureClient, { id: { in: ids } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId) } } });
         await restoreBoardSettings();
     });

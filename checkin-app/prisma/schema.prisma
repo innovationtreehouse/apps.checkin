@@ -787,7 +787,9 @@ model OrgMembershipProcess {
   @@index([orgMembershipId])
   @@index([requestedForHouseholdId])
   @@index([status])
-  @@index([signingRequestId])
+  @@index([signingRequestId])  // CHECKs in raw SQL, by kind: "process_household_owner" (household kinds name the
+  // household, not a person), "process_check_review_owner" (a check review names its person
+  // or the household that asked) and "process_person_owner" (an agreement names its person).
 }
 
 /// One request for a signature on one version of one agreement: a household's, which
@@ -848,7 +850,7 @@ model SigningRequest {
   applications OrgMembershipProcess[]
 
   @@index([orgMembershipId])
-  @@index([subjectPersonId])
+  @@index([subjectPersonId])  // CHECK "signing_request_one_owner" in raw SQL: exactly one of orgMembershipId and subjectPersonId.
 }
 
 /// One membership payment: a store order, a board grant or a certified payment. Money
@@ -865,7 +867,7 @@ model MembershipPayment {
   kind              MembershipPaymentKind
   /// The order, for a store payment.
   /// @sensitivity:internal
-  shopifyOrderId    String?
+  shopifyOrderId    String?                @unique
   /// The year the payment bought. Null only on a backfilled row whose year was never recorded.
   /// @sensitivity:public
   membershipYear    Int?
@@ -908,8 +910,10 @@ model MembershipPayment {
   state             MembershipPaymentState @default(dbgenerated("\nCASE\n    WHEN (\"refundSource\" IS NOT NULL) THEN 'REFUNDED'::\"MembershipPaymentState\"\n    ELSE 'PAID'::\"MembershipPaymentState\"\nEND"))
 
   @@index([processId])
-  @@index([shopifyOrderId])
   @@index([planRequestId])
+  // Partial unique index "MembershipPayment_one_unrefunded_paying" on (processId) WHERE
+  // paying AND refundSource IS NULL, in raw SQL since Prisma's DSL can't express it: an
+  // application has at most one unrefunded paying row.
 }
 
 /// One request for a payment plan or scholarship. Nothing reads it yet.
@@ -961,6 +965,8 @@ model PaymentPlanRequest {
   payments      MembershipPayment[]
 
   @@index([processId])
+  // Partial unique index "PaymentPlanRequest_one_open" on (processId) WHERE outcome IS
+  // NULL, in raw SQL since Prisma's DSL can't express it: one open request per application.
 }
 
 /// A step owed after a clearance committed that failed: listed on the Problems list,

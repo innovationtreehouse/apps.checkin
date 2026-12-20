@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
 import { GET } from "../api/cron/post-event/route";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
-import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
+import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
 import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock("@/lib/email", () => ({
@@ -19,7 +19,7 @@ describe("GET /api/cron/post-event", () => {
         await prisma.program.deleteMany({ where: { name: 'Test Program' } });
         await prisma.toolStatus.deleteMany({ where: { person: { email: { contains: 'example.com' } } } });
         await prisma.rawBadgeLog.deleteMany({ where: { person: { email: { contains: 'example.com' } } } });
-        await prisma.person.deleteMany({ where: { email: { contains: 'example.com' } } });
+        await deletePeopleWithDependents(fixtureClient, { email: { contains: 'example.com' } });
         // Global participant-less household delete: clear the membership chain for those
         // households first or Membership_householdId_fkey (RESTRICT) blocks the delete.
         await prisma.backgroundCheckAttestation.deleteMany({ where: { process: { orgMembership: { household: { householdMembers: { none: {} } } } } } });

@@ -22,7 +22,7 @@ import { archiveApplication, closeHouseholdApplications, lockOpenApplications, u
 import { beginRenewal, createRenewalProcess } from '@/lib/membership/renewal';
 import { archiveOpenKvas, createKva } from '@/lib/membership/keyVolunteerProcess';
 import { closePersonAgreementOnLead } from '@/lib/membership/personAgreementTriggers';
-import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('@/lib/email', () => ({
@@ -110,7 +110,7 @@ async function wipe() {
     await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.emergencyContact.deleteMany({ where: { householdId: { in: ids } } });
-    await prisma.person.deleteMany({ where: { id: { in: people } } });
+    await deletePeopleWithDependents(fixtureClient, { id: { in: people } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }
 

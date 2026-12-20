@@ -27,7 +27,7 @@ import { markContractSigned } from '@/lib/membership/external';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
-import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { applicationTracks } from '@/test-helpers/applicationTracks'
@@ -127,7 +127,7 @@ async function cleanup() {
         await prisma.program.deleteMany({ where: { id: { in: progIds } } });
         await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: pids } } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
-        await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
+        await deletePeopleWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
     }
 }
