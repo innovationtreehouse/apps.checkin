@@ -1,6 +1,7 @@
 import type { PersonRoleKind } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import { bgFreshThreshold } from "@/lib/membership/personBgCheck";
+import { hasKnownAge } from "@/lib/programAge";
 import { liveMembershipYear } from "@/lib/programYear";
 import { calculateAge } from "@/lib/time";
 
@@ -9,8 +10,12 @@ export type PositionKind = "VOLUNTEER" | "CORE_VOLUNTEER" | "PROGRAM_LEADER" | "
 
 export type Position = { kind: PositionKind; label: string; year: number };
 
-/** CURRENT: the check is valid at the start of the year served. NOT_CURRENT: it is older. NO_CHECK: none on record. */
-export type PositionCheckStanding = "CURRENT" | "NOT_CURRENT" | "NO_CHECK";
+/**
+ * CURRENT: the check is valid at the start of the year served. NOT_CURRENT: it is older.
+ * NO_CHECK: none on record. NO_AGE: no birth date or over-25 declaration, so the holder
+ * cannot be shown to be an adult whose check covers them, whatever its date.
+ */
+export type PositionCheckStanding = "CURRENT" | "NOT_CURRENT" | "NO_CHECK" | "NO_AGE";
 
 export type PositionHolderRow = {
     personId: number;
@@ -44,7 +49,12 @@ export function checkValidFromForYear(boundary: Date, recheckMonths: number, yea
     return bgFreshThreshold(yearStart(boundary, year), recheckMonths);
 }
 
-export function positionCheckStanding(lastBackgroundCheck: Date | null, validFrom: Date): PositionCheckStanding {
+export function positionCheckStanding(
+    person: { dateOfBirth: Date | null; isDeclaredAdult: boolean; lastBackgroundCheck: Date | null },
+    validFrom: Date,
+): PositionCheckStanding {
+    if (!hasKnownAge(person)) return "NO_AGE";
+    const { lastBackgroundCheck } = person;
     if (!lastBackgroundCheck) return "NO_CHECK";
     return lastBackgroundCheck.getTime() >= validFrom.getTime() ? "CURRENT" : "NOT_CURRENT";
 }
@@ -54,8 +64,8 @@ export function positionCheckStanding(lastBackgroundCheck: Date | null, validFro
  * per person. Program positions serve in their program's year and stop counting once
  * the program ends; bucket places and roles serve in the live membership year. A
  * person known to be under 18 at the start of that year is left out, since a minor
- * is never checked. `today` is the org's calendar day that picks the live year and
- * judges a program's end.
+ * is never checked; one with no age on file stays listed as NO_AGE. `today` is the
+ * org's calendar day that picks the live year and judges a program's end.
  */
 export async function positionHolders(db: DbClient, boundary: Date, recheckMonths: number, today: Date): Promise<PositionHolderRow[]> {
     const liveYear = liveMembershipYear(boundary, today)!;
@@ -88,7 +98,7 @@ export async function positionHolders(db: DbClient, boundary: Date, recheckMonth
     if (!held.size) return [];
     const people = await db.person.findMany({
         where: { id: { in: [...held.keys()] } },
-        select: { id: true, name: true, householdId: true, dateOfBirth: true, lastBackgroundCheck: true },
+        select: { id: true, name: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true, lastBackgroundCheck: true },
         orderBy: { name: "asc" },
     });
     return people.flatMap((p) => {
@@ -102,7 +112,7 @@ export async function positionHolders(db: DbClient, boundary: Date, recheckMonth
             positions,
             year,
             lastBackgroundCheck: p.lastBackgroundCheck?.toISOString() ?? null,
-            standing: positionCheckStanding(p.lastBackgroundCheck, checkValidFromForYear(boundary, recheckMonths, year)),
+            standing: positionCheckStanding(p, checkValidFromForYear(boundary, recheckMonths, year)),
         }];
     });
 }
