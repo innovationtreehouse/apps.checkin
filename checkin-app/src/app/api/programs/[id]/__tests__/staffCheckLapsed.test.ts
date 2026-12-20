@@ -1,0 +1,100 @@
+/**
+ * @jest-environment node
+ *
+ * A run's leader, the Board and sysadmins see whether each of the run's
+ * volunteers and administrators has a lapsed background check; nobody else does.
+ */
+import { getServerSession } from "next-auth/next";
+import prisma from "@/lib/prisma";
+import { lacksCurrentCheck } from "@/lib/membership/positionCheck";
+import { GET } from "@/app/api/programs/[id]/route";
+
+jest.mock("@/lib/prisma", () => ({
+    __esModule: true,
+    default: {
+        program: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
+        programVolunteer: { findMany: jest.fn().mockResolvedValue([]) },
+        programAdministrator: { findMany: jest.fn() },
+        programParticipant: { findMany: jest.fn().mockResolvedValue([]) },
+        person: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn(), findUnique: jest.fn() },
+    },
+}));
+jest.mock("@/lib/orgMembership", () => ({
+    isActiveOrgMember: jest.fn(async () => false),
+    isMembershipFeeSettled: jest.fn(async () => false),
+    isMembershipFeeSettledThrough: jest.fn(async () => false),
+    programCoverageDate: jest.fn(async () => new Date("2026-12-31T00:00:00Z")),
+}));
+jest.mock("@/lib/membership/positionCheck", () => ({ lacksCurrentCheck: jest.fn() }));
+
+const PROGRAM_ID = 100;
+const LEAD_ID = 10;
+const LAPSED_VOLUNTEER = 301;
+const CURRENT_VOLUNTEER = 302;
+const LAPSED_ADMINISTRATOR = 401;
+const LAPSED = new Set([LAPSED_VOLUNTEER, LAPSED_ADMINISTRATOR]);
+
+const volunteer = (personId: number, isCore: boolean) => ({
+    programId: PROGRAM_ID, personId, isCore, person: { id: personId, name: `Volunteer ${personId}`, email: `v${personId}@example.com` },
+});
+
+const program = {
+    id: PROGRAM_ID, name: "Robotics", leadMentorId: LEAD_ID,
+    startAt: new Date("2026-09-01T00:00:00Z"), endAt: new Date("2026-12-31T00:00:00Z"),
+    appliesToYear: 2026, offSaleAt: null, phase: "RUNNING", enrollmentStatus: "OPEN",
+    orgMemberOnly: false, publiclyVisible: true, announceOnOpen: false, minAge: null, maxAge: null,
+    maxParticipants: null, orgMemberPriceCents: null, nonOrgMemberPriceCents: null,
+    shopifyProductId: null, shopifyVariantId: null, claimantShopifyVariantId: null,
+    confirmationRemindersSetAt: null,
+    volunteers: [volunteer(LAPSED_VOLUNTEER, true), volunteer(CURRENT_VOLUNTEER, false)],
+    participants: [],
+    events: [],
+    leadMentor: { id: LEAD_ID, name: "Lead", email: "lead@example.com" },
+    _count: { participants: 0, volunteers: 2 },
+};
+
+const ROLES = { isSysadmin: false, isBoardMember: false, isKeyholder: false, isFinance: false };
+const session = getServerSession as jest.Mock;
+const db = prisma as unknown as { program: { findUnique: jest.Mock }; programAdministrator: { findMany: jest.Mock } };
+
+beforeEach(() => {
+    jest.clearAllMocks();
+    db.program.findUnique.mockResolvedValue(program);
+    // The run's administrators; asked about the caller alone, the caller administers nothing.
+    db.programAdministrator.findMany.mockImplementation(async ({ where }: { where: { personId?: number } }) =>
+        where.personId === undefined ? [{ personId: LAPSED_ADMINISTRATOR }] : []);
+    (lacksCurrentCheck as jest.Mock).mockImplementation(async (_db: unknown, personId: number) => LAPSED.has(personId));
+});
+
+async function staffChecks(): Promise<{ personId: number; bgCheckLapsed: boolean }[]> {
+    const res = await GET(new Request(`http://localhost/api/programs/${PROGRAM_ID}`) as never, { params: Promise.resolve({ id: String(PROGRAM_ID) }) });
+    expect(res.status).toBe(200);
+    return (await res.json()).staffChecks;
+}
+
+const byPerson = (checks: { personId: number; bgCheckLapsed: boolean }[]) =>
+    Object.fromEntries(checks.map(c => [c.personId, c.bgCheckLapsed]));
+
+it.each([
+    ["the run's leader", { ...ROLES, id: LEAD_ID }],
+    ["the Board", { ...ROLES, id: 77, isBoardMember: true }],
+    ["a sysadmin", { ...ROLES, id: 78, isSysadmin: true }],
+])("tells %s which volunteers and administrators have a lapsed check", async (_who, user) => {
+    session.mockResolvedValue({ user: { ...user, householdId: 9 } });
+    expect(byPerson(await staffChecks())).toEqual({
+        [LAPSED_VOLUNTEER]: true,
+        [CURRENT_VOLUNTEER]: false,
+        [LAPSED_ADMINISTRATOR]: true,
+    });
+});
+
+it("tells Finance nothing, though it reads the whole roster", async () => {
+    session.mockResolvedValue({ user: { ...ROLES, id: 79, householdId: 9, isFinance: true } });
+    expect(await staffChecks()).toEqual([]);
+});
+
+it("tells an anonymous caller nothing and checks nobody", async () => {
+    session.mockResolvedValue(null);
+    expect(await staffChecks()).toEqual([]);
+    expect(lacksCurrentCheck).not.toHaveBeenCalled();
+});
