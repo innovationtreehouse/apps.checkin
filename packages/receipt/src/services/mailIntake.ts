@@ -210,7 +210,7 @@ function lexAuthResults(value: string): AuthResToken[] | null {
   return tokens;
 }
 
-type ResInfo = { method: string; result: string; props: [string, string][] };
+export type ResInfo = { method: string; result: string; props: [string, string][] };
 
 /**
  * The authserv-id and method results of one `Authentication-Results` value; null when it does
@@ -274,7 +274,7 @@ export function dmarcAligned(headers: Headers | undefined, address: string): boo
 }
 
 /** The method results of the topmost `Authentication-Results`, when Google wrote it and it parses; else null. */
-function googleResults(headers: Headers | undefined): ResInfo[] | null {
+export function googleResults(headers: Headers | undefined): ResInfo[] | null {
   const topmost = headerValues(headers, "Authentication-Results")[0];
   if (topmost === undefined || !envelopeSafe(headers, topmost)) return null;
   const parsed = parseAuthResults(topmost);

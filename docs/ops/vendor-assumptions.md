@@ -122,23 +122,30 @@ assumptions get rows then.
 
 | ID | Assumption | Relied on by | Check |
 |---|---|---|---|
-| GMAIL-01 | The refresher's token names its mailbox and carries exactly `gmail.readonly`. | `gmail-refresher-function`, `lib/receipt/gmailToken.ts` | unchecked: planned, Google's token-validation endpoint (`oauth2.googleapis.com/tokeninfo`); an error there fails the check |
-| GMAIL-02 | With that token, changing a label is refused. | `docs/architecture/RECEIPT.md` "never labels, moves or deletes" | unchecked: planned, a `modify` call on the newest message expects 403 |
-| GMAIL-03 | A request naming another mailbox as the Gmail user is refused. | `packages/receipt/src/lib/gmail.ts` `createGmailReader` | unchecked: planned, `users/<other>/profile` expects 4xx |
-| GMAIL-04 | `users.getProfile` returns `historyId` as a decimal string of an unsigned 64-bit number. | `packages/receipt/src/services/mailCheckpoint.ts` `isAfter` (BigInt compare) | unchecked: planned |
-| GMAIL-05 | `history.list` from an unusable start id answers 404, or 400 naming `startHistoryId`. | `packages/receipt/src/lib/gmail.ts` | unchecked: planned, start from id 1 |
-| GMAIL-06 | `history.list` pages hold up to 500 records, oldest first. | `packages/receipt/src/services/mailIntake.ts` | unchecked: planned, one page read; order checked when it holds two or more records |
-| GMAIL-07 | `messages.list` accepts `newer_than:30d -in:sent -in:drafts` and lists newest first. | `packages/receipt/src/lib/gmail.ts` `listRecent` | unchecked: planned |
-| GMAIL-08 | The system labels `SENT`, `DRAFT`, `SPAM` and `TRASH` exist under those ids. | `packages/receipt/src/lib/gmail.ts` | unchecked: planned, `labels.list` |
-| GMAIL-09 | `format=raw` returns the whole RFC 822 message, base64url. | `packages/receipt/src/services/mailIntake.ts` capture | unchecked: planned, on the newest inbound message |
-| GMAIL-10 | The topmost `Authentication-Results` header on inbound mail is Google's (`mx.google.com`), with one dmarc result and parseable dkim results. | `packages/receipt/src/services/mailIntake.ts` `dmarcAligned` | unchecked: planned, on the newest inbound message |
+| GMAIL-01 | The refresher's token names its mailbox and carries exactly `gmail.readonly`. | `gmail-refresher-function`, `lib/receipt/gmailToken.ts` | `mailbox.gmail-live.ts` |
+| GMAIL-02 | With that token, changing a label is refused. | `docs/architecture/RECEIPT.md` "never labels, moves or deletes" | `message.gmail-live.ts` |
+| GMAIL-03 | A request naming another mailbox as the Gmail user is refused. | `packages/receipt/src/lib/gmail.ts` `createGmailReader` | `mailbox.gmail-live.ts` |
+| GMAIL-04 | `users.getProfile` returns `historyId` as a decimal string of an unsigned 64-bit number. | `packages/receipt/src/services/mailCheckpoint.ts` `isAfter` (BigInt compare) | `mailbox.gmail-live.ts` |
+| GMAIL-05 | `history.list` from an unusable start id answers 404, or 400 naming `startHistoryId`. | `packages/receipt/src/lib/gmail.ts` | `mailbox.gmail-live.ts` |
+| GMAIL-06 | `history.list` pages hold up to 500 records, oldest first. | `packages/receipt/src/services/mailIntake.ts` | `mailbox.gmail-live.ts` |
+| GMAIL-07 | `messages.list` accepts `newer_than:30d -in:sent -in:drafts` and lists newest first. | `packages/receipt/src/lib/gmail.ts` `listRecent` | `mailbox.gmail-live.ts` |
+| GMAIL-08 | The system labels `SENT`, `DRAFT`, `SPAM` and `TRASH` exist under those ids. | `packages/receipt/src/lib/gmail.ts` | `mailbox.gmail-live.ts` |
+| GMAIL-09 | `format=raw` returns the whole RFC 822 message, base64url. | `packages/receipt/src/services/mailIntake.ts` capture | `message.gmail-live.ts` |
+| GMAIL-10 | The topmost `Authentication-Results` header on inbound mail is Google's (`mx.google.com`), with one dmarc result and parseable dkim results. | `packages/receipt/src/services/mailIntake.ts` `dmarcAligned` | `message.gmail-live.ts` |
 | GMAIL-11 | Gmail keeps about a week of history. | `packages/receipt/src/services/mailIntake.ts` (sweep fallback) | unchecked: Google's docs |
 
-**No sample.** GMAIL-02, 09 and 10 need a real inbound message. The dev mailbox
-deletes mail after seven days, so a quiet week leaves nothing to read. Then the
-check reports "no sample" rather than pass or fail; three runs in a row with no
-sample open an issue for that ID, since three weeks with no mail most likely
-means delivery to the dev mailbox broke.
+**No sample.** GMAIL-02, 09 and 10 need a real inbound message, and read the
+newest one that arrived in the last seven days. The dev mailbox keeps its mail,
+but a quiet week leaves nothing that new to read. Then the check reports "no
+sample" rather than pass or fail; three runs in a row with no sample open an
+issue for that ID, since three weeks with no mail most likely means delivery to
+the dev mailbox broke.
+
+GMAIL-06 reads one history page from 1,000 ids before the mailbox's current one,
+or from the current id when Gmail no longer keeps that far back; GMAIL-06 and 07
+check order only when the page or the last 30 days hold two or more entries.
+GMAIL-02's label change names no label to add or remove, so it changes nothing
+even if Gmail allowed it.
 
 ## Google Workspace Groups
 
@@ -159,9 +166,10 @@ code once it merges; until then each Check reads `pending: group-sync`.
 
 Today the Shopify suite and the Shopify checkout run, weekly, from the
 `shopify` job of `.github/workflows/vendor-live.yml`
-(`docs/ops/shopify-live-tests.md` covers them), and the QuickBooks checks from
-its `quickbooks` job. The rest of this section describes the weekly runner each
-vendor joins as its checks are built. Nothing here touches a production account,
+(`docs/ops/shopify-live-tests.md` covers them), the QuickBooks checks from
+its `quickbooks` job, and the Gmail checks from its `gmail` job. The rest of
+this section describes the weekly runner each vendor joins as its checks are
+built. Nothing here touches a production account,
 and the checks gate no deploy.
 
 ### One workflow
@@ -173,7 +181,7 @@ UTC and on demand (`workflow_dispatch`), one run at a time.
 |---|---|---|
 | `shopify` | `vars.SHOPIFY_LIVE_ENABLED` | janitor (pre), `npm run test:shopify-live`, then the Playwright checkout, janitor (post, `always()`) |
 | `quickbooks` | `vars.QBO_LIVE_ENABLED` | the token fetch, the guards (`live/guard.ts`), then `vitest run --config vitest.live.config.ts` in `packages/quickbooks` |
-| `gmail` | `vars.GMAIL_LIVE_ENABLED` | `vitest run --config vitest.live.config.ts` in `packages/receipt` |
+| `gmail` | `vars.GMAIL_LIVE_ENABLED` | the token fetch, the guards (`live/guard.ts`), then `vitest run --config vitest.live.config.ts` in `packages/receipt` |
 | `workspace` | `vars.GWS_LIVE_ENABLED` | `vitest run --config vitest.live.config.ts` in `packages/google-workspace` |
 | `report` | `always()` | files and closes issues (see Failure path) |
 
@@ -239,7 +247,7 @@ does not get it.
 
 Each vendor's checks refuse to start unless all three of its guards pass. Every
 guard is a pure function covered by the normal unit run, as
-`checkin-app/shopify-live/guard.ts` and `packages/quickbooks/live/target.ts` are, so what keeps the checks off production
+`checkin-app/shopify-live/guard.ts`, `packages/quickbooks/live/target.ts` and `packages/receipt/live/target.ts` are, so what keeps the checks off production
 is itself tested in CI.
 
 | Vendor | 1. Never production | 2. Two keys | 3. Shape |
@@ -295,8 +303,9 @@ before the role trusts it.
 | `GWS_LIVE_ENABLED`, `GWS_LIVE_ALLOWED_GROUPS`, the two list addresses, `GWS_LIVE_REFRESHER_FN` | variable | repo admin, after group sync merges |
 | `citest-sync-1`, `citest-sync-2` groups | Workspace | a Workspace admin, once |
 
-Mailbox and group addresses are variables, never code constants, so no real
-address is committed.
+Mailbox and group addresses are variables, never code constants, apart from
+the dev mailbox the `gmail` job pins as its second key; no production address
+is committed.
 
 A run costs about 15 runner-minutes, free because the repository is public; one
 Bogus-gateway checkout on the free dev store; about 100 QuickBooks sandbox calls;
