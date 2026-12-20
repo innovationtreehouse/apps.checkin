@@ -260,15 +260,10 @@ describe("QuickBooksClient", () => {
 
 describe("query minor version", () => {
   const minor = (call: number) => new URL(fetchMock.mock.calls[call][0] as string).searchParams.get("minorversion");
-  it("sends MINOR_VERSION unless the caller names another, which must be digits", async () => {
-    const client = new QuickBooksClient(tokens, sandbox);
+  it("sends MINOR_VERSION", async () => {
     respond("Preferences", [{}]);
-    respond("Preferences", [{}]);
-    await client.query("SELECT * FROM Preferences");
-    await client.query("SELECT * FROM Preferences", "1");
-    expect([minor(0), minor(1)]).toEqual([MINOR_VERSION, "1"]);
-    await expect(client.query("SELECT * FROM Preferences", "70&x=1")).rejects.toThrow(/minorversion must be digits/);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await new QuickBooksClient(tokens, sandbox).query("SELECT * FROM Preferences");
+    expect(minor(0)).toBe(MINOR_VERSION);
   });
 });
 

@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { liveTarget, loadLiveTarget, shapeOf, shapesDiffer, vendorcheckKey } from "./target";
+import { liveTarget, loadLiveTarget, vendorcheckKey } from "./target";
 
 const env = { CHECKIN_ENV: "dev", QBO_SANDBOX_REALM_ALLOWED: "123", QBO_DEV_CLIENT_ID: "dev-keys" };
 const answer = { accessToken: "secret-token", expiresAt: 1, realmId: "123", clientId: "dev-keys" };
@@ -42,18 +42,5 @@ describe("liveTarget", () => {
 describe("vendorcheckKey", () => {
   it("keys a case under the vendorcheck lane", () => {
     expect(vendorcheckKey("42", "deposit")).toBe("vendorcheck:42-deposit");
-  });
-});
-
-describe("shapeOf", () => {
-  it("collects key paths, merging array elements", () => {
-    expect([...shapeOf({ a: { b: 1 }, c: [{ d: 1 }, { e: 2 }] })].sort()).toEqual(["a", "a.b", "c", "c[].d", "c[].e"]);
-    expect(shapeOf(null).size).toBe(0);
-  });
-
-  it("tells two shapes apart", () => {
-    expect(shapesDiffer(shapeOf({ a: 1 }), shapeOf({ a: 2 }))).toBe(false);
-    expect(shapesDiffer(shapeOf({ a: 1 }), shapeOf({ a: 1, b: 1 }))).toBe(true);
-    expect(shapesDiffer(shapeOf({ a: 1, c: 1 }), shapeOf({ a: 1, b: 1 }))).toBe(true);
   });
 });
