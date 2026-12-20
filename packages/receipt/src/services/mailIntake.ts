@@ -885,12 +885,13 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
    * Deferred items, oldest first, inside the run's receipt cap. A retry refused by the daily limit
    * spends no cap and no OCR call, and that sender's other deferred items wait for the next run;
    * the org-wide limit stops every retry for the run.
-   * A sender who is no longer a submitter has their items held for finance.
+   * A sender who is no longer a submitter has their items held for finance. A file whose stored
+   * copy is gone is refused, and its message's reply names it.
    */
   async function retryDeferred(): Promise<void> {
     const rows = await db.receiptMailItem.findMany({
       where: { orgId, status: ReceiptMailItemStatus.deferred },
-      select: { id: true, senderAddress: true },
+      select: { id: true, senderAddress: true, gmailMessageId: true },
       orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
     });
     const limited = new Set<string>();
@@ -909,6 +910,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
         if (!fileBlob) {
           counts.failed++;
           console.error("[receipt] a deferred mail item's file is missing");
+          await refuseLost(row.id, row.gmailMessageId);
           continue;
         }
         await intakeDeferred({ ...item, fileBlob, mimeType: item.mimeType }, sender, { uploadLimits: true, deadline: deadlines.read });
@@ -923,6 +925,21 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
         }
       }
     }
+  }
+
+  /** Refuses a deferred item whose file can never be read, and adds it to its message's reply unless the sender's copy has gone. */
+  async function refuseLost(id: number, gmailMessageId: string): Promise<void> {
+    const refusal: MailRefusal = { file: "an attachment", reason: "lost" };
+    await db.$transaction(async (tx) => {
+      const moved = await tx.receiptMailItem.updateMany({ where: { id, status: ReceiptMailItemStatus.deferred }, data: { status: ReceiptMailItemStatus.refused, refusal: { ...refusal } } });
+      if (moved.count === 0) return;
+      const row = await tx.receiptMailReply.findUnique({ where: { gmailMessageId }, select: { refusals: true, senderSentAt: true, refusalSentAt: true, claimedAt: true, doneAt: true } });
+      if (!row || row.senderSentAt || row.refusalSentAt || (row.claimedAt && !row.doneAt)) return;
+      const known = row.refusals as unknown as MailRefusal[];
+      if (known.some(sameRefusal(refusal))) return;
+      const refusals = [...known, refusal] as unknown as Prisma.InputJsonValue;
+      await tx.receiptMailReply.update({ where: { gmailMessageId }, data: { refusals } });
+    });
   }
 
   return { orgId, counts, deadlines, capped, outOfTime, stored, holdsSpent, readMessage, retryDeferred };
