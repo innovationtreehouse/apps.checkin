@@ -2009,12 +2009,18 @@ defineOutbound({
     // History, profile, list and get requests only: the stored history ID ('internal'),
     // a date-window query string and message ids. Mail read back is tiered by the
     // receipt models that store it.
+    // createGmailProbe, used only by the vendor live checks (packages/receipt/live/),
+    // also lists label ids and sends one label change naming no label, which a
+    // gmail.readonly token is refused and which changes nothing if allowed. Its token
+    // check goes to oauth2.googleapis.com under gmail.oauth.
     tiers: ['internal'],
 });
 
 defineOutbound({
     surface: 'gmail.oauth',
-    // gmail-refresher-function/src/oauth.ts → accounts.google.com, oauth2.googleapis.com.
+    // gmail-refresher-function/src/oauth.ts → accounts.google.com, oauth2.googleapis.com;
+    // packages/receipt/src/lib/gmail.ts → oauth2.googleapis.com/tokeninfo (the vendor
+    // live checks' scope check: an access token only).
     // The app's client credentials, an authorization code or a refresh token; no model
     // data. The consent URL also carries the mailbox address as login_hint: the org's
     // own mailbox, named by the operator running consent, not a model field, so no tier.
