@@ -6,7 +6,7 @@ import { recordAudit, systemActor, type AuditActor } from "@/lib/auditActor";
 import { lockOrderReversal } from "@/lib/finance/reconcile/exceptions";
 import { jsonField } from "@/lib/membership/checkStanding";
 import { healOwners, lockHealOwner, type HealOwner } from "@/lib/membership/healOwners";
-import { scanPaymentDrift, type PaymentFinding } from "@/lib/membership/paymentDrift";
+import { scanPaymentDrift, type PaymentFinding, type PaymentRow } from "@/lib/membership/paymentDrift";
 import { writtenSince } from "@/lib/membership/signingDrift";
 import {
     changePlanRequestKind, closePlanRequest, lockOpenPlanRequests, lockPaymentRows, markPayingRowRefundOwed, openPlanRequest,
@@ -23,13 +23,17 @@ import type { PaymentDriftClass } from "@/lib/lifecycleDriftClasses";
  * and the request's kind. An application with a row the Board must settle is left alone.
  * The backfill's refund and leftover-order rules also run, on every run, for applications
  * the report does not flag: a refund old code recorded on an unrecorded payment changes
- * nothing the report compares.
+ * nothing the report compares. Before all of these, and even on an application the Board
+ * must settle, a certified payment and an approved request with no link between them are
+ * linked when each is the only one of its kind on the application.
  */
 
 const ACTOR = systemActor(RECONCILE_ACTOR);
 const STORE_REFUND_ACTOR = "webhook:shopify-refund";
 
 const HEALED: ReadonlySet<PaymentDriftClass> = new Set(["payment-paid-at", "payment-refund-owed-at", "payment-plan-request"]);
+/** Classes the link of a certified payment to its approved request clears. */
+const LINKED: ReadonlySet<PaymentDriftClass> = new Set(["payment-grant-as-certified", "payment-approval-unlinked"]);
 const BOARD_SETTLES: ReadonlySet<PaymentDriftClass | "info-settle-in-flight"> = new Set([
     "payment-order-on-two-rows", "payment-missing-year-or-time", "payment-grant-as-certified", "payment-two-paying-rows",
 ]);
@@ -44,6 +48,11 @@ export type PaymentHealSummary = {
 };
 
 const isHealed = (f: PaymentFinding): f is PaymentFinding & { cls: PaymentDriftClass } => f.cls !== "info-settle-in-flight" && HEALED.has(f.cls);
+const isLinked = (f: PaymentFinding): f is PaymentFinding & { cls: PaymentDriftClass } => f.cls !== "info-settle-in-flight" && LINKED.has(f.cls);
+const isCleared = (f: PaymentFinding): f is PaymentFinding & { cls: PaymentDriftClass } => isHealed(f) || isLinked(f);
+
+/** Applications with a finding the link may clear, by ascending id. */
+const linkCandidates = (findings: PaymentFinding[]) => [...new Set(findings.filter(isLinked).flatMap((f) => f.processIds))].sort((a, b) => a - b);
 
 /** Applications the findings name that have a row the Board must settle. */
 const boardHeld = (findings: PaymentFinding[]) => new Set(findings.filter((f) => BOARD_SETTLES.has(f.cls)).flatMap((f) => f.processIds));
@@ -58,7 +67,8 @@ export async function healPaymentDrift(now: Date = new Date()): Promise<PaymentH
     const flagged = findings.filter((f) => isHealed(f) && !f.processIds.some((id) => held.has(id)));
     const unrecorded = await unrecordedRefunds(prisma, now);
     const summary: PaymentHealSummary = { healed: {}, refundRows: 0, failed: [] };
-    for (const owner of await healOwners([...flagged.flatMap((f) => f.processIds), ...unrecorded.filter((id) => !held.has(id))])) {
+    const owners = await healOwners([...flagged.flatMap((f) => f.processIds), ...unrecorded.filter((id) => !held.has(id)), ...linkCandidates(findings)]);
+    for (const owner of owners) {
         try {
             const { classes, refundRows } = await healOwner(owner, held, now);
             for (const cls of classes) summary.healed[cls] = (summary.healed[cls] ?? 0) + 1;
@@ -115,7 +125,16 @@ async function healOwner(owner: HealOwner, held: Set<number>, now: Date): Promis
     return prisma.$transaction(async (tx) => {
         const { ids } = await lockHealOwner(tx, owner);
         // Re-read under the locks: only what the report still finds is healed.
-        const found = await scanPaymentDrift(tx, now, ids);
+        const before = await scanPaymentDrift(tx, now, ids);
+        const writes = new Map<number, Prisma.InputJsonObject[]>();
+        for (const id of linkCandidates(before)) {
+            await lockOpenPlanRequests(tx, id);
+            await lockPaymentRows(tx, id);
+            const link = await linkUnlinkedPair(tx, id);
+            if (link) writes.set(id, [link]);
+        }
+        // A link takes no Board hold off until the next run's report.
+        const found = writes.size === 0 ? before : await scanPaymentDrift(tx, now, ids);
         const heldHere = new Set([...held, ...boardHeld(found)]);
         const flagged = [...found.filter(isHealed).flatMap((f) => f.processIds), ...await unrecordedRefunds(tx, now, ids)];
         const due = [...new Set(flagged)].filter((id) => !heldHere.has(id)).sort((a, b) => a - b);
@@ -124,14 +143,14 @@ async function healOwner(owner: HealOwner, held: Set<number>, now: Date): Promis
             await lockPaymentRows(tx, id);
         }
 
-        const writes = new Map<number, Prisma.InputJsonObject[]>();
-        for (const id of due) writes.set(id, await healApplication(tx, id, now));
+        for (const id of due) writes.set(id, [...(writes.get(id) ?? []), ...await healApplication(tx, id, now)]);
 
-        const left = new Set((await scanPaymentDrift(tx, now, ids)).map((f) => `${f.processIds.join(",")}|${f.cls}`));
+        const identity = (f: PaymentFinding) => `${f.key}|${f.cls}`;
+        const left = new Set((await scanPaymentDrift(tx, now, ids)).map(identity));
         const classes: PaymentDriftClass[] = [];
         let refundRows = 0;
-        for (const id of due) {
-            const fixed = found.filter(isHealed).filter((f) => f.processIds.includes(id) && !left.has(`${f.processIds.join(",")}|${f.cls}`)).map((f) => f.cls);
+        for (const id of [...writes.keys()].sort((a, b) => a - b)) {
+            const fixed = [...new Set(before.filter(isCleared).filter((f) => f.processIds.includes(id) && !left.has(identity(f))).map((f) => f.cls))];
             const done = writes.get(id) ?? [];
             if (done.length === 0) continue;
             await recordAudit(tx, ACTOR, { action: "EDIT", tableName: "OrgMembershipProcess", affectedEntityId: id, newData: { healed: fixed, writes: done } });
@@ -351,6 +370,39 @@ async function healApplication(tx: TxClient, id: number, now: Date): Promise<Pri
         writes.push({ step: "plan-request-kind", request: open.id, kind: app.scholarshipRequestKind });
     }
     return writes;
+}
+
+/** A payment row as the link of an unlinked pair reads it. */
+export type LinkablePayment = Pick<PaymentRow, "id" | "kind" | "paying" | "planRequestId" | "refundSource">;
+
+/**
+ * The certified payment and approved request to link on one application: its only
+ * certified payment with no request, while paying and unrefunded, and its only approved
+ * request no payment row names. Null for any other shape.
+ */
+export function unlinkedPair(
+    payments: readonly LinkablePayment[], approvedIds: readonly number[], namedIds: ReadonlySet<number>,
+): { paymentId: number; requestId: number } | null {
+    const certified = payments.filter((p) => p.kind === "PLAN_CERTIFIED" && p.planRequestId === null);
+    const unnamed = approvedIds.filter((id) => !namedIds.has(id));
+    if (certified.length !== 1 || unnamed.length !== 1) return null;
+    const [row] = certified;
+    if (!row.paying || row.refundSource !== null) return null;
+    return { paymentId: row.id, requestId: unnamed[0] };
+}
+
+/** Links the application's unlinked pair, if it has one, and returns what it wrote. */
+async function linkUnlinkedPair(tx: TxClient, processId: number): Promise<Prisma.InputJsonObject | null> {
+    const payments = await tx.membershipPayment.findMany({
+        where: { processId },
+        select: { id: true, kind: true, paying: true, planRequestId: true, refundSource: true },
+    });
+    const approvedIds = (await tx.paymentPlanRequest.findMany({ where: { processId, outcome: "APPROVED" }, select: { id: true } })).map((r) => r.id);
+    const named = await tx.membershipPayment.findMany({ where: { planRequestId: { in: approvedIds } }, select: { planRequestId: true } });
+    const pair = unlinkedPair(payments, approvedIds, new Set(named.flatMap((p) => (p.planRequestId === null ? [] : [p.planRequestId]))));
+    if (pair === null) return null;
+    await tx.membershipPayment.update({ where: { id: pair.paymentId }, data: { planRequestId: pair.requestId } });
+    return { step: "link-plan-request", payment: pair.paymentId, request: pair.requestId };
 }
 
 /** The approved request an approval settle pays through: the open request it closes, or the one already closed at that time. */
