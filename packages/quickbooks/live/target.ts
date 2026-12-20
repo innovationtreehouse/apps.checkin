@@ -51,23 +51,3 @@ export const RUN = process.env.GITHUB_RUN_ID ?? `local${Date.now()}`;
 export function vendorcheckKey(run: string, testCase: string): string {
   return qbKey("vendorcheck", `${run}-${testCase}`);
 }
-
-/** Every key path in a JSON value, array elements merged, for telling two answers' shapes apart. */
-export function shapeOf(value: unknown, prefix = ""): Set<string> {
-  const out = new Set<string>();
-  if (Array.isArray(value)) {
-    for (const item of value) for (const p of shapeOf(item, `${prefix}[]`)) out.add(p);
-  } else if (typeof value === "object" && value !== null) {
-    for (const [k, v] of Object.entries(value)) {
-      const path = prefix ? `${prefix}.${k}` : k;
-      out.add(path);
-      for (const p of shapeOf(v, path)) out.add(p);
-    }
-  }
-  return out;
-}
-
-/** Whether two key-path sets differ. */
-export function shapesDiffer(a: Set<string>, b: Set<string>): boolean {
-  return a.size !== b.size || [...a].some((p) => !b.has(p));
-}

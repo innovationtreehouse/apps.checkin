@@ -13,7 +13,7 @@ const register = parseRegister(
         '| SHOP-01 | Version served as itself. | `client.ts` | `canary.shopify-live.ts` |',
         '| SHOP-03 | Keyed resend applies once. | `stock.ts` | `idempotency.shopify-live.ts` |',
         '| SHOP-04 | Key kept 24 h \\| docs. | `stock.ts` | unchecked: needs a 24-hour wait |',
-        '| QBO-01 | Sandbox only. | `qbo.ts` | `x.qbo-live.ts` |',
+        '| QBO-03 | Sandbox only. | `qbo.ts` | `x.qbo-live.ts` |',
     ].join('\n'),
 );
 const run = { url: 'https://run', sha: 'abc' };
@@ -68,7 +68,7 @@ test('a skipped vendor closes its own issues only', () => {
     const open = new Map([
         [failingTitle('SHOP-01'), 1],
         [couldNotRunTitle('shopify'), 2],
-        [failingTitle('QBO-01'), 3],
+        [failingTitle('QBO-03'), 3],
     ]);
     const actions = plan({ register, run, open, vendors: { shopify: { result: 'skipped', report: null, previous: [] } } });
     assert.deepEqual(kinds(actions), [`close ${failingTitle('SHOP-01')}`, `close ${couldNotRunTitle('shopify')}`]);
