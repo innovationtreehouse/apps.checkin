@@ -350,9 +350,6 @@ export class QuickBooksClient {
     return this.realm.env;
   }
 
-  /** intuit_tid of the most recent API response — quote it when contacting Intuit support. */
-  lastTid: string | null = null;
-
   /** `pacer` defaults to the process's shared one; only a test passes its own. */
   constructor(tokens: AccessTokenSource, realm: QboRealm, private readonly pacer: Pacer = qbPacer) {
     assertRealmAllowed(realm);
@@ -365,11 +362,16 @@ export class QuickBooksClient {
    * An expired token is an error for the caller to retry; the client never refreshes.
    */
   async query<T>(sql: string): Promise<T[]> {
+    return (await this.queryWithTid<T>(sql)).rows;
+  }
+
+  /** A query's rows with its own response's intuit_tid. */
+  private async queryWithTid<T>(sql: string): Promise<{ rows: T[]; tid: string | null }> {
     const url = `${apiBase(this.realm.env)}/v3/company/${this.realm.realmId}/query?query=${encodeURIComponent(sql)}&minorversion=${MINOR_VERSION}`;
-    const body = (await this.send("query", url, {})) as { QueryResponse?: Record<string, T[]> };
-    const resp = body.QueryResponse ?? {};
+    const { body, tid } = await this.send("query", url, {});
+    const resp = (body as { QueryResponse?: Record<string, T[]> }).QueryResponse ?? {};
     const key = Object.keys(resp).find((k) => Array.isArray(resp[k]));
-    return key ? resp[key] : [];
+    return { rows: key ? resp[key] : [], tid };
   }
 
   private async paged<T>(select: string): Promise<T[]> {
@@ -441,8 +443,8 @@ export class QuickBooksClient {
 
   /** The books closing date (YYYY-MM-DD), or null when finance has set none (absent, null or empty). Throws when the read fails. */
   async bookCloseDate(): Promise<string | null> {
-    const [prefs] = await this.query<QboPreferences>("SELECT * FROM Preferences");
-    if (!prefs) throw new Error(`QBO Preferences read returned nothing (intuit_tid=${this.lastTid})`);
+    const { rows: [prefs], tid } = await this.queryWithTid<QboPreferences>("SELECT * FROM Preferences");
+    if (!prefs) throw new Error(`QBO Preferences read returned nothing (intuit_tid=${tid})`);
     const date = prefs.AccountingInfoPrefs?.BookCloseDate;
     if (!date) return null;
     parseDate(date);
@@ -531,9 +533,10 @@ export class QuickBooksClient {
    * One QBO request through the shared pacer, with a timeout. A 429 starts the pacer's pause and
    * the request is tried once more after it; a second 429 throws QboThrottledError. An error names
    * the status, intuit_tid and QBO fault codes only; the fault text, which can echo names and
-   * memos, rides as a FaultText that never prints.
+   * memos, rides as a FaultText that never prints. Returns the body with this response's intuit_tid,
+   * Intuit's per-request trace id for support.
    */
-  private async send(what: string, url: string, init: { method?: "POST"; body?: string }): Promise<unknown> {
+  private async send(what: string, url: string, init: { method?: "POST"; body?: string }): Promise<{ body: unknown; tid: string | null }> {
     const token = await this.tokens.current();
     const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
     if (init.body !== undefined) headers["Content-Type"] = "application/json";
@@ -546,21 +549,20 @@ export class QuickBooksClient {
         } catch (e) {
           throw new KindedError("system", `QBO ${what} failed: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
         }
-        // intuit_tid is Intuit's per-request trace id — capture it for support/debugging every call.
-        this.lastTid = res.headers.get("intuit_tid");
+        const tid = res.headers.get("intuit_tid");
         if (res.status === 429) {
           const resumeAt = this.pacer.throttle(res.headers.get("Retry-After"));
-          console.warn("[quickbooks] qb_throttled", { operation: what, resumeAt: resumeAt.toISOString(), requestId: this.lastTid });
+          console.warn("[quickbooks] qb_throttled", { operation: what, resumeAt: resumeAt.toISOString(), requestId: tid });
           if (attempt === 1) continue;
-          throw new QboThrottledError(`QBO ${what} failed 429 (intuit_tid=${this.lastTid})`, this.lastTid, resumeAt);
+          throw new QboThrottledError(`QBO ${what} failed 429 (intuit_tid=${tid})`, tid, resumeAt);
         }
         if (!res.ok) {
           const { codes, text } = await faultOf(res);
           const lane = new URL(url).searchParams.get("requestid")?.split(":")[0] ?? null;
-          console.warn("[quickbooks] request failed", { lane, operation: what, status: res.status, codes, requestId: this.lastTid });
-          throw new QboRequestError(`QBO ${what} failed ${res.status} (intuit_tid=${this.lastTid})`, res.status, this.lastTid, codes, text);
+          console.warn("[quickbooks] request failed", { lane, operation: what, status: res.status, codes, requestId: tid });
+          throw new QboRequestError(`QBO ${what} failed ${res.status} (intuit_tid=${tid})`, res.status, tid, codes, text);
         }
-        return await res.json();
+        return { body: await res.json(), tid };
       } finally {
         done();
       }
@@ -590,9 +592,9 @@ export class QuickBooksClient {
   /** The package's one QuickBooks POST; every caller checks the body first. */
   private async sendCreate(entity: string, body: Record<string, unknown>, query: string): Promise<{ Id: string }> {
     const url = `${apiBase(this.realm.env)}/v3/company/${this.realm.realmId}/${entity.toLowerCase()}?minorversion=${MINOR_VERSION}${query}`;
-    const res = await this.send(`create ${entity}`, url, { method: "POST", body: JSON.stringify(body) });
+    const { body: res, tid } = await this.send(`create ${entity}`, url, { method: "POST", body: JSON.stringify(body) });
     const created = (res as Record<string, { Id?: string } | undefined>)[entity];
-    if (!created?.Id) throw new Error(`QBO create ${entity} returned no Id (intuit_tid=${this.lastTid})`);
+    if (!created?.Id) throw new Error(`QBO create ${entity} returned no Id (intuit_tid=${tid})`);
     return { Id: created.Id };
   }
 

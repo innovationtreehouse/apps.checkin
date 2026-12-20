@@ -3,6 +3,7 @@ import { kindOf } from "@checkin/component-kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_WINDOW_DAYS, MINOR_VERSION, QboRequestError, QuickBooksClient, assertRealmAllowed, qboDate, qboRealmFromEnv, qboString } from "../client";
 import { FAULT_TEXT_REDACTED } from "../faultText";
+import { Pacer } from "../pacer";
 import type { AccessTokenSource } from "../types";
 
 const tokens: AccessTokenSource = { current: async () => "tok" };
@@ -88,6 +89,31 @@ describe("QuickBooksClient", () => {
     await expect(new QuickBooksClient(tokens, sandbox).billsBetween("2025-01-01", "2025-01-02")).rejects.toThrow(
       /401 \(intuit_tid=t9\)/,
     );
+  });
+
+  it("names each failed request's own intuit_tid while another request answers meanwhile", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const slowFault = new ReadableStream<Uint8Array>({
+      async start(c) {
+        await gate;
+        c.enqueue(new TextEncoder().encode("bad"));
+        c.close();
+      },
+    });
+    fetchMock.mockResolvedValueOnce(new Response(slowFault, { status: 400, headers: { intuit_tid: "tid-a" } }));
+    respond("Customer", []);
+    const client = new QuickBooksClient(tokens, sandbox, new Pacer({ perSecond: 100 }));
+    const failing = client.query("SELECT * FROM Customer");
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await client.query("SELECT * FROM Customer");
+    release();
+    await expect(failing).rejects.toThrow(/intuit_tid=tid-a/);
+  });
+
+  it("names the Preferences read's own intuit_tid when it returns nothing", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ QueryResponse: {} }), { headers: { intuit_tid: "tid-p" } }));
+    await expect(new QuickBooksClient(tokens, sandbox).bookCloseDate()).rejects.toThrow(/intuit_tid=tid-p/);
   });
 
   it.each([
