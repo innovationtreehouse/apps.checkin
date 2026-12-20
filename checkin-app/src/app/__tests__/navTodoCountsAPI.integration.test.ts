@@ -16,7 +16,7 @@ import { GET } from '@/app/api/nav/todo-counts/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
-import { CRON_STALE_AFTER_MS, getCronJobStatuses } from '@/lib/cronRuns';
+import { getCronJobStatuses } from '@/lib/cronRuns';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
@@ -453,6 +453,22 @@ describe('Nav todo-counts API', () => {
     // finish its work.
     describe('unhealthy cron jobs', () => {
         const JOB = `nav-badge-${TAG}`;
+        // Due daily at midnight UTC, so a success 49 hours old is late.
+        const LATE_MS = 49 * 60 * 60 * 1000;
+        const prevSchedules = process.env.CRON_SCHEDULES;
+        // Scheduled only once `before` is counted, so the job's never-run lateness stays out of the baseline.
+        const schedule = () => {
+            process.env.CRON_SCHEDULES = JSON.stringify([{ job: JOB, schedule: 'cron(0 0 * * ? *)', timezone: 'UTC' }]);
+        };
+
+        beforeEach(() => {
+            delete process.env.CRON_SCHEDULES;
+        });
+
+        afterAll(() => {
+            if (prevSchedules === undefined) delete process.env.CRON_SCHEDULES;
+            else process.env.CRON_SCHEDULES = prevSchedules;
+        });
 
         const unhealthyCount = async (user: object) => {
             const res = await callAs(user);
@@ -471,6 +487,7 @@ describe('Nav todo-counts API', () => {
 
         it('a recent success does not count', async () => {
             const before = (await unhealthyCount(board()))!;
+            schedule();
             await prisma.cronRunLog.create({
                 data: { job: JOB, startedAt: new Date(), finishedAt: new Date(), success: true },
             });
@@ -482,6 +499,7 @@ describe('Nav todo-counts API', () => {
         // that ran last night read as stopped, and must not go unreported either.
         it('a completed-but-unclean run raises the count without ever going stale', async () => {
             const before = (await unhealthyCount(board()))!;
+            schedule();
             await prisma.cronRunLog.create({
                 data: { job: JOB, startedAt: new Date(), finishedAt: new Date(), success: true, error: '1 item(s) failed' },
             });
@@ -496,7 +514,8 @@ describe('Nav todo-counts API', () => {
 
         it('a job whose last success is older than the threshold raises the count', async () => {
             const before = (await unhealthyCount(board()))!;
-            const long = new Date(Date.now() - (CRON_STALE_AFTER_MS + 60 * 60 * 1000));
+            schedule();
+            const long = new Date(Date.now() - LATE_MS);
             await prisma.cronRunLog.create({
                 data: { job: JOB, startedAt: long, finishedAt: long, success: true },
             });
@@ -506,7 +525,8 @@ describe('Nav todo-counts API', () => {
 
         it('failed runs do not refresh a stale job — only a success clears it', async () => {
             const before = (await unhealthyCount(board()))!;
-            const long = new Date(Date.now() - (CRON_STALE_AFTER_MS + 60 * 60 * 1000));
+            schedule();
+            const long = new Date(Date.now() - LATE_MS);
             await prisma.cronRunLog.createMany({
                 data: [
                     { job: JOB, startedAt: long, finishedAt: long, success: true },
@@ -518,7 +538,8 @@ describe('Nav todo-counts API', () => {
         });
 
         it('a non-board, non-admin caller gets no count at all', async () => {
-            const long = new Date(Date.now() - (CRON_STALE_AFTER_MS + 60 * 60 * 1000));
+            schedule();
+            const long = new Date(Date.now() - LATE_MS);
             await prisma.cronRunLog.create({
                 data: { job: JOB, startedAt: long, finishedAt: long, success: true },
             });

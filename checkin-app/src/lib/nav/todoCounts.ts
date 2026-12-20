@@ -112,8 +112,8 @@ export type TodoCounts = {
     // Status nav badge; the full detail lives at /api/system-status/config-health.
     // `openIssues` = failing system-config checks (e.g. Zoho e-sign unconfigured) —
     // synchronous env presence checks, see lib/configHealth.ts.
-    // `unhealthyCronJobs` = cron sweeps that have stopped running (no completed run
-    // inside CRON_STALE_AFTER_MS) OR whose latest run could not process every row.
+    // `unhealthyCronJobs` = cron sweeps that are late against their CRON_SCHEDULES
+    // entry OR whose latest run could not process every row.
     // Both mean "go look at Scheduled Jobs"; the panel says which. Computed here
     // rather than in getConfigHealth() because it needs a DB read and that function
     // is deliberately synchronous. See lib/cronRuns.ts.
