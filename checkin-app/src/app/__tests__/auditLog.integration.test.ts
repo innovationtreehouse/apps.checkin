@@ -35,10 +35,13 @@ jest.mock('next-auth/next', () => ({
 }));
 // Mock Notifications to avoid external calls
 jest.mock('@/lib/notifications', () => ({
-    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
-    notifyRoleChanges: jest.fn().mockResolvedValue(undefined),
-    notifyCoreVolunteerChange: jest.fn().mockResolvedValue(undefined),
     sendNotification: jest.fn()
+}));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
 }));
 
 describe('AuditLog Integration Tests', () => {

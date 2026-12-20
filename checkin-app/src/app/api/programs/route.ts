@@ -4,7 +4,8 @@ import { withAuth } from "@/lib/auth";
 import { ApiResponseError, handler } from "@/security/handler";
 import type { AuthenticatedUser } from "@/types/auth";
 import prisma from "@/lib/prisma";
-import { sendNotification } from "@/lib/notifications";
+import { enqueueNewProgramLeader } from "@/lib/changeNotices";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { createClaimantProduct, createShopifySingleVariantProgram, programProductHandle } from "@/lib/shopify/products";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
@@ -30,7 +31,7 @@ import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTri
 import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
-import { copyPriceRefusal, copyVolunteers, countLapsedChecks, notifyCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
+import { copyPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 
@@ -277,7 +278,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         const basePriceCents = nonOrgMemberCents;
 
         // The row commits before any store product exists, so a create refused as a duplicate name leaves nothing in Shopify.
-        const { created: createdProgram, ackIds: copyAckIds } = await prisma.$transaction(async (tx) => {
+        const { created: createdProgram, ackIds: copyAckIds, emails } = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholdsOf(tx, [mentorId, ...copiedVolunteers.map((v) => v.personId)]);
             const created = await tx.program.create({
                 data: {
@@ -306,13 +307,14 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
                 newData: copySource ? { ...created, copiedFromProgramId: copySource.id } : created
             });
             const ackIds = await copyVolunteers(tx, created.id, copiedVolunteers, auth.user.id, body.acknowledgeCheck === true, today);
-            return { created, ackIds };
+            const emails = [...await enqueueNewProgramLeader(tx, created), ...await enqueueCopiedCoreVolunteers(tx, created, copiedVolunteers)];
+            return { created, ackIds, emails };
         });
         newProgram = createdProgram;
         await openPersonAgreementOnEngage(mentorId);
         for (const v of copiedVolunteers) await openPersonAgreementOnEngage(v.personId);
         for (const ackId of copyAckIds) await emailAfterAssignment([ackId], auth.user.id);
-        await notifyCopiedCoreVolunteers(createdProgram, copiedVolunteers);
+        await deliverOutbox(emails);
 
         // Stable handles, so a Sync to Shopify run after a failure here finds these products instead of minting twice.
         if (basePriceCents && basePriceCents > 0) {
@@ -333,10 +335,6 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
                     return updated;
                 });
             }
-        }
-
-        if (newProgram.leadMentorId) {
-            await sendNotification(newProgram.leadMentorId, 'PROGRAM_ASSIGNMENT', { programName: newProgram.name, programId: newProgram.id });
         }
 
         // A new capped variant starts sold out (0 available); lift it to capacity.

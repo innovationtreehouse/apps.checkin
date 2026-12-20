@@ -11,7 +11,7 @@
  */
 
 import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
-import { sendNotification } from '@/lib/notifications';
+import { enqueueNewProgramLeader } from '@/lib/changeNotices';
 import { POST } from '@/app/api/programs/route';
 import { getServerSession } from 'next-auth/next';
 import { formatDateOnly } from '@/lib/time';
@@ -38,9 +38,11 @@ jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 
-jest.mock('@/lib/notifications', () => ({ notifyCoreVolunteerChange: jest.fn().mockResolvedValue(undefined),
-    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
-    sendNotification: jest.fn().mockResolvedValue(undefined),
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
 }));
 
 jest.mock('@/lib/shopify/products', () => ({
@@ -145,10 +147,10 @@ describe('POST /api/programs — name', () => {
         expect(openPersonAgreementOnEngage).toHaveBeenCalledWith(7);
     });
 
-    it('sends the named leader the program-created email with its link', async () => {
+    it('writes the named leader\'s program-created email in the create\'s transaction', async () => {
         mockProgramCreate.mockImplementation(({ data }: { data: object }) => Promise.resolve({ id: 45, ...data }));
         expect((await post('Woodshop')).status).toBe(200);
-        expect(sendNotification).toHaveBeenCalledWith(7, 'PROGRAM_ASSIGNMENT', { programName: 'Woodshop', programId: 45 });
+        expect(enqueueNewProgramLeader).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 45, name: 'Woodshop', leadMentorId: 7 }));
     });
 
     it('writes the name key with the name', async () => {

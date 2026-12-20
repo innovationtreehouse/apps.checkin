@@ -24,10 +24,15 @@ jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 jest.mock('@/lib/notifications', () => ({
-    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     // route.ts's fire-without-await edge does `notifyNewProgramAnnounced(...).catch(...)`
     // — the mock must resolve so `.catch` is defined.
     notifyNewProgramAnnounced: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
 }));
 
 const PROGRAM_NAME_TAG = 'Announce Notify Test Program';

@@ -73,7 +73,8 @@ jest.mock('@/lib/roles', () => ({
     ...jest.requireActual('@/lib/roles'),
     setRoleFlag: jest.fn(),
 }));
-jest.mock('@/lib/notifications', () => ({ notifyRoleChanges: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/changeNotices', () => ({ enqueueRoleChanges: jest.fn().mockResolvedValue([31]) }));
+jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 
 import { authOptions, PERSONA_MINT_PROVIDER_ID, SESSION_EXPIRED, SESSION_MAX_AGE_SECONDS } from '@/lib/auth-options';
 import { FLAG_TO_KIND, type RoleFlag } from '@/lib/roles';
@@ -369,7 +370,8 @@ describe('jwt() callback — initial sign-in branch (user present)', () => {
         process.env.BOOTSTRAP_SYSADMINS = 'Boss@Example.com';
         let freshJwt!: JwtCallback;
         let freshSetRoleFlag!: jest.Mock;
-        let freshNotifyRoleChanges!: jest.Mock;
+        let freshEnqueueRoleChanges!: jest.Mock;
+        let freshDeliverOutbox!: jest.Mock;
         try {
             jest.isolateModules(() => {
                 // Fresh module registry so BOOTSTRAP_SYSADMINS is re-read from the env just set above.
@@ -384,8 +386,9 @@ describe('jwt() callback — initial sign-in branch (user present)', () => {
                 freshPrisma.personRole.count.mockResolvedValue(sysadmins);
                 freshPrisma.auditLog.count.mockResolvedValue(revocations);
                 freshSetRoleFlag = (jest.requireMock('@/lib/roles') as { setRoleFlag: jest.Mock }).setRoleFlag;
-                freshSetRoleFlag.mockResolvedValue({ changed: true, before: false, after: true, recallRequestIds: [] });
-                freshNotifyRoleChanges = (jest.requireMock('@/lib/notifications') as { notifyRoleChanges: jest.Mock }).notifyRoleChanges;
+                freshSetRoleFlag.mockResolvedValue({ changed: true, before: false, after: true, recallRequestIds: [], auditId: 55 });
+                freshEnqueueRoleChanges = (jest.requireMock('@/lib/changeNotices') as { enqueueRoleChanges: jest.Mock }).enqueueRoleChanges;
+                freshDeliverOutbox = (jest.requireMock('@/lib/emailOutbox') as { deliverOutbox: jest.Mock }).deliverOutbox;
                 freshJwt = (jest.requireActual('@/lib/auth-options') as typeof import('@/lib/auth-options')).authOptions.callbacks!.jwt!;
             });
 
@@ -395,14 +398,14 @@ describe('jwt() callback — initial sign-in branch (user present)', () => {
                 account: { provider: 'google' },
                 profile: { email_verified: true },
             } as unknown as Parameters<JwtCallback>[0])) as Record<string, unknown>;
-            return { result, setRoleFlag: freshSetRoleFlag, notifyRoleChanges: freshNotifyRoleChanges };
+            return { result, setRoleFlag: freshSetRoleFlag, enqueueRoleChanges: freshEnqueueRoleChanges, deliverOutbox: freshDeliverOutbox };
         } finally {
             process.env.BOOTSTRAP_SYSADMINS = prevEnv;
         }
     }
 
     it('promotes a BOOTSTRAP_SYSADMINS email to isSysadmin while no sysadmin exists', async () => {
-        const { result, setRoleFlag, notifyRoleChanges } = await bootstrapSignIn(0, 0);
+        const { result, setRoleFlag, enqueueRoleChanges, deliverOutbox } = await bootstrapSignIn(0, 0);
 
         // Env comparison is case-insensitive (BOOTSTRAP_SYSADMINS is lowercased on parse).
         // The bootstrap promotion routes through the same write choke point every role
@@ -416,14 +419,15 @@ describe('jwt() callback — initial sign-in branch (user present)', () => {
             { system: 'system:bootstrap-sysadmin' },
         );
         expect(result.isSysadmin).toBe(true);
-        expect(notifyRoleChanges).toHaveBeenCalledWith([{ personId: 7, flag: 'isSysadmin', on: true }]);
+        expect(enqueueRoleChanges).toHaveBeenCalledWith(expect.anything(), [{ personId: 7, flag: 'isSysadmin', on: true, changeId: 55 }]);
+        expect(deliverOutbox).toHaveBeenCalledWith([31]);
     });
 
     it('does not promote a BOOTSTRAP_SYSADMINS email once any sysadmin exists', async () => {
-        const { result, setRoleFlag, notifyRoleChanges } = await bootstrapSignIn(1, 0);
+        const { result, setRoleFlag, enqueueRoleChanges } = await bootstrapSignIn(1, 0);
 
         expect(setRoleFlag).not.toHaveBeenCalled();
-        expect(notifyRoleChanges).not.toHaveBeenCalled();
+        expect(enqueueRoleChanges).not.toHaveBeenCalled();
         expect(result.isSysadmin).toBe(false);
     });
 

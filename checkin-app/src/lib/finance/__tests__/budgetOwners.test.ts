@@ -23,6 +23,8 @@ import { unfinishedBucketUses as donationUses } from '@checkin/bulk-donation';
 import { unfinishedBucketUses as incomeUses } from '@checkin/income';
 import { emailAfterAssignment, gatePositionCheck } from '@/lib/membership/positionCheck';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
+import { deliverOutbox, enqueueToPerson, type PersonNotice } from '@/lib/emailOutbox';
+import type { TemplateKey } from '@/lib/email-templates/registry';
 
 const households: Record<number, number> = { 1: 10, 2: 10, 3: 20, 4: 30, 5: 40 };
 const buckets: Record<number, { isOrgLevel: boolean; ownerId: number | null; archivedAt?: Date }> = {
@@ -42,7 +44,12 @@ const people = [
 ];
 const tx = {
     person: { findFirst: jest.fn() },
-    budgetOwner: { create: jest.fn(), update: jest.fn(), findUnique: jest.fn() },
+    budgetOwner: {
+        create: jest.fn(),
+        update: jest.fn(),
+        findUnique: jest.fn(),
+        findUniqueOrThrow: jest.fn(({ where }: { where: { id: number } }) => Promise.resolve({ name: `Bucket ${where.id}`, ownerId: buckets[where.id]?.ownerId ?? null })),
+    },
     budgetOwnerTreasurer: { findUnique: jest.fn(), create: jest.fn(), delete: jest.fn() },
     auditLog: { create: jest.fn() },
     $queryRaw: jest.fn(),
@@ -60,6 +67,8 @@ jest.mock('@checkin/bulk-donation', () => ({ unfinishedBucketUses: jest.fn() }))
 jest.mock('@checkin/income', () => ({ unfinishedBucketUses: jest.fn() }));
 // The gate has its own integration tests; here it passes unless a test says otherwise.
 jest.mock('@/lib/membership/positionCheck', () => ({ gatePositionCheck: jest.fn(), emailAfterAssignment: jest.fn() }));
+jest.mock('@/lib/emailOutbox', () => ({ enqueueToPerson: jest.fn(), deliverOutbox: jest.fn() }));
+const mockTransaction = jest.fn((fn: (t: typeof tx) => Promise<unknown>) => fn(tx));
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
@@ -84,7 +93,7 @@ jest.mock('@/lib/prisma', () => ({
             },
         },
         quickBooksList: { findUnique: (args: unknown) => savedList(args) },
-        $transaction: (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
+        $transaction: (fn: (t: typeof tx) => Promise<unknown>) => mockTransaction(fn),
     },
 }));
 
@@ -96,6 +105,9 @@ beforeEach(() => {
     for (const read of [expenseUses, donationUses, incomeUses]) jest.mocked(read).mockResolvedValue([]);
     savedList.mockResolvedValue({ entries: COPY });
     jest.mocked(gatePositionCheck).mockResolvedValue(null);
+    tx.auditLog.create.mockResolvedValue({ id: 77 });
+    let nextEmail = 100;
+    jest.mocked(enqueueToPerson).mockImplementation(async () => nextEmail++);
 });
 
 // The copy of QuickBooks' Class list: 12 and 13 active, 14 inactive; 99 is not in it.
@@ -234,6 +246,74 @@ describe('the background-check gate', () => {
         await setBucketOwner(5, 9, 2);
         expect(gatePositionCheck).not.toHaveBeenCalled();
         expect(emailAfterAssignment).not.toHaveBeenCalled();
+    });
+});
+
+describe('telling both sides of a hand-over', () => {
+    const notices = () => jest.mocked(enqueueToPerson).mock.calls.map(([db, n]) => {
+        const notice = n as PersonNotice<TemplateKey>;
+        return { inTx: Object.is(db, tx), personId: notice.personId, key: notice.key, change: notice.change, idempotencyKey: notice.idempotencyKey, ctx: notice.ctx('Ada') };
+    });
+    const added = (personId: number, role: string, bucket: number) => ({
+        inTx: true, personId, key: 'finance.bucketApproverAdded', change: `now ${role} of bucket Bucket ${bucket}`,
+        idempotencyKey: `bucket-approver-added:${bucket}:${role === 'the owner' ? 'OWNER' : 'TREASURER'}:${personId}:77`,
+        ctx: { name: 'Ada', role, bucketName: `Bucket ${bucket}`, actionLink: expect.stringMatching(/\/budgets$/) },
+    });
+    const removed = (personId: number, role: string, bucket: number) => ({
+        inTx: true, personId, key: 'finance.bucketApproverRemoved', change: `no longer ${role} of bucket Bucket ${bucket}`,
+        idempotencyKey: `bucket-approver-removed:${bucket}:${role === 'the owner' ? 'OWNER' : 'TREASURER'}:${personId}:77`,
+        ctx: { name: 'Ada', role, bucketName: `Bucket ${bucket}` },
+    });
+
+    test('emails a newly named owner in the transaction, and sends after it commits', async () => {
+        await setBucketOwner(1, 7, 3);
+        expect(notices()).toEqual([added(3, 'the owner', 7)]);
+        expect(deliverOutbox).toHaveBeenCalledWith([100]);
+    });
+
+    test('emails the new owner and the replaced one, one email each', async () => {
+        await setBucketOwner(5, 9, 3);
+        expect(notices()).toEqual([added(3, 'the owner', 9), removed(2, 'the owner', 9)]);
+        expect(deliverOutbox).toHaveBeenCalledWith([100, 101]);
+    });
+
+    test('emails a cleared owner', async () => {
+        await setBucketOwner(5, 9, null);
+        expect(notices()).toEqual([removed(2, 'the owner', 9)]);
+    });
+
+    test('emails an added and a removed treasurer', async () => {
+        await setBucketTreasurer(1, 7, 3, true);
+        tx.budgetOwnerTreasurer.findUnique.mockResolvedValue({ personId: 3 });
+        await setBucketTreasurer(1, 7, 3, false);
+        expect(notices()).toEqual([added(3, 'a treasurer', 7), removed(3, 'a treasurer', 7)]);
+    });
+
+    test('emails nobody for an unchanged owner or treasurer', async () => {
+        await setBucketOwner(5, 9, 2);
+        await setBucketTreasurer(1, 7, 3, false);
+        expect(enqueueToPerson).not.toHaveBeenCalled();
+        expect(jest.mocked(deliverOutbox).mock.calls.flat(2)).toEqual([]);
+    });
+
+    test('emails nobody when the owner became the same person while the save waited for the lock', async () => {
+        tx.budgetOwner.findUniqueOrThrow.mockResolvedValueOnce({ name: 'Bucket 7', ownerId: 3 });
+        await setBucketOwner(1, 7, 3);
+        expect(tx.budgetOwner.update).not.toHaveBeenCalled();
+        expect(enqueueToPerson).not.toHaveBeenCalled();
+    });
+
+    test.each([
+        ['an owner change', () => setBucketOwner(5, 9, 3)],
+        ['a treasurer change', () => setBucketTreasurer(1, 7, 3, true)],
+    ])('sends nothing when %s rolls back after its emails are written', async (_label, save) => {
+        mockTransaction.mockImplementationOnce(async (fn) => {
+            await fn(tx);
+            throw new Error('commit failed');
+        });
+        await expect(save()).rejects.toThrow('commit failed');
+        expect(enqueueToPerson).toHaveBeenCalled();
+        expect(deliverOutbox).not.toHaveBeenCalled();
     });
 });
 

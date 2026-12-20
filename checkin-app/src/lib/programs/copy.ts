@@ -5,7 +5,7 @@ import { gatePositionCheck, lacksCurrentCheck } from "@/lib/membership/positionC
 import { isKnownAdult } from "@/lib/programAge";
 import { orgToday } from "@/lib/appSettings";
 import { personActor, recordAudit } from "@/lib/auditActor";
-import { notifyCoreVolunteerChange } from "@/lib/notifications";
+import { enqueueCoreVolunteerChange } from "@/lib/changeNotices";
 
 export const COPY_PRICE_REQUIRED = "Set the new program's price, or mark it free.";
 export const COPY_FREE_WITH_PRICE = "A free program has no price. Clear the prices or untick Free.";
@@ -102,9 +102,11 @@ export async function refuseCopiedVolunteers(actorId: number, source: CopySource
     return false;
 }
 
-/** Tells each copied core volunteer they are a core volunteer of the new program; call after the copy commits. */
-export async function notifyCopiedCoreVolunteers(program: { id: number; name: string }, volunteers: readonly CopiedVolunteer[]): Promise<void> {
-    for (const v of volunteers) if (v.isCore) await notifyCoreVolunteerChange(program, v.personId, true);
+/** Writes, in the copy's transaction, the email telling each copied core volunteer they are a core volunteer of the new program. */
+export async function enqueueCopiedCoreVolunteers(tx: TxClient, program: { id: number; name: string }, volunteers: readonly CopiedVolunteer[]): Promise<number[]> {
+    const ids: number[] = [];
+    for (const v of volunteers) if (v.isCore) ids.push(await enqueueCoreVolunteerChange(tx, program, v.personId, true, "copied"));
+    return ids;
 }
 
 /**

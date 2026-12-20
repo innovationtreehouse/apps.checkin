@@ -24,7 +24,7 @@ jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmai
 
 // The background-check notice, apart from the role and core-volunteer notices the same saves send.
 const checkEmails = () => jest.mocked(sendEmail).mock.calls.filter(([, subject]) => subject === REGISTRY['membership.positionNeedsCheck'].defaultSubject);
-const sentSubjects = () => jest.mocked(sendEmail).mock.calls.map(([to, subject]) => [to, subject]);
+const outboxSubjects = async (to: string | null) => (await prisma.emailOutbox.findMany({ where: { recipient: to ?? '' }, select: { subject: true } })).map((r) => r.subject);
 const TAG = 'position-check-volunteers';
 const DAY = 86_400_000;
 let restoreBoardSettings: () => Promise<void>;
@@ -66,6 +66,7 @@ const acks = (personId: number) => prisma.auditLog.findMany({ where: { tableName
 const row = (personId: number) => prisma.programVolunteer.findUnique({ where: { programId_personId: { programId, personId } } });
 
 async function wipe() {
+    await prisma.emailOutbox.deleteMany({ where: { recipient: { contains: TAG } } });
     const people = await prisma.person.findMany({ where: { email: { contains: TAG } }, select: { id: true, householdId: true } });
     const ids = people.map((p) => p.id);
     const ackIds = (await prisma.auditLog.findMany({ where: { tableName: 'BG_CHECK_ACKNOWLEDGED', affectedEntityId: { in: ids } }, select: { id: true } })).map((a) => a.id);
@@ -139,7 +140,7 @@ describe('making a volunteer core without a current check', () => {
         expect((await acks(v.id)).map((a) => a.newData)).toEqual([{ position: 'CORE_VOLUNTEER', programId }]);
         expect(checkEmails()).toHaveLength(1);
         expect(checkEmails()[0][2]).toContain(`Core volunteer for Robotics ${TAG}`);
-        expect(sentSubjects()).toContainEqual([v.email, `You are now a core volunteer for Robotics ${TAG}`]);
+        expect(await outboxSubjects(v.email)).toContain(`You are now a core volunteer for Robotics ${TAG}`);
     });
 
     it('asks nothing when they are already core, or when core is cleared', async () => {

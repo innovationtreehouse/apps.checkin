@@ -14,7 +14,8 @@ import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positi
 import { parsePersonId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
-import { notifyCoreVolunteerChange } from "@/lib/notifications";
+import { enqueueCoreVolunteerChange } from "@/lib/changeNotices";
+import { deliverOutbox } from "@/lib/emailOutbox";
 
 /** A ServiceError's answer, keeping its code so the picker can ask for the check acknowledgement. */
 function serviceErrorResponse(error: ServiceError) {
@@ -129,7 +130,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
             return apiError("Forbidden: Not authorized to remove volunteers", 403);
         }
 
-        const assignment = await prisma.$transaction(async (tx) => {
+        const { assignment, emails } = await prisma.$transaction(async (tx) => {
             const removed = await tx.programVolunteer.delete({
                 where: {
                     programId_personId: {
@@ -138,16 +139,17 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
                     }
                 }
             });
-            await recordAudit(tx, personActor(currentUserId), {
+            const audit = await recordAudit(tx, personActor(currentUserId), {
                 action: 'DELETE',
                 tableName: 'ProgramVolunteer',
                 affectedEntityId: personId,
                 secondaryAffectedEntity: programId,
                 oldData: removed
             });
-            return removed;
+            const emails = removed.isCore ? [await enqueueCoreVolunteerChange(tx, currentProgram, personId, false, audit.id)] : [];
+            return { assignment: removed, emails };
         });
-        if (assignment.isCore) await notifyCoreVolunteerChange(currentProgram, personId, false);
+        await deliverOutbox(emails);
 
         return NextResponse.json({ success: true, assignment });
     } catch (error) {
@@ -203,7 +205,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             }
         }
 
-        const { assignment, ackId, coreChanged } = await prisma.$transaction(async (tx) => {
+        const { assignment, ackId, emails } = await prisma.$transaction(async (tx) => {
             if (isCore) await lockLiveHouseholdsOf(tx, [personId]);
             const before = await tx.programVolunteer.findUnique({
                 where: { programId_personId: { programId, personId } },
@@ -220,7 +222,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
                     isCore
                 }
             });
-            await recordAudit(tx, personActor(currentUserId), {
+            const audit = await recordAudit(tx, personActor(currentUserId), {
                 action: 'EDIT',
                 tableName: 'ProgramVolunteer',
                 affectedEntityId: personId,
@@ -231,10 +233,12 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             const ackId = becameCore
                 ? await gatePositionCheck(tx, { personId, position: 'CORE_VOLUNTEER', programId, actorId: currentUserId, acknowledged: acknowledgeCheck === true, today })
                 : null;
-            return { assignment: updated, ackId, coreChanged: before !== null && before.isCore !== isCore };
+            const coreChanged = before !== null && before.isCore !== isCore;
+            const emails = coreChanged ? [await enqueueCoreVolunteerChange(tx, currentProgram, personId, isCore, audit.id)] : [];
+            return { assignment: updated, ackId, emails };
         });
         await emailAfterAssignment(ackId === null ? [] : [ackId], currentUserId);
-        if (coreChanged) await notifyCoreVolunteerChange(currentProgram, personId, isCore);
+        await deliverOutbox(emails);
 
         return NextResponse.json({ success: true, assignment });
     } catch (error) {

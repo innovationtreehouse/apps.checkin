@@ -24,7 +24,7 @@ jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmai
 
 // The background-check notice, apart from the role and core-volunteer notices the same saves send.
 const checkEmails = () => jest.mocked(sendEmail).mock.calls.filter(([, subject]) => subject === REGISTRY['membership.positionNeedsCheck'].defaultSubject);
-const sentSubjects = () => jest.mocked(sendEmail).mock.calls.map(([to, subject]) => [to, subject]);
+const outboxSubjects = async (to: string | null) => (await prisma.emailOutbox.findMany({ where: { recipient: to ?? '' }, select: { subject: true } })).map((r) => r.subject);
 const TAG = 'position-check-roles';
 const DAY = 86_400_000;
 let restoreBoardSettings: () => Promise<void>;
@@ -47,6 +47,7 @@ const holds = async (personId: number) => (await prisma.personRole.count({ where
 const dateOnly = (d: Date) => new Date(d.toISOString().slice(0, 10));
 
 async function wipe() {
+    await prisma.emailOutbox.deleteMany({ where: { recipient: { contains: TAG } } });
     const people = await prisma.person.findMany({ where: { email: { contains: TAG } }, select: { id: true, householdId: true } });
     const ids = people.map((p) => p.id);
     const ackIds = (await prisma.auditLog.findMany({ where: { tableName: 'BG_CHECK_ACKNOWLEDGED', affectedEntityId: { in: ids } }, select: { id: true } })).map((a) => a.id);
@@ -95,7 +96,7 @@ describe('a grantee without a current check', () => {
         expect(ack.timestamp).toBeInstanceOf(Date);
         expect(checkEmails()).toHaveLength(1);
         expect(checkEmails()[0][0]).toBe(grantee.email);
-        expect(sentSubjects()).toContainEqual([grantee.email, 'You now hold Keyholder']);
+        expect(await outboxSubjects(grantee.email)).toContain('You now hold Keyholder');
         expect(await checkEmailStuckItems()).not.toContainEqual(expect.objectContaining({ id: String(ack.id) }));
     });
 
@@ -105,7 +106,7 @@ describe('a grantee without a current check', () => {
 
         expect((await acks(grantee.id)).map((a) => (a.newData as { position: string }).position).sort()).toEqual(['KEYHOLDER', 'OPERATIONS']);
         expect(checkEmails()).toHaveLength(1);
-        expect(sentSubjects()).toEqual(expect.arrayContaining([[grantee.email, 'You now hold Keyholder'], [grantee.email, 'You now hold Operations']]));
+        expect(await outboxSubjects(grantee.email)).toEqual(expect.arrayContaining(['You now hold Keyholder', 'You now hold Operations']));
         const html = checkEmails()[0][2];
         expect(html).toContain('Keyholder');
         expect(html).toContain('Operations');

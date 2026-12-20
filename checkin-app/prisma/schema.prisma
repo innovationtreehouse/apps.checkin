@@ -2851,6 +2851,9 @@ model EmailOutbox {
   recipient         String
   /// @sensitivity:internal
   list              String?
+  /// The person a notice of a change is for; each send and Retry reads their address as it is then.
+  /// @sensitivity:internal
+  recipientPersonId Int?              @map("recipient_person_id")
   /// @sensitivity:personal
   subject           String
   /// @sensitivity:personal

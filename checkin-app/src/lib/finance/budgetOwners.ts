@@ -14,6 +14,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { emailAfterAssignment, gatePositionCheck, type Position } from "@/lib/membership/positionCheck";
 import { QUICKBOOKS_LIST_STALE, UPDATE_NOW_HINT } from "@checkin/quickbooks";
 import { DEV_SEED_CLASSES } from "@/lib/dev/linkNames";
+import { deliverOutbox, enqueueToPerson } from "@/lib/emailOutbox";
 
 // Budget-owner buckets and their approvers. FINANCE manages buckets;
 // the BOARD sets each bucket's owner and treasurers.
@@ -288,6 +289,18 @@ async function gateCheck(tx: TxClient, personId: number, position: Position, act
     }
 }
 
+const APPROVER_ROLE_TEXT: Record<ApproverRole, string> = { OWNER: "the owner", TREASURER: "a treasurer" };
+
+/** Writes, through `tx`, the email telling `personId` they became, or stopped being, an approver of the bucket; `changeId` is the change's audit row. */
+function enqueueApproverNotice(tx: TxClient, bucket: { id: number; name: string }, personId: number, role: ApproverRole, added: boolean, changeId: number): Promise<number> {
+    const roleText = APPROVER_ROLE_TEXT[role];
+    const change = `${added ? "now" : "no longer"} ${roleText} of bucket ${bucket.name}`;
+    const idempotencyKey = `bucket-approver-${added ? "added" : "removed"}:${bucket.id}:${role}:${personId}:${changeId}`;
+    return added
+        ? enqueueToPerson(tx, { personId, key: "finance.bucketApproverAdded", ctx: (name) => ({ name, role: roleText, bucketName: bucket.name, actionLink: `${config.baseUrl()}/budgets` }), change, idempotencyKey })
+        : enqueueToPerson(tx, { personId, key: "finance.bucketApproverRemoved", ctx: (name) => ({ name, role: roleText, bucketName: bucket.name }), change, idempotencyKey });
+}
+
 /**
  * Sets or clears a bucket's owner. Nobody names, or removes, themself or anyone
  * in their own household, board members included. A new owner whose background
@@ -301,24 +314,32 @@ export async function setBucketOwner(actorId: number, budgetOwnerId: number, per
     }
     if (before.ownerId !== personId) {
         const today = await orgToday();
-        const ackId = await prisma.$transaction(async (tx) => {
+        const { ackId, emails } = await prisma.$transaction(async (tx) => {
             await lockProgramBucket(tx, budgetOwnerId);
+            const locked = await tx.budgetOwner.findUniqueOrThrow({ where: { id: budgetOwnerId }, select: { name: true, ownerId: true } });
+            if (locked.ownerId === personId) return { ackId: null, emails: [] };
             if (personId !== null) await lockApproverOrRefuse(tx, personId, today);
             const gated = personId === null ? null : await gateCheck(tx, personId, "BUDGET_OWNER", actorId, acknowledgeCheck, today);
             await tx.budgetOwner.update({ where: { id: budgetOwnerId }, data: { ownerId: personId } });
-            await tx.auditLog.create({
+            const audit = await tx.auditLog.create({
                 data: {
                     ...personActor(actorId),
                     action: "EDIT",
                     tableName: "BudgetOwner",
                     affectedEntityId: budgetOwnerId,
-                    oldData: { ownerId: before.ownerId },
+                    oldData: { ownerId: locked.ownerId },
                     newData: { ownerId: personId },
                 },
             });
-            return gated;
+            const bucket = { id: budgetOwnerId, name: locked.name };
+            const emails = [
+                ...(personId === null ? [] : [await enqueueApproverNotice(tx, bucket, personId, "OWNER", true, audit.id)]),
+                ...(locked.ownerId === null ? [] : [await enqueueApproverNotice(tx, bucket, locked.ownerId, "OWNER", false, audit.id)]),
+            ];
+            return { ackId: gated, emails };
         });
         if (ackId !== null) await emailAfterAssignment([ackId], actorId);
+        await deliverOutbox(emails);
     }
     return listBucketApprovers(budgetOwnerId);
 }
@@ -332,15 +353,15 @@ export async function setBucketTreasurer(actorId: number, budgetOwnerId: number,
     await assertMayName(actorId, budgetOwnerId, personId);
     const key = { budgetOwnerId_personId: { budgetOwnerId, personId } };
     const today = await orgToday();
-    const ackId = await prisma.$transaction(async (tx) => {
+    const { ackId, emails } = await prisma.$transaction(async (tx) => {
         await lockProgramBucket(tx, budgetOwnerId);
         const isTreasurer = (await tx.budgetOwnerTreasurer.findUnique({ where: key, select: { personId: true } })) !== null;
-        if (isTreasurer === on) return null;
+        if (isTreasurer === on) return { ackId: null, emails: [] };
         if (on) await lockApproverOrRefuse(tx, personId, today);
         const gated = on ? await gateCheck(tx, personId, "BUDGET_TREASURER", actorId, acknowledgeCheck, today) : null;
         if (on) await tx.budgetOwnerTreasurer.create({ data: { budgetOwnerId, personId } });
         else await tx.budgetOwnerTreasurer.delete({ where: key });
-        await tx.auditLog.create({
+        const audit = await tx.auditLog.create({
             data: {
                 ...personActor(actorId),
                 action: on ? "CREATE" : "DELETE",
@@ -350,8 +371,10 @@ export async function setBucketTreasurer(actorId: number, budgetOwnerId: number,
                 newData: { budgetOwnerId, personId, isTreasurer: on },
             },
         });
-        return gated;
+        const { name } = await tx.budgetOwner.findUniqueOrThrow({ where: { id: budgetOwnerId }, select: { name: true } });
+        return { ackId: gated, emails: [await enqueueApproverNotice(tx, { id: budgetOwnerId, name }, personId, "TREASURER", on, audit.id)] };
     });
     if (ackId !== null) await emailAfterAssignment([ackId], actorId);
+    await deliverOutbox(emails);
     return listBucketApprovers(budgetOwnerId);
 }

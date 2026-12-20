@@ -14,7 +14,8 @@ import { recordLedger } from "@/lib/dev/ledger";
 import { assignParticipantClaims } from "@/lib/authClaims";
 import { NO_AGE_ON_FILE } from "@/lib/programAge";
 import { ROLE_FLAGS, setRoleFlag, trustStatus } from "@/lib/roles";
-import { notifyRoleChanges } from "@/lib/notifications";
+import { enqueueRoleChanges } from "@/lib/changeNotices";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { addFoundingHouseholdLead } from "@/lib/household/leads";
 import { householdWithMembership } from "@/lib/household/archived";
 import { unarchiveOnSignIn } from "@/lib/household/archiveAction";
@@ -461,8 +462,12 @@ export const authOptions: NextAuthOptions = {
                         // allowlist, not a user-initiated authority-matrix request — there is
                         // no actor to check against, only a trusted source deciding its own grant.
                         // setRoleFlag writes the grant's AuditLog row under this system actor.
-                        const granted = await setRoleFlag(prisma, dbParticipant.id, "isSysadmin", true, { system: "system:bootstrap-sysadmin" });
-                        if (granted.changed) await notifyRoleChanges([{ personId: dbParticipant.id, flag: "isSysadmin", on: true }]);
+                        const personId = dbParticipant.id;
+                        const emails = await prisma.$transaction(async (tx) => {
+                            const granted = await setRoleFlag(tx, personId, "isSysadmin", true, { system: "system:bootstrap-sysadmin" });
+                            return granted.auditId === null ? [] : enqueueRoleChanges(tx, [{ personId, flag: "isSysadmin", on: true, changeId: granted.auditId }]);
+                        });
+                        await deliverOutbox(emails);
                         dbParticipant.isSysadmin = true;
                         // Claims derive from `roles`, not the mirror column — push the grant
                         // into the in-memory list so this same-request sign-in gets it too.
