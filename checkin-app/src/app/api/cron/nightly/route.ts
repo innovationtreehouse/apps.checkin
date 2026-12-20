@@ -14,6 +14,7 @@ import { lockFacility } from "@/lib/facilityLock";
 import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
 import { firstScheduledCloseAfter, nightlySchedule } from "@/lib/attendance/nightlySchedule";
 import { sendProblemsDigest, type TonightLine } from "@/lib/problems";
+import { unsignedRequestLines } from "@/lib/membership/signingExpiry";
 import { retryDueEmails, sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
 import { reportTo } from "@/lib/finishRun";
@@ -262,6 +263,18 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             logger.error("Nightly cron: the agreement file check could not run:", err);
         }
 
+        // 8. Tell the Board of each agreement request that crossed its expiry unsigned since the last completed
+        // nightly run. A failure fails the run, so the next run's window covers tonight.
+        let unsignedRequests: number;
+        try {
+            const lines = await unsignedRequestLines(runStartedAt);
+            tonight.push(...lines);
+            unsignedRequests = lines.length;
+        } catch (err) {
+            tonight.push({ text: "Nightly run could not list agreement requests that went unsigned past their expiry; the next run lists them" });
+            throw err;
+        }
+
         return NextResponse.json({
             success: true,
             // Checkouts and agreement opens this run swallowed. withCron reads it and records the run
@@ -277,7 +290,8 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             personAgreements,
             reservations,
             emailOutbox,
-            agreementFiles
+            agreementFiles,
+            unsignedRequests
         });
     } finally {
         // The daily Problems email goes out even when a step above throws, after tonight's automatic email retries.
