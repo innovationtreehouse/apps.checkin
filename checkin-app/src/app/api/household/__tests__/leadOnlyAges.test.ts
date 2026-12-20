@@ -199,3 +199,18 @@ describe("PATCH /api/household — adding a member", () => {
         expect(tx.person.create).not.toHaveBeenCalled();
     });
 });
+
+describe("an unreadable date of birth", () => {
+    beforeEach(() => signInAs(LEAD, true));
+
+    it("answers 400 to a member edit, writing nothing", async () => {
+        findPerson.mockResolvedValue(person(CHILD, CHILD_DOB));
+        expect((await editMember({ personId: CHILD, dob: "not-a-date" })).status).toBe(400);
+        expect(tx.person.update).not.toHaveBeenCalled();
+    });
+
+    it("answers 400 to a member add, creating nothing", async () => {
+        expect((await addMember({ memberName: "New Kid", memberDob: "not-a-date" })).status).toBe(400);
+        expect(tx.person.create).not.toHaveBeenCalled();
+    });
+});

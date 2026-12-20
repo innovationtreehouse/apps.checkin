@@ -14,6 +14,13 @@ export function replacesUnder18Date(
   return !!over25 && (dob === null || dob === "") && isYouth(dobOnFile, today);
 }
 
+/** A submitted date of birth that doesn't read as a date; routes answer 400 with its message. */
+export class InvalidDobError extends Error {
+  constructor() {
+    super("Enter the date of birth as a date.");
+  }
+}
+
 /**
  * The Person fields to write for a submitted date of birth and over-25 declaration,
  * so we never store a date of birth for someone over the program-age ceiling.
@@ -52,7 +59,8 @@ export function normalizeAdultDob(
   const declaration = over25 === undefined ? {} : { isDeclaredAdult: !!over25 };
   if (dob === undefined) return over25 && dobOnFile ? { isDeclaredAdult: false } : declaration;
   if (dob === null || dob === "") return { dateOfBirth: null, ...declaration };
-  const d = typeof dob === "string" ? parseDateOnly(dob)! : dob;
+  const d = typeof dob === "string" ? parseDateOnly(dob) : dob;
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) throw new InvalidDobError();
   if (calculateAge(d, today) > MAX_PROGRAM_AGE) return { dateOfBirth: null, isDeclaredAdult: true };
   return { dateOfBirth: d, isDeclaredAdult: false };
 }

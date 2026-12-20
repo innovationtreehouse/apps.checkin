@@ -68,6 +68,18 @@ describe("POST /api/membership-ops/people — a new parent's age", () => {
     });
 });
 
+describe("POST /api/membership-ops/people — an unreadable date of birth", () => {
+    it.each([
+        ["the person's", { ...CHILD, dob: "not-a-date", parentOver25: true }],
+        ["the new parent's", { ...CHILD, parentDob: "not-a-date" }],
+    ])("answers 400 to %s, creating nothing", async (_label, body) => {
+        const res = await post(body);
+        expect(res.status).toBe(400);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+        expect(createInOwnHousehold).not.toHaveBeenCalled();
+    });
+});
+
 describe("POST /api/membership-ops/people — the audit row", () => {
     const BOARD_ID = 3;
 

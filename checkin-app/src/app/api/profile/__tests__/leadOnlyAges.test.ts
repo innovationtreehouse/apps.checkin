@@ -132,3 +132,10 @@ describe("PATCH /api/profile — the under-18 lead email", () => {
         expect(deliverOutbox).not.toHaveBeenCalled();
     });
 });
+
+describe("PATCH /api/profile — an unreadable date of birth", () => {
+    it("answers 400, writing nothing", async () => {
+        expect((await patch({ dob: "not-a-date", over25: false })).status).toBe(400);
+        expect(update).not.toHaveBeenCalled();
+    });
+});
