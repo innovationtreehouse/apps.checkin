@@ -146,8 +146,6 @@ export async function deliverEmail(to: string, rawSubject: string, html: string,
             }
             if (!from) {
                 const reason = 'No From address configured — set EMAIL_FROM or the From address in Settings → Email.';
-                // A missing key is reported by the config-health check; a missing sender is
-                // not, so put it on System Status > Link Status instead of dropping silently.
                 await logFailure(reason);
                 return { outcome: "failed", reason };
             }
