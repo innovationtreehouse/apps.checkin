@@ -25,6 +25,13 @@ name: Vendor live checks
 # QBO_SANDBOX_REALM_ALLOWED realm and the QBO_DEV_CLIENT_ID keys.
 #   variables: QBO_LIVE_ENABLED=true, QBO_SANDBOX_REALM_ALLOWED,
 #              QBO_DEV_CLIENT_ID, QBO_LIVE_REFRESHER_FN
+#
+# Gmail is the DEV RECEIPT MAILBOX ONLY, read-only, by the same OIDC role and the
+# dev Gmail refresher. Its guards (packages/receipt/live/target.ts, unit-tested)
+# admit only the mailbox pinned below, which must equal GMAIL_LIVE_ALLOWED_MAILBOX
+# and differ from RECEIPT_PROD_MAILBOX_ADDRESS, with a gmail.readonly token.
+#   variables: GMAIL_LIVE_ENABLED=true, GMAIL_LIVE_ALLOWED_MAILBOX,
+#              RECEIPT_PROD_MAILBOX_ADDRESS, GMAIL_LIVE_REFRESHER_FN
 
 on:
   schedule:
@@ -200,10 +207,83 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
+  gmail:
+    if: vars.GMAIL_LIVE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: vendor-live # the role trusts only this environment, limited to main
+    permissions:
+      contents: read
+      id-token: write # assume the vendor-live role via OIDC
+    env:
+      GMAIL_LIVE_MAILBOX: dev-receipts@innovationtreehouse.org
+      GMAIL_LIVE_ALLOWED_MAILBOX: ${{ vars.GMAIL_LIVE_ALLOWED_MAILBOX }}
+      RECEIPT_PROD_MAILBOX_ADDRESS: ${{ vars.RECEIPT_PROD_MAILBOX_ADDRESS }}
+    defaults:
+      run:
+        working-directory: packages/receipt
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        working-directory: .
+        run: npm ci
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::639595353568:role/checkin-ci-vendor-live-dev
+          aws-region: us-east-2
+
+      # The answer goes to a file only: neither the token nor a refresher error is printed.
+      - name: Fetch an access token from the dev refresher
+        env:
+          REFRESHER_FN: ${{ vars.GMAIL_LIVE_REFRESHER_FN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          GMAIL_LIVE_TOKEN_FILE="$RUNNER_TEMP/gmail-token.json"
+          echo "GMAIL_LIVE_TOKEN_FILE=$GMAIL_LIVE_TOKEN_FILE" >> "$GITHUB_ENV"
+          error=$(aws lambda invoke --function-name "$REFRESHER_FN" \
+            --cli-binary-format raw-in-base64-out --payload '{"action":"current"}' \
+            --query FunctionError --output text "$GMAIL_LIVE_TOKEN_FILE")
+          if [ "$error" != "None" ]; then
+            rm -f "$GMAIL_LIVE_TOKEN_FILE"
+            echo "::error::the Gmail refresher answered an error"
+            exit 1
+          fi
+          echo "::add-mask::$(jq -r .accessToken "$GMAIL_LIVE_TOKEN_FILE")"
+
+      - name: Guards
+        run: npx tsx live/guard.ts
+
+      - name: Run live checks
+        run: npx vitest run --config vitest.live.config.ts --reporter=default --reporter=json --outputFile.json=report.json
+
+      - name: Remove the token
+        if: always()
+        run: rm -f "$RUNNER_TEMP/gmail-token.json"
+
+      # A missing report is how the report job tells "could not run" from a red check.
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: vendor-report-gmail
+          path: packages/receipt/report.json
+          if-no-files-found: ignore
+          retention-days: 90
+
   # One issue per failing assumption ID, one per vendor that could not run; see
   # "Failure path" in docs/ops/vendor-assumptions.md. Only a scheduled run writes.
   report:
-    needs: [shopify, quickbooks]
+    needs: [shopify, quickbooks, gmail]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

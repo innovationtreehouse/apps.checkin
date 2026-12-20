@@ -158,3 +158,30 @@ test('a report unpacked outside any vendor folder throws, not could-not-run', ()
     writeFileSync(join(dir, 'report.json'), JSON.stringify(report(['[SHOP-01] ok', 'passed'])));
     assert.throws(() => vendorReports(dir, 'shopify'), /no vendor folder/);
 });
+
+test('a gmail report is read from its folder; a skipped message check counts toward No sample', () => {
+    const reg = parseRegister(
+        [
+            '| GMAIL-01 | Readonly token. | `gmailToken.ts` | `mailbox.gmail-live.ts` |',
+            '| GMAIL-02 | Label change refused. | `RECEIPT.md` | `message.gmail-live.ts` |',
+            '| GMAIL-10 | Google writes the topmost header. | `mailIntake.ts` | `message.gmail-live.ts` |',
+            '| GMAIL-11 | A week of history. | `mailIntake.ts` | unchecked: Google\'s docs |',
+        ].join('\n'),
+    );
+    const dir = mkdtempSync(join(tmpdir(), 'reports-'));
+    mkdirSync(join(dir, 'vendor-report-gmail'));
+    const gmail = report(['[GMAIL-01] scopes', 'passed'], ['[GMAIL-02] refused', 'skipped'], ['[GMAIL-10] header', 'failed']);
+    writeFileSync(join(dir, 'vendor-report-gmail', 'report.json'), JSON.stringify(gmail));
+    const { report: read, checkout } = vendorReports(dir, 'gmail');
+    assert.deepEqual(read, gmail);
+    assert.equal(checkout, null);
+
+    const actions = plan({
+        register: reg,
+        run,
+        open: new Map([[failingTitle('GMAIL-01'), 5]]),
+        vendors: { gmail: { result: 'failure', report: read, previous: [gmail, gmail] } },
+    });
+    assert.deepEqual(kinds(actions), [`close ${failingTitle('GMAIL-01')}`, `create ${failingTitle('GMAIL-02')}`, `create ${failingTitle('GMAIL-10')}`]);
+    assert.match(actions.find((a) => a.title === failingTitle('GMAIL-02')).body, /No sample/);
+});

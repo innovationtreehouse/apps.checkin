@@ -4,6 +4,8 @@ import { MailMessageGone, type MailboxReader } from "../contract";
 
 // Gmail API host for the receipt mailbox; the poller calls it with a gmail.readonly access token.
 export const GMAIL_API_HOST = "gmail.googleapis.com";
+// Google's token-validation endpoint, read only by the vendor live checks.
+export const GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo";
 
 const ListSchema = z.object({
   messages: z.array(z.object({ id: z.string().min(1) })).optional(),
@@ -27,6 +29,8 @@ const HistorySchema = z.object({
 });
 const ProfileSchema = z.object({ historyId: HistoryIdSchema });
 const ErrorBodySchema = z.object({ error: z.object({ message: z.string() }) });
+const LabelsSchema = z.object({ labels: z.array(z.object({ id: z.string() })).optional() });
+const TokenInfoSchema = z.object({ scope: z.string(), email: z.string().optional() });
 
 // Labels of mail not taken in: what `listRecent`'s query and Gmail's default search leave out.
 const NOT_ARRIVED = new Set(["SENT", "DRAFT", "SPAM", "TRASH"]);
@@ -39,26 +43,10 @@ const RETURNED_FROM = ["SPAM", "TRASH"];
  * never a body; a token-source failure passes through as the source threw it.
  */
 export function createGmailReader(mailboxAddress: string, accessToken: () => Promise<string>): MailboxReader {
-  const user = `https://${GMAIL_API_HOST}/gmail/v1/users/${encodeURIComponent(mailboxAddress)}`;
+  const user = userUrl(mailboxAddress);
   const base = `${user}/messages`;
-
-  async function send(url: string): Promise<Response> {
-    const token = await accessToken();
-    return fetch(url, { headers: { Authorization: `Bearer ${token}` } }).catch((err: unknown) => {
-      throw new KindedError("system", "Gmail did not answer", { cause: err });
-    });
-  }
-
-  async function get<T>(url: string, schema: z.ZodType<T>): Promise<T> {
-    return read(await send(url), schema);
-  }
-
-  async function read<T>(res: Response, schema: z.ZodType<T>): Promise<T> {
-    if (!res.ok) throw new KindedError(gmailStatusKind(res.status), `Gmail request failed: ${res.status}`);
-    const body = schema.safeParse(await res.json().catch(() => undefined));
-    if (!body.success) throw new KindedError("bug", "Gmail's answer could not be read");
-    return body.data;
-  }
+  const send = (url: string) => sendWith(accessToken, url);
+  const get = async <T>(url: string, schema: z.ZodType<T>): Promise<T> => read(await send(url), schema);
 
   return {
     address: mailboxAddress,
@@ -98,6 +86,55 @@ export function createGmailReader(mailboxAddress: string, accessToken: () => Pro
     },
     async currentHistoryId() {
       return (await get(`${user}/profile`, ProfileSchema)).historyId;
+    },
+  };
+}
+
+const userUrl = (mailboxAddress: string) => `https://${GMAIL_API_HOST}/gmail/v1/users/${encodeURIComponent(mailboxAddress)}`;
+
+async function sendWith(accessToken: () => Promise<string>, url: string, init: RequestInit = {}): Promise<Response> {
+  const token = await accessToken();
+  return fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } }).catch((err: unknown) => {
+    throw new KindedError("system", "Gmail did not answer", { cause: err });
+  });
+}
+
+async function read<T>(res: Response, schema: z.ZodType<T>): Promise<T> {
+  if (!res.ok) throw new KindedError(gmailStatusKind(res.status), `Gmail request failed: ${res.status}`);
+  const body = schema.safeParse(await res.json().catch(() => undefined));
+  if (!body.success) throw new KindedError("bug", "Gmail's answer could not be read");
+  return body.data;
+}
+
+/**
+ * What the vendor live checks ask Google beyond the reader (docs/ops/vendor-assumptions.md, GMAIL
+ * rows): the token's scopes, the mailbox's label ids, and whether a label change is refused. The
+ * label change sends no label to add or remove, so even a token allowed to modify changes nothing.
+ */
+export function createGmailProbe(mailboxAddress: string, accessToken: () => Promise<string>) {
+  const user = userUrl(mailboxAddress);
+  return {
+    /** The token's granted scopes and, when Google names it, its account. */
+    async tokenInfo(): Promise<{ scopes: string[]; email?: string }> {
+      const res = await sendWith(accessToken, GOOGLE_TOKENINFO_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ access_token: await accessToken() }),
+      });
+      const { scope, email } = await read(res, TokenInfoSchema);
+      return { scopes: scope.split(" ").filter(Boolean), email };
+    },
+    async labelIds(): Promise<string[]> {
+      return ((await read(await sendWith(accessToken, `${user}/labels`), LabelsSchema)).labels ?? []).map((l) => l.id);
+    },
+    /** The HTTP status Gmail answers an empty label change on one message. */
+    async labelChangeStatus(id: string): Promise<number> {
+      const res = await sendWith(accessToken, `${user}/messages/${encodeURIComponent(id)}/modify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ addLabelIds: [], removeLabelIds: [] }),
+      });
+      return res.status;
     },
   };
 }
