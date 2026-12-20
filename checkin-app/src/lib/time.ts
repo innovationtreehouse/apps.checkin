@@ -115,10 +115,18 @@ export function formatDateOnly(date: Date | string | number | null | undefined, 
  * storage convention: UTC midnight (what `new Date` does to a bare date).
  * The single write-side seam for calendar dates; the `@db.Date` columns behind
  * it truncate anything timed that slips past. A value already carrying a time
- * parses as-is. See docs/conventions.md, "A day is not a moment".
+ * parses as-is. A day the calendar lacks (`2026-02-31`), which `Date` would roll
+ * into March, gives an Invalid Date; null means no value was given.
+ * See docs/conventions.md, "A day is not a moment".
  */
 export function parseDateOnly(value: string | null | undefined): Date | null {
-    return value ? new Date(value) : null;
+    if (!value) return null;
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(value);
+    if (m) {
+        const [year, month, day] = m.slice(1).map(Number);
+        if (new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) return new Date(NaN);
+    }
+    return new Date(value);
 }
 
 const YMD = /^(\d{4})-(\d{2})-(\d{2})$/;

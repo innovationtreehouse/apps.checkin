@@ -316,7 +316,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     if (offSaleAt !== undefined && !actor.isBoardMember) {
         return refuse("forbidden", "Forbidden: Only the board can change the off-sale date");
     }
-    if (offSaleAt != null && (typeof offSaleAt !== "string" || isNaN(Date.parse(offSaleAt)))) {
+    if (offSaleAt != null && (typeof offSaleAt !== "string" || isNaN(parseDateOnly(offSaleAt)?.getTime() ?? NaN))) {
         return refuse("invalid", "Invalid off-sale date");
     }
     const saleEndedNow = isSaleEnded(currentProgram, today);
@@ -626,7 +626,7 @@ function parseReservationPatch(patch: ProgramPatch, current: Program, isSysAdmin
     let deadlineMoved = false;
     if (patch.confirmationDeadline !== undefined) {
         const raw = patch.confirmationDeadline;
-        if (raw !== null && (typeof raw !== "string" || isNaN(Date.parse(raw)))) return refuse("invalid", "Invalid confirmation deadline");
+        if (raw !== null && (typeof raw !== "string" || isNaN(parseDateOnly(raw)?.getTime() ?? NaN))) return refuse("invalid", "Invalid confirmation deadline");
         const deadline = parseDateOnly(raw);
         if ((deadline?.getTime() ?? null) !== (current.confirmationDeadline?.getTime() ?? null)) {
             if (!isSysAdminOrBoard) return boardOnly("the confirmation deadline");
