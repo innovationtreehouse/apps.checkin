@@ -17,6 +17,14 @@ name: Vendor live checks
 #   secrets:   SHOPIFY_LIVE_CLIENT_ID / SHOPIFY_LIVE_CLIENT_SECRET — the DEV
 #              store app's credentials (same app the ops-dev deploy uses);
 #              SHOPIFY_LIVE_STOREFRONT_PASSWORD — the dev storefront's password.
+#
+# QuickBooks is SANDBOX ONLY: it holds no refresh token, only an access token
+# the dev refresher Lambda hands the checkin-ci-vendor-live-dev role, which
+# trusts only jobs in the vendor-live environment (main only). Its guards
+# (packages/quickbooks/live/target.ts, unit-tested) admit only the
+# QBO_SANDBOX_REALM_ALLOWED realm and the QBO_DEV_CLIENT_ID keys.
+#   variables: QBO_LIVE_ENABLED=true, QBO_SANDBOX_REALM_ALLOWED,
+#              QBO_DEV_CLIENT_ID, QBO_LIVE_REFRESHER_FN
 
 on:
   schedule:
@@ -107,10 +115,82 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
+  quickbooks:
+    if: vars.QBO_LIVE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: vendor-live # the role trusts only this environment, limited to main
+    permissions:
+      contents: read
+      id-token: write # assume the vendor-live role via OIDC
+    env:
+      CHECKIN_ENV: dev # the guard admits only the sandbox API on dev
+      QBO_SANDBOX_REALM_ALLOWED: ${{ vars.QBO_SANDBOX_REALM_ALLOWED }}
+      QBO_DEV_CLIENT_ID: ${{ vars.QBO_DEV_CLIENT_ID }}
+    defaults:
+      run:
+        working-directory: packages/quickbooks
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        working-directory: .
+        run: npm ci
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::639595353568:role/checkin-ci-vendor-live-dev
+          aws-region: us-east-2
+
+      # The answer goes to a file only: neither the token nor a refresher error is printed.
+      - name: Fetch an access token from the dev refresher
+        env:
+          REFRESHER_FN: ${{ vars.QBO_LIVE_REFRESHER_FN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          QBO_LIVE_TOKEN_FILE="$RUNNER_TEMP/qbo-token.json"
+          echo "QBO_LIVE_TOKEN_FILE=$QBO_LIVE_TOKEN_FILE" >> "$GITHUB_ENV"
+          error=$(aws lambda invoke --function-name "$REFRESHER_FN" \
+            --cli-binary-format raw-in-base64-out --payload '{"action":"current"}' \
+            --query FunctionError --output text "$QBO_LIVE_TOKEN_FILE")
+          if [ "$error" != "None" ]; then
+            rm -f "$QBO_LIVE_TOKEN_FILE"
+            echo "::error::the QuickBooks refresher answered an error"
+            exit 1
+          fi
+
+      - name: Guards
+        run: npx tsx live/guard.ts
+
+      - name: Run live checks
+        run: npx vitest run --config vitest.live.config.ts --reporter=default --reporter=json --outputFile.json=report.json
+
+      - name: Remove the token
+        if: always()
+        run: rm -f "$RUNNER_TEMP/qbo-token.json"
+
+      # A missing report is how the report job tells "could not run" from a red check.
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: vendor-report-quickbooks
+          path: packages/quickbooks/report.json
+          if-no-files-found: ignore
+          retention-days: 90
+
   # One issue per failing assumption ID, one per vendor that could not run; see
   # "Failure path" in docs/ops/vendor-assumptions.md. Only a scheduled run writes.
   report:
-    needs: [shopify]
+    needs: [shopify, quickbooks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

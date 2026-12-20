@@ -1,7 +1,7 @@
 import { inspect } from "node:util";
 import { kindOf } from "@checkin/component-kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_WINDOW_DAYS, QboRequestError, QuickBooksClient, assertRealmAllowed, qboDate, qboRealmFromEnv, qboString } from "../client";
+import { MAX_WINDOW_DAYS, MINOR_VERSION, QboRequestError, QuickBooksClient, assertRealmAllowed, qboDate, qboRealmFromEnv, qboString } from "../client";
 import { FAULT_TEXT_REDACTED } from "../faultText";
 import type { AccessTokenSource } from "../types";
 
@@ -255,6 +255,20 @@ describe("QuickBooksClient", () => {
     respond(entity, [{ Id: "1" }]);
     await expect(new QuickBooksClient(tokens, sandbox)[method]()).resolves.toEqual([{ Id: "1" }]);
     expect(sql(0)).toBe(`SELECT * FROM ${entity}${filter} STARTPOSITION 1 MAXRESULTS 1000`);
+  });
+});
+
+describe("query minor version", () => {
+  const minor = (call: number) => new URL(fetchMock.mock.calls[call][0] as string).searchParams.get("minorversion");
+  it("sends MINOR_VERSION unless the caller names another, which must be digits", async () => {
+    const client = new QuickBooksClient(tokens, sandbox);
+    respond("Preferences", [{}]);
+    respond("Preferences", [{}]);
+    await client.query("SELECT * FROM Preferences");
+    await client.query("SELECT * FROM Preferences", "1");
+    expect([minor(0), minor(1)]).toEqual([MINOR_VERSION, "1"]);
+    await expect(client.query("SELECT * FROM Preferences", "70&x=1")).rejects.toThrow(/minorversion must be digits/);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

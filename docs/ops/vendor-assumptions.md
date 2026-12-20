@@ -79,31 +79,44 @@ Shopify call.
 
 | ID | Assumption | Relied on by | Check |
 |---|---|---|---|
-| QBO-01 | Requests at `minorversion=70` are served at 70. | `packages/quickbooks/src/client.ts` `MINOR_VERSION` | unchecked: planned, the QBO-01 canary below |
+| QBO-01 | Requests at `minorversion=70` are served at 70. | `packages/quickbooks/src/client.ts` `MINOR_VERSION` | `canary.qbo-live.ts` |
 | QBO-02 | Development keys cannot open a production company. | `packages/quickbooks/src/guard.ts` `assertQboClientId` | unchecked: Intuit's docs; the guard's other two layers stand without it |
-| QBO-03 | A create replayed with the same `requestid` inside the dedup window returns the first entity. | `packages/quickbooks/src/write.ts` | unchecked: planned, create, replay, compare `Id` |
-| QBO-04 | A 50-character `requestid` is accepted. | `packages/quickbooks/src/client.ts` `qbKey` | unchecked: planned, create with a key of exactly 50 characters |
-| QBO-05 | `PrivateNote` keeps the `[checkin:<key>]` marker verbatim. | `packages/quickbooks/src/client.ts` `appKeyOf` | unchecked: planned, read each created entry back |
-| QBO-06 | `Preferences` reads as one row, and `BookCloseDate` reads as the closing date once the books are closed. | `packages/quickbooks/src/client.ts` `bookCloseDate` | manual: `packages/quickbooks/scripts/sandbox-checks.ts`, by hand; weekly in `sandbox.qbo-live.ts` is planned |
-| QBO-07 | A create dated in a closed period, closed with "Required password", fails with fault 6210. | `packages/quickbooks/src/write.ts` `CLOSED_PERIOD_FAULT` | manual: `sandbox-checks.ts`, by hand; weekly in `sandbox.qbo-live.ts` is planned |
-| QBO-08 | `MetaData.CreateTime` can be filtered and ordered on `Deposit`, `Purchase`, `Bill` and `JournalEntry`, oldest first. | `packages/quickbooks/src/client.ts` `createdSince` | manual: `sandbox-checks.ts`, by hand; weekly in `sandbox.qbo-live.ts` is planned |
-| QBO-09 | A query returns 100 rows unless `MAXRESULTS` says otherwise, and at most 1,000. | `packages/quickbooks/src/client.ts` `PAGE_SIZE`, id lookup | manual: `sandbox-checks.ts` checks the 100 default by hand; the 1,000 ceiling is unchecked |
-| QBO-10 | The writer's bodies are accepted for each writable entity: non-Check `Purchase`, `Bill`, `Deposit`, `Vendor`, and a balanced in-kind `JournalEntry`. | `packages/quickbooks/src/write.ts`, `findOrCreateInKindJournal` | unchecked: planned, one create of each per run |
-| QBO-11 | A vendor name a Customer already holds is refused, so `createVendor` adds " (Vendor)". | `packages/quickbooks/src/write.ts` `createVendor` | unchecked: planned, create a vendor named after the sandbox Customer `TEST-Vendorcheck Customer` |
-| QBO-12 | `FullyQualifiedName` finds a nested class or account as `Parent:Child`. | `packages/quickbooks/src/client.ts` `classNamed`, `accountNamed` | unchecked: planned, look up a nested sample-company class |
+| QBO-03 | A create replayed with the same `requestid` inside the dedup window returns the first entity. | `packages/quickbooks/src/write.ts` | `writes.qbo-live.ts` |
+| QBO-04 | A 50-character `requestid` is accepted. | `packages/quickbooks/src/client.ts` `qbKey` | `writes.qbo-live.ts` |
+| QBO-05 | `PrivateNote` keeps the `[checkin:<key>]` marker verbatim. | `packages/quickbooks/src/client.ts` `appKeyOf` | `writes.qbo-live.ts` |
+| QBO-06 | `Preferences` reads as one row, and `BookCloseDate` reads as the closing date once the books are closed. | `packages/quickbooks/src/client.ts` `bookCloseDate` | `sandbox.qbo-live.ts` |
+| QBO-07 | A create dated in a closed period, closed with "Required password", fails with fault 6210. | `packages/quickbooks/src/write.ts` `CLOSED_PERIOD_FAULT` | `sandbox.qbo-live.ts` |
+| QBO-08 | `MetaData.CreateTime` can be filtered and ordered on `Deposit`, `Purchase`, `Bill` and `JournalEntry`, oldest first. | `packages/quickbooks/src/client.ts` `createdSince` | `sandbox.qbo-live.ts` |
+| QBO-09 | A query returns 100 rows unless `MAXRESULTS` says otherwise, and at most 1,000. | `packages/quickbooks/src/client.ts` `PAGE_SIZE`, id lookup | manual: `sandbox-checks.ts` checks the 100 default by hand once the sandbox holds more than 100 Deposits (on 2026-12-19 it held 9, so the default was not exercised); the 1,000 ceiling is unchecked |
+| QBO-10 | The writer's bodies are accepted for each writable entity: non-Check `Purchase`, `Bill`, `Deposit`, `Vendor`, and a balanced in-kind `JournalEntry`. | `packages/quickbooks/src/write.ts`, `findOrCreateInKindJournal` | `writes.qbo-live.ts` |
+| QBO-11 | A vendor name a Customer already holds is refused, so `createVendor` adds " (Vendor)". | `packages/quickbooks/src/write.ts` `createVendor` | `writes.qbo-live.ts` |
+| QBO-12 | `FullyQualifiedName` finds a nested class or account as `Parent:Child`. | `packages/quickbooks/src/client.ts` `classNamed`, `accountNamed` | `sandbox.qbo-live.ts` |
 | QBO-13 | Intuit allows 500 requests a minute and 10 a second per company, and answers over-limit with 429 and `Retry-After`. | `packages/quickbooks/src/pacer.ts` | unchecked: Intuit's docs; the owner ruled against provoking a 429 |
 | QBO-14 | The Builder tier allows 500,000 metered calls a month. | `packages/quickbooks/src/pacer.ts` (daily count log) | manual: quarterly, from Intuit's developer dashboard |
 | QBO-15 | Access tokens last about an hour; refresh tokens rotate and last about 100 days, and a weekly keepalive keeps an idle grant alive. | `qbo-refresher-function` | covered: the refresher's `invalid_grant` alarm, and every run's token fetch (a failure opens "could not run") |
 | QBO-16 | The sandbox company stays alive and keeps its sample data. | the checks themselves | covered: "could not run" |
 | QBO-17 | QuickBooks may shift an entry's date by a day or two. | `packages/quickbooks/src/match.ts` (date grace) | unchecked: no way to provoke it |
-| QBO-18 | With the books never closed, `BookCloseDate` is absent. | `packages/quickbooks/src/client.ts` `bookCloseDate` | manual: once, before the sandbox books are closed; a closed sandbox cannot show it again |
+| QBO-18 | With the books never closed, `BookCloseDate` is absent. | `packages/quickbooks/src/client.ts` `bookCloseDate` | unchecked: the sandbox books are closed, and a closed sandbox never reads `BookCloseDate` as absent again |
+
+**Evidence by hand.** On 2026-12-19 the owner ran `sandbox-checks.ts` against
+the sandbox, whose books were already closed at 2026-09-30 with a password.
+QBO-06 passed (`Preferences` read as one row, `BookCloseDate` read as the date),
+QBO-07 passed (a create dated 2026-09-30 was refused with 6210), and QBO-08
+passed (created-since on `Deposit`, `Purchase`, `Bill` and `JournalEntry`,
+oldest first). QBO-09's default page size was not exercised: the sandbox held
+9 Deposits.
+
+QBO-12's checks look up the first nested Class and the first nested account the
+sandbox lists. With none, the check reports "no sample".
 
 **The QBO-01 canary.** Shopify's canary reads a deprecation header; QuickBooks
-has no published equivalent. The check sends one read at `minorversion=70` and
-one at a version below Intuit's floor, and compares them: if both answer the
-same shape and neither carries a warning, QuickBooks no longer distinguishes
-versions, which means 70 is not what we get. If QuickBooks gives no usable
-signal, QBO-01 becomes a quarterly manual check of Intuit's minor-version page.
+has no published equivalent. The check reads `Preferences` through the client
+at its `MINOR_VERSION` (70) and at `minorversion=1`, below Intuit's floor, and
+passes when QuickBooks tells them apart: it refuses the old version with a 400,
+or the two answers' key paths differ. If both answer the same shape, QuickBooks
+no longer distinguishes versions, which means 70 is not what we get.
+If QuickBooks gives no usable signal, QBO-01 becomes a quarterly manual check of
+Intuit's minor-version page.
 
 ## Gmail (the dev receipt mailbox)
 
@@ -147,12 +160,12 @@ code once it merges; until then each Check reads `pending: group-sync`.
 
 ## How the checks run
 
-Today only the Shopify suite and the Shopify checkout run, weekly, from the
-`shopify` job of `.github/workflows/vendor-live.yml`;
-`docs/ops/shopify-live-tests.md` covers them.
-The rest of this section describes the weekly runner each vendor joins as its
-checks are built. Nothing here touches a production account, and the checks
-gate no deploy.
+Today the Shopify suite and the Shopify checkout run, weekly, from the
+`shopify` job of `.github/workflows/vendor-live.yml`
+(`docs/ops/shopify-live-tests.md` covers them), and the QuickBooks checks from
+its `quickbooks` job. The rest of this section describes the weekly runner each
+vendor joins as its checks are built. Nothing here touches a production account,
+and the checks gate no deploy.
 
 ### One workflow
 
@@ -162,7 +175,7 @@ UTC and on demand (`workflow_dispatch`), one run at a time.
 | Job | Gate | Runs |
 |---|---|---|
 | `shopify` | `vars.SHOPIFY_LIVE_ENABLED` | janitor (pre), `npm run test:shopify-live`, then the Playwright checkout, janitor (post, `always()`) |
-| `quickbooks` | `vars.QBO_LIVE_ENABLED` | `vitest run --config vitest.live.config.ts` in `packages/quickbooks` |
+| `quickbooks` | `vars.QBO_LIVE_ENABLED` | the token fetch, the guards (`live/guard.ts`), then `vitest run --config vitest.live.config.ts` in `packages/quickbooks` |
 | `gmail` | `vars.GMAIL_LIVE_ENABLED` | `vitest run --config vitest.live.config.ts` in `packages/receipt` |
 | `workspace` | `vars.GWS_LIVE_ENABLED` | `vitest run --config vitest.live.config.ts` in `packages/google-workspace` |
 | `report` | `always()` | files and closes issues (see Failure path) |
@@ -222,7 +235,7 @@ does not get it.
 
 Each vendor's checks refuse to start unless all three of its guards pass. Every
 guard is a pure function covered by the normal unit run, as
-`checkin-app/shopify-live/guard.ts` is, so what keeps the checks off production
+`checkin-app/shopify-live/guard.ts` and `packages/quickbooks/live/target.ts` are, so what keeps the checks off production
 is itself tested in CI.
 
 | Vendor | 1. Never production | 2. Two keys | 3. Shape |
@@ -235,22 +248,21 @@ is itself tested in CI.
 Collapsing any vendor's guards into one setting is the change to refuse: one
 mistaken value would point a check at a live account.
 
-**QuickBooks sandbox state.** Two one-time steps by a person, in this order:
+**QuickBooks sandbox state.** The sandbox books are closed, with "Required
+password", at whatever date they show (2026-09-30 when the checks were built);
+no person closes them for the checks. The sandbox holds one Customer named
+`TEST-Vendorcheck Customer` for QBO-11. On the sandbox `createVendor` adds
+`TEST-` before it looks, so a sample customer's name would match nothing.
 
-1. With the sandbox books never closed, run `sandbox-checks.ts` by hand once and
-   record the result as QBO-18's evidence: `BookCloseDate` absent. A closed
-   sandbox can never show this again.
-2. Close the sandbox books at 2020-12-31, with "Required password", and create
-   one Customer named `TEST-Vendorcheck Customer` for QBO-11. On the sandbox
-   `createVendor` adds `TEST-` before it looks, so a sample customer's name
-   would match nothing.
-
-After that every weekly run checks the closed path (a create dated 2020-12-31
-fails with 6210, QBO-07; `BookCloseDate` reads 2020-12-31, QBO-06) and the open
-path (a create dated today succeeds). The checks' entries are keyed under their
-own lane (`vendorcheck:<run>-<case>`), so the dev app's matcher never takes them
-for its own. They stay in the sandbox, about ten a week; the client is
-create-only, and a delete path only for tests would widen it.
+Every weekly run checks the closed path (it reads `BookCloseDate`, expects a
+date before today, QBO-06, and expects a create dated on that date to fail with
+6210, QBO-07) and the open path (a create dated today succeeds). The checks pick
+the Bank, Income and Expense accounts they book to by type, so no sample-company
+name is assumed. The checks' entries are keyed under their own lane
+(`vendorcheck:<run>-<case>`), so the dev app's matcher never takes them for its
+own, and carry `[checkin-test]`. They stay in the sandbox, about ten a week,
+plus one `TEST-Vendorcheck <run>` Vendor; the client is create-only, and a
+delete path only for tests would widen it.
 
 ### Credentials
 
@@ -273,7 +285,8 @@ before the role trusts it.
 | `checkin-ci-vendor-live-dev` role | infra | infra repo, applied by the infra operator |
 | `vendor-live` environment, limited to `main` | repo setting | repo admin |
 | `QBO_LIVE_ENABLED`, `QBO_SANDBOX_REALM_ALLOWED`, `QBO_DEV_CLIENT_ID`, `QBO_LIVE_REFRESHER_FN` | variable | repo admin, values from the dev task definition |
-| Sandbox books closed at 2020-12-31 | QuickBooks setting | Finance or the owner, once |
+| Sandbox books closed, with "Required password", at a date before today | QuickBooks setting | Finance or the owner, once (done: 2026-09-30) |
+| Customer `TEST-Vendorcheck Customer` | QuickBooks record | the owner, once (done) |
 | `GMAIL_LIVE_ENABLED`, `GMAIL_LIVE_ALLOWED_MAILBOX`, `RECEIPT_PROD_MAILBOX_ADDRESS`, `GMAIL_LIVE_REFRESHER_FN` | variable | repo admin |
 | `GWS_LIVE_ENABLED`, `GWS_LIVE_ALLOWED_GROUPS`, the two list addresses, `GWS_LIVE_REFRESHER_FN` | variable | repo admin, after group sync merges |
 | `citest-sync-1`, `citest-sync-2` groups | Workspace | a Workspace admin, once |
