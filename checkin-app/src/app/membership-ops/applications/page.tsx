@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, Suspense } from "react";
+import { useCallback, useEffect, useRef, useState, Suspense } from "react";
 import { Button, Card, Center, Loader, Stack, Switch, Text } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { errorMessage, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
@@ -147,11 +147,11 @@ function ApplicationsBoard() {
   // A cross-link clears a status filter that hides its target, then scrolls to it and highlights it briefly.
   const [highlight, setHighlight] = useState<{ id: number } | null>(null);
   const pendingScroll = useRef<number | null>(null);
-  const jump = (id: number) => {
+  const jump = useCallback((id: number) => {
     if (!visibleRows.some((r) => r.id === id)) clear();
     pendingScroll.current = id;
     setHighlight({ id });
-  };
+  }, [visibleRows, clear]);
   // Runs again once a cleared filter has rendered the target.
   useEffect(() => {
     const id = pendingScroll.current;
@@ -172,7 +172,7 @@ function ApplicationsBoard() {
     }
     const target = linked.current;
     if (target === null) return;
-    if (rows.some((r) => r.id === target.id)) {
+    if ((data.processes ?? []).some((r) => r.id === target.id)) {
       linked.current = null;
       jump(target.id);
     } else if (target.closedAsked || showArchived) {
@@ -181,7 +181,7 @@ function ApplicationsBoard() {
       linked.current = { id: target.id, closedAsked: true };
       setShowArchived(true);
     }
-  }, [data, rows, showArchived, jump]);
+  }, [data, showArchived, jump]);
   useEffect(() => {
     if (!highlight) return;
     const timer = setTimeout(() => setHighlight(null), 2000);
