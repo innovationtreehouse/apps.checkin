@@ -43,6 +43,36 @@ describe("ensureSandboxLists", () => {
     expect(report.problems).toEqual([]);
   });
 
+  it("sends AccountSubType only for an entry that names one", async () => {
+    const { client, create } = fakeClient([], []);
+    await ensureSandboxLists(client, {
+      classes: [],
+      accounts: [
+        { name: "Furniture & fixtures", accountType: "Fixed Asset", accountSubType: "FurnitureAndFixtures" },
+        { name: "Checking", accountType: "Bank" },
+      ],
+    });
+
+    expect(create.mock.calls).toEqual([
+      ["Account", { Name: "Furniture & fixtures", AccountType: "Fixed Asset", AccountSubType: "FurnitureAndFixtures" }],
+      ["Account", { Name: "Checking", AccountType: "Bank" }],
+    ]);
+  });
+
+  it("counts an existing account of the listed type as present whatever its detail type", async () => {
+    const { client, create } = fakeClient(
+      [],
+      [{ Id: "7", Name: "Improvements", FullyQualifiedName: "Improvements", AccountType: "Fixed Asset", Active: true }],
+    );
+    const report = await ensureSandboxLists(client, {
+      classes: [],
+      accounts: [{ name: "Improvements", accountType: "Fixed Asset", accountSubType: "LeaseholdImprovements" }],
+    });
+
+    expect(create).not.toHaveBeenCalled();
+    expect(report).toEqual({ created: [], present: ['Account "Improvements"'], problems: [] });
+  });
+
   it("creates nothing when everything is already there", async () => {
     const { client, create } = fakeClient(
       [

@@ -8,8 +8,8 @@ import type { QboAccount, QboClass, QboRealm } from "./types";
 export interface SandboxLists {
   /** Class full names; a colon marks a sub-Class. */
   classes: readonly string[];
-  /** Account full names with their QuickBooks account type; a colon marks a sub-account. */
-  accounts: readonly { name: string; accountType: string }[];
+  /** Account full names with their QuickBooks account type and, optionally, detail type; a colon marks a sub-account. */
+  accounts: readonly { name: string; accountType: string; accountSubType?: string }[];
 }
 
 export interface SandboxSetupReport {
@@ -94,7 +94,7 @@ export async function ensureSandboxLists(client: SandboxSetupClient, lists: Sand
   }
 
   const accounts = new Map((await allAccounts(client)).map((a): [string, QboAccount] => [keyOf(a.FullyQualifiedName), a]));
-  for (const { name, accountType } of [...lists.accounts].sort((a, b) => depth(a.name) - depth(b.name))) {
+  for (const { name, accountType, accountSubType } of [...lists.accounts].sort((a, b) => depth(a.name) - depth(b.name))) {
     const found = accounts.get(keyOf(name));
     if (found) {
       if (found.Active === false) report.problems.push(`Account "${name}" is inactive; make it active in QuickBooks`);
@@ -107,7 +107,12 @@ export async function ensureSandboxLists(client: SandboxSetupClient, lists: Sand
       report.problems.push(`Account "${name}" needs its parent "${parentOf(name)}"`);
       continue;
     }
-    const body = { Name: leafOf(name), AccountType: accountType, ...(parent && { SubAccount: true, ParentRef: { value: parent.Id } }) };
+    const body = {
+      Name: leafOf(name),
+      AccountType: accountType,
+      ...(accountSubType && { AccountSubType: accountSubType }),
+      ...(parent && { SubAccount: true, ParentRef: { value: parent.Id } }),
+    };
     const Id = await tryCreate(client, "Account", body, `Account "${name}" (${accountType})`, report);
     if (!Id) continue;
     accounts.set(keyOf(name), { Id, Name: leafOf(name), FullyQualifiedName: name, AccountType: accountType, Active: true });
