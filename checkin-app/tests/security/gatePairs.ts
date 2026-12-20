@@ -244,6 +244,7 @@ export const GATE_PAIRS: GatePair[] = [
     },
     { name: 'tab /books-map', client: tab(FINANCE, '/books-map'), token: routeToken('GET /api/books-map') },
     { name: 'tab /receipts/mail', client: tab(FINANCE, '/receipts/mail'), token: routeToken('GET /api/receipts/mail-items') },
+    { name: 'tab /receipts/all', client: tab(FINANCE, '/receipts/all'), token: routeToken('GET /api/receipts') },
     { name: 'tab /receipts/settings', client: tab(FINANCE, '/receipts/settings'), token: routeToken('GET /api/receipts/settings') },
     { name: 'tab /finance/mail-aliases', client: tab(FINANCE, '/finance/mail-aliases'), token: routeToken('GET /api/finance/mail-aliases') },
     { name: 'sub-tab /income/items', client: tab(REVENUE_OPS, '/income/items'), token: routeToken('GET /api/income/items') },

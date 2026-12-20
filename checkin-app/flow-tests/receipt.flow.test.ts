@@ -57,7 +57,7 @@ async function upload(s: Session | null, text: string, data?: unknown) {
 const post = (s: Session | null, path: string, body: unknown = {}) => api<Receipt>(s, path, { method: "POST", body: JSON.stringify(body) });
 
 const SUBMITTER_READS = ["/api/receipts/mine", "/api/receipts/needs-attention"];
-const FINANCE_READS = ["/api/receipts", "/api/receipts/settings"];
+const FINANCE_READS = ["/api/receipts", "/api/receipts?retailer=acme&page=1&limit=50", "/api/receipts/settings"];
 
 describe("receipts — route auth", () => {
   it("rejects every receipt route without a session", async () => {
@@ -92,7 +92,7 @@ describe("receipts — route auth", () => {
 
   it("server-renders the receipt pages (proves the library tsx transpiles)", async () => {
     const finance = await loginAs(FINANCE);
-    for (const path of ["/receipts", "/receipts/upload", "/finance/review", "/receipts/settings"]) {
+    for (const path of ["/receipts", "/receipts/upload", "/finance/review", "/receipts/all", "/receipts/settings"]) {
       expect([path, (await api(finance, path)).status]).toEqual([path, 200]);
     }
   }, 60_000);
@@ -173,6 +173,28 @@ describe("receipts — submitter journey", () => {
     const push = await post(finance, `/api/receipts/${auto.json.id}/push-to-inventory`);
     expect(push.status).toBe(200);
     expect(push.json).toEqual({ pushed: true });
+  }, 60_000);
+});
+
+describe("receipts — all receipts search", () => {
+  it("finds another's receipt for finance and the Board by retailer, date, total and state, a page at a time", async () => {
+    const submitter = await loginAs(SUBMITTER);
+    const finance = await loginAs(FINANCE);
+    const board = await loginAs(BOARD);
+    const retailer = `Search Store ${stamp}`;
+    const made = await upload(submitter, `search receipt ${stamp}`, { details: details(retailer, "2020-03-04") });
+    expect(made.status).toBe(200);
+
+    const find = async (s: Session, query: string) => (await api<Receipt[]>(s, `/api/receipts?retailer=${encodeURIComponent(retailer)}&${query}`)).json.map((r) => r.id);
+    for (const s of [finance, board]) {
+      expect(await find(s, "page=1&limit=50")).toEqual([made.json.id]);
+      expect(await find(s, "from=2020-03-04&to=2020-03-04&minCents=1000&maxCents=1000&page=1&limit=50")).toEqual([made.json.id]);
+      expect(await find(s, `state=${made.json.state}`)).toEqual([made.json.id]);
+      expect(await find(s, "from=2020-03-05")).toEqual([]);
+      expect(await find(s, "maxCents=999")).toEqual([]);
+      expect(await find(s, "page=2&limit=1")).toEqual([]);
+    }
+    expect((await api(finance, "/api/receipts?from=March")).status).toBe(400);
   }, 60_000);
 });
 

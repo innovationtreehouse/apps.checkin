@@ -12,7 +12,7 @@ import { stuckNoticeReason } from "../services/outcomeNotices";
 import { receiptService, type DonorCheck } from "../services/receiptService";
 import { MAX_UPLOAD_BODY_BYTES, ownLine, readJsonCapped, readUploadForm, stampLines } from "./_shared";
 
-/** The org-wide list; `?state=` narrows to one machine state, `?pushed=0|1` to whether it reached receiving. */
+/** The org-wide list, narrowed and paged by the query as `parseListFilter` reads it. */
 export const list: ReceiptRouteHandler = async ({ req }) => ({ ReceiptView: await receiptService.list(parseListFilter(query(req))) });
 
 /** "My receipts". `?hideCompleted=1` drops complete ones; an owed, unpaid receipt always stays. */
