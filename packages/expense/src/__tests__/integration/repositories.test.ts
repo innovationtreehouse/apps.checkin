@@ -214,24 +214,14 @@ describeDb("orgRepository.update", () => {
 
 // ── OrgEventsRepository ───────────────────────────────────────────────────────
 
-describeDb("orgEventsRepository.insert and exists", () => {
-  it("exists returns false before insert", async () => {
+describeDb("orgEventsRepository.exists", () => {
+  it("returns false for an unreceived event", async () => {
     expect(await eventsRepo.exists(99)).toBe(false);
   });
 
-  it("exists returns true after insert", async () => {
-    await eventsRepo.insert({ id: 5, orgId: ORG, eventType: "part_approved", payload: "{}", receivedAt: new Date() });
+  it("returns true for a received event", async () => {
+    await db.expenseReceivedOrgEvent.create({ data: { id: 5, orgId: ORG, eventType: "part_approved", payload: "{}", receivedAt: new Date() } });
     expect(await eventsRepo.exists(5)).toBe(true);
-  });
-});
-
-describeDb("orgEventsRepository.updateStatus", () => {
-  it("updates the status and failureReason", async () => {
-    await eventsRepo.insert({ id: 7, orgId: ORG, eventType: "test", payload: "{}", receivedAt: new Date() });
-    await eventsRepo.updateStatus(7, "failed", "something broke");
-    const found = await eventsRepo.findOne(7);
-    expect(found?.status).toBe("failed");
-    expect(found?.failureReason).toBe("something broke");
   });
 });
 

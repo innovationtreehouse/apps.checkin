@@ -418,13 +418,10 @@ export interface OrgEventSweep<E> {
 
 export interface OrgEventSweepResult {
   counts: Record<OrgEventOutcome, number>;
-  newlyFailed: number;
   unprocessed: number;
   unreadable: boolean;
   /** No event source is bound: a settings problem the run records, not a catalog outage to alert on. */
   notConnected: boolean;
-  /** An event newly failed, an unreadable catalog, or a capped run that processed nothing. */
-  needsAlert: boolean;
 }
 
 /**
@@ -432,7 +429,7 @@ export interface OrgEventSweepResult {
  * failed event, which has a ledger row, waits for a person's retry. Reading from the start means no
  * event is missed however late it committed or however many later ids were received. What stays
  * undone is read again on the next run: an event that can't be recorded counts as failed and has no
- * ledger row. A capped run that made progress drains itself on later runs, so it needs no alert.
+ * ledger row.
  */
 export async function sweepOrgEvents<E>(sweep: OrgEventSweep<E>): Promise<OrgEventSweepResult> {
   const counts: Record<OrgEventOutcome, number> = { processed: 0, duplicate: 0, failed: 0, skipped: 0 };
@@ -448,7 +445,6 @@ export async function sweepOrgEvents<E>(sweep: OrgEventSweep<E>): Promise<OrgEve
   let unreadable = false;
   let notConnected = false;
   let budget = sweep.limit;
-  let newlyFailed = 0;
   try {
     // ponytail: rereads the org's whole event history daily; keep a low-water mark if it reaches millions.
     let after = 0;
@@ -463,7 +459,6 @@ export async function sweepOrgEvents<E>(sweep: OrgEventSweep<E>): Promise<OrgEve
           budget--;
           const outcome = await consume(event);
           counts[outcome]++;
-          if (outcome === "failed") newlyFailed++;
         } else {
           unprocessed++;
         }
@@ -476,6 +471,5 @@ export async function sweepOrgEvents<E>(sweep: OrgEventSweep<E>): Promise<OrgEve
     sweep.onUnreadable(err);
   }
 
-  const needsAlert = newlyFailed > 0 || unreadable || (unprocessed > 0 && counts.processed === 0);
-  return { counts, newlyFailed, unprocessed, unreadable, notConnected, needsAlert };
+  return { counts, unprocessed, unreadable, notConnected };
 }
