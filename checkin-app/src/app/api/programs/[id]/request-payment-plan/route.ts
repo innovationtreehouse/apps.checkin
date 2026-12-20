@@ -18,6 +18,7 @@ import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { householdLeadsWhere } from "@/lib/household/leads";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { parsePersonId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 function isScholarshipRequestKind(value: unknown): value is ScholarshipRequestKind {
     return Object.values<unknown>(ScholarshipRequestKind).includes(value);
@@ -70,7 +71,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // observe the hardship fields.
         const currentUserId = auth.user.id;
         const isSelf = currentUserId === personId;
-        const isSysAdminOrBoard = auth.user.isSysadmin || auth.user.isBoardMember;
+        const isSysAdminOrBoard = hasAnyRole(auth.user, SYSADMIN_OR_BOARD);
 
         const leadRecord = !isSelf && !isSysAdminOrBoard && participant.person?.householdId
             ? await prisma.person.findFirst({

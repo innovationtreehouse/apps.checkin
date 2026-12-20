@@ -161,6 +161,26 @@ else
   echo "::error::dev-data-check.mjs did not reach its refusal; output follows"; printf '%s\n' "$data_check"; failed=1
 fi
 
+# The dev rebuild seed bundle loads in the image and refuses this database before truncating it. The
+# auth placeholders match the ones db-rebuild-dev.yml passes.
+rebuild_seed=$(docker run --rm --network "$NET" "${DB_ENV[@]}" -e CHECKIN_ENV=dev \
+  -e NEXTAUTH_SECRET=unused-by-rebuild -e GOOGLE_CLIENT_ID=unused-by-rebuild -e GOOGLE_CLIENT_SECRET=unused-by-rebuild \
+  "$RUNNER_IMAGE" \
+  node checkin-app/dev-rebuild-seed.mjs 2>&1 || true)
+if grep -qxF 'dev-rebuild-seed refused: not the dev database' <<<"$rebuild_seed"; then
+  echo "ok   dev-rebuild-seed.mjs -> refused a database that is not dev's"
+else
+  echo "::error::dev-rebuild-seed.mjs did not reach its refusal; output follows"; printf '%s\n' "$rebuild_seed"; failed=1
+fi
+
+# Its --check, which db-rebuild-dev.yml runs before dropping anything, loads the bundle and exits 0.
+rebuild_check=$(docker run --rm --network "$NET" "${DB_ENV[@]}" -e CHECKIN_ENV=dev \
+  -e NEXTAUTH_SECRET=unused-by-rebuild -e GOOGLE_CLIENT_ID=unused-by-rebuild -e GOOGLE_CLIENT_SECRET=unused-by-rebuild \
+  "$RUNNER_IMAGE" \
+  node checkin-app/dev-rebuild-seed.mjs --check 2>&1) && grep -qxF 'dev-rebuild-seed loads' <<<"$rebuild_check" \
+  && echo "ok   dev-rebuild-seed.mjs --check -> loads" \
+  || { echo "::error::dev-rebuild-seed.mjs --check did not load; output follows"; printf '%s\n' "$rebuild_check"; failed=1; }
+
 # The agreement adoption bundle loads in the image and refuses a run that names no adopter.
 adopt=$(docker run --rm --network "$NET" "${DB_ENV[@]}" "$RUNNER_IMAGE" \
   node checkin-app/adopt-agreement-versions.mjs 2>&1 || true)

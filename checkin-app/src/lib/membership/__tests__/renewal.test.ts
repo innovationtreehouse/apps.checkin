@@ -20,6 +20,7 @@ const mockTx = {
     auditLog: { create: jest.fn() },
 };
 
+jest.mock('@/lib/membership/paymentRows');
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
@@ -32,6 +33,7 @@ jest.mock('@/lib/prisma', () => ({
 
 jest.mock('@/lib/membership/external', () => ({ advanceExternalIfComplete: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({ raiseDeniedHouseholdActivity: jest.fn() }));
+jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/membership/checkGate', () => ({ refreshCheckGates: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/payment', () => ({ yearVariantId: jest.fn() }));

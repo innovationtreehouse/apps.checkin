@@ -14,6 +14,7 @@ import { matchesWhere } from '@/lib/lifecycle/admission';
 import { applySteps } from '@/lib/lifecycle/machine';
 import { withdrawEnrollment } from '@/lib/programs/enrollmentCommands';
 import { ENROLLMENT, classify, enumerateEnrollmentRows, toRow, type EnrollmentEvent, type EnrollmentRow } from '@/lib/programs/enrollmentState';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 const TAG = 'enrollment-guards-test';
 const STAMP = new Date('2026-01-01T00:00:00Z');
@@ -59,7 +60,7 @@ describe('enrollment machine on real rows', () => {
         personId = person.id;
         householdId = person.householdId;
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: TAG, enrollmentStatus: 'OPEN' },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(TAG), enrollmentStatus: 'OPEN' },
         });
         programId = program.id;
         await fixtureClient.programParticipant.create({ data: { programId, personId, status: 'PENDING' } });

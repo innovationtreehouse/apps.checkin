@@ -1,14 +1,13 @@
+import type { Db, Tx } from "../db";
 // Capital asset register — this app is the system of record for ITFANN fixed-asset numbers
 // (Innovation Treehouse Fixed Asset, e.g. "ITFA23"; 2-digit zero-pad, no space/dash). ONE ROW PER
 // PHYSICAL ASSET. Assets are only ever added: `registerAssets` mints them, and historical numbers
 // hand-typed in QuickBooks are loaded via the seed endpoint (seeded=true).
-import type { CapitalAsset, PrismaClient, Prisma } from "../generated/prisma/client";
+import type { CapitalAsset, Prisma } from "../generated/prisma/client";
 import type { Actor } from "./workflow-engine";
 import { writeOrgAudit } from "./audit";
 import { allocateCents } from "@checkin/money";
 import { ServiceError } from "@checkin/component-kit";
-
-type Db = PrismaClient | Prisma.TransactionClient;
 
 const PREFIX = "ITFA";
 const PAD = 2;
@@ -59,14 +58,14 @@ async function registerMax(db: Db, orgId: string): Promise<number> {
  * Locks the org's high-water mark for the rest of the transaction and returns it, never below the
  * register's highest number, which is read under the lock. The lock serialises mints and seeds.
  */
-async function lockHighestIssued(tx: Prisma.TransactionClient, orgId: string): Promise<number> {
+async function lockHighestIssued(tx: Tx, orgId: string): Promise<number> {
   await tx.$executeRaw`INSERT INTO capital_asset_sequences (org_id, highest_issued) VALUES (${orgId}, 0) ON CONFLICT (org_id) DO NOTHING`;
   const [row] = await tx.$queryRaw<{ highest_issued: number }[]>`SELECT highest_issued FROM capital_asset_sequences WHERE org_id = ${orgId} FOR UPDATE`;
   return Math.max(row.highest_issued, await registerMax(tx, orgId));
 }
 
 /** Raises the org's high-water mark to a seeded number, creating the mark if needed; it holds the mark's lock until commit. */
-export async function raiseHighestIssued(tx: Prisma.TransactionClient, orgId: string, seq: number): Promise<void> {
+export async function raiseHighestIssued(tx: Tx, orgId: string, seq: number): Promise<void> {
   await tx.$executeRaw`INSERT INTO capital_asset_sequences (org_id, highest_issued) VALUES (${orgId}, ${seq})
     ON CONFLICT (org_id) DO UPDATE SET highest_issued = GREATEST(capital_asset_sequences.highest_issued, ${seq})`;
 }
@@ -119,7 +118,7 @@ function sourceWhere(orgId: string, source: AssetSource): Prisma.CapitalAssetWhe
  * each. A repeat for the same line mints nothing and returns the same numbers, in unit order.
  */
 export async function registerAssets(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   actor: Actor,
   orgId: string,
   source: AssetSource,
@@ -165,7 +164,7 @@ export async function registerAssets(
  * units does nothing; a number that is not seeded, or is linked elsewhere, is refused.
  */
 export async function linkAssets(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   actor: Actor,
   orgId: string,
   source: Extract<AssetSource, { kind: "expense_line" }>,

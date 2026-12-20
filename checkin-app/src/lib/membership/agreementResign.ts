@@ -1,7 +1,7 @@
 import prisma from "@/lib/prisma";
 import type { DbClient } from "@/lib/db-client";
 import { membershipResignNowFloor } from "@/lib/membership/agreementVersions";
-import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL } from "@/lib/membership/lifecycle";
+import { below, highestVersion, householdsOwingResign } from "@/lib/membership/householdResign";
 import { AGREEMENT_OWED_WHERE, householdsLatestPaidYears } from "@/lib/membership/personAgreementTriggers";
 
 /**
@@ -22,19 +22,8 @@ export interface AgreementResignRow {
     signedVersion: number | null;
     minimumVersion: number;
     requestOpen: boolean;
-}
-
-/** A household owing a lead's re-sign. */
-export interface HouseholdOwing {
-    orgMembershipId: number;
-    householdId: number;
-    householdName: string | null;
-    signedVersion: number | null;
-    /** An agreement is open for a lead to sign: a re-sign, or the household's application. */
-    requestOpen: boolean;
-    hasOpenResign: boolean;
-    /** An unsigned joining or renewal application, which signs the current version itself. */
-    hasUnsignedApplication: boolean;
+    /** The open request's process, which the Board's "Record paper signature" marks signed. */
+    processId: number | null;
 }
 
 /** An adult owing their own agreement again for their household's latest paid year. */
@@ -45,52 +34,7 @@ export interface PersonOwing {
     householdName: string | null;
     signedVersion: number | null;
     requestOpen: boolean;
-}
-
-/** Highest recorded version among `rows`, or null when none records one. */
-function highestVersion(rows: { agreementVersion: number | null }[]): number | null {
-    const versions = rows.flatMap((r) => (r.agreementVersion === null ? [] : [r.agreementVersion]));
-    return versions.length === 0 ? null : Math.max(...versions);
-}
-
-const below = (version: number | null, floor: number) => version === null || version < floor;
-
-/**
- * Member households whose newest lead signature is below `floor`. Versions only
- * move forward, so the highest signed version is the latest signature.
- */
-export async function householdsOwingResign(db: DbClient, floor: number): Promise<HouseholdOwing[]> {
-    const memberships = await db.orgMembership.findMany({
-        where: { status: "ACTIVE" },
-        select: {
-            id: true,
-            householdId: true,
-            household: { select: { name: true } },
-            processes: {
-                where: { kind: { in: ["INITIAL", "RENEWAL", "MEMBERSHIP_RESIGN"] }, status: { not: "ARCHIVED" } },
-                select: { kind: true, status: true, agreementVersion: true, contractSignedAt: true },
-            },
-        },
-        orderBy: { householdId: "asc" },
-    });
-    const owing: HouseholdOwing[] = [];
-    for (const m of memberships) {
-        const signedVersion = highestVersion(m.processes.filter((p) => p.contractSignedAt !== null));
-        if (!below(signedVersion, floor)) continue;
-        const unsigned = m.processes.filter((p) => p.contractSignedAt === null);
-        const inFlight = (p: (typeof unsigned)[number]) =>
-            (p.kind === "INITIAL" && IN_FLIGHT_INITIAL.includes(p.status)) || (p.kind === "RENEWAL" && IN_FLIGHT_RENEWAL.includes(p.status));
-        owing.push({
-            orgMembershipId: m.id,
-            householdId: m.householdId,
-            householdName: m.household.name,
-            signedVersion,
-            requestOpen: unsigned.some((p) => p.status === "PENDING_EXTERNAL_ACTION"),
-            hasOpenResign: unsigned.some((p) => p.kind === "MEMBERSHIP_RESIGN" && p.status === "PENDING_EXTERNAL_ACTION"),
-            hasUnsignedApplication: unsigned.some(inFlight),
-        });
-    }
-    return owing;
+    processId: number | null;
 }
 
 /**
@@ -109,7 +53,7 @@ export async function peopleOwingResign(db: DbClient, floor: number): Promise<Pe
             household: { select: { name: true } },
             personBgProcesses: {
                 where: { OR: [signed, { kind: "PERSON_AGREEMENT", status: "PENDING_EXTERNAL_ACTION" }] },
-                select: { status: true, agreementVersion: true, membershipYear: true },
+                select: { id: true, status: true, agreementVersion: true, membershipYear: true },
             },
         },
         orderBy: { id: "asc" },
@@ -128,6 +72,7 @@ export async function peopleOwingResign(db: DbClient, floor: number): Promise<Pe
             householdName: p.household.name,
             signedVersion,
             requestOpen: p.personBgProcesses.some((r) => r.status === "PENDING_EXTERNAL_ACTION"),
+            processId: p.personBgProcesses.find((r) => r.status === "PENDING_EXTERNAL_ACTION")?.id ?? null,
         }];
     });
 }
@@ -147,6 +92,7 @@ export async function listAgreementResign(): Promise<AgreementResignRow[]> {
             signedVersion: h.signedVersion,
             minimumVersion: floor,
             requestOpen: h.requestOpen,
+            processId: h.processId,
         })),
         ...people.map((p): AgreementResignRow => ({
             kind: "PERSON",
@@ -157,6 +103,7 @@ export async function listAgreementResign(): Promise<AgreementResignRow[]> {
             signedVersion: p.signedVersion,
             minimumVersion: floor,
             requestOpen: p.requestOpen,
+            processId: p.processId,
         })),
     ];
 }

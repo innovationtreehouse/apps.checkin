@@ -5,15 +5,20 @@ Run once on the Pi. Writes client.key (private) and prints the public key
 in hex so you can paste it into the backend's environment config.
 """
 
+import os
 import sys
 from nacl.signing import SigningKey
 
 def main():
     key = SigningKey.generate()
 
-    # Write private key (seed) to file
     key_path = "client.key"
-    with open(key_path, "wb") as f:
+    # Created 0600 so no other user on the Pi can read the seed, even for a moment.
+    try:
+        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        sys.exit(f"{key_path} already exists; refusing to overwrite it")
+    with os.fdopen(fd, "wb") as f:
         f.write(bytes(key))
     print(f"Private key written to {key_path}")
     print(f"  (keep this file on the Pi, NEVER commit it)")

@@ -22,6 +22,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -79,7 +80,7 @@ describe('POST /api/programs/[id]/participants concurrency (capacity lock)', () 
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: `${TAG} program`,
+                ...fixtureProgramName(`${TAG} program`),
                 phase: 'RUNNING',
                 enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'),
                 maxParticipants: 1, // one seat

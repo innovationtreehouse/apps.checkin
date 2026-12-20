@@ -15,14 +15,14 @@ export async function createInOwnHousehold(db: DbClient, data: OwnHouseholdPerso
     const family = familyName(data.name);
     // The household is its own statement: an explicit `id` is only accepted by Prisma's
     // unchecked create input, which has no room for a nested relation create.
-    const person = await withTx(db, async (tx) => {
+    return withTx(db, async (tx) => {
         const household = await tx.household.create({
             data: { name: family ? `${family} Household` : "Household" },
         });
-        return createPersonInHousehold(tx, household.id, data);
+        const person = await createPersonInHousehold(tx, household.id, data);
+        await addFoundingHouseholdLead(tx, household.id, person.id);
+        return person;
     });
-    await addFoundingHouseholdLead(db, person.householdId, person.id);
-    return person;
 }
 
 /** Adds a non-member adult known only by name, declared an adult by `actorId`, who is audited as adding them. */

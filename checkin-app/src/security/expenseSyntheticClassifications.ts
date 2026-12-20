@@ -127,6 +127,15 @@ export const classifications = {
   ExpenseOutcomeNoticeView: {
     failureReason: "personal",
   },
+  // GET /api/expense/expenses/[id]: the QuickBooks entry the drift check expects for the
+  // expense, for finance and the Board. `internal`, like the flag's `observed` it is compared with.
+  ExpenseExpectedQbEntry: {
+    key: "internal",
+    amountCents: "internal",
+    accounts: "internal",
+    vendorId: "internal",
+    txnDate: "internal",
+  },
   // Expense list, queue and detail: the server's label for what an expense with an open hold waits on.
   ExpenseWaitingOn: {
     expenseId: "internal",
@@ -148,4 +157,5 @@ export const marks = {
   ExpenseQbCandidateView: ["totalCents"],
   FinanceQueueRow: ["vendorName", "amountCents"],
   ExpenseQueueReason: ["amountCents"],
+  ExpenseExpectedQbEntry: ["amountCents"],
 } as const;

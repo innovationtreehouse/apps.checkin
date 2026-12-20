@@ -95,5 +95,6 @@ export async function seedBulkDonation(orgId: string, seed: BulkDonationSeed): P
         donationDate: day(14),
         lines: seed.goods,
     }, { actorUserId: seed.actor.id, actorUsername: seed.actor.name })).id;
-    if (!existing?.inventoryLoadedAt) await manualInKindService.loadInventory(orgId, giftId);
+    const turnedAway = existing?.decisionOutcome === "REFUSED" || existing?.decisionOutcome === "RETURNED";
+    if (!existing?.inventoryLoadedAt && !turnedAway) await manualInKindService.loadInventory(orgId, giftId);
 }

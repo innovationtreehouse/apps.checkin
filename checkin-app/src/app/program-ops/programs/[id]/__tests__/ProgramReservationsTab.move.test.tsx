@@ -28,16 +28,22 @@ const DAY = 86_400_000;
 const today = calendarDayIn(new Date(), APP_TIMEZONE).getTime();
 const day = (offset: number) => new Date(today + offset * DAY).toISOString();
 
+const RUNS = [
+  { id: 1, name: "Robotics Fall", phase: "UPCOMING", reservationsEnabled: true, confirmationDeadline: day(30) },
+  { id: 2, name: "Robotics Spring", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(30) },
+  { id: 3, name: "Robotics Closed", phase: "PLANNING", reservationsEnabled: false, confirmationDeadline: day(30) },
+  { id: 4, name: "Robotics Undated", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: null },
+  { id: 5, name: "Robotics Lapsed", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(-1) },
+  { id: 6, name: "Robotics Today", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(0) },
+  { id: 7, name: "Robotics Tomorrow", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(1) },
+  { id: 8, name: "Robotics Unreminded", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(30) },
+];
+const UNREMINDED = 8;
 const STAFFED = {
-  programs: [
-    { id: 1, name: "Robotics Fall", phase: "UPCOMING", reservationsEnabled: true, confirmationDeadline: day(30) },
-    { id: 2, name: "Robotics Spring", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(30) },
-    { id: 3, name: "Robotics Closed", phase: "PLANNING", reservationsEnabled: false, confirmationDeadline: day(30) },
-    { id: 4, name: "Robotics Undated", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: null },
-    { id: 5, name: "Robotics Lapsed", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(-1) },
-    { id: 6, name: "Robotics Today", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(0) },
-    { id: 7, name: "Robotics Tomorrow", phase: "PLANNING", reservationsEnabled: true, confirmationDeadline: day(1) },
-  ],
+  programs: {
+    Program: RUNS,
+    ProgramReservationSetup: RUNS.map((r) => ({ programId: r.id, remindersSaved: r.id !== UNREMINDED })),
+  },
 };
 
 function respond(status: number, body: unknown): Response {
@@ -104,6 +110,15 @@ describe("Move to… on a reservation", () => {
     expect(screen.queryByText("Robotics Today")).not.toBeInTheDocument();
     expect(screen.queryByText("Robotics Undated")).not.toBeInTheDocument();
     expect(screen.queryByText("Robotics Lapsed")).not.toBeInTheDocument();
+  });
+
+  it("hides runs whose confirmation reminders are not saved", async () => {
+    fetchWith(respond(200, {}));
+    renderTab();
+    fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+    fireEvent.click(await screen.findByRole("textbox", { name: "Move Rae Served to" }));
+    expect(await screen.findByText("Robotics Spring")).toBeInTheDocument();
+    expect(screen.queryByText("Robotics Unreminded")).not.toBeInTheDocument();
   });
 
   it.each([

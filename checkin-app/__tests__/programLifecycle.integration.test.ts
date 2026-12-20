@@ -6,6 +6,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import crypto from 'crypto';
 import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
 
@@ -81,7 +82,7 @@ describe('Program Lifecycle Integration Tests', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: "Integration Test Program",
+                ...fixtureProgramName("Integration Test Program"),
                 leadMentorId,
                 orgMemberPriceCents: 50,
                 nonOrgMemberPriceCents: 100,

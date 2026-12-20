@@ -431,7 +431,7 @@ export async function resolveAccess(
 
     if (isRefusedSession(auth, { allowJoinPending: ctx.allowJoinPending })) return { allowed: authorize === 'public' };
 
-    const isAdmin = auth.type === 'session' && (auth.user.isSysadmin || auth.user.isBoardMember);
+    const isSysAdminOrBoard = auth.type === 'session' && (auth.user.isSysadmin || auth.user.isBoardMember);
     const reservesOn = (id: number) => {
         const runs = reservationStaffRuns(auth, callerContext);
         return runs === 'every' || runs.has(id);
@@ -468,7 +468,7 @@ export async function resolveAccess(
                 };
             case 'inventory-manager':
                 // Catalog WRITE admission — INVENTORY_MANAGER only (a
-                // sysadmin grants themselves the role; no admin auto-admit here).
+                // sysadmin grants themselves the role; no sysadmin-or-Board auto-admit here).
                 return { allowed: auth.type === 'session' && auth.user.isInventoryManager === true };
             case 'finance':
                 // FINANCE only: finance work excludes sysadmins, so they are not auto-admitted.
@@ -494,19 +494,19 @@ export async function resolveAccess(
                         (await resolveAccess('expense-approver', ctx)).allowed,
                 };
             case 'certifier':
-                // Certifiers see the shop member roster; admins always may too.
-                return { allowed: isCertifier(auth) || isAdmin };
+                // Certifiers see the shop member roster; sysadmins and the Board always may too.
+                return { allowed: isCertifier(auth) || isSysAdminOrBoard };
             case 'program-lead-mentor': {
                 const id = parseInt(params.id ?? '', 10);
                 if (isNaN(id)) return { allowed: false };
-                return { allowed: callerContext.programsLed.has(id) || isAdmin };
+                return { allowed: callerContext.programsLed.has(id) || isSysAdminOrBoard };
             }
             case 'program-roster-staff': {
                 const id = parseInt(params.id ?? '', 10);
                 if (isNaN(id)) return { allowed: false };
                 const isFinance = auth.type === 'session' && auth.user.isFinance === true;
                 const administers = callerContext.programsAdministered?.has(id) === true;
-                return { allowed: callerContext.programsLed.has(id) || administers || isAdmin || isFinance };
+                return { allowed: callerContext.programsLed.has(id) || administers || isSysAdminOrBoard || isFinance };
             }
             case 'program-reservation-staff': {
                 const id = parseInt(params.id ?? '', 10);
@@ -522,7 +522,7 @@ export async function resolveAccess(
             case 'program-core-volunteer': {
                 const id = parseInt(params.id ?? '', 10);
                 if (isNaN(id)) return { allowed: false };
-                return { allowed: callerContext.programsCoreVolIn.has(id) || isAdmin };
+                return { allowed: callerContext.programsCoreVolIn.has(id) || isSysAdminOrBoard };
             }
             case 'household-lead': {
                 if (auth.type !== 'session') return { allowed: false };
@@ -530,7 +530,7 @@ export async function resolveAccess(
             }
             case 'household-member': {
                 if (auth.type !== 'session') return { allowed: false };
-                return { allowed: auth.user.householdId !== undefined || isAdmin };
+                return { allowed: auth.user.householdId !== undefined || isSysAdminOrBoard };
             }
             case 'household-lead-only': {
                 if (auth.type !== 'session') return { allowed: false };

@@ -1,4 +1,4 @@
-import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeyOf, faultTextColumn, findOrCreate, isThrottled, retryNextRun, runDrain, postFailure, postFailureError, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WaitingToPost, type WriteLine } from "@checkin/quickbooks";
+import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeysOf, ownEntryOf, faultTextColumn, findOrCreate, isThrottled, retryNextRun, runDrain, postFailure, postFailureError, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WaitingToPost, type WriteLine } from "@checkin/quickbooks";
 import { db, isUniqueConstraintError } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import type { MirrorBalanceTxn, MirrorOrderLine, MirrorPayout, PayoutMirror, QbDeposit } from "../contract";
@@ -287,9 +287,6 @@ export type OwnEntry =
   | { kind: "held"; note: string }
   | { kind: "unsure"; note: string };
 
-/** Every app key a QuickBooks entry's memo carries. */
-const appKeysOf = (entry: { PrivateNote?: string }) => appKeyOf(entry)?.split(" ") ?? [];
-
 /**
  * Look for the deposit the app created for an attempted payout: every deposit QuickBooks
  * created since the first attempt, kept when its memo carries the payout's key. An entry
@@ -303,17 +300,19 @@ export async function ownEntry(
   row: Pick<PayoutReconciliation, "id" | "orgId" | "source" | "payoutGid" | "payoutNetCents">,
   since: Date,
 ): Promise<OwnEntry> {
-  const { entries, full } = await client.createdSince("Deposit", since);
-  const key = rowKey(row);
-  const keyed = entries.filter((e) => appKeysOf(e).includes(key) && (e.TotalAmt !== 0 || row.payoutNetCents === 0));
-  if (full) return { kind: "unsure", note: "the app may already have booked this payout: QuickBooks returned a full page of new deposits" };
-  const shared = keyed.find((e) => appKeysOf(e).length > 1);
-  if (shared) return { kind: "unsure", note: `the app may already have booked this payout: deposit ${shared.Id} carries more than one app key` };
-  if (keyed.length > 1) return { kind: "unsure", note: `the app may already have booked this payout: deposits ${keyed.map((e) => e.Id).join(", ")} carry its key` };
-  if (!keyed.length) return { kind: "none" };
-  const holder = await db.payoutReconciliation.findUnique({ where: { orgId_depositId: { orgId, depositId: keyed[0].Id } }, select: { id: true } });
-  if (holder && holder.id !== row.id) return { kind: "held", note: `app entry ${keyed[0].Id} is held by payout ${holder.id}` };
-  return { kind: "found", deposit: toQbDeposit(keyed[0]) };
+  const found = ownEntryOf(await client.createdSince("Deposit", since), rowKey(row), row.payoutNetCents === 0);
+  if (found.kind === "none") return found;
+  if (found.kind === "unsure") {
+    const why =
+      found.reason === "fullPage" ? "QuickBooks returned a full page of new deposits"
+      : found.reason === "manyKeys" ? `deposit ${found.entry.Id} carries more than one app key`
+      : `deposits ${found.entries.map((e) => e.Id).join(", ")} carry its key`;
+    return { kind: "unsure", note: `the app may already have booked this payout: ${why}` };
+  }
+  const own = found.entry;
+  const holder = await db.payoutReconciliation.findUnique({ where: { orgId_depositId: { orgId, depositId: own.Id } }, select: { id: true } });
+  if (holder && holder.id !== row.id) return { kind: "held", note: `app entry ${own.Id} is held by payout ${holder.id}` };
+  return { kind: "found", deposit: toQbDeposit(own) };
 }
 
 type PostResult = FindOrCreateResult | { kind: "own"; deposit: QbDeposit } | { kind: "conflict"; note: string } | { kind: "throttled" };

@@ -10,6 +10,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { withTx } from '@/lib/db-client';
 import { enrollPlace, reenrollPlace } from '@/lib/programs/enrollmentCommands';
 import { enrollParticipant } from '@/lib/programs/participantEnrollment';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(async () => true) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({ openPersonAgreementOnEngage: jest.fn(async () => undefined) }));
@@ -41,7 +42,7 @@ describe('enroll and re-enroll commands', () => {
         const mkProgram = async (name: string, priceCents: number | null) => (await prisma.program.create({
             data: {
                 appliesToYear: 2099, startAt: new Date('2099-01-01'), endAt: new Date('2099-12-31'), enrollmentStatus: 'OPEN',
-                name: `${TAG} ${name}`, orgMemberPriceCents: priceCents, nonOrgMemberPriceCents: priceCents,
+                ...fixtureProgramName(`${TAG} ${name}`), orgMemberPriceCents: priceCents, nonOrgMemberPriceCents: priceCents,
             },
         })).id;
         freeId = await mkProgram('free', null);

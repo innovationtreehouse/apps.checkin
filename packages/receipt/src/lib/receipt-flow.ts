@@ -146,8 +146,8 @@ export async function pushReceipt(receiptId: string, actor: Actor | null): Promi
     return await db.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('receipt_push'), hashtext(${receiptId}))`;
-        const claimed = await tx.receipt.findFirst({ where: { id: receiptId, orgId }, select: { pushedAt: true, details: { select: { state: true } } } });
-        if (claimed?.details?.state !== "receipt_finalized") return false;
+        const claimed = await tx.receipt.findFirst({ where: { id: receiptId, orgId }, select: { pushedAt: true, details: { select: { stage: true } } } });
+        if (claimed?.details?.stage !== "receipt_finalized") return false;
         if (claimed.pushedAt) return true;
         return deliver(tx, receiptId, orgId, actor).catch(async (err: unknown) => {
           await recordPushFailure(tx, receiptId, actor, err);
@@ -273,8 +273,8 @@ async function recordFlowFailure(row: ReceiptRow, failed: AuditEntry, actor: Act
   }
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM receipt_details WHERE id = ${row.id} FOR UPDATE`;
-    const now = await tx.receiptDetail.findFirst({ where: { id: row.id, orgId: row.orgId }, select: { state: true } });
-    if (now?.state !== row.state) return false;
+    const now = await tx.receiptDetail.findFirst({ where: { id: row.id, orgId: row.orgId }, select: { stage: true } });
+    if (now?.stage !== row.state) return false;
     await audit(tx, row.id, actor, failed);
     return true;
   });

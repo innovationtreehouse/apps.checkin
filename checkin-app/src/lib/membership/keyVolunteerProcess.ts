@@ -1,7 +1,9 @@
+import type { CloseReason } from "@/generated/prisma/client";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import type { AuditActor } from "@/lib/auditActor";
 import { fromWhere } from "@/lib/membership/lifecycle";
 import { agreementMinimum, currentAgreementVersion } from "@/lib/membership/agreementVersions";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 /**
  * The Key Volunteer Agreement (KVA) process rows: which version is current,
@@ -79,6 +81,7 @@ export async function createKva(tx: TxClient, personId: number, version: number,
             agreementVersion: version,
         },
     });
+    await copySigningToRequests(tx, [created.id]);
     await tx.auditLog.create({
         data: {
             ...actor,
@@ -102,6 +105,7 @@ export async function archiveOpenKvas(
     where: { subjectPersonId?: number; agreementVersion?: { lt: number } },
     actor: AuditActor,
     reason: string,
+    closeReason: CloseReason,
 ): Promise<string[]> {
     const open = await tx.orgMembershipProcess.findMany({
         where: { kind: KVA_KIND, contractSignedAt: null, ...where, ...fromWhere("PENDING_EXTERNAL_ACTION") },
@@ -115,6 +119,7 @@ export async function archiveOpenKvas(
             data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
         });
         if (count !== 1) continue;
+        await copySigningToRequests(tx, [process.id], closeReason);
         await tx.auditLog.create({
             data: {
                 ...actor,

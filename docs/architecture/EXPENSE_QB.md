@@ -281,8 +281,8 @@ to the on-failure port.
 
 The two create limits and the match window are org settings, read once per drain run;
 finance lowers a limit, raising one takes the Board, and finance or the Board moves the
-window either way, from 1 to 30 days. The drift check reads at 30 days either side, so
-narrowing the window never reports a linked entry as gone. These caps count entries;
+window either way, from 1 to 30 days. The drift check reads each entry by its id, so
+neither the window nor a re-dated entry makes a linked entry read as gone. These caps count entries;
 nothing caps the total amount. Hitting a drain cap writes a
 log line.
 
@@ -314,8 +314,8 @@ with a required note: `QB_DUPLICATE_TO_VOID`, `QB_DRIFT` and `QB_POST_HELD`.
 
 ## Checks after posting
 
-**Drift.** `checkQbDrift` re-reads each `CREATED` and `MATCHED` entry through the
-windowed reader around its receipt date. A created entry is compared with what the
+**Drift.** `checkQbDrift` re-reads each `CREATED` and `MATCHED` entry by its
+QuickBooks id, so an entry re-dated any distance is still found. A created entry is compared with what the
 app posted (amount, date, key, accounts, Vendor). A matched entry is compared with
 its baseline, and the accounts on it are compared only when the baseline recorded
 them, because they are finance's. Any difference, or a missing entry, raises

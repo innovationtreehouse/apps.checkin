@@ -1,4 +1,5 @@
 // Finance reviews: a judgment with nothing else to record it, decided on the expense with a note.
+import type { DriftField, PostedEntry } from "./expense-qb-drift";
 export const FLAG_KINDS = ["QB_DUPLICATE_TO_VOID", "QB_DRIFT", "QB_POST_HELD"] as const;
 export type FlagKind = (typeof FLAG_KINDS)[number];
 export type FlagAudience = "FINANCE" | "BOARD";
@@ -53,4 +54,16 @@ export interface StoredReceiptReview {
 export function taxNeedsFinance(taxCents: number, review: StoredReceiptReview | null): boolean {
   if (taxCents <= 0 || review?.taxReviewRequired === false) return false;
   return !(review?.reasons.includes("tax") && review.approvedTaxCents === taxCents);
+}
+
+/** A QB_DRIFT review's Posted column: the expected entry's value for each drift field. */
+export function postedValues(expected: PostedEntry | null): Record<DriftField, unknown> {
+  return {
+    missing: "present",
+    amount: expected?.amountCents,
+    date: expected?.txnDate,
+    key: expected?.key ?? null,
+    accounts: expected?.accounts,
+    vendor: expected?.vendorId,
+  };
 }

@@ -1,14 +1,15 @@
 // Drift detection: re-reads each QuickBooks entry the app created or matched and flags finance
 // when it was edited or removed in QuickBooks afterwards. Read-only: QuickBooks is never changed.
 import { dollarsToCents, sumCents } from "@checkin/money";
-import { MAX_DRIFT_CHECKS_PER_RUN, MAX_MATCH_WINDOW_DAYS, appKeyOf, qbKey, shiftDate, todaysSlice, type QboBill, type QboPurchase } from "@checkin/quickbooks";
+import { MAX_DRIFT_CHECKS_PER_RUN, appKeyOf, qbKey, todaysSlice, type QboBill, type QboPurchase } from "@checkin/quickbooks";
 import type { ExpensePosting } from "../contract";
 import { db } from "../db";
 import { getExpenseRuntime } from "../runtime";
 import { raiseFlag } from "../services/flagService";
 import { writeAudit } from "./audit";
 import { SYSTEM_ACTOR } from "./system-actor";
-import { lineCents } from "../qb-write";
+import { lineCents, type LineAmounts } from "../qb-write";
+import type { Expense, ExpenseLineItem } from "../db/schema";
 import { logError } from "./logger";
 
 export type DriftField = "missing" | "amount" | "date" | "key" | "accounts" | "vendor";
@@ -94,12 +95,10 @@ async function flagDrift(expenseId: string, drift: DriftField[], entry: QboPurch
   await raiseFlag(expenseId, "QB_DRIFT", detail, db, observed);
 }
 
-/** The entry `qbTxnId` through the windowed reader around `receiptDate`, at the widest window; undefined when it is gone. */
-async function readEntry(posting: ExpensePosting, entity: string | null, qbTxnId: string, receiptDate: string): Promise<QboPurchase | QboBill | undefined> {
-  const from = shiftDate(receiptDate, -MAX_MATCH_WINDOW_DAYS);
-  const to = shiftDate(receiptDate, MAX_MATCH_WINDOW_DAYS);
-  const entries: (QboPurchase | QboBill)[] = entity === "Bill" ? await posting.client.billsBetween(from, to) : await posting.client.purchasesBetween(from, to);
-  return entries.find((e) => e.Id === qbTxnId);
+/** The entry `qbTxnId`, read by id so a re-dated entry is still found; undefined when it is gone. */
+async function readEntry(posting: ExpensePosting, entity: string | null, qbTxnId: string): Promise<QboPurchase | QboBill | undefined> {
+  const [entry] = entity === "Bill" ? await posting.client.billsByIds([qbTxnId]) : await posting.client.purchasesByIds([qbTxnId]);
+  return entry;
 }
 
 /**
@@ -123,24 +122,29 @@ async function closeResolvedDrift(expenseId: string, now: Date): Promise<boolean
 
 export type DriftCounts = { checked: number; drifted: number; resolved: number; failed: number };
 
-/** What the drain posted for a CREATED expense: its lines' amounts and the account each was posted to. */
-async function postedEntry(id: string, vendorId: string | null, txnDate: string): Promise<PostedEntry> {
-  const lines = await db.expenseLineItem.findMany({ where: { expenseId: id } });
+type ExpectedOf = Pick<Expense, "id" | "qbMatchState" | "qbTxnEntity" | "qbVendorId" | "receiptDate" | "qbMatchBaseline">;
+
+/**
+ * What QuickBooks should hold for an expense: for a CREATED one, what the drain posted from its
+ * lines; for a MATCHED one, its stored baseline. Null when there is nothing to compare yet.
+ */
+export function expectedEntryOf(expense: ExpectedOf, lines: (LineAmounts & Pick<ExpenseLineItem, "qbAccountId">)[]): PostedEntry | null {
+  if (expense.qbMatchState === "MATCHED") return expense.qbMatchBaseline ? (JSON.parse(expense.qbMatchBaseline) as PostedEntry) : null;
+  if (expense.qbMatchState !== "CREATED") return null;
   return {
-    key: qbKey("expense", id),
+    key: qbKey("expense", expense.id),
     amountCents: sumCents(...lines.map(lineCents)),
     // Lines the app never recorded an account for (an entry finance linked as the app's own) are not compared.
     accounts: lines.every((l) => l.qbAccountId) ? lines.map((l) => l.qbAccountId ?? "") : undefined,
-    vendorId,
-    txnDate,
+    vendorId: expense.qbTxnEntity === "Bill" ? expense.qbVendorId : null,
+    txnDate: expense.receiptDate ?? undefined,
   };
 }
 
 /**
  * The cron's drift step over CREATED and MATCHED expenses. A created entry is compared with what
  * the drain posted, its date included, a matched one with its baseline; a matched entry with no
- * baseline stores one on this read and raises nothing. Each entry is read through the windowed reader around the
- * receipt date, padded with the match grace on both sides. An open QB_DRIFT whose entry matches
+ * baseline stores one on this read and raises nothing. Each entry is read by its id. An open QB_DRIFT whose entry matches
  * again is closed. Capped; returns counts only.
  */
 export async function checkQbDrift(now = new Date()): Promise<DriftCounts | "unbound"> {
@@ -156,13 +160,9 @@ export async function checkQbDrift(now = new Date()): Promise<DriftCounts | "unb
   for (const { id } of todaysSlice(inQb, MAX_DRIFT_CHECKS_PER_RUN, now)) {
     try {
       const expense = await db.expense.findUniqueOrThrow({ where: { id } });
-      const expected =
-        expense.qbMatchState === "CREATED"
-          ? await postedEntry(id, expense.qbTxnEntity === "Bill" ? expense.qbVendorId : null, expense.receiptDate!)
-          : expense.qbMatchBaseline
-            ? (JSON.parse(expense.qbMatchBaseline) as PostedEntry)
-            : null;
-      const entry = await readEntry(posting, expense.qbTxnEntity, expense.qbTxnId!, expense.receiptDate!);
+      const lines = expense.qbMatchState === "CREATED" ? await db.expenseLineItem.findMany({ where: { expenseId: id } }) : [];
+      const expected = expectedEntryOf(expense, lines);
+      const entry = await readEntry(posting, expense.qbTxnEntity, expense.qbTxnId!);
       counts.checked++;
       if (!expected && entry) {
         await db.expense.update({ where: { id }, data: { qbMatchBaseline: JSON.stringify(baselineOf(entry)) } });

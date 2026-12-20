@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useMemo, useCallback } from "react";
-import { Card, Center, Checkbox, Group, Loader, Stack, Table, Text, TextInput } from "@mantine/core";
+import Link from "next/link";
+import { Anchor, Card, Center, Checkbox, Group, Loader, Stack, Table, Text, TextInput } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
 import { useOrgTime } from "@/components/TimezoneProvider";
@@ -79,7 +80,9 @@ export default function OneTimeEventsList() {
             <Table.Tbody>
               {rows.map((e) => (
                 <Table.Tr key={e.id}>
-                  <Table.Td>{e.name}</Table.Td>
+                  <Table.Td>
+                    <Anchor component={Link} href={`/program-ops/sessions/${e.id}`}>{e.name}</Anchor>
+                  </Table.Td>
                   <Table.Td>{fmt(e.startAt)}</Table.Td>
                   <Table.Td>{fmt(e.endAt)}</Table.Td>
                   <Table.Td>{e.description || "—"}</Table.Td>

@@ -292,13 +292,14 @@ describe("expense posting binding", () => {
   it.each([
     ["an Expense account", "Expense"],
     ["an account QuickBooks no longer has", undefined],
-  ])("is unbound for %s and emails finance once", async (_label, accountType) => {
+  ])("is unbound for %s and emails finance under a key a restart repeats", async (_label, accountType) => {
     getQuickBooks.mockResolvedValue(clientWith("sandbox", accountType));
-    const { posting } = await ports();
-    await expect(posting()).resolves.toBeNull();
-    await expect(posting()).resolves.toBeNull();
-    expect(postToList).toHaveBeenCalledTimes(1);
-    expect(postToList.mock.calls[0].slice(0, 2)).toEqual(["finance", "finance.expensePaymentAccount"]);
+    await expect((await ports()).posting()).resolves.toBeNull();
+    await expect((await ports()).posting()).resolves.toBeNull();
+    const [first, second] = postToList.mock.calls;
+    expect(first.slice(0, 2)).toEqual(["finance", "finance.expensePaymentAccount"]);
+    expect(first[3]).toEqual(expect.stringContaining(":41:"));
+    expect(second[3]).toBe(first[3]);
   });
 
   it("writes the refused-account alert again after a write that failed", async () => {

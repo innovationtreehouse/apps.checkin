@@ -20,10 +20,11 @@
  * a projection ever passes it through: the file leaves only through the file
  * route (plan rule 7).
  *
- * ReceiptLineView — a line item stamped with its receipt's `uploadedByUserId`.
- * A line row has no owner column of its own, and the stripper scopes each nested
- * row by itself, so without the stamp a submitter's `their_own` view would strip
- * every line of their own receipt. A line without the stamp fails closed.
+ * ReceiptLineView — a line item stamped with its receipt's `uploadedByUserId`
+ * and `reimburseePersonId`. A line row has no owner column of its own, and the
+ * stripper scopes each nested row by itself, so without the stamps a submitter's
+ * `their_own` view would strip every line of their own receipt. A line without
+ * them fails closed.
  *
  * ReceiptQueueCounts — how many of the org's receipts each review queue holds:
  * a count per state, finalized receipts not yet delivered, and those whose push
@@ -173,6 +174,7 @@ export const classifications = {
     id: "internal",
     receiptId: "internal",
     uploadedByUserId: "internal",
+    reimburseePersonId: "internal",
     lineNumber: "internal",
     description: "internal",
     partNumber: "internal",
@@ -304,7 +306,7 @@ export const relations = {
 // Finance marks: the fields whose presence in a response makes it a logged finance view.
 export const marks = {
   ReceiptView: ["retailer", "uploadedByUserId", "reimbursementFor", "reimburseePersonId", "donorFirstName", "donorLastName", "donorCompanyName", "shippingCents", "taxCents", "discountCents", "receiptTotalCents"],
-  ReceiptLineView: ["uploadedByUserId", "unitPriceCents", "totalPriceCents"],
+  ReceiptLineView: ["uploadedByUserId", "reimburseePersonId", "unitPriceCents", "totalPriceCents"],
   ReceiptConfirmationView: ["retailer", "reimburseePersonId", "shippingCents", "taxCents", "discountCents", "receiptTotalCents"],
   ReceiptConfirmationLineView: ["reimburseePersonId", "unitPriceCents", "totalPriceCents"],
   ReceiptReimbursedView: ["retailer", "reimburseePersonId", "receiptTotalCents"],

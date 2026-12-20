@@ -15,7 +15,7 @@ export const CATCH_UP_CAP = 50;
 export async function sweepInterruptedOcr(now = new Date()): Promise<{ swept: number; failed: number }> {
   const orgId = await getOrgId();
   const stuck = await db.receiptDetail.findMany({
-    where: { orgId, state: "auto_upload", ocrStartedAt: { lt: new Date(now.getTime() - OCR_INTERRUPTED_AFTER_MS) } },
+    where: { orgId, stage: "auto_upload", ocrStartedAt: { lt: new Date(now.getTime() - OCR_INTERRUPTED_AFTER_MS) } },
     select: { id: true },
     orderBy: { ocrStartedAt: "asc" },
     take: CATCH_UP_CAP,
@@ -51,7 +51,7 @@ export async function sweepStuckUploaded(now = new Date()): Promise<{ swept: num
   const cutoff = new Date(now.getTime() - STUCK_UPLOADED_AFTER_MS);
   const orgId = await getOrgId();
   const rows = await db.receipt.findMany({
-    where: { orgId, details: { state: "uploaded" } },
+    where: { orgId, details: { stage: "uploaded" } },
     select: { id: true, uploadedAt: true, auditLogs: { select: { changedAt: true }, orderBy: { id: "desc" }, take: 1 } },
   });
   const old = rows.filter((r) => (r.auditLogs[0]?.changedAt ?? r.uploadedAt) < cutoff);

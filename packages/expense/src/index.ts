@@ -15,7 +15,6 @@ export * from "./lib/signoff";
 export { checkAndProcessExpense, recoverStrandedQbExpenses } from "./lib/expense-qb-processor";
 export { drainExpenseOutbox, expenseWaitingToPost, postExpenseToQb, qbPostingOnAt } from "./lib/expense-qb-poster";
 export { checkQbDrift } from "./lib/expense-qb-drift";
-export { isLegalTransition, legalEventTypes, isTerminalState } from "./workflows/expense.invariants";
 
 export * from "./repositories/expense";
 export * from "./repositories/org";

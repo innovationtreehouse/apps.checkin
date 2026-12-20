@@ -1,8 +1,8 @@
 /**
  * Every write of a person's `lastBackgroundCheck`: a review's clearance, and a
- * merge's keeper taking the newer date. Each writes through {@link people}, the
- * one writer of the column. The caller owns the locks, the audit row and every
- * follow-on.
+ * merge's keeper update, which takes the newer date along with the other columns
+ * the merge keeps. Each writes through {@link people}, the one writer of the
+ * column. The caller owns the locks, the audit row and every follow-on.
  */
 import type { TxClient } from "@/lib/db-client";
 import { ownedDelegate } from "@/lib/lifecycle/machine";

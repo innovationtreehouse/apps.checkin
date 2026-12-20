@@ -59,12 +59,20 @@ export function recordingPorts() {
 /** The store every test uses unless it binds its own; it outlives a re-configure and is emptied by clearAll. */
 const testStore = createMemoryFileStore();
 
+/** No merges: every id names itself. */
+export const unmergedPersonIds: NonNullable<ReceiptConfig["personIds"]> = {
+  liveIds: async (personIds) => new Map(personIds.map((id) => [id, id])),
+  storedIdsOf: async (personId) => [personId],
+};
+
 export function configure(overrides: Partial<ReceiptConfig> = {}): void {
   current = ALICE;
   configureReceipt({
     auth: { getPrincipal: async () => current },
     org: async () => ({ id: TEST_ORG_ID, name: "Test Org" }),
     fileStore: testStore,
+    households: { householdOf: async () => [] },
+    personIds: unmergedPersonIds,
     rawMailRetentionDays: 30,
     fiscalYearEndMonth: 6,
     ...overrides,

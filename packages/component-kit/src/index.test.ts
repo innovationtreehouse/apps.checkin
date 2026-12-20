@@ -353,11 +353,10 @@ describe("orgEventStep", () => {
 });
 
 describe("sweepOrgEvents", () => {
-  function run(opts: { all: number[]; failed?: number[]; received?: number[]; limit?: number; bad?: number[]; pageSize?: number }) {
+  function run(opts: { all: number[]; received?: number[]; limit?: number; bad?: number[]; pageSize?: number }) {
     const order: number[] = [];
     const result = sweepOrgEvents<number>({
       limit: opts.limit ?? 100,
-      failed: opts.failed ?? [],
       readPage: async (after) => opts.all.filter((id) => id > after).slice(0, opts.pageSize ?? 2),
       idOf: (id) => id,
       receivedIds: async (ids) => ids.filter((id) => opts.received?.includes(id)),
@@ -377,13 +376,6 @@ describe("sweepOrgEvents", () => {
     expect(order).toEqual([3, 5]);
   });
 
-  it("retries a tenth of the cap first, new events next, then more retries with what is left", async () => {
-    const { result, order } = run({ all: [50, 51], failed: [1, 2, 3], received: [1, 2, 3], limit: 10 });
-    const res = await result;
-    expect(order).toEqual([1, 50, 51, 2, 3]);
-    expect(res.unprocessed).toBe(0);
-  });
-
   it("counts what the cap left, and alerts only if the run processed nothing", async () => {
     const progressed = await run({ all: [1, 2, 3], limit: 1 }).result;
     expect(progressed).toMatchObject({ unprocessed: 2, needsAlert: false });
@@ -391,19 +383,15 @@ describe("sweepOrgEvents", () => {
     expect(stalled).toMatchObject({ newlyFailed: 1, unprocessed: 1, needsAlert: true });
   });
 
-  it("a retry failing again is counted but is not newly failed", async () => {
-    const res = await run({ all: [1], failed: [1], received: [1], bad: [1] }).result;
-    expect(res).toMatchObject({ newlyFailed: 0, needsAlert: false });
-    expect(res.counts.failed).toBe(1);
-  });
-
   it("survives an unrecorded event and an unreadable catalog", async () => {
     const unrecorded: number[] = [];
     let unreadable = 0;
     const res = await sweepOrgEvents<number>({
       limit: 10,
-      failed: [9],
-      readPage: async () => { throw new Error("down"); },
+      readPage: async (after) => {
+        if (after > 0) throw new Error("down");
+        return [9];
+      },
       idOf: (id) => id,
       receivedIds: async () => [],
       consume: async () => { throw new Error("ledger down"); },
@@ -419,7 +407,6 @@ describe("sweepOrgEvents", () => {
   it("an unbound event source is not connected: not unreadable, and no alert", async () => {
     const res = await sweepOrgEvents<number>({
       limit: 10,
-      failed: [],
       readPage: async () => { throw new NotWiredError("CatalogEventSource.eventsSince"); },
       idOf: (id) => id,
       receivedIds: async () => [],
@@ -433,7 +420,6 @@ describe("sweepOrgEvents", () => {
   const sweepThrowing = (err: unknown) =>
     sweepOrgEvents<number>({
       limit: 10,
-      failed: [],
       readPage: async () => { throw err; },
       idOf: (id) => id,
       receivedIds: async () => [],

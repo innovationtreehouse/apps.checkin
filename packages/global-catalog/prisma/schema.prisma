@@ -32,6 +32,9 @@ model Category {
   items                    Item[]
   provisionalItems ProvisionalItem[]
 
+  // Partial unique index "categories_active_name_key": no two active categories
+  // share a name. Prisma's DSL can't express a partial unique index, so it lives
+  // in raw SQL (20261218000001_unique_active_category_name).
   @@map("categories")
 }
 

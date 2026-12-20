@@ -12,6 +12,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { formatInTimeZone } from 'date-fns-tz';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -68,7 +69,7 @@ describe('Events API Integration Tests', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: 'Events Test Program',
+                ...fixtureProgramName('Events Test Program'),
                 leadMentorId: testLeadMentorId,
                 maxParticipants: 10,
                 minAge: 5,

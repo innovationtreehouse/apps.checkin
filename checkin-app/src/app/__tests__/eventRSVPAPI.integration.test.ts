@@ -10,6 +10,7 @@ import { PATCH } from '@/app/api/events/[id]/rsvp/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { fixtureProgramName } from '@/test-helpers/programName';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -57,7 +58,7 @@ describe('Event RSVP API Integration Tests', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: 'RSVP Test Program',
+                ...fixtureProgramName('RSVP Test Program'),
                 leadMentorId: testUserId,
                 maxParticipants: 10,
                 minAge: 5,
@@ -81,7 +82,7 @@ describe('Event RSVP API Integration Tests', () => {
         });
         foreignLeadId = foreignLead.id;
         const foreignProgram = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'RSVP Test Foreign Program', leadMentorId: foreignLeadId, maxParticipants: 10, minAge: 5, maxAge: 18 }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('RSVP Test Foreign Program'), leadMentorId: foreignLeadId, maxParticipants: 10, minAge: 5, maxAge: 18 }
         });
         foreignProgramId = foreignProgram.id;
 

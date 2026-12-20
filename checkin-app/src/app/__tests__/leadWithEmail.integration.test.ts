@@ -22,6 +22,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -210,7 +211,7 @@ describe('starting the next run', () => {
     it('refuses to copy a leader with no email', async () => {
         const leader = await person(await household(), { email: null });
         const previous = await prisma.program.create({
-            data: { name: `${TAG} program ${++seq}`, appliesToYear: 2099, startAt: new Date('2099-01-01'), endAt: new Date('2099-03-31'), phase: 'FINISHED', leadMentorId: leader.id },
+            data: { ...fixtureProgramName(`${TAG} program ${++seq}`), appliesToYear: 2099, startAt: new Date('2099-01-01'), endAt: new Date('2099-03-31'), phase: 'FINISHED', leadMentorId: leader.id },
         });
         programIds.push(previous.id);
 

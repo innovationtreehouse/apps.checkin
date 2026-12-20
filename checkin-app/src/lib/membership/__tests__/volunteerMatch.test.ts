@@ -1,28 +1,35 @@
-import { matchesVolunteerDesignation } from "@/lib/membership/review";
+import { matchingVolunteerDesignations } from "@/lib/membership/review";
 
 /**
  * Volunteer-designation match drives Membership.isVolunteerFamily, which drives the membership fee.
  * These lock canonicalizeEmail's Gmail rules: a +tag is dropped, and dots are
  * ignored only on Gmail.
  */
-describe("matchesVolunteerDesignation", () => {
-    it("matches a Gmail +tag parent against the un-tagged designation (was MISSED before)", () => {
-        expect(matchesVolunteerDesignation(["foo+vol@gmail.com"], ["foo@gmail.com"])).toBe(true);
+const matched = (parents: string[], designations: string[]) =>
+    matchingVolunteerDesignations(parents, designations.map((email) => ({ email }))).map((d) => d.email);
+
+describe("matchingVolunteerDesignations", () => {
+    it("matches a Gmail +tag parent against the un-tagged designation", () => {
+        expect(matched(["foo+vol@gmail.com"], ["foo@gmail.com"])).toEqual(["foo@gmail.com"]);
     });
 
-    it("does NOT match distinct non-Gmail addresses that differ only by dots (was OVER-matched before)", () => {
-        expect(matchesVolunteerDesignation(["foo.bar@outlook.com"], ["foobar@outlook.com"])).toBe(false);
+    it("does NOT match distinct non-Gmail addresses that differ only by dots", () => {
+        expect(matched(["foo.bar@outlook.com"], ["foobar@outlook.com"])).toEqual([]);
     });
 
     it("still matches Gmail dot-variants and googlemail", () => {
-        expect(matchesVolunteerDesignation(["Foo.Bar@GoogleMail.com"], ["foobar@gmail.com"])).toBe(true);
+        expect(matched(["Foo.Bar@GoogleMail.com"], ["foobar@gmail.com"])).toEqual(["foobar@gmail.com"]);
+    });
+
+    it("returns every variant of a lead's address, so marking uses them all up", () => {
+        expect(matched(["foobar@gmail.com"], ["foo.bar@gmail.com", "foobar+x@gmail.com", "other@gmail.com"])).toEqual(["foo.bar@gmail.com", "foobar+x@gmail.com"]);
     });
 
     it("no match when no parent emails", () => {
-        expect(matchesVolunteerDesignation([], ["foo@gmail.com"])).toBe(false);
+        expect(matched([], ["foo@gmail.com"])).toEqual([]);
     });
 
     it("plain non-matching addresses stay unmatched", () => {
-        expect(matchesVolunteerDesignation(["parent@example.com"], ["someone@else.com"])).toBe(false);
+        expect(matched(["parent@example.com"], ["someone@else.com"])).toEqual([]);
     });
 });

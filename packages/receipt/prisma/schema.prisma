@@ -165,12 +165,12 @@ model ReceiptDetail {
   /// @sensitivity:internal
   /// @financeMark
   receiptTotalCents          Int?      @map("receipt_total_cents")
-  /// The receipt machine's state. Its CHECK names the machine's states; `stage` takes its place over the next releases.
+  /// The receipt machine's state as text, written beside `stage` until its column is dropped. Its CHECK names the machine's states.
   /// @sensitivity:internal
   state                      String    @default("uploaded")
-  /// The same state as an enum, written beside `state` until reads move onto it.
+  /// The receipt machine's state, which its moves read and compare-and-set.
   /// @sensitivity:internal
-  stage                      ReceiptState?
+  stage                      ReceiptState @default(uploaded)
   /// @sensitivity:internal
   ocrStartedAt               DateTime? @map("ocr_started_at")
   // When the receipt last entered `ocr_queued`; the drain reads the oldest first.
@@ -206,6 +206,7 @@ model ReceiptDetail {
 
   @@unique([orgId, importSourceId], name: "receipt_details_org_import_source_unique")
   @@index([orgId, state])
+  @@index([orgId, stage])
   @@map("receipt_details")
 }
 
@@ -582,9 +583,9 @@ model ReceiptOutcomeNotice {
   // Set once every owed copy is handed to the email outbox.
   /// @sensitivity:internal
   doneAt           DateTime? @map("done_at")
-  // Read and written by nothing.
+  // Unused column awaiting its drop. Hidden from the client so no code reads or writes it before the column goes.
   /// @sensitivity:internal
-  attempts         Int       @default(0)
+  attempts         Int       @default(0) @ignore
   // Set by the first hand-over to the email outbox that failed; an unfinished row with it set is stuck until a person retries it.
   /// @sensitivity:internal
   firstFailedAt    DateTime? @map("first_failed_at")

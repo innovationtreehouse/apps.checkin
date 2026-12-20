@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@/generated/prisma/client";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
@@ -189,11 +190,11 @@ export const GET = handler(
                 ? membershipYearCycle(settings.orgMembershipYearBoundary, today)
                 : null;
 
-            const households = await prisma.household.findMany({
+            const listArgs = {
                 where: whereClause,
                 // The list and the household pickers read only these columns.
                 select: {
-                    id: true, name: true,
+                    id: true, name: true, archivedAt: true,
                     householdMembers: {
                         // isHouseholdLead + lastBackgroundCheck drive the household-level "BG valid
                         // until" below. Board-only endpoint; lastBackgroundCheck rides along in the
@@ -226,7 +227,11 @@ export const GET = handler(
                     id: 'desc'
                 },
                 ...(q && { take: 20 })
-            });
+            } satisfies Prisma.HouseholdFindManyArgs;
+            // The Board's "Show archived households" switch adds the archived ones.
+            const households = url.searchParams.get('includeArchived') === '1'
+                ? await withArchivedHouseholds((tx) => tx.household.findMany(listArgs))
+                : await prisma.household.findMany(listArgs);
 
             const applicationStep = await applicationStepsBeforePayment(households.flatMap((h) => (h.orgMembership ? [h.orgMembership.id] : [])));
 

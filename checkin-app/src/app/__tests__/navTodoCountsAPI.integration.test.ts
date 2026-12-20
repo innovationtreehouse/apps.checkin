@@ -19,7 +19,8 @@ import { getServerSession } from 'next-auth/next';
 import { CRON_STALE_AFTER_MS, getCronJobStatuses } from '@/lib/cronRuns';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
@@ -111,8 +112,8 @@ describe('Nav todo-counts API', () => {
 
         // Two pending program enrollments for household members. One has a payment
         // plan requested (finance's approval queue), one does not.
-        const program1 = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Prog1 ${TAG}` } });
-        const program2 = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Prog2 ${TAG}` } });
+        const program1 = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog1 ${TAG}`) } });
+        const program2 = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog2 ${TAG}`) } });
         program1Id = program1.id;
         program2Id = program2.id;
         await fixtureClient.programParticipant.create({ data: { programId: program1Id, personId: leadId, status: 'PENDING' } });
@@ -123,7 +124,7 @@ describe('Nav todo-counts API', () => {
         // The lead also *runs* a program (leadMentorId). Three events: one ended
         // and unconfirmed (the inbox item), one ended but already confirmed, one
         // still in the future. Only the first should surface in the lead bucket.
-        const ledProgram = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Led ${TAG}`, leadMentorId: leadId } });
+        const ledProgram = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Led ${TAG}`), leadMentorId: leadId } });
         ledProgramId = ledProgram.id;
         const pendingEvent = await prisma.event.create({
             data: { programId: ledProgramId, name: `Pending ${TAG}`, startAt: daysFromNow(-1), endAt: daysFromNow(-1) },
@@ -152,7 +153,7 @@ describe('Nav todo-counts API', () => {
         await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: [program1Id, program2Id] } } });
         await prisma.event.deleteMany({ where: { id: { in: [pendingEventId, confirmedEventId, futureEventId] } } });
         await prisma.program.deleteMany({ where: { id: { in: [program1Id, program2Id, ledProgramId] } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId } });
         await deleteMembershipsWithDependents(fixtureClient, { id: orgMembershipId });
         await prisma.person.deleteMany({ where: { id: { in: [leadId, secondMemberId, boardId] } } });
         await prisma.household.deleteMany({ where: { id: { in: [householdAId, householdBId] } } });
@@ -189,6 +190,20 @@ describe('Nav todo-counts API', () => {
                 expect.objectContaining({ key: 'household-address', href: '/my-household' }),
             ]),
         );
+    });
+
+    it('drops the membership-fee todo while its payment-plan request awaits a decision', async () => {
+        const process = await prisma.orgMembershipProcess.findFirstOrThrow({ where: { orgMembershipId, status: 'PENDING_PAYMENT' } });
+        await prisma.orgMembershipProcess.update({ where: { id: process.id }, data: { isPaymentPlanRequested: true } });
+        try {
+            const data = await (await callAs({ id: leadId, householdId: householdAId })).json();
+            expect(data.member.household).not.toEqual(
+                expect.arrayContaining([expect.objectContaining({ label: 'Pay your membership fee' })]),
+            );
+            expect(data.member.household).toHaveLength(4);
+        } finally {
+            await prisma.orgMembershipProcess.update({ where: { id: process.id }, data: { isPaymentPlanRequested: false } });
+        }
     });
 
     // Unpaid enrollments are payment status: only the adult household lead (per
@@ -383,7 +398,7 @@ describe('Nav todo-counts API', () => {
         const blocked = await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'BLOCKED' } });
         expect(await boardMembershipCount()).toBe(before + 1);
 
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: [...reviewerProcs.map((p) => p.id), blocked.id] } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: [...reviewerProcs.map((p) => p.id), blocked.id] } } });
         await deleteMembershipsWithDependents(fixtureClient, { id: reviewerMembership.id });
     });
 

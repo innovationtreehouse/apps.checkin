@@ -6,6 +6,7 @@ import type { SealedClient } from "@/lib/lifecycle/sealed";
 import { personActor, systemActor } from "@/lib/auditActor";
 import { config } from "@/lib/config";
 import { AgreementUnavailableError, readAgreementObject } from "@/lib/membership/contract/agreementDocument";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 /**
  * Adopts the agreement files in use as the first recorded versions (membership 7,
@@ -208,6 +209,7 @@ export async function adoptAgreementVersions(
     const kvaIds = kvaRows.map((r) => r.id);
     if (kvaIds.length > 0) {
         await tx.orgMembershipProcess.updateMany({ where: { id: { in: kvaIds } }, data: { agreementVersion: KVA_VERSION } });
+        await copySigningToRequests(tx, kvaIds);
         for (const id of kvaIds) {
             const c = change(id);
             c.oldData.agreementVersion = KVA_VERSION_BEFORE;
@@ -237,6 +239,7 @@ export async function adoptAgreementVersions(
     const membershipIds = signed.filter((r) => (MEMBERSHIP_KINDS as readonly string[]).includes(r.kind)).map((r) => r.id);
     if (membershipIds.length > 0) {
         await tx.orgMembershipProcess.updateMany({ where: { id: { in: membershipIds } }, data: { agreementVersion: MEMBERSHIP_VERSION } });
+        await copySigningToRequests(tx, membershipIds);
         for (const row of signed.filter((r) => membershipIds.includes(r.id))) {
             const c = change(row.id);
             c.oldData.agreementVersion = row.agreementVersion;
@@ -252,6 +255,7 @@ export async function adoptAgreementVersions(
     }
     for (const [source, ids] of bySource) {
         await tx.orgMembershipProcess.updateMany({ where: { id: { in: ids } }, data: { signatureSource: source } });
+        await copySigningToRequests(tx, ids);
     }
 
     if (changes.size > 0) {

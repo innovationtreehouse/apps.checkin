@@ -28,13 +28,6 @@ export function createOrgEventsRepository(db: Db) {
         data: { status, failureReason: failureReason ?? null },
       });
     },
-
-    async findPending(orgId: string): Promise<ExpenseReceivedOrgEvent[]> {
-      return db.expenseReceivedOrgEvent.findMany({
-        where: { orgId, status: "pending" },
-        orderBy: { id: "asc" },
-      });
-    },
   };
 }
 
