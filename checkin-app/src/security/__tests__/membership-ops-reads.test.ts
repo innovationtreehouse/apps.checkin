@@ -323,6 +323,7 @@ describe('mirrored fields keep their schema tiers', () => {
         expect(tierOf('CompliancePositionHolder', 'positions')).toBe(tierOf('BudgetOwner', 'name'));
         expect(tierOf('CompliancePositionHolder', 'year')).toBe(tierOf('Program', 'appliesToYear'));
         expect(tierOf('CompliancePositionHolder', 'lastBackgroundCheck')).toBe(tierOf('Person', 'lastBackgroundCheck'));
+        expect(tierOf('CompliancePositionHolder', 'standing')).toBe(tierOf('Person', 'dateOfBirth'));
         expectMirrored('ComplianceUpcomingLapse', 'CompliancePerson', ['personId', 'name', 'householdId']);
         expect(tierOf('ComplianceUpcomingLapse', 'lastBackgroundCheck')).toBe(tierOf('Person', 'lastBackgroundCheck'));
         expect(tierOf('ComplianceUpcomingLapse', 'lapsesOn')).toBe(tierOf('Person', 'lastBackgroundCheck'));
