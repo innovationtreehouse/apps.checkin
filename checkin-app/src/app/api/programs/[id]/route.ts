@@ -67,17 +67,17 @@ type ProgramBody = {
 };
 
 type RosterAge = { personId: number; age?: number | null };
-type StaffCheck = { personId: number; bgCheckLapsed?: boolean };
+type StaffCheck = { personId: number; programId: number; bgCheckLapsed?: boolean };
 type ProgramBag = {
     Program: ProgramBody & { participants?: { personId: number }[] };
     ProgramRosterAge: RosterAge[];
     ProgramReservationSetup: { remindersSaved: boolean; viewerAdministers: boolean };
-    ProgramStaffCheck?: StaffCheck[];
+    ProgramStaffCheck: StaffCheck[];
 };
 
 // Each roster row carries `age` only where the stripper kept it: null is an unknown date of birth.
 // staffChecks lists only the entries whose flag the stripper kept for this caller.
-function withRosterAges({ Program, ProgramRosterAge, ProgramReservationSetup, ProgramStaffCheck = [] }: ProgramBag) {
+function withRosterAges({ Program, ProgramRosterAge, ProgramReservationSetup, ProgramStaffCheck }: ProgramBag) {
     const { remindersSaved, viewerAdministers } = ProgramReservationSetup;
     const staffChecks = ProgramStaffCheck.filter(c => 'bgCheckLapsed' in c);
     return { ...withAges({ Program, ProgramRosterAge }), remindersSaved, viewerAdministers, staffChecks };
@@ -259,7 +259,7 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     }
 
     // Anonymous and non-enrolled callers get the catalog fields and counts only.
-    if (!rosterBag) return { Program: run, ProgramRosterAge: [], ProgramReservationSetup: setup };
+    if (!rosterBag) return { Program: run, ProgramRosterAge: [], ProgramReservationSetup: setup, ProgramStaffCheck: [] };
 
     const viewerIsLeader = (isLeadMentor || isCoreVolunteer || isAdministrator) && !isSysAdminOrBoard;
     const today = await orgToday();
@@ -300,14 +300,14 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
         if (seesPayment(row)) return { ...row, status, pendingSince };
         return status === 'RESERVED' && inHousehold(row) ? { ...row, status } : row;
     });
-    return { Program: { ...run, volunteers: rosterBag.volunteers, participants }, ProgramRosterAge: ages, ProgramReservationSetup: setup };
+    return { Program: { ...run, volunteers: rosterBag.volunteers, participants }, ProgramRosterAge: ages, ProgramReservationSetup: setup, ProgramStaffCheck: [] };
 });
 
 // Whether each of the run's volunteers and administrators lacks a current background check on `today`.
 async function staffCheckEntries(programId: number, volunteers: readonly { personId: number }[], today: Date): Promise<StaffCheck[]> {
     const administrators = await prisma.programAdministrator.findMany({ where: { programId }, select: { personId: true } });
     const staff = [...new Set([...volunteers, ...administrators].map(s => s.personId))];
-    return Promise.all(staff.map(async personId => ({ personId, bgCheckLapsed: await lacksCurrentCheck(prisma, personId, today) })));
+    return Promise.all(staff.map(async personId => ({ personId, programId, bgCheckLapsed: await lacksCurrentCheck(prisma, personId, today) })));
 }
 
 // The lead mentor, a sysadmin or a board member edits the program; lib/programs/update.ts gates each field.
