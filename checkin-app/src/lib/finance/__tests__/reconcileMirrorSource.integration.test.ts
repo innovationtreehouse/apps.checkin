@@ -20,6 +20,7 @@ import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock("@/lib/email", () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -88,12 +89,12 @@ async function applicant(email: string, status: "PENDING_PAYMENT" | "ACTIVE", sh
     const hh = await prisma.household.create({ data: { name: `HH ${TAG} ${email}` } });
     await fixtureClient.person.create({ data: { email, name: `Lead ${email}`, isHouseholdLead: true, householdId: hh.id } });
     const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: status === "ACTIVE" ? "ACTIVE" : "NONE" } });
-    const proc = await prisma.orgMembershipProcess.create({
+    const proc = await fixtureClient.orgMembershipProcess.create({
         data: {
             orgMembershipId: m.id,
             kind: "INITIAL",
             membershipYear: TEST_MEMBERSHIP_YEAR,
-            status,
+            ...applicationTracks("INITIAL", status),
             contractSignedAt: new Date(),
             bgClearedAt: new Date(),
             shopifyOrderId: shopifyOrderId ?? null,

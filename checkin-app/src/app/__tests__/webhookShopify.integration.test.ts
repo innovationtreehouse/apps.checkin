@@ -25,6 +25,7 @@ import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { liveMembershipYear } from '@/lib/programYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
 
@@ -565,8 +566,8 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             await prisma.boardSettings.update({ where: { id: 1 }, data: { orgMembershipYearBoundary: BOUNDARY } });
             await prisma.program.update({ where: { id: programId }, data: { appliesToYear: liveYear } });
             const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: h1, status: 'ACTIVE' } });
-            await prisma.orgMembershipProcess.create({
-                data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: paidForYear, status: 'ACTIVE', appliesToYear: paidForYear, paidAt: new Date(), contractSignedAt: new Date(), bgClearedAt: new Date() },
+            await fixtureClient.orgMembershipProcess.create({
+                data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: paidForYear, ...applicationTracks('RENEWAL', 'ACTIVE'), appliesToYear: paidForYear, paidAt: new Date(), contractSignedAt: new Date(), bgClearedAt: new Date() },
             });
             try {
                 const body = programPayload(String(p1), PROGRAM_VARIANT_ID, [`PRG${programId}-ABCD1234`]);

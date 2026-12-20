@@ -14,6 +14,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 
@@ -98,12 +99,12 @@ describe('payment-plan approve and deny race', () => {
         const household = await prisma.household.create({ data: { name: `Race-${seq++} ${TAG}` } });
         await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${household.id}-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id } });
         const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'NONE' } });
-        const process = await prisma.orgMembershipProcess.create({
+        const process = await fixtureClient.orgMembershipProcess.create({
             data: {
                 orgMembershipId: membership.id,
                 kind: 'INITIAL',
                 membershipYear: TEST_MEMBERSHIP_YEAR,
-                status: 'PENDING_PAYMENT',
+                ...applicationTracks('INITIAL', 'PENDING_PAYMENT'),
                 contractSignedAt: new Date(),
                 bgClearedAt: bgCleared ? new Date() : null,
                 isPaymentPlanRequested: true,

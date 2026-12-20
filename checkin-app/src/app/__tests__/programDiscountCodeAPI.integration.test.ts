@@ -19,6 +19,7 @@ import { verifyCheckout } from '@/lib/programs/checkoutSignature';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -118,8 +119,8 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         settledPersonId = settled.id;
         settledHouseholdId = settled.householdId;
         const settledMembership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: settledHouseholdId } });
-        await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: settledMembership.id, kind: 'RENEWAL', membershipYear: boundary.getUTCFullYear(), status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: boundary.getUTCFullYear() },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: settledMembership.id, kind: 'RENEWAL', membershipYear: boundary.getUTCFullYear(), ...applicationTracks('RENEWAL', 'ACTIVE'), stageEnteredAt: new Date(), appliesToYear: boundary.getUTCFullYear() },
         });
 
         // A youth in the settled household — not its lead.

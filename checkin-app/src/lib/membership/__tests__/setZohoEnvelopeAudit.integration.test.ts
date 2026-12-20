@@ -11,6 +11,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 const TAG = 'set-envelope-audit-test';
 
@@ -23,7 +24,7 @@ describe('setZohoEnvelope and its audit row', () => {
     const application = async (label: string) => {
         const hh = await prisma.household.create({ data: { name: `HH ${label} ${TAG}` } });
         const { id: orgMembershipId } = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-        return prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION' } });
+        return fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION') } });
     };
     const envelopeAudits = (processId: number) =>
         prisma.auditLog.findMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: processId } });

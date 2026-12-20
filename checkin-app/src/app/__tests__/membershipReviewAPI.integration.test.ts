@@ -16,6 +16,7 @@ import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // Don't hit Resend during tests — the reviewer ping is exercised, not actually sent.
@@ -46,8 +47,8 @@ describe('Membership BG review API', () => {
         await prisma.person.update({ where: { id: parent.id }, data: { isHouseholdLead: true } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
         const now = new Date();
-        const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: now, bgConsentAt: now } });
-        const p = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: now } });
+        const app = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: now, bgConsentAt: now } });
+        const p = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: now } });
         return { householdId: hh.id, orgMembershipId: m.id, appId: app.id, processId: p.id, leadId: parent.id };
     }
 
@@ -57,7 +58,7 @@ describe('Membership BG review API', () => {
         const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, householdId: hh.id } });
         await prisma.person.update({ where: { id: parent.id }, data: { isHouseholdLead: true } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-        const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, membershipYear: TEST_MEMBERSHIP_YEAR, status } });
+        const p = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks(kind, status) } });
         return { householdId: hh.id, orgMembershipId: m.id, processId: p.id, leadId: parent.id };
     }
 
@@ -376,7 +377,7 @@ describe('Membership BG review API', () => {
         const parent = await fixtureClient.person.create({ data: { name: 'Excl Parent', email: `exclparent-${TAG}@example.com`, householdId: hh.id } });
         await prisma.person.update({ where: { id: parent.id }, data: { isHouseholdLead: true } });
         await fixtureClient.person.create({ data: { name: 'Excl Child', email: `exclchild-${TAG}@example.com`, householdId: hh.id } });
-        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
+        await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: new Date() } });
 
         as(rev2, { isBackgroundCheckReviewer: true }); // different household → eligible
         const data = await (await REVIEW_QUEUE(req({}) as never)).json();

@@ -16,6 +16,7 @@ import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -709,7 +710,7 @@ describe('Program Participants API Integration Tests', () => {
                                  create: {
                                      memberSince: new Date("2026-01-01"),
                                      status: 'NONE',
-                                     processes: { create: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', paidAt: new Date() } },
+                                     processes: { create: { kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE'), paidAt: new Date() } },
                                  },
                              },
                          },

@@ -24,6 +24,7 @@ import {
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 const TAG = "ec-service-test";
 
@@ -314,7 +315,7 @@ describe("countHouseholdsMissingValidContact — admin alarm", () => {
         // In-intake household with a flagged (invalid) contact -> should count.
         const hh = await makeHousehold("alarm-intake");
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh, status: "NONE" } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, status: "INTAKE" } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'INTAKE') } });
         await createContact(prisma, hh, { name: "Aunt May", phone: "555-555-2000" });
         await addMember(hh, { name: "Aunt May", phone: "555-555-2000" });
         await reconcileHouseholdConflicts(prisma, hh);
@@ -341,7 +342,7 @@ describe("countHouseholdsMissingValidContact — admin alarm", () => {
     it("leaves out a household whose only application the board closed", async () => {
         const hh = await makeHousehold("alarm-closed");
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh, status: "NONE" } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, status: "ARCHIVED" } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'ARCHIVED') } });
         expect(await findHouseholdsMissingValidContact(prisma)).not.toContain(hh);
     });
 });

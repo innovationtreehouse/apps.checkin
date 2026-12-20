@@ -39,6 +39,7 @@ import { GET as HOUSEHOLD_GET } from '@/app/api/membership-ops/households/route'
 import { loadCurrentAgreementVersion, AgreementUnavailableError } from '@/lib/membership/contract/agreementDocument';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 const TAG = 'contract-sign-test';
 
@@ -78,7 +79,7 @@ describe('POST /api/membership/contract/sign', () => {
         const nonLead = await fixtureClient.person.create({ data: { email: `member-${TAG}@example.com`, name: 'Member', householdId: hh.id } });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION' } });
+        const proc = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION') } });
         leadId = lead.id;
         nonLeadId = nonLead.id;
         processId = proc.id;
@@ -129,7 +130,7 @@ describe('POST /api/membership/contract/sign', () => {
         const rLead = await fixtureClient.person.create({ data: { email: `rlead-${TAG}@example.com`, name: 'Renewing Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: rLead.id }, data: { isHouseholdLead: true } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'ACTIVE' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION' } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('RENEWAL', 'PENDING_EXTERNAL_ACTION') } });
 
         asUser(rLead.id);
         const res = await SIGN(signReq());
@@ -218,7 +219,7 @@ describe('POST /api/membership/contract/sign', () => {
         await prisma.person.update({ where: { id: otherLead.id }, data: { isHouseholdLead: true } });
         const isSysadmin = await fixtureClient.person.create({ data: { email: `isSysadmin-${TAG}@example.com`, name: 'Sys Admin', householdId: hh.id, isSysadmin: true } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION' } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION') } });
 
         asUser(isSysadmin.id);
         const res = await SIGN(signReq());
@@ -233,7 +234,7 @@ describe('POST /api/membership/contract/sign', () => {
         const lead = await fixtureClient.person.create({ data: { email: `noagr-lead-${TAG}@example.com`, name: 'NoAgr Lead', householdId: hh.id } });
         await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION' } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION') } });
 
         (loadCurrentAgreementVersion as jest.Mock).mockRejectedValueOnce(new AgreementUnavailableError('not ready'));
 
@@ -246,11 +247,11 @@ describe('POST /api/membership/contract/sign', () => {
     });
 
     it('409s when the application is not in the EXTERNAL phase', async () => {
-        await prisma.orgMembershipProcess.update({ where: { id: processId }, data: { status: 'INTAKE' } });
+        await fixtureClient.orgMembershipProcess.update({ where: { id: processId }, data: applicationTracks('INITIAL', 'INTAKE') });
         asUser(leadId);
         const res = await SIGN(signReq());
         expect(res.status).toBe(409);
-        await prisma.orgMembershipProcess.update({ where: { id: processId }, data: { status: 'PENDING_EXTERNAL_ACTION' } });
+        await fixtureClient.orgMembershipProcess.update({ where: { id: processId }, data: applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION') });
     });
 
     it('503s when Zoho is not configured (prod — the dev mock is dead here)', async () => {
@@ -275,7 +276,7 @@ describe('POST /api/membership/contract/sign', () => {
         const boardHh = await prisma.household.create({ data: { name: `HH board ${TAG}` } });
         const board = await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board Person', isBoardMember: true, householdId: boardHh.id } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION' } });
+        const proc = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION') } });
         (zoho.createRequest as jest.Mock)
             .mockResolvedValueOnce({ requestId: 'REQ-A', actionId: 'ACT-A', documentId: 'DOC-A' })
             .mockResolvedValueOnce({ requestId: 'REQ-B', actionId: 'ACT-B', documentId: 'DOC-B' });
@@ -324,8 +325,8 @@ describe('POST /api/membership/contract/sign', () => {
             const holder = await fixtureClient.person.create({ data: { email: `holder-${label}-${TAG}@example.com`, name: 'Hollis Holder', householdId: hh.id, isHouseholdLead: true } });
             const other = await fixtureClient.person.create({ data: { email: `other-${label}-${TAG}@example.com`, name: 'Olive Other', householdId: hh.id, isHouseholdLead: true } });
             const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-            const proc = await prisma.orgMembershipProcess.create({
-                data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', zohoSignerPersonId: holder.id, zohoClaimedAt: new Date(Date.now() - claimAgeMs) },
+            const proc = await fixtureClient.orgMembershipProcess.create({
+                data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION'), zohoSignerPersonId: holder.id, zohoClaimedAt: new Date(Date.now() - claimAgeMs) },
             });
             (zoho.createRequest as jest.Mock).mockClear();
             (zoho.recallRequest as jest.Mock).mockClear();
@@ -404,7 +405,7 @@ describe('POST /api/membership/contract/sign', () => {
         const boardHh = await prisma.household.create({ data: { name: `HH board-mark board ${TAG}` } });
         const board = await fixtureClient.person.create({ data: { email: `board-mark-${TAG}@example.com`, name: 'Board Marker', isBoardMember: true, householdId: boardHh.id } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: 'REQ-M', zohoActionId: 'ACT-M', zohoSignerPersonId: lead.id } });
+        const proc = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION'), zohoEnvelopeId: 'REQ-M', zohoActionId: 'ACT-M', zohoSignerPersonId: lead.id } });
 
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: board.id, isSysadmin: false, isBoardMember: true } });
         const res = await BOARD_EXTERNAL(new Request('http://localhost:4000/api/membership-ops/applications/external', {
@@ -424,7 +425,7 @@ describe('POST /api/membership/contract/sign', () => {
         const hh = await prisma.household.create({ data: { name: `HH own ${TAG}` } });
         const lead = await fixtureClient.person.create({ data: { email: `lead-own-${TAG}@example.com`, name: 'Own Lead', householdId: hh.id, isHouseholdLead: true, isBoardMember: true } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-        const proc = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION', zohoEnvelopeId: 'REQ-OWN', zohoActionId: 'ACT-OWN' } });
+        const proc = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION'), zohoEnvelopeId: 'REQ-OWN', zohoActionId: 'ACT-OWN' } });
 
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: lead.id, isSysadmin: false, isBoardMember: true } });
         const res = await BOARD_EXTERNAL(new Request('http://localhost:4000/api/membership-ops/applications/external', {

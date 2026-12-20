@@ -17,6 +17,7 @@ import type * as BoardSettingsHelpers from '@/test-helpers/boardSettings';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 process.env.DATABASE_URL = process.env.DML_DATABASE_URL;
@@ -235,16 +236,16 @@ describe('archive refusals', () => {
 
     it('refuses while an application has a payment with no recorded refund', async () => {
         const { householdId, membershipId } = await household('NONE');
-        await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', paidAt: new Date() },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE'), paidAt: new Date() },
         });
         await expectRefused(householdId, 'payment recorded');
     });
 
     it('treats a fee that bought a membership as settled', async () => {
         const { householdId, membershipId } = await household('REVOKED');
-        await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'ACTIVE', paidAt: new Date() },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'ACTIVE'), paidAt: new Date() },
         });
         asBoard();
         expect((await post(householdId, { archive: true })).status).toBe(200);
@@ -254,8 +255,8 @@ describe('archive refusals', () => {
 describe('archive and unarchive', () => {
     it('closes the open blocked application, keeps the rejection, ignores per-person kinds, and unarchive leaves it closed', async () => {
         const { householdId, personId, membershipId } = await household('NONE');
-        const blocked = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'BLOCKED' } });
-        const personBg = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', subjectPersonId: personId } });
+        const blocked = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'BLOCKED') } });
+        const personBg = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), subjectPersonId: personId } });
 
         asBoard();
         const res = await post(householdId, { archive: true });

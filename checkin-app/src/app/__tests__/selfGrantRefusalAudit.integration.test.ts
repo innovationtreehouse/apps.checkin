@@ -13,6 +13,7 @@ import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -41,8 +42,8 @@ async function makeOwnHouseholdReview(status: 'PENDING_BG_REVIEW' | 'BLOCKED', n
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isBackgroundCheckReviewer: true } });
     const other = await fixtureClient.person.create({ data: { name: `Other lead ${TAG}`, householdId: hh.id, isHouseholdLead: true } });
     await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-    const proc = await prisma.orgMembershipProcess.create({
-        data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, subjectPersonId: named ? other.id : null, status, bgConsentAt: new Date() },
+    const proc = await fixtureClient.orgMembershipProcess.create({
+        data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, subjectPersonId: named ? other.id : null, ...applicationTracks('PERSON_BG', status), bgConsentAt: new Date() },
     });
     return { processId: proc.id, leadId: lead.id, otherId: other.id, householdId: hh.id };
 }

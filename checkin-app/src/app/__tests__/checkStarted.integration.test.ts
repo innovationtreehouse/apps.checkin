@@ -23,6 +23,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -53,8 +54,8 @@ async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACT
     const lead2 = await person('lead2', true);
     const adult = await person('adult', false);
     const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: opts.membership ?? 'NONE' } });
-    const app = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: membership.id, kind: opts.kind ?? 'INITIAL', membershipYear: FIXTURE_YEAR, status, contractSignedAt: opts.signed === false ? null : new Date() },
+    const app = await fixtureClient.orgMembershipProcess.create({
+        data: { orgMembershipId: membership.id, kind: opts.kind ?? 'INITIAL', membershipYear: FIXTURE_YEAR, ...applicationTracks(opts.kind ?? 'INITIAL', status), contractSignedAt: opts.signed === false ? null : new Date() },
     });
     return { householdId: household.id, leadId: lead.id, lead2Id: lead2.id, adultId: adult.id, appId: app.id };
 }
@@ -115,7 +116,7 @@ describe('the advance gate reads the household from its people', () => {
 
     it('passes on a review the household asked for that still names nobody', async () => {
         const f = await family();
-        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', requestedForHouseholdId: f.householdId, bgConsentAt: new Date() } });
+        await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), requestedForHouseholdId: f.householdId, bgConsentAt: new Date() } });
         await advanceExternalIfComplete(f.appId);
         expect((await row(f.appId)).status).toBe('PENDING_PAYMENT');
     });
@@ -206,7 +207,7 @@ describe('dismissCheckStarted', () => {
 
     it('only clears the flag on a review that existed before the mark, so the owed check stays open', async () => {
         const f = await family();
-        const owed = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', subjectPersonId: f.adultId } });
+        const owed = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), subjectPersonId: f.adultId } });
         await prisma.auditLog.create({ data: { actorId: 0, action: 'CREATE', tableName: 'OrgMembershipProcess', affectedEntityId: owed.id, newData: { kind: 'PERSON_BG', subjectPersonId: f.adultId } } });
         await markCheckStarted(f.adultId, f.leadId);
         await dismissCheckStarted(owed.id, board, 'wrong person marked');

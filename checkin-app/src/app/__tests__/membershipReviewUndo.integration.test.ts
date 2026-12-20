@@ -15,6 +15,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({
@@ -42,7 +43,7 @@ async function makePendingProcess(): Promise<{ processId: number; leadA: number;
     const leadA = (await fixtureClient.person.create({ data: { name: `Lead A ${TAG}`, householdId: hh.id, isHouseholdLead: true } })).id;
     const leadB = (await fixtureClient.person.create({ data: { name: `Lead B ${TAG}`, householdId: hh.id, isHouseholdLead: true } })).id;
     await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
-    const proc = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
+    const proc = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: new Date() } });
     return { processId: proc.id, leadA, leadB };
 }
 
@@ -139,7 +140,7 @@ describe('undoOwnApproval()', () => {
     it('refuses when the process is not in review', async () => {
         const { processId, leadA } = await makePendingProcess();
         await attest(revA, processId, { result: 'APPROVE', subjectPersonIds: [leadA] });
-        await prisma.orgMembershipProcess.update({ where: { id: processId }, data: { status: 'BLOCKED' } });
+        await fixtureClient.orgMembershipProcess.update({ where: { id: processId }, data: applicationTracks('PERSON_BG', 'BLOCKED') });
         expect(await codeOf(undoOwnApproval(revA, processId, 'out of phase'))).toBe('wrong_phase');
         expect(await prisma.backgroundCheckAttestation.count({ where: { processId } })).toBe(1);
     });

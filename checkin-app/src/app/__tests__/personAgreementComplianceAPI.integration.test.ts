@@ -18,6 +18,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -105,22 +106,22 @@ describe('GET /api/membership-audit/compliance — free-time check-ins with no a
         // The household has paid for the year in progress, the year its agreements count for.
         const paidYear = thisYear.start.getUTCFullYear();
         const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: hh.id } });
-        await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'ACTIVE', membershipYear: paidYear, appliesToYear: paidYear, paidAt: NOW },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: membership.id, kind: 'RENEWAL', ...applicationTracks('RENEWAL', 'ACTIVE'), membershipYear: paidYear, appliesToYear: paidYear, paidAt: NOW },
         });
         await freeTimeVisit(id.lastYearOnly, new Date(thisYear.start.getTime() - 30 * 86_400_000));
         const event = await prisma.event.create({ data: { name: `${TAG} session`, startAt: NOW, endAt: NOW } });
         await prisma.visit.create({ data: { personId: id.atProgram, arrivedAt: NOW, departedAt: NOW, associatedEventId: event.id } });
-        await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.signed, status: 'ACTIVE', membershipYear: paidYear, contractSignedAt: NOW, stageEnteredAt: NOW },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.signed, ...applicationTracks('PERSON_AGREEMENT', 'ACTIVE'), membershipYear: paidYear, contractSignedAt: NOW, stageEnteredAt: NOW },
         });
         id.signedEarlierYear = (await makePerson('signed-earlier-year', hh.id, { dateOfBirth: ADULT_DOB })).id;
         await freeTimeVisit(id.signedEarlierYear);
-        await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.signedEarlierYear, status: 'ACTIVE', membershipYear: paidYear - 1, contractSignedAt: NOW, stageEnteredAt: NOW },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'PERSON_AGREEMENT', subjectPersonId: id.signedEarlierYear, ...applicationTracks('PERSON_AGREEMENT', 'ACTIVE'), membershipYear: paidYear - 1, contractSignedAt: NOW, stageEnteredAt: NOW },
         });
-        await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_AGREEMENT', membershipYear: TEST_MEMBERSHIP_YEAR, subjectPersonId: id.awaiting, status: 'PENDING_EXTERNAL_ACTION' },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'PERSON_AGREEMENT', membershipYear: TEST_MEMBERSHIP_YEAR, subjectPersonId: id.awaiting, ...applicationTracks('PERSON_AGREEMENT', 'PENDING_EXTERNAL_ACTION') },
         });
 
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: id.board, isBoardMember: true } });

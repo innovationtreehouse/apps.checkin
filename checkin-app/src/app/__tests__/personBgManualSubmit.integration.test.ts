@@ -28,6 +28,7 @@ import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // The reviewer ping is exercised (notifyReviewers) but must not hit Resend.
@@ -191,8 +192,8 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         // Subject WITH a household, distinct from the reviewers.
         const subjHh = await makeHousehold('queueSubjHh');
         const subject = await makePerson('queue-subject', subjHh.id, { dateOfBirth: ADULT_DOB });
-        const personBg = await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_BG', subjectPersonId: subject.id, orgMembershipId: null, status: 'PENDING_BG_REVIEW' },
+        const personBg = await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'PERSON_BG', subjectPersonId: subject.id, orgMembershipId: null, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW') },
         });
         // Subject whose household carries no name — the render must fall back to
         // "No household on file" rather than blank (Person.householdId is required,
@@ -201,8 +202,8 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         // (`household?.name ? … : "No household on file"`) treats it like a missing name.
         const namelessHh = await prisma.household.create({ data: { name: "" } });
         const orphan = await makePerson('queue-orphan', namelessHh.id, { dateOfBirth: ADULT_DOB });
-        const orphanBg = await prisma.orgMembershipProcess.create({
-            data: { kind: 'PERSON_BG', subjectPersonId: orphan.id, orgMembershipId: null, status: 'PENDING_BG_REVIEW' },
+        const orphanBg = await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'PERSON_BG', subjectPersonId: orphan.id, orgMembershipId: null, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW') },
         });
 
         // Before submit: neither is listed/counted.

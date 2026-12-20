@@ -25,6 +25,7 @@ import { markContractSigned } from '@/lib/membership/external';
 import { currentKvaVersion } from '@/lib/membership/keyVolunteerProcess';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 /** Does this person hold OPERATIONS in the table? isOperations has no Person column. */
 async function hasOperationsRow(personId: number): Promise<boolean> {
@@ -543,8 +544,8 @@ describe('Admin Roles API Integration Tests', () => {
             // Signed already, so the re-grant opens nothing; open one by hand at a newer version.
             expect((await PATCH(patchReq({ targetUserId: kvTargetId, isKeyVolunteer: true }))).status).toBe(200);
             expect(await openKva()).toBeNull();
-            const opened = await prisma.orgMembershipProcess.create({
-                data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvTargetId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 99 },
+            const opened = await fixtureClient.orgMembershipProcess.create({
+                data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvTargetId, ...applicationTracks('KEY_VOLUNTEER_AGREEMENT', 'PENDING_EXTERNAL_ACTION'), agreementVersion: 99 },
             });
 
             const res = await PATCH(patchReq({ targetUserId: kvTargetId, isKeyVolunteer: false }));
