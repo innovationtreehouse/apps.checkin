@@ -9,6 +9,8 @@
  *   2. Every registry entry corresponds to an existing route file. A route file that names a
  *      registered verb it does not serve yet carries a `// registry-first: <VERB>` marker line.
  *      An entry whose route file git history shows deleted is an error, not a pending route.
+ *      The registry PR can't add that file back: the isolation check accepts a marker only in
+ *      a file that already exists, so an empty route file at that path lands first.
  *   3. Migrated routes (listed in scripts/migrated-routes.txt) must NOT call NextResponse.json / Response.json directly.
  *   4. Calls to third-party hosts (THIRD_PARTY_HOST_RE) live only in APP_THIRD_PARTY_FETCH_FILES.
  *   4b. In packages/* and *-function source (tests, fixtures and generated code excluded), any
@@ -240,7 +242,8 @@ export function findOrphanRegistryEntries(
                 file: 'src/security/registry.ts',
                 message: deleted
                     ? `registry entry ${key} is stale — the route file at ${routePath} was deleted. ` +
-                      `Drop the entry, or restore the route file with a \`// registry-first: ${method}\` line.`
+                      `Drop the entry. To register it again, first land a PR that adds an empty route ` +
+                      `file at ${routePath}; the registry PR then adds its \`// registry-first: ${method}\` line.`
                     : stale
                     ? `registry entry ${key} is stale — ${routePath} has a route file, but it ` +
                       `exports no ${method}. Drop the entry, restore the export, or mark it ` +
