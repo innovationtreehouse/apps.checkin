@@ -27,8 +27,8 @@ jest.mock("@/lib/appSettings", () => ({
 const post = (startDate: string) => POST(
     new Request("http://localhost/api/events", { method: "POST", body: JSON.stringify({ name: "Session", startDate, startTime: "15:00", endTime: "17:00" }) }) as never,
 );
-const patch = (startAt: string) => PATCH(
-    new Request("http://localhost/api/events/200", { method: "PATCH", body: JSON.stringify({ action: "editTime", startAt }) }) as never,
+const patch = (startAt?: string, endAt?: string) => PATCH(
+    new Request("http://localhost/api/events/200", { method: "PATCH", body: JSON.stringify({ action: "editTime", startAt, endAt }) }) as never,
     { params: Promise.resolve({ id: "200" }) },
 );
 
@@ -60,8 +60,18 @@ describe("PATCH /api/events/[id]", () => {
         expect(prisma.event.update).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ["an end before the start", "2099-02-27T15:00:00.000Z", "2099-02-27T14:00:00.000Z"],
+        ["an end equal to the start", "2099-02-27T15:00:00.000Z", "2099-02-27T15:00:00.000Z"],
+        ["a new start past the current end", "2099-02-27T15:00:00.000Z", undefined],
+        ["a new end before the current start", undefined, "2098-12-31T12:00:00.000Z"],
+    ])("refuses %s, writing nothing", async (_label, startAt, endAt) => {
+        expect((await patch(startAt, endAt)).status).toBe(400);
+        expect(prisma.event.update).not.toHaveBeenCalled();
+    });
+
     it("saves a valid date-time", async () => {
-        expect((await patch("2099-02-27T15:00:00.000Z")).status).toBe(200);
+        expect((await patch("2099-02-27T15:00:00.000Z", "2099-02-27T17:00:00.000Z")).status).toBe(200);
         expect((prisma.event.update as jest.Mock).mock.calls[0][0].data.startAt).toEqual(new Date("2099-02-27T15:00:00.000Z"));
     });
 });

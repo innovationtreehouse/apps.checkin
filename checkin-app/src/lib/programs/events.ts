@@ -114,6 +114,11 @@ export async function editEventTime(
 
     const timeShiftStartMs = newStartAt ? newStartAt.getTime() - event.startAt.getTime() : 0;
     const timeShiftEndMs = newEndAt ? newEndAt.getTime() - event.endAt.getTime() : 0;
+    // A series shift moves each session by the same amounts, so every shifted session is checked.
+    const endsBeforeStart = (e: Pick<Event, "startAt" | "endAt">) =>
+        action === 'editTime' && e.endAt.getTime() + timeShiftEndMs <= e.startAt.getTime() + timeShiftStartMs;
+    const endBeforeStartRefusal = () => refuse("invalid", "Event end time must be after start time");
+    if (endsBeforeStart(event)) return endBeforeStartRefusal();
 
     if (applyToFuture && event.recurringGroupId) {
         const futureEvents = await prisma.event.findMany({
@@ -129,6 +134,8 @@ export async function editEventTime(
             invalidateAttendanceCache();
             return { ok: true, value: { count: futureEvents.length } };
         }
+
+        if (futureEvents.some(endsBeforeStart)) return endBeforeStartRefusal();
 
         const ops: Prisma.PrismaPromise<unknown>[] = futureEvents.map(fe => {
             return prisma.event.update({
