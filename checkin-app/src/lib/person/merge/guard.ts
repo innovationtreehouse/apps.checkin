@@ -85,13 +85,12 @@ export function bringsOthersIntoKeeperHousehold(merge: { sameHousehold: boolean;
  * prepareMerge's household conflict check.
  */
 export function roleMergeBlock(
-    actor: { isBoardMember?: boolean } | null,
+    actor: { isBoardMember?: boolean },
     mergeRoles: PersonRoleKind[],
     keepRoles: PersonRoleKind[],
     keepStatus: OrgMembershipStatus,
 ): { status: 403 | 409; error: string } | null {
     if (mergeRoles.length === 0) return null;
-    if (!actor) return { status: 403, error: "Forbidden" };
     if (mergeRoles.includes("KEY_VOLUNTEER") && !actor.isBoardMember) {
         return { status: 403, error: "Cannot merge: the merged-away record holds the Key Volunteer role, and only board members can grant or remove it." };
     }

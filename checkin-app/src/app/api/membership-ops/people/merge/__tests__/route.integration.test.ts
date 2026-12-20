@@ -2599,12 +2599,13 @@ describe("Merge Participants API", () => {
             expect(log?.newData).toMatchObject({ bgCleared: true, trigger: { kind: "merge", personMergeId: archive.id } });
         });
 
-        it("settles after a merge with no session actor", async () => {
+        it("settles after a merge run outside a request", async () => {
             const process = await makeApplication("PENDING_PAYMENT", { contractSignedAt: new Date(), bgConsentAt: new Date() });
 
-            const prepared = await prepareMerge(null, pKeepId, pMergeId, { name: "keep", identity: "keep" });
+            const boardActor = { id: actorId, isBoardMember: true, isSysadmin: false, isKeyholder: false, isBackgroundCheckReviewer: false, isOperations: false };
+            const prepared = await prepareMerge(boardActor, pKeepId, pMergeId, { name: "keep", identity: "keep" });
             if (!("plan" in prepared)) throw new Error(`merge refused: ${prepared.refused.error}`);
-            await executeMerge(prepared.plan, null);
+            await executeMerge(prepared.plan, boardActor);
 
             expect((await reload(process.id)).bgClearedAt).not.toBeNull();
         });
