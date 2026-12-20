@@ -11,7 +11,7 @@ import { getServerSession } from 'next-auth/next';
 import { correctCloseTime } from '@/lib/attendance/close';
 import { lockFacility } from '@/lib/facilityLock';
 import { Prisma } from '@/generated/prisma/client';
-import { GET, PATCH } from '../route';
+import { DELETE, GET, PATCH } from '../route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn().mockResolvedValue(undefined) }));
@@ -170,8 +170,8 @@ describe('PATCH', () => {
 
         beforeEach(() => {
             findVisit.mockImplementation(async (args: { select?: Record<string, boolean> }) => (args.select ? pick(row, args.select) : row));
-            updateVisit.mockImplementation(async (args: { data: Record<string, unknown>; select: Record<string, boolean> }) =>
-                pick({ ...row, ...args.data }, args.select));
+            updateVisit.mockImplementation(async (args: { data: Record<string, unknown>; select?: Record<string, boolean> }) =>
+                (args.select ? pick({ ...row, ...args.data }, args.select) : { ...row, ...args.data }));
             findClose.mockResolvedValue(null);
         });
 
@@ -195,6 +195,21 @@ describe('PATCH', () => {
                 for (const field of FORCE_CLOSE) expect(shape).not.toHaveProperty(field);
             }
             expect(JSON.stringify([visit, oldData, newData])).not.toContain('stale-token');
+        });
+
+        it('DELETE audits the visit without them', async () => {
+            const res = await DELETE(new Request('http://localhost/api/facility/visits', {
+                method: 'DELETE',
+                body: JSON.stringify({ visitId: 4 }),
+            }) as unknown as NextRequest);
+
+            expect(res.status).toBe(200);
+            const { oldData, newData } = audit.mock.calls[0][0].data;
+            expect(oldData).toMatchObject({ id: 4, departedAt: '2026-11-01T16:00:00.000Z' });
+            for (const shape of [oldData, newData]) {
+                for (const field of FORCE_CLOSE) expect(shape).not.toHaveProperty(field);
+            }
+            expect(JSON.stringify([oldData, newData])).not.toContain('stale-token');
         });
     });
 });
