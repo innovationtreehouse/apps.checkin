@@ -346,12 +346,12 @@ describe("admin routes returning a Household row", () => {
         expect(participant.household.id).toBe(10);
     });
 
-    it("POST /api/membership-ops/people/[id]/household refuses moving the household's only lead", async () => {
+    it("POST /api/membership-ops/people/[id]/household refuses moving the household's only lead while others live there", async () => {
         signIn(SYSADMIN_ONLY);
         db.person.findUnique.mockResolvedValue({ id: 5, name: "Mover", householdId: 20 });
         db.household.findUnique.mockResolvedValue(HOUSEHOLD);
         db.tx.person.findUnique.mockResolvedValue({ householdId: 20, isHouseholdLead: true });
-        db.tx.person.count.mockResolvedValue(1);
+        db.tx.person.count.mockImplementation(({ where }: { where: { isHouseholdLead?: boolean } }) => Promise.resolve(where.isHouseholdLead ? 1 : 2));
         const res = await reassignPOST(request("http://localhost/api/membership-ops/people/5/household", "POST", { householdId: 10 }), { params: Promise.resolve({ id: "5" }) });
         expect(res.status).toBe(409);
         expect(db.tx.person.updateMany).not.toHaveBeenCalled();
