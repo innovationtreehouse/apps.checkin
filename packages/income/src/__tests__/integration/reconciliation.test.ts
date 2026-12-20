@@ -535,6 +535,24 @@ describeDb("IncomeQbMatchExclusion — finance excludes a deposit from matching"
     expect(await rowFor("P1")).toMatchObject({ status: "MATCHED", depositId: "D1" });
   });
 
+  it("reads QuickBooks with the reconcile lock free", async () => {
+    payout("P1", "2026-06-28", 97);
+    await runReconcile(ORG_A, NOW);
+    let lockFree: boolean | undefined;
+    configureIncome({
+      mirror,
+      booksMap: BANK_MAP,
+      deposits: {
+        depositsBetween: async () => {
+          lockFree = await db.$transaction((tx) => lockReconciliation(tx, ORG_A, false));
+          return [dep("D1", "2026-06-29", 50)];
+        },
+      },
+    });
+    await exclude("D1");
+    expect(lockFree).toBe(true);
+  });
+
   it("records who excluded it and why, and audits it", async () => {
     const saved = await exclude("D9", "  transfer between accounts ");
     expect(saved).toMatchObject({ orgId: ORG_A, qbTxnId: "D9", reason: "transfer between accounts", excludedByUserId: 42 });
