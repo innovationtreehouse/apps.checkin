@@ -41,7 +41,7 @@ model PayoutReconciliation {
   /// @financeMark
   payoutNetCents    Int       @map("payout_net_cents")
   /// @sensitivity:internal
-  status            String    @map("status")
+  status            PayoutReconciliationStatus @map("status")
   /// @sensitivity:internal
   kind              String?   @map("kind")
   /// @sensitivity:internal
@@ -88,6 +88,14 @@ model PayoutReconciliation {
   @@unique([orgId, depositId])
   @@index([orgId, status])
   @@map("payout_reconciliations")
+}
+
+enum PayoutReconciliationStatus {
+  WAITING
+  OPEN
+  MATCHED
+  POSTED
+  RESOLVED
 }
 
 // Finance's mapping of a Shopify variant to a budget-owner bucket (its QuickBooks Class) and the

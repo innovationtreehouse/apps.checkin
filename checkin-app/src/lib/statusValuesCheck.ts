@@ -4,7 +4,6 @@
  */
 import { getPrisma as expenseDb } from "@checkin/expense";
 import { getPrisma as catalogDb } from "@checkin/global-catalog";
-import { getPrisma as incomeDb } from "@checkin/income";
 import { getPrisma as inventoryDb } from "@checkin/local-inventory";
 import prisma from "@/lib/prisma";
 import { message, withTimeout, type ConfigCheck } from "@/lib/configHealth";
@@ -113,20 +112,6 @@ export const STATUS_COLUMNS: Database[] = [
                 allowed: PROPOSAL,
                 strays: async (notIn) => {
                     const rows = await catalogDb().provisionalItem.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
-                    return rows;
-                },
-            },
-        ],
-    },
-    {
-        name: "income",
-        envVar: "INCOME_DATABASE_URL",
-        columns: [
-            {
-                model: "PayoutReconciliation",
-                allowed: ["WAITING", "OPEN", "MATCHED", "POSTED", "RESOLVED"],
-                strays: async (notIn) => {
-                    const rows = await incomeDb().payoutReconciliation.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
                     return rows;
                 },
             },

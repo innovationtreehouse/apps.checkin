@@ -1,31 +1,32 @@
 import { randomInt } from "node:crypto";
 import { db } from "./db";
-import { RECON_KIND, RECON_ORIGIN, RECON_RESOLUTION, RECON_STATUS } from "./lib/reconcile";
+import { RECON_KIND, RECON_ORIGIN, RECON_RESOLUTION } from "./lib/reconcile";
+import { PayoutReconciliationStatus } from "./generated/prisma/enums";
 import { DEPOSIT_SOURCE } from "./lib/sources";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const day = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY_MS).toISOString().slice(0, 10);
 
 type SeedDeposit = { totalCents: number; origin: string; resolution: string; reason?: string };
-type SeedPayout = { id: string; daysAgo: number; netCents: number; status: string; kind: string | null; deposit?: SeedDeposit };
+type SeedPayout = { id: string; daysAgo: number; netCents: number; status: PayoutReconciliationStatus; kind: string | null; deposit?: SeedDeposit };
 
 // One Shopify payout per reconciliation state the income screens show, each shaped as reconcile or
 // finance would leave it. Payouts and deposits come from the store mirror and QuickBooks, neither of
 // which a laptop has, so these are written as rows. Each id is a stem; the seeded gid adds a run suffix.
 const PAYOUTS: SeedPayout[] = [
-  { id: "s1", daysAgo: 45, netCents: 19400, status: RECON_STATUS.OPEN, kind: RECON_KIND.NO_DEPOSIT },
-  { id: "s2", daysAgo: 3, netCents: 31250, status: RECON_STATUS.WAITING, kind: null },
-  { id: "s3", daysAgo: 30, netCents: 52800, status: RECON_STATUS.OPEN, kind: RECON_KIND.TXN_SUM_MISMATCH },
+  { id: "s1", daysAgo: 45, netCents: 19400, status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.NO_DEPOSIT },
+  { id: "s2", daysAgo: 3, netCents: 31250, status: PayoutReconciliationStatus.WAITING, kind: null },
+  { id: "s3", daysAgo: 30, netCents: 52800, status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.TXN_SUM_MISMATCH },
   {
-    id: "s4", daysAgo: 20, netCents: 12000, status: RECON_STATUS.MATCHED, kind: null,
+    id: "s4", daysAgo: 20, netCents: 12000, status: PayoutReconciliationStatus.MATCHED, kind: null,
     deposit: { totalCents: 12000, origin: RECON_ORIGIN.MATCHED, resolution: RECON_RESOLUTION.AUTO },
   },
   {
-    id: "s5", daysAgo: 60, netCents: 8650, status: RECON_STATUS.POSTED, kind: null,
+    id: "s5", daysAgo: 60, netCents: 8650, status: PayoutReconciliationStatus.POSTED, kind: null,
     deposit: { totalCents: 8650, origin: RECON_ORIGIN.CREATED, resolution: RECON_RESOLUTION.AUTO },
   },
   {
-    id: "s6", daysAgo: 40, netCents: 27500, status: RECON_STATUS.RESOLVED, kind: null,
+    id: "s6", daysAgo: 40, netCents: 27500, status: PayoutReconciliationStatus.RESOLVED, kind: null,
     deposit: { totalCents: 27000, origin: RECON_ORIGIN.MATCHED, resolution: RECON_RESOLUTION.MANUAL, reason: "Processor fee taken from the deposit" },
   },
 ];
@@ -55,7 +56,7 @@ async function runSuffix(orgId: string): Promise<string> {
 export async function seedIncomeDev(orgId: string, { includeWaiting = false }: { includeWaiting?: boolean } = {}): Promise<void> {
   const run = await runSuffix(orgId);
   for (const p of PAYOUTS) {
-    if (p.status === RECON_STATUS.WAITING && !includeWaiting) continue;
+    if (p.status === PayoutReconciliationStatus.WAITING && !includeWaiting) continue;
     const payoutGid = seedPayoutGid(p.id, run);
     const deposit = p.deposit && {
       depositId: `DEP-${p.id}-${run}`,

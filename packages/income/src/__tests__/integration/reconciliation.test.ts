@@ -1,6 +1,7 @@
 import { it, expect, beforeEach, afterEach } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
+import { PayoutReconciliationStatus } from "../../generated/prisma/enums";
 import { configureIncome } from "../../runtime";
 import { runReconcile, lockReconciliation, collectPayouts, incomeKey } from "../../lib/reconcile";
 import { reconciliationService } from "../../services/reconciliationService";
@@ -170,7 +171,7 @@ describeDb("runReconcile — automatic transitions", () => {
   });
 
   it("the database refuses a second claim on the same deposit", async () => {
-    const base = { orgId: ORG_A, payoutDate: "2026-06-01", payoutNetCents: 1, status: "MATCHED" };
+    const base = { orgId: ORG_A, payoutDate: "2026-06-01", payoutNetCents: 1, status: PayoutReconciliationStatus.MATCHED };
     await db.payoutReconciliation.create({ data: { ...base, payoutGid: "P1", depositId: "D1" } });
     await expect(
       db.payoutReconciliation.create({ data: { ...base, payoutGid: "P2", depositId: "D1" } }),

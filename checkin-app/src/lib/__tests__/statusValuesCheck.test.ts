@@ -8,7 +8,6 @@ const mockClient = new Proxy({}, { get: () => ({ groupBy: mockGroupBy }) });
 
 jest.mock("@checkin/expense", () => ({ getPrisma: () => mockClient }));
 jest.mock("@checkin/global-catalog", () => ({ getPrisma: () => mockClient }));
-jest.mock("@checkin/income", () => ({ getPrisma: () => mockClient }));
 jest.mock("@checkin/local-inventory", () => ({ getPrisma: () => mockClient }));
 
 import { STATUS_COLUMNS, statusValuesCheck } from "../statusValuesCheck";
@@ -26,8 +25,8 @@ afterAll(() => {
 });
 
 describe("STATUS_COLUMNS", () => {
-    it("covers the 15 status columns", () => {
-        expect(STATUS_COLUMNS.flatMap((d) => d.columns.map((c) => c.model))).toHaveLength(15);
+    it("covers the 14 status columns", () => {
+        expect(STATUS_COLUMNS.flatMap((d) => d.columns.map((c) => c.model))).toHaveLength(14);
     });
 });
 
@@ -37,9 +36,9 @@ describe("Status values outside the allowed set", () => {
             id: "status-values-outside-allowed",
             label: "Status values outside the allowed set",
             ok: true,
-            detail: "0 in all 15 columns.",
+            detail: "0 in all 14 columns.",
         });
-        expect(mockGroupBy).toHaveBeenCalledTimes(15);
+        expect(mockGroupBy).toHaveBeenCalledTimes(14);
         expect(mockGroupBy).toHaveBeenCalledWith({
             by: ["status"],
             where: { status: { notIn: ["PENDING", "RESOLVED"] } },
@@ -63,7 +62,7 @@ describe("Status values outside the allowed set", () => {
     });
 
     it("names a database that is not configured", async () => {
-        delete process.env.INCOME_DATABASE_URL;
-        expect(await statusValuesCheck()).toMatchObject({ ok: false, detail: "income database: not configured." });
+        delete process.env.LOCAL_INVENTORY_DATABASE_URL;
+        expect(await statusValuesCheck()).toMatchObject({ ok: false, detail: "local-inventory database: not configured." });
     });
 });
