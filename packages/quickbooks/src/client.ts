@@ -363,9 +363,11 @@ export class QuickBooksClient {
   /**
    * Run a QBO SQL-ish query. Callers build `sql` only from qboString/qboDate literals.
    * An expired token is an error for the caller to retry; the client never refreshes.
+   * `minorVersion` is for the QBO-01 canary alone; every other read uses MINOR_VERSION.
    */
-  async query<T>(sql: string): Promise<T[]> {
-    const url = `${apiBase(this.realm.env)}/v3/company/${this.realm.realmId}/query?query=${encodeURIComponent(sql)}&minorversion=${MINOR_VERSION}`;
+  async query<T>(sql: string, minorVersion: string = MINOR_VERSION): Promise<T[]> {
+    if (!/^\d+$/.test(minorVersion)) throw new Error(`QBO minorversion must be digits, got "${minorVersion}"`);
+    const url = `${apiBase(this.realm.env)}/v3/company/${this.realm.realmId}/query?query=${encodeURIComponent(sql)}&minorversion=${minorVersion}`;
     const body = (await this.send("query", url, {})) as { QueryResponse?: Record<string, T[]> };
     const resp = body.QueryResponse ?? {};
     const key = Object.keys(resp).find((k) => Array.isArray(resp[k]));

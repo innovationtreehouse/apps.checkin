@@ -110,12 +110,11 @@ QBO-12's checks look up the first nested Class and the first nested account the
 sandbox lists. With none, the check reports "no sample".
 
 **The QBO-01 canary.** Shopify's canary reads a deprecation header; QuickBooks
-has no published equivalent. The check reads `Preferences` at the client's
-`MINOR_VERSION` (70) and at `minorversion=1`, below Intuit's floor, and passes
-when QuickBooks tells them apart: it refuses the old version, either answer
-carries a `Warning`, `Deprecation` or `Sunset` header, or the two answers'
-key paths differ. If both answer the same shape and neither carries a warning,
-QuickBooks no longer distinguishes versions, which means 70 is not what we get.
+has no published equivalent. The check reads `Preferences` through the client
+at its `MINOR_VERSION` (70) and at `minorversion=1`, below Intuit's floor, and
+passes when QuickBooks tells them apart: it refuses the old version with a 400,
+or the two answers' key paths differ. If both answer the same shape, QuickBooks
+no longer distinguishes versions, which means 70 is not what we get.
 If QuickBooks gives no usable signal, QBO-01 becomes a quarterly manual check of
 Intuit's minor-version page.
 

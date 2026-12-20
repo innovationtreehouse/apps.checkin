@@ -1,6 +1,6 @@
 // QBO-06, 07, 08 and 12: the reads the closed-books gate and the name lookups rely on. The sandbox
 // books are closed with "Required password" at whatever date they show; the open path creates dated today.
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { QboRequestError, appKeyOf, type TxnWrite } from "../src/client";
 import { CREATE } from "../src/internal";
 import type { QboPreferences } from "../src/types";
@@ -9,16 +9,14 @@ import { RUN, liveClient, vendorcheckKey } from "./target";
 
 const client = liveClient();
 const today = new Date().toISOString().slice(0, 10);
-let accounts: SandboxAccounts;
+// Read inside each test, not in a beforeAll: a failed hook marks every test skipped, which files no issue.
+let accountsRead: Promise<SandboxAccounts> | undefined;
+const accounts = () => (accountsRead ??= sandboxAccounts(client));
 
-const deposit = (txnDate: string): TxnWrite => ({
-  entity: "Deposit",
-  fields: { txnDate, depositToAccountId: accounts.bank, lines: [{ amountCents: 1_00, accountId: accounts.income }], memo: "vendor check" },
-});
-
-beforeAll(async () => {
-  accounts = await sandboxAccounts(client);
-});
+async function deposit(txnDate: string): Promise<TxnWrite> {
+  const { bank, income } = await accounts();
+  return { entity: "Deposit", fields: { txnDate, depositToAccountId: bank, lines: [{ amountCents: 1_00, accountId: income }], memo: "vendor check" } };
+}
 
 describe("closed books", () => {
   it("[QBO-06] Preferences reads as one row", async () => {
@@ -35,7 +33,7 @@ describe("closed books", () => {
   it("[QBO-07] a create dated on the close date fails with fault 6210", async () => {
     const closeDate = await client.bookCloseDate();
     expect(closeDate).not.toBeNull();
-    const err = await client[CREATE](deposit(closeDate!), vendorcheckKey(RUN, "closed")).then(
+    const err = await client[CREATE](await deposit(closeDate!), vendorcheckKey(RUN, "closed")).then(
       () => null,
       (e: unknown) => e,
     );
@@ -44,7 +42,7 @@ describe("closed books", () => {
   });
 
   it("[QBO-07] a create dated today is accepted", async () => {
-    const { Id } = await client[CREATE](deposit(today), vendorcheckKey(RUN, "open"));
+    const { Id } = await client[CREATE](await deposit(today), vendorcheckKey(RUN, "open"));
     expect(Id).toMatch(/^\d+$/);
   });
 });
@@ -53,7 +51,7 @@ describe("created-since", () => {
   it("[QBO-08] finds a Deposit just created, by its key", async () => {
     const since = new Date(Date.now() - 60_000);
     const key = vendorcheckKey(RUN, "since");
-    const { Id } = await client[CREATE](deposit(today), key);
+    const { Id } = await client[CREATE](await deposit(today), key);
     const { entries } = await client.createdSince("Deposit", since);
     expect(entries.filter((d) => appKeyOf(d)?.split(" ").includes(key)).map((d) => d.Id)).toEqual([Id]);
   });

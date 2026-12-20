@@ -1,6 +1,6 @@
 // QBO-03, 04, 05, 10 and 11: what the create-only writer relies on. Every entry is keyed
 // vendorcheck:<run>-<case>, carries [checkin-test], and stays in the sandbox: there is no delete path.
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { QboRequestError, appKeyOf, type TxnWrite } from "../src/client";
 import { TEST_NOTE_MARKER } from "../src/guard";
 import { CREATE, CREATE_JOURNAL } from "../src/internal";
@@ -11,24 +11,22 @@ import { RUN, liveClient, vendorcheckKey } from "./target";
 const client = liveClient();
 const today = new Date().toISOString().slice(0, 10);
 const CUSTOMER = "TEST-Vendorcheck Customer";
-let accounts: SandboxAccounts;
+// Read inside each test, not in a beforeAll: a failed hook marks every test skipped, which files no issue.
+let accountsRead: Promise<SandboxAccounts> | undefined;
+const accounts = () => (accountsRead ??= sandboxAccounts(client));
 let vendorId: string;
 const created: { entity: "Deposit" | "Purchase" | "Bill" | "JournalEntry"; id: string; key: string }[] = [];
 
-const deposit = (): TxnWrite => ({
-  entity: "Deposit",
-  fields: { txnDate: today, depositToAccountId: accounts.bank, lines: [{ amountCents: 1_00, accountId: accounts.income }], memo: "vendor check" },
-});
-
-beforeAll(async () => {
-  accounts = await sandboxAccounts(client);
-});
+async function deposit(): Promise<TxnWrite> {
+  const { bank, income } = await accounts();
+  return { entity: "Deposit", fields: { txnDate: today, depositToAccountId: bank, lines: [{ amountCents: 1_00, accountId: income }], memo: "vendor check" } };
+}
 
 describe("idempotency key", () => {
   it("[QBO-03] a create replayed with the same requestid returns the first entity", async () => {
     const key = vendorcheckKey(RUN, "replay");
-    const first = await client[CREATE](deposit(), key);
-    const again = await client[CREATE](deposit(), key);
+    const first = await client[CREATE](await deposit(), key);
+    const again = await client[CREATE](await deposit(), key);
     expect(again.Id).toBe(first.Id);
     created.push({ entity: "Deposit", id: first.Id, key });
   });
@@ -36,7 +34,7 @@ describe("idempotency key", () => {
   it("[QBO-04] a 50-character requestid is accepted", async () => {
     const key = vendorcheckKey(RUN, "key50-".padEnd(38 - RUN.length - 1, "x"));
     expect(key).toHaveLength(50);
-    const { Id } = await client[CREATE](deposit(), key);
+    const { Id } = await client[CREATE](await deposit(), key);
     expect(Id).toMatch(/^\d+$/);
     created.push({ entity: "Deposit", id: Id, key });
   });
@@ -51,16 +49,17 @@ describe("writable bodies", () => {
 
   it("[QBO-10] a Deposit body is accepted", async () => {
     const key = vendorcheckKey(RUN, "deposit");
-    const { Id } = await client[CREATE](deposit(), key);
+    const { Id } = await client[CREATE](await deposit(), key);
     created.push({ entity: "Deposit", id: Id, key });
   });
 
   it("[QBO-10] a Cash Purchase body is accepted", async () => {
+    const a = await accounts();
     const key = vendorcheckKey(RUN, "purchase");
     const { Id } = await client[CREATE](
       {
         entity: "Purchase",
-        fields: { txnDate: today, paymentType: "Cash", accountId: accounts.bank, vendorId, lines: [{ amountCents: 2_00, accountId: accounts.expense }], memo: "vendor check" },
+        fields: { txnDate: today, paymentType: "Cash", accountId: a.bank, vendorId, lines: [{ amountCents: 2_00, accountId: a.expense }], memo: "vendor check" },
       },
       key,
     );
@@ -68,23 +67,25 @@ describe("writable bodies", () => {
   });
 
   it("[QBO-10] a Bill body is accepted", async () => {
+    const a = await accounts();
     const key = vendorcheckKey(RUN, "bill");
     const { Id } = await client[CREATE](
-      { entity: "Bill", fields: { txnDate: today, vendorId, lines: [{ amountCents: 3_00, accountId: accounts.expense }], memo: "vendor check" } },
+      { entity: "Bill", fields: { txnDate: today, vendorId, lines: [{ amountCents: 3_00, accountId: a.expense }], memo: "vendor check" } },
       key,
     );
     created.push({ entity: "Bill", id: Id, key });
   });
 
   it("[QBO-10] a balanced JournalEntry body is accepted", async () => {
+    const a = await accounts();
     const key = vendorcheckKey(RUN, "journal");
     const { Id } = await client[CREATE_JOURNAL](
       {
         txnDate: today,
         memo: "vendor check",
         lines: [
-          { postingType: "Debit", amountCents: 4_00, accountId: accounts.expense },
-          { postingType: "Credit", amountCents: 4_00, accountId: accounts.income },
+          { postingType: "Debit", amountCents: 4_00, accountId: a.expense },
+          { postingType: "Credit", amountCents: 4_00, accountId: a.income },
         ],
       },
       key,
