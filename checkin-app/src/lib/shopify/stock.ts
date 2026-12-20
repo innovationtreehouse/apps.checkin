@@ -653,7 +653,8 @@ export async function changeProgramStock(
     const variantId = program.shopifyVariantId;
     if (!variantId || delta === 0) return { recorded: true, landed: true };
     // While the store is closed a raise is never owed: the turn-off re-count sets stock from the seats.
-    if (delta > 0 && await isProgramStoreClosed()) return { recorded: true, landed: true };
+    // An unreadable switch counts as open, so the raise stays owed; the push re-reads it before raising.
+    if (delta > 0 && await isProgramStoreClosed().catch(() => false)) return { recorded: true, landed: true };
     if (config.shopifyMockActive()) console.log(`[SHOPIFY] (mock) Would adjust inventory by ${delta} for variant: ${variantId}`);
 
     let carryBefore: number;

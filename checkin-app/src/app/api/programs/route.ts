@@ -158,6 +158,8 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
 const STALE_PRICE_KEYS_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
 
 const CREATED_BUT_UNFINISHED = "Program created, but finishing its setup failed. Run Sync to Shopify to link its store products.";
+// Sync to Shopify refuses a program whose store products are already linked.
+const LINKED_BUT_UNFINISHED = "Program created and linked to its store products, but finishing its setup failed, so it may show as sold out. Check System Status > Link Status.";
 
 // Creating a program names its lead, and only the Board assigns one. With
 // `copyFromProgramId` it copies that program's announce opt-in and volunteers too.
@@ -360,7 +362,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
     } catch (error: unknown) {
         if (newProgram) {
             await logBackendError(error, `POST /api/programs: program ${newProgram.id} created, a later step failed`);
-            return NextResponse.json({ success: true, program: newProgram, warning: CREATED_BUT_UNFINISHED });
+            return NextResponse.json({ success: true, program: newProgram, warning: newProgram.shopifyVariantId && newProgram.claimantShopifyVariantId ? LINKED_BUT_UNFINISHED : CREATED_BUT_UNFINISHED });
         }
         if (isProgramNameTaken(error)) return apiError(PROGRAM_NAME_TAKEN, 409);
         if (error instanceof ServiceError) return apiError(error.message, error.status);
