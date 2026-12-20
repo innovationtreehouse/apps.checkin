@@ -42,7 +42,7 @@ function scanParticipant(person: Person) {
 
 /** The visit fields a scan reply carries; the stored row holds columns no client may see. */
 function scanVisit(visit: Visit | null) {
-    return visit && { id: visit.id, arrivedAt: visit.arrivedAt, departedAt: visit.departedAt, facilityCloseId: visit.facilityCloseId };
+    return visit && { id: visit.id, arrivedAt: visit.arrivedAt, departedAt: visit.departedAt, departedAtClose: visit.facilityCloseId !== null };
 }
 
 function leftInBuilding(remaining: number) {
