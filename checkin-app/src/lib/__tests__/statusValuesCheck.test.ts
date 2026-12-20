@@ -6,7 +6,6 @@ import prisma from "@/lib/prisma";
 const mockGroupBy = jest.fn();
 const mockClient = new Proxy({}, { get: () => ({ groupBy: mockGroupBy }) });
 
-jest.mock("@checkin/bulk-donation", () => ({ getPrisma: () => mockClient }));
 jest.mock("@checkin/expense", () => ({ getPrisma: () => mockClient }));
 jest.mock("@checkin/global-catalog", () => ({ getPrisma: () => mockClient }));
 jest.mock("@checkin/income", () => ({ getPrisma: () => mockClient }));
@@ -28,8 +27,8 @@ afterAll(() => {
 });
 
 describe("STATUS_COLUMNS", () => {
-    it("covers the 17 status columns", () => {
-        expect(STATUS_COLUMNS.flatMap((d) => d.columns.map((c) => c.model))).toHaveLength(17);
+    it("covers the 16 status columns", () => {
+        expect(STATUS_COLUMNS.flatMap((d) => d.columns.map((c) => c.model))).toHaveLength(16);
     });
 });
 
@@ -39,9 +38,9 @@ describe("Status values outside the allowed set", () => {
             id: "status-values-outside-allowed",
             label: "Status values outside the allowed set",
             ok: true,
-            detail: "0 in all 17 columns.",
+            detail: "0 in all 16 columns.",
         });
-        expect(mockGroupBy).toHaveBeenCalledTimes(17);
+        expect(mockGroupBy).toHaveBeenCalledTimes(16);
         expect(mockGroupBy).toHaveBeenCalledWith({
             by: ["status"],
             where: { status: { notIn: ["PENDING", "RESOLVED"] } },

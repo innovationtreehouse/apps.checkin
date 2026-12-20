@@ -210,13 +210,19 @@ model DisbursementHold {
   /// @sensitivity:internal
   matchedRows    String    @map("matched_rows")
   /// @sensitivity:internal
-  status         String    @default("PENDING")
+  status         DisbursementHoldStatus @default(PENDING)
   /// @sensitivity:internal
   createdAt      DateTime  @default(now()) @map("created_at")
   /// @sensitivity:internal
   resolvedAt     DateTime? @map("resolved_at")
 
   @@map("disbursement_holds")
+}
+
+enum DisbursementHoldStatus {
+  PENDING
+  RELEASED
+  RESOLVED
 }
 
 model DisbursementEvent {
