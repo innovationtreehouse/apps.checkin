@@ -12,6 +12,8 @@ const CUSTOM_INDEX_FIELDS: Record<string, string[]> = {
     BgAttestation_processId_reviewerId_subjectPersonId_key: ["processId", "reviewerId", "subjectPersonId"],
     PaymentException_kind_order_no_person_key: ["kind", "shopifyOrderId"],
     PaymentException_kind_order_person_key: ["kind", "shopifyOrderId", "personId"],
+    MembershipPayment_one_unrefunded_paying: ["processId"],
+    PaymentPlanRequest_one_open: ["processId"],
 };
 
 // ponytail: splits on "_", so a snake_case column comes back as its words; read it from CUSTOM_INDEX_FIELDS if a caller needs one.

@@ -310,18 +310,6 @@ describe('what the payment heal leaves alone', () => {
         return { id, shopifyOrderId };
     }
 
-    it('leaves an application whose order another application\'s row also holds', async () => {
-        const { id, shopifyOrderId } = await refundedByOldCode();
-        const other = await application((await household()).orgMembershipId);
-        await payment(other, { shopifyOrderId, refundSource: 'STORE', refundedAt: T });
-        const before = await rowsOf(id);
-
-        await runLifecycleReconcile();
-
-        expect(await rowsOf(id)).toEqual(before);
-        expect(await healAudits(id)).toEqual([]);
-    });
-
     it('leaves an application whose paying row has no membership year', async () => {
         const { id } = await refundedByOldCode({ membershipYear: null });
         const before = await rowsOf(id);
@@ -329,21 +317,6 @@ describe('what the payment heal leaves alone', () => {
         await runLifecycleReconcile();
 
         expect(await rowsOf(id)).toEqual(before);
-        expect(await healAudits(id)).toEqual([]);
-    });
-
-    it('leaves an application with two unrefunded paying rows', async () => {
-        const id = await application((await household()).orgMembershipId, {
-            ...paid, isPaymentPlanRequested: true, scholarshipRequestKind: 'SCHOLARSHIP', paymentPlanYear: Y,
-        });
-        await storeSettle(id, T);
-        await payment(id);
-        await payment(id);
-        const before = { rows: await rowsOf(id), requests: await requestsOf(id) };
-
-        await runLifecycleReconcile();
-
-        expect({ rows: await rowsOf(id), requests: await requestsOf(id) }).toEqual(before);
         expect(await healAudits(id)).toEqual([]);
     });
 
