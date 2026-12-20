@@ -159,6 +159,14 @@ export function mappingGap(sales: PayoutSales, problem: BucketProblem): string |
   return parts.length ? parts.join("; ") : null;
 }
 
+const ORG_CURRENCY = "USD";
+
+/** Why a payout can't be booked as the org's USD with no conversion, or null when it can; an unset currency counts as USD. */
+export function currencyGap(payout: Pick<MirrorPayout, "currency">): string | null {
+  const currency = payout.currency?.trim().toUpperCase() || ORG_CURRENCY;
+  return currency === ORG_CURRENCY ? null : `payout currency "${currency}" is not ${ORG_CURRENCY}; only ${ORG_CURRENCY} payouts can be booked`;
+}
+
 /** What finance is told about a deposit with a line that names no account: one handed over before its lines named accounts or before fees reduced income. */
 export const NO_LINE_ACCOUNT =
   "handed over before every line named its QuickBooks account (the giving-platform account rules, or fees taken from income), so the app can't tell which accounts it books to; book it by hand or dismiss it";
@@ -347,8 +355,8 @@ function holdingData(d: QbDeposit, origin: string): RowData {
  * created → POSTED; ambiguous or a lookup conflict → finance's queue; failed → POST_FAILED, except
  * on the drain, a first timeout, network error or 5xx since the last post that did not fail, which
  * leaves the payout as it was for the next run;
- * closed or needs-finance → NO_DEPOSIT, finance books it or skips it. A payout with an
- * undecided item, unusable bucket or sale missing lines holds as NEEDS_MAPPING first. Returns null when another
+ * closed or needs-finance → NO_DEPOSIT, finance books it or skips it. A payout not in USD, or with an
+ * undecided item, unusable bucket or sale missing lines, holds as NEEDS_MAPPING first. Returns null when another
  * holder has the reconcile lock and `wait` is off. `book` admits a NO_DEPOSIT payout.
  */
 export async function postPayout(
@@ -385,7 +393,7 @@ export async function postPayout(
     }
     const sales = opts.sales ?? (await payoutSales(orgId, payout.payoutGid, mirror, accounts));
     basis = { payout, sales };
-    gap = mappingGap(sales, opts.problem ?? (await bucketProblems(orgId)));
+    gap = currencyGap(payout) ?? mappingGap(sales, opts.problem ?? (await bucketProblems(orgId)));
   }
   if (gap) {
     const held = await holdForMapping(orgId, id, gap, wait, actor, postable);
