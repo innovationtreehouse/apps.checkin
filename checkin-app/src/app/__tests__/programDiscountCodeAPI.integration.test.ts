@@ -63,6 +63,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
     let settledPersonId: number;
     let settledHouseholdId: number;
     let nonMemberPersonId: number;
+    let leaderId: number;
     let youthPersonId: number;
     let coveredProgramId: number;
     let uncoveredProgramId: number;
@@ -77,9 +78,9 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
             await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         }
         await fixtureClient.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });
+        await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
         await prisma.household.deleteMany({ where: { name: { contains: TAG } } });
-        await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
     }
 
     beforeAll(async () => {
@@ -139,12 +140,18 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         });
         nonMemberPersonId = nonMember.id;
 
+        leaderId = (await fixtureClient.person.create({
+            data: { email: `leader-${TAG}@example.com`, name: 'Leader', household: { create: { name: `Leader HH ${TAG}` } } },
+            select: { id: true },
+        })).id;
+
         // Single-pool program (shopifyVariantId set) that the discount-code route
         // handles; two price tiers so it computes a non-zero discount amount.
         const covered = await prisma.program.create({
             data: {
                 appliesToYear: boundary.getUTCFullYear() - 1,
                 startAt: new Date('2026-01-01'),
+                leadMentorId: leaderId,
                 ...fixtureProgramName(`Covered Prog ${TAG}`), phase: 'UPCOMING', endAt: coveredEndAt,
                 shopifyVariantId: 'dev-mock-variant-discount-code-covered',
                 orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000,
@@ -156,6 +163,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
             data: {
                 appliesToYear: boundary.getUTCFullYear(),
                 startAt: new Date('2026-01-01'),
+                leadMentorId: leaderId,
                 ...fixtureProgramName(`Uncovered Prog ${TAG}`), phase: 'UPCOMING', endAt: uncoveredEndAt,
                 shopifyVariantId: 'dev-mock-variant-discount-code-uncovered',
                 orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000,
@@ -168,6 +176,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         const statedEarlier = await prisma.program.create({
             data: {
                 startAt: new Date('2026-01-01'),
+                leadMentorId: leaderId,
                 ...fixtureProgramName(`Stated Earlier Prog ${TAG}`), phase: 'UPCOMING', endAt: uncoveredEndAt,
                 appliesToYear: boundary.getUTCFullYear() - 1,
                 shopifyVariantId: 'dev-mock-variant-discount-code-stated-earlier',
@@ -292,6 +301,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
             data: {
                 appliesToYear: boundary.getUTCFullYear() - 1,
                 startAt: new Date('2026-01-01'),
+                leadMentorId: leaderId,
                 ...fixtureProgramName(`Ended Prog ${TAG}`), phase: 'FINISHED', endAt: coveredEndAt,
                 shopifyVariantId: 'dev-mock-variant-discount-code-ended',
                 orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000,

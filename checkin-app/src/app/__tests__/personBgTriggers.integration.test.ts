@@ -18,6 +18,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 // Congrats/reviewer pings must not hit Resend.
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -47,9 +48,13 @@ async function makePerson(slug: string, householdId: number, data: Partial<{ dat
     });
 }
 
+let programLeaderId: number;
+beforeAll(async () => { programLeaderId = await createFixtureLeader(fixtureClient, 'BG Triggers Leader'); });
+afterAll(() => deleteFixtureLeader(fixtureClient, programLeaderId));
+
 /** Attach a person to a fresh program as a participant so they count as program-attached. */
 async function attachToProgram(slug: string, personId: number) {
-    const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} ${slug} program`) } });
+    const program = await prisma.program.create({ data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} ${slug} program`) } });
     await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
     return program.id;
 }

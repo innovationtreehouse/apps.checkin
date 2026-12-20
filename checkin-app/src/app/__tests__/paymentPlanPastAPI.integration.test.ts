@@ -108,7 +108,7 @@ describe('program payment plans — Past', () => {
 
     beforeAll(async () => {
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), phase: 'UPCOMING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-plan-past' },
+            data: { leadMentorId: (await person('Leader')).id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), phase: 'UPCOMING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-plan-past' },
         });
         programId = program.id;
         const requested = { programId, status: 'PENDING' as const, isPaymentPlanRequested: true, inventoryHeldAt: new Date() };

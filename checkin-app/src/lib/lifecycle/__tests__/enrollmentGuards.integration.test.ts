@@ -59,8 +59,9 @@ describe('enrollment machine on real rows', () => {
         });
         personId = person.id;
         householdId = person.householdId;
+        const leaderId = (await fixtureClient.person.create({ data: { name: 'Program Leader', householdId } })).id;
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(TAG), enrollmentStatus: 'OPEN' },
+            data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(TAG), enrollmentStatus: 'OPEN' },
         });
         programId = program.id;
         await fixtureClient.programParticipant.create({ data: { programId, personId, status: 'PENDING' } });
@@ -69,7 +70,7 @@ describe('enrollment machine on real rows', () => {
     afterAll(async () => {
         await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
-        await prisma.person.delete({ where: { id: personId } });
+        await prisma.person.deleteMany({ where: { householdId } });
         await prisma.household.delete({ where: { id: householdId } });
     });
 

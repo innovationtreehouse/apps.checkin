@@ -29,6 +29,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { applicationTracks } from '@/test-helpers/applicationTracks'
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -94,9 +95,13 @@ async function makePerson(
     });
 }
 
+let programLeaderId: number;
+beforeAll(async () => { programLeaderId = await createFixtureLeader(fixtureClient, 'Agreement Triggers Leader'); });
+afterAll(() => deleteFixtureLeader(fixtureClient, programLeaderId));
+
 async function attachToProgram(slug: string, personId: number, dates: Span = IN_LAST_YEAR) {
     const program = await prisma.program.create({
-        data: { appliesToYear: dates.startAt.getUTCFullYear(), ...fixtureProgramName(`${TAG} ${slug} program`), startAt: dates.startAt, endAt: dates.endAt },
+        data: { leadMentorId: programLeaderId, appliesToYear: dates.startAt.getUTCFullYear(), ...fixtureProgramName(`${TAG} ${slug} program`), startAt: dates.startAt, endAt: dates.endAt },
     });
     await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
     return program.id;

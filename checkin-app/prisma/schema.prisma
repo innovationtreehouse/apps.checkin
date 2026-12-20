@@ -1457,8 +1457,8 @@ model Program {
   /// @sensitivity:internal
   nameKey                        String
   /// @sensitivity:public
-  leadMentorId                   Int?
-  leadMentor                     Person?     @relation("ProgramLeadMentor", fields: [leadMentorId], references: [id])
+  leadMentorId                   Int
+  leadMentor                     Person      @relation("ProgramLeadMentor", fields: [leadMentorId], references: [id], onDelete: Restrict)
   /// @sensitivity:public
   startAt                        DateTime @db.Date
   /// @sensitivity:public
@@ -1618,8 +1618,8 @@ model ProgramInstance {
   /// @sensitivity:public
   name             String
   /// @sensitivity:public
-  leadMentorId     Int?
-  leadMentor       Person?          @relation("InstanceLeadMentor", fields: [leadMentorId], references: [id])
+  leadMentorId     Int
+  leadMentor       Person           @relation("InstanceLeadMentor", fields: [leadMentorId], references: [id], onDelete: Restrict)
   /// @sensitivity:public
   startDate        DateTime?        @map("startAt") @db.Date
   /// @sensitivity:public

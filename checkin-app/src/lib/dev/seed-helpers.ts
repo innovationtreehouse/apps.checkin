@@ -659,14 +659,17 @@ export async function createFamily(prisma: Db): Promise<string> {
     return `Created household "Test Family ${tag}" (lead + partner + 1 youth)`;
 }
 
-/** + Program — a program with a couple of active participants. */
+/** + Program — a program led by the first person with an email, with a couple of active participants. */
 export async function createProgram(prisma: Db): Promise<string> {
     const tag = uid();
     const startAt = new Date();
     const endAt = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
+    const leader = await prisma.person.findFirst({ where: { email: { not: null } }, orderBy: { id: "asc" }, select: { id: true } });
+    if (!leader) throw new Error("+ Program needs a person with an email to lead it: run the seed first.");
     const program = await prisma.program.create({
         data: {
             ...programNameFields(`Test Program ${tag}`),
+            leadMentorId: leader.id,
             startAt,
             endAt,
             appliesToYear: await seedProgramYear(prisma, startAt, endAt),

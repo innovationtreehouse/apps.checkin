@@ -90,8 +90,11 @@ describe("GET /api/cron/post-event", () => {
     });
 
     it("should not send emails for events that haven't finished yet", async () => {
+        const lead = await fixtureClient.person.create({
+            data: { email: "lead@example.com", name: "Lead Mentor", household: { create: { name: "Test HH" } } }
+        });
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Test Program") }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Test Program"), leadMentorId: lead.id }
         });
 
         const now = new Date();
@@ -120,8 +123,11 @@ describe("GET /api/cron/post-event", () => {
     });
 
     it("should not double-send emails if postEventEmailSent is true", async () => {
+        const lead = await fixtureClient.person.create({
+            data: { email: "lead@example.com", name: "Lead Mentor", household: { create: { name: "Test HH" } } }
+        });
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Test Program") }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Test Program"), leadMentorId: lead.id }
         });
 
         const now = new Date();

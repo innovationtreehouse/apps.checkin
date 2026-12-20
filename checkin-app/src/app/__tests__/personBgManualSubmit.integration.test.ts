@@ -28,6 +28,7 @@ import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -67,8 +68,12 @@ async function makePerson(slug: string, householdId: number, data: Partial<{ dat
         },
     });
 }
+let programLeaderId: number;
+beforeAll(async () => { programLeaderId = await createFixtureLeader(fixtureClient, 'BG Manual Submit Leader'); });
+afterAll(() => deleteFixtureLeader(fixtureClient, programLeaderId));
+
 async function attachToProgram(slug: string, personId: number) {
-    const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} ${slug} program`) } });
+    const program = await prisma.program.create({ data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} ${slug} program`) } });
     await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
     return program.id;
 }

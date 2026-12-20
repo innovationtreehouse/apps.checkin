@@ -55,9 +55,8 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
     });
     if (!previous) throw new ServiceError(404, "Program not found");
     if (previous.nextRun) throw new ServiceError(409, "This run already has a next run.");
-    const leader = previous.leadMentorId === null ? null
-        : await prisma.person.findUnique({ where: { id: previous.leadMentorId }, select: { id: true, householdId: true, email: true } });
-    const leaderNoEmail = leader && leaderEmailRefusal(leader);
+    const leader = await prisma.person.findUniqueOrThrow({ where: { id: previous.leadMentorId }, select: { id: true, householdId: true, email: true } });
+    const leaderNoEmail = leaderEmailRefusal(leader);
     if (leaderNoEmail) throw new ServiceError(400, leaderNoEmail);
 
     const parsedName = parseProgramName(form.name ?? previous.name);
@@ -80,7 +79,7 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
 
     // Nobody hands themself or their household a place on the staff, the copy included.
     const granted = [
-        ...(leader ? [{ personId: leader.id, householdId: leader.householdId, table: "Program" as const }] : []),
+        { personId: leader.id, householdId: leader.householdId, table: "Program" as const },
         ...administrators.map((a) => ({ personId: a.personId, householdId: a.person.householdId, table: "ProgramAdministrator" as const })),
     ];
     for (const g of granted) {
@@ -95,12 +94,12 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
     const lapsed = await countLapsedChecks(source.volunteers, today);
     if (lapsed > 0 && !acknowledged) throw new ServiceError(409, lapsedCheckMessage(lapsed), CHECK_ACKNOWLEDGEMENT_CODE);
 
-    let created: { id: number; name: string; leadMentorId: number | null };
+    let created: { id: number; name: string; leadMentorId: number };
     let ackIds: number[];
     let emails: number[];
     try {
         ({ created, ackIds, emails } = await prisma.$transaction(async (tx) => {
-            const staff = [...(leader ? [leader.id] : []), ...administrators.map((a) => a.personId), ...source.volunteers.map((v) => v.personId)];
+            const staff = [leader.id, ...administrators.map((a) => a.personId), ...source.volunteers.map((v) => v.personId)];
             await lockLiveHouseholdsOf(tx, staff);
             const run = await tx.program.create({
                 data: {
@@ -149,9 +148,7 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
         throw e;
     }
 
-    if (created.leadMentorId !== null) {
-        await openPersonAgreementOnEngage(created.leadMentorId);
-    }
+    await openPersonAgreementOnEngage(created.leadMentorId);
     for (const a of administrators) await openPersonAgreementOnEngage(a.personId);
     for (const v of source.volunteers) await openPersonAgreementOnEngage(v.personId);
     for (const ackId of ackIds) await emailAfterAssignment([ackId], actor.id);

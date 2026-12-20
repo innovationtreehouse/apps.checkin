@@ -138,6 +138,7 @@ describe('Program Age Bounds Integration Tests', () => {
             data: {
                 appliesToYear: 2026,
                 ...fixtureProgramName('Age Bounds Integration Test Program'),
+                leadMentorId: testAdminId,
                 minAge: 14,
                 maxAge: 18,
                 startAt: NOW,

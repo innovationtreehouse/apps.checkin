@@ -10,8 +10,14 @@
 import prisma from '@/lib/prisma';
 import { adjustProgramInventory, programStockTiming } from '@/lib/shopify/stock';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 
 const TAG = 'program-stock-lock-concurrency-test';
+
+let programLeaderId: number;
+beforeAll(async () => { programLeaderId = await createFixtureLeader(fixtureClient, 'Stock Lock Leader'); });
+afterAll(() => deleteFixtureLeader(fixtureClient, programLeaderId));
 
 describe('program stock writer: one writer per program', () => {
     let prevCheckinEnv: string | undefined;
@@ -25,7 +31,7 @@ describe('program stock writer: one writer per program', () => {
         variantId = `dev-mock-variant-${TAG}-${Date.now()}`;
         const program = await prisma.program.create({
             // Still on sale, so the drain doesn't drop the +5 (sale-ended rule).
-            data: { appliesToYear: 2026, ...fixtureProgramName(TAG), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), offSaleAt: new Date('2999-01-01'), maxParticipants: 5, shopifyVariantId: variantId },
+            data: { leadMentorId: programLeaderId, appliesToYear: 2026, ...fixtureProgramName(TAG), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), offSaleAt: new Date('2999-01-01'), maxParticipants: 5, shopifyVariantId: variantId },
         });
         programId = program.id;
     });

@@ -39,8 +39,9 @@ describe('participant exit and its audit commit together', () => {
     beforeEach(async () => {
         await wipe();
         personId = (await fixtureClient.person.create({ data: { email: `kid-${TAG}@example.com`, name: 'kid', household: { create: { name: TAG } } } })).id;
+        const leaderId = (await fixtureClient.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'lead', household: { create: { name: TAG } } } })).id;
         programId = (await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2027-12-31'), ...fixtureProgramName(TAG), maxParticipants: 10 },
+            data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2027-12-31'), ...fixtureProgramName(TAG), maxParticipants: 10 },
         })).id;
         await fixtureClient.programParticipant.create({ data: { programId, personId, status: 'ACTIVE', shopifyOrderId: '9001' } });
     });

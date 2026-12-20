@@ -260,10 +260,6 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         if (currentProgram.phase === 'RUNNING' || currentProgram.phase === 'FINISHED') {
             return refuse("conflict", `Cannot publish a program that is already ${currentProgram.phase.toLowerCase()}.`);
         }
-        const effLeadMentorId = leadMentorId !== undefined ? leadMentorId : currentProgram.leadMentorId;
-        if (!effLeadMentorId) {
-            return refuse("invalid", "Cannot publish a program without a Program Leader assigned");
-        }
         const eventCount = await prisma.event.count({ where: { programId } });
         if (eventCount === 0) {
             return refuse("invalid", "Cannot publish a program without any scheduled events");

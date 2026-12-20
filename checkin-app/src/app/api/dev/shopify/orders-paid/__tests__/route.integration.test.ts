@@ -231,6 +231,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
     describe('fireProgram (program branch)', () => {
         let programId: number;
         let personId: number;
+        let leaderId: number;
         let householdId: number;
 
         beforeAll(async () => {
@@ -238,14 +239,15 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
             householdId = hh.id;
             const person = await fixtureClient.person.create({ data: { name: 'Dev Mock Participant', household: { connect: { id: hh.id } } } });
             personId = person.id;
-            const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Dev Mock Program ${TAG}`) } });
+            leaderId = (await fixtureClient.person.create({ data: { name: 'Dev Mock Leader', household: { connect: { id: hh.id } } } })).id;
+            const program = await prisma.program.create({ data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Dev Mock Program ${TAG}`) } });
             programId = program.id;
         });
 
         afterAll(async () => {
             await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.program.delete({ where: { id: programId } });
-            await prisma.person.delete({ where: { id: personId } });
+            await prisma.person.deleteMany({ where: { id: { in: [personId, leaderId] } } });
             await prisma.household.delete({ where: { id: householdId } });
         });
 

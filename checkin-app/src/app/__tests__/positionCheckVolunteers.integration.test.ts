@@ -84,7 +84,7 @@ beforeAll(async () => {
     await wipe();
     boardId = (await person({ lastBackgroundCheck: new Date() })).id;
     programId = (await prisma.program.create({
-        data: { ...fixtureProgramName(`Robotics ${TAG}`), appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), phase: 'RUNNING' },
+        data: { ...fixtureProgramName(`Robotics ${TAG}`), leadMentorId: boardId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), phase: 'RUNNING' },
     })).id;
 });
 

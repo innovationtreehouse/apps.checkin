@@ -75,8 +75,12 @@ describe('POST /api/programs/[id]/participants concurrency (capacity lock)', () 
         });
         member2Id = m2.id;
 
+        const leader = await fixtureClient.person.create({
+            data: { email: `leader-${TAG}@example.com`, name: 'Program Leader', household: { create: { name: 'Leader HH' } } },
+        });
         const program = await prisma.program.create({
             data: {
+                leadMentorId: leader.id,
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),

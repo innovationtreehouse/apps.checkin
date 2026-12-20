@@ -43,6 +43,7 @@ const ACROSS_BOUNDARY = { startAt: '2099-08-01', endAt: '2099-10-31' };
 let restoreBoardSettings: () => Promise<void>;
 let seq = 0;
 let board: { id: number; householdId: number };
+let runLeader: { id: number };
 
 async function person(fields: { householdId?: number; checked?: boolean } = {}) {
     seq += 1;
@@ -65,7 +66,7 @@ type Staff = { leadMentorId?: number; administrators?: number[]; volunteers?: { 
 async function previousRun(staff: Staff = {}, settings: { orgMemberOnly?: boolean } = {}) {
     seq += 1;
     const run = await prisma.program.create({
-        data: { ...programNameFields(`${TAG} run ${seq}`), appliesToYear: YEAR, ...PREVIOUS, phase: 'FINISHED', leadMentorId: staff.leadMentorId ?? null, ...settings },
+        data: { ...programNameFields(`${TAG} run ${seq}`), appliesToYear: YEAR, ...PREVIOUS, phase: 'FINISHED', leadMentorId: staff.leadMentorId ?? runLeader.id, ...settings },
     });
     for (const personId of staff.administrators ?? []) await prisma.programAdministrator.create({ data: { programId: run.id, personId } });
     for (const v of staff.volunteers ?? []) await prisma.programVolunteer.create({ data: { programId: run.id, ...v } });
@@ -103,6 +104,7 @@ beforeAll(async () => {
     await wipe();
     board = await person();
     await prisma.person.update({ where: { id: board.id }, data: { isBoardMember: true } });
+    runLeader = await person();
 });
 
 afterAll(async () => {
@@ -116,7 +118,7 @@ beforeEach(() => jest.clearAllMocks());
 describe('starting the next run is refused', () => {
     it('when the run already has a next run', async () => {
         const previous = await previousRun();
-        await prisma.program.create({ data: { ...programNameFields(`${TAG} existing next ${seq}`), appliesToYear: YEAR, startAt: new Date('2099-04-01'), endAt: new Date('2099-06-30'), previousRunId: previous.id } });
+        await prisma.program.create({ data: { ...programNameFields(`${TAG} existing next ${seq}`), appliesToYear: YEAR, startAt: new Date('2099-04-01'), endAt: new Date('2099-06-30'), previousRunId: previous.id, leadMentorId: runLeader.id } });
 
         await expect(start(previous.id, free)).rejects.toMatchObject({ status: 409, message: 'This run already has a next run.' });
         expect(await nextRuns(previous.id)).toHaveLength(1);

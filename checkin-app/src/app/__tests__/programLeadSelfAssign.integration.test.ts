@@ -115,7 +115,7 @@ describe('program lead assignment refuses self and own household', () => {
         });
 
         it('lets a board member make someone outside their household lead', async () => {
-            await prisma.program.update({ where: { id: programId }, data: { leadMentorId: null } });
+            await prisma.program.update({ where: { id: programId }, data: { leadMentorId: housemateId } });
             expect((await edit({ leadMentorId: outsiderId })).status).toBe(200);
             expect(await currentLead()).toBe(outsiderId);
         });

@@ -73,10 +73,11 @@ describe('compliance report: positionHolders', () => {
 
         const startAt = new Date(Date.now() - 30 * DAY);
         const endAt = new Date(Date.now() + 365 * DAY);
-        const program = await prisma.program.create({ data: { ...fixtureProgramName(`This year ${TAG}`), appliesToYear: liveYear, startAt, endAt } });
+        const leadAdmin = await person('leadAdmin');
+        const program = await prisma.program.create({ data: { ...fixtureProgramName(`This year ${TAG}`), appliesToYear: liveYear, startAt, endAt, leadMentorId: leadAdmin } });
         programName = program.name;
         const nextYear = await prisma.program.create({ data: { ...fixtureProgramName(`Next year ${TAG}`), appliesToYear: liveYear + 1, startAt, endAt, leadMentorId: await person('leader', { lastBackgroundCheck: validFrom }) } });
-        const ended = await prisma.program.create({ data: { ...fixtureProgramName(`Ended ${TAG}`), appliesToYear: liveYear, startAt: new Date(Date.now() - 60 * DAY), endAt: new Date(Date.now() - 2 * DAY) } });
+        const ended = await prisma.program.create({ data: { ...fixtureProgramName(`Ended ${TAG}`), appliesToYear: liveYear, startAt: new Date(Date.now() - 60 * DAY), endAt: new Date(Date.now() - 2 * DAY), leadMentorId: boardId } });
 
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: await person('volunteer') } });
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: await person('core', { lastBackgroundCheck: validFrom }), isCore: true } });
@@ -84,8 +85,6 @@ describe('compliance report: positionHolders', () => {
         await prisma.programVolunteer.create({ data: { programId: ended.id, personId: await person('endedVolunteer') } });
         await prisma.programAdministrator.create({ data: { programId: program.id, personId: await person('administrator') } });
         await prisma.programAdministrator.create({ data: { programId: ended.id, personId: await person('endedAdministrator') } });
-        const leadAdmin = await person('leadAdmin');
-        await prisma.program.update({ where: { id: program.id }, data: { leadMentorId: leadAdmin } });
         await prisma.programAdministrator.create({ data: { programId: program.id, personId: leadAdmin } });
         const tenYearsAgo = new Date(Date.UTC(new Date().getUTCFullYear() - 10, 0, 1));
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: await person('minor', { dateOfBirth: tenYearsAgo }) } });

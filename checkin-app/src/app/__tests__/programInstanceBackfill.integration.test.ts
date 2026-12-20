@@ -47,7 +47,7 @@ describe('ProgramInstance backfill', () => {
     let householdId: number;
     let leadId: number;
     let progFullId: number; // program with a lead + full offering columns
-    let progBareId: number; // minimal program, no lead
+    let progBareId: number; // minimal program
     let boundEventId: number;
     let looseEventId: number; // program-less event
 
@@ -82,6 +82,7 @@ describe('ProgramInstance backfill', () => {
             data: {
                 appliesToYear: 2026,
                 ...fixtureProgramName('Backfill Bare Program'),
+                leadMentorId: leadId,
                 startAt: new Date('2027-01-01'),
                 endAt: new Date('2027-03-01'),
                 phase: 'UPCOMING',
@@ -140,7 +141,7 @@ describe('ProgramInstance backfill', () => {
         expect(inst.orgMemberOnly).toBeNull();
 
         const bare = await prisma.programInstance.findUniqueOrThrow({ where: { id: progBareId } });
-        expect(bare.leadMentorId).toBeNull();
+        expect(bare.leadMentorId).toBe(leadId);
         expect(bare.shopifyVariantId).toBeNull();
     });
 
@@ -153,7 +154,7 @@ describe('ProgramInstance backfill', () => {
 
     it('bumps the id sequence past the aliased ids (new insert does not collide)', async () => {
         const created = await prisma.programInstance.create({
-            data: { programId: progBareId, name: 'Post-backfill Instance' },
+            data: { programId: progBareId, name: 'Post-backfill Instance', leadMentorId: leadId },
         });
         try {
             expect(created.id).toBeGreaterThan(Math.max(progFullId, progBareId));

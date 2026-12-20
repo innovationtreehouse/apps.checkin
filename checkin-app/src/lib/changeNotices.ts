@@ -18,33 +18,28 @@ const programLink = (programId: number): string => `${config.baseUrl()}/program-
  * Writes, through `db`, the emails telling a program's new leader they lead it and its previous
  * leader that they no longer do. `changeId` is the audit row of the change; send the rows after commit.
  */
-export async function enqueueLeaderChange(db: DbClient, program: ProgramRef, previousLeaderId: number | null, newLeaderId: number | null, changeId: number): Promise<number[]> {
+export async function enqueueLeaderChange(db: DbClient, program: ProgramRef, previousLeaderId: number, newLeaderId: number, changeId: number): Promise<number[]> {
     if (previousLeaderId === newLeaderId) return [];
-    const ids: number[] = [];
-    if (newLeaderId !== null) {
-        ids.push(await enqueueToPerson(db, {
+    return [
+        await enqueueToPerson(db, {
             personId: newLeaderId,
             key: "program.leaderAssigned",
             ctx: (name) => ({ name, programName: program.name, actionLink: programLink(program.id) }),
             change: `made leader of ${program.name}`,
             idempotencyKey: `program-leader-assigned:${program.id}:${newLeaderId}:${changeId}`,
-        }));
-    }
-    if (previousLeaderId !== null) {
-        ids.push(await enqueueToPerson(db, {
+        }),
+        await enqueueToPerson(db, {
             personId: previousLeaderId,
             key: "program.leaderRemoved",
             ctx: (name) => ({ name, programName: program.name }),
             change: `no longer leader of ${program.name}`,
             idempotencyKey: `program-leader-removed:${program.id}:${previousLeaderId}:${changeId}`,
-        }));
-    }
-    return ids;
+        }),
+    ];
 }
 
 /** Writes, through `db`, the email telling a new program's leader it was created, with its link. */
-export async function enqueueNewProgramLeader(db: DbClient, program: ProgramRef & { leadMentorId: number | null }): Promise<number[]> {
-    if (program.leadMentorId === null) return [];
+export async function enqueueNewProgramLeader(db: DbClient, program: ProgramRef & { leadMentorId: number }): Promise<number[]> {
     return [await enqueueToPerson(db, {
         personId: program.leadMentorId,
         key: "program.assignment",
