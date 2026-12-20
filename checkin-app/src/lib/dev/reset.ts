@@ -4,7 +4,7 @@ import { config } from "@/lib/config";
 import { currentDatabase, isAllowedDatabase } from "@/lib/dev/dataCheck";
 
 /**
- * The dashboard reset's clean-out (docs/in-design/DEV_RESET.md, "Clean-out"): every table in checkin, each
+ * The dashboard reset's clean-out (docs/ops/dev-instance.md, "Reset"): every table in checkin, each
  * library database and the Shopify-read mirror is truncated, except `_prisma_migrations` and checkin's
  * `DevLedger`. Every connection must name a dev (or local) database before anything is truncated.
  */

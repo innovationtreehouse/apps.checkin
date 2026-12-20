@@ -1,5 +1,5 @@
 # One-off, human-triggered run of a dev reset setup script inside AWS, with dev's
-# own credentials (docs/in-design/DEV_RESET.md, "Connected services"):
+# own credentials (docs/ops/dev-instance.md, "Setup scripts"):
 #   - dev-store-setup: the Shopify dev store's dev-seed catalog and volunteer code
 #     (checkin-app/scripts/dev-store-setup.ts);
 #   - sandbox-setup: the QuickBooks sandbox's Classes and accounts, with the

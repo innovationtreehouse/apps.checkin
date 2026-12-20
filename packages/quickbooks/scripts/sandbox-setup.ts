@@ -1,5 +1,5 @@
 // Creates the Classes and accounts the dev reset's link step looks up in the sandbox, where missing
-// (docs/in-design/DEV_RESET.md, "QuickBooks sandbox"). Safe to run again: it never changes or deletes
+// (docs/ops/dev-instance.md, "Setup scripts"). Safe to run again: it never changes or deletes
 // a record. Run it once, and again whenever the reset reports a Class or account it cannot find.
 // Run: npm run sandbox-setup -w @checkin/quickbooks
 // Needs QBO_TOKEN_FILE (from `npm run consent`), QBO_ENVIRONMENT=sandbox, QBO_SANDBOX_REALM_ALLOWED,

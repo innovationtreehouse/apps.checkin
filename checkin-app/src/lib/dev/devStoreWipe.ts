@@ -2,7 +2,7 @@ import { CITEST_PREFIX, CITEST_PROGRAM_ID_BASE } from "../../../shopify-live/gua
 import { DEV_SEED_TAG } from "@/lib/dev/devStoreSetup";
 import { shopifyFetch, SHOPIFY_API_VERSION } from "@/lib/shopify/client";
 
-// The full reset's dev-store clean-out (docs/in-design/DEV_RESET.md, "Shopify dev store"): every order,
+// The full reset's dev-store clean-out (docs/ops/dev-instance.md, "Full reset"): every order,
 // every customer, and the member discount codes the app minted. The dev-seed catalog, the volunteer
 // code and the live-test suite's citest objects stay; any other product is listed, never deleted.
 

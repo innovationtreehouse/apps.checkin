@@ -1,7 +1,7 @@
 import { config, ORG_DOMAIN } from "@/lib/config";
 
 /**
- * The read-only dev data check (docs/in-design/DEV_RESET.md, "How it is proven gone"). It counts the
+ * The read-only dev data check (docs/ops/dev-instance.md, "The dev-data check"). It counts the
  * people and households on dev that are neither seeded personas nor org accounts, and every row that
  * links to them. The report holds table names and counts only, never a name, email or id.
  */

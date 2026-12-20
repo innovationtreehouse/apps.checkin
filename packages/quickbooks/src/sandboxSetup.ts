@@ -1,5 +1,5 @@
-// One-time setup of the dev sandbox's Classes and accounts (docs/in-design/DEV_RESET.md, "QuickBooks
-// sandbox"). Creates only what is missing; never changes or deletes an existing record.
+// One-time setup of the dev sandbox's Classes and accounts (docs/ops/dev-instance.md, "Setup scripts").
+// Creates only what is missing; never changes or deletes an existing record.
 import { QboRequestError, type QuickBooksClient } from "./client";
 import { assertQboClientId, assertQboTarget } from "./guard";
 import { CREATE_SANDBOX_LIST } from "./internal";
