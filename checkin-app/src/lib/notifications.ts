@@ -7,6 +7,8 @@ import { sourceLine, type VisitSource } from "./email-templates/base";
 import { sendTemplated } from "./email-templates/send";
 import { config } from "./config";
 import { logIntegrationError } from "./logger";
+import { FLAG_TO_KIND, type RoleFlag } from "./roles";
+import { ROLE_LABEL } from "./membership/positionHolders";
 import {
     ACTIVE_ORG_MEMBER_PERSON_WHERE,
     isActiveOrgMemberThrough,
@@ -21,7 +23,11 @@ export type NotificationEvent =
     | 'PROGRAM_ENROLLMENT'
     | 'PROGRAM_ASSIGNMENT'
     | 'PROGRAM_LEADER_ASSIGNED'
-    | 'PROGRAM_LEADER_REMOVED';
+    | 'PROGRAM_LEADER_REMOVED'
+    | 'ROLE_GRANTED'
+    | 'ROLE_REVOKED'
+    | 'CORE_VOLUNTEER_ADDED'
+    | 'CORE_VOLUNTEER_REMOVED';
 
 /**
  * @returns true if delivery succeeded or there was nothing to send (don't retry),
@@ -49,7 +55,26 @@ export async function sendNotification(userId: number, eventType: NotificationEv
                 programName: String(payload.programName ?? 'your program'),
             });
         }
+        if (eventType === 'ROLE_GRANTED' || eventType === 'ROLE_REVOKED') {
+            return await sendTemplated(eventType === 'ROLE_GRANTED' ? 'role.granted' : 'role.revoked', user.email, {
+                name: user.name ?? '',
+                role: String(payload.role),
+            });
+        }
+        if (eventType === 'CORE_VOLUNTEER_REMOVED') {
+            return await sendTemplated('program.coreVolunteerRemoved', user.email, {
+                name: user.name ?? '',
+                programName: String(payload.programName ?? 'your program'),
+            });
+        }
         const actionLink = `${config.baseUrl()}/program-ops/programs/${payload.programId}`;
+        if (eventType === 'CORE_VOLUNTEER_ADDED') {
+            return await sendTemplated('program.coreVolunteerAdded', user.email, {
+                name: user.name ?? '',
+                programName: String(payload.programName ?? 'your program'),
+                actionLink,
+            });
+        }
         if (eventType === 'PROGRAM_LEADER_ASSIGNED') {
             return await sendTemplated('program.leaderAssigned', user.email, {
                 name: user.name ?? '',
@@ -80,6 +105,19 @@ export async function notifyLeaderChange(
         newLeaderId !== null && sendNotification(newLeaderId, 'PROGRAM_LEADER_ASSIGNED', payload),
         previousLeaderId !== null && sendNotification(previousLeaderId, 'PROGRAM_LEADER_REMOVED', payload),
     ]);
+}
+
+export type RoleChange = { personId: number; flag: RoleFlag; on: boolean };
+
+/** Tells each person a committed role change reached that they now hold, or no longer hold, the role. */
+export async function notifyRoleChanges(changes: RoleChange[]): Promise<void> {
+    await Promise.all(changes.map(({ personId, flag, on }) =>
+        sendNotification(personId, on ? 'ROLE_GRANTED' : 'ROLE_REVOKED', { role: ROLE_LABEL[FLAG_TO_KIND[flag]] })));
+}
+
+/** Tells a program volunteer they were made one of its core volunteers, or are no longer one. */
+export async function notifyCoreVolunteerChange(program: { id: number; name: string }, personId: number, isCore: boolean): Promise<void> {
+    await sendNotification(personId, isCore ? 'CORE_VOLUNTEER_ADDED' : 'CORE_VOLUNTEER_REMOVED', { programName: program.name, programId: program.id });
 }
 
 /**

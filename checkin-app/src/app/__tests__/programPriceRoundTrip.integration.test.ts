@@ -26,7 +26,7 @@ jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
-jest.mock('@/lib/notifications', () => ({
+jest.mock('@/lib/notifications', () => ({ notifyCoreVolunteerChange: jest.fn().mockResolvedValue(undefined),
     notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     sendNotification: jest.fn(),
 }));

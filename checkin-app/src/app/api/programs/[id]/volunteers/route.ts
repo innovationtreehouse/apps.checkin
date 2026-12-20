@@ -14,6 +14,7 @@ import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positi
 import { parsePersonId, readObjectBody } from "@/app/api/programs/[id]/requestBody";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { notifyCoreVolunteerChange } from "@/lib/notifications";
 
 /** A ServiceError's answer, keeping its code so the picker can ask for the check acknowledgement. */
 function serviceErrorResponse(error: ServiceError) {
@@ -146,6 +147,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
             });
             return removed;
         });
+        if (assignment.isCore) await notifyCoreVolunteerChange(currentProgram, personId, false);
 
         return NextResponse.json({ success: true, assignment });
     } catch (error) {
@@ -201,7 +203,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             }
         }
 
-        const { assignment, ackId } = await prisma.$transaction(async (tx) => {
+        const { assignment, ackId, coreChanged } = await prisma.$transaction(async (tx) => {
             if (isCore) await lockLiveHouseholdsOf(tx, [personId]);
             const before = await tx.programVolunteer.findUnique({
                 where: { programId_personId: { programId, personId } },
@@ -229,9 +231,10 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             const ackId = becameCore
                 ? await gatePositionCheck(tx, { personId, position: 'CORE_VOLUNTEER', programId, actorId: currentUserId, acknowledged: acknowledgeCheck === true, today })
                 : null;
-            return { assignment: updated, ackId };
+            return { assignment: updated, ackId, coreChanged: before !== null && before.isCore !== isCore };
         });
         await emailAfterAssignment(ackId === null ? [] : [ackId], currentUserId);
+        if (coreChanged) await notifyCoreVolunteerChange(currentProgram, personId, isCore);
 
         return NextResponse.json({ success: true, assignment });
     } catch (error) {

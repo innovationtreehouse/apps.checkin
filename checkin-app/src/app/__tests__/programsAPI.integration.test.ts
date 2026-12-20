@@ -25,7 +25,7 @@ jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 // Mock Notifications
-jest.mock('@/lib/notifications', () => ({
+jest.mock('@/lib/notifications', () => ({ notifyCoreVolunteerChange: jest.fn().mockResolvedValue(undefined),
     notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
     sendNotification: jest.fn()
 }));

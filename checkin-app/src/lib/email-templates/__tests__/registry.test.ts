@@ -9,7 +9,7 @@ const OPTIONAL_TOKENS: Record<string, string[]> = { "donation.inKindThanks": ["d
 
 describe("email template registry", () => {
     it("holds every templated email", () => {
-        expect(Object.keys(REGISTRY)).toHaveLength(67);
+        expect(Object.keys(REGISTRY)).toHaveLength(71);
     });
 
     it("gives the donor letter for a gift of goods no token for a value, a total or a bucket", () => {

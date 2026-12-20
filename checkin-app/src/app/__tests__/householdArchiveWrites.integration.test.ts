@@ -23,7 +23,11 @@ import { fixtureProgramName } from '@/test-helpers/programName';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
+jest.mock('@/lib/notifications', () => ({
+    sendNotification: jest.fn(),
+    notifyRoleChanges: jest.fn().mockResolvedValue(undefined),
+    notifyCoreVolunteerChange: jest.fn().mockResolvedValue(undefined),
+}));
 
 process.env.DATABASE_URL = process.env.DML_DATABASE_URL;
 

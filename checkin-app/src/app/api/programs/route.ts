@@ -30,7 +30,7 @@ import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTri
 import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
-import { copyPriceRefusal, copyVolunteers, countLapsedChecks, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
+import { copyPriceRefusal, copyVolunteers, countLapsedChecks, notifyCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 
@@ -312,6 +312,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         await openPersonAgreementOnEngage(mentorId);
         for (const v of copiedVolunteers) await openPersonAgreementOnEngage(v.personId);
         for (const ackId of copyAckIds) await emailAfterAssignment([ackId], auth.user.id);
+        await notifyCopiedCoreVolunteers(createdProgram, copiedVolunteers);
 
         // Stable handles, so a Sync to Shopify run after a failure here finds these products instead of minting twice.
         if (basePriceCents && basePriceCents > 0) {

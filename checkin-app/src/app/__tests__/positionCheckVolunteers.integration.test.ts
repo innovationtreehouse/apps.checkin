@@ -10,6 +10,7 @@
 import { DELETE, PATCH, POST } from '@/app/api/programs/[id]/volunteers/route';
 import prisma from '@/lib/prisma';
 import { sendEmail } from '@/lib/email';
+import { REGISTRY } from '@/lib/email-templates/registry';
 import { retryProblem } from '@/lib/problems';
 import { checkEmailStuckItems } from '@/lib/membership/positionCheck';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
@@ -21,6 +22,9 @@ import { fixtureProgramName } from '@/test-helpers/programName';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
 
+// The background-check notice, apart from the role and core-volunteer notices the same saves send.
+const checkEmails = () => jest.mocked(sendEmail).mock.calls.filter(([, subject]) => subject === REGISTRY['membership.positionNeedsCheck'].defaultSubject);
+const sentSubjects = () => jest.mocked(sendEmail).mock.calls.map(([to, subject]) => [to, subject]);
 const TAG = 'position-check-volunteers';
 const DAY = 86_400_000;
 let restoreBoardSettings: () => Promise<void>;
@@ -103,16 +107,16 @@ describe('adding a volunteer without a current check', () => {
         expect((await first.json()).code).toBe(CHECK_ACKNOWLEDGEMENT_CODE);
         expect(await row(v.id)).toBeNull();
         expect(await acks(v.id)).toHaveLength(0);
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(checkEmails()).toHaveLength(0);
 
         expect((await add({ personId: v.id, acknowledgeCheck: true })).status).toBe(200);
         expect(await row(v.id)).toMatchObject({ isCore: false });
         const [ack, ...more] = await acks(v.id);
         expect(more).toHaveLength(0);
         expect(ack).toMatchObject({ actorId: boardId, action: 'CREATE', newData: { position: 'PROGRAM_VOLUNTEER', programId } });
-        expect(sendEmail).toHaveBeenCalledTimes(1);
-        expect(jest.mocked(sendEmail).mock.calls[0][0]).toBe(v.email);
-        expect(jest.mocked(sendEmail).mock.calls[0][2]).toContain(`Volunteer for Robotics ${TAG}`);
+        expect(checkEmails()).toHaveLength(1);
+        expect(checkEmails()[0][0]).toBe(v.email);
+        expect(checkEmails()[0][2]).toContain(`Volunteer for Robotics ${TAG}`);
     });
 
     it('counts an unknown age as adult', async () => {
@@ -133,8 +137,9 @@ describe('making a volunteer core without a current check', () => {
         expect((await setCore({ personId: v.id, isCore: true, acknowledgeCheck: true })).status).toBe(200);
         expect(await row(v.id)).toMatchObject({ isCore: true });
         expect((await acks(v.id)).map((a) => a.newData)).toEqual([{ position: 'CORE_VOLUNTEER', programId }]);
-        expect(sendEmail).toHaveBeenCalledTimes(1);
-        expect(jest.mocked(sendEmail).mock.calls[0][2]).toContain(`Core volunteer for Robotics ${TAG}`);
+        expect(checkEmails()).toHaveLength(1);
+        expect(checkEmails()[0][2]).toContain(`Core volunteer for Robotics ${TAG}`);
+        expect(sentSubjects()).toContainEqual([v.email, `You are now a core volunteer for Robotics ${TAG}`]);
     });
 
     it('asks nothing when they are already core, or when core is cleared', async () => {
@@ -144,7 +149,7 @@ describe('making a volunteer core without a current check', () => {
         expect((await setCore({ personId: v.id, isCore: true })).status).toBe(200);
         expect((await setCore({ personId: v.id, isCore: false })).status).toBe(200);
         expect(await acks(v.id)).toHaveLength(0);
-        expect(sendEmail).not.toHaveBeenCalled();
+        expect(checkEmails()).toHaveLength(0);
     });
 });
 
@@ -153,20 +158,20 @@ it('asks nothing for a volunteer with a current check', async () => {
     expect((await add({ personId: v.id })).status).toBe(200);
     expect((await setCore({ personId: v.id, isCore: true })).status).toBe(200);
     expect(await acks(v.id)).toHaveLength(0);
-    expect(sendEmail).not.toHaveBeenCalled();
+    expect(checkEmails()).toHaveLength(0);
 });
 
 it('asks nothing for an under-18 volunteer', async () => {
     const v = await person({ dateOfBirth: new Date(Date.now() - 12 * 365 * DAY) });
     expect((await add({ personId: v.id })).status).toBe(200);
-    expect(sendEmail).not.toHaveBeenCalled();
+    expect(checkEmails()).toHaveLength(0);
 });
 
 it('asks nothing to remove a volunteer', async () => {
     const v = await volunteer();
     expect((await call(DELETE, 'DELETE', { personId: v.id })).status).toBe(200);
     expect(await acks(v.id)).toHaveLength(0);
-    expect(sendEmail).not.toHaveBeenCalled();
+    expect(checkEmails()).toHaveLength(0);
 });
 
 describe('a failed email', () => {
@@ -182,6 +187,6 @@ describe('a failed email', () => {
         jest.mocked(sendEmail).mockResolvedValue(true);
         await retryProblem(item, { userId: boardId, username: null });
         expect(await checkEmailStuckItems()).not.toContainEqual(expect.objectContaining({ id: item.id }));
-        expect(sendEmail).toHaveBeenCalledTimes(2);
+        expect(checkEmails()).toHaveLength(2);
     });
 });

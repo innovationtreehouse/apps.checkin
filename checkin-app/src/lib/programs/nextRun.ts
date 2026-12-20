@@ -13,7 +13,7 @@ import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTri
 import { sendNotification } from "@/lib/notifications";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { parseProgramName, resolveProgramYear } from "@/lib/programs/update";
-import { copyPriceRefusal, copyVolunteers, countLapsedChecks, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers } from "@/lib/programs/copy";
+import { copyPriceRefusal, copyVolunteers, countLapsedChecks, notifyCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers } from "@/lib/programs/copy";
 
 /** The "Start next run" form: the new run's dates and price, and optionally its name and stated year. */
 export type NextRunForm = {
@@ -153,6 +153,7 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
     for (const a of administrators) await openPersonAgreementOnEngage(a.personId);
     for (const v of source.volunteers) await openPersonAgreementOnEngage(v.personId);
     for (const ackId of ackIds) await emailAfterAssignment([ackId], actor.id);
+    await notifyCopiedCoreVolunteers(created, source.volunteers);
 
     return { programId: created.id, notice: copyNotice(source.skippedVolunteerIds.length, source.demotedCoreIds.length, skippedAdministrators, (nonOrgMemberCents ?? 0) > 0) };
 }
