@@ -38,6 +38,12 @@ line it prints must be such a column:
 git diff v<previous> origin/rel/<major>.<minor> -- '*/migrations/*.sql' | grep -iE '^\+.*DROP +(TABLE|COLUMN)'
 ```
 
+CI runs the same check, [`scripts/check-release-drops.mjs`](../../scripts/check-release-drops.mjs):
+`migration-safety.yml` → "No drop in a patch release" fails a PR into a
+`rel/<major>.<minor>` that has a release, and warns on a PR to `main` that adds
+a drop; `deploy-prod.yml` fails a published patch release that carries one,
+before revalidation and approval.
+
 ### 2. Check it on staging
 
 Any push to `rel/**` runs [`deploy-staging.yml`](../../.github/workflows/deploy-staging.yml),
