@@ -11,6 +11,7 @@ import { isValidPhone, PHONE_ERROR } from '@/lib/phone';
 import EmergencyContactNotice from '@/components/ui/EmergencyContactNotice';
 import {
   Alert,
+  Anchor,
   Box,
   Button,
   Checkbox,
@@ -237,6 +238,13 @@ export default function OnboardingGate({ children }: { children: React.ReactNode
 
   return (
     <>
+      {session?.user?.householdAgeMissing && (
+        // ponytail: clears on the next session refresh (focus or reload), not the moment the age is saved.
+        <Alert color="yellow" m="md" title="An age is missing in your household">
+          Someone in your household has no date of birth or over-25 on file.{' '}
+          <Anchor href="/my-household">Add it on My Household.</Anchor>
+        </Alert>
+      )}
       {children}
       <Modal
         opened={isBlocked}

@@ -12,6 +12,7 @@ import { config, ORG_DOMAIN } from "@/lib/config";
 import { evaluateMint, type MintMode } from "@/lib/impersonation";
 import { recordLedger } from "@/lib/dev/ledger";
 import { assignParticipantClaims } from "@/lib/authClaims";
+import { NO_AGE_ON_FILE } from "@/lib/programAge";
 import { ROLE_FLAGS, setRoleFlag, trustStatus } from "@/lib/roles";
 import { notifyRoleChanges } from "@/lib/notifications";
 import { addFoundingHouseholdLead } from "@/lib/household/leads";
@@ -83,6 +84,8 @@ export async function createParticipantWithHousehold(data: {
     googleId?: string | null;
     emailVerified?: Date | null;
     ageStepPending?: boolean;
+    dateOfBirth?: Date | null;
+    isDeclaredAdult?: boolean;
 }, db: DbClient = prisma) {
     return withTx(db, async (tx) => {
         if (data.email) await removeAliasesForSignInEmail(tx, data.email, systemActor("system:google-sign-in"), "first_sign_in");
@@ -440,7 +443,8 @@ export const authOptions: NextAuthOptions = {
                         programsLed: { select: { id: true } },
                         // One row on an unfinished program makes a Program Volunteer (Treehouse Volunteer input).
                         programVolunteers: { where: { program: { phase: { not: "FINISHED" } } }, select: { programId: true }, take: 1 },
-                        household: { include: { orgMembership: true } },
+                        // One member with no age on file is enough for the lead's notice.
+                        household: { include: { orgMembership: true, householdMembers: { where: NO_AGE_ON_FILE, select: { id: true }, take: 1 } } },
                         // Source of truth for the five authority claims (assignParticipantClaims).
                         roles: { select: { role: true } }
                     }
@@ -470,7 +474,7 @@ export const authOptions: NextAuthOptions = {
                     if (!dbParticipant.household && !token.impersonatedBy) {
                         await withAuroraResumeRetry(() => unarchiveOnSignIn(dbParticipant.householdId, dbParticipant.id));
                     }
-                    dbParticipant.household ??= await householdWithMembership(dbParticipant.householdId);
+                    dbParticipant.household ??= { ...await householdWithMembership(dbParticipant.householdId), householdMembers: [] };
                     // Stamp authority claims, applying the household login gate (a board
                     // "Deny Membership" forces denied=true and strips every role flag).
                     assignParticipantClaims(token, dbParticipant, await orgToday());
@@ -494,7 +498,8 @@ export const authOptions: NextAuthOptions = {
                         programsLed: { select: { id: true } },
                         // One row on an unfinished program makes a Program Volunteer (Treehouse Volunteer input).
                         programVolunteers: { where: { program: { phase: { not: "FINISHED" } } }, select: { programId: true }, take: 1 },
-                        household: { include: { orgMembership: true } },
+                        // One member with no age on file is enough for the lead's notice.
+                        household: { include: { orgMembership: true, householdMembers: { where: NO_AGE_ON_FILE, select: { id: true }, take: 1 } } },
                         // Source of truth for the five authority claims (assignParticipantClaims).
                         roles: { select: { role: true } }
                     }
@@ -516,7 +521,7 @@ export const authOptions: NextAuthOptions = {
                 // Re-stamp claims on every request so a board "Deny Membership" takes effect
                 // within the token's refresh window (updateAge), not only at next sign-in.
                 // assignParticipantClaims forces denied=true and clears all roles when DENIED.
-                dbParticipant.household ??= await householdWithMembership(dbParticipant.householdId);
+                dbParticipant.household ??= { ...await householdWithMembership(dbParticipant.householdId), householdMembers: [] };
                 assignParticipantClaims(token, dbParticipant, await orgToday());
             }
             return token;
@@ -527,6 +532,7 @@ export const authOptions: NextAuthOptions = {
                 session.user.denied = token.denied ?? false;
                 session.user.householdJoinPending = token.householdJoinPending ?? false;
                 session.user.ageStepPending = token.ageStepPending ?? false;
+                session.user.householdAgeMissing = token.householdAgeMissing ?? false;
                 for (const flag of ROLE_FLAGS) {
                     session.user[flag] = token[flag];
                 }
