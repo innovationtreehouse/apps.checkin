@@ -10,7 +10,7 @@ import { StaleStateError, advanceWorkflow, advanceWorkflowInTx, unlessRaceLost, 
 import { writeAudit } from "./audit";
 import { lockExpense, OUTBOX_HOLD_FIELDS, outboxHeldIds } from "./signoff-facts";
 import { postExpenseToQb, type PostOutcome } from "./expense-qb-poster";
-import { getExpenseRuntime } from "../runtime";
+import { getExpenseRuntime, getOrgId } from "../runtime";
 import { sendOutcomeNotices } from "./outcome-notices";
 import { allocationsFor } from "../qb-write";
 import type { Expense } from "../generated/prisma/client";
@@ -465,15 +465,16 @@ async function processExpenseForQb(orgId: string, expenseId: string, expense: Ex
 // host's daily cron step calls it; checkAndProcessExpense is idempotent. Capped; returns counts only.
 
 export async function recoverStrandedQbExpenses(limit = 50): Promise<{ checked: number; failed: number }> {
+  const orgId = await getOrgId();
   const candidates = await db.expense.findMany({
-    where: { state: "qb_pending" },
+    where: { orgId, state: "qb_pending" },
     orderBy: { submittedAt: "asc" },
     select: OUTBOX_HOLD_FIELDS,
   });
 
   const processedIds = new Set(
     (await db.expenseEvent.findMany({
-      where: { expenseId: { in: candidates.map((e) => e.id) } },
+      where: { orgId, expenseId: { in: candidates.map((e) => e.id) } },
       select: { expenseId: true },
     })).map((e) => e.expenseId),
   );
@@ -485,7 +486,7 @@ export async function recoverStrandedQbExpenses(limit = 50): Promise<{ checked: 
   for (let start = 0; start < unprocessed.length && checked < limit; start += limit) {
     const page = unprocessed.slice(start, start + limit);
     const held = await outboxHeldIds(db, page);
-    for (const { id, orgId } of page.filter((c) => !held.has(c.id)).slice(0, limit - checked)) {
+    for (const { id } of page.filter((c) => !held.has(c.id)).slice(0, limit - checked)) {
       checked++;
       try {
         await checkAndProcessExpense(orgId, id);
