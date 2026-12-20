@@ -79,7 +79,7 @@ Shopify call.
 
 | ID | Assumption | Relied on by | Check |
 |---|---|---|---|
-| QBO-01 | Requests at `minorversion=70` are served at 70. | `packages/quickbooks/src/client.ts` `MINOR_VERSION` | manual: quarterly, Intuit's minor-version page |
+| QBO-01 | Requests at `minorversion=75` are served at 75. | `packages/quickbooks/src/client.ts` `MINOR_VERSION` | manual: quarterly, Intuit's minor-version page |
 | QBO-02 | Development keys cannot open a production company. | `packages/quickbooks/src/guard.ts` `assertQboClientId` | unchecked: Intuit's docs; the guard's other two layers stand without it |
 | QBO-03 | A create replayed with the same `requestid` inside the dedup window returns the first entity. | `packages/quickbooks/src/write.ts` | `writes.qbo-live.ts` |
 | QBO-04 | A 50-character `requestid` is accepted. | `packages/quickbooks/src/client.ts` `qbKey` | `writes.qbo-live.ts` |
@@ -109,11 +109,11 @@ oldest first). QBO-09's default page size was not exercised: the sandbox held
 QBO-12's checks look up the first nested Class and the first nested account the
 sandbox lists. With none, the check reports "no sample".
 
-**The QBO-01 check.** QuickBooks publishes no deprecation header, and the
-sandbox answers a request at `minorversion=1`, below Intuit's floor, with no
-error and the same `Preferences` shape as at 70, so no live request can tell
-whether 70 is still served. Once a quarter someone reads Intuit's minor-version
-page and confirms 70 is still supported and not scheduled for retirement.
+**The QBO-01 check.** Intuit's floor is minor version 75: QuickBooks answers a
+request below the floor at the floor, with no error and no deprecation header,
+so no live request can tell whether the version the client sends is still
+served. Once a quarter someone reads Intuit's minor-version page and confirms
+75 is still supported and not scheduled for retirement.
 
 ## Gmail (the dev receipt mailbox)
 
