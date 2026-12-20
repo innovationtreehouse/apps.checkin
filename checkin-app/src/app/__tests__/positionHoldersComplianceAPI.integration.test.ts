@@ -54,7 +54,7 @@ describe('compliance report: positionHolders', () => {
         await prisma.household.deleteMany({ where: { id: { in: hhs.map((h) => h.id) } } });
     };
 
-    const person = async (slug: string, data: { lastBackgroundCheck?: Date; dateOfBirth?: Date } = {}) => {
+    const person = async (slug: string, data: { lastBackgroundCheck?: Date; dateOfBirth?: Date; isDeclaredAdult?: boolean } = {}) => {
         const p = await fixtureClient.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: `${slug} ${TAG}`, householdId, isDeclaredAdult: !data.dateOfBirth, ...data } });
         ids[slug] = p.id;
         return p.id;
@@ -97,6 +97,7 @@ describe('compliance report: positionHolders', () => {
         for (const role of ROLES) await prisma.personRole.create({ data: { personId: multi, role } });
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: multi } });
 
+        await prisma.personRole.create({ data: { personId: await person('noAge', { lastBackgroundCheck: validFrom, isDeclaredAdult: false }), role: 'KEYHOLDER' } });
         await prisma.personRole.create({ data: { personId: await person('dayBefore', { lastBackgroundCheck: new Date(validFrom.getTime() - DAY) }), role: 'KEYHOLDER' } });
     });
 
@@ -145,6 +146,10 @@ describe('compliance report: positionHolders', () => {
         expect(byId.get(ids.treasurer)?.standing).toBe('CURRENT');
         expect(byId.get(ids.dayBefore)?.standing).toBe('NOT_CURRENT');
         expect(byId.get(ids.volunteer)?.standing).toBe('NO_CHECK');
+    });
+
+    it('lists a holder with no age on file as NO_AGE, never current, whatever the check date', async () => {
+        expect((await rows()).get(ids.noAge)?.standing).toBe('NO_AGE');
     });
 
     it("judges a next-year program's leaders against next year's start", async () => {
