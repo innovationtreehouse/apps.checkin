@@ -155,19 +155,30 @@ async function unclaimed(client: TxClient, orgId: string, deposits: QbDeposit[])
   return deposits.filter((d) => !taken.has(d.id));
 }
 
-/** Whether a payout the create path may still book would match this deposit, so excluding it forces a second booking. */
-async function fitsPostablePayout(client: TxClient, orgId: string, qbTxnId: string): Promise<boolean> {
-  const rows = (
+/** The payouts the create path may still book. */
+async function postablePayouts(client: TxClient, orgId: string) {
+  return (
     await client.payoutReconciliation.findMany({
       where: { orgId, status: { in: [RECON_STATUS.WAITING, RECON_STATUS.OPEN] } },
+      orderBy: { id: "asc" },
     })
   ).filter(isPostable);
+}
+
+/** Each payout's id and last change, to see whether the set changed between two reads. */
+const versionOf = (rows: { id: number; updatedAt: Date }[]) => rows.map((r) => `${r.id}@${r.updatedAt.getTime()}`).join(",");
+
+/**
+ * Whether one of these payouts would match this deposit, so excluding it forces a second booking.
+ * Reads QuickBooks, so it runs with no transaction or lock held.
+ */
+async function fitsPostablePayout(orgId: string, qbTxnId: string, rows: Awaited<ReturnType<typeof postablePayouts>>): Promise<boolean> {
   if (!rows.length) return false;
   const { deposits: source } = getIncomeConfig();
   const accounts = await roleAccounts();
   const banks = { [DEPOSIT_SOURCE.SHOPIFY]: accounts[BANK_ROLE.shopify], [DEPOSIT_SOURCE.BENEVITY]: accounts[BANK_ROLE.benevity] };
   if (!source || (!banks.shopify && !banks.benevity)) throw new ServiceError(503, "QuickBooks is not connected");
-  const { benevityMatchWindowDays } = await readIncomeSettings(client, orgId);
+  const { benevityMatchWindowDays } = await readIncomeSettings(db, orgId);
   const windows = rows.map((r) => matchWindow(r.payoutDate, r.source, benevityMatchWindowDays));
   const d = (await depositsIn(source, windows.map((w): [string, string] => [w.from, w.to]))).find((x) => x.id === qbTxnId);
   if (!d) return false;
@@ -312,6 +323,8 @@ export const reconciliationService = {
     const why = reason.trim();
     if (!why) throw new ServiceError(400, "A reason is required");
 
+    const read = await postablePayouts(db, orgId);
+    const fits = await fitsPostablePayout(orgId, qbTxnId, read);
     try {
       return await db.$transaction(async (tx) => {
         await lockReconciliation(tx, orgId, true);
@@ -319,8 +332,9 @@ export const reconciliationService = {
           where: { orgId_depositId: { orgId, depositId: qbTxnId } },
         });
         if (holder) throw new ServiceError(409, "Deposit backs a payout; reopen that payout first");
-        if (await fitsPostablePayout(tx, orgId, qbTxnId)) {
-          throw new ServiceError(409, "Deposit fits a payout still awaiting its deposit");
+        if (fits) throw new ServiceError(409, "Deposit fits a payout still awaiting its deposit");
+        if (versionOf(await postablePayouts(tx, orgId)) !== versionOf(read)) {
+          throw new ServiceError(409, "Payouts changed while QuickBooks was read; try again");
         }
         const saved = await tx.incomeQbMatchExclusion.create({
           data: { orgId, qbTxnId, reason: why, excludedByUserId: actor.userId },
@@ -337,7 +351,7 @@ export const reconciliationService = {
           correlationId: actor.correlationId,
         });
         return saved;
-      }, { timeout: 60_000 });
+      });
     } catch (err) {
       if (isUniqueConstraintError(err)) throw new ServiceError(409, "Deposit is already excluded");
       throw err;
