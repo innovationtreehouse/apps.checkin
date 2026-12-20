@@ -1,6 +1,6 @@
 // One-time setup of the dev sandbox's Classes and accounts (docs/in-design/DEV_RESET.md, "QuickBooks
 // sandbox"). Creates only what is missing; never changes or deletes an existing record.
-import type { QuickBooksClient } from "./client";
+import { QboRequestError, type QuickBooksClient } from "./client";
 import { assertQboClientId, assertQboTarget } from "./guard";
 import { CREATE_SANDBOX_LIST } from "./internal";
 import type { QboAccount, QboClass, QboRealm } from "./types";
@@ -54,6 +54,21 @@ async function allAccounts(client: SandboxSetupClient): Promise<QboAccount[]> {
   }
 }
 
+/**
+ * Creates one record and answers its Id, or null after reporting a create QuickBooks refused for the
+ * record itself (a 4xx with a fault). The bodies carry only setup config, so Intuit's text is safe to print.
+ */
+async function tryCreate(client: SandboxSetupClient, entity: "Class" | "Account", body: Record<string, unknown>, what: string, report: SandboxSetupReport): Promise<string | null> {
+  try {
+    return (await client[CREATE_SANDBOX_LIST](entity, body)).Id;
+  } catch (e) {
+    if (!(e instanceof QboRequestError) || e.kind !== "data") throw e;
+    const fault = e.faultText?.reveal().replace(/\n/g, "; ") ?? "no fault message";
+    report.problems.push(`${what} was refused by QuickBooks (${e.status}, codes ${e.codes.join(",") || "none"}): ${fault}`);
+    return null;
+  }
+}
+
 /** Creates each listed Class and account the sandbox lacks, parents before children. */
 export async function ensureSandboxLists(client: SandboxSetupClient, lists: SandboxLists): Promise<SandboxSetupReport> {
   const report: SandboxSetupReport = { created: [], present: [], problems: [] };
@@ -72,7 +87,8 @@ export async function ensureSandboxLists(client: SandboxSetupClient, lists: Sand
       continue;
     }
     const body = { Name: leafOf(name), ...(parent && { SubClass: true, ParentRef: { value: parent.Id } }) };
-    const { Id } = await client[CREATE_SANDBOX_LIST]("Class", body);
+    const Id = await tryCreate(client, "Class", body, `Class "${name}"`, report);
+    if (!Id) continue;
     classes.set(keyOf(name), { Id, Name: leafOf(name), FullyQualifiedName: name, Active: true });
     report.created.push(`Class "${name}"`);
   }
@@ -92,7 +108,8 @@ export async function ensureSandboxLists(client: SandboxSetupClient, lists: Sand
       continue;
     }
     const body = { Name: leafOf(name), AccountType: accountType, ...(parent && { SubAccount: true, ParentRef: { value: parent.Id } }) };
-    const { Id } = await client[CREATE_SANDBOX_LIST]("Account", body);
+    const Id = await tryCreate(client, "Account", body, `Account "${name}" (${accountType})`, report);
+    if (!Id) continue;
     accounts.set(keyOf(name), { Id, Name: leafOf(name), FullyQualifiedName: name, AccountType: accountType, Active: true });
     report.created.push(`Account "${name}"`);
   }
