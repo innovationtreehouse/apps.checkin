@@ -923,7 +923,9 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       if (moved.count === 0) return;
       const row = await tx.receiptMailReply.findUnique({ where: { gmailMessageId }, select: { refusals: true, senderSentAt: true, refusalSentAt: true, claimedAt: true, doneAt: true } });
       if (!row || row.senderSentAt || row.refusalSentAt || (row.claimedAt && !row.doneAt)) return;
-      const refusals = [...(row.refusals as unknown as MailRefusal[]), refusal] as unknown as Prisma.InputJsonValue;
+      const known = row.refusals as unknown as MailRefusal[];
+      if (known.some(sameRefusal(refusal))) return;
+      const refusals = [...known, refusal] as unknown as Prisma.InputJsonValue;
       await tx.receiptMailReply.update({ where: { gmailMessageId }, data: { refusals } });
     });
   }

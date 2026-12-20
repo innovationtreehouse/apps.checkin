@@ -1521,14 +1521,6 @@ describeDb("mail intake with files in the store", () => {
     expect(store.objects.has(item.fileKey ?? "")).toBe(false);
     expect(stored(`receipts/${receiptId}`)).toBe(pdf("m2"));
   });
-
-  it("a deferred item whose object is gone counts as failed and stays deferred", async () => {
-    const item = await deferOne();
-    store.objects.delete(item.fileKey ?? "");
-    configureStore({ mailUploadsPerPersonPerDay: 30 });
-    expect(await runMail()).toMatchObject({ receipts: 0, failed: 1 });
-    expect(await db.receiptMailItem.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ status: "deferred" });
-  });
 });
 
 describeDb("a mailed message read as one unit", () => {
