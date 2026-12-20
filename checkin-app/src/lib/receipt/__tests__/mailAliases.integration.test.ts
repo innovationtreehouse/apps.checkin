@@ -8,7 +8,7 @@ import { SELF_GRANT_REFUSAL_TABLE } from "@/lib/membership/selfGrantGuard";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 import { configureRuntime } from "../configure";
-import { MAIL_ALIAS_REFUSAL_TABLE, addMailAlias, approveMailAlias, rememberMailAlias, removeMailAlias } from "../mailAliases";
+import { MAIL_ALIAS_REFUSAL_TABLE, NO_CLAIM, addMailAlias, addOwnMailAlias, approveMailAlias, dropMailClaim, listMailClaims, listOwnMailAliases, mailClaimant, rememberMailAlias, removeMailAlias, removeOwnMailAlias } from "../mailAliases";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("@aws-sdk/client-lambda", () => ({ LambdaClient: jest.fn(), InvokeCommand: jest.fn() }));
@@ -23,8 +23,10 @@ jest.mock("@checkin/expense", () => ({ reimbursementStatus: {} }));
 jest.mock("@checkin/workflow-mapping", () => ({ ingestReceipt: jest.fn() }));
 jest.mock("@checkin/bulk-donation", () => ({ recordInKindDonor: jest.fn(), withdrawInKind: jest.fn() }));
 jest.mock("@/lib/catalog/configure", () => ({ getOrg: jest.fn() }));
+jest.mock("@/lib/emailOutbox", () => ({ ...jest.requireActual("@/lib/emailOutbox"), deliverOutbox: jest.fn() }));
 
 const TAG = "mailalias";
+const ALIAS_NOTICES = ["receipt.mailAliasConfirmed", "receipt.mailAliasRemoved"];
 const passingItem = jest.mocked(mailQueueService.assignedPassingItem);
 
 function resolver() {
@@ -57,6 +59,7 @@ describe("mail aliases", () => {
         const people = await prisma.person.findMany({ where: { name: { startsWith: TAG } }, select: { id: true, householdId: true } });
         const ids = people.map((p) => p.id);
         await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: ids } }, { tableName: "PersonMailAlias" }, { tableName: MAIL_ALIAS_REFUSAL_TABLE }] } });
+        await prisma.emailOutbox.deleteMany({ where: { templateKey: { in: ALIAS_NOTICES } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId) } } });
     });
@@ -190,6 +193,100 @@ describe("mail aliases", () => {
             await expect(remember("mine@example.com", assign, actor.id)).rejects.toMatchObject({ status: 403 });
             expect(assign).not.toHaveBeenCalled();
             expect(await prisma.personMailAlias.count({ where: { address: "mine@example.com" } })).toBe(0);
+        });
+    });
+
+    describe("a person's own addresses", () => {
+        it("adds one as self-added and waiting, lists it as theirs and as a claim, and never resolves it", async () => {
+            const own = await addOwnMailAlias(pat.id, { address: " Pat.Home@Example.com " });
+            expect(own).toMatchObject({ address: "pat.home@example.com", personId: pat.id, addedById: pat.id, approvedAt: null });
+            expect(await listOwnMailAliases(pat.id)).toEqual([own]);
+            expect(await listOwnMailAliases(other.id)).toEqual([]);
+            expect(await listMailClaims()).toEqual(expect.arrayContaining([expect.objectContaining({ id: own.id, person: { id: pat.id, name: pat.name } })]));
+            expect(await mailClaimant("pat.home@example.com")).toEqual({ personId: pat.id, email: pat.email });
+            expect(await resolver()("pat.home@example.com")).toBeNull();
+        });
+
+        it("refuses what a finance add refuses", async () => {
+            await expect(addOwnMailAlias(pat.id, { address: other.email })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("sign-in") });
+            await add("taken@example.com", other.email ?? "");
+            await expect(addOwnMailAlias(pat.id, { address: "taken@example.com" })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("alias") });
+            await expect(addOwnMailAlias(pat.id, { address: "not an email" })).rejects.toMatchObject({ status: 400 });
+        });
+
+        it("does not count an address finance added as a claim", async () => {
+            const alias = await add("finance-added@example.com");
+            expect((await listMailClaims()).map((c) => c.id)).not.toContain(alias.id);
+            expect(await mailClaimant("finance-added@example.com")).toBeNull();
+        });
+
+        it("removes only the person's own address, with a DELETE audit row", async () => {
+            const own = await addOwnMailAlias(pat.id, { address: "pat.home@example.com" });
+            await expect(removeOwnMailAlias(other.id, own.id)).rejects.toMatchObject({ status: 404 });
+            expect(await removeOwnMailAlias(pat.id, own.id)).toMatchObject({ id: own.id });
+            expect(await prisma.personMailAlias.count({ where: { id: own.id } })).toBe(0);
+            expect(await prisma.auditLog.count({ where: { tableName: "PersonMailAlias", affectedEntityId: own.id, action: "DELETE", actorId: pat.id } })).toBe(1);
+        });
+    });
+
+    describe("confirming a claim", () => {
+        it("approves the claim around the assign, names the mail item, and emails the person", async () => {
+            const own = await addOwnMailAlias(pat.id, { address: "pat.home@example.com" });
+            expect(await rememberMailAlias({ actorId: actor.id, personId: pat.id, address: "pat.home@example.com", mailItemId: 9 }, async () => "r-1")).toBe("r-1");
+            expect(await prisma.personMailAlias.findUniqueOrThrow({ where: { id: own.id } })).toMatchObject({ approvedById: actor.id, approvedAt: expect.any(Date) });
+            const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: "PersonMailAlias", affectedEntityId: own.id, action: "EDIT" } });
+            expect(audit.newData).toEqual({ approved: true, mailItemId: 9 });
+            expect(await prisma.emailOutbox.findMany({ where: { templateKey: "receipt.mailAliasConfirmed" }, select: { recipient: true } })).toEqual([{ recipient: pat.email }]);
+            expect(await mailClaimant("pat.home@example.com")).toBeNull();
+        });
+
+        it("refuses the claimant themself and never assigns", async () => {
+            await addOwnMailAlias(pat.id, { address: "pat.home@example.com" });
+            const assign = jest.fn(async () => "r-1");
+            await expect(rememberMailAlias({ actorId: pat.id, personId: pat.id, address: "pat.home@example.com", mailItemId: 9 }, assign)).rejects.toMatchObject({ status: 403 });
+            expect(assign).not.toHaveBeenCalled();
+            expect(await mailClaimant("pat.home@example.com")).toEqual({ personId: pat.id, email: pat.email });
+        });
+
+        it("emails the person when finance approves their claim on Mail aliases", async () => {
+            const own = await addOwnMailAlias(pat.id, { address: "pat.home@example.com" });
+            passingItem.mockResolvedValue({ id: 5 });
+            await approveMailAlias(actor.id, own.id);
+            expect(await prisma.emailOutbox.count({ where: { templateKey: "receipt.mailAliasConfirmed", recipient: pat.email ?? "" } })).toBe(1);
+        });
+    });
+
+    describe("not theirs", () => {
+        const drop = (actorId: number, discard: () => Promise<string> = async () => "discarded") =>
+            dropMailClaim({ actorId, address: "pat.home@example.com", mailItemId: 11 }, discard);
+
+        it("deletes the claim around the discard, audits the mail item, and emails the person", async () => {
+            const own = await addOwnMailAlias(pat.id, { address: "pat.home@example.com" });
+            expect(await drop(actor.id)).toBe("discarded");
+            expect(await prisma.personMailAlias.count({ where: { id: own.id } })).toBe(0);
+            const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: "PersonMailAlias", affectedEntityId: own.id, action: "DELETE" } });
+            expect(audit).toMatchObject({ actorId: actor.id, newData: { reason: "not_theirs", mailItemId: 11 } });
+            expect(await prisma.emailOutbox.count({ where: { templateKey: "receipt.mailAliasRemoved", recipient: pat.email ?? "" } })).toBe(1);
+        });
+
+        it("refuses the claimant themself and keeps the claim and the mail", async () => {
+            await addOwnMailAlias(pat.id, { address: "pat.home@example.com" });
+            const discard = jest.fn(async () => "discarded");
+            await expect(drop(pat.id, discard)).rejects.toMatchObject({ status: 403 });
+            expect(discard).not.toHaveBeenCalled();
+            expect(await mailClaimant("pat.home@example.com")).not.toBeNull();
+        });
+
+        it("keeps the claim when the discard fails", async () => {
+            await addOwnMailAlias(pat.id, { address: "pat.home@example.com" });
+            await expect(drop(actor.id, async () => { throw new Error("item gone"); })).rejects.toThrow("item gone");
+            expect(await mailClaimant("pat.home@example.com")).not.toBeNull();
+            expect(await prisma.emailOutbox.count({ where: { templateKey: "receipt.mailAliasRemoved" } })).toBe(0);
+        });
+
+        it("refuses an address nobody claimed", async () => {
+            await add("pat.home@example.com");
+            await expect(drop(actor.id)).rejects.toMatchObject({ status: 409, message: NO_CLAIM });
         });
     });
 

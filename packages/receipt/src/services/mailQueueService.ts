@@ -21,16 +21,19 @@ const ITEM_FIELDS = { id: true, receivedAt: true, senderAddress: true, status: t
 const AssignSchema = z.union([
   z.object({ email: z.string().trim().min(1).max(320), remember: z.literal(true).optional() }).strict(),
   z.object({ release: z.literal(true) }).strict(),
+  z.object({ claimed: z.literal(true) }).strict(),
 ]);
 const REASON = z.string().trim().min(1, "A reason is required").max(500);
 const IGNORABLE_STATES = new Set(["discarded", "rejected"]);
-const DiscardSchema = z.object({ reason: REASON, ignoreFile: z.literal(true).optional() }).strict();
+const DiscardSchema = z.object({ reason: REASON, ignoreFile: z.literal(true).optional(), notTheirs: z.literal(true).optional() }).strict();
 const IgnoreSchema = z.object({ reason: REASON }).strict();
 
 const IGNORED_FIELDS = { id: true, orgId: true, fileHash: true, reason: true, addedByUserId: true, createdAt: true } as const;
 
 export const CANNOT_ASSIGN = "This receipt can't be assigned to that email";
 export const CANNOT_REMEMBER = "Only mail whose sender check passed can be remembered as the assignee's address";
+export const CANNOT_CONFIRM = "Only mail whose sender check passed can confirm the address as its claimant's";
+export const NO_CLAIM = "Nobody is waiting for this address to be confirmed as theirs";
 
 type Client = Tx | Db;
 
@@ -123,7 +126,9 @@ export const mailQueueService = {
    * limit for this file only. Nobody assigns or releases a receipt to themself or their own
    * household. The item flips to `assigned` in the receipt's own insert, so a concurrent assign,
    * release, retry or discard leaves no second receipt. With `remember`, the host approves the
-   * sender address as the assignee's alias around that insert: both happen or neither does.
+   * sender address as the assignee's alias around that insert: both happen or neither does. With
+   * `claimed`, the assignee is the person who added the sender address as theirs, and the address
+   * is remembered as with `remember`.
    */
   async assign(id: number, rawInput: unknown) {
     const actor = await requireActor();
@@ -131,13 +136,17 @@ export const mailQueueService = {
     const item = await storedItem(id);
     const release = "release" in input;
     if (release && item.status !== ReceiptMailItemStatus.deferred) throw new ServiceError(409, "Only a deferred mail item can be released");
-    const remember = "remember" in input && input.remember === true;
+    const claimed = "claimed" in input;
+    const remember = claimed || ("remember" in input && input.remember === true);
     const rememberAlias = ports().people.rememberMailAlias;
-    if (remember && item.dmarcVerdict !== ("pass" satisfies DmarcVerdict)) throw new ServiceError(409, CANNOT_REMEMBER);
+    if (remember && item.dmarcVerdict !== ("pass" satisfies DmarcVerdict)) throw new ServiceError(409, claimed ? CANNOT_CONFIRM : CANNOT_REMEMBER);
     if (remember && !rememberAlias) throw new ServiceError(409, "Remembering a sender address is not available");
-    const assignee = await ports().people.submitterByEmail(release ? item.senderAddress : input.email.toLowerCase());
+    const claimant = claimed ? ((await ports().people.mailClaimant?.(item.senderAddress)) ?? null) : null;
+    if (claimed && !claimant) throw new ServiceError(409, NO_CLAIM);
+    const email = release ? item.senderAddress : claimant ? claimant.email : "email" in input ? input.email.toLowerCase() : "";
+    const assignee = await ports().people.submitterByEmail(email);
     // One answer for every unusable email (no one, several, unverified, not a submitter): no existence oracle.
-    if (!assignee) throw new ServiceError(404, CANNOT_ASSIGN);
+    if (!assignee || (claimant && assignee.id !== claimant.personId)) throw new ServiceError(404, CANNOT_ASSIGN);
     const conflicted = [actor.id, ...(await ports().households.householdOf([actor.id]))];
     if (conflicted.includes(assignee.id)) {
       await auditItem(db, actor, id, "mail_assign_refused");
@@ -197,13 +206,20 @@ export const mailQueueService = {
    * Discard a stored item with a reason. With `ignoreFile`, the same transaction lists its file
    * and discards every other stored item with that file, each audited with the same reason.
    * A discarded row keeps its fileKey, naming the deleted object for an admin restore. A refusal note keeps no file, so
-   * it cannot be ignored: its ledger key is shared by every note.
+   * it cannot be ignored: its ledger key is shared by every note. With `notTheirs`, the host drops
+   * the waiting claim on the sender address around that transaction: both happen or neither does.
    */
   async discard(id: number, rawInput: unknown) {
     const actor = await requireActor();
-    const { reason, ignoreFile } = parse(DiscardSchema, rawInput);
+    const { reason, ignoreFile, notTheirs } = parse(DiscardSchema, rawInput);
     const orgId = await getOrgId();
-    const { item, fileKeys, messages } = await db.$transaction(async (tx) => {
+    const dropClaim = ports().people.dropMailClaim;
+    if (notTheirs && !dropClaim) throw new ServiceError(409, "Saying mail is not its claimant's is not available");
+    const sender = notTheirs
+      ? (await db.receiptMailItem.findFirst({ where: { id, orgId, status: { in: STORED_STATUSES } }, select: { senderAddress: true } }))?.senderAddress
+      : undefined;
+    if (notTheirs && !sender) throw new ServiceError(404, "Mail item not found");
+    const run = () => db.$transaction(async (tx) => {
       const done = await tx.receiptMailItem.updateMany({ where: { id, orgId, status: { in: STORED_STATUSES } }, data: { status: ReceiptMailItemStatus.discarded } });
       if (done.count !== 1) throw new ServiceError(404, "Mail item not found");
       await auditItem(tx, actor, id, "mail_discarded", reason);
@@ -227,6 +243,7 @@ export const mailQueueService = {
       }
       return { item, fileKeys, messages };
     });
+    const { item, fileKeys, messages } = dropClaim && sender ? await dropClaim({ actorId: actor.id, address: sender, mailItemId: id }, run) : await run();
     await deleteStoredFiles(fileKeys);
     for (const message of new Set(messages)) await settleLogged(orgId, message);
     return item;
