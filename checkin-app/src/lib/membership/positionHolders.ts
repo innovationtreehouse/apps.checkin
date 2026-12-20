@@ -4,8 +4,8 @@ import { bgFreshThreshold } from "@/lib/membership/personBgCheck";
 import { liveMembershipYear } from "@/lib/programYear";
 import { calculateAge } from "@/lib/time";
 
-/** A position that needs a current background check: six program and bucket kinds, plus every role. */
-export type PositionKind = "VOLUNTEER" | "CORE_VOLUNTEER" | "PROGRAM_LEADER" | "RUN_LEADER" | "BUCKET_OWNER" | "BUCKET_TREASURER" | PersonRoleKind;
+/** A position that needs a current background check: seven program and bucket kinds, plus every role. */
+export type PositionKind = "VOLUNTEER" | "CORE_VOLUNTEER" | "PROGRAM_LEADER" | "PROGRAM_ADMINISTRATOR" | "RUN_LEADER" | "BUCKET_OWNER" | "BUCKET_TREASURER" | PersonRoleKind;
 
 export type Position = { kind: PositionKind; label: string; year: number };
 
@@ -60,9 +60,10 @@ export function positionCheckStanding(lastBackgroundCheck: Date | null, validFro
 export async function positionHolders(db: DbClient, boundary: Date, recheckMonths: number, today: Date): Promise<PositionHolderRow[]> {
     const liveYear = liveMembershipYear(boundary, today)!;
     const runningProgram = { endAt: { gte: today } };
-    const [volunteers, programs, runs, buckets, treasurers, roles] = await Promise.all([
+    const [volunteers, programs, administrators, runs, buckets, treasurers, roles] = await Promise.all([
         db.programVolunteer.findMany({ where: { program: runningProgram }, select: { personId: true, isCore: true, program: { select: { name: true, appliesToYear: true } } } }),
         db.program.findMany({ where: { ...runningProgram, leadMentorId: { not: null } }, select: { leadMentorId: true, name: true, appliesToYear: true } }),
+        db.programAdministrator.findMany({ where: { program: runningProgram }, select: { personId: true, program: { select: { name: true, appliesToYear: true } } } }),
         db.programInstance.findMany({
             where: { leadMentorId: { not: null }, program: runningProgram, OR: [{ endDate: null }, { endDate: { gte: today } }] },
             select: { leadMentorId: true, name: true, program: { select: { name: true, appliesToYear: true } } },
@@ -78,6 +79,7 @@ export async function positionHolders(db: DbClient, boundary: Date, recheckMonth
         hold(v.personId, { kind: v.isCore ? "CORE_VOLUNTEER" : "VOLUNTEER", label: `${v.isCore ? "Core volunteer" : "Volunteer"}: ${v.program.name}`, year: v.program.appliesToYear });
     }
     for (const p of programs) hold(p.leadMentorId!, { kind: "PROGRAM_LEADER", label: `Program leader: ${p.name}`, year: p.appliesToYear });
+    for (const a of administrators) hold(a.personId, { kind: "PROGRAM_ADMINISTRATOR", label: `Program administrator: ${a.program.name}`, year: a.program.appliesToYear });
     for (const r of runs) hold(r.leadMentorId!, { kind: "RUN_LEADER", label: `Run leader: ${r.program.name} (${r.name})`, year: r.program.appliesToYear });
     for (const b of buckets) hold(b.ownerId!, { kind: "BUCKET_OWNER", label: `Bucket owner: ${b.name}`, year: liveYear });
     for (const t of treasurers) hold(t.personId, { kind: "BUCKET_TREASURER", label: `Bucket treasurer: ${t.budgetOwner.name}`, year: liveYear });
