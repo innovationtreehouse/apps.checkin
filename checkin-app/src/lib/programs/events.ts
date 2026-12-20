@@ -13,7 +13,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import type { TxClient } from "@/lib/db-client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
-import { formatDate } from "@/lib/time";
+import { formatDate, parseDateOnly } from "@/lib/time";
 import { PAST_EVENT_CODE } from "@/lib/programs/eventRefusalCodes";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
@@ -105,8 +105,15 @@ export async function editEventTime(
         return refuse("invalid", "Cannot edit a past event", PAST_EVENT_CODE);
     }
 
-    const timeShiftStartMs = startAt ? new Date(startAt).getTime() - event.startAt.getTime() : 0;
-    const timeShiftEndMs = endAt ? new Date(endAt).getTime() - event.endAt.getTime() : 0;
+    // parseDateOnly also refuses a date-time on a day the calendar lacks, which `Date` would roll over.
+    const newStartAt = startAt ? parseDateOnly(startAt) : null;
+    const newEndAt = endAt ? parseDateOnly(endAt) : null;
+    if (action === 'editTime' && [newStartAt, newEndAt].some(d => d && isNaN(d.getTime()))) {
+        return refuse("invalid", "Invalid start or end time");
+    }
+
+    const timeShiftStartMs = newStartAt ? newStartAt.getTime() - event.startAt.getTime() : 0;
+    const timeShiftEndMs = newEndAt ? newEndAt.getTime() - event.endAt.getTime() : 0;
 
     if (applyToFuture && event.recurringGroupId) {
         const futureEvents = await prisma.event.findMany({
@@ -148,8 +155,8 @@ export async function editEventTime(
     const updatedEvent = await prisma.event.update({
         where: { id: event.id },
         data: {
-            startAt: startAt ? new Date(startAt) : event.startAt,
-            endAt: endAt ? new Date(endAt) : event.endAt
+            startAt: newStartAt ?? event.startAt,
+            endAt: newEndAt ?? event.endAt
         }
     });
     return { ok: true, value: { event: updatedEvent } };

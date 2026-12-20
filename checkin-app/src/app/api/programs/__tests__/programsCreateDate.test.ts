@@ -326,6 +326,22 @@ describe('POST /api/programs — startAt/endAt date preservation', () => {
         },
     );
 
+    it.each([
+        ['startAt', { startAt: '2026-02-31' }],
+        ['endAt', { endAt: '2026-04-31' }],
+    ])('refuses an impossible %s, creating nothing', async (_field, dates) => {
+        const req = new Request('http://localhost/api/programs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Test Program', leadMentorId: 7, startAt: '2026-01-15', endAt: '2026-05-15', maxParticipants: 50, ...dates }),
+        }) as unknown as import('next/server').NextRequest;
+
+        const res = await POST(req);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe('Invalid start or end date');
+        expect(mockProgramCreate).not.toHaveBeenCalled();
+    });
+
     it('rejects when startAt is omitted', async () => {
         const req = new Request('http://localhost/api/programs', {
             method: 'POST',
