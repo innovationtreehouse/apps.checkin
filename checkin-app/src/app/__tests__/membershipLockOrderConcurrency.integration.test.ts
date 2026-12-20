@@ -15,6 +15,7 @@ import { archiveHousehold } from '@/lib/household/archiveAction';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { getServerSession } from 'next-auth/next';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { Client } from 'pg';
@@ -88,7 +89,7 @@ const holdPerson = (personId: number) => (holder: Holder) => holder.query('SELEC
 
 async function staff(label: string, flags: { isBoardMember?: boolean; isSysadmin?: boolean; isBackgroundCheckReviewer?: boolean }) {
     const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...flags } })).id;
+    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...flags, roles: roleRows(flags) } })).id;
 }
 
 /** A family (a lead and an adult, with a membership), a second household, and an open check review of the adult. */

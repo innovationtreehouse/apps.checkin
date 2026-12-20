@@ -8,6 +8,7 @@
  */
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { systemActor } from '@/lib/auditActor';
 import { householdYear } from '@/lib/membership/lifecycle';
@@ -50,7 +51,7 @@ async function setCheckPolicy() {
 async function outsider(label: string, flags: { isBackgroundCheckReviewer?: boolean; isBoardMember?: boolean }) {
     const n = seq++;
     const p = await fixtureClient.person.create({
-        data: { email: `${label}-${n}-${TAG}@example.com`, name: label, ...flags, household: { create: { name: `${label} ${n} ${TAG}` } } },
+        data: { email: `${label}-${n}-${TAG}@example.com`, name: label, ...flags, roles: roleRows(flags), household: { create: { name: `${label} ${n} ${TAG}` } } },
     });
     return p.id;
 }

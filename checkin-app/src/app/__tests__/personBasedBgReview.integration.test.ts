@@ -10,6 +10,7 @@
 import type { OrgMembershipProcessStatus } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { attest, boardReopenWrongPersonClose, boardResetReview, eligibleReviewProcessIds, undoOwnApproval } from '@/lib/membership/review';
 import { activate } from '@/lib/membership/payment';
@@ -44,7 +45,7 @@ let revA: number, revB: number, revC: number, board: number;
 
 async function staff(label: string, role: 'isBackgroundCheckReviewer' | 'isBoardMember') {
     const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    const p = await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, [role]: true } });
+    const p = await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, [role]: true, roles: roleRows({ [role]: true }) } });
     return p.id;
 }
 
@@ -147,7 +148,7 @@ describe('a check review the household asked for, naming nobody yet', () => {
         const queue = await eligibleReviewProcessIds(revA);
         expect(queue).toContain(reviewId);
         expect(queue).not.toContain(f.appId);
-        await prisma.person.update({ where: { id: f.leadId }, data: { isBackgroundCheckReviewer: true } });
+        await prisma.person.update({ where: { id: f.leadId }, data: { isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }) } });
         expect(await eligibleReviewProcessIds(f.leadId)).not.toContain(reviewId);
     });
 
@@ -430,7 +431,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
     it('requires a reason, and refuses an actor in the household and a denied household', async () => {
         const { f, own } = await blockedFamily();
         await expect(close(own, board, '  ')).rejects.toMatchObject({ code: 'invalid_input' });
-        await prisma.person.update({ where: { id: f.lead2Id }, data: { isBoardMember: true } });
+        await prisma.person.update({ where: { id: f.lead2Id }, data: { isBoardMember: true, roles: roleRows({ isBoardMember: true }) } });
         await expect(close(own, f.lead2Id)).rejects.toMatchObject({ code: 'same_household_applicant' });
         await fixtureClient.orgMembership.update({ where: { id: f.orgMembershipId }, data: { status: 'DENIED' } });
         await expect(close(own)).rejects.toMatchObject({ code: 'wrong_phase' });
@@ -462,7 +463,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
     it('reopen refuses an actor in the household', async () => {
         const { f, own } = await blockedFamily();
         await close(own);
-        await prisma.person.update({ where: { id: f.lead2Id }, data: { isBoardMember: true } });
+        await prisma.person.update({ where: { id: f.lead2Id }, data: { isBoardMember: true, roles: roleRows({ isBoardMember: true }) } });
         await expect(reopen(own, f.lead2Id)).rejects.toMatchObject({ code: 'same_household_applicant' });
     });
 
@@ -637,7 +638,7 @@ describe('gap 6: the Board self-reset bar covers the requested household', () =>
     it("refuses a Board member resetting a review their own household asked for", async () => {
         const f = await family();
         const reviewId = await unnamedReview(f);
-        await prisma.person.update({ where: { id: f.lead2Id }, data: { isBoardMember: true } });
+        await prisma.person.update({ where: { id: f.lead2Id }, data: { isBoardMember: true, roles: roleRows({ isBoardMember: true }) } });
         await expect(boardResetReview(reviewId, f.lead2Id, { reason: 'x' })).rejects.toMatchObject({ code: 'same_household_applicant' });
     });
 });

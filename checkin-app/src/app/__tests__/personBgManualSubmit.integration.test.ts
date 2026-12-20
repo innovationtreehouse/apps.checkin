@@ -23,6 +23,7 @@ import { peopleOwingCheck } from '@/lib/membership/compliance/people';
 import { attest, eligibleReviewProcessIds } from '@/lib/membership/review';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
@@ -65,6 +66,7 @@ async function makePerson(slug: string, householdId: number, data: Partial<{ dat
             lastBackgroundCheck: data.lastBackgroundCheck ?? null,
             isBackgroundCheckReviewer: data.isBackgroundCheckReviewer ?? false,
             isBoardMember: data.isBoardMember ?? false,
+            roles: roleRows(data),
         },
     });
 }

@@ -17,6 +17,7 @@ import { clearWonDispute } from '@/lib/finance/reconcile/wonDispute';
 import { resetTokenCache } from '@/lib/shopify/client';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { sendEmail } from '@/lib/email';
 import { Client } from 'pg';
@@ -39,7 +40,7 @@ const orderId = (label: string) => `${TAG}-${label}-${Math.random().toString(36)
 
 async function makePerson(label: string, extra: { isBackgroundCheckReviewer?: boolean; isBoardMember?: boolean }) {
     const p = await fixtureClient.person.create({
-        data: { email: `${label}-${TAG}@example.com`, name: label, ...extra, household: { create: { name: `${label} HH ${TAG}` } } },
+        data: { email: `${label}-${TAG}@example.com`, name: label, ...extra, roles: roleRows(extra), household: { create: { name: `${label} HH ${TAG}` } } },
     });
     return p.id;
 }

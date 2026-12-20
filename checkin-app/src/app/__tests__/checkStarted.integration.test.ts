@@ -14,6 +14,7 @@
 import type { OrgMembershipProcessStatus } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows, type FixtureRoles } from '@/lib/dev/fixtureRoles';
 import { markCheckStarted } from '@/lib/membership/checkStarted';
 import { advanceExternalIfComplete } from '@/lib/membership/external';
 import { attest, boardResetReview, dismissCheckStarted, undoOwnApproval } from '@/lib/membership/review';
@@ -39,9 +40,9 @@ let seq = 0;
 let restoreBoardSettings: () => Promise<void> = async () => {};
 let revA: number, revB: number, board: number, sysadmin: number;
 
-async function staff(label: string, roles: Record<string, boolean>) {
+async function staff(label: string, roles: FixtureRoles) {
     const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...roles } })).id;
+    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...roles, roles: roleRows(roles) } })).id;
 }
 
 /** A household with two leads and an adult child, a membership, and an application at `status`. */
@@ -276,7 +277,7 @@ describe('dismissCheckStarted', () => {
         await expect(dismissCheckStarted(reviewId, revA, '  ')).rejects.toMatchObject({ code: 'invalid_input' });
         await expect(dismissCheckStarted(reviewId, sysadmin, 'x')).rejects.toMatchObject({ code: 'not_reviewer' });
         await expect(dismissCheckStarted(reviewId, f.leadId, 'x')).rejects.toMatchObject({ code: 'not_reviewer' });
-        await prisma.person.update({ where: { id: f.lead2Id }, data: { isBackgroundCheckReviewer: true } });
+        await prisma.person.update({ where: { id: f.lead2Id }, data: { isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }) } });
         await expect(dismissCheckStarted(reviewId, f.lead2Id, 'x')).rejects.toMatchObject({ code: 'same_household_applicant' });
         expect((await row(reviewId)).status).toBe('PENDING_BG_REVIEW');
     });

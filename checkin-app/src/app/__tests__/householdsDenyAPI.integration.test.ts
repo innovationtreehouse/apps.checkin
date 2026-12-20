@@ -11,6 +11,7 @@ import { POST } from '@/app/api/membership-ops/households/route';
 import { authenticateRequest } from '@/lib/auth';
 import prisma from '@/lib/prisma';
 import { asFixtureClient, fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { getServerSession } from 'next-auth/next';
 import { setRoleFlag } from '@/lib/roles';
 import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
@@ -53,7 +54,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
 
         // Acting board member (in their own household).
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, household: { create: { name: "Test HH" } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: "Test HH" } } },
         });
         boardId = board.id;
 
@@ -66,7 +67,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
 
         // A household that contains a board member — must be undeniable.
         const protectedBoard = await fixtureClient.person.create({
-            data: { email: `protected-${TAG}@example.com`, name: 'Protected Board', isBoardMember: true, household: { create: { name: "Test HH" } } },
+            data: { email: `protected-${TAG}@example.com`, name: 'Protected Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: "Test HH" } } },
         });
         boardHouseholdId = protectedBoard.householdId;
     });

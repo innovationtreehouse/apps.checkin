@@ -45,7 +45,12 @@ const process_ = prisma.orgMembershipProcess;
 const auditCreate = prisma.auditLog.create;
 
 const adult = { dateOfBirth: new Date('1980-01-01'), isDeclaredAdult: false };
-const actor = (over: Record<string, unknown> = {}) => ({ id: 1, householdId: 10, isHouseholdLead: false, isSysadmin: false, isBoardMember: false, ...over });
+/** An actor row; `isSysadmin` / `isBoardMember` become the PersonRole rows markCheckStarted reads. */
+const actor = ({ isSysadmin = false, isBoardMember = false, ...over }: Record<string, unknown> = {}) => ({
+    id: 1, householdId: 10, isHouseholdLead: false,
+    roles: [...(isSysadmin ? [{ role: 'SYSADMIN' }] : []), ...(isBoardMember ? [{ role: 'BOARD' }] : [])],
+    ...over,
+});
 const subject = (over: Record<string, unknown> = {}) => ({ id: 2, householdId: 10, ...adult, ...over });
 
 /** The actor and subject rows markCheckStarted reads; one person when the ids match. */

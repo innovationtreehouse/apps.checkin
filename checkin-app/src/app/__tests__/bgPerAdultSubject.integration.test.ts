@@ -19,6 +19,7 @@ import { bgFreshThreshold, personBgVerdict } from '@/lib/membership/personBgChec
 import { householdCheckStandings, householdQualifies } from '@/lib/membership/checkStanding';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows, type FixtureRoles } from '@/lib/dev/fixtureRoles';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 
@@ -92,8 +93,8 @@ describe('Per-adult background-check subjects', () => {
     beforeAll(async () => {
         await wipe();
         restorePolicy = await setBgRecheckPolicy();
-        const mk = async (slug: string, role: object) =>
-            fixtureClient.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: slug, household: { create: { name: `${slug} HH ${TAG}` } }, ...role } });
+        const mk = async (slug: string, role: FixtureRoles) =>
+            fixtureClient.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: slug, household: { create: { name: `${slug} HH ${TAG}` } }, ...role, roles: roleRows(role) } });
         rev1 = (await mk('sub-rev1', { isBackgroundCheckReviewer: true })).id;
         rev2 = (await mk('sub-rev2', { isBackgroundCheckReviewer: true })).id;
         board = (await mk('sub-board', { isBoardMember: true })).id;

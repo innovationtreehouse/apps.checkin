@@ -23,7 +23,7 @@ const personBgRow = (id: number, status: string | null) => ({
 
 beforeEach(() => {
     jest.clearAllMocks();
-    db.person.findUnique.mockResolvedValue({ id: 1, householdId: 10, isBackgroundCheckReviewer: true, isBoardMember: false });
+    db.person.findUnique.mockResolvedValue({ id: 1, householdId: 10, roles: [{ role: "BG_REVIEWER" }] });
 });
 
 describe("ownRejectedProcessIds", () => {
@@ -49,7 +49,7 @@ describe("ownRejectedProcessIds", () => {
     });
 
     it("returns nothing for someone who is not a reviewer", async () => {
-        db.person.findUnique.mockResolvedValue({ id: 1, householdId: 10, isBackgroundCheckReviewer: false, isBoardMember: false });
+        db.person.findUnique.mockResolvedValue({ id: 1, householdId: 10, roles: [] });
 
         await expect(ownRejectedProcessIds(1)).resolves.toEqual([]);
         expect(db.orgMembershipProcess.findMany).not.toHaveBeenCalled();

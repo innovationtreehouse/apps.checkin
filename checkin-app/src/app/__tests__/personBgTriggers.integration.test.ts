@@ -14,6 +14,7 @@ import { attest, eligibleReviewProcessIds, ReviewError } from '@/lib/membership/
 import { activate } from '@/lib/membership/payment';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
@@ -44,6 +45,7 @@ async function makePerson(slug: string, householdId: number, data: Partial<{ dat
             dateOfBirth: data.dateOfBirth ?? null,
             lastBackgroundCheck: data.lastBackgroundCheck ?? null,
             isBackgroundCheckReviewer: data.isBackgroundCheckReviewer ?? false,
+            roles: roleRows(data),
         },
     });
 }
