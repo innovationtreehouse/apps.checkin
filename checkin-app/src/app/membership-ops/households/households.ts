@@ -18,11 +18,13 @@ export const EFFECT_VERB: Record<GrantEffect, string> = {
 export type Household = {
   id: number;
   name?: string | null;
+  // Set only on an archived household, listed when the Board shows archived households.
+  archivedAt?: string | null;
   orgMembership?: { status: HouseholdStatus; memberSince?: string | null } | null;
   // The live year is already settled: the member paid, or the Board granted it.
   settledForComingYear?: boolean;
   validUntil?: string | null;
-  householdMembers?: { id: number; name?: string | null; email?: string | null; isBoardMember?: boolean; isHouseholdLead?: boolean; emailUndeliverableAt?: string | null }[] | null;
+  householdMembers?: { id: number; name?: string | null; email?: string | null; isBoardMember?: boolean; emailUndeliverableAt?: string | null }[] | null;
   // An application (joining or renewing) is at PENDING_PAYMENT: granting certifies it.
   awaitingPayment?: boolean;
   // The year the application awaiting payment was opened for.
@@ -33,3 +35,5 @@ export type Household = {
   // The household has said it won't renew into `year`, on `since`.
   notRenewing?: { year: number; since: string } | null;
 };
+
+export const householdName = (h: Pick<Household, "id" | "name">) => h.name || `Household #${h.id}`;

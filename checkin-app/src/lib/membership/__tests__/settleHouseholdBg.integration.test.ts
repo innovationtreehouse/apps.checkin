@@ -20,7 +20,7 @@ import { computeRecipientSnapshot } from '@/lib/outreach/recipients';
 import { Client } from 'pg';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -40,7 +40,7 @@ async function family(opts: { leadCheck?: Date | null; otherCheck?: Date | null;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: opts.leadCheck === undefined ? FRESH : opts.leadCheck } });
     const other = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id, lastBackgroundCheck: opts.otherCheck ?? null } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: opts.membership ?? 'NONE' } });
     return { householdId: household.id, leadId: lead.id, otherId: other.id, orgMembershipId: membership.id };
 }
 
@@ -130,7 +130,7 @@ async function wipe() {
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.auditLog.deleteMany({ where: { OR: [{ tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } }, { tableName: 'OrgMembership', affectedEntityId: { in: memberships.map((m) => m.id) } }, { tableName: SELF_GRANT_REFUSAL_TABLE, actorId: { in: personIds } }] } });
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -467,7 +467,7 @@ describe('releaseDepartedRejection', () => {
 
     it('still blocks the household the person is in now', async () => {
         const d = await departed();
-        const newMembership = await fixtureClient.orgMembership.create({ data: { householdId: d.elsewhereId, status: 'NONE' } });
+        const newMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: d.elsewhereId, status: 'NONE' } });
         const theirs = await application(newMembership.id, 'PENDING_PAYMENT');
         await releaseDepartedRejection(d.id, d.actorId, 'moved out');
         expect(await settleHouseholdBg(d.elsewhereId)).toEqual(['blocked']);

@@ -8,7 +8,7 @@ const IN_KIND_BY_SOURCE: FinanceViewModel = { field: 'source', map: { receipt: '
 // admit FINANCE only, except the in-kind decision and the settings PATCH, which
 // also admit BOARD. Both see donor identity (`pii`) and the amounts and plumbing
 // (`internal`), except on the in-kind decision, settle, QuickBooks-resolve,
-// capital, bucket and settings routes, whose responses carry no donor.
+// capital, donor-email, bucket and settings routes, whose responses carry no donor.
 // Ops (OPERATIONS or INVENTORY_MANAGER) is admitted only to the no-receipt
 // in-kind routes, with no `pii`: it records donors but never reads them back.
 // No sysadmin view: Finance Ops excludes sysadmins. No
@@ -111,6 +111,11 @@ defineRoute({ endpoint: 'POST /api/donations/in-kind/receipt/[id]/capital-review
 defineRoute({ endpoint: 'POST /api/donations/in-kind/manual/[id]/capital-review', authorize: 'finance', envelope: null, returns: ['ManualInKindDonationLine'], orderedView: FINANCE_NO_PII_VIEW });
 defineRoute({ endpoint: 'POST /api/donations/in-kind/receipt/[id]/set-depreciation-cycle', authorize: 'finance', envelope: null, returns: ['InKindDonationLine'], orderedView: FINANCE_NO_PII_VIEW });
 defineRoute({ endpoint: 'POST /api/donations/in-kind/manual/[id]/set-depreciation-cycle', authorize: 'finance', envelope: null, returns: ['ManualInKindDonationLine'], orderedView: FINANCE_NO_PII_VIEW });
+
+// Correcting a gift donor's email — FINANCE only. The reply is the donor
+// letter's state and carries no donor, so no view grants `pii`.
+defineRoute({ endpoint: 'POST /api/donations/in-kind/receipt/[id]/donor-email', authorize: 'finance', envelope: null, returns: ['InKindDonorEmailResult'], orderedView: FINANCE_NO_PII_VIEW });
+defineRoute({ endpoint: 'POST /api/donations/in-kind/manual/[id]/donor-email', authorize: 'finance', envelope: null, returns: ['InKindDonorEmailResult'], orderedView: FINANCE_NO_PII_VIEW });
 
 // In-kind gifts in the caller's buckets — FINANCE, BOARD or a bucket approver,
 // who sees them and does not decide them.

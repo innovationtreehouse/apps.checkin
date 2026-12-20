@@ -20,6 +20,7 @@ import { supervisingAdultCount, supervisingAdultVisits } from '@/lib/supervision
 import type { Person } from '@/generated/prisma/client';
 import { orgToday } from '@/lib/appSettings';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 /** A scan service's outcome as the kiosk receives it. */
 const wire = async (outcome: Promise<ScanOutcome>) => toResponse(await outcome, { signedRequest: true });
@@ -52,7 +53,7 @@ describe('supervising adults (integration)', () => {
                 household: { create: { name: `${key} HH ${TAG}` } },
             },
         });
-        await fixtureClient.orgMembership.create({ data: { householdId: person.householdId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: person.householdId, status: 'ACTIVE' } });
         householdIds.push(person.householdId);
         people[key] = person;
         return person;
@@ -105,7 +106,7 @@ describe('supervising adults (integration)', () => {
         householdIds.push(people.fay.householdId);
 
         // Meeting now: one event brackets now.
-        const byEvent = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Event Prog ${TAG}` } });
+        const byEvent = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Event Prog ${TAG}`) } });
         programIds.push(byEvent.id);
         await prisma.event.create({
             data: {
@@ -121,7 +122,7 @@ describe('supervising adults (integration)', () => {
         const byDates = await prisma.program.create({
             data: {
                 appliesToYear: 2026,
-                name: `Dates Prog ${TAG}`,
+                ...fixtureProgramName(`Dates Prog ${TAG}`),
                 phase: 'RUNNING',
                 startAt: new Date(Date.now() - 30 * 24 * HOUR),
                 endAt: new Date(Date.now() + 30 * 24 * HOUR),

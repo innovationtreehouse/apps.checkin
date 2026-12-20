@@ -10,6 +10,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { runMatchAudit, type MatchAuditResult } from '@/lib/finance/matchAudit';
 import { closeProgramStore, openProgramStore } from '@/lib/programs/storeSwitch';
 import { changeProgramStock, localMockStock, setProgramInventory, setProgramProductOffSale } from '@/lib/shopify/stock';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 const actualStock = jest.requireActual<typeof import('@/lib/shopify/stock')>('@/lib/shopify/stock');
 
@@ -32,7 +33,7 @@ async function mkProgram(name: string, data: { maxParticipants?: number | null; 
     return prisma.program.create({
         data: {
             appliesToYear: 2026,
-            name: `${TAG} ${name}`,
+            ...fixtureProgramName(`${TAG} ${name}`),
             startAt: new Date('2099-01-01'),
             endAt: new Date('2099-12-31'),
             offSaleAt: data.saleEndedAt ? new Date('2026-01-01') : new Date('2098-01-01'),

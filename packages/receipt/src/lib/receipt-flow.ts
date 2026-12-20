@@ -26,13 +26,17 @@ export function validateLineItemMath(
   return receiptMath(lineItems, shippingCents, taxCents, discountCents, receiptTotalCents).balanced;
 }
 
+type ReviewSettings = Pick<ReceiptOrgSettings, "taxExempt" | "requireFinanceReviewWithTax" | "enforceReceiptAgeLimit" | "receiptAgeLimitDays">;
+
+/** `today` is the org's day (YYYY-MM-DD), so a receipt's age is counted in days, never from a moment. */
 export function computeFinancialReviewFlags(
-  settings: ReceiptOrgSettings,
+  settings: ReviewSettings,
   taxCents: number,
   receiptDate: string,
   isInKind: boolean,
+  today: string,
 ): { taxReview: boolean; ageReview: boolean; futureReview: boolean; ageLimitDays: number; diffDays: number } {
-  const diffDays = Math.floor((Date.now() - new Date(receiptDate).getTime()) / (1000 * 60 * 60 * 24));
+  const diffDays = Math.floor((Date.parse(today) - Date.parse(receiptDate)) / (1000 * 60 * 60 * 24));
   // The org paid no tax on donated goods, so the tax check does not apply in-kind.
   const taxReview = !isInKind && taxCents > 0 && settings.taxExempt && settings.requireFinanceReviewWithTax;
   const ageLimitDays = settings.receiptAgeLimitDays;
@@ -63,7 +67,8 @@ async function reviewFlags(row: ReceiptRow, settings: ReceiptOrgSettings) {
   const before = (field: string) =>
     edits.flatMap((e) => (e.fieldChanged === field && e.valueBefore !== null ? [e.valueBefore] : []));
   const date = row.receiptDate ?? "";
-  const flags = (taxCents: number, receiptDate: string) => computeFinancialReviewFlags(settings, taxCents, receiptDate, row.isInKind);
+  const today = await ports().orgDates.today();
+  const flags = (taxCents: number, receiptDate: string) => computeFinancialReviewFlags(settings, taxCents, receiptDate, row.isInKind, today);
   const current = flags(row.taxCents, date);
   return {
     ...current,
@@ -146,8 +151,8 @@ export async function pushReceipt(receiptId: string, actor: Actor | null): Promi
     return await db.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('receipt_push'), hashtext(${receiptId}))`;
-        const claimed = await tx.receipt.findFirst({ where: { id: receiptId, orgId }, select: { pushedAt: true, details: { select: { state: true } } } });
-        if (claimed?.details?.state !== "receipt_finalized") return false;
+        const claimed = await tx.receipt.findFirst({ where: { id: receiptId, orgId }, select: { pushedAt: true, details: { select: { stage: true } } } });
+        if (claimed?.details?.stage !== "receipt_finalized") return false;
         if (claimed.pushedAt) return true;
         return deliver(tx, receiptId, orgId, actor).catch(async (err: unknown) => {
           await recordPushFailure(tx, receiptId, actor, err);
@@ -190,7 +195,7 @@ async function deliver(tx: Tx, receiptId: string, orgId: string, actor: Actor | 
   const review = await db.receiptFinanceReview.findUnique({ where: { receiptId } });
   // Like the receipt's own person columns, an id naming nobody live goes as stored: expense keeps it as a record.
   const decider = review && (await liveIds([review.decidedByUserId])).get(review.decidedByUserId);
-  const { taxReview } = computeFinancialReviewFlags(await getOrgSettings(orgId), row.taxCents, row.receiptDate ?? "", row.isInKind);
+  const { taxReview } = computeFinancialReviewFlags(await getOrgSettings(orgId), row.taxCents, row.receiptDate ?? "", row.isInKind, await ports().orgDates.today());
   const payload = CompletedReceiptSchema.refine((r) => r.orgId === orgId, {
     message: "receipt orgId does not match this org",
     path: ["orgId"],
@@ -273,8 +278,8 @@ async function recordFlowFailure(row: ReceiptRow, failed: AuditEntry, actor: Act
   }
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM receipt_details WHERE id = ${row.id} FOR UPDATE`;
-    const now = await tx.receiptDetail.findFirst({ where: { id: row.id, orgId: row.orgId }, select: { state: true } });
-    if (now?.state !== row.state) return false;
+    const now = await tx.receiptDetail.findFirst({ where: { id: row.id, orgId: row.orgId }, select: { stage: true } });
+    if (now?.stage !== row.state) return false;
     await audit(tx, row.id, actor, failed);
     return true;
   });

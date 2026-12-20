@@ -13,6 +13,7 @@ import { activateByProcessId } from '@/lib/membership/payment';
 import { raiseReversalByOrderId } from '@/lib/finance/reconcile/reversals';
 import { isOrderReversed, ORDER_REVERSAL_ADVISORY_CLASS, recordReversal } from '@/lib/finance/reconcile/exceptions';
 import { raiseMembershipPaymentOutcome } from '@/lib/finance/reconcile/membership';
+import { clearWonDispute } from '@/lib/finance/reconcile/wonDispute';
 import { resetTokenCache } from '@/lib/shopify/client';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -21,7 +22,12 @@ import { sendEmail } from '@/lib/email';
 import { Client } from 'pg';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+// The won dispute's balance records live in the Shopify mirror, which this tier does not run.
+jest.mock('@/lib/shopifyRead/client', () => ({
+    ...jest.requireActual('@/lib/shopifyRead/client'),
+    orderDisputesReturned: jest.fn().mockResolvedValue(true),
+}));
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -42,7 +48,7 @@ async function makeApplicant(data: { status: 'PENDING_PAYMENT' | 'PENDING_BG_CLE
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG} ${Math.random()}` } });
     const lead = await fixtureClient.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
     await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
-    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
     const now = new Date();
     const proc = await prisma.orgMembershipProcess.create({
         data: {
@@ -84,7 +90,7 @@ async function wipe() {
     if (ids.length) {
         const processes = { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] };
         await prisma.backgroundCheckAttestation.deleteMany({ where: { process: processes } });
-        await prisma.orgMembershipProcess.deleteMany({ where: processes });
+        await deleteProcessesWithDependents(fixtureClient, { where: processes });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -148,6 +154,28 @@ describe('a refunded order never activates', () => {
         expect(proc?.bgClearedAt).toBeTruthy();
         expect(await membershipStatusOf(orgMembershipId)).toBe('NONE');
         expect(await prisma.paymentException.count({ where: { kind: 'REVERSED_BEFORE_ACTIVATION', processId } })).toBe(1);
+    });
+
+    it('a dispute the Board records as won lets the held application activate, and a later refund blocks the order again', async () => {
+        const oid = orderId('won');
+        const { processId, reviewId, orgMembershipId } = await makeApplicant({ status: 'PENDING_BG_CLEARANCE', paid: true, shopifyOrderId: oid });
+        expect(await raiseReversalByOrderId(oid, 'CHARGEBACK')).toBe(true);
+        await attest(revA, reviewId, { result: 'APPROVE' });
+        await attest(revB, reviewId, { result: 'APPROVE' });
+        expect((await processOf(processId))?.status).toBe('PENDING_BG_CLEARANCE');
+        const chargeback = await prisma.paymentException.findFirstOrThrow({ where: { kind: 'CHARGEBACK', processId } });
+
+        expect(await clearWonDispute(chargeback.id, board, 'Bank ruled for us')).toEqual([processId]);
+
+        const proc = await processOf(processId);
+        expect(proc?.status).toBe('ACTIVE');
+        expect(proc?.paymentReversedAt).toBeNull();
+        expect(await membershipStatusOf(orgMembershipId)).not.toBe('NONE');
+        expect((await prisma.paymentException.findUniqueOrThrow({ where: { id: chargeback.id } })).status).toBe('RESOLVED');
+        expect(await isOrderReversed(prisma, oid)).toBe(false);
+
+        await recordReversal(oid, 'REFUND');
+        expect(await isOrderReversed(prisma, oid)).toBe(true);
     });
 
     describe('a refund Shopify has made and not reported', () => {
@@ -225,7 +253,7 @@ describe('a refunded order never activates', () => {
                 const hh = await prisma.household.create({ data: { name: `Lifted ${TAG} ${Math.random()}` } });
                 await fixtureClient.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
                 const adult = await fixtureClient.person.create({ data: { email: `adult-${Math.random()}-${TAG}@example.com`, name: 'Adult', householdId: hh.id } });
-                const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+                const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
                 const now = new Date();
                 const proc = await prisma.orgMembershipProcess.create({
                     data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: now, bgConsentAt: now, paidAt: now, shopifyOrderId: oid },

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../../db";
+import { stateColumns, unsealed } from "./db";
 import { configureExpense } from "../../runtime";
 import { inertSignoffDirectory, type ExpensePrincipal, type Outbound, type OwnerDirectory, type SignoffDirectory } from "../../contract";
 
@@ -51,7 +52,7 @@ export async function seedExpense(opts?: {
   submittedAt?: Date;
 }): Promise<string> {
   const id = opts?.id ?? randomUUID();
-  await db.expense.create({
+  await unsealed().expense.create({
     data: {
       id,
       orgId: opts?.orgId ?? ORG,
@@ -66,7 +67,7 @@ export async function seedExpense(opts?: {
       discountCents: opts?.discountCents ?? 0,
       receiptTotalCents: opts?.receiptTotalCents ?? 100,
       submittedAt: opts?.submittedAt ?? new Date(),
-      state: opts?.state ?? "pending",
+      ...stateColumns(opts?.state ?? "pending"),
     },
   });
   return id;

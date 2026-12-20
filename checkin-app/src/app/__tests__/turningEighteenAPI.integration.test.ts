@@ -14,6 +14,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -70,7 +71,7 @@ describe('GET /api/membership-audit/turning-18', () => {
 
         const household = await prisma.household.create({ data: { name: `${TAG} household` } });
         householdId = household.id;
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `${TAG} program`, phase: 'RUNNING' } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} program`), phase: 'RUNNING' } });
         programId = program.id;
 
         const board = await fixtureClient.person.create({

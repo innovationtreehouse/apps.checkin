@@ -50,10 +50,10 @@ describe('own-household grant guards', () => {
     beforeAll(async () => {
         await wipe();
         const own = await fixtureClient.household.create({
-            data: { name: `Own ${TAG}`, orgMembership: { create: { status: 'ACTIVE', isVolunteerFamily: false } } },
+            data: { name: `Own ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } },
         });
         const other = await fixtureClient.household.create({
-            data: { name: `Other ${TAG}`, orgMembership: { create: { status: 'ACTIVE', isVolunteerFamily: false } } },
+            data: { name: `Other ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } },
         });
         ownHouseholdId = own.id;
         otherHouseholdId = other.id;

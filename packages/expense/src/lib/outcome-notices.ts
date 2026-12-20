@@ -5,9 +5,8 @@
 // fixed, so a second hand-over writes nothing, and a send that fails is the outbox's stuck item. The
 // host decides whether a copy reaches anyone.
 import { ServiceError } from "@checkin/component-kit";
-import { db } from "../db";
+import { db, type Tx as ExpenseTx } from "../db";
 import type { OutcomeMail, OutcomeNotice } from "../contract";
-import type { Prisma } from "../generated/prisma/client";
 import { getExpenseRuntime, getOrgId } from "../runtime";
 import { withLiveParties } from "./livePeople";
 
@@ -28,7 +27,7 @@ export async function stuckNoticeReason(expenseId: string): Promise<{ failureRea
 
 type Recipient = "uploader" | "reimbursee";
 type Counts = { handedOver: number; failed: number };
-type Tx = Pick<Prisma.TransactionClient, "expense" | "expenseOutcomeNotice">;
+type Tx = Pick<ExpenseTx, "expense" | "expenseOutcomeNotice">;
 
 /** The outbox key of one copy of one notice. */
 export const outcomeKey = (notice: Pick<OutcomeNotice, "receiptId" | "outcome">, to: Recipient): string => `expense-outcome-${notice.receiptId}-${notice.outcome}-${to}`;

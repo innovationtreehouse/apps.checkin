@@ -13,6 +13,7 @@ import { systemActor } from '@/lib/auditActor';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { applySteps } from '@/lib/lifecycle/machine';
 import { ENROLLMENT } from '@/lib/programs/enrollmentState';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 const TAG = 'enrollment-lock-race-test';
 
@@ -52,7 +53,7 @@ describe('two enrollment moves on one row', () => {
         personId = person.id;
         householdId = person.householdId;
         programId = (await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: TAG, enrollmentStatus: 'OPEN' },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(TAG), enrollmentStatus: 'OPEN' },
         })).id;
         await fixtureClient.programParticipant.create({
             data: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date() },

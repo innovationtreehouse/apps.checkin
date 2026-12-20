@@ -7,6 +7,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { personActor, systemActor, type AuditActor } from '@/lib/auditActor';
 import type { MembershipPayment, OrgMembershipStatus, PaymentPlanRequest, Prisma } from '@/generated/prisma/client';
+import { deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 /**
  * The migration's backfill of MembershipPayment and PaymentPlanRequest, extracted between
@@ -35,7 +36,7 @@ async function household(status: OrgMembershipStatus = 'NONE') {
     const n = seq++;
     const home = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: home.id, status } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: home.id, status } });
     return { membershipId: membership.id, leadId: lead.id };
 }
 
@@ -83,7 +84,7 @@ async function wipe() {
     await fixtureClient.paymentPlanRequest.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: TAG } } });
     await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     const households = (await prisma.household.findMany({ where: { name: { startsWith: TAG } }, select: { id: true } })).map((h) => h.id);
     await prisma.orgMembership.deleteMany({ where: { householdId: { in: households } } });
     await prisma.person.deleteMany({ where: { email: { contains: TAG } } });

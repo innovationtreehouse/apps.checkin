@@ -23,7 +23,8 @@ import { getServerSession } from 'next-auth/next';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const TAG = 'dev-shopify-route-test';
@@ -59,7 +60,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
         const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
             await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await fixtureClient.programParticipant.deleteMany({ where: { person: { householdId: { in: ids } } } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
@@ -70,7 +71,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
     /** A fresh household + membership + PENDING_PAYMENT process, matching what the dev UI lists. */
     async function makeProc() {
         const hh = await prisma.household.create({ data: { name: `Dev Mock HH ${TAG}` } });
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
         // No bgClearedAt: activate() deterministically lands PENDING_BG_CLEARANCE
         // (not ACTIVE) when it advances — see payment.ts `activating = !!process.bgClearedAt`.
         const p = await prisma.orgMembershipProcess.create({
@@ -236,7 +237,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
             householdId = hh.id;
             const person = await fixtureClient.person.create({ data: { name: 'Dev Mock Participant', household: { connect: { id: hh.id } } } });
             personId = person.id;
-            const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Dev Mock Program ${TAG}` } });
+            const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Dev Mock Program ${TAG}`) } });
             programId = program.id;
         });
 

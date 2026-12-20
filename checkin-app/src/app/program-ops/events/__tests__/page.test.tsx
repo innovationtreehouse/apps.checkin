@@ -31,6 +31,13 @@ describe("OneTimeEventsList", () => {
     expect(screen.queryByText("Past Woodshop")).not.toBeInTheDocument();
   });
 
+  it("links each event to its page", async () => {
+    mockFetchJson({ "/api/events": events });
+    renderWithProviders(<OneTimeEventsList />);
+
+    expect(await screen.findByRole("link", { name: "Future Woodshop" })).toHaveAttribute("href", "/program-ops/sessions/1");
+  });
+
   it("shows past events once Future Only is unchecked, and filters by search", async () => {
     mockFetchJson({ "/api/events": events });
     renderWithProviders(<OneTimeEventsList />);

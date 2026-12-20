@@ -307,6 +307,15 @@ describe('kind: membership', () => {
         expect(recordPaymentExceptionMock).toHaveBeenCalledWith('PAYMENT_UNVERIFIABLE', { processId: 42, reason: expect.stringMatching(/the Shopify copy does not hold that order/) });
     });
 
+    it('a paid application owed a refund is in the swept population → 200 tracked', async () => {
+        prismaMock.orgMembershipProcess.findUnique.mockResolvedValue({
+            status: 'PENDING_REFUND', kind: 'INITIAL', shopifyOrderId: null, manualPaymentById: null,
+        });
+        const res = await POST(req({ kind: 'membership', processId: 42 }));
+        expect(res.status).toBe(200);
+        expect(recordPaymentExceptionMock).toHaveBeenCalledWith('ACTIVE_WITHOUT_PAYMENT', { processId: 42, reason: 'Active with no store order and no Board-recorded payment on record.' });
+    });
+
     it('409 for a process outside the audit-swept status/kind population', async () => {
         prismaMock.orgMembershipProcess.findUnique.mockResolvedValue({
             status: 'PENDING_PAYMENT', kind: 'INITIAL', shopifyOrderId: null, manualPaymentById: null,

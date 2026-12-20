@@ -198,7 +198,7 @@ describe('receipt audit change values', () => {
 describe('ReceiptView tiering', () => {
     it('matches the generated Receipt and ReceiptDetail tiers field for field', () => {
         // ReceiptRow omits these columns (repositories/receipt.ts listShape).
-        const receipt = omit(receiptGenerated.classifications.Receipt, 'fileBlob', 'fileKey', 'fileSize', 'donorSyncSeq', 'firstFailedAt');
+        const receipt = omit(receiptGenerated.classifications.Receipt, 'fileBlob', 'fileKey', 'fileSize', 'donorSyncSeq', 'firstFailedAt', 'donorEmail', 'donorNoEmail');
         // Who confirmed a receipt and the Board's reason stay off the view; the reimbursee's confirmation view covers confirming.
         // The rejection acknowledgement reaches the view as the `rejectionUnacknowledged` flag.
         const detail = omit(receiptGenerated.classifications.ReceiptDetail, 'id', 'orgId', 'reviewedByUserId', 'reviewedOnBehalfReason', 'rejectionAcknowledgedAt', 'ocrQueuedAt', 'stage');
@@ -206,9 +206,10 @@ describe('ReceiptView tiering', () => {
         expect(view).toEqual({ ...receipt, ...detail });
     });
 
-    it('ReceiptLineView is ReceiptLineItem plus the owner stamp', () => {
-        const { uploadedByUserId, ...line } = receiptSynthetic.classifications.ReceiptLineView;
+    it('ReceiptLineView is ReceiptLineItem plus the owner stamps', () => {
+        const { uploadedByUserId, reimburseePersonId, ...line } = receiptSynthetic.classifications.ReceiptLineView;
         expect(uploadedByUserId).toBe('internal');
+        expect(reimburseePersonId).toBe('internal');
         expect(line).toEqual(receiptGenerated.classifications.ReceiptLineItem);
     });
 });

@@ -20,7 +20,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { Client } from 'pg';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([]), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]), notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([]) }));
@@ -95,7 +95,7 @@ async function fixture() {
     const n = seq++;
     const home = await prisma.household.create({ data: { name: `${TAG} home ${n}` } });
     const away = await prisma.household.create({ data: { name: `${TAG} away ${n}` } });
-    await fixtureClient.orgMembership.createMany({ data: [{ householdId: home.id, status: 'NONE' }, { householdId: away.id, status: 'NONE' }] });
+    await fixtureClient.orgMembership.createMany({ data: [{ memberSince: new Date("2026-01-01"), householdId: home.id, status: 'NONE' }, { memberSince: new Date("2026-01-01"), householdId: away.id, status: 'NONE' }] });
     await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true, isDeclaredAdult: true } });
     await fixtureClient.person.create({ data: { name: `Away lead ${n}`, email: `away-lead-${n}-${TAG}@example.com`, householdId: away.id, isHouseholdLead: true, isDeclaredAdult: true } });
     const subject = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: home.id, isDeclaredAdult: true } });
@@ -127,7 +127,7 @@ async function wipe() {
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.auditLog.deleteMany({ where: { OR: [{ tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } }, { actorId: { in: personIds } }] } });
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await prisma.personMerge.deleteMany({ where: { OR: [{ toId: { in: personIds } }, { fromId: { in: personIds } }] } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });

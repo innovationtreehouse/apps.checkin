@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 import { ServiceError } from "@checkin/component-kit";
-import { getCronJobStatuses } from "@/lib/cronRuns";
+import { cronScheduleProblems, getCronJobStatuses, unscheduledCronRoutes } from "@/lib/cronRuns";
 import { logBackendError } from "@/lib/logger";
 import type { TemplateCtx } from "@/lib/email-templates/registry";
 import { sendTemplated } from "@/lib/email-templates/send";
@@ -22,7 +22,7 @@ jest.mock("@/lib/prisma", () => ({
         },
     }),
 }));
-jest.mock("@/lib/cronRuns", () => ({ getCronJobStatuses: jest.fn() }));
+jest.mock("@/lib/cronRuns", () => ({ getCronJobStatuses: jest.fn(), cronScheduleProblems: jest.fn(() => []), unscheduledCronRoutes: jest.fn(() => []) }));
 jest.mock("@/lib/email-templates/send", () => ({ sendTemplated: jest.fn() }));
 jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBackendError: jest.fn() }));
 jest.mock("@checkin/receipt", () => ({ stuckItems: jest.fn(), problemNotices: jest.fn(), retryStuckItem: jest.fn(), dismissStuckItem: jest.fn() }));
@@ -69,11 +69,18 @@ const windowFailures = (n: number, older = 0) =>
 const findAgreementFileFailures = jest.fn();
 const findPreviousRun = jest.fn();
 const firstRuns = jest.fn();
-type Dismissal = { library: string; step: string; itemId: string; failedAt: Date; dismissedById: number; note?: string };
+// A dismissal with no `dismissedAt` reads as made at the moment it is read.
+type Dismissal = { library: string; step: string; itemId: string; failedAt: Date; dismissedById: number; note?: string | null; dismissedAt?: Date };
 let dismissals: Dismissal[] = [];
 type Wanted = { library: string; step: string; itemId: string; failedAt: Date };
+const sameKey = (w: Wanted, d: Dismissal) => w.library === d.library && w.step === d.step && w.itemId === d.itemId && w.failedAt.getTime() === d.failedAt.getTime();
 const findDismissals = jest.fn().mockImplementation(async ({ where }: { where: { OR: Wanted[] } }) =>
-    dismissals.filter((d) => where.OR.some((w) => w.library === d.library && w.step === d.step && w.itemId === d.itemId && w.failedAt.getTime() === d.failedAt.getTime())));
+    dismissals.filter((d) => where.OR.some((w) => sameKey(w, d))).map((d) => ({ ...d, dismissedAt: d.dismissedAt ?? new Date() })));
+const renewDismissals = jest.fn().mockImplementation(async ({ where, data }: { where: Wanted & { dismissedAt: { lte: Date } }; data: Partial<Dismissal> }) => {
+    const stale = dismissals.filter((d) => sameKey(where, d) && d.dismissedAt !== undefined && d.dismissedAt <= where.dismissedAt.lte);
+    stale.forEach((d) => Object.assign(d, data));
+    return { count: stale.length };
+});
 const createDismissals = jest.fn().mockImplementation(async ({ data }: { data: Dismissal[] }) => {
     const fresh = data.filter((d) => !dismissals.some((e) => e.library === d.library && e.step === d.step && e.itemId === d.itemId && e.failedAt.getTime() === d.failedAt.getTime()));
     dismissals.push(...fresh);
@@ -82,7 +89,7 @@ const createDismissals = jest.fn().mockImplementation(async ({ data }: { data: D
 const auditCreate = jest.fn();
 const findFlaggedPeople = jest.fn();
 const clearFlag = jest.fn();
-const tx = { problemDismissal: { createMany: createDismissals }, auditLog: { create: auditCreate }, person: { updateMany: clearFlag } };
+const tx = { problemDismissal: { createMany: createDismissals, updateMany: renewDismissals }, auditLog: { create: auditCreate }, person: { updateMany: clearFlag } };
 const digestCtx = () => jest.mocked(sendTemplated).mock.calls[0][2] as TemplateCtx<"ops.problemsDigest">;
 
 beforeEach(() => {
@@ -157,7 +164,7 @@ describe("retryProblem", () => {
         expect(outreachNotOwed).toHaveBeenCalledWith("12");
         expect(outbox.retryOutboxEmail).not.toHaveBeenCalled();
         expect(outbox.dismissOutboxEmail).toHaveBeenCalledWith(tx, { step: "failed email", id: "12", failedAt: hoursAgo(3) });
-        expect(dismissals).toEqual([{ library: "email outbox", step: "failed email", itemId: "12", failedAt: hoursAgo(3), dismissedById: 5 }]);
+        expect(dismissals).toEqual([{ library: "email outbox", step: "failed email", itemId: "12", failedAt: hoursAgo(3), dismissedById: 5, note: "The household was denied" }]);
     });
 
     it("hands the expense library the person who pressed Retry", async () => {
@@ -188,26 +195,27 @@ describe("retryProblem", () => {
             gifts.manualInKindService.loadInventory.mockResolvedValue(undefined);
         });
 
-        it("marks the gift loaded once the retried load applies", async () => {
+        it("retries the load through the gift, which marks it loaded", async () => {
+            await retryProblem(DELTA, BY);
+
+            expect(gifts.manualInKindService.loadInventory).toHaveBeenCalledWith("org-1", 12);
+            expect(inventory.retryStuckItem).not.toHaveBeenCalled();
+        });
+
+        it("tells the person a refused gift's goods do not go into stock, and loads nothing", async () => {
+            gifts.manualInKindService.loadInventory.mockRejectedValue(new ServiceError(409, "This gift was refused; its goods do not go into stock"));
+
+            await expect(retryProblem(DELTA, BY)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/refused/) });
+            expect(inventory.retryStuckItem).not.toHaveBeenCalled();
+        });
+
+        it("retries the stored delta when the gifts library is not wired", async () => {
+            delete process.env.BULK_DONATION_DATABASE_URL;
+
             await retryProblem(DELTA, BY);
 
             expect(inventory.retryStuckItem).toHaveBeenCalledWith({ id: "donation:12", step: "inventory delta" });
-            expect(gifts.manualInKindService.loadInventory).toHaveBeenCalledWith("org-1", 12);
-        });
-
-        it("leaves the gift alone when the retried load fails again", async () => {
-            inventory.retryStuckItem.mockRejectedValue(new ServiceError(409, "failed again"));
-
-            await expect(retryProblem(DELTA, BY)).rejects.toMatchObject({ status: 409 });
             expect(gifts.manualInKindService.loadInventory).not.toHaveBeenCalled();
-        });
-
-        it("still succeeds when the gift cannot be marked loaded", async () => {
-            const logged = jest.spyOn(console, "error").mockImplementation(() => {});
-            gifts.manualInKindService.loadInventory.mockRejectedValue(new Error("gifts db down"));
-
-            await expect(retryProblem(DELTA, BY)).resolves.toBeUndefined();
-            expect(logged).toHaveBeenCalledWith(expect.stringContaining("donation:12"), expect.any(Error));
         });
 
         it.each([
@@ -265,8 +273,8 @@ describe("dismissProblem", () => {
 
     it("takes a listed item off the list, recording its failure time and who dismissed it, audited in the same transaction", async () => {
         expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
-        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY);
-        expect(dismissals).toEqual([{ library: "expense", step: "intake", itemId: "e1", failedAt: hoursAgo(30), dismissedById: 5 }]);
+        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY, "Handled");
+        expect(dismissals).toEqual([{ library: "expense", step: "intake", itemId: "e1", failedAt: hoursAgo(30), dismissedById: 5, note: "Handled" }]);
         expect(auditCreate).toHaveBeenCalledTimes(1);
         expect(auditCreate.mock.calls[0][0].data).toEqual({
             actorId: 5,
@@ -274,7 +282,7 @@ describe("dismissProblem", () => {
             action: "CREATE",
             tableName: "PROBLEM_DISMISS",
             affectedEntityId: 0,
-            newData: { library: "expense", step: "intake", id: "e1" },
+            newData: { library: "expense", step: "intake", id: "e1", note: "Handled" },
         });
         expect((await getProblems()).items).toEqual([]);
     });
@@ -374,9 +382,9 @@ describe("dismissProblem", () => {
         outbox.outboxStuckItems.mockResolvedValue([item]);
         expect((await getProblems()).items).toEqual([{ ...item, library: "email outbox" }]);
 
-        await dismissProblem({ library: "email outbox", step: "failed email", id: "12" }, BY);
+        await dismissProblem({ library: "email outbox", step: "failed email", id: "12" }, BY, "Handled");
         expect(outbox.dismissOutboxEmail).toHaveBeenCalledWith(tx, { step: "failed email", id: "12", failedAt: hoursAgo(30) });
-        expect(dismissals).toEqual([{ library: "email outbox", step: "failed email", itemId: "12", failedAt: hoursAgo(30), dismissedById: 5 }]);
+        expect(dismissals).toEqual([{ library: "email outbox", step: "failed email", itemId: "12", failedAt: hoursAgo(30), dismissedById: 5, note: "Handled" }]);
     });
 
     describe("an address the mail provider flagged", () => {
@@ -442,32 +450,103 @@ describe("dismissProblem", () => {
         expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
         findDismissals.mockResolvedValueOnce([]);
         dismissals.push({ library: "expense", step: "intake", itemId: "e1", failedAt: hoursAgo(30), dismissedById: 7 });
-        await expect(dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY)).rejects.toMatchObject({ status: 404 });
+        await expect(dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY, "Handled")).rejects.toMatchObject({ status: 404 });
         expect(auditCreate).not.toHaveBeenCalled();
     });
 
     it("lists the item again once it fails again later", async () => {
         expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
-        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY);
+        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY, "Handled");
         expense.stuckItems.mockResolvedValue(stuck(hoursAgo(2)));
         expect((await getProblems()).items).toEqual([expect.objectContaining({ library: "expense", id: "e1", failedAt: hoursAgo(2) })]);
     });
 
     it("answers 404 for an item not listed, an already dismissed one, or a library not on the list", async () => {
         expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
-        await expect(dismissProblem({ library: "expense", step: "intake", id: "e2" }, BY)).rejects.toMatchObject({ status: 404 });
-        await expect(dismissProblem({ library: "expense", step: "QuickBooks posting", id: "e1" }, BY)).rejects.toMatchObject({ status: 404 });
-        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY);
-        await expect(dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY)).rejects.toMatchObject({ status: 404 });
-        await expect(dismissProblem({ library: "nowhere", step: "intake", id: "e1" }, BY)).rejects.toMatchObject({ status: 404 });
+        await expect(dismissProblem({ library: "expense", step: "intake", id: "e2" }, BY, "Handled")).rejects.toMatchObject({ status: 404 });
+        await expect(dismissProblem({ library: "expense", step: "QuickBooks posting", id: "e1" }, BY, "Handled")).rejects.toMatchObject({ status: 404 });
+        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY, "Handled");
+        await expect(dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY, "Handled")).rejects.toMatchObject({ status: 404 });
+        await expect(dismissProblem({ library: "nowhere", step: "intake", id: "e1" }, BY, "Handled")).rejects.toMatchObject({ status: 404 });
         expect(dismissals).toHaveLength(1);
     });
 
     it("keeps a dismissed item out of the daily email", async () => {
         expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
-        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY);
+        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY, "Handled");
         await sendProblemsDigest(NOW);
         expect(sendTemplated).not.toHaveBeenCalled();
+    });
+
+    it.each([["no note", undefined], ["a blank note", "   "]])("refuses to dismiss a failed step with %s, dismissing nothing", async (_what, note) => {
+        expense.stuckItems.mockResolvedValue(stuck(hoursAgo(30)));
+        await expect(dismissProblem({ library: "expense", step: "intake", id: "e1" }, BY, note)).rejects.toMatchObject({ status: 400 });
+        expect(dismissals).toEqual([]);
+        expect(auditCreate).not.toHaveBeenCalled();
+        expect((await getProblems(NOW)).items).toHaveLength(1);
+    });
+
+    describe("an ongoing condition", () => {
+        const QB = { signIn: "quickbooks", reason: null, failingSince: hoursAgo(15 * 24) };
+        const acknowledged = (dismissedAt: Date): Dismissal => ({ library: "sign-in", step: "sign-in refresh", itemId: "quickbooks", failedAt: QB.failingSince, dismissedById: 5, dismissedAt });
+        const nightlyStartedAt = (at: Date | null) => findPreviousRun.mockResolvedValue(at && { startedAt: at });
+
+        beforeEach(() => findSignInFailures.mockResolvedValue([QB]));
+
+        it("is dismissed with no note, recording who acknowledged it", async () => {
+            await dismissProblem({ library: "sign-in", step: "sign-in refresh", id: "quickbooks" }, BY);
+            expect(dismissals).toEqual([{ library: "sign-in", step: "sign-in refresh", itemId: "quickbooks", failedAt: QB.failingSince, dismissedById: 5 }]);
+        });
+
+        it("is hidden from the list until the next daily check, and listed again after it while still true", async () => {
+            dismissals = [acknowledged(hoursAgo(2))];
+            nightlyStartedAt(hoursAgo(10));
+            expect((await getProblems(NOW)).items).toEqual([]);
+
+            nightlyStartedAt(hoursAgo(1));
+            expect((await getProblems(NOW)).items).toEqual([expect.objectContaining({ library: "sign-in", id: "quickbooks", alert: true })]);
+        });
+
+        it("is listed again a day after its acknowledgement when no daily check has run since", async () => {
+            nightlyStartedAt(null);
+            dismissals = [acknowledged(hoursAgo(23))];
+            expect((await getProblems(NOW)).items).toEqual([]);
+            dismissals = [acknowledged(hoursAgo(25))];
+            expect((await getProblems(NOW)).items).toHaveLength(1);
+        });
+
+        it("is in the daily email when acknowledged before that night's run", async () => {
+            dismissals = [acknowledged(hoursAgo(2))];
+            await sendProblemsDigest(NOW);
+            expect(digestCtx().items).toMatch(/^QuickBooks sign-in can't be refreshed/);
+        });
+
+        it("does not come back once fixed", async () => {
+            dismissals = [acknowledged(hoursAgo(2))];
+            findSignInFailures.mockResolvedValue([]);
+            nightlyStartedAt(hoursAgo(1));
+            expect((await getProblems(NOW)).items).toEqual([]);
+            await sendProblemsDigest(NOW);
+            expect(sendTemplated).not.toHaveBeenCalled();
+        });
+
+        it("is acknowledged again once listed again, restamping its dismissal", async () => {
+            const now = new Date();
+            dismissals = [acknowledged(new Date(now.getTime() - 30 * 3600_000))];
+            nightlyStartedAt(new Date(now.getTime() - 3600_000));
+            await dismissProblem({ library: "sign-in", step: "sign-in refresh", id: "quickbooks" }, BY, "Reconnecting tomorrow");
+
+            expect(dismissals).toHaveLength(1);
+            expect(dismissals[0]).toMatchObject({ note: "Reconnecting tomorrow", dismissedById: 5 });
+            expect(dismissals[0].dismissedAt?.getTime()).toBeGreaterThanOrEqual(now.getTime());
+            expect((await getProblems(new Date())).items).toEqual([]);
+            expect(auditCreate).toHaveBeenCalledTimes(1);
+        });
+
+        it("answers 404 while its acknowledgement stands", async () => {
+            dismissals = [acknowledged(new Date())];
+            await expect(dismissProblem({ library: "sign-in", step: "sign-in refresh", id: "quickbooks" }, BY)).rejects.toMatchObject({ status: 404 });
+        });
     });
 });
 
@@ -904,11 +983,11 @@ describe("sendProblemsDigest", () => {
         expect(digestCtx().items).toMatch(/^receipt, mail backlog growing: 4, raised /);
     });
 
-    it("leaves a dismissed mail intake alert out of the email", async () => {
-        receipt.stuckItems.mockResolvedValue([{ id: "4", step: "mail backlog growing", href: "/receipts/mail", failedAt: hoursAgo(1), alert: true, detail: "backlog line" }]);
-        await dismissProblem({ library: "receipt", step: "mail backlog growing", id: "4" }, { userId: 5 });
+    it("emails a mail intake alert acknowledged before tonight's run while the library still lists it", async () => {
+        receipt.stuckItems.mockResolvedValue([{ id: "4", step: "mail backlog growing", href: "/receipts/mail", failedAt: hoursAgo(3), alert: true, detail: "backlog line" }]);
+        dismissals = [{ library: "receipt", step: "mail backlog growing", itemId: "4", failedAt: hoursAgo(3), dismissedById: 5, dismissedAt: hoursAgo(2) }];
         await sendProblemsDigest(NOW);
-        expect(sendTemplated).not.toHaveBeenCalled();
+        expect(digestCtx().items).toBe("backlog line");
     });
 
     it("sends nothing while nothing has been stuck more than a day", async () => {
@@ -971,6 +1050,31 @@ describe("sendProblemsDigest", () => {
         await sendProblemsDigest(NOW);
 
         expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
+    });
+
+    it("sends a scheduled job that has never run once it is late", async () => {
+        jest.mocked(getCronJobStatuses).mockResolvedValue([{ job: "qbo-posting", lastSuccessAt: null, stale: true }]);
+
+        await sendProblemsDigest(NOW);
+
+        expect(digestCtx().items).toBe("Scheduled job qbo-posting: has never run");
+    });
+
+    it("sends the lines about the job schedules themselves", async () => {
+        jest.mocked(cronScheduleProblems).mockReturnValueOnce(["Scheduled job bg-settle: CRON_SCHEDULES schedules it but there is no such route"]);
+
+        await sendProblemsDigest(NOW);
+
+        expect(digestCtx().items).toBe("Scheduled job bg-settle: CRON_SCHEDULES schedules it but there is no such route");
+    });
+
+    it("lists a route with no schedule on the page only, so it alone sends no email", async () => {
+        const line = "Scheduled job post-event: has a route but no schedule in CRON_SCHEDULES";
+        jest.mocked(unscheduledCronRoutes).mockReturnValueOnce([line]);
+
+        await sendProblemsDigest(NOW);
+        expect(sendTemplated).not.toHaveBeenCalled();
+        expect((await getProblems(NOW, { forPage: true })).notices).toContainEqual({ text: line, href: null });
     });
 
     it("counts a job that has not run on time", async () => {

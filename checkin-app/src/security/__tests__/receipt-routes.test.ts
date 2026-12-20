@@ -8,8 +8,8 @@
  *   1. An id-less session is denied on every receipt route: lib/auth resolves
  *      it as unauthenticated, so handler() and fileHandler() both 401 and the
  *      impl never runs; each route's admission gate refuses it too.
- *   2. `their_own` resolves on uploadedByUserId against the session id only;
- *      with no selfId it never holds.
+ *   2. `their_own` resolves on uploadedByUserId or reimburseePersonId against
+ *      the session id only; with no selfId it never holds.
  *
  * Auth runs through the real authenticateRequest; only next-auth's
  * getServerSession is stubbed (jest.setup.js mocks it).
@@ -19,8 +19,8 @@
  *   4. The submitter view never returns donor or reimbursee names, or the
  *      receipt kept in place of one rejected as a copy (another person's
  *      receipt); FINANCE sees both.
- *   5. The receipt file routes serve the uploader's own file and FINANCE's,
- *      and 404 anyone else's; both file columns are file-only.
+ *   5. The receipt file routes serve the uploader's and the reimbursee's own
+ *      file and FINANCE's, and 404 anyone else's; both file columns are file-only.
  *   6. The submitter, shared and file routes admit an adult whose household
  *      membership is ACTIVE, and any role holder or staff account whatever
  *      their age or membership; they refuse an adult with no ACTIVE
@@ -157,10 +157,21 @@ describe('an id-less session is denied', () => {
         const noId = { selfId: undefined } as CallerContext;
         for (const model of ['Receipt', 'ReceiptView', 'ReceiptLineView']) {
             expect(scopesHeld(model, { uploadedByUserId: 7 }, noId).has('their_own')).toBe(false);
-            expect(scopesHeld(model, { uploadedByUserId: undefined }, noId).has('their_own')).toBe(false);
+            expect(scopesHeld(model, { reimburseePersonId: 7 }, noId).has('their_own')).toBe(false);
+            expect(scopesHeld(model, { uploadedByUserId: undefined, reimburseePersonId: undefined }, noId).has('their_own')).toBe(false);
             expect(scopesHeld(model, {}, noId).has('their_own')).toBe(false);
         }
         expect(scopesHeld('ReceiptView', { uploadedByUserId: 7 }, { selfId: 7 } as CallerContext).has('their_own')).toBe(true);
+    });
+
+    it('their_own holds for the uploader and the reimbursee, and for no one else', () => {
+        const row = { uploadedByUserId: 7, reimburseePersonId: 9 };
+        for (const model of ['Receipt', 'ReceiptView', 'ReceiptLineView']) {
+            expect(scopesHeld(model, row, { selfId: 7 } as CallerContext).has('their_own')).toBe(true);
+            expect(scopesHeld(model, row, { selfId: 9 } as CallerContext).has('their_own')).toBe(true);
+            expect(scopesHeld(model, row, { selfId: 8 } as CallerContext).has('their_own')).toBe(false);
+            expect(scopesHeld(model, { uploadedByUserId: 7, reimburseePersonId: null }, { selfId: 8 } as CallerContext).has('their_own')).toBe(false);
+        }
     });
 });
 
@@ -468,6 +479,16 @@ describe('the submitter view', () => {
         }
     });
 
+    it('returns the reimbursee the receipt and its lines, without donor or reimbursee names', () => {
+        const named = { ...row, reimburseePersonId: 9, lineItems: row.lineItems.map(l => ({ ...l, reimburseePersonId: 9 })) };
+        const out = stripValue('ReceiptView', named, own, { selfId: 9 } as CallerContext) as Record<string, unknown>;
+        expect(out).toMatchObject({ id: 'r-1', receiptTotalCents: 6989, reimburseePersonId: 9 });
+        expect(out.lineItems).toEqual(named.lineItems);
+        for (const f of ['reimbursementFor', 'donorFirstName', 'donorLastName', 'donorCompanyName']) {
+            expect(out).not.toHaveProperty(f);
+        }
+    });
+
     it("returns only the public id of another person's receipt", () => {
         const out = stripValue('ReceiptView', row, own, { selfId: 8 } as CallerContext);
         expect(out).toEqual({ id: 'r-1', lineItems: [] });
@@ -557,8 +578,8 @@ describe('receipt file routes', () => {
     const BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
     const RECEIPT_FILE = 'GET /api/receipts/[id]/file';
     const MAIL_FILE = 'GET /api/receipts/mail-items/[id]/file';
-    const file = (uploadedByUserId: number): FileResult => ({
-        row: { id: 'r-1', uploadedByUserId, fileBlob: BYTES },
+    const file = (uploadedByUserId: number, reimburseePersonId: number | null = null): FileResult => ({
+        row: { id: 'r-1', uploadedByUserId, reimburseePersonId, fileBlob: BYTES },
         contentType: 'application/pdf',
     });
     const call = (endpoint: string, result: FileResult) =>
@@ -573,6 +594,13 @@ describe('receipt file routes', () => {
         signIn(7, { isOperations: true });
         expect((await call(RECEIPT_FILE, file(7))).status).toBe(200);
         expect((await call(RECEIPT_FILE, file(8))).status).toBe(404);
+    });
+
+    it("serves the reimbursee the file of a receipt naming them and 404s a third person", async () => {
+        signIn(9, { isOperations: true });
+        expect((await call(RECEIPT_FILE, file(7, 9))).status).toBe(200);
+        signIn(8, { isOperations: true });
+        expect((await call(RECEIPT_FILE, file(7, 9))).status).toBe(404);
     });
 
     it("serves FINANCE and BOARD any receipt's file; a sysadmin only their own", async () => {

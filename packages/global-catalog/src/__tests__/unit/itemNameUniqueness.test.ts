@@ -181,6 +181,17 @@ describeDb("mapping a provisional item", () => {
     expect(await prisma.provisionalItem.findUnique({ where: { id: proposal.id } })).toMatchObject({ status: "pending", resultGtin13: null });
   });
 
+  it("a map racing an archive of its item is refused", async () => {
+    await seedItem(G1, "Widget");
+    const proposal = await pendingProposal("Widget");
+    const result = await racing(
+      (tx) => tx.item.update({ where: { gtin13: G1 }, data: { archivedAt: new Date() } }),
+      () => mapProvisionalToExisting(proposal.id, 1, G1),
+    );
+    expect(result).toMatchObject({ status: "rejected", reason: { status: 400 } });
+    expect(await prisma.provisionalItem.findUnique({ where: { id: proposal.id } })).toMatchObject({ status: "pending", resultGtin13: null });
+  });
+
   it("accepts an active item", async () => {
     await seedItem(G1, "Widget");
     const proposal = await pendingProposal("Widget");

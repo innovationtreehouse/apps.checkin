@@ -18,7 +18,7 @@ It removes two whole fragility classes and cuts disk churn:
   nothing lands on the host disk.
 
 The runtime client stays env-driven — production reads its domain URL var
-(`SHOPIFY_READ_DATABASE_URL`, `MONITORING_DATABASE_URL`, …). That env-read path is guarded
+(`SHOPIFY_READ_DATABASE_URL`, …). That env-read path is guarded
 against drift by each package's `client.construction.test.ts`, so the integration tier can
 build clients explicitly without leaving the wiring untested.
 

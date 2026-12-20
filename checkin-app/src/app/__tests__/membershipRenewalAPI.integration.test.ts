@@ -15,7 +15,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 
 const TAG = 'renewal-test';
@@ -35,7 +35,7 @@ describe('Membership renewal', () => {
         // The guardian is a household lead (drives the 3-yr BG-freshness check).
         const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, householdId: hh.id, email: leadEmail, lastBackgroundCheck: parentBg ?? undefined } });
         await prisma.person.update({ where: { id: parent.id }, data: { isHouseholdLead: true } });
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'ACTIVE' } });
         return { householdId: hh.id, orgMembershipId: m.id, leadEmail, leadId: parent.id };
     }
 
@@ -45,7 +45,7 @@ describe('Membership renewal', () => {
         if (ids.length) {
             const processes = { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] };
             await prisma.backgroundCheckAttestation.deleteMany({ where: { process: processes } });
-            await prisma.orgMembershipProcess.deleteMany({ where: processes });
+            await deleteProcessesWithDependents(fixtureClient, { where: processes });
             await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -83,7 +83,7 @@ describe('Membership renewal', () => {
     afterAll(async () => {
         // Remove every process (and its attestations) this test's global sweeps opened.
         await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { gt: preMaxProcessId } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { gt: preMaxProcessId } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { gt: preMaxProcessId } } });
         await wipe();
         await prisma.membershipYearVariant.deleteMany({ where: { membershipYear: SWEEP_YEAR } });
         if (prevSweepYearRow) await prisma.membershipYearVariant.create({ data: prevSweepYearRow });

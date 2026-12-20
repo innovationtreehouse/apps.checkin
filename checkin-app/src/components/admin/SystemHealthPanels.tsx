@@ -6,7 +6,7 @@ import { Anchor, Badge, Button, Card, Center, Code, Group, List, Loader, Stack, 
 import type { ConfigCheck } from "@/lib/configHealth";
 import { LoadError, showError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
-import { DISMISS_NOTE_MAX, unreadLine } from "@/lib/problemsLines";
+import { dismissLabels, DISMISS_NOTE_MAX, unreadLine } from "@/lib/problemsLines";
 import { mayRetry } from "@/lib/problemsRetryRoles";
 
 type DailyStat = {
@@ -164,7 +164,8 @@ function problemsData({ problems, cronJobs }: ConfigHealthPayload): ProblemsData
  * with a link to its own page (which shows the error) or a line saying what it is and why, when it failed and its Retry and Dismiss buttons, then every scheduled job
  * that has not run on time or whose latest run reported failures (without the run's error text). From GET
  * /api/system-status/config-health; Retry and Retry all POST /api/system-status/problems/retry, Dismiss POST
- * /api/system-status/problems/dismiss, with an optional note asked for after the press. An expired item offers Dismiss only, and so does an alert, whose line is red. An item
+ * /api/system-status/problems/dismiss, with a note asked for after the press: required for a failed step, optional for an alert, which
+ * comes back after the next daily check while still true. A flagged address's button says Mark address good. An expired item offers Dismiss only, and so does an alert, whose line is red. An item
  * Retry dismissed unsent, because it is no longer owed, gets an information line saying why.
  */
 export function ProblemsBox() {
@@ -274,7 +275,7 @@ export function ProblemsBox() {
                 )}
                 {mayRetry(viewer, i) && noting?.key !== itemKey(i) && (
                   <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} onClick={() => setNoting({ key: itemKey(i), note: '' })}>
-                    Dismiss
+                    {dismissLabels(i).button}
                   </Button>
                 )}
               </Group>
@@ -284,13 +285,14 @@ export function ProblemsBox() {
                     size="xs"
                     w={320}
                     aria-label="Dismiss note"
-                    placeholder="Note (optional): why it can be left"
+                    placeholder={i.alert ? 'Note (optional): it comes back after the next daily check while still true' : 'Note: how it was handled'}
+                    required={!i.alert}
                     maxLength={DISMISS_NOTE_MAX}
                     value={noting.note}
                     onChange={(e) => setNoting({ key: itemKey(i), note: e.currentTarget.value })}
                   />
-                  <Button size="compact-xs" color="gray" disabled={busy} loading={dismissing === itemKey(i)} onClick={() => dismiss(i, noting.note)}>
-                    Confirm dismiss
+                  <Button size="compact-xs" color="gray" disabled={busy || (!i.alert && !noting.note.trim())} loading={dismissing === itemKey(i)} onClick={() => dismiss(i, noting.note)}>
+                    {dismissLabels(i).confirm}
                   </Button>
                   <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} onClick={() => setNoting(null)}>
                     Cancel
@@ -335,12 +337,13 @@ const itemKey = (i: StuckItem): string => `${i.library}-${i.step}-${i.id}`;
 function dismissFailure(status: number | null): string {
   if (status === null) return "The server could not be reached. The item is still listed.";
   if (status === 404) return "It is no longer on the Problems list, so there was nothing to dismiss. The list has been refreshed.";
+  if (status === 400) return "A failed step needs a note saying how it was handled. The item is still listed.";
   if (status === 403) return "You may not dismiss items in this step. Only the Board may dismiss it.";
   return `The server answered ${status}. The item is still listed.`;
 }
 
 // Mirrors CronJobStatus in lib/cronRuns.ts (its dates arrive JSON-serialized).
-type CronJob = { job: string; lastSuccessAt: string | null; stale: boolean; lastError?: string; lastErrorAt?: string };
+type CronJob = { job: string; lastSuccessAt: string | null; stale: boolean | null; lastError?: string; lastErrorAt?: string };
 
 /** "3 hours ago" / "2 days ago" — coarse on purpose; the exact stamp is the title text. */
 function timeAgo(iso: string): string {
@@ -663,36 +666,6 @@ export function BadgeScanChart() {
         <SvgLineChart data={stats} />
       ) : (
         <Center py="xl"><Text c="red">Failed to load metrics.</Text></Center>
-      )}
-    </Card>
-  );
-}
-
-/** How many member households have no lead with an email, and unfinished programs a leader with none. */
-export function LeadEmailBox() {
-  const { data, error, reload } = useLoad<{ leadEmail?: { households: number; programs: number } }>("/api/system-status/health");
-  const counts = data?.leadEmail;
-  const row = (label: string, n: number) => (
-    <List.Item>
-      <Group justify="space-between">
-        <span>{label}</span>
-        <Text c={n === 0 ? "green" : "red"} fw={700}>{n}</Text>
-      </Group>
-    </List.Item>
-  );
-
-  return (
-    <Card withBorder radius="md" padding="lg">
-      <Title order={4} mb="md">Leads without an email</Title>
-      {error ? (
-        <LoadError what="lead email counts" message={error} onRetry={reload} />
-      ) : !counts ? (
-        <Text c="dimmed">Counting…</Text>
-      ) : (
-        <List spacing="xs" listStyleType="none">
-          {row("Member households with no lead who has an email", counts.households)}
-          {row("Unfinished programs whose leader has no email", counts.programs)}
-        </List>
       )}
     </Card>
   );

@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { canReviewBackgroundChecks, eligibleReviewProcessIds } from "@/lib/membership/review";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 export interface MembershipNotifications {
     /** Applications this background-check reviewer may currently attest. */
@@ -31,8 +32,8 @@ export async function getMembershipNotifications(user: {
     isBoardMember?: boolean;
 }): Promise<MembershipNotifications> {
     const pendingReviews = canReviewBackgroundChecks(user) ? (await eligibleReviewProcessIds(user.id)).length : 0;
-    const forBoard = !!(user.isSysadmin || user.isBoardMember);
-    const blocked = forBoard ? await prisma.orgMembershipProcess.count({ where: { status: "BLOCKED" } }) : 0;
+    const isSysAdminOrBoard = hasAnyRole(user, SYSADMIN_OR_BOARD);
+    const blocked = isSysAdminOrBoard ? await prisma.orgMembershipProcess.count({ where: { status: "BLOCKED" } }) : 0;
     const openPaymentExceptions = await openPaymentProblems(user);
     return { pendingReviews, blocked, openPaymentExceptions };
 }

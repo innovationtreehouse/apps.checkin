@@ -38,6 +38,10 @@ const base = {
   donorLastName: "Giver",
   donorCompanyName: null,
   donorReplacedAt: null,
+  donorEmail: "sam@example.org",
+  donorNoEmail: false,
+  letterState: "sent",
+  letterFailureReason: null,
   replayConflictAt: null,
   outcome: "ACCEPTED",
   decidedAt: "2026-10-03T12:00:00.000Z",
@@ -268,5 +272,41 @@ describe("a gift's capital review", () => {
     mockGift = review;
     wrap(<ManualGiftPage />);
     expect(screen.getByText("Waiting on finance's capital review.")).toBeInTheDocument();
+  });
+});
+
+describe("donor letter panel", () => {
+  beforeEach(() => {
+    mockApi.mockReset().mockResolvedValue({});
+    mockCanWrite = true;
+  });
+
+  it("shows the address and the letter's state, and finance corrects the address", async () => {
+    mockGift = manual;
+    wrap(<ManualGiftPage />);
+    expect(screen.getByText("Donor's email: sam@example.org")).toBeInTheDocument();
+    expect(screen.getByText("Sent")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Donor has no email/)).not.toBeInTheDocument();
+    const set = screen.getByRole("button", { name: "Set donor email" });
+    expect(set).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Correct the donor's email", { exact: false }), { target: { value: "Sam@Example.org" } });
+    fireEvent.click(set);
+    await waitFor(() => expect(mockApi).toHaveBeenCalled());
+    const [path, init] = mockApi.mock.calls[0] as [string, { body: string }];
+    expect(path).toBe("/in-kind/manual/4/donor-email");
+    expect(JSON.parse(init.body)).toEqual({ email: "Sam@Example.org" });
+  });
+
+  it("offers no edit once the no-email box is ticked", () => {
+    mockGift = { ...manual, donorEmail: null, donorNoEmail: true, letterState: "not_owed" };
+    wrap(<ManualGiftPage />);
+    expect(screen.getByText(/Not owed/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set donor email" })).not.toBeInTheDocument();
+  });
+
+  it("offers the box on a gift's first entry", () => {
+    mockGift = { ...manual, donorEmail: null, donorNoEmail: false, letterState: null };
+    wrap(<ManualGiftPage />);
+    expect(screen.getByLabelText(/Donor has no email/)).toBeInTheDocument();
   });
 });

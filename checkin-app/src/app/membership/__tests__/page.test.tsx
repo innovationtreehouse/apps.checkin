@@ -16,7 +16,7 @@ import { UnsavedChangesProvider } from "@/components/UnsavedChangesProvider";
 import { notifications } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, setSession, setCheckinEnv, resetRtl } from "@/test-helpers/rtl";
 import { jsonBody } from "@/test-helpers/jsonBody";
-import { invalidateLoads } from "@checkin/component-ui";
+import { invalidateLoads, NETWORK_FAILURE_TEXT } from "@checkin/component-ui";
 import { settleAfter } from "@/test-helpers/settle";
 import MembershipPage from "../page";
 
@@ -1030,7 +1030,7 @@ describe("membership page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Sign your membership agreement/ }));
 
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Network error.", autoClose: false })));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: NETWORK_FAILURE_TEXT, autoClose: false })));
   });
 
   // ── startApplication failures ─────────────────────────────────────────────
@@ -1059,7 +1059,7 @@ describe("membership page", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Start application" }));
 
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Network error.", autoClose: false })));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: NETWORK_FAILURE_TEXT, autoClose: false })));
   });
 
   // ── save() failures + warnings branches ──────────────────────────────────
@@ -1115,7 +1115,7 @@ describe("membership page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save progress" }));
 
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Network error.", autoClose: false })));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: NETWORK_FAILURE_TEXT, autoClose: false })));
   });
 
   it("surfaces save warnings for parts of the update the server rejected", async () => {
@@ -1326,7 +1326,7 @@ describe("membership page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Submit & continue" }));
 
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Network error.", autoClose: false })));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: NETWORK_FAILURE_TEXT, autoClose: false })));
   });
 
   // ── renew() failures ──────────────────────────────────────────────────────
@@ -1357,7 +1357,7 @@ describe("membership page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Renew now" }));
 
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Network error.", autoClose: false })));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: NETWORK_FAILURE_TEXT, autoClose: false })));
   });
 
   // ── hydrate() with a prefilled secondary parent + children ───────────────

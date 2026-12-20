@@ -74,7 +74,7 @@ export default function Home() {
 
 
   const user = session?.user;
-  const isPrivileged = !!user?.isSysadmin || !!user?.isKeyholder;
+  const isSysAdminOrKeyholder = !!user?.isSysadmin || !!user?.isKeyholder;
 
   return (
     <Container size="sm" py="xl">
@@ -150,7 +150,7 @@ export default function Home() {
               )}
 
               {/* Board Directory Button for Keyholders/Admins */}
-              {isPrivileged && (
+              {isSysAdminOrKeyholder && (
                 <>
                   <Button
                     variant="default"

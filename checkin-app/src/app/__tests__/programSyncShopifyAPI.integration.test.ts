@@ -23,6 +23,7 @@ import { POST } from '@/app/api/programs/[id]/sync-shopify/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -78,7 +79,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: `Broken Prog ${TAG} ${Math.round(performance.now())}`,
+                ...fixtureProgramName(`Broken Prog ${TAG} ${Math.round(performance.now())}`),
                 phase: 'RUNNING',
                 orgMemberPriceCents: 5000,
                 nonOrgMemberPriceCents: 7500,
@@ -187,7 +188,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: `Pre-claimant Prog ${TAG}`,
+                ...fixtureProgramName(`Pre-claimant Prog ${TAG}`),
                 phase: 'RUNNING',
                 orgMemberPriceCents: 5000,
                 nonOrgMemberPriceCents: 7500,
@@ -215,7 +216,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: `Configured Prog ${TAG}`,
+                ...fixtureProgramName(`Configured Prog ${TAG}`),
                 phase: 'RUNNING',
                 orgMemberPriceCents: 5000,
                 nonOrgMemberPriceCents: 7500,

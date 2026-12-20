@@ -12,6 +12,7 @@ import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
 
@@ -67,7 +68,7 @@ describe('program lead assignment refuses self and own household', () => {
         householdIds.push(outsider.householdId);
 
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, name: `${TAG} existing`, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: outsiderId },
+            data: { appliesToYear: 2026, ...fixtureProgramName(`${TAG} existing`), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: outsiderId },
         });
         programId = program.id;
     });

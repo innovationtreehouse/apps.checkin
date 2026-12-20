@@ -505,6 +505,33 @@ class TestKioskClose(unittest.TestCase):
         self.assertIn("Scan again to close", events[-1]["html"])
         self.assertEqual(events[-1]["countdown"], FORCE_CLOSE_CONFIRM_SECONDS)
 
+    def test_keyholder_shown_with_others_is_prompted_whatever_the_ack(self):
+        for body in ({"type": "parked", "message": "Recorded for review."},
+                     {"type": "checkout", "participant": {"id": 9, "name": "Kim"}}):
+            with self.subTest(reply=body["type"]):
+                state = self._state()
+                events = []
+                state.push_event = events.append
+
+                handle_scan(self._backend(body), state, Outbox(":memory:"), 9)
+
+                self.assertEqual(state.local_close_participant, 9, "the close is offered")
+                self.assertIn("Kim", events[-1]["html"])
+                self.assertIn("Scan again to close", events[-1]["html"])
+
+    def test_keyholder_shown_alone_is_not_prompted_on_a_parked_reply(self):
+        roster = {"attendance": [{"participant": {"id": 9, "name": "Kim", "isKeyholder": True}}],
+                  "counts": {"total": 1}}
+        state = self._state(roster=roster)
+        events = []
+        state.push_event = events.append
+
+        handle_scan(self._backend({"type": "parked", "message": "Recorded for review."}), state,
+                    Outbox(":memory:"), 9)
+
+        self.assertIsNone(state.local_close_participant)
+        self.assertNotIn("Scan again to close", events[-1]["html"])
+
     def test_second_scan_of_the_same_badge_closes_as_out(self):
         state = self._state()
         events = []
@@ -1307,6 +1334,7 @@ class TestRepeatReadFilter(unittest.TestCase):
 
     def test_banner_cleared_after_close_completes(self):
         self.state.arm_local_close(9, 15, "<div>prompt</div>")
+        self.now += REPEAT_READ_SECONDS
         self.assertTrue(self.state.take_local_close(9))
         self.assertIsNone(self.state.local_close_banner)
         self.assertIsNone(self.state.slide_close(9))
@@ -1500,6 +1528,87 @@ class TestCloseWait(unittest.TestCase):
         self.now += REPEAT_READ_SECONDS + 1
         handle_scan(backend, self.state, self.outbox, 9)
         self.assertEqual(backend.post_scan.call_args.kwargs["close"], "confirmed")
+
+    def _slow_online(self, post_seconds, roster_seconds=5.0):
+        """An online backend: the POST takes post_seconds, then the prompt is
+        pushed, then the roster GET blocks for roster_seconds."""
+        backend = Mock(attendance_path="/api/attendance")
+
+        def post_scan(*args, **kwargs):
+            self.now += post_seconds
+            return {"type": "checkout", "participant": {"id": 9}}, 200, None
+
+        def get_attendance():
+            self.now += roster_seconds
+            return {}, 503
+        backend.post_scan.side_effect = post_scan
+        backend.get_attendance.side_effect = get_attendance
+        return backend
+
+    def _assert_nothing_closed(self, backend):
+        self.assertEqual(backend.post_scan.call_count, 1)
+        self.assertEqual(self.state.local_close_participant, 9, "the prompt stays armed")
+        self.assertIn(5, self.state.present_ids, "no one else departed")
+
+    def test_a_second_read_during_the_grey_wait_behind_the_roster_get_does_not_close(self):
+        backend = self._slow_online(post_seconds=1.0)       # prompt pushed at +1 s, grey until +3 s
+        read_at = self.now
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at)
+        self.assertGreater(self.now, read_at + REPEAT_READ_SECONDS + 1, "handled after the wait ended")
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at + 2.5)
+        self._assert_nothing_closed(backend)
+
+    def test_a_read_in_the_wait_handled_after_it_ended_slides_and_does_not_close(self):
+        handle_scan(self._offline(), self.state, self.outbox, 9)   # prompt pushed now, grey for 2 s
+        read_at = self.now + 1.0
+        self.now += REPEAT_READ_SECONDS + 3
+        handle_scan(self._offline(), self.state, self.outbox, 9, read_at=read_at)
+        self.assertEqual(self._closes(), [None])
+        self.assertIn("wait", self.events[-1], "the grey wait restarts on screen")
+        self.assertEqual(self.state.local_close_wait_until, self.now + REPEAT_READ_SECONDS,
+                         "restarted from when the screen shows it")
+
+    def test_a_read_while_the_amber_banner_shows_closes(self):
+        handle_scan(self._offline(), self.state, self.outbox, 9)
+        read_at = self.now + REPEAT_READ_SECONDS + 5
+        self.now += REPEAT_READ_SECONDS + FORCE_CLOSE_CONFIRM_SECONDS + 3   # handled after the deadline
+        handle_scan(self._offline(), self.state, self.outbox, 9, read_at=read_at)
+        self.assertEqual(self._closes(), [None, "confirmed"])
+
+    def test_a_read_before_the_prompt_was_pushed_never_closes(self):
+        backend = self._slow_online(post_seconds=3.0)       # prompt pushed at +3 s
+        read_at = self.now
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at)
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at + 2.5)
+        self._assert_nothing_closed(backend)
+
+    def test_a_tap_read_in_the_countdown_closes_behind_a_later_restart(self):
+        backend = self._slow_online(post_seconds=1.0, roster_seconds=10.0)   # grey 1-3 s, amber from 3 s
+        read_at = self.now
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at)
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at + 2.5)  # held, handled at 11 s
+        self.assertEqual(self.state.local_close_wait_until, read_at + 13, "restarted when handled")
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at + 5)    # tap while amber showed
+        self.assertEqual(backend.post_scan.call_args.kwargs["close"], "confirmed")
+
+    def test_a_read_in_the_restarted_wait_still_restarts(self):
+        backend = self._slow_online(post_seconds=1.0, roster_seconds=10.0)
+        read_at = self.now
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at)
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at + 2.5)  # restart at 11 s
+        self.now += 0.5
+        handle_scan(backend, self.state, self.outbox, 9, read_at=self.now)       # grey again
+        self._assert_nothing_closed(backend)
+        self.assertEqual(self.state.local_close_wait_until, self.now + REPEAT_READ_SECONDS)
+
+    def test_a_read_after_the_deadline_is_an_ordinary_scan(self):
+        handle_scan(self._offline(), self.state, self.outbox, 9)
+        read_at = self.now + REPEAT_READ_SECONDS + FORCE_CLOSE_CONFIRM_SECONDS + 0.5
+        self.now = read_at
+        handle_scan(self._offline(), self.state, self.outbox, 9, read_at=read_at)
+        rows = self.outbox.pending_rows()
+        self.assertEqual([(r[5], r[8]) for r in rows], [("OUT", None), ("IN", None)])
+        self.assertIsNone(self.state.local_close_participant)
 
     def test_the_wait_banner_carries_the_two_deep_warning_and_escapes_names(self):
         wait = _close_prompt_html("<b>Kim</b>", ["<i>Sam</i>"], TWO_DEEP_CLOSE_WARNING, waiting=True)

@@ -59,7 +59,8 @@ import { adjustProgramInventory } from "@/lib/shopify/stock";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
-import { deleteMembershipsWithDependents } from "@/test-helpers/membershipCleanup";
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
+import { fixtureProgramName } from '@/test-helpers/programName';
 const TAG = "reconcile-matrix-test";
 // A membership variant id the board has configured; the mirror copies it onto order lines.
 const MEMBERSHIP_VARIANT = "variant-normal-1";
@@ -121,7 +122,7 @@ async function makeApplicant(opts: {
         data: { email: opts.email, name: `Lead ${opts.email}`, isHouseholdLead: true, householdId: hh.id },
     });
     const m = await fixtureClient.orgMembership.create({
-        data: { householdId: hh.id, status: opts.household ?? (opts.status === "ACTIVE" ? "ACTIVE" : "NONE"), isVolunteerFamily: !!opts.isVolunteerFamily },
+        data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: opts.household ?? (opts.status === "ACTIVE" ? "ACTIVE" : "NONE"), isVolunteerFamily: !!opts.isVolunteerFamily },
     });
     const proc = await prisma.orgMembershipProcess.create({
         data: {
@@ -162,11 +163,11 @@ async function makeProgramEnrollment(opts: {
         data: { email: opts.email, name: `Lead ${opts.email}`, isHouseholdLead: true, householdId: hh.id },
     });
     if (opts.membership) {
-        await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: opts.membership } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: opts.membership } });
     }
     const variantId = `variant-prg-${opts.email}`;
     const program = await prisma.program.create({
-        data: { appliesToYear: 2026, name: `Program ${TAG} ${opts.email}`, startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
+        data: { appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG} ${opts.email}`), startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
     });
     await fixtureClient.programParticipant.create({
         data: { programId: program.id, personId: person.id, status: opts.status, shopifyOrderId: opts.shopifyOrderId ?? null },
@@ -211,7 +212,7 @@ afterAll(async () => {
         const procs = await prisma.orgMembershipProcess.findMany({ where: { orgMembership: { householdId: { in: ids } } }, select: { id: true } });
         await prisma.paymentException.deleteMany({ where: { processId: { in: procs.map((p) => p.id) } } });
         await prisma.auditLog.deleteMany({ where: { tableName: "OrgMembershipProcess", affectedEntityId: { in: procs.map((p) => p.id) } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     }
 

@@ -5,7 +5,7 @@ import { Button, Group, Modal, Paper, Stack, Switch, Text, Textarea, TextInput }
 import type { EditForm, PersonRow } from "./participants";
 
 export function EditPersonModal({
-  opened, onClose, person, form, setForm, canEditEmail, isStaff, saving, onSubmit,
+  opened, onClose, person, form, setForm, canEditEmail, isSysAdminOrBoard, saving, onSubmit,
   openingAgreement, onOpenAgreement, onEditHousehold, onMoveHousehold,
 }: {
   opened: boolean;
@@ -14,7 +14,7 @@ export function EditPersonModal({
   form: EditForm;
   setForm: Dispatch<SetStateAction<EditForm>>;
   canEditEmail: boolean;
-  isStaff: boolean;
+  isSysAdminOrBoard: boolean;
   saving: boolean;
   onSubmit: (e: React.FormEvent) => void;
   openingAgreement: boolean;
@@ -58,7 +58,7 @@ export function EditPersonModal({
               onChange={(e) => { const checked = e.currentTarget.checked; setForm(f => ({ ...f, isDeclaredAdult: checked })); }}
             />
           )}
-          {isStaff && (
+          {isSysAdminOrBoard && (
             <Group>
               <Button type="button" size="xs" variant="light" loading={openingAgreement} disabled={openingAgreement} onClick={onOpenAgreement}>
                 Open individual agreement

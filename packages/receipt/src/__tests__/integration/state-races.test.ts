@@ -26,7 +26,7 @@ async function receiptIn(state: ReceiptState, detail: Prisma.ReceiptDetailUnchec
   return r.id;
 }
 
-const setState = (id: string, state: string) => Prisma.sql`UPDATE receipt_details SET state = ${state} WHERE id = ${id}`;
+const setState = (id: string, state: string) => Prisma.sql`UPDATE receipt_details SET state = ${state}, stage = ${state}::receipt_state WHERE id = ${id}`;
 
 /**
  * Runs `action` while another transaction holds `statements` uncommitted, and commits them once
@@ -190,7 +190,7 @@ describeDb("an edit queued behind another reads the row under the lock", () => {
   it("reimbursement and in-kind stay exclusive when each commits while the other waits", async () => {
     const reimbursed = await receiptIn("submitter_review");
     const toInKind = await racing([touch(reimbursed), Prisma.sql`UPDATE receipts SET needs_reimbursement = true WHERE id = ${reimbursed}`], () =>
-      receiptService.setInKind(reimbursed, { isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } }),
+      receiptService.setInKind(reimbursed, { isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } }),
     );
     expect(toInKind).toMatchObject({ status: "rejected", reason: { status: 400 } });
 
@@ -244,7 +244,7 @@ describeDb("an edit racing the freeze", () => {
     expect(result).toMatchObject({ status: "rejected", reason: { status: 400 } });
     const after = await snapshot(id);
     expect(after.lines).toEqual(before.lines);
-    expect({ ...after.detail, state: "submitter_review" }).toEqual(before.detail);
+    expect({ ...after.detail, state: "submitter_review", stage: "submitter_review" }).toEqual(before.detail);
     expect(after.receipt).toEqual(before.receipt);
   });
 });

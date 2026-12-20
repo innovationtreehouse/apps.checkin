@@ -182,7 +182,12 @@ record, or an account of another type, is reported for a person to fix in QuickB
 again whenever the reset reports a Class or account it cannot find. It refuses unless
 `QBO_ENVIRONMENT=sandbox`, the token file's realm equals `QBO_SANDBOX_REALM_ALLOWED`, and
 `QBO_CLIENT_ID` equals `QBO_DEV_CLIENT_ID`. Classes and accounts carry no test marker, so the client
-creates them only through the sandbox API.
+creates them only through the sandbox API. Names match as QuickBooks matches them: ignoring case,
+repeated spaces and the ` (deleted)` an inactive record is renamed with.
+
+On dev, the **Run a dev setup script** workflow (`.github/workflows/dev-setup.yml`, `sandbox-setup`)
+runs the same setup in the dev app's task as `checkin-app/scripts/dev-sandbox-setup.ts`, with the
+refresher Lambda's token in place of the token file; the guard checks the keys that token came from.
 
 ## Notes
 

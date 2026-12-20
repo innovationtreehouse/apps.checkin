@@ -12,6 +12,7 @@ const facts = (over: Partial<Omit<ReasonFacts, "expense">> & { expense?: Partial
   heldLines: 0,
   boardApprovalNeeded: false,
   signerHeld: false,
+  submitterHeld: false,
   lastPostError: null,
   reimburseeVendorLinked: null,
   openReviews: [],

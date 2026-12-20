@@ -8,6 +8,7 @@ import { recordPaymentException, type PaymentExceptionNotice } from "@/lib/finan
 import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
+import { PAYMENT_BASIS_AUDITED_STATUSES } from "@/lib/membership/lifecycle";
 import { isPaid } from "@/lib/finance/reconcile/orderStatus";
 import { explain } from "@/lib/finance/reconcile/reasons";
 
@@ -92,8 +93,8 @@ async function trackMembership(tx: TxClient, processId: number): Promise<Payment
         select: { status: true, kind: true, shopifyOrderId: true, manualPaymentById: true },
     });
     if (!p) throw new ApiResponseError(404, "Membership process not found");
-    // Only the population the audit sweeps: ACTIVE/PENDING_BG_CLEARANCE, INITIAL/RENEWAL.
-    const swept = (p.status === "ACTIVE" || p.status === "PENDING_BG_CLEARANCE") && (p.kind === "INITIAL" || p.kind === "RENEWAL");
+    // Only the population the audit sweeps: the audited steps, INITIAL/RENEWAL.
+    const swept = PAYMENT_BASIS_AUDITED_STATUSES.includes(p.status) && (p.kind === "INITIAL" || p.kind === "RENEWAL");
     if (!swept) throw new ApiResponseError(409, "Not an active membership activation");
     // Two distinct gaps, two distinct kinds: an order recorded-but-absent from the
     // mirror is PAYMENT_UNVERIFIABLE (a payment IS on record, just unverifiable);
@@ -105,12 +106,6 @@ async function trackMembership(tx: TxClient, processId: number): Promise<Payment
         return recordPaymentException(tx, "PAYMENT_UNVERIFIABLE", { processId, reason: unverifiable(p.shopifyOrderId) });
     }
     if (p.manualPaymentById != null) throw new ApiResponseError(409, "Membership is no longer a gap (payment recorded manually since the audit)");
-    // ponytail: for the null-order kinds the @@unique(kind, shopifyOrderId) index does
-    // NOT dedup (NULLs are distinct — no NULLS NOT DISTINCT), so two *concurrent*
-    // clicks on the same row could create two ACTIVE_WITHOUT_PAYMENT rows.
-    // recordPaymentException's app-level findFirst guards the real case (sequential
-    // human clicks). Ceiling: a partial unique index with NULLS NOT DISTINCT would
-    // close the race — deferred, it needs a migration and P3 ships none.
     return recordPaymentException(tx, "ACTIVE_WITHOUT_PAYMENT", { processId, reason: NO_PAYMENT_ON_RECORD });
 }
 
@@ -130,12 +125,6 @@ async function trackEnrollment(tx: TxClient, programId: number, personId: number
         return recordPaymentException(tx, "PAYMENT_UNVERIFIABLE", { programId, personId, reason: unverifiable(e.shopifyOrderId) });
     }
     if (e.wasOrgMemberAtApproval != null) throw new ApiResponseError(409, "Enrollment is no longer a gap (scholarship-approved since the audit)");
-    // ponytail: for the null-order kinds the @@unique(kind, shopifyOrderId) index does
-    // NOT dedup (NULLs are distinct — no NULLS NOT DISTINCT), so two *concurrent*
-    // clicks on the same row could create two ACTIVE_WITHOUT_PAYMENT rows.
-    // recordPaymentException's app-level findFirst guards the real case (sequential
-    // human clicks). Ceiling: a partial unique index with NULLS NOT DISTINCT would
-    // close the race — deferred, it needs a migration and P3 ships none.
     return recordPaymentException(tx, "ACTIVE_WITHOUT_PAYMENT", { programId, personId, reason: NO_PAYMENT_ON_RECORD });
 }
 

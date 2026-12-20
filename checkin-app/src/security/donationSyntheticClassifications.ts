@@ -43,8 +43,14 @@
  * without a receipt, its inventory source key, when its goods loaded, and why
  * the last load failed, whether it met a capital threshold at accept (null
  * until then), and why its capital asset registration last failed
- * (`capitalLastError`, null unless stuck). The donor fields are `pii`;
- * `capitalLastError` keeps its column's `personal` tier; the rest are `internal`.
+ * (`capitalLastError`, null unless stuck), the donor's email or the box that
+ * says the donor has none and wants no gift receipt (`donorNoEmail`), and the
+ * donor letter's state (`letterState`: not owed, waiting for the EIN, sending,
+ * sent, stuck or dismissed) with why it is stuck (`letterFailureReason`, null
+ * unless stuck). The donor fields, `donorEmail` included, are `pii`;
+ * `capitalLastError` keeps its column's `personal` tier, and
+ * `letterFailureReason`, an error's text, has that tier too; the rest are
+ * `internal`.
  *
  * InKindGiftDetailLineView — one line of that gift: item and its description,
  * quantity, the value finance set, the value ops suggested, the QuickBooks
@@ -56,6 +62,10 @@
  * InKindGiftEventView — one row of that gift's history: the event, who acted
  * and when, and its payload, all `internal`. In-kind event payloads carry
  * counts, totals, outcomes and bucket ids, never a donor field.
+ *
+ * InKindDonorEmailResult — the reply to finance correcting a gift donor's
+ * email: which gift, its source, and the donor letter's state, all `internal`.
+ * It carries no donor, the address included.
  *
  * ManualInKindRecordResult — the reply to recording a no-receipt in-kind
  * donation: its id and whether its goods loaded into inventory, both `internal`.
@@ -174,6 +184,10 @@ export const classifications = {
     inventoryLoadFailureReason: "internal",
     capitalReviewNeeded: "internal",
     capitalLastError: "personal",
+    donorEmail: "pii",
+    donorNoEmail: "internal",
+    letterState: "internal",
+    letterFailureReason: "personal",
   },
   InKindGiftDetailLineView: {
     id: "internal",
@@ -195,6 +209,11 @@ export const classifications = {
     actorUsername: "internal",
     occurredAt: "internal",
     payload: "internal",
+  },
+  InKindDonorEmailResult: {
+    id: "internal",
+    source: "internal",
+    letterState: "internal",
   },
   ManualInKindRecordResult: {
     id: "internal",
@@ -222,6 +241,6 @@ export const marks = {
   InKindDecisionView: ["totalValueCents"],
   InKindBucketGiftView: ["totalValueCents"],
   InKindBucketGiftLineView: ["valueCents"],
-  InKindGiftDetailView: ["receiptTotalCents", "totalValueCents", "donorFirstName", "donorLastName", "donorCompanyName"],
+  InKindGiftDetailView: ["receiptTotalCents", "totalValueCents", "donorFirstName", "donorLastName", "donorCompanyName", "donorEmail"],
   InKindGiftDetailLineView: ["valueCents", "suggestedValueCents"],
 } as const;

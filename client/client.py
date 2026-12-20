@@ -348,6 +348,7 @@ class AttendanceState:
         self.local_close_wait_until = 0.0  # monotonic clock, end of the wait before the countdown
         self.local_close_deadline = 0.0  # monotonic clock, end of that countdown
         self.local_close_banner = None   # (html, seconds, wait_html) re-shown when that window slides
+        self.local_close_shown = (0.0, 0.0)  # monotonic span the countdown showed before its last restart
         self.last_read = {}          # participant id -> monotonic time of its last read
         self.scan_protocol = 1       # server-advertised scan generation; drain holds below ours
         self.last_browser_seen = time.monotonic()
@@ -446,8 +447,9 @@ class AttendanceState:
 
     def arm_local_close(self, participant_id, seconds, banner_html=None, wait_html=None):
         """Arm the close prompt for this keyholder: a wait of REPEAT_READ_SECONDS,
-        then the countdown. A scan of the SAME badge after the wait and within
-        the countdown closes the building. Returns the banner event to show."""
+        then the countdown, both timed from now. A read of the SAME badge taken
+        within the countdown closes the building. Returns the banner event to
+        show; the caller pushes it at once, before any blocking call."""
         try:
             pid = int(participant_id)
         except (TypeError, ValueError):
@@ -455,11 +457,15 @@ class AttendanceState:
         with self.lock:
             self.local_close_participant = pid
             self.local_close_banner = (banner_html, seconds, wait_html)
+            self.local_close_shown = (0.0, 0.0)
             return self._restart_close_window(time.monotonic())
 
     def _restart_close_window(self, now):
-        """Caller holds the lock. Starts the wait, then the countdown, from now."""
+        """Caller holds the lock. Starts the wait, then the countdown, from now,
+        and keeps the span the replaced countdown showed, if it showed."""
         banner_html, seconds, wait_html = self.local_close_banner
+        if self.local_close_wait_until < now:
+            self.local_close_shown = (self.local_close_wait_until, min(self.local_close_deadline, now))
         self.local_close_wait_until = now + REPEAT_READ_SECONDS
         self.local_close_deadline = self.local_close_wait_until + seconds
         if not banner_html:
@@ -468,41 +474,57 @@ class AttendanceState:
             return {"html": wait_html, "wait": REPEAT_READ_SECONDS, "then": banner_html, "countdown": seconds}
         return {"html": banner_html, "countdown": seconds}
 
-    def in_close_wait(self, participant_id):
-        """True while this badge's close prompt is still in its wait: a read now
-        is the badge still on the reader, never the second badge."""
+    def in_close_wait(self, participant_id, read_at=None):
+        """True for a read of this badge taken before its close prompt's
+        countdown showed: during the wait, or before the prompt was pushed. It
+        is the badge still on the reader, never the second badge. Judged by
+        read time (monotonic, default now), as is_repeat_read is."""
         pid = int(participant_id)
+        read_at = time.monotonic() if read_at is None else read_at
         with self.lock:
-            return self.local_close_participant == pid and time.monotonic() < self.local_close_wait_until
+            return (self.local_close_participant == pid and read_at < self.local_close_wait_until
+                    and not self._countdown_showed_at(read_at))
 
-    def slide_close(self, participant_id):
-        """A held badge's read: restart its live close prompt, wait first, from
-        this read. Returns the banner event that restarts it on screen, or None
-        when no close is armed for this badge."""
+    def _countdown_showed_at(self, read_at):
+        """Caller holds the lock. True if a countdown of this prompt showed at
+        read_at: the live one, or the one a later restart replaced."""
+        start, end = self.local_close_shown
+        return (self.local_close_wait_until <= read_at < self.local_close_deadline
+                or start <= read_at < end)
+
+    def slide_close(self, participant_id, read_at=None):
+        """A held badge's read: restart its close prompt, wait first. Returns
+        the banner event that restarts it on screen, or None when no close was
+        live for this badge at read time. The restarted window starts now,
+        when that event is pushed, so it never opens before the screen shows it."""
         pid = int(participant_id)
         now = time.monotonic()
+        read_at = now if read_at is None else read_at
         with self.lock:
-            if now >= self.local_close_deadline:
+            if read_at >= self.local_close_deadline:
                 self.local_close_banner = None
             if self.local_close_participant != pid or self.local_close_banner is None:
                 return None
             return self._restart_close_window(now)
 
-    def take_local_close(self, participant_id):
-        """True iff the close prompt is live for THIS badge. Any scan ends the
-        prompt: another badge means the keyholder just left, and that badge is
-        then handled as an ordinary scan."""
+    def take_local_close(self, participant_id, read_at=None):
+        """True iff this badge was read while its close prompt's countdown
+        showed (read time, monotonic, default now). Any scan ends the prompt:
+        another badge means the keyholder just left, and that badge is then
+        handled as an ordinary scan."""
         try:
             pid = int(participant_id)
         except (TypeError, ValueError):
             pid = None
+        read_at = time.monotonic() if read_at is None else read_at
         with self.lock:
-            live = time.monotonic() < self.local_close_deadline
+            live = self._countdown_showed_at(read_at)
             mine = live and pid is not None and self.local_close_participant == pid
             self.local_close_participant = None
             self.local_close_wait_until = 0.0
             self.local_close_deadline = 0.0
             self.local_close_banner = None
+            self.local_close_shown = (0.0, 0.0)
             return mine
 
     def is_repeat_read(self, participant_id, read_at=None):
@@ -777,7 +799,7 @@ def _roster_counts(visits, prior):
 
 
 def _overlay_pending(present, pending, arrivals=None):
-    """Apply undelivered scans (outbox.pending_rows(), scanned_at ASC) to a
+    """Apply undelivered scans (outbox.pending_rows(), in read order) to a
     presence set: the last intent per person wins. `arrivals` collects each
     queued IN's scan time."""
     for row in pending:
@@ -1550,12 +1572,12 @@ def handle_scan(backend, state, outbox, participant_id, read_at=None):
         log.warning(f"Rejected malformed scan: {participant_id!r}")
         state.push_event({"html": BADGE_NOT_READ_HTML})
         return
-    if state.is_repeat_read(participant_id, read_at) or state.in_close_wait(participant_id):
+    if state.is_repeat_read(participant_id, read_at) or state.in_close_wait(participant_id, read_at):
         # One scan, filtered before it is queued or sent, so online and offline
         # agree: a double-read never toggles back nor confirms a close. A held
         # badge restarts its own close prompt, wait first, from its last read.
         log.info(f"Ignored repeat read of {participant_id}")
-        slid = state.slide_close(participant_id)
+        slid = state.slide_close(participant_id, read_at)
         if slid:
             state.push_event(slid)
         return
@@ -1570,7 +1592,7 @@ def handle_scan(backend, state, outbox, participant_id, read_at=None):
     # The kiosk decides a close from what it shows; the server records it as
     # given. A live prompt for THIS badge makes this scan the close; any scan
     # ends the prompt, so another badge is handled as an ordinary scan.
-    close = "confirmed" if state.take_local_close(participant_id) else None
+    close = "confirmed" if state.take_local_close(participant_id, read_at) else None
     others = []
     if close:
         intent = "OUT"
@@ -1681,8 +1703,11 @@ def handle_scan(backend, state, outbox, participant_id, read_at=None):
         state.forget_keyholder(participant_id)
         banner_html, countdown = _scan_result_banner_html(body, status)
         state.push_event({"html": banner_html, "countdown": countdown})
-    elif outcome == "ack" and others and body.get("type") == "checkout":
-        prompt(str(body.get("participant", {}).get("name") or "Keyholder"))
+    elif outcome == "ack" and others and body.get("type") != "warning":
+        # Offered from what the kiosk showed, whatever the server answered; a
+        # supervision stop kept the keyholder inside, so it offers nothing yet.
+        prompt(str(body.get("participant", {}).get("name")
+                   or (state.known_people.get(int(participant_id)) or {}).get("name") or "Keyholder"))
     else:
         banner_html, countdown = _scan_result_banner_html(body, status)
         state.push_event({"html": banner_html, "countdown": countdown})

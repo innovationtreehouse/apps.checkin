@@ -3,7 +3,7 @@
  * database.
  */
 import { beforeEach, describe, it, expect } from "vitest";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { db } from "../../db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, signAllLines, seedOrgSettings, ORG, seedSubmitterSeat } from "../helpers/seed";
 import { reimburseeOptions, setReimbursee, signLine, signoffStatus } from "../../services/signoffService";
@@ -394,7 +394,7 @@ describeDb("sign-off seats", () => {
     it("a reimbursee to name is a finance queue reason while the expense is open, and leaves it once closed", async () => {
       const { id } = await unknownReimbursee();
       expect((await financeQueueRows(FINANCE, "expenses")).map((r) => [r.expenseId, r.reasons.map((x) => x.code)])).toEqual([[id, ["REIMBURSEE_TO_NAME"]]]);
-      await db.expense.update({ where: { id }, data: { state: "rejected" } });
+      await placeIn(id, "rejected");
       expect(await financeQueueRows(FINANCE, "expenses")).toEqual([]);
     });
 
@@ -744,7 +744,7 @@ describeDb("QuickBooks match", () => {
     await expect(matchExpenseToQb(FINANCE, id, "42")).rejects.toMatchObject({ status: 409 });
     expect((await linked(id))?.qbTxnId).toBeNull();
 
-    await db.expense.update({ where: { id }, data: { state: "qb_complete" } });
+    await placeIn(id, "qb_complete");
     await matchExpenseToQb(FINANCE, id, "42");
     expect(await linked(id)).toEqual({ qbTxnId: "42", qbTxnEntity: "Bill" });
   });
@@ -866,7 +866,7 @@ describeDb("QuickBooks match", () => {
 
   it("matches an unprocessed expense on its tax, shipping and discount, with no line allocations yet", async () => {
     const id = await qbExpense({ purchases: [{ id: "42", totalCents: 150 }, { id: "43", totalCents: 160 }] }, { signed: false });
-    await db.expense.update({ where: { id }, data: { state: "qb_on_hold", taxCents: 15, discountCents: 5 } });
+    await placeIn(id, "qb_on_hold", { taxCents: 15, discountCents: 5 });
     await seedLineItem(id, { totalPriceCents: 50 });
     await signAllLines(id);
     await db.expenseTaxApproval.create({ data: { expenseId: id, taxCents: 15, approvedByUserId: 3 } });

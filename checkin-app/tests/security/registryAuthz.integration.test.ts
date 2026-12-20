@@ -37,6 +37,7 @@ import '@/security/registry';
 import libraries from '../../libraries.json';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { fixtureProgramName } from '@/test-helpers/programName';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // This tier has no library databases; the qbo-posting and bucket-archive admission cases assert only the gate.
 jest.mock('@checkin/expense', () => ({
@@ -221,7 +222,7 @@ describe('Registry route admission gates', () => {
         participantIds.push(payingLead.id);
         householdIds.push(payingLead.householdId);
         payingLeadUser = { ...plainUser, id: payingLead.id, email: payingLead.email ?? '', householdId: payingLead.householdId };
-        const payingMembership = await fixtureClient.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
+        const payingMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: payingLead.householdId, status: 'NONE' } });
         payingMembershipId = payingMembership.id;
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: payingMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT' } });
 
@@ -242,7 +243,7 @@ describe('Registry route admission gates', () => {
 
         // For the public route's 2xx sanity (programs/[id]). orgMemberOnly defaults
         // false, so an anonymous caller is admitted and sees it.
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Authz Program ${TAG}` } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Authz Program ${TAG}`) } });
         programId = program.id;
 
         // For event routes ('GET /api/events/[id]' etc.) whose [id] is an EVENT
@@ -493,8 +494,8 @@ describe('Registry route admission gates', () => {
         participantIds.push(leader.id);
         householdIds.push(leader.householdId);
         const run = { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31') };
-        const target = await prisma.program.create({ data: { ...run, name: `Authz Move Target ${TAG}`, leadMentorId: leader.id } });
-        const source = await prisma.program.create({ data: { ...run, name: `Authz Move Source ${TAG}` } });
+        const target = await prisma.program.create({ data: { ...run, ...fixtureProgramName(`Authz Move Target ${TAG}`), leadMentorId: leader.id } });
+        const source = await prisma.program.create({ data: { ...run, ...fixtureProgramName(`Authz Move Source ${TAG}`) } });
         try {
             mockSession.mockResolvedValue({ user: { ...plainUser, id: leader.id, email: leader.email ?? '', householdId: leader.householdId } });
             const mod = (await import('@/app/api/programs/[id]/reservations/[personId]/move/route')) as Record<string, unknown>;

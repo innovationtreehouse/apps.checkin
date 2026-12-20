@@ -9,6 +9,7 @@ import { yearVariantId } from '@/lib/membership/payment';
 import { ArchivedHouseholdError, lockLiveHouseholds } from '@/lib/household/archiveGuard';
 import { logger } from '@/lib/logger';
 
+jest.mock('@/lib/membership/paymentRows');
 jest.mock('@/lib/prisma', () => {
     const db = {
         person: { findUnique: jest.fn() },

@@ -56,6 +56,7 @@ describe('expense tiering', () => {
             .flatMap(([model, fields]) => Object.entries(fields).filter(([, t]) => t === 'pii').map(([f]) => `${model}.${f}`))
             .sort();
         expect(pii).toEqual([
+            'Expense.boardAuthorizedByHousehold',
             'Expense.boardAuthorizedByUserId',
             'Expense.boardAuthorizedByUsername',
             'Expense.reimburseePersonId',
@@ -66,6 +67,7 @@ describe('expense tiering', () => {
             'ExpenseFlag.checkedOffByUserId',
             'ExpenseFlag.checkedOffByUsername',
             'ExpenseLineItem.capitalBudgetOwnerId',
+            'ExpenseLineSignoff.signerHousehold',
             'ExpenseLineSignoff.signerUserId',
             'ExpenseLineSignoff.signerUsername',
             'ExpenseOrgAuditLog.actorUserId',
@@ -81,6 +83,7 @@ describe('expense tiering', () => {
             'ExpenseReimburseeView.name',
             'ExpenseReimburseeView.personId',
             'ExpenseTaxApproval.approvedByUserId',
+            'LineItemOwnerApproval.decidedByHousehold',
             'LineItemOwnerApproval.decidedByUserId',
         ]);
     });
@@ -161,6 +164,25 @@ describe('expense stripper', () => {
 
         it('is stripped from a bucket approver', () => {
             expect(strip('ExpenseOutcomeNoticeView', notice, view('authenticated'))).toEqual({});
+        });
+    });
+
+    describe('the QuickBooks entry the drift check expects, on the detail read', () => {
+        const route = () => getRoute('GET /api/expense/expenses/[id]');
+        const view = (role: string) => route()?.orderedView.find(([r]) => r === role)?.[1] ?? [];
+        const entry = { key: 'expense:e-1', amountCents: 4200, accounts: ['60', '61'], vendorId: '77', txnDate: '2026-09-10' };
+
+        it('is returned by the detail route and logged as a view of the expense', () => {
+            expect(route()?.returns).toContain('ExpenseExpectedQbEntry');
+            expect(route()?.financeView?.records).toContainEqual({ key: 'ExpenseExpectedQbEntry', id: { param: 'id' }, model: 'Expense' });
+        });
+
+        it.each(['isFinance', 'isBoardMember'])('reaches the %s view', (role) => {
+            expect(strip('ExpenseExpectedQbEntry', entry, view(role))).toEqual(entry);
+        });
+
+        it('passes only its classified fields', () => {
+            expect(strip('ExpenseExpectedQbEntry', { ...entry, reimbursementFor: 'Pat Doe' }, FINANCE_VIEW)).toEqual(entry);
         });
     });
 

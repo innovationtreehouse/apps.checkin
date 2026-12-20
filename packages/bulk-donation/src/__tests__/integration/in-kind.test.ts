@@ -14,7 +14,7 @@ import { configureTestRuntime, TEST_ORG_ID } from "../helpers/factories";
 
 const orgId = TEST_ORG_ID;
 const R1 = "11111111-1111-4111-8111-111111111111";
-const DONOR = { firstName: "Jane", lastName: "Doe", companyName: "Acme" };
+const DONOR = { firstName: "Jane", lastName: "Doe", companyName: "Acme", email: "donor@example.org", noEmail: false };
 
 function receipt(receiptId: string, totalCents = 2500): CompletedReceipt {
   return {
@@ -90,7 +90,7 @@ describeDb("in-kind join on receiptId", () => {
     await recordInKindDonor(orgId, R1, DONOR, 0);
     await recordInKindDonor(orgId, R1, DONOR, 0);
     expect((await row())!.donorReplacedAt).toBeNull();
-    await recordInKindDonor(orgId, R1, { firstName: "John", lastName: "Roe", companyName: null }, 0);
+    await recordInKindDonor(orgId, R1, { firstName: "John", lastName: "Roe", companyName: null, email: "donor@example.org", noEmail: false }, 0);
     expect(await row()).toMatchObject({ donorFirstName: "John", donorLastName: "Roe", donorCompanyName: null, donorReplacedAt: expect.any(Date) });
     expect(await db.inKindDonation.count()).toBe(1);
     expect((await queue())[0]).toMatchObject({ warnDonorReplaced: true });
@@ -184,7 +184,7 @@ describeDb("in-kind audit", () => {
 });
 
 describeDb("stale donor sends (in-kind findings K2–K4)", () => {
-  const OLD_DONOR = { firstName: "Old", lastName: "Donor", companyName: null };
+  const OLD_DONOR = { firstName: "Old", lastName: "Donor", companyName: null, email: "donor@example.org", noEmail: false };
 
   it("an older donor call landing after a newer one changes nothing", async () => {
     await recordInKindDonor(orgId, R1, DONOR, 1);

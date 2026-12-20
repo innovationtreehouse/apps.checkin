@@ -21,6 +21,7 @@ import { peopleOwingCheck } from '@/lib/membership/compliance/people';
 import { complianceReport } from '@/lib/membership/compliance/report';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -124,7 +125,7 @@ describe('compliance report — person BG buckets', () => {
         // No DOB, not declared adult → DOB_MISSING, not NEEDED.
         missingDobId = (await makePerson('nodob', { dateOfBirth: null })).id;
 
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `${TAG} program`, leadMentorId: leadId } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} program`), leadMentorId: leadId } });
         programId = program.id;
         await fixtureClient.programParticipant.create({ data: { programId, personId: participantId } });
         await fixtureClient.programParticipant.create({ data: { programId, personId: freshId } });
@@ -139,7 +140,7 @@ describe('compliance report — person BG buckets', () => {
         const lead = async (slug: string) => {
             const p = await makePerson(slug, { dateOfBirth: new Date('1982-01-01') });
             await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
-            await fixtureClient.orgMembership.create({ data: { householdId: p.householdId, status: 'ACTIVE' } });
+            await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: p.householdId, status: 'ACTIVE' } });
             return p.id;
         };
         plainLeadId = await lead('plainlead');

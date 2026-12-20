@@ -355,26 +355,6 @@ describe("membership-ops/households page", () => {
     expect(screen.getAllByText("✉ Broken email")).toHaveLength(1);
   });
 
-  it("flags a current member household none of whose leads has an email", async () => {
-    setSession({ id: 1, isSysadmin: true });
-    const lead = (id: number, email: string | null) => ({ id, name: `Lead ${id}`, email, isBoardMember: false, isHouseholdLead: true });
-    mockFetchJson({
-      "/api/membership-ops/households": {
-        households: [
-          { id: 4, name: "The Unreachables", orgMembership: { status: "ACTIVE" }, householdMembers: [lead(40, null), lead(41, "")] },
-          { id: 5, name: "The Reachables", orgMembership: { status: "ACTIVE" }, householdMembers: [lead(50, null), lead(51, "r@example.com")] },
-          { id: 6, name: "The Reimbursees", orgMembership: null, householdMembers: [lead(60, null)] },
-          { id: 7, name: "The Revoked", orgMembership: { status: "REVOKED" }, householdMembers: [lead(70, null)] },
-          { id: 8, name: "The Lapsed", orgMembership: { status: "ACTIVE" }, validUntil: "2000-01-01", householdMembers: [lead(80, null)] },
-        ],
-      },
-    });
-    renderWithProviders(<AdminHouseholdsPage />);
-    await screen.findByText("The Unreachables");
-
-    expect(screen.getAllByText("✉ No lead with email")).toHaveLength(1);
-  });
-
   it("labels a household that said it won't renew with the year and the date it said so", async () => {
     setSession({ id: 1, isBoardMember: true });
     mockFetchJson({
@@ -399,6 +379,45 @@ describe("membership-ops/households page", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "+ Add Person" })[0]);
 
     expect(router.push).toHaveBeenCalledWith("/membership-ops/people/new?householdId=1");
+  });
+
+  describe("the Show archived households switch", () => {
+    const archived = {
+      ...households,
+      households: [...households.households, {
+        id: 3, name: "The Gones", archivedAt: "2026-11-01T00:00:00.000Z", orgMembership: null,
+        householdMembers: [{ id: 30, name: "Al Gone", email: "al@example.com", isBoardMember: false }],
+      }],
+    };
+
+    it("starts off and asks for live households only", async () => {
+      setSession({ id: 1, isBoardMember: true });
+      const fetchMock = mockFetchJson({ "/api/membership-ops/households": households });
+      renderWithProviders(<AdminHouseholdsPage />);
+      await screen.findByText("The Smiths");
+
+      expect(screen.getByRole("switch", { name: "Show archived households" })).not.toBeChecked();
+      expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContainEqual(expect.stringContaining("includeArchived"));
+      expect(screen.queryByText("Archived")).not.toBeInTheDocument();
+    });
+
+    it("on, lists archived households marked Archived, opening their page and offering no changes", async () => {
+      setSession({ id: 1, isBoardMember: true });
+      mockFetchJson({
+        "/api/membership-ops/households?includeArchived=1": archived,
+        "/api/membership-ops/households": households,
+      });
+      renderWithProviders(<AdminHouseholdsPage />);
+      await screen.findByText("The Smiths");
+
+      fireEvent.click(screen.getByRole("switch", { name: "Show archived households" }));
+
+      const row = (await screen.findByText("The Gones")).closest("tr")!;
+      expect(within(row).getByText("Archived")).toBeInTheDocument();
+      expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Open to unarchive"]);
+      fireEvent.click(within(row).getByRole("button", { name: "Open to unarchive" }));
+      expect(router.push).toHaveBeenCalledWith("/membership-ops/households/3");
+    });
   });
 
   it("shows no Grant when no year can be granted (no boundary set)", async () => {

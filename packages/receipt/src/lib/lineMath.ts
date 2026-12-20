@@ -1,35 +1,11 @@
 /**
- * The check that a receipt's lines add up to its total. A plain module, so the server's intake
- * flow and the receipt editor apply the same rule. The receipt's printed figures are the record:
- * a printed line total may be its quantity × unit price rounded, and is never changed.
+ * A receipt's line math for the server's intake flow and the receipt editor; the sum check itself
+ * is @checkin/money's receiptMath. The receipt's printed figures are the record: a printed line
+ * total may be its quantity × unit price rounded, and is never changed.
  */
-import { formatCents, lineRoundingAgrees } from "@checkin/money";
+import { formatCents, lineRoundingAgrees, type MathLine, type StoredLine } from "@checkin/money";
 
-export interface MathLine {
-  quantity: number;
-  unitPriceCents: number;
-}
-
-export interface StoredLine extends MathLine {
-  /** As printed, or quantity × unit price rounded where the receipt prints none. */
-  totalPriceCents: number;
-}
-
-export interface ReceiptMath {
-  /** Line totals + shipping + tax − discount, minus the receipt total, in cents. */
-  differenceCents: number;
-  /** Positions of lines whose total no rounding of quantity × unit price explains. */
-  disagreeing: number[];
-  /** Whether every line agrees and the lines add up to the receipt total exactly. */
-  balanced: boolean;
-}
-
-export function receiptMath(lines: StoredLine[], shippingCents: number, taxCents: number, discountCents: number, receiptTotalCents: number): ReceiptMath {
-  const disagreeing = lines.flatMap((l, i) => (lineRoundingAgrees(l.totalPriceCents, l.quantity, l.unitPriceCents) ? [] : [i]));
-  const lineSum = lines.reduce((sum, l) => sum + l.totalPriceCents, 0);
-  const differenceCents = lineSum + shippingCents + taxCents - discountCents - receiptTotalCents;
-  return { differenceCents, disagreeing, balanced: disagreeing.length === 0 && differenceCents === 0 };
-}
+export { receiptMath, type MathLine, type ReceiptMath, type StoredLine } from "@checkin/money";
 
 /** Why a line's total does not add up, e.g. "Line 2: total $10.00 is not 3 × $3.30 ($9.90)". */
 export function disagreementText(line: StoredLine, position: number): string {

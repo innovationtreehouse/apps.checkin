@@ -13,6 +13,13 @@
  */
 import { makeScopesHeld, type ScopeBindings } from './scopes';
 
+const UPLOADER_OR_REIMBURSEE = {
+    any: [
+        { field: 'uploadedByUserId', eqCtx: 'selfId' },
+        { field: 'reimburseePersonId', eqCtx: 'selfId' },
+    ],
+} as const;
+
 export const SCOPE_BINDINGS = {
     Person: {
         their_own: { field: 'id', eqCtx: 'selfId' },
@@ -224,11 +231,11 @@ export const SCOPE_BINDINGS = {
         their_program_households: { field: 'householdId', inCtx: 'householdIdsInScopePrograms' },
         keyholders: { flag: 'isKeyholder' },
     },
-    // Receipt library: a submitter's own receipts and
-    // their file. The uploader is the session's Person.id, never a payload field.
-    Receipt: { their_own: { field: 'uploadedByUserId', eqCtx: 'selfId' } },
-    ReceiptView: { their_own: { field: 'uploadedByUserId', eqCtx: 'selfId' } },
-    ReceiptLineView: { their_own: { field: 'uploadedByUserId', eqCtx: 'selfId' } },
+    // Receipt library: a receipt and its file belong to its uploader and to the
+    // person named as its reimbursee. Both are stored ids, never payload fields.
+    Receipt: { their_own: UPLOADER_OR_REIMBURSEE },
+    ReceiptView: { their_own: UPLOADER_OR_REIMBURSEE },
+    ReceiptLineView: { their_own: UPLOADER_OR_REIMBURSEE },
     // The notice of a submitter's other copy belongs to that copy's uploader.
     ReceiptDuplicateNotice: { their_own: { field: 'uploadedByUserId', eqCtx: 'selfId' } },
     // The confirmation that signs a reimbursement belongs to the person reimbursed.

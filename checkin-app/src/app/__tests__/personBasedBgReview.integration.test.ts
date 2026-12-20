@@ -22,7 +22,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { personActor } from '@/lib/auditActor';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -54,7 +54,7 @@ async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACT
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: opts.leadCheck ?? null } });
     const lead2 = await fixtureClient.person.create({ data: { name: `Lead2 ${n}`, email: `lead2-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true } });
     const adult = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: opts.membership ?? 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
         data: {
             orgMembershipId: membership.id,
@@ -98,7 +98,7 @@ async function wipe() {
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.auditLog.deleteMany({ where: { OR: [{ tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } }, { tableName: 'OrgMembership', affectedEntityId: { in: memberships.map((m) => m.id) } }, { actorId: { in: personIds } }] } });
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -273,6 +273,15 @@ describe('ruling D: the Volunteer Family tick', () => {
         const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'OrgMembership', affectedEntityId: f.orgMembershipId } });
         expect(audit).toMatchObject({ actorId: revA, newData: expect.objectContaining({ isVolunteerFamily: true }) });
         expect((await prisma.backgroundCheckAttestation.findFirstOrThrow({ where: { processId: reviewId } })).isMarkedVolunteerFamily).toBe(false);
+    });
+
+    it('lands a rejection with the tick on a denied household and leaves its mark unchanged', async () => {
+        const f = await family();
+        const reviewId = await unnamedReview(f);
+        await fixtureClient.orgMembership.update({ where: { id: f.orgMembershipId }, data: { status: 'DENIED' } });
+        await attest(revA, reviewId, { result: 'REJECT', note: 'concerning', isMarkedVolunteerFamily: true, subjectPersonIds: [f.leadId] });
+        expect((await row(reviewId)).status).toBe('BLOCKED');
+        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: f.orgMembershipId } })).isVolunteerFamily).toBe(false);
     });
 
     it('refuses the tick on a review no household asked for', async () => {

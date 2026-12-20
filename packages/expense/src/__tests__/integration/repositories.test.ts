@@ -45,15 +45,6 @@ describeDb("expenseRepository.listForOrg", () => {
   });
 });
 
-describeDb("expenseRepository.updateExpense", () => {
-  it("updates the specified field", async () => {
-    const id = await seedExpense({ state: "pending" });
-    await expenseRepo.updateExpense(id, { state: "owner_approval" });
-    const updated = await expenseRepo.findExpenseById(id, ORG);
-    expect(updated?.state).toBe("owner_approval");
-  });
-});
-
 describeDb("expenseRepository.listExpenseIdsByOrgAndState", () => {
   it("filters by both org and state", async () => {
     const pending = await seedExpense({ state: "pending" });
@@ -241,25 +232,6 @@ describeDb("orgEventsRepository.updateStatus", () => {
     const found = await eventsRepo.findOne(7);
     expect(found?.status).toBe("failed");
     expect(found?.failureReason).toBe("something broke");
-  });
-});
-
-describeDb("orgEventsRepository.findPending", () => {
-  it("returns pending events for the org, not processed or failed ones", async () => {
-    await eventsRepo.insert({ id: 1, orgId: ORG, eventType: "t", payload: "{}", receivedAt: new Date() });
-    await eventsRepo.insert({ id: 2, orgId: ORG, eventType: "t", payload: "{}", receivedAt: new Date() });
-    await eventsRepo.insert({ id: 3, orgId: ORG, eventType: "t", payload: "{}", receivedAt: new Date() });
-    await eventsRepo.insert({ id: 4, orgId: "other-org", eventType: "t", payload: "{}", receivedAt: new Date() });
-
-    await eventsRepo.updateStatus(2, "processed");
-    await eventsRepo.updateStatus(3, "failed", "err");
-
-    const pending = await eventsRepo.findPending(ORG);
-    const ids = pending.map((e) => e.id);
-    expect(ids).toContain(1);
-    expect(ids).not.toContain(3);
-    expect(ids).not.toContain(2);
-    expect(ids).not.toContain(4);
   });
 });
 

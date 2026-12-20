@@ -89,6 +89,75 @@ describe("ensureSandboxLists", () => {
   });
 });
 
+/** A sandbox that keeps what the setup creates, with QuickBooks' full names, so a second run sees the first run's lists. */
+function statefulClient(classes: QboClass[] = [], accounts: QboAccount[] = []) {
+  let next = 500;
+  const fullName = (rows: { Id: string; FullyQualifiedName: string }[], body: Record<string, unknown>) => {
+    const parentId = (body.ParentRef as { value: string } | undefined)?.value;
+    const parent = rows.find((r) => r.Id === parentId);
+    return parent ? `${parent.FullyQualifiedName}:${body.Name as string}` : (body.Name as string);
+  };
+  const create = vi.fn(async (entity: "Class" | "Account", body: Record<string, unknown>) => {
+    const Id = String(next++);
+    if (entity === "Class") classes.push({ Id, Name: body.Name as string, FullyQualifiedName: fullName(classes, body), Active: true });
+    else accounts.push({ Id, Name: body.Name as string, FullyQualifiedName: fullName(accounts, body), AccountType: body.AccountType as string, Active: true });
+    return { Id };
+  });
+  const query = vi.fn(async (sql: string) => {
+    const start = Number(/STARTPOSITION (\d+)/.exec(sql)?.[1] ?? 1);
+    const max = Number(/MAXRESULTS (\d+)/.exec(sql)?.[1] ?? 100);
+    return accounts.slice(start - 1, start - 1 + max);
+  });
+  const client = { classes: vi.fn(async () => [...classes]), query, [CREATE_SANDBOX_LIST]: create } as unknown as SandboxSetupClient;
+  return { client, create, query };
+}
+
+describe("ensureSandboxLists run twice", () => {
+  it("creates nothing on a second run in a row", async () => {
+    const { client } = statefulClient();
+    const first = await ensureSandboxLists(client, lists);
+    const second = await ensureSandboxLists(client, lists);
+
+    expect(first.created).toHaveLength(6);
+    expect(second.created).toEqual([]);
+    expect(second.problems).toEqual([]);
+  });
+
+  it("matches a record whose name differs in case or spacing, or that QuickBooks renamed on deactivating it", async () => {
+    const { client, create } = statefulClient(
+      [
+        { Id: "1", Name: "sponsored  programs", FullyQualifiedName: "sponsored  programs", Active: true },
+        { Id: "2", Name: "WOODWORKING", FullyQualifiedName: "sponsored  programs:WOODWORKING", Active: true },
+        { Id: "3", Name: "Shop (deleted)", FullyQualifiedName: "Shop (deleted)", Active: false },
+      ],
+      [{ Id: "9", Name: " checking ", FullyQualifiedName: " checking ", AccountType: "Bank", Active: true }],
+    );
+    const report = await ensureSandboxLists(client, { classes: lists.classes, accounts: [lists.accounts[2]] });
+
+    expect(create).not.toHaveBeenCalled();
+    expect(report.problems).toEqual(['Class "Shop" is inactive; make it active in QuickBooks']);
+    expect(report.present).toEqual(['Class "Sponsored Programs"', 'Class "Sponsored Programs:Woodworking"', 'Account "Checking"']);
+  });
+
+  it("reads every page of accounts, so an account past the first thousand is found", async () => {
+    const filler = Array.from({ length: 1000 }, (_, i): QboAccount => ({ Id: `f${i}`, Name: `Filler ${i}`, FullyQualifiedName: `Filler ${i}`, AccountType: "Expense", Active: true }));
+    const { client, create, query } = statefulClient([], [...filler, { Id: "9", Name: "Checking", FullyQualifiedName: "Checking", AccountType: "Bank", Active: true }]);
+    const report = await ensureSandboxLists(client, { classes: [], accounts: [lists.accounts[2]] });
+
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(create).not.toHaveBeenCalled();
+    expect(report.present).toEqual(['Account "Checking"']);
+  });
+
+  it("does not create a child under an inactive parent", async () => {
+    const { client, create } = statefulClient([{ Id: "1", Name: "Sponsored Programs (deleted)", FullyQualifiedName: "Sponsored Programs (deleted)", Active: false }]);
+    const report = await ensureSandboxLists(client, { classes: ["Sponsored Programs:Woodworking"], accounts: [] });
+
+    expect(create).not.toHaveBeenCalled();
+    expect(report.problems).toEqual(['Class "Sponsored Programs:Woodworking" needs its parent "Sponsored Programs"']);
+  });
+});
+
 describe("assertSandboxSetupTarget", () => {
   const realm = { env: "sandbox" as const, realmId: "4620816365" };
   const env = { QBO_SANDBOX_REALM_ALLOWED: "4620816365", QBO_CLIENT_ID: "dev-id", QBO_DEV_CLIENT_ID: "dev-id" };
@@ -105,6 +174,11 @@ describe("assertSandboxSetupTarget", () => {
   });
   it("refuses keys that are not the development keys", () => {
     expect(() => assertSandboxSetupTarget(realm, { ...env, QBO_CLIENT_ID: "prod-id" })).toThrow(/development keys/);
+  });
+  it("checks the keys a refresher token came from in place of QBO_CLIENT_ID", () => {
+    const dev = { ...env, QBO_CLIENT_ID: undefined };
+    expect(() => assertSandboxSetupTarget(realm, dev, "dev-id")).not.toThrow();
+    expect(() => assertSandboxSetupTarget(realm, dev, "prod-id")).toThrow(/development keys/);
   });
   it("refuses CHECKIN_ENV=prod", () => {
     expect(() => assertSandboxSetupTarget(realm, { ...env, CHECKIN_ENV: "prod" })).toThrow(/CHECKIN_ENV=prod/);

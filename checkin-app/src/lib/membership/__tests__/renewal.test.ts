@@ -9,7 +9,7 @@
  *     signed each cycle), then the household is settled on its people's checks
  *     and the external advance is re-run.
  */
-import { beginRenewal, grantableYears, RenewalError, bgValidUntilBoundary, membershipYearCycle, membershipYearCycleForLabel, coveredThrough, validThroughShown, runRenewalSweep } from '@/lib/membership/renewal';
+import { beginRenewal, householdApplicationOpenOrBlockedWhere, grantableYears, RenewalError, bgValidUntilBoundary, membershipYearCycle, membershipYearCycleForLabel, coveredThrough, validThroughShown, runRenewalSweep } from '@/lib/membership/renewal';
 import { IN_FLIGHT_RENEWAL, handledThisCycleWhere } from '@/lib/membership/lifecycle';
 import { logger } from '@/lib/logger';
 
@@ -20,6 +20,7 @@ const mockTx = {
     auditLog: { create: jest.fn() },
 };
 
+jest.mock('@/lib/membership/paymentRows');
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
@@ -32,6 +33,7 @@ jest.mock('@/lib/prisma', () => ({
 
 jest.mock('@/lib/membership/external', () => ({ advanceExternalIfComplete: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({ raiseDeniedHouseholdActivity: jest.fn() }));
+jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/membership/checkGate', () => ({ refreshCheckGates: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/payment', () => ({ yearVariantId: jest.fn() }));
@@ -402,5 +404,11 @@ describe("runRenewalSweep and an earlier year's renewal", () => {
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('payment recorded'), 3, 21);
         expect(mockTx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
         expect(mockTx.orgMembershipProcess.create).not.toHaveBeenCalled();
+    });
+});
+
+describe('householdApplicationOpenOrBlockedWhere', () => {
+    it('counts a paid application owed a refund, joining or renewing, as one that stops another starting', () => {
+        expect(householdApplicationOpenOrBlockedWhere.OR).toContainEqual({ kind: { in: ['INITIAL', 'RENEWAL'] }, status: 'PENDING_REFUND' });
     });
 });

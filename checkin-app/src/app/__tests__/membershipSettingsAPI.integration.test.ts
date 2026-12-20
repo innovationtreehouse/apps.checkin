@@ -54,12 +54,12 @@ describe('Membership settings + volunteer designations API', () => {
 
         // A full-price active member who has signed in, for the designation confirm flow.
         const fullMember = await fixtureClient.person.create({
-            data: { email: `fullmember-${TAG}@example.com`, name: 'Full', household: { create: { name: `Full HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE', isVolunteerFamily: false } } } } },
+            data: { email: `fullmember-${TAG}@example.com`, name: 'Full', household: { create: { name: `Full HH ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } } } },
         });
         await prisma.account.create({ data: { userId: fullMember.id, type: 'oauth', provider: 'google', providerAccountId: `${TAG}-${fullMember.id}` } });
         // A member of another household who has never signed in, holding an address before the Board designates it.
         await fixtureClient.person.create({
-            data: { email: `preclaimed-${TAG}@example.com`, name: 'Preclaim', household: { create: { name: `Preclaim HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE', isVolunteerFamily: false } } } } },
+            data: { email: `preclaimed-${TAG}@example.com`, name: 'Preclaim', household: { create: { name: `Preclaim HH ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } } } },
         });
     });
 
@@ -185,6 +185,8 @@ describe('Membership settings + volunteer designations API', () => {
         expect(delRes.status).toBe(200);
         const after = await prisma.volunteerDesignation.findUnique({ where: { id: designation.id } });
         expect(after).toBeNull();
+        const audit = await prisma.auditLog.findFirst({ where: { tableName: 'VolunteerDesignation', action: 'DELETE', affectedEntityId: designation.id, actorId: boardId } });
+        expect(audit?.oldData).toEqual({ email: `vol-${TAG}@example.com` });
     });
 
     it("shows an existing member's household and sets isVolunteerFamily only on confirm", async () => {

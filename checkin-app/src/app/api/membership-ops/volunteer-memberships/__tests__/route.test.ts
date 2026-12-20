@@ -13,6 +13,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { handler } from '@/security/handler';
 import { classifications } from '@/security/volunteerRosterSyntheticClassifications';
+import { SIGN_IN_VERIFIED_PERSON } from '@/lib/person/filters';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/security/handler', () => {
@@ -222,7 +223,17 @@ it('does not resolve a designation through a non-lead person', async () => {
         email: { not: null },
         isHouseholdLead: true,
         household: { archivedAt: null },
+        accounts: { some: {} },
     });
+});
+
+it('does not resolve a designation through a lead who never signed in', async () => {
+    // The fee rule counts only a sign-in-verified lead, so the lookup asks for the same.
+    mockDb({ designations: [designation(7, 'ana@example.com')], people: [] });
+
+    const [row] = await rowsFor();
+    expect(row).toMatchObject({ key: 'des:7', householdId: null, status: 'DESIGNATED' });
+    expect(jest.mocked(prisma.person.findMany).mock.calls[0][0]?.where).toMatchObject(SIGN_IN_VERIFIED_PERSON);
 });
 
 it('skips the person lookup when there are no designations', async () => {

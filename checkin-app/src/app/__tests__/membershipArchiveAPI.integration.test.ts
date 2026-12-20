@@ -32,7 +32,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -70,7 +70,7 @@ async function makeProcess(
     extra: { paidAt?: Date; membershipStatus?: 'NONE' | 'DENIED'; kind?: 'INITIAL' | 'RENEWAL' } = {},
 ) {
     const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
-    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: extra.membershipStatus ?? 'NONE' } });
+    const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: extra.membershipStatus ?? 'NONE' } });
     const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: extra.kind ?? 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status, paidAt: extra.paidAt ?? null } });
     return { householdId: hh.id, membershipId: m.id, processId: p.id };
 }
@@ -80,7 +80,7 @@ async function makeProcess(
 async function makeApplicant(label: string, status: 'INTAKE' | 'PENDING_PAYMENT') {
     const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
     const lead = await fixtureClient.person.create({ data: { name: `${label} Parent`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
-    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
     const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status } });
     return { householdId: hh.id, membershipId: m.id, userId: lead.id, processId: p.id };
 }
@@ -89,7 +89,7 @@ async function wipe() {
     const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
     const ids = hhs.map((h) => h.id);
     if (ids.length) {
-        await prisma.orgMembershipProcess.deleteMany({ where: { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -275,7 +275,7 @@ describe('Membership application archive API', () => {
         // Archived rows may hold RENEWAL_PENDING_BG in archivedFromStatus; nothing closes
         // into it.
         const hh = await prisma.household.create({ data: { name: `LegacyRenewal ${TAG}` } });
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'ACTIVE' } });
         const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'ARCHIVED', archivedFromStatus: 'RENEWAL_PENDING_BG' } });
         asBoard(boardId);
 
@@ -353,7 +353,7 @@ describe('Membership application archive API', () => {
 
     it('refuses to unarchive when a second in-flight process of the same kind now exists (409 wrong_phase)', async () => {
         const hh = await prisma.household.create({ data: { name: `Conflict ${TAG}` } });
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
         const p1 = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date() } });
         asBoard(boardId);
         await ARCHIVE(req({ processId: p1.id }) as never);

@@ -15,6 +15,7 @@ import { ConflictResolver } from "./ConflictResolver";
 import { MergeBlockAlerts } from "./MergeBlockAlerts";
 import { MergePreview } from "./MergePreview";
 import { MergeSuccess } from "./MergeSuccess";
+import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from "@/lib/person/merge/mergeRefusalCodes";
 
 export default function MergeParticipants() {
   const { ready, loading: authLoading, user } = useRequireRole(MEMBERSHIP_OPS_ADMIN_ROLES);
@@ -132,7 +133,7 @@ export default function MergeParticipants() {
     } catch (e) {
       showError(errorMessage(e));
       // Clear the stale analyzed selection so the user re-picks against current household state.
-      if (e instanceof HttpError && e.message.includes("lead of a household with other members")) pick(null, null);
+      if (e instanceof HttpError && e.code === HOUSEHOLD_LEAD_WITH_OTHERS_CODE) pick(null, null);
     } finally {
       setMerging(false);
     }

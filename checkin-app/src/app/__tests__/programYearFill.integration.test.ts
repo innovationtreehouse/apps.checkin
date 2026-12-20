@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import prisma from '@/lib/prisma';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 /**
  * Runs the migration's own fill, extracted between its markers, against a table
@@ -25,7 +26,7 @@ async function runFill(): Promise<void> {
 
 async function addProgram(suffix: string, startAt: string, endAt: string, year: number | null = null): Promise<number> {
     const program = await prisma.program.create({
-        data: { name: `${TAG} ${suffix}`, startAt: new Date(startAt), endAt: new Date(endAt), appliesToYear: year ?? 0 },
+        data: { ...fixtureProgramName(`${TAG} ${suffix}`), startAt: new Date(startAt), endAt: new Date(endAt), appliesToYear: year ?? 0 },
     });
     if (year == null) {
         await prisma.$executeRaw`UPDATE "Program" SET "appliesToYear" = NULL WHERE "id" = ${program.id}`;

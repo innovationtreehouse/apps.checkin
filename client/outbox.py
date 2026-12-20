@@ -260,15 +260,16 @@ class Outbox:
             ).fetchone()[0]
 
     def pending_rows(self, skip_inflight=False):
-        """Global FIFO by scanned_at -- trivially preserves per-person order.
-        Survives restart: rows persist in the WAL file untouched. In-flight rows
-        are included by default: the presence overlay must see them, since the
-        roster does not show them yet. The drain skips them."""
+        """Global FIFO in the order the rows were written (rowid), so a backward
+        wall-clock step cannot reorder one person's scans. Survives restart:
+        rows persist in the WAL file untouched. In-flight rows are included by
+        default: the presence overlay must see them, since the roster does not
+        show them yet. The drain skips them."""
         with self._lock:
             clause, args = self._not_inflight() if skip_inflight else ("", ())
             rows = self._conn.execute(
                 f"SELECT {', '.join(PendingRow._fields)} "
-                "FROM outbox WHERE state='pending'" + clause + " ORDER BY scanned_at ASC",
+                "FROM outbox WHERE state='pending'" + clause + " ORDER BY rowid ASC",
                 args,
             ).fetchall()
             return [PendingRow(*r) for r in rows]

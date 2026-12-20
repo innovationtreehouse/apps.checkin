@@ -224,11 +224,11 @@ describe('membership buckets (activation → Shopify)', () => {
         expect(r.memberships[2].manualPaymentByName).toBe('Board Bob');
     });
 
-    it('sweeps only payment-bearing kinds — PERSON_BG processes must never appear as gaps', async () => {
+    it('sweeps only payment-bearing kinds and paid steps, a refund owed included — PERSON_BG processes must never appear as gaps', async () => {
         await runMatchAudit();
         const sweep = prismaMock.orgMembershipProcess.findMany.mock.calls[1][0];
         expect(sweep.where.kind).toEqual({ in: ['INITIAL', 'RENEWAL'] });
-        expect(sweep.where.status).toEqual({ in: ['ACTIVE', 'PENDING_BG_CLEARANCE'] });
+        expect(sweep.where.status).toEqual({ in: ['ACTIVE', 'PENDING_BG_CLEARANCE', 'PENDING_REFUND'] });
     });
 
     it('reversed after activation → ORDER_REVERSED, not a fresh gap', async () => {

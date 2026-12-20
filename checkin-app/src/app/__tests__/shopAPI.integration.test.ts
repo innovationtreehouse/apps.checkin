@@ -13,6 +13,7 @@ import { GET as getTools, POST as postTools } from '@/app/api/shop/tools/route';
 import { GET as getCerts, POST as postCerts } from '@/app/api/shop/certifications/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { toolNameFields } from '@/lib/shop/toolName';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 // Mock NextAuth
@@ -80,13 +81,13 @@ describe('Shop API Integration Tests', () => {
                 email: 'common-shop-api-test@example.com',
                 name: 'Common',
                 // Volunteer member: the household holds an ACTIVE, isVolunteerFamily membership.
-                household: { create: { name: 'Test HH', orgMembership: { create: { status: 'ACTIVE', isVolunteerFamily: true } } } }
+                household: { create: { name: 'Test HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: true } } } }
             }
         });
         commonId = commonUser.id;
 
         const tool = await prisma.tool.create({
-            data: { name: 'Shop Test Tool Alpha' }
+            data: toolNameFields('Shop Test Tool Alpha')
         });
         mockToolId = tool.id;
 
@@ -95,7 +96,7 @@ describe('Shop API Integration Tests', () => {
             data: {
                 email: 'certifier-shop-api-test@example.com',
                 name: 'Certifier',
-                household: { create: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } } } },
+                household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
                 toolStatuses: {
                     create: { toolId: mockToolId, level: 'MAY_CERTIFY_OTHERS' }
                 }
@@ -287,7 +288,7 @@ describe('Shop API Integration Tests', () => {
         // so a denied certifier would still pass the MAY_CERTIFY_OTHERS gate. The
         // denied check must reject before the lookup. No certification row is written.
         it('blocks a denied certifier from granting a certification (401, no write)', async () => {
-             const tool = await prisma.tool.create({ data: { name: 'Shop Test Tool Denied' } });
+             const tool = await prisma.tool.create({ data: toolNameFields('Shop Test Tool Denied') });
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: certifierId, denied: true } });
 
              const req = createReq('POST', { body: { personId: commonId, toolId: tool.id, level: 'BASIC' } });
@@ -332,7 +333,7 @@ describe('Shop API Integration Tests', () => {
         });
 
         it('blocks a non-member certifier from granting a certification', async () => {
-            const tool = await prisma.tool.create({ data: { name: 'Shop Test Tool NonMemberCert' } });
+            const tool = await prisma.tool.create({ data: toolNameFields('Shop Test Tool NonMemberCert') });
             const nonMemberCertifier = await fixtureClient.person.create({
                 data: {
                     email: 'nonmember-certifier-shop-api-test@example.com',
@@ -363,7 +364,7 @@ describe('Shop API Integration Tests', () => {
         });
 
         it('blocks certifying a non-member target', async () => {
-            const tool = await prisma.tool.create({ data: { name: 'Shop Test Tool NonMemberTarget' } });
+            const tool = await prisma.tool.create({ data: toolNameFields('Shop Test Tool NonMemberTarget') });
             const nonMemberTarget = await fixtureClient.person.create({
                 data: { email: 'nonmember-target-shop-api-test@example.com', name: 'Non-Member Target', household: { create: { name: "Test HH" } } },
             });
@@ -371,7 +372,7 @@ describe('Shop API Integration Tests', () => {
                 data: {
                     email: 'member-certifier-shop-api-test@example.com',
                     name: 'Member Certifier',
-                    household: { create: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } } } },
+                    household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
                     toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } },
                 },
             });
@@ -398,7 +399,7 @@ describe('Shop API Integration Tests', () => {
         });
 
         it('allows a sysadmin certifier to certify even without own membership', async () => {
-            const tool = await prisma.tool.create({ data: { name: 'Shop Test Tool Sysadmin' } });
+            const tool = await prisma.tool.create({ data: toolNameFields('Shop Test Tool Sysadmin') });
             await prisma.toolStatus.create({ data: { personId: adminId, toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } });
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
 
@@ -409,17 +410,17 @@ describe('Shop API Integration Tests', () => {
 
         it('re-cert by a certifier writes an EDIT audit row with the prior level in oldData and the acting certifier as actor', async () => {
             // Self-contained: a fresh tool the certifier may certify on, a fresh target.
-            const tool = await prisma.tool.create({ data: { name: 'Shop Test Tool Recert' } });
+            const tool = await prisma.tool.create({ data: toolNameFields('Shop Test Tool Recert') });
             const reCertifier = await fixtureClient.person.create({
                 data: {
                     email: 'recert-certifier-shop-api-test@example.com',
                     name: 'Recert Certifier',
-                    household: { create: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } } } },
+                    household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
                     toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } },
                 },
             });
             const target = await fixtureClient.person.create({
-                data: { email: 'recert-target-shop-api-test@example.com', name: 'Recert Target', household: { create: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } } } } },
+                data: { email: 'recert-target-shop-api-test@example.com', name: 'Recert Target', household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } } },
             });
 
             try {
@@ -481,8 +482,8 @@ describe('Shop API Integration Tests', () => {
             prisma.auditLog.findMany({ where: { actorId, tableName } });
 
         beforeAll(async () => {
-            tool = await prisma.tool.create({ data: { name: 'Shop Test Tool Guards' } });
-            const member = { orgMembership: { create: { status: 'ACTIVE' as const } } };
+            tool = await prisma.tool.create({ data: toolNameFields('Shop Test Tool Guards') });
+            const member = { orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' as const } } };
             certA = await fixtureClient.person.create({
                 data: { email: 'guard-cert-a-shop-api-test@example.com', name: 'Cert A', household: { create: { name: 'Test HH', ...member } }, toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } } },
             });

@@ -12,6 +12,7 @@ import { POST } from "../route";
 
 let caller: { id: number; isSysadmin: boolean; isBoardMember: boolean };
 
+jest.mock("@/lib/membership/paymentRows");
 jest.mock("@/lib/auth", () => ({
     authenticateRequest: jest.fn(async () => ({ type: "session", user: caller })),
 }));

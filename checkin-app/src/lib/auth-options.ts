@@ -86,7 +86,7 @@ export async function createParticipantWithHousehold(data: {
     return withTx(db, async (tx) => {
         if (data.email) await removeAliasesForSignInEmail(tx, data.email, systemActor("system:google-sign-in"), "first_sign_in");
         const household = await tx.household.create({
-            data: { name: data.name?.trim() || data.email?.trim() || "Household" },
+            data: { name: data.name?.trim() || "Household" },
         });
         const participant = await createPersonInHousehold(tx, household.id, {
             ...data,

@@ -16,7 +16,7 @@ import { sendEmail } from '@/lib/email';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { liveMembershipYear, membershipYearCycle } from '@/lib/membership/renewal';
 import { membershipYearLabel } from '@/lib/programYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -65,7 +65,7 @@ describe('Bulk renewal migration', () => {
 
     async function makeActive(label: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'ACTIVE' } });
         return m.id;
     }
 
@@ -73,7 +73,7 @@ describe('Bulk renewal migration', () => {
         const hhs = await prisma.household.findMany({ where: { OR: [{ name: { contains: TAG } }, { householdMembers: { some: { email: { contains: TAG } } } }] }, select: { id: true } });
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
             await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -100,7 +100,7 @@ describe('Bulk renewal migration', () => {
     });
 
     afterAll(async () => {
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { gt: preMaxProcessId } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { gt: preMaxProcessId } } });
         await wipe();
         await prisma.membershipYearVariant.deleteMany({ where: { membershipYear: comingYear } });
         if (prevComingRow) await prisma.membershipYearVariant.create({ data: prevComingRow });

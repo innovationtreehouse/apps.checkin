@@ -325,7 +325,7 @@ export async function setRoleFlag(
         let recallRequestIds: string[] = [];
         if (flag === "isKeyVolunteer") {
             if (on) await openKvaIfNeeded(tx, personId, auditActor);
-            else recallRequestIds = await archiveOpenKvas(tx, { subjectPersonId: personId }, auditActor, "Key Volunteer role removed");
+            else recallRequestIds = await archiveOpenKvas(tx, { subjectPersonId: personId }, auditActor, "Key Volunteer role removed", "RECALL");
         }
         await tx.auditLog.create({
             data: {

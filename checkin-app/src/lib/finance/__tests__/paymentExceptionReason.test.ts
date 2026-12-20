@@ -59,6 +59,26 @@ describe("recordPaymentException — reason", () => {
         expect(db.paymentException.update).not.toHaveBeenCalled();
     });
 
+    it("keeps a resolved row resolved when only its dispute count falls, and stores the lower count", async () => {
+        const stored = "refunded=0;disputes=2;cancelled=";
+        const { db, client } = fakeDb(open({ status: "RESOLVED", evidence: stored }));
+        expect(await recordPaymentException(client, "CHARGEBACK", { shopifyOrderId: "900", evidence: "refunded=0;disputes=1;cancelled=" })).toBeNull();
+        expect(db.paymentException.updateMany).not.toHaveBeenCalled();
+        expect(db.paymentException.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { evidence: "refunded=0;disputes=1;cancelled=" } });
+    });
+
+    it("reopens a resolved row when its dispute count rises", async () => {
+        const { db, client } = fakeDb(open({ status: "RESOLVED", evidence: "refunded=0;disputes=1;cancelled=" }));
+        expect(await recordPaymentException(client, "CHARGEBACK", { shopifyOrderId: "900", evidence: "refunded=0;disputes=2;cancelled=" })).not.toBeNull();
+        expect(db.paymentException.updateMany).toHaveBeenCalled();
+    });
+
+    it("reopens a resolved row when the dispute count falls but another value changes", async () => {
+        const { db, client } = fakeDb(open({ status: "RESOLVED", evidence: "refunded=0;disputes=3;cancelled=" }));
+        expect(await recordPaymentException(client, "REFUND", { shopifyOrderId: "900", evidence: "refunded=500;disputes=0;cancelled=" })).not.toBeNull();
+        expect(db.paymentException.updateMany).toHaveBeenCalled();
+    });
+
     it("carries the new reason when new evidence reopens a resolved row", async () => {
         const { db, client } = fakeDb(open({ status: "RESOLVED", evidence: "seats=2", reason: "old" }));
         expect(await recordPaymentException(client, "AMOUNT_MISMATCH", { shopifyOrderId: "900", evidence: "seats=1", reason: "new" })).not.toBeNull();

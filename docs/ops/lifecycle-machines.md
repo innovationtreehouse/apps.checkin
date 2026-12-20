@@ -112,10 +112,58 @@ Eight guards cover this area, and each fails for a different reason:
 
 A cron sweep scans the enrollment and membership-process models with their own
 `validate()`. Household status has no sweep: every status is a legal resting
-state. The sweep repairs one case on its own — an enrollment holding a seat it
-has already been granted — by releasing the seat back to the store. Everything
-else is reported to the sysadmin and board channel, and shows up in System Status
+state. The sweep repairs an enrollment holding a seat it has already been granted,
+by releasing the seat back to the store, and the membership track columns below.
+Everything else is reported to the sysadmin and board channel, and shows up in System Status
 under **Lifecycle**, for a person to resolve. Nothing ambiguous is changed automatically.
+
+The same sweep compares each membership process row's track columns (submitted,
+refund owed, household check, blocked, closed and its reason, activated, payment
+reversed) with what today's columns say they should be, and its derived status
+with its stored one. Each finding has a class in `src/lib/lifecycleDriftClasses.ts`
+with a tier:
+
+| Tier | Problems and nightly email | System Status |
+|---|---|---|
+| `invariant`, `gate` | yes, with a line saying what the Board does | yes, counted |
+| `accepted`, `known`, `info` | no | yes, under its own heading, never counted |
+
+`gate` findings are what the next status release waits on: it starts only after a
+full release of clean runs. An application whose household changed in the last
+15 minutes, or whose settle is stuck, is skipped and listed as `info` until the
+next run.
+
+It also compares each agreement and application with its `SigningRequest`, by
+the mapping `copySigningToRequests` writes (`src/lib/membership/signingDrift.ts`),
+and each application's `paidAt`, `refundOwedAt` and plan flags with its
+`MembershipPayment` and `PaymentPlanRequest` rows (`src/lib/membership/paymentDrift.ts`).
+These also list the rows the backfill could not fill in: refunds with no time,
+payments with no year, manual payments of unknown kind, and orders on two rows.
+A row with an audit row in the last 15 minutes is skipped the same way.
+
+Before it scans, the sweep heals the track columns a write left out of step
+(`src/lib/membership/trackHeal.ts`), so the scan lists only what is left:
+
+- One owner per transaction: a household's applications together, under the lock
+  order with the membership row first, then a person's rows, then any other row
+  alone. Each re-reads its rows under the locks and heals only what the report still
+  finds.
+- The household check goes through its writer, `refreshCheckGates`. The other
+  columns are set the way the expand release's backfill set them, filled where the
+  report expects a value and cleared where it expects none. An activation time is
+  only ever filled.
+- A paid application whose order has an unresolved reversal problem and no ledger
+  row gets its ledger row through `recordReversal`, outside the household's
+  transaction, since it takes its own locks.
+- Every write has an audit row from `cron:lifecycle-reconcile`, and the run's
+  summary counts heals by class (`trackHealed`). The sweep's own audit rows do not
+  make an application count as in flight.
+- An `accepted`, `known` or `info` row only has its missing columns filled; its
+  household's check is left alone while one of them disagrees on it. A row in flight
+  is not touched. The Board's classes (a legacy step, an agreement signed with no
+  time, the owner rule, a step no track explains) are never healed.
+- A heal that throws is logged, listed on Problems as `track-heal-failed`, and the
+  sweep moves on.
 
 This is distinct from the store reconciliation cron, which recovers rows that are
 *on* the diagram but stuck at a checkpoint because a webhook never arrived.

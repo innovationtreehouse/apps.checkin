@@ -3,7 +3,8 @@ import { ServiceError } from "@checkin/component-kit";
 import { db } from "../../db";
 import type { AwaitedConfirmation, PurchaseOutcome, PurchaseOutcomes, ReceiptReimbursees, SubmitterConfirmations } from "../../contract";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { RECEIPT_STATES } from "../../workflows/receipt.machine";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, BOB, FINANCE, actAs, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 // 101 Alice uploads · 102 Bob is reimbursed · 104 Lee's membership lapsed · 300 has no account · 500 and 501 are on the Board
@@ -198,13 +199,14 @@ describeDb("the person reimbursed confirms, not the uploader", () => {
     expect(await receiptService.listConfirmations()).toEqual([]);
   });
 
-  it("a reimbursee whose membership lapsed confirms their own receipt; confirming grants nothing else", async () => {
+  it("a reimbursee whose membership lapsed confirms their own receipt and reads it; confirming grants no change", async () => {
     const id = await uploadFor(LAPSED.id);
     actAs(LAPSED);
     expect(await receiptService.listConfirmations()).toEqual([expect.objectContaining({ id })]);
     await receiptService.confirmAsReimbursee(id);
     expect(ports.calls.pushes[0].submitterConfirmation).toMatchObject({ confirmedByPersonId: LAPSED.id });
-    await expect(receiptService.get(id, "submitter")).rejects.toMatchObject({ status: 404 });
+    expect(await receiptService.get(id, "submitter")).toMatchObject({ id, reimburseePersonId: LAPSED.id });
+    await expect(receiptService.discard(id, "submitter")).rejects.toMatchObject({ status: 404 });
   });
 
   it("an unrelated person neither lists nor confirms it", async () => {
@@ -440,13 +442,30 @@ describeDb("what became of the purchase", () => {
   it("the person reimbursed sees the same outcome for a receipt someone else uploaded; the uploader's own are not listed", async () => {
     bindOutcomes(outcomes((ids) => new Map(ids.map((id) => [id, rejectedLine]))));
     const id = await finalizedFor(BOB.id);
-    await uploadFor(BOB.id);
     actAs(BOB);
     const rows = await receiptService.listReimbursedToMe();
     expect(rows).toEqual([expect.objectContaining({ id, reimburseePersonId: BOB.id, state: "receipt_finalized", rejectionReason: null, purchaseOutcome: rejectedLine })]);
     expect(rows[0]).not.toHaveProperty("uploadedByUserId");
     actAs(ALICE);
     expect(await receiptService.listReimbursedToMe()).toEqual([]);
+  });
+
+  it("the person reimbursed sees a receipt someone else uploaded at every stage; a third person never does, and neither one's own list gains it", async () => {
+    bindOutcomes(outcomes(() => new Map()));
+    const id = await uploadFor(BOB.id);
+    const uploaderList = (await receiptService.listMine()).map((r) => r.id);
+    for (const state of RECEIPT_STATES) {
+      await placeIn({ id }, state);
+      actAs(BOB);
+      const rows = await receiptService.listReimbursedToMe();
+      expect(rows).toEqual([expect.objectContaining({ id, state })]);
+      expect(rows[0]).not.toHaveProperty("uploadedByUserId");
+      expect(await receiptService.listMine()).toEqual([]);
+      actAs(AUTHORIZER);
+      expect(await receiptService.listReimbursedToMe()).toEqual([]);
+    }
+    actAs(ALICE);
+    expect((await receiptService.listMine()).map((r) => r.id)).toEqual(uploaderList);
   });
 
   it("the person reimbursed sees finance's reason on a rejected receipt", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lineRoundingAgrees } from "./index";
+import { lineRoundingAgrees, receiptMath } from "./index";
 
 describe("lineRoundingAgrees", () => {
   it("accepts a rounded unit price: 3 × $3.33 printed as $10.00", () => {
@@ -39,5 +39,13 @@ describe("lineRoundingAgrees", () => {
     // 0.1 × 300 is 30.000000000000004.
     expect(lineRoundingAgrees(30, 0.1, 300)).toBe(true);
     expect(lineRoundingAgrees(31, 0.1, 300)).toBe(false);
+  });
+});
+
+describe("receiptMath", () => {
+  it("balances lines + shipping + tax − discount against the total, and names a line no rounding explains", () => {
+    const lines = [{ quantity: 3, unitPriceCents: 333, totalPriceCents: 1000 }, { quantity: 1, unitPriceCents: 500, totalPriceCents: 600 }];
+    expect(receiptMath(lines, 200, 100, 50, 1850)).toEqual({ differenceCents: 0, disagreeing: [1], balanced: false });
+    expect(receiptMath(lines.slice(0, 1), 0, 0, 0, 1001)).toEqual({ differenceCents: -1, disagreeing: [], balanced: false });
   });
 });

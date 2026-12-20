@@ -6,6 +6,7 @@ import { apiError } from "@/lib/api-response";
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
 import { deleteSignificance } from "@/lib/visit/significance";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 /**
  * Resolve an attendance conflict by deleting one of the duplicate Visit rows.
@@ -41,9 +42,9 @@ export const POST = withAuth({}, async (req, auth) => {
     return apiError("Visit not found", 404);
   }
 
-  const isBoardOrSysadmin = !!(user.isSysadmin || user.isBoardMember);
+  const isSysAdminOrBoard = hasAnyRole(user, SYSADMIN_OR_BOARD);
   const leadsOwningProgram = visit.event?.program?.leadMentorId === user.id;
-  if (!isBoardOrSysadmin && !leadsOwningProgram) {
+  if (!isSysAdminOrBoard && !leadsOwningProgram) {
     return apiError("Forbidden: not authorized to resolve this visit", 403);
   }
 

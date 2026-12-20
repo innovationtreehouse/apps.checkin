@@ -3,7 +3,7 @@
 // into inventory under `donation:<id>` (X11).
 import { z } from "zod";
 import { db } from "../db";
-import { InKindDonorSchema, inventorySourceKey } from "../contract";
+import { InKindDonorEntrySchema, inventorySourceKey } from "../contract";
 import { catalogNotConnected, getCatalogLookup, getInventoryApply } from "../runtime";
 import { recordEvent } from "../repositories/audit";
 import type { AuditContext } from "../workflows/disbursement.actor";
@@ -18,7 +18,7 @@ export const MAX_IN_KIND_TOTAL_CENTS = 100_000_000;
 export const MAX_IN_KIND_DESCRIPTION = 500;
 
 export const ManualInKindInputSchema = z.object({
-  donor: InKindDonorSchema,
+  donor: InKindDonorEntrySchema,
   donationDate: z.iso.date(),
   lines: z
     .array(
@@ -90,6 +90,8 @@ export const manualInKindService = {
           donorFirstName: donor.firstName,
           donorLastName: donor.lastName,
           donorCompanyName: donor.companyName,
+          donorEmail: donor.email,
+          donorNoEmail: donor.noEmail,
           donationDate,
           recordedByUserId: audit.actorUserId,
           recordedByUsername: audit.actorUsername ?? null,
@@ -121,7 +123,7 @@ export const manualInKindService = {
   },
 
   /**
-   * Load a recorded donation's goods. Safe to repeat: the callee is idempotent on `donation:<id>`.
+   * Load a recorded donation's goods, unless finance refused or returned the gift. Safe to repeat: the callee is idempotent on `donation:<id>`.
    * A failure is logged with its kind; a `data` one is inventory refusing it for good, and passes
    * through so the inventory manager is told to adjust stock by hand. A `bug`, such as a callee's
    * 401 or 403, is our wiring, never the viewer's permission: a 500 that says so.
@@ -129,6 +131,10 @@ export const manualInKindService = {
   async loadInventory(orgId: string, id: number): Promise<void> {
     const donation = await db.manualInKindDonation.findFirst({ where: { id, orgId }, include: { lines: true } });
     if (!donation) throw new ServiceError(404, "In-kind donation not found");
+    // Refused or returned goods never enter stock; an undecided gift loads, as its goods arrive at entry.
+    if (donation.decisionOutcome === "REFUSED" || donation.decisionOutcome === "RETURNED") {
+      throw new ServiceError(409, `This gift was ${donation.decisionOutcome.toLowerCase()}; its goods do not go into stock`);
+    }
     try {
       await getInventoryApply().apply({
         receiptId: inventorySourceKey(donation.id),

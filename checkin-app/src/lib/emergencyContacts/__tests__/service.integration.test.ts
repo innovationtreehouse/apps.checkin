@@ -23,7 +23,7 @@ import {
 } from "@/lib/emergencyContacts/service";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 const TAG = "ec-service-test";
 
@@ -32,7 +32,7 @@ async function wipe() {
     const hhIds = tagged.map((h) => h.id);
     if (hhIds.length === 0) return;
     await prisma.emergencyContact.deleteMany({ where: { householdId: { in: hhIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: hhIds } } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: hhIds } } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
     await prisma.person.deleteMany({ where: { householdId: { in: hhIds } } });
     await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
@@ -313,7 +313,7 @@ describe("countHouseholdsMissingValidContact — admin alarm", () => {
 
         // In-intake household with a flagged (invalid) contact -> should count.
         const hh = await makeHousehold("alarm-intake");
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh, status: "NONE" } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh, status: "NONE" } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, status: "INTAKE" } });
         await createContact(prisma, hh, { name: "Aunt May", phone: "555-555-2000" });
         await addMember(hh, { name: "Aunt May", phone: "555-555-2000" });
@@ -332,7 +332,7 @@ describe("countHouseholdsMissingValidContact — admin alarm", () => {
     it("also scopes an ACTIVE membership with no in-flight process", async () => {
         const before = await findHouseholdsMissingValidContact(prisma);
         const hh = await makeHousehold("alarm-active");
-        await fixtureClient.orgMembership.create({ data: { householdId: hh, status: "ACTIVE" } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh, status: "ACTIVE" } });
         const after = await findHouseholdsMissingValidContact(prisma);
         expect(after.length).toBe(before.length + 1);
         expect(after).toContain(hh);
@@ -340,7 +340,7 @@ describe("countHouseholdsMissingValidContact — admin alarm", () => {
 
     it("leaves out a household whose only application the board closed", async () => {
         const hh = await makeHousehold("alarm-closed");
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh, status: "NONE" } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh, status: "NONE" } });
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, status: "ARCHIVED" } });
         expect(await findHouseholdsMissingValidContact(prisma)).not.toContain(hh);
     });

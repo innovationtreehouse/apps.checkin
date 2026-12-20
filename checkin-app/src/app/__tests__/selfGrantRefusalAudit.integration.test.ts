@@ -12,7 +12,7 @@ import { awaitingBgReview } from '@/lib/membership/lifecycle';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -29,7 +29,7 @@ async function wipe() {
     await prisma.auditLog.deleteMany({ where: { actorId: { in: people.map((p) => p.id) } } });
     const processes = { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] };
     await prisma.backgroundCheckAttestation.deleteMany({ where: { process: processes } });
-    await prisma.orgMembershipProcess.deleteMany({ where: processes });
+    await deleteProcessesWithDependents(fixtureClient, { where: processes });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -40,7 +40,7 @@ async function makeOwnHouseholdReview(status: 'PENDING_BG_REVIEW' | 'BLOCKED', n
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true, isBackgroundCheckReviewer: true } });
     const other = await fixtureClient.person.create({ data: { name: `Other lead ${TAG}`, householdId: hh.id, isHouseholdLead: true } });
-    await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({
         data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, subjectPersonId: named ? other.id : null, status, bgConsentAt: new Date() },
     });

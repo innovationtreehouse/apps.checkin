@@ -31,14 +31,14 @@ export type DrainCounts = {
  */
 export async function drainOcrQueue(deadline: number, cap = DRAIN_CAP): Promise<DrainCounts> {
   const orgId = await getOrgId();
-  if (!(await getOrgSettings(orgId)).ocrEnabled) return { read: 0, failed: 0, waiting: await db.receiptDetail.count({ where: { orgId, state: "ocr_queued" } }) };
+  if (!(await getOrgSettings(orgId)).ocrEnabled) return { read: 0, failed: 0, waiting: await db.receiptDetail.count({ where: { orgId, stage: "ocr_queued" } }) };
   const seen: string[] = [];
   const overAllowance = new Set<number>();
   const read: string[] = [];
   let failed = 0;
   drain: while (read.length + failed < cap && Date.now() < deadline) {
     const rows = await db.receiptDetail.findMany({
-      where: { orgId, state: "ocr_queued", id: { notIn: seen }, receipt: { uploadedByUserId: { notIn: [...overAllowance] } } },
+      where: { orgId, stage: "ocr_queued", id: { notIn: seen }, receipt: { uploadedByUserId: { notIn: [...overAllowance] } } },
       select: { id: true, receipt: { select: { uploadedByUserId: true } } },
       orderBy: [{ ocrQueuedAt: "asc" }, { id: "asc" }],
       take: cap - read.length - failed,
@@ -62,5 +62,5 @@ export async function drainOcrQueue(deadline: number, cap = DRAIN_CAP): Promise<
       }
     }
   }
-  return { read: read.length, failed, waiting: await db.receiptDetail.count({ where: { orgId, state: "ocr_queued" } }) };
+  return { read: read.length, failed, waiting: await db.receiptDetail.count({ where: { orgId, stage: "ocr_queued" } }) };
 }

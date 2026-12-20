@@ -396,7 +396,7 @@ built and its nuances are understood.
 The split follows the boundary isolation rule (a change to registry entries,
 scope bindings or synthetic classifications ships in its own PR) and the
 expand/contract order in `docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`
-(additive first; drops in a later release, after every reader has moved).
+(additive first; drops in a later `vX.Y.0` release, after every reader has moved).
 
 1. **Schema (expand).** The `AgreementDocumentVersion` model with its
    `resignTiming` enum; `agreementSha256` and `signatureSource` on
@@ -436,7 +436,7 @@ expand/contract order in `docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`
    merges, not stacked on its branch. The bump route's file stays, answering
    410, because its registry entry needs a route file; the entry's removal is a
    boundary decommission after this PR (owner's decision).
-6. **Contract.** In a later release: drop `BoardSettings.keyVolunteerAgreementVersion`,
+6. **Contract.** In a later `vX.Y.0` release: drop `BoardSettings.keyVolunteerAgreementVersion`,
    remove the fixed-key environment variables and their status rows, and delete
    this doc. Any boundary removal it needs ships first in its own PR.
 

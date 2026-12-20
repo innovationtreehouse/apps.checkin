@@ -31,6 +31,10 @@ jest.mock('@/lib/programs/leaderlessCheck', () => ({
     leaderlessProgramsCheck: async () => ({ id: 'programs-without-leader', label: 'Programs or sessions with no leader', ok: true, detail: '0 programs, 0 sessions' }),
 }));
 
+jest.mock('@/lib/statusValuesCheck', () => ({
+    statusValuesCheck: async () => ({ id: 'status-values-outside-allowed', label: 'Status values outside the allowed set', ok: true, detail: '0 in all 17 columns.' }),
+}));
+
 jest.mock('@/lib/problems', () => ({
     getProblems: jest.fn(async () => ({
         items: [{ library: 'expense', id: 'e1', step: 'intake', href: '/receipts/e1', failedAt: new Date('2026-11-01T12:00:00.000Z') }],
@@ -106,15 +110,14 @@ describe('GET /api/system-status/config-health — auth gate', () => {
             { id: 'sysadmin-address', ok: false },
             { id: 'bg-reviewer-address', ok: false },
             { id: 'finance-contact-address', ok: false },
+            { id: 'tax-id-number', ok: false },
         ]);
     });
 
     it('carries the cron run ledger alongside the config checks', async () => {
         const res = await call({ type: 'session', user: { isSysadmin: false, isBoardMember: true } });
         const body = await res.json();
-        expect(body.cronJobs).toEqual([
-            { job: 'nightly', lastSuccessAt: LAST_SUCCESS.toISOString(), stale: expect.any(Boolean) },
-        ]);
+        expect(body.cronJobs).toContainEqual({ job: 'nightly', lastSuccessAt: LAST_SUCCESS.toISOString(), stale: null });
     });
 
     it('carries the receipt flow problems, the libraries\' own lines, and any library it could not read', async () => {

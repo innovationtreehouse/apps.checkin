@@ -10,7 +10,7 @@ import type { SettleStep } from "@/lib/membership/settleHouseholdBg";
 import { config } from "@/lib/config";
 import { canonicalizeEmail } from "@/lib/emailNormalize";
 import { runClearanceStep } from "@/lib/membership/clearanceSteps";
-import { personActor, type AuditActor } from "@/lib/auditActor";
+import { personActor, recordAudit, type AuditActor } from "@/lib/auditActor";
 import { sharesHousehold } from "@/lib/conflictOfInterest";
 import { type DbClient, type TxClient } from "@/lib/db-client";
 import { awaitingBgReview, fromWhere, personBgOpen } from "@/lib/membership/lifecycle";
@@ -68,7 +68,8 @@ export class ReviewError extends ServiceError {
             | "invalid_subject"
             | "invalid_input"
             | "not_undoable"
-            | "shopify_unavailable",
+            | "shopify_unavailable"
+            | "held_step_unknown",
         message: string,
     ) {
         super(REVIEW_ERROR_STATUS[code], message, code);
@@ -401,7 +402,8 @@ async function nameSubject(tx: TxClient, reviewerId: number, processId: number, 
 /**
  * Ruling D: a reviewer's Volunteer Family tick is written on the review's requested
  * household at once, as its own audited change, and only on a review of one of that
- * household's leads. It only ever sets the status; removing it is a Board edit.
+ * household's leads. It only ever sets the status; removing it is a Board edit. A denied
+ * household's mark can't change, so the tick is skipped there and the decision still lands.
  */
 async function markVolunteerFamily(tx: TxClient, reviewerId: number, householdId: number | null, processId: number, subjectPersonId: number) {
     if (householdId === null) throw new ReviewError("invalid_input", "This background check was not requested by a household, so it cannot mark a Volunteer Family.");
@@ -409,9 +411,9 @@ async function markVolunteerFamily(tx: TxClient, reviewerId: number, householdId
     if (subject?.householdId !== householdId || !subject.isHouseholdLead) {
         throw new ReviewError("invalid_input", "Only a review of one of the household's leads can mark a Volunteer Family.");
     }
-    const membership = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true, isVolunteerFamily: true } });
+    const membership = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true, status: true, isVolunteerFamily: true } });
     if (!membership) throw new ReviewError("invalid_input", "The household this check was requested for has no membership to mark.");
-    if (membership.isVolunteerFamily) return;
+    if (membership.isVolunteerFamily || membership.status === "DENIED") return;
     await throwIfOwnHousehold(tx, reviewerId, { householdId }, { isVolunteerFamily: true });
     await tx.orgMembership.update({ where: { id: membership.id }, data: { isVolunteerFamily: true } });
     await tx.auditLog.create({
@@ -669,35 +671,42 @@ export async function notifyClearanceOutcome(outcome: ClearanceOutcome) {
 }
 
 /**
- * True if any household-lead email matches any volunteer-designation email, under
- * the shared Gmail/+tag-aware canonicalization. Pure, so the money-path
- * match rule is unit-testable without a DB. DRIVES THE MEMBERSHIP FEE via isVolunteerFamily.
+ * The designations whose address matches any household-lead email, under the shared
+ * Gmail/+tag-aware canonicalization. Pure, so the money-path match rule is
+ * unit-testable without a DB. DRIVES THE MEMBERSHIP FEE via isVolunteerFamily.
  */
-export function matchesVolunteerDesignation(parentEmails: string[], designationEmails: string[]): boolean {
+export function matchingVolunteerDesignations<D extends { email: string }>(parentEmails: string[], designations: D[]): D[] {
     const parents = new Set(parentEmails.map(canonicalizeEmail));
-    if (!parents.size) return false;
-    return designationEmails.some((d) => parents.has(canonicalizeEmail(d)));
+    return designations.filter((d) => parents.has(canonicalizeEmail(d.email)));
 }
 
 /**
- * Sticky/additive volunteer status: set Membership.isVolunteerFamily = true if ANY
- * reviewer marked the family volunteer-only OR a household parent's sign-in-verified
- * email is pre-designated. Never clears it here. Runs at every PENDING_PAYMENT transition
- * (external advance, fresh-check intake shortcut, fresh-check renewal) so the
- * allowlist drives the membership fee BEFORE the check clears, and again at clearance
- * with the reviewers' volunteer marks.
- * Not a self-grant site: designations are guarded where written, and the
- * reviewer-marked pass runs only behind clearBackgroundCheck's guard.
+ * Marks the household Volunteer Family when a lead's sign-in-verified address is
+ * designated, and uses those designations up in the same transaction, each removal
+ * audited, so a mark the Board later switches off stays off. Never clears the mark.
+ * Runs at every PENDING_PAYMENT transition (external advance, fresh-check intake
+ * shortcut, fresh-check renewal) and at clearance, so the membership fee sees it
+ * before the check clears.
+ * Not a self-grant site: designations are guarded where written.
  */
-export async function applyVolunteerFamilyStatus(db: DbClient, orgMembershipId: number, householdId: number, markedByReviewer: boolean) {
-    let isVolunteerFamily = markedByReviewer;
-    if (!isVolunteerFamily) {
-        const parents = await db.person.findMany({ where: { ...householdLeadsWhere(householdId), email: { not: null }, ...SIGN_IN_VERIFIED_PERSON }, select: { email: true } });
-        const designations = await db.volunteerDesignation.findMany({ select: { email: true } });
-        isVolunteerFamily = matchesVolunteerDesignation(parents.map((p) => p.email!), designations.map((d) => d.email));
-    }
-    if (isVolunteerFamily) {
-        await db.orgMembership.update({ where: { id: orgMembershipId }, data: { isVolunteerFamily: true } });
+export async function applyVolunteerFamilyStatus(tx: TxClient, orgMembershipId: number, householdId: number, actor: AuditActor) {
+    const parents = await tx.person.findMany({ where: { ...householdLeadsWhere(householdId), email: { not: null }, ...SIGN_IN_VERIFIED_PERSON }, select: { email: true } });
+    if (!parents.length) return;
+    const designations = await tx.volunteerDesignation.findMany({ select: { id: true, email: true } });
+    const used = matchingVolunteerDesignations(parents.map((p) => p.email!), designations);
+    if (!used.length) return;
+    await tx.orgMembership.update({ where: { id: orgMembershipId }, data: { isVolunteerFamily: true } });
+    for (const d of used) {
+        const { count } = await tx.volunteerDesignation.deleteMany({ where: { id: d.id } });
+        if (!count) continue;
+        await recordAudit(tx, actor, {
+            action: "DELETE",
+            tableName: "VolunteerDesignation",
+            affectedEntityId: d.id,
+            secondaryAffectedEntity: householdId,
+            oldData: { email: d.email },
+            newData: { reason: "marked the household Volunteer Family" },
+        });
     }
 }
 

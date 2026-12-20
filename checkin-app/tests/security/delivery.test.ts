@@ -73,6 +73,9 @@ const SENTINEL = 1;
 function satisfy(m: Match, row: Record<string, unknown>, ctx: CallerContext): void {
     if ('all' in m) {
         m.all.forEach(sub => satisfy(sub, row, ctx));
+    } else if ('any' in m) {
+        // An OR: satisfying the first sub-match is enough.
+        satisfy(m.any[0], row, ctx);
     } else if ('flag' in m) {
         ctx[m.flag] = true;
     } else if ('isNull' in m) {

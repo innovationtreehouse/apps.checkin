@@ -17,7 +17,8 @@ import { openPersonAgreementForNewMember } from '@/lib/membership/personAgreemen
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { activate } from '@/lib/membership/payment';
 import { notifyClearanceOutcome } from '@/lib/membership/review';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('@/lib/membership/boardAlerts', () => ({ ...jest.requireActual('@/lib/membership/boardAlerts'), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/membership/payment', () => ({ ...jest.requireActual('@/lib/membership/payment'), enqueueCongrats: jest.fn().mockResolvedValue([]) }));
@@ -45,7 +46,7 @@ async function family(
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
     const isMember = fields.status === 'ACTIVE' || kind === 'RENEWAL';
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: isMember ? 'ACTIVE' : 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: isMember ? 'ACTIVE' : 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind, membershipYear: TEST_MEMBERSHIP_YEAR, ...fields } });
     return { householdId: household.id, appId: app.id };
 }
@@ -69,7 +70,7 @@ async function wipe() {
         },
     });
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.programVolunteer.deleteMany({ where: { program: { name: { startsWith: TAG } } } });
     await prisma.program.deleteMany({ where: { name: { startsWith: TAG } } });
@@ -164,7 +165,7 @@ describe('a paid renewal that activates', () => {
         const { householdId, appId } = await family({ status: 'PENDING_PAYMENT', bgClearedAt: new Date(), contractSignedAt: new Date() }, 'RENEWAL');
         const DAY = 24 * 60 * 60 * 1000;
         const program = await prisma.program.create({
-            data: { name: `${TAG} program`, appliesToYear: new Date().getUTCFullYear(), startAt: new Date(Date.now() - 30 * DAY), endAt: new Date(Date.now() + 365 * DAY) },
+            data: { ...fixtureProgramName(`${TAG} program`), appliesToYear: new Date().getUTCFullYear(), startAt: new Date(Date.now() - 30 * DAY), endAt: new Date(Date.now() + 365 * DAY) },
         });
         const adult = await fixtureClient.person.create({ data: { name: 'Adult volunteer', email: `adult-${TAG}@example.com`, householdId, isDeclaredAdult: true } });
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: adult.id } });

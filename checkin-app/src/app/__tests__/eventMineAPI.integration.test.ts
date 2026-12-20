@@ -10,6 +10,7 @@ import { GET } from '@/app/api/events/mine/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { fixtureProgramName } from '@/test-helpers/programName';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -68,7 +69,7 @@ describe('My Events API Integration Tests', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: 'Mine Test Program 1',
+                ...fixtureProgramName('Mine Test Program 1'),
                 maxParticipants: 10,
                 minAge: 5,
                 maxAge: 18,
@@ -81,7 +82,7 @@ describe('My Events API Integration Tests', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: 'Mine Test Program 2',
+                ...fixtureProgramName('Mine Test Program 2'),
                 maxParticipants: 10,
                 minAge: 5,
                 maxAge: 18,
@@ -95,7 +96,7 @@ describe('My Events API Integration Tests', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: 'Mine Test Program 3',
+                ...fixtureProgramName('Mine Test Program 3'),
                 maxParticipants: 10,
                 minAge: 5,
                 maxAge: 18,

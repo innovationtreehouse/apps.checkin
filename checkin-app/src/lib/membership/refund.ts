@@ -1,9 +1,14 @@
 import prisma from "@/lib/prisma";
 import type { OrgMembershipProcess } from "@/generated/prisma/client";
 import { ReviewError, applicantHousehold } from "@/lib/membership/review";
-import { DENY_CLOSE_REASON, fromWhere, refundLandsIn } from "@/lib/membership/lifecycle";
+import { DENY_CLOSE_REASON, fromWhere, isStoredStatus, refundLandsIn, type StoredStatus } from "@/lib/membership/lifecycle";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { personActor, systemActor, type AuditActor } from "@/lib/auditActor";
+import { lockProcessRows } from "@/lib/lockOrder";
+import { closePlanRequest, lockOpenPlanRequests, lockPaymentRows, refundPayingRow } from "@/lib/membership/paymentRows";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
+
+const STORE_REFUND_ACTOR = "webhook:shopify-refund";
 
 /**
  * Board "Record refund": records a refund already made in Shopify by clearing
@@ -50,9 +55,9 @@ async function recordStoreRefund(
 ): Promise<boolean> {
     const process = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, include: { orgMembership: { select: { status: true } } } });
     if (!process || !applies(process)) return false;
-    if (process.shopifyOrderId !== shopifyOrderId || !process.paidAt || !refundLandsIn(process.status)) return false;
+    if (process.shopifyOrderId !== shopifyOrderId || !process.paidAt || !landingOf(process.status)) return false;
     try {
-        await applyRefund(process, systemActor("webhook:shopify-refund"), `Store refund on order ${shopifyOrderId}`);
+        await applyRefund(process, systemActor(STORE_REFUND_ACTOR), `Store refund on order ${shopifyOrderId}`);
         return true;
     } catch (e: unknown) {
         // Another writer cleared the payment first.
@@ -61,9 +66,20 @@ async function recordStoreRefund(
     }
 }
 
+/**
+ * Where a refund lands the application, from the step it is held at. A refund-owed
+ * status names no held step, so it is refused rather than given a default landing.
+ */
+function landingOf(held: OrgMembershipProcess["status"]): StoredStatus | null {
+    if (!isStoredStatus(held)) {
+        throw new ReviewError("held_step_unknown", "This application's held step can't be read, so the refund was not recorded. Please report this to the system administrator.");
+    }
+    return refundLandsIn(held);
+}
+
 async function applyRefund(process: OrgMembershipProcess, actor: AuditActor, reason: string) {
     if (!process.paidAt) throw new ReviewError("wrong_phase", "This application has no payment recorded.");
-    const to = refundLandsIn(process.status);
+    const to = landingOf(process.status);
     if (!to) throw new ReviewError("wrong_phase", "A refund can only be recorded on a paid application that has not become a membership.");
 
     return prisma.$transaction(async (tx) => {
@@ -71,6 +87,9 @@ async function applyRefund(process: OrgMembershipProcess, actor: AuditActor, rea
         const [membership] = process.orgMembershipId === null
             ? []
             : await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "OrgMembership" WHERE id = ${process.orgMembershipId} FOR UPDATE`;
+        await lockProcessRows(tx, [process.id]);
+        await lockOpenPlanRequests(tx, process.id);
+        await lockPaymentRows(tx, process.id);
         const closes = membership?.status === "DENIED";
         const landsIn = closes ? "ARCHIVED" as const : to;
         const now = new Date();
@@ -78,6 +97,8 @@ async function applyRefund(process: OrgMembershipProcess, actor: AuditActor, rea
             where: { id: process.id, ...fromWhere(process.status), paidAt: { not: null } },
             data: {
                 paidAt: null,
+                refundOwedAt: null,
+                paymentReversedAt: null,
                 isPaymentPlanRequested: false,
                 ...(closes
                     ? { status: "ARCHIVED", archivedFromStatus: to, stageEnteredAt: now, archivedAt: now, archivedReason: "DENIAL" }
@@ -85,6 +106,14 @@ async function applyRefund(process: OrgMembershipProcess, actor: AuditActor, rea
             },
         });
         if (count !== 1) throw new ReviewError("wrong_phase", "This application changed while you were looking at it. Reload and try again.");
+        await refundPayingRow(tx, process.id, {
+            refundedAt: now,
+            refundedBy: actor,
+            refundSource: actor.actorSystem === STORE_REFUND_ACTOR ? "STORE" : "BOARD",
+            refundReason: reason,
+        });
+        await closePlanRequest(tx, process.id, "WITHDRAWN", { decidedBy: actor, decidedAt: now, reason: null });
+        if (closes) await copySigningToRequests(tx, [process.id]);
         await tx.auditLog.create({
             data: {
                 ...actor,

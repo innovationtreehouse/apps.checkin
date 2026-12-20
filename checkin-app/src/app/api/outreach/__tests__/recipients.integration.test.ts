@@ -14,7 +14,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { computeRecipientSnapshot } from '@/lib/outreach/recipients';
 
 import { testMembershipYear } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 const TAG = 'outreach-recipients-test';
 const BOUNDARY = new Date(Date.UTC(2000, 7, 1)); // Aug 1 (year is irrelevant — nextBoundary rolls it forward)
 const FIXTURE_YEAR = testMembershipYear(BOUNDARY);
@@ -33,7 +33,7 @@ async function wipe() {
     const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
     const ids = hhs.map((h) => h.id);
     if (ids.length) {
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -53,7 +53,7 @@ async function makeLead(householdId: number, email: string | null) {
 /** A household whose membership is ACTIVE, with one lead; returns the membership id. */
 async function makeMember(label: string, email: string | null) {
     const hh = await makeHousehold(label);
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'ACTIVE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'ACTIVE' } });
     await makeLead(hh.id, email);
     return membership.id;
 }
@@ -79,10 +79,10 @@ describe('outreach recipient snapshot', () => {
         const none = await makeHousehold('NonMember');
         await makeLead(none.id, `nonmember-${TAG}@example.com`);
         const revoked = await makeHousehold('Revoked');
-        await fixtureClient.orgMembership.create({ data: { householdId: revoked.id, status: 'REVOKED' } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: revoked.id, status: 'REVOKED' } });
         await makeLead(revoked.id, `revoked-${TAG}@example.com`);
         const applying = await makeHousehold('Applying');
-        const applyingMembership = await fixtureClient.orgMembership.create({ data: { householdId: applying.id, status: 'NONE' } });
+        const applyingMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: applying.id, status: 'NONE' } });
         await makeLead(applying.id, `applying-${TAG}@example.com`);
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: applyingMembership.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status: 'INTAKE' } });
 
@@ -186,7 +186,7 @@ describe('outreach recipient snapshot', () => {
     it('leaves out denied and archived households', async () => {
         await setBoundary(BOUNDARY);
         const denied = await makeHousehold('Denied');
-        await fixtureClient.orgMembership.create({ data: { householdId: denied.id, status: 'DENIED' } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: denied.id, status: 'DENIED' } });
         await makeLead(denied.id, `denied-${TAG}@example.com`);
         const archivedId = await makeMember('Archived', `archived-${TAG}@example.com`);
         const archived = await prisma.orgMembership.findUniqueOrThrow({ where: { id: archivedId } });

@@ -17,6 +17,7 @@ import { POST } from '@/app/api/shop/certifications/route';
 import { PrismaClient } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { toolNameFields } from '@/lib/shop/toolName';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
@@ -45,18 +46,18 @@ describe('certification level change racing a certifier grant (real DB)', () => 
     const householdIds: number[] = [];
 
     beforeAll(async () => {
-        toolId = (await prisma.tool.create({ data: { name: `Tool ${TAG}` } })).id;
+        toolId = (await prisma.tool.create({ data: toolNameFields(`Tool ${TAG}`) })).id;
         const certifier = await fixtureClient.person.create({
             data: {
                 email: `certifier-${TAG}@example.com`, name: 'Race Certifier',
-                household: { create: { name: 'Test HH', orgMembership: { create: { status: 'ACTIVE' } } } },
+                household: { create: { name: 'Test HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
                 toolStatuses: { create: { toolId, level: 'MAY_CERTIFY_OTHERS' } },
             },
         });
         const target = await fixtureClient.person.create({
             data: {
                 email: `target-${TAG}@example.com`, name: 'Race Target',
-                household: { create: { name: 'Test HH', orgMembership: { create: { status: 'ACTIVE' } } } },
+                household: { create: { name: 'Test HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
                 toolStatuses: { create: { toolId, level: 'CERTIFIED' } },
             },
         });

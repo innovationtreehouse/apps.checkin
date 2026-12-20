@@ -13,7 +13,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 
@@ -97,7 +97,7 @@ describe('payment-plan approve and deny race', () => {
     async function makeRequest(bgCleared: boolean) {
         const household = await prisma.household.create({ data: { name: `Race-${seq++} ${TAG}` } });
         await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${household.id}-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id } });
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'NONE' } });
         const process = await prisma.orgMembershipProcess.create({
             data: {
                 orgMembershipId: membership.id,
@@ -131,7 +131,7 @@ describe('payment-plan approve and deny race', () => {
     async function wipe() {
         const households = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const ids = households.map((h) => h.id);
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
         await prisma.household.deleteMany({ where: { name: { contains: TAG } } });

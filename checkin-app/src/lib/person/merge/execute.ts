@@ -4,6 +4,7 @@ import type { DbClient, TxClient } from "@/lib/db-client";
 import { fromWhere, personBgOpen } from "@/lib/membership/lifecycle";
 import { KVA_KIND, findSignedCurrentKva } from "@/lib/membership/keyVolunteerProcess";
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
+import { copySigningToRequests, moveSigningRequestPeople } from "@/lib/membership/signingRequestCopy";
 import { disputingReviews, loadCheckReviews } from "@/lib/membership/checkStanding";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
@@ -576,9 +577,15 @@ async function moveRemainingRelations(tx: TxClient, keepId: number, mergeId: num
     // "Which staff member did this" facts, all SET NULL — left behind they
     // read as nobody once the row is deleted.
     moved.zohoSigners = (await tx.orgMembershipProcess.updateMany({ where: { zohoSignerPersonId: mergeId }, data: { zohoSignerPersonId: keepId } })).count;
+    await moveSigningRequestPeople(tx, keepId, mergeId);
     moved.attendanceConfirmations = (await tx.event.updateMany({ where: { attendanceConfirmedById: mergeId }, data: { attendanceConfirmedById: keepId } })).count;
     moved.facilityCloses = (await tx.facilityClose.updateMany({ where: { closedById: mergeId }, data: { closedById: keepId } })).count;
     moved.trustedAdultDecisions = (await tx.trustedAdultReview.updateMany({ where: { decidedById: mergeId }, data: { decidedById: keepId } })).count;
+    // Who recorded or refunded a membership payment, and who asked for or decided a plan request.
+    await tx.membershipPayment.updateMany({ where: { recordedById: mergeId }, data: { recordedById: keepId } });
+    await tx.membershipPayment.updateMany({ where: { refundedById: mergeId }, data: { refundedById: keepId } });
+    await tx.paymentPlanRequest.updateMany({ where: { requestedById: mergeId }, data: { requestedById: keepId } });
+    await tx.paymentPlanRequest.updateMany({ where: { decidedById: mergeId }, data: { decidedById: keepId } });
 
     // Earlier merges that named THIS record as their survivor: the archive
     // answers "where is this person now", and its toId is RESTRICT, so leaving
@@ -971,6 +978,7 @@ async function archiveDuplicateKva(tx: TxClient, personId: number, actorId: numb
             data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
         });
         if (count !== 1) continue;
+        await copySigningToRequests(tx, [loser.id], "MERGE");
         await tx.auditLog.create({
             data: {
                 actorId,

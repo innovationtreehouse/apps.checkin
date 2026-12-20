@@ -9,7 +9,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { reviewTransitionError } from "./categoryService";
 import { ITEM_NAME_TAKEN, allocateAndInsertItem, resolveItemContext } from "./itemService";
 import { emitOrgEvent, recordTransition, transactionWithEvents } from "./orgEventService";
-import { getCanonicalConversion } from "./referenceMatchingService";
+import { getCanonicalConversion, isItemArchived } from "./referenceMatchingService";
 import { assertProvisionalProposalTransition } from "../workflows/provisional-proposal.machine";
 import type { ProvisionalProposalContext } from "../workflows/provisional-proposal.machine";
 
@@ -224,13 +224,11 @@ export async function mapProvisionalToExisting(
     throw reviewTransitionError(err, proposal.status !== "pending", ALREADY_REVIEWED);
   }
 
-  const item = await catalogRepo.findActiveItemByGtin13(realGtin13);
-  if (!item) throw new ServiceError(400, "Item not found in catalog");
-
   const now = new Date();
   await transactionWithEvents(async (tx) => {
     const claimed = await proposalRepo.transitionProvisionalItem(tx, proposalId, proposal.status, { status: mappedStatus, reviewedByUserId: userId, reviewedAt: now, resultGtin13: realGtin13 });
     if (claimed === 0) throw new ServiceError(409, ALREADY_REVIEWED);
+    if (await isItemArchived(tx, realGtin13)) throw new ServiceError(400, "Item not found in catalog");
 
     // Canonical conversion of the EXISTING real item — the consumer compares this
     // against the factor its provisional stock was counted under to decide whether

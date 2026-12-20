@@ -61,15 +61,20 @@ export const inertSubmitterConfirmations: SubmitterConfirmations = {
   confirmable: async () => [],
 };
 
-/** Knows no households: only the uploader and the reimbursee themselves are refused. */
+// The conflict check reads both: unbound, they refuse rather than clear a conflicted approver.
 export const inertHouseholds: ReceiptHouseholds = {
-  householdOf: async () => [],
+  householdOf: async () => {
+    throw new NotWiredError("ReceiptHouseholds.householdOf");
+  },
 };
 
-/** Knows no merges: every id names itself. */
 export const inertPersonIds: ReceiptPersonIds = {
-  liveIds: async (personIds) => new Map(personIds.map((id) => [id, id])),
-  storedIdsOf: async (personId) => [personId],
+  liveIds: async () => {
+    throw new NotWiredError("ReceiptPersonIds.liveIds");
+  },
+  storedIdsOf: async () => {
+    throw new NotWiredError("ReceiptPersonIds.storedIdsOf");
+  },
 };
 
 /** Knows nobody: every mailed receipt is held for finance. */
@@ -113,6 +118,7 @@ export const inertProblemDismissals: ReceiptProblemDismissals = {
 /** Knows no org time zone: writes the UTC day. */
 export const inertOrgDates: ReceiptOrgDates = {
   day: async (at) => at.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" }),
+  today: async () => new Date().toISOString().slice(0, 10),
 };
 
 export const inertOcr: OcrProvider = {

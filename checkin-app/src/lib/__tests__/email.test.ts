@@ -126,6 +126,16 @@ describe('sendEmail no-key logging + capture', () => {
         expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining(html));
     });
 
+    it('logs the recipient masked', async () => {
+        mockDevToolsActive = true;
+        mockCapture.mockResolvedValue(true);
+
+        await sendEmail('jane@example.org', 'Test Subject', '<p>hi</p>');
+
+        expect(console.log).toHaveBeenCalledWith(expect.stringContaining('To: j***@example.org'));
+        expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('jane@example.org'));
+    });
+
     it('sends a subject with a newline as one line', async () => {
         mockDevToolsActive = true;
         mockCapture.mockResolvedValue(true);
@@ -295,6 +305,17 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
         }));
     });
 
+    it("lets the message's own Reply-To header win, and sends only that one", async () => {
+        doMockIdentity = { from: 'Org <no-reply@org.test>', replyTo: ['board@org.test'] };
+        sendMock.mockResolvedValue({ data: { id: '1' }, error: null });
+        const { sendEmail: send } = await import('../email');
+
+        await send('to@org.test', 'Subject', '<p>hi</p>', { 'Reply-To': 'finance@org.test', 'Auto-Submitted': 'auto-generated' });
+        const message = sendMock.mock.calls[0][0];
+        expect(message.replyTo).toBe('finance@org.test');
+        expect(message.headers).toEqual({ 'Auto-Submitted': 'auto-generated' });
+    });
+
     it('omits Reply-To and headers unless they are set', async () => {
         doMockIdentity = { from: 'test@test.com' };
         sendMock.mockResolvedValue({ data: { id: '1' }, error: null });
@@ -460,6 +481,22 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
         sendMock.mockRejectedValue(new Error('boom'));
         const { deliverEmail } = await import('../emailTransport');
         expect(await deliverEmail('to@test.com', 'Subject', '<p>hi</p>')).toEqual({ outcome: 'failed', reason: 'boom' });
+    });
+
+    it('logs a masked recipient when the send succeeds, is refused or throws', async () => {
+        sendMock
+            .mockResolvedValueOnce({ data: { id: 'm1' }, error: null })
+            .mockResolvedValueOnce({ data: null, error: { name: 'validation_error', message: 'bad recipient' } })
+            .mockRejectedValueOnce(new Error('network down'));
+        const { deliverEmail } = await import('../emailTransport');
+
+        const sends = Promise.all([1, 2, 3].map(() => deliverEmail('jane@example.org', 'Subject', '<p>hi</p>')));
+        await jest.advanceTimersByTimeAsync(2000);
+        expect((await sends).map((d) => d.outcome)).toEqual(['sent', 'failed', 'failed']);
+
+        const logged = [...logSpy.mock.calls, ...errorSpy.mock.calls].map((args) => String(args[0])).join('\n');
+        expect(logged).toContain('j***@example.org');
+        expect(logged).not.toContain('jane@example.org');
     });
 });
 

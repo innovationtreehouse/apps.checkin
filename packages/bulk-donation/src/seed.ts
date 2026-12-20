@@ -88,12 +88,13 @@ export async function seedBulkDonation(orgId: string, seed: BulkDonationSeed): P
         await uploadedFileService.processUpload(orgId, seed.actor.id, seed.actor.name, name, buffer, parseBenevityCsv(buffer), null);
     }
 
-    const donor = { firstName: "Hannah", lastName: "Kowalczyk", companyName: "Seed Makerspace Supply" };
+    const donor = { firstName: "Hannah", lastName: "Kowalczyk", companyName: "Seed Makerspace Supply", email: null, noEmail: true };
     const existing = await db.manualInKindDonation.findFirst({ where: { orgId, donorCompanyName: donor.companyName } });
     const giftId = existing?.id ?? (await manualInKindService.record(orgId, {
         donor,
         donationDate: day(14),
         lines: seed.goods,
     }, { actorUserId: seed.actor.id, actorUsername: seed.actor.name })).id;
-    if (!existing?.inventoryLoadedAt) await manualInKindService.loadInventory(orgId, giftId);
+    const turnedAway = existing?.decisionOutcome === "REFUSED" || existing?.decisionOutcome === "RETURNED";
+    if (!existing?.inventoryLoadedAt && !turnedAway) await manualInKindService.loadInventory(orgId, giftId);
 }

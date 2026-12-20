@@ -136,9 +136,6 @@ own name typed into a Shopify checkout. DR-1 asks the owner to confirm this.
 | Shopify dev store | Orders, customers, and app-minted discount codes that the seed did not create | Admin API, through the live-test guard |
 | QuickBooks sandbox | Entries carrying the app's key marker | Sandbox-only script (DR-3) |
 
-The monitoring database is not reset; it holds telemetry about the instance, not
-member data. If it turns out to store request bodies, it joins the list.
-
 ### How it is proven gone
 
 The full reset ends with a read-only check, `dev-data-check`, that runs the same
@@ -280,7 +277,8 @@ never deletes, what the full reset wipes, and what nothing touches.
   a record; an inactive record or an account of the wrong type is reported for a
   person to fix. It is also the recovery step whenever the link step reports a
   Class or account it cannot find, for example after the sandbox company is reset
-  by hand.
+  by hand. On dev it runs from the **Run a dev setup script** workflow, with the
+  refresher's token.
 - **Wiped by a full reset:** Deposits, Purchases, Bills and Journal Entries
   carrying the app's key marker, found with the same created-since read the
   closed-books checks use. The closing date is set back to a fixed value so the
@@ -304,7 +302,8 @@ never deletes, what the full reset wipes, and what nothing touches.
   tagged `dev-seed`, and the volunteer discount code, which takes the whole price
   off the membership product. `npm run dev-store-setup` (from `checkin-app/`)
   creates only what is missing and never changes or deletes anything. It refuses
-  any store but the one the live-test guard allows.
+  any store but the one the live-test guard allows. On dev it runs from the
+  **Run a dev setup script** workflow, with the dev app's Shopify credentials.
 - **Wiped by a full reset:** every order; every customer; discount codes the app
   minted. Products are untouched unless they carry neither the `dev-seed` tag nor
   the `citest-` prefix, in which case they are listed, not deleted, so a

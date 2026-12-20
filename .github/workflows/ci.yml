@@ -681,7 +681,7 @@ jobs:
   # test:packages / test:functions scripts.
   #
   # ubuntu-latest ships a running Docker daemon, so @checkin/pg-test-harness'
-  # testcontainers integration suites (monitoring-db, s-ingest-core) boot a
+  # testcontainers integration suites (e.g. s-ingest-core) boot a
   # throwaway Postgres and actually run here — without Docker they fail under CI
   # (and skip locally). No extra service block is
   # needed because the harness manages the container itself.
@@ -732,15 +732,11 @@ jobs:
         if: needs.changes.outputs.packages == 'true'
         run: npm ci
 
-      # prisma generate only writes clients — no database needed. These two
-      # generated clients are imported (directly or transitively) by every DB
-      # workspace under test: monitoring-db feeds the relay/watchdog functions,
-      # s-ingest-core feeds the s-read/s-replay functions.
+      # prisma generate only writes clients — no database needed. The
+      # s-ingest-core client is imported by the s-read/s-replay functions.
       - name: Generate Prisma clients
         if: needs.changes.outputs.packages == 'true'
-        run: |
-          npm run db:generate -w @checkin/s-ingest-core
-          npm run db:generate -w @checkin/monitoring-db
+        run: npm run db:generate -w @checkin/s-ingest-core
 
       # The functions bundle at deploy time (tsc --noEmit inside `build`), but
       # that build isn't in the PR gate; typecheck them here so a type error

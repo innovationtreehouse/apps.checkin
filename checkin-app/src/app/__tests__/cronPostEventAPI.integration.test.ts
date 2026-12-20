@@ -2,7 +2,8 @@ import prisma from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
 import { GET } from "../api/cron/post-event/route";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
-import { deleteMembershipsWithDependents } from "@/test-helpers/membershipCleanup";
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock("@/lib/email", () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -22,7 +23,7 @@ describe("GET /api/cron/post-event", () => {
         // Global participant-less household delete: clear the membership chain for those
         // households first or Membership_householdId_fkey (RESTRICT) blocks the delete.
         await prisma.backgroundCheckAttestation.deleteMany({ where: { process: { orgMembership: { household: { householdMembers: { none: {} } } } } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { household: { householdMembers: { none: {} } } } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { household: { householdMembers: { none: {} } } } } });
         await deleteMembershipsWithDependents(fixtureClient, { household: { householdMembers: { none: {} } } });
         await prisma.household.deleteMany({ where: { householdMembers: { none: {} } } });
         jest.clearAllMocks();
@@ -35,7 +36,7 @@ describe("GET /api/cron/post-event", () => {
         });
 
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Test Program", leadMentorId: lead.id }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Test Program"), leadMentorId: lead.id }
         });
 
         const now = new Date();
@@ -90,7 +91,7 @@ describe("GET /api/cron/post-event", () => {
 
     it("should not send emails for events that haven't finished yet", async () => {
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Test Program" }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Test Program") }
         });
 
         const now = new Date();
@@ -120,7 +121,7 @@ describe("GET /api/cron/post-event", () => {
 
     it("should not double-send emails if postEventEmailSent is true", async () => {
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: "Test Program" }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Test Program") }
         });
 
         const now = new Date();

@@ -16,6 +16,7 @@ import {
     type EventEditResult,
     type EventRefusal,
 } from "@/lib/programs/events";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 // FAIL-CLOSED, staff-only. This payload is fundamentally a roster — who is
 // enrolled / RSVP'd / attended — and a participant's name, id, and the very
@@ -50,13 +51,13 @@ export const GET = handler<{ id: string }>('GET /api/events/[id]', async ({ auth
             }
         }
     });
-    const isStaff = !!gate && auth.type === 'session' && (
+    const mayViewEvent = !!gate && auth.type === 'session' && (
         auth.user.isSysadmin ||
         auth.user.isBoardMember ||
         gate.program?.leadMentorId === auth.user.id ||
         (gate.program?.volunteers.some(v => v.personId === auth.user.id) ?? false)
     );
-    if (!isStaff) throw notFound('Event not found');
+    if (!mayViewEvent) throw notFound('Event not found');
 
     // Explicit select, not include: whole rows would ship every pii/personal/
     // internal Person and ProgramParticipant column to this event's lead mentors
@@ -117,7 +118,7 @@ export const GET = handler<{ id: string }>('GET /api/events/[id]', async ({ auth
     if (!event) throw notFound('Event not found');
 
     if (!event.program) return { Event: event };
-    const viewerIsLeader = auth.type === 'session' && !auth.user.isSysadmin && !auth.user.isBoardMember;
+    const viewerIsLeader = auth.type === 'session' && !hasAnyRole(auth.user, SYSADMIN_OR_BOARD);
     const today = await orgToday();
     const participants = event.program.participants.map(p => ({ ...p, person: rosterPerson(p.person, viewerIsLeader, today) }));
     const emailWithheldFrom = emailWithheldParticipants(event.program.participants, viewerIsLeader, today);
@@ -149,7 +150,12 @@ export const PATCH = withAuth({}, async (req: Request, auth, { params }: { param
             return apiError("Invalid action", 400);
         }
 
-        if (!result.ok) return apiError(result.message, REFUSAL_STATUS[result.refusal]);
+        if (!result.ok) {
+            const status = REFUSAL_STATUS[result.refusal];
+            return result.code
+                ? NextResponse.json({ error: result.message, code: result.code }, { status })
+                : apiError(result.message, status);
+        }
         return NextResponse.json({ success: true, ...result.value });
     } catch (error: unknown) {
         logger.error("Failed to update event:", error);

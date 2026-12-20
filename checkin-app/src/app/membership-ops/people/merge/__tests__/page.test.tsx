@@ -10,6 +10,7 @@ import { notifications } from "@mantine/notifications";
 import { pinTimezone } from "@/test-helpers/tz";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import MergeParticipants from "../page";
+import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from "@/lib/person/merge/mergeRefusalCodes";
 
 beforeEach(() => { resetRtl(); (notifications.show as jest.Mock).mockClear(); (notifications.hide as jest.Mock).mockClear(); });
 
@@ -509,6 +510,26 @@ describe("membership-ops/people/merge page", () => {
     global.fetch = jest.fn(() => Promise.reject("not an Error")) as unknown as typeof fetch;
     fireEvent.click(screen.getByRole("button", { name: "Confirm Merge & Delete" }));
     await waitFor(() => expect(notifications.show).toHaveBeenCalledTimes(3));
+  });
+
+  it("clears the selection when the merge is refused with the household-lead code, whatever its wording", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const routes = mockRoutes();
+    renderWithProviders(<MergeParticipants />);
+    await selectBoth();
+    await screen.findByText("Keep and augment");
+    fireEvent.click(screen.getByRole("button", { name: "Proceed to Preview" }));
+    await screen.findByText("Preview & Confirm Merge");
+
+    const refusal = { error: "Reworded refusal.", code: HOUSEHOLD_LEAD_WITH_OTHERS_CODE };
+    global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => init?.method === "POST"
+      ? ({ ok: false, status: 400, json: async () => refusal, text: async () => JSON.stringify(refusal) }) as Response
+      : routes(url, init)) as unknown as typeof fetch;
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Merge & Delete" }));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Reworded refusal." })));
+    expect(await screen.findAllByPlaceholderText("Search by name, email, or ID...")).toHaveLength(2);
+    // The search boxes keep their text and search again; let that settle.
+    expect(await screen.findByText("Alice Adams", { exact: false })).toBeInTheDocument();
   });
 
   it("resets back to the search screen after Merge More", async () => {

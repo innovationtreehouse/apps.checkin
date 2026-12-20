@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
-import type { OrgMembershipProcessStatus, TrustedAdultReviewStatus } from "@/generated/prisma/client";
+import type { OrgMembershipProcessStatus, Prisma, TrustedAdultReviewStatus } from "@/generated/prisma/client";
 import type { AuthenticatedUser } from "@/types/auth";
 import { countHouseholdsMissingValidContact } from "@/lib/emergencyContacts/service";
 import { canReviewBackgroundChecks, reviewQueueCounts } from "@/lib/membership/review";
@@ -27,6 +27,7 @@ import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
 import { openPaymentProblems } from "@/lib/membership/notifications";
 import { unfinishedSends, type UnfinishedSends } from "@/lib/outreach/unfinished";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 /**
  * Aggregate "things to do" counts for the left-nav badges. Every count is scoped
@@ -43,7 +44,8 @@ import { unfinishedSends, type UnfinishedSends } from "@/lib/outreach/unfinished
 
 // Membership process statuses the household itself must act on. Mirrors
 // IN_FLIGHT_INITIAL_STATUSES minus the reviewer/board states, plus the
-// member-driven PENDING_RENEWAL.
+// member-driven PENDING_RENEWAL. PENDING_REFUND is the board's: it counts in
+// the board's awaiting-refund total.
 const MEMBER_ACTIONABLE_MEMBERSHIP: OrgMembershipProcessStatus[] = ["INTAKE", "PENDING_EXTERNAL_ACTION", "PENDING_PAYMENT", "PENDING_RENEWAL"];
 
 // Membership statuses the board itself can act on. The board's only
@@ -110,8 +112,8 @@ export type TodoCounts = {
     // Status nav badge; the full detail lives at /api/system-status/config-health.
     // `openIssues` = failing system-config checks (e.g. Zoho e-sign unconfigured) —
     // synchronous env presence checks, see lib/configHealth.ts.
-    // `unhealthyCronJobs` = cron sweeps that have stopped running (no completed run
-    // inside CRON_STALE_AFTER_MS) OR whose latest run could not process every row.
+    // `unhealthyCronJobs` = cron sweeps that are late against their CRON_SCHEDULES
+    // entry OR whose latest run could not process every row.
     // Both mean "go look at Scheduled Jobs"; the panel says which. Computed here
     // rather than in getConfigHealth() because it needs a DB read and that function
     // is deliberately synchronous. See lib/cronRuns.ts.
@@ -175,7 +177,7 @@ export async function todoCounts(user: AuthenticatedUser): Promise<TodoCounts> {
     const lead = await leadCounts(user.id);
     if (lead) result.lead = lead;
 
-    if (user.isSysadmin || user.isBoardMember) {
+    if (hasAnyRole(user, SYSADMIN_OR_BOARD)) {
         const { admin, configHealth } = await boardCounts(user);
         result.admin = admin;
         result.configHealth = configHealth;
@@ -268,8 +270,9 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
                   select: { id: true, name: true },
               })
             : Promise.resolve([]),
+        // A fee awaiting a payment-plan decision is the Board's to act on, not the household's.
         prisma.orgMembershipProcess.findMany({
-            where: { orgMembership: { householdId }, status: { in: MEMBER_ACTIONABLE_MEMBERSHIP } },
+            where: { orgMembership: { householdId }, status: { in: MEMBER_ACTIONABLE_MEMBERSHIP }, NOT: { status: "PENDING_PAYMENT", isPaymentPlanRequested: true } },
             select: { id: true, status: true },
         }),
         prisma.trustedAdultReview.count({
@@ -480,6 +483,28 @@ export async function liveYearVariantUnset(boundary: Date | null | undefined, to
     return row ? 0 : 1;
 }
 
+/**
+ * Open applications past intake still missing a signature, or (for check
+ * reviewers) a cleared check. Leaves out unstarted renewals, BLOCKED rows (in the
+ * board's `membership` count), refund-owed rows (in `applicationsAwaitingRefund`)
+ * and check reviews (in the review queue's own pills).
+ */
+export function applicationsIncompleteWhere(reviewsChecks: boolean): Prisma.OrgMembershipProcessWhereInput {
+    return {
+        AND: [
+            openProcess.where,
+            { status: { notIn: ["INTAKE", "PENDING_RENEWAL", "BLOCKED", "PENDING_REFUND"] } },
+            { NOT: awaitingBgReview.where },
+            {
+                OR: [
+                    { kind: { not: "PERSON_BG" }, contractSignedAt: null },
+                    ...(reviewsChecks ? [{ kind: { notIn: [...SETTLES_ON_SIGNATURE] }, bgClearedAt: null }] : []),
+                ],
+            },
+        ],
+    };
+}
+
 /** Board surface: the board's own queue plus infra health. Callers gate on sysadmin or board. */
 async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoCounts, "admin" | "configHealth">>> {
     const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs, stuckProblems] = await Promise.all([
@@ -490,26 +515,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         prisma.orgMembershipProcess.count({
             where: openProcess.where,
         }),
-        // Open applications past intake still missing a signature, or (for check
-        // reviewers) a cleared check. Leaves out unstarted renewals, BLOCKED rows
-        // (in `membership`) and check reviews (in the review queue's own pills).
-        prisma.orgMembershipProcess.count({
-            where: {
-                AND: [
-                    openProcess.where,
-                    { status: { notIn: ["INTAKE", "PENDING_RENEWAL", "BLOCKED"] } },
-                    { NOT: awaitingBgReview.where },
-                    {
-                        OR: [
-                            { kind: { not: "PERSON_BG" }, contractSignedAt: null },
-                            ...(canReviewBackgroundChecks(user)
-                                ? [{ kind: { notIn: [...SETTLES_ON_SIGNATURE] }, bgClearedAt: null }]
-                                : []),
-                        ],
-                    },
-                ],
-            },
-        }),
+        prisma.orgMembershipProcess.count({ where: applicationsIncompleteWhere(canReviewBackgroundChecks(user)) }),
         // The rows the Applications page offers "Record refund" on, for denied households.
         prisma.orgMembershipProcess.count({
             where: { AND: [refundableApplication.where, { orgMembership: { status: "DENIED" } }] },

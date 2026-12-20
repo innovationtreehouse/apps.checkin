@@ -53,6 +53,37 @@ it("creates nothing when the whole catalog is already there", async () => {
     expect(report.created).toEqual([]);
 });
 
+/** A store that keeps what the setup creates, so a second run sees the first run's catalog. */
+function statefulAdmin(): DevStoreAdmin {
+    const products = new Map<string, { id: string; variantTitles: string[] }>();
+    const codes = new Set<string>();
+    let next = 1;
+    return {
+        productByHandle: async (handle) => products.get(handle) ?? null,
+        createProduct: async ({ handle, years }) => {
+            const id = String(next++);
+            products.set(handle, { id, variantTitles: years ?? ["Default Title"] });
+            return id;
+        },
+        addYearVariant: async (productId, year) => {
+            for (const p of products.values()) if (p.id === productId) p.variantTitles.push(year);
+        },
+        discountCodeExists: async (code) => codes.has(code),
+        createVolunteerDiscount: async (code) => {
+            codes.add(code);
+        },
+    };
+}
+
+it("creates nothing on a second run in a row", async () => {
+    const admin = statefulAdmin();
+    const first = await ensureDevStoreCatalog(admin, [2026, 2027]);
+    const second = await ensureDevStoreCatalog(admin, [2026, 2027]);
+
+    expect(first.created).toHaveLength(2 + allHandles.length);
+    expect(second.created).toEqual([]);
+});
+
 describe("devStoreAdmin", () => {
     let fetchMock: jest.SpiedFunction<typeof fetch>;
     beforeEach(() => {
@@ -83,6 +114,12 @@ describe("devStoreAdmin", () => {
         await expect(admin.discountCodeExists("A")).resolves.toBe(true);
         await expect(admin.discountCodeExists("B")).resolves.toBe(false);
         expect(JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string).variables).toEqual({ code: "A" });
+    });
+
+    it("finds a product by handle whatever its status", async () => {
+        fetchMock.mockResolvedValue(json({ products: [{ id: 7, variants: [{ title: "2026" }] }] }));
+        await expect(devStoreAdmin("dev.myshopify.com", "tok").productByHandle("h")).resolves.toEqual({ id: "7", variantTitles: ["2026"] });
+        expect(new URL(fetchMock.mock.calls[0][0] as string).searchParams.get("status")).toBe("active,archived,draft");
     });
 
     it("throws on a failed call rather than reading it as missing", async () => {

@@ -178,6 +178,8 @@ routes, auth, and DB together.
 from `client/Dockerfile` on the flow stack, with a throwaway signing key and a
 fake `evdev` fed from a pipe. Run it with `npm run test:flow:kiosk`, a Docker-backed
 tier: ask first. CI runs it on arm64 for PRs touching `client/**` or kiosk routes.
+Its check, "Kiosk image flow tests (arm64)", is required: it runs on every PR and in
+the merge queue, and passes at once when no kiosk path changed.
 It does not cover the real scanner, Chromium or the host's systemd units.
 Its browser tier, `checkin-app/kiosk-flow/*.kiosk-e2e.ts`, drives Chromium on the
 kiosk's own page through the same harness (`npm run test:e2e:kiosk`, Docker-backed:
@@ -325,6 +327,9 @@ on the thread. Do not leave it and start something else.
   reaches prod at once, and two ordered PRs merged before the same release
   lose their order. A draft opened early is based on `main`, not on the
   earlier PR's branch.
+- **A table or column drop ships only in a `vX.Y.0` release**, never in a
+  patch release. Its PR stays in draft, or unmerged, until that `.0` release is
+  being cut (`docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md` rule 3).
 
 ## AI review and approval
 
@@ -424,4 +429,4 @@ When a change would conflict with an organisational policy, stop and escalate to
 
 **Subprojects** (each has its own `README.md`)
 - `client/` — the Raspberry-Pi kiosk client (Python).
-- `packages/*` (e.g. `monitoring-db`, `pg-test-harness`, `telemetry`), `layers/prisma-runtime/`, and the Lambda `*-function/` dirs — see the README in each; `s-read-function/` also has `MONITORING-PRD.md` + `FUTUREWORK.md`.
+- `packages/*` (e.g. `pg-test-harness`, `telemetry`), `layers/prisma-runtime/`, and the Lambda `*-function/` dirs — see the README in each; `s-read-function/` also has `FUTUREWORK.md`.

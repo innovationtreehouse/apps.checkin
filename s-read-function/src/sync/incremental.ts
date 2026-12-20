@@ -11,7 +11,6 @@
 import {
   type PrismaClient,
   type ShopifyConfig,
-  type HeartbeatSink,
   EventSource,
   SyncKind,
   withSyncRun,
@@ -44,7 +43,6 @@ export async function runIncremental(
   client: ShopifyClient,
   storeId: string,
   cfg: ShopifyConfig,
-  heartbeat?: HeartbeatSink,
 ): Promise<IncrementalResult> {
   const rereadStopAt = new Date(Date.now() + syncDeadlineMinutes() * 60 * 1000 * REREAD_SHARE_OF_DEADLINE);
   return withSyncRun(
@@ -68,6 +66,5 @@ export async function runIncremental(
         rereadStopped: payoutsReread.stopped || balanceReread.stopped,
       };
     },
-    { heartbeat },
   );
 }

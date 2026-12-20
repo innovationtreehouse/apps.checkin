@@ -19,31 +19,31 @@ describe("SHOP_OPS links", () => {
 
 describe("shopRoles", () => {
   it("treats sysadmins as admin and certifier", () => {
-    expect(shopRoles(user({ isSysadmin: true }))).toEqual({ isAdmin: true, isCertifier: true });
+    expect(shopRoles(user({ isSysadmin: true }))).toEqual({ isSysAdminOrBoard: true, mayCertify: true });
   });
 
   it("treats board members as admin and certifier", () => {
-    expect(shopRoles(user({ isBoardMember: true }))).toEqual({ isAdmin: true, isCertifier: true });
+    expect(shopRoles(user({ isBoardMember: true }))).toEqual({ isSysAdminOrBoard: true, mayCertify: true });
   });
 
   it("grants certifier (not admin) to a non-admin with a MAY_CERTIFY_OTHERS tool status", () => {
     expect(
       shopRoles(user({ toolStatuses: [{ toolId: 1, level: "MAY_CERTIFY_OTHERS" }] })),
-    ).toEqual({ isAdmin: false, isCertifier: true });
+    ).toEqual({ isSysAdminOrBoard: false, mayCertify: true });
   });
 
   it("does not grant certifier for a lesser tool status", () => {
     expect(
       shopRoles(user({ toolStatuses: [{ toolId: 1, level: "BASIC" }] })),
-    ).toEqual({ isAdmin: false, isCertifier: false });
+    ).toEqual({ isSysAdminOrBoard: false, mayCertify: false });
   });
 
   it("denies both for a plain member with no roles or certifications", () => {
-    expect(shopRoles(user())).toEqual({ isAdmin: false, isCertifier: false });
+    expect(shopRoles(user())).toEqual({ isSysAdminOrBoard: false, mayCertify: false });
   });
 
   it("denies both when there is no session user", () => {
-    expect(shopRoles(undefined)).toEqual({ isAdmin: false, isCertifier: false });
+    expect(shopRoles(undefined)).toEqual({ isSysAdminOrBoard: false, mayCertify: false });
   });
 });
 
@@ -70,11 +70,11 @@ describe("SHOP_OPS tab visibility by role", () => {
 
 describe("defaultShopTab", () => {
   it("lands certifiers (including admins) on Manage", () => {
-    expect(defaultShopTab({ isAdmin: true, isCertifier: true })).toBe("/shop-ops/manage");
-    expect(defaultShopTab({ isAdmin: false, isCertifier: true })).toBe("/shop-ops/manage");
+    expect(defaultShopTab({ isSysAdminOrBoard: true, mayCertify: true })).toBe("/shop-ops/manage");
+    expect(defaultShopTab({ isSysAdminOrBoard: false, mayCertify: true })).toBe("/shop-ops/manage");
   });
 
   it("lands everyone else on Live", () => {
-    expect(defaultShopTab({ isAdmin: false, isCertifier: false })).toBe("/shop-ops/live");
+    expect(defaultShopTab({ isSysAdminOrBoard: false, mayCertify: false })).toBe("/shop-ops/live");
   });
 });

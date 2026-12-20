@@ -33,7 +33,7 @@ export interface OwnerDirectory {
 }
 
 /** The in-kind donor entered at receipt upload (X13). Never null: upload requires a donor. */
-export { InKindDonorSchema, type InKindDonor } from "@checkin/receipt-types";
+export { InKindDonorSchema, InKindDonorEntrySchema, type InKindDonor } from "@checkin/receipt-types";
 
 /** A catalog item as the no-receipt in-kind picker shows it (X10). */
 export const CatalogItemSummarySchema = z.object({
@@ -210,6 +210,38 @@ export interface InKindAccounts {
   resolve(orgId: string, parts: DonatedPart[]): Promise<({ lineId: number } & ({ accountId: string } | { reason: string }))[]>;
 }
 
+/** One accepted gift of goods' thank-you letter, as the host fills its template. It carries no value. */
+export interface DonorLetter {
+  source: "receipt" | "manual";
+  giftId: number;
+  /** The donor's address, as the gift holds it when the letter is handed over. */
+  to: string;
+  donorFirstName: string;
+  donorLastName: string;
+  donorCompanyName: string | null;
+  /** What was given, one gift line after another. */
+  goods: { quantity: number; description: string }[];
+  /** The receipt's date, or the date given for a gift without one, as stored (`YYYY-MM-DD`). */
+  dateGiven: string | null;
+}
+
+/** How a handed-over letter's email stands in the host's outbox. */
+export type DonorLetterOutboxState = "sending" | "sent" | "stuck" | "dismissed";
+
+/** The host's mail out, for donor letters. */
+export interface DonorLetterMail {
+  /**
+   * Hands one letter to the host's email outbox under `idempotencyKey`; a second hand-over under the
+   * same key writes nothing. Answers "held" while the org's EIN is unset, having written nothing.
+   * Rejects when it could not be handed over.
+   */
+  post(letter: DonorLetter, idempotencyKey: string): Promise<"handed_over" | "held">;
+  /** Whether letters are held until the org's EIN is set. */
+  held(): Promise<boolean>;
+  /** The outbox state under each key; a key with no outbox row is left out. */
+  states(keys: string[]): Promise<Map<string, DonorLetterOutboxState>>;
+}
+
 export interface BulkDonationConfig {
   auth: BulkDonationAuth;
   /** Called once per request: the host may resolve it from its own store, so never at boot. */
@@ -226,6 +258,8 @@ export interface BulkDonationConfig {
   quickBooksAccounts?: QboAccountList;
   /** Each gift line's account from the expense account rules. */
   partAccounts?: InKindAccounts;
+  /** Unbound, no donor letter is handed over; owed letters wait for the binding. */
+  donorLetters?: DonorLetterMail;
 }
 
 /** The slice of a route context a factory consumes: request + path params. */

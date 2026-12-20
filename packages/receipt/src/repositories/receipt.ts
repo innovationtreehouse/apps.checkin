@@ -1,5 +1,4 @@
 import { apply, type ApplyOptions } from "@checkin/lifecycle";
-import type { ReceiptState } from "@checkin/receipt-types";
 import type { Prisma, Receipt, ReceiptDetail } from "../generated/prisma/client";
 import { db, type Db, type Tx, type ReceiptUpdate } from "../db";
 import { liveIds, withLivePeople } from "../lib/livePeople";
@@ -24,21 +23,21 @@ export class ReceiptStateConflictError extends Error {
 
 /**
  * A receipt and its details, flattened, without the file or its failure record (read on its own, for its own page),
- * without `ocrQueuedAt`, which only the drain's own query orders by, and without `stage`, the enum copy of `state`.
+ * without the donor's email or no-email box (donations holds them for the gift's page), without `ocrQueuedAt`, which only the drain's own query orders by. Its `state` is the enum column `stage`; the text copy is left out.
  */
-type OmittedColumns = "fileBlob" | "fileKey" | "fileSize" | "donorSyncSeq" | "firstFailedAt" | "lastError";
-export type ReceiptRow = Omit<Receipt, OmittedColumns> & Omit<ReceiptDetail, "id" | "orgId" | "ocrQueuedAt" | "stage"> & { state: ReceiptState };
+type OmittedColumns = "fileBlob" | "fileKey" | "fileSize" | "donorSyncSeq" | "firstFailedAt" | "lastError" | "donorEmail" | "donorNoEmail";
+export type ReceiptRow = Omit<Receipt, OmittedColumns> & Omit<ReceiptDetail, "id" | "orgId" | "ocrQueuedAt" | "state" | "stage"> & { state: ReceiptDetail["stage"] };
 
 const listShape = {
-  omit: { fileBlob: true, fileKey: true, fileSize: true, donorSyncSeq: true, firstFailedAt: true, lastError: true },
+  omit: { fileBlob: true, fileKey: true, fileSize: true, donorSyncSeq: true, firstFailedAt: true, lastError: true, donorEmail: true, donorNoEmail: true },
   include: { details: true },
 } as const;
 
 function flatten(r: Omit<Receipt, OmittedColumns> & { details: ReceiptDetail | null }): ReceiptRow {
   const { details, ...core } = r;
   if (!details) throw new Error(`receipt ${r.id} has no details row`);
-  const { id: _id, orgId: _orgId, ocrQueuedAt: _queuedAt, stage: _stage, ...rest } = details;
-  return { ...core, ...rest, state: rest.state as ReceiptState };
+  const { id: _id, orgId: _orgId, ocrQueuedAt: _queuedAt, state: _text, stage, ...rest } = details;
+  return { ...core, ...rest, state: stage };
 }
 
 /** What a move writes beside the state: the details columns, the receipt's own columns, and its audit row. */
@@ -55,6 +54,19 @@ export async function recordFailure(client: Client, receiptId: string, err: unkn
   await client.$executeRaw`UPDATE "receipts" SET "first_failed_at" = COALESCE("first_failed_at", NOW()), "last_error" = ${lastError} WHERE "id" = ${receiptId}`;
 }
 
+/** A discarded or rejected receipt drops its donor as a cleared in-kind mark does; `sendDonorSync` then withdraws it from donations. */
+const WITHDRAWS_DONOR: ReadonlySet<string> = new Set(["discarded", "rejected"]);
+const DONOR_WITHDRAWN = {
+  isInKind: false,
+  donorFirstName: null,
+  donorLastName: null,
+  donorCompanyName: null,
+  donorEmail: null,
+  donorNoEmail: false,
+  donorSync: "pending",
+  donorSyncSeq: { increment: 1 },
+} as const satisfies ReceiptUpdate;
+
 /** A step that succeeds leaves the receipt no longer stuck. */
 export const CLEARED = { firstFailedAt: null, lastError: null } as const;
 
@@ -70,7 +82,7 @@ export function stuckUndelivered(now = new Date()): Prisma.ReceiptWhereInput {
   const graceStart = new Date(now.getTime() - PUSH_GRACE_MS);
   return {
     pushedAt: null,
-    details: { state: "receipt_finalized" },
+    details: { stage: "receipt_finalized" },
     OR: [{ firstFailedAt: { not: null } }, { auditLogs: { none: { action: "finalized", changedAt: { gt: graceStart } } } }],
   };
 }
@@ -111,9 +123,9 @@ export const receiptRepo = {
   async listParties(where: Prisma.ReceiptWhereInput): Promise<Array<Pick<ReceiptRow, "id" | "uploadedByUserId" | "reimburseePersonId" | "state">>> {
     const rows = await db.receipt.findMany({
       where,
-      select: { id: true, uploadedByUserId: true, reimburseePersonId: true, details: { select: { state: true } } },
+      select: { id: true, uploadedByUserId: true, reimburseePersonId: true, details: { select: { stage: true } } },
     });
-    return withLivePeople(rows.flatMap((r) => (r.details ? [{ id: r.id, uploadedByUserId: r.uploadedByUserId, reimburseePersonId: r.reimburseePersonId, state: r.details.state as ReceiptState }] : [])));
+    return withLivePeople(rows.flatMap((r) => (r.details ? [{ id: r.id, uploadedByUserId: r.uploadedByUserId, reimburseePersonId: r.reimburseePersonId, state: r.details.stage }] : [])));
   },
 
   /**
@@ -128,12 +140,15 @@ export const receiptRepo = {
       const { audit: entry } = set;
       const moved = await apply(client, receiptMachine, { id: row.id, orgId: row.orgId }, event, {
         actor,
-        where: { state: row.state },
+        where: { stage: row.state },
         with: set.detail,
         ...(entry ? { record: () => entry } : { record: "none" as const }),
       });
       if (!moved.applied) throw new ReceiptStateConflictError(row.state, moved.at ?? undefined);
       if (set.core && Object.keys(set.core).length) await client.receipt.update({ where: { id: row.id }, data: set.core });
+      if (WITHDRAWS_DONOR.has(receiptMachine.events[event].to)) {
+        await client.receipt.updateMany({ where: { id: row.id, donorSync: { not: "none" } }, data: DONOR_WITHDRAWN });
+      }
     };
     await (tx ? write(tx) : db.$transaction(write));
   },

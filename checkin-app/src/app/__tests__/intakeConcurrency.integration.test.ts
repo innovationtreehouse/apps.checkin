@@ -25,7 +25,7 @@ import { IN_FLIGHT_INITIAL_STATUSES } from '@/lib/membership/phases';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 const TAG = 'intake-concurrency-test';
 
@@ -47,7 +47,7 @@ async function wipe() {
     const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
     const ids = hhs.map((h) => h.id);
     if (ids.length) {
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -119,7 +119,7 @@ describe('intake start concurrency', () => {
 
     it('returns an existing row unchanged', async () => {
         const hh = await prisma.household.create({ data: { name: `Existing ${TAG}` } });
-        const existing = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'DENIED' } });
+        const existing = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'DENIED' } });
 
         await expect(ensureHouseholdMembership(prisma, hh.id)).resolves.toEqual({ id: existing.id, status: 'DENIED' });
         await expect(prisma.orgMembership.findUniqueOrThrow({ where: { id: existing.id } })).resolves.toEqual(existing);

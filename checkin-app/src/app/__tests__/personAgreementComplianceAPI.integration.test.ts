@@ -17,7 +17,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
-import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -60,7 +60,7 @@ async function cleanup() {
     const pids = people.map((p) => p.id);
     await prisma.visit.deleteMany({ where: { personId: { in: pids } } });
     await prisma.event.deleteMany({ where: { name: { contains: TAG } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { OR: [{ subjectPersonId: { in: pids } }, { orgMembership: { householdId: { in: ids } } }] } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { OR: [{ subjectPersonId: { in: pids } }, { orgMembership: { householdId: { in: ids } } }] } });
     await prisma.person.deleteMany({ where: { id: { in: pids } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
@@ -80,8 +80,8 @@ describe('GET /api/membership-audit/compliance — free-time check-ins with no a
             update: { orgMembershipYearBoundary: BOUNDARY_SEED },
         });
 
-        const hh = await fixtureClient.household.create({ data: { name: `${TAG} family`, orgMembership: { create: { status: 'ACTIVE' } } } });
-        const archived = await fixtureClient.household.create({ data: { name: `${TAG} archived`, archivedAt: NOW, orgMembership: { create: { status: 'ACTIVE' } } } });
+        const hh = await fixtureClient.household.create({ data: { name: `${TAG} family`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } });
+        const archived = await fixtureClient.household.create({ data: { name: `${TAG} archived`, archivedAt: NOW, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } });
         const nonMember = await prisma.household.create({ data: { name: `${TAG} non-member` } });
         const board = await makePerson('board', hh.id, { dateOfBirth: ADULT_DOB });
         await prisma.person.update({ where: { id: board.id }, data: { isBoardMember: true } });

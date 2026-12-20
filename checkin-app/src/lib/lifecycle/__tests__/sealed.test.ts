@@ -3,10 +3,13 @@
  * case only keeps this file a valid suite.
  */
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import type { DelegateModel } from "@checkin/lifecycle";
 import type { Equal, Expect } from "..";
+import type { ownedDelegate } from "../machine";
 import type {
     Governed,
     OwnColumns,
+    Registry,
     Removed,
     RemovedOnlyByItsMachine,
     SealData,
@@ -30,9 +33,17 @@ type HouseholdArgs = SealedWriteArgs<"Household", TestRegistry>;
 type PersonArgs = SealedWriteArgs<"Person", TestRegistry>;
 type VisitArgs = SealedWriteArgs<"Visit", TestRegistry>;
 
-// The app's registry seals the household status and the enrollment columns, so the app's clients refuse a direct write of either.
+// The app's registry seals the household status, the enrollment columns, and a person's household and check date, so the app's clients refuse a direct write of any.
 export type _Governed = Expect<
-    Equal<Governed, { OrgMembership: "status"; ProgramParticipant: "status" | "inventoryHeldAt" | "isPaymentPlanRequested" | "paymentPlanDeniedAt" | "feeHelpRequest" }>
+    Equal<
+        Governed,
+        {
+            OrgMembership: "status";
+            ProgramParticipant: "status" | "inventoryHeldAt" | "isPaymentPlanRequested" | "paymentPlanDeniedAt" | "feeHelpRequest";
+            Person: "householdId" | "household" | "lastBackgroundCheck";
+            Household: "householdMembers";
+        }
+    >
 >;
 export type _HouseholdSealed = Expect<Equal<Assignable<"OrgMembership" | "Household" | "Person", SealedModels<Governed>>, true>>;
 export type _AppTxNotFull = Expect<Equal<Assignable<SealedTx, Prisma.TransactionClient>, false>>;
@@ -68,6 +79,58 @@ export type _AppEnrollmentColumnsRefused = Expect<
 >;
 export type _AppEnrollmentOtherColumnsAccepted = Expect<Equal<Assignable<{ where: { programId: 1 }; data: { endedAt: null } }, EnrollmentUpdate>, true>>;
 export type _AppEnrollmentNoDelete = Expect<Equal<["delete" extends keyof AppEnrollment ? true : false, "deleteMany" extends keyof SealedClient["programParticipant"] ? true : false], [false, false]>>;
+
+// Outside the person commands, the app's clients cannot set a person's household, by its column or through the relation from either side, at any depth, nor their check date.
+// Each write is refused under the app's registry and accepted under one that leaves the person alone.
+type PersonWrites<G extends Registry> = [
+    Assignable<{ data: { name: "x"; householdId: 1 } }, SealedWriteArgs<"Person", G>["create"]>,
+    Assignable<{ where: { id: 1 }; data: { householdId: 2 } }, SealedWriteArgs<"Person", G>["update"]>,
+    Assignable<{ where: { householdId: 1 }; data: { householdId: 2 } }, SealedWriteArgs<"Person", G>["updateMany"]>,
+    Assignable<{ data: { name: "x"; householdId: 1 }[] }, SealedWriteArgs<"Person", G>["createMany"]>,
+    Assignable<{ where: { id: 1 }; data: { lastBackgroundCheck: Date } }, SealedWriteArgs<"Person", G>["update"]>,
+    Assignable<{ where: { id: 1 }; update: { lastBackgroundCheck: Date }; create: { name: "x"; householdId: 1 } }, SealedWriteArgs<"Person", G>["upsert"]>,
+    Assignable<{ data: { name: "x"; household: { connect: { id: 1 } } } }, SealedWriteArgs<"Person", G>["create"]>,
+    Assignable<{ data: { name: "x"; household: { create: { name: "x" } } } }, SealedWriteArgs<"Person", G>["create"]>,
+    Assignable<{ data: { name: "x"; household: { connectOrCreate: { where: { id: 1 }; create: { name: "x" } } } } }, SealedWriteArgs<"Person", G>["create"]>,
+    Assignable<{ where: { id: 1 }; data: { household: { connect: { id: 2 } } } }, SealedWriteArgs<"Person", G>["update"]>,
+    Assignable<{ where: { id: 1 }; data: { household: { update: { name: "x" } } } }, SealedWriteArgs<"Person", G>["update"]>,
+    Assignable<{ data: { name: "x"; householdMembers: { create: { name: "x" } } } }, SealedWriteArgs<"Household", G>["create"]>,
+    Assignable<{ data: { name: "x"; householdMembers: { connect: { id: 1 } } } }, SealedWriteArgs<"Household", G>["create"]>,
+    Assignable<{ where: { id: 1 }; data: { householdMembers: { connect: { id: 1 } } } }, SealedWriteArgs<"Household", G>["update"]>,
+    Assignable<{ where: { id: 1 }; data: { householdMembers: { set: [{ id: 1 }] } } }, SealedWriteArgs<"Household", G>["update"]>,
+    Assignable<{ where: { id: 1 }; data: { householdMembers: { disconnect: { id: 1 } } } }, SealedWriteArgs<"Household", G>["update"]>,
+    Assignable<{ where: { id: 1 }; data: { person: { update: { household: { connect: { id: 2 } } } } } }, SealedWriteArgs<"Visit", G>["update"]>,
+    Assignable<{ where: { id: 1 }; data: { person: { update: { lastBackgroundCheck: Date } } } }, SealedWriteArgs<"Visit", G>["update"]>,
+    Assignable<{ data: { arrivedAt: Date; person: { create: { name: "x"; household: { connect: { id: 1 } } } } } }, SealedWriteArgs<"Visit", G>["create"]>,
+    Assignable<
+        { data: { arrivedAt: Date; person: { connectOrCreate: { where: { id: 1 }; create: { name: "x"; household: { create: { name: "x" } } } } } } },
+        SealedWriteArgs<"Visit", G>["create"]
+    >,
+];
+type Twenty<B> = [B, B, B, B, B, B, B, B, B, B, B, B, B, B, B, B, B, B, B, B];
+export type _AppPersonHouseholdRefused = Expect<Equal<PersonWrites<Governed>, Twenty<false>>>;
+export type _PersonHouseholdWritableUnsealed = Expect<Equal<PersonWrites<TestRegistry>, Twenty<true>>>;
+export type _AppPersonOtherWritesAccepted = Expect<
+    Equal<
+        [
+            Assignable<{ where: { id: 1 }; data: { name: "x" } }, Parameters<SealedTx["person"]["update"]>[0]>,
+            Assignable<{ where: { id: 1 }; data: { name: "x" } }, Parameters<SealedTx["household"]["update"]>[0]>,
+            Assignable<{ where: { id: 1 }; data: { person: { connect: { id: 2 } } } }, Parameters<SealedTx["visit"]["update"]>[0]>,
+        ],
+        [true, true, true]
+    >
+>;
+// A relation field is registered beside the scalar columns, and seals every nested write through it.
+export type _RelationOwnColumn = Expect<Equal<OwnColumns<"Person", Governed>, "householdId" | "household" | "lastBackgroundCheck">>;
+type RelationArgs = SealedWriteArgs<"Person", { Person: "household" }>;
+export type _RelationBrandOnly = Expect<Equal<RelationArgs["update"]["data"]["household"], WrittenOnlyByItsMachine | undefined>>;
+export type _RelationOnlySealsItself = Expect<Equal<Assignable<{ where: { id: 1 }; data: { householdId: 2 } }, RelationArgs["update"]>, true>>;
+
+// The person commands' delegate takes only a model the client has, and has Prisma's own types.
+export type _OwnedDelegateModels = Expect<
+    Equal<[Assignable<"Person", DelegateModel<Prisma.TransactionClient>>, Assignable<"Persn", DelegateModel<Prisma.TransactionClient>>], [true, false]>
+>;
+export type _OwnedDelegateFull = Expect<Equal<ReturnType<typeof ownedDelegate<"Person">>, Prisma.TransactionClient["person"]>>;
 
 // A removed model's delegate cannot delete, at the top level or through a nested relation write.
 type RemovedTx = SealedTxOf<Record<never, never>, "ProgramParticipant">;
@@ -109,19 +172,19 @@ export type _UpdateRefuses = Expect<Equal<Assignable<{ where: { id: 1 }; data: {
 export type _UpdateAccepts = Expect<Equal<Assignable<{ where: { id: 1 }; data: { isVolunteerFamily: true } }, Args["update"]>, true>>;
 export type _UpdateManyRefuses = Expect<Equal<Assignable<{ where: { id: 1 }; data: { status: "DENIED" } }, Args["updateMany"]>, false>>;
 export type _UpdateManyAccepts = Expect<Equal<Assignable<{ where: { id: 1 }; data: { notRenewingYear: null } }, Args["updateMany"]>, true>>;
-export type _CreateRefuses = Expect<Equal<Assignable<{ data: { householdId: 1; status: "ACTIVE" } }, Args["create"]>, false>>;
-export type _CreateAccepts = Expect<Equal<Assignable<{ data: { householdId: 1 } }, Args["create"]>, true>>;
-export type _CreateManyArrayRefuses = Expect<Equal<Assignable<{ data: { householdId: 1; status: "ACTIVE" }[] }, Args["createMany"]>, false>>;
-export type _CreateManyOneRefuses = Expect<Equal<Assignable<{ data: { householdId: 1; status: "ACTIVE" } }, Args["createMany"]>, false>>;
-export type _CreateManyAccepts = Expect<Equal<Assignable<{ data: { householdId: 1 }[]; skipDuplicates: true }, Args["createMany"]>, true>>;
+export type _CreateRefuses = Expect<Equal<Assignable<{ data: { householdId: 1; memberSince: Date; status: "ACTIVE" } }, Args["create"]>, false>>;
+export type _CreateAccepts = Expect<Equal<Assignable<{ data: { householdId: 1; memberSince: Date } }, Args["create"]>, true>>;
+export type _CreateManyArrayRefuses = Expect<Equal<Assignable<{ data: { householdId: 1; memberSince: Date; status: "ACTIVE" }[] }, Args["createMany"]>, false>>;
+export type _CreateManyOneRefuses = Expect<Equal<Assignable<{ data: { householdId: 1; memberSince: Date; status: "ACTIVE" } }, Args["createMany"]>, false>>;
+export type _CreateManyAccepts = Expect<Equal<Assignable<{ data: { householdId: 1; memberSince: Date }[]; skipDuplicates: true }, Args["createMany"]>, true>>;
 export type _UpsertUpdateRefuses = Expect<
-    Equal<Assignable<{ where: { householdId: 1 }; update: { status: "ACTIVE" }; create: { householdId: 1 } }, Args["upsert"]>, false>
+    Equal<Assignable<{ where: { householdId: 1 }; update: { status: "ACTIVE" }; create: { householdId: 1; memberSince: Date } }, Args["upsert"]>, false>
 >;
 export type _UpsertCreateRefuses = Expect<
-    Equal<Assignable<{ where: { householdId: 1 }; update: { isVolunteerFamily: true }; create: { householdId: 1; status: "ACTIVE" } }, Args["upsert"]>, false>
+    Equal<Assignable<{ where: { householdId: 1 }; update: { isVolunteerFamily: true }; create: { householdId: 1; memberSince: Date; status: "ACTIVE" } }, Args["upsert"]>, false>
 >;
 export type _UpsertAccepts = Expect<
-    Equal<Assignable<{ where: { householdId: 1 }; update: { isVolunteerFamily: true }; create: { householdId: 1 } }, Args["upsert"]>, true>
+    Equal<Assignable<{ where: { householdId: 1 }; update: { isVolunteerFamily: true }; create: { householdId: 1; memberSince: Date } }, Args["upsert"]>, true>
 >;
 
 // A nested write that sets the column is refused at any depth; other nested writes are not.
@@ -129,12 +192,12 @@ export type _NestedUpdateRefuses = Expect<
     Equal<Assignable<{ where: { id: 1 }; data: { orgMembership: { update: { status: "ACTIVE" } } } }, HouseholdArgs["update"]>, false>
 >;
 export type _NestedCreateRefuses = Expect<
-    Equal<Assignable<{ data: { name: "x"; orgMembership: { create: { status: "ACTIVE" } } } }, HouseholdArgs["create"]>, false>
+    Equal<Assignable<{ data: { name: "x"; orgMembership: { create: { memberSince: Date; status: "ACTIVE" } } } }, HouseholdArgs["create"]>, false>
 >;
 export type _NestedUpsertRefuses = Expect<
     Equal<
         Assignable<
-            { where: { id: 1 }; data: { orgMembership: { upsert: { create: { isVolunteerFamily: true }; update: { status: "ACTIVE" } } } } },
+            { where: { id: 1 }; data: { orgMembership: { upsert: { create: { memberSince: Date; isVolunteerFamily: true }; update: { status: "ACTIVE" } } } } },
             HouseholdArgs["update"]
         >,
         false
@@ -171,7 +234,7 @@ export type _ThreeHopRefuses = Expect<
         Assignable<
             {
                 where: { id: 1 };
-                data: { person: { update: { household: { update: { orgMembership: { create: { status: "ACTIVE" } } } } } } };
+                data: { person: { update: { household: { update: { orgMembership: { create: { memberSince: Date; status: "ACTIVE" } } } } } } };
             },
             VisitArgs["update"]
         >,
@@ -187,7 +250,7 @@ export type _ConnectOrCreateRefuses = Expect<
                     person: {
                         connectOrCreate: {
                             where: { id: 2 };
-                            create: { name: "x"; household: { create: { name: "x"; orgMembership: { create: { status: "ACTIVE" } } } } };
+                            create: { name: "x"; household: { create: { name: "x"; orgMembership: { create: { memberSince: Date; status: "ACTIVE" } } } } };
                         };
                     };
                 };
@@ -206,7 +269,7 @@ export type _ConnectOrCreateAccepts = Expect<
                     person: {
                         connectOrCreate: {
                             where: { id: 2 };
-                            create: { name: "x"; household: { create: { name: "x"; orgMembership: { create: { isVolunteerFamily: true } } } } };
+                            create: { name: "x"; household: { create: { name: "x"; orgMembership: { create: { memberSince: Date; isVolunteerFamily: true } } } } };
                         };
                     };
                 };

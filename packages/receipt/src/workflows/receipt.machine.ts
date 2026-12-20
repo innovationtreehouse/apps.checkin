@@ -1,7 +1,7 @@
 /**
  * The receipt machine on `@checkin/lifecycle`'s engine. `apply` moves a receipt's
- * details row by one of these events, scoped to its organisation, and writes the
- * state to both `state` and its enum copy `stage`. The choice `RUN_PIPELINE`
+ * details row by one of these events, scoped to its organisation, compare-and-sets
+ * the enum column `stage`, and writes its text copy `state` beside it. The choice `RUN_PIPELINE`
  * makes among five destinations is the router in `receipt.routing.ts`.
  */
 import * as lifecycle from "@checkin/lifecycle";
@@ -60,10 +60,10 @@ async function writeReceiptAudit(tx: Tx, move: lifecycle.Move<ReceiptEngine>): P
 
 const declaration = {
   model: "ReceiptDetail",
-  column: "state",
+  column: "stage",
   key: ["id"],
   scope: "orgId",
-  mirror: "stage",
+  mirror: "state",
   states: RECEIPT_STATES,
   create: { to: ["uploaded", "ocr_queued"], actor: "submitter" },
   events: {
@@ -100,7 +100,7 @@ const declaration = {
 
 export type ReceiptEvent = keyof typeof declaration.events;
 
-export const receiptMachine: lifecycle.Machine<ReceiptEngine, "ReceiptDetail", ReceiptState, ReceiptEvent, never, "state", "id", "orgId", "stage"> = {
+export const receiptMachine: lifecycle.Machine<ReceiptEngine, "ReceiptDetail", ReceiptState, ReceiptEvent, never, "stage", "id", "orgId", "state"> = {
   ...declaration,
   audit: writeReceiptAudit,
 };

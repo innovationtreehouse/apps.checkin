@@ -92,7 +92,7 @@ const stock = async () =>
     (await li.orgItem.findUnique({ where: { orgGtin: { orgId: ORG.id, gtin13: GTIN } } }))?.existingQuantity ?? 0;
 
 const donation = {
-    donor: { firstName: 'Jane', lastName: 'Donor', companyName: null },
+    donor: { firstName: 'Jane', lastName: 'Donor', companyName: null, email: null, noEmail: true },
     donationDate: '2026-10-01',
     lines: [{ gtin13: GTIN, quantity: 3, valueCents: 4500 }],
 };

@@ -198,6 +198,29 @@ describe('POST /api/programs — name', () => {
         expect(JSON.stringify(logBackendError.mock.calls)).not.toMatch(/orphan/i);
     });
 
+    it('sends the user to Link Status, not Sync to Shopify, when setting stock throws after the Shopify ids saved', async () => {
+        const { createShopifySingleVariantProgram, createClaimantProduct } = jest.requireMock('@/lib/shopify/products');
+        createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
+        createClaimantProduct.mockResolvedValueOnce({ claimantShopifyProductId: 'c1', claimantShopifyVariantId: 'cv1' });
+        (jest.requireMock('@/lib/shopify/stock').adjustProgramInventory as jest.Mock).mockRejectedValueOnce(new Error('store-closed read failed'));
+        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.program).toMatchObject({ id: 45, shopifyVariantId: 'v1' });
+        expect(body.warning).toMatch(/Link Status/);
+        expect(body.warning).not.toMatch(/Sync to Shopify/);
+    });
+
+    it('keeps the Sync to Shopify warning when the reserved-seat product failed and a later step throws', async () => {
+        const { createShopifySingleVariantProgram, createClaimantProduct } = jest.requireMock('@/lib/shopify/products');
+        createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
+        createClaimantProduct.mockResolvedValueOnce(null);
+        (jest.requireMock('@/lib/shopify/stock').adjustProgramInventory as jest.Mock).mockRejectedValueOnce(new Error('connection lost'));
+        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        expect(res.status).toBe(200);
+        expect((await res.json()).warning).toMatch(/Run Sync to Shopify/);
+    });
+
     it('answers 500 when the program row fails to save', async () => {
         mockProgramCreate.mockRejectedValueOnce(new Error('connection lost'));
         const res = await post('Woodshop', { nonOrgMemberPrice: '50' });

@@ -45,6 +45,31 @@ describe("NewEventPage", () => {
     expect(router.push).toHaveBeenCalledWith("/program-ops/events");
   });
 
+  it("sends the typed description, and an empty one when left blank", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({ "/api/programs": programs, "/api/events": { id: 101 } });
+    renderWithProviders(<NewEventPage />);
+    await screen.findByText("Schedule Event");
+
+    fireEvent.change(screen.getByLabelText("Event Name", { exact: false }), { target: { value: "Session 3" } });
+    fireEvent.change(screen.getByLabelText("Date", { exact: false }), { target: { value: "2026-04-01" } });
+    fireEvent.change(screen.getByLabelText("Start Time", { exact: false }), { target: { value: "18:00" } });
+    fireEvent.change(screen.getByLabelText("End Time", { exact: false }), { target: { value: "20:00" } });
+    const postedDescription = () => {
+      const call = fetchMock.mock.calls.findLast(([url]) => url === "/api/events");
+      return JSON.parse(String(call?.[1]?.body)).description;
+    };
+
+    fireEvent.click(screen.getByRole("button", { name: "Create Event(s)" }));
+    await waitFor(() => expect(router.push).toHaveBeenCalledTimes(1));
+    expect(postedDescription()).toBe("");
+
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Bring safety glasses.\nDoors at 5:45." } });
+    fireEvent.click(screen.getByRole("button", { name: "Create Event(s)" }));
+    await waitFor(() => expect(router.push).toHaveBeenCalledTimes(2));
+    expect(postedDescription()).toBe("Bring safety glasses.\nDoors at 5:45.");
+  });
+
   it("redirects to the program page when programId is set", async () => {
     setSession({ id: 1, isSysadmin: true });
     setSearchParams("programId=5");

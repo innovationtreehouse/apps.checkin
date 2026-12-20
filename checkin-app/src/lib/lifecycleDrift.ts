@@ -3,10 +3,13 @@
  * the two machines' `validate()` oracles.
  *
  * `scanLifecycleViolations` runs each machine's OWN `validate` over every live
- * row and returns the off-diagram set — read-only, shared by the System Status
- * surface (§6.2) and the reconciler cron. `runLifecycleReconcile` adds the one
- * safe auto-heal (enrollment I1) and records the rest, which the Problems list
- * shows as alerts (`driftProblemItems`).
+ * row, adds the application-track, signing and payment findings, and returns them —
+ * read-only, shared by the System Status surface and the reconciler cron.
+ * `runLifecycleReconcile` first heals enrollment I1, the application-track
+ * columns (`healTrackDrift`), the signing requests (`healSigningDrift`) and the
+ * payment and plan-request rows (`healPaymentDrift`), then records
+ * the findings the Problems list carries (`onProblems`), which it shows as alerts
+ * (`driftProblemItems`).
  *
  * This module NEVER re-derives an invariant: it calls the machines' `validate`,
  * so picture, panel, and reconciler cannot disagree with the guards.
@@ -23,21 +26,33 @@ import { releaseStrandedHold } from "@/lib/programs/enrollmentCommands";
 import { changeProgramStockWith } from "@/lib/shopify/stock";
 import { isSaleEnded } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
+import { scanTrackDrift } from "@/lib/membership/trackDrift";
+import { healTrackDrift } from "@/lib/membership/trackHeal";
+import { scanSigningDrift } from "@/lib/membership/signingDrift";
+import { healSigningDrift } from "@/lib/membership/signingHeal";
+import { scanPaymentDrift } from "@/lib/membership/paymentDrift";
+import { healPaymentDrift } from "@/lib/membership/paymentHeal";
+import {
+    DRIFT_CLASSES, driftClass, onProblems, type DriftTier, type PaymentDriftClass, type SigningDriftClass, type TrackDriftClass,
+} from "@/lib/lifecycleDriftClasses";
 
 /** The Problems list's name for recorded off-diagram rows. */
 export const DRIFT_LIBRARY = "lifecycle";
 const DRIFT_HREF = "/system-status/lifecycle";
 
-export type LifecycleModel = "ProgramParticipant" | "OrgMembershipProcess";
+export type LifecycleModel = "ProgramParticipant" | "OrgMembershipProcess" | "MembershipPayment" | "PaymentPlanRequest";
 
-/** One off-diagram row: which model, a human key, the status, and the broken invariant. */
+/** One finding: which model, a human key, the status, the broken invariant or class, and how it counts. */
 export type LifecycleViolation = {
     model: LifecycleModel;
     /** Human-readable row key (composite for ProgramParticipant, id for the process). */
     key: string;
     status: string;
-    /** The invariant name `validate` returned (e.g. "I1", "active-is-bg-cleared"). */
+    /** The invariant name `validate` returned (e.g. "I1", "active-is-bg-cleared"), or the drift class. */
     invariant: string;
+    tier: DriftTier;
+    /** A plain-words name for the finding. */
+    title: string;
 };
 
 /**
@@ -69,6 +84,8 @@ export async function scanLifecycleViolations(): Promise<{
                 key: `program ${e.programId} / person ${e.personId}`,
                 status: e.status,
                 invariant: bad.invariant,
+                tier: "invariant",
+                title: bad.invariant,
             });
         }
     }
@@ -101,18 +118,49 @@ export async function scanLifecycleViolations(): Promise<{
                 key: `process ${p.id}`,
                 status: p.status,
                 invariant: bad.invariant,
+                tier: "invariant",
+                title: bad.invariant,
             });
         }
     }
 
-    return { violations, scanned: enrollments.length + processes.length };
+    const { findings } = await scanTrackDrift(prisma);
+    for (const f of findings) {
+        const { tier, title } = DRIFT_CLASSES[f.cls];
+        violations.push({ model: "OrgMembershipProcess", key: `process ${f.processId}`, status: f.status, invariant: f.cls, tier, title });
+    }
+    const listed = [
+        ...(await scanSigningDrift(prisma)).map((f) => ({ model: "OrgMembershipProcess" as const, key: `process ${f.processId}`, status: f.status, cls: f.cls })),
+        ...await scanPaymentDrift(prisma),
+    ];
+    for (const f of listed) {
+        const { tier, title } = DRIFT_CLASSES[f.cls];
+        violations.push({ model: f.model, key: f.key, status: f.status, invariant: f.cls, tier, title });
+    }
+
+    // A row skipped as in flight by more than one scan is listed once.
+    const unique = [...new Map(violations.map((v) => [driftIdentity(v), v])).values()];
+    return { violations: unique, scanned: enrollments.length + processes.length };
 }
 
 /** Summary returned by the reconciler cron. */
 export type ReconcileSummary = {
     scanned: number;
+    /** Findings the Problems list carries, healed ones included. */
     violations: number;
+    /** Findings the next status release waits on. */
+    gateItems: number;
+    /** Accepted, known and information-only findings: listed on System Status, never counted. */
+    listed: number;
     healed: number;
+    /** Application rows whose track columns were healed, by the class each heal fixed. */
+    trackHealed: Partial<Record<TrackDriftClass, number>>;
+    /** Agreement and application rows whose signing request was healed, by the class each heal fixed. */
+    signingHealed: Partial<Record<SigningDriftClass, number>>;
+    /** Applications whose payment or plan-request rows were healed, by the class each heal fixed. */
+    paymentHealed: Partial<Record<PaymentDriftClass, number>>;
+    /** Refunded payment rows recorded for refunds and leftover orders no row recorded. */
+    refundRowsRecorded: number;
     /** Off-diagram rows not recorded by an earlier run. */
     newViolations: number;
     /** Heals that threw. Read by `withCron`. */
@@ -203,19 +251,28 @@ async function recordDrift(violations: LifecycleViolation[]): Promise<number> {
     return fresh.length;
 }
 
-/** Each recorded off-diagram row as a Problems alert raised when first reported; Dismiss acknowledges it while it stays off-diagram. */
-export async function driftProblemItems(): Promise<(StuckItem & { detail: string; alert: true })[]> {
+/** The Problems line for one recorded finding. */
+function driftDetail(r: { model: string; key: string; invariant: string }): string {
+    const cls = driftClass(r.invariant);
+    if (cls) return `Lifecycle drift: ${r.model} ${r.key}: ${cls.title}. ${cls.action} The line clears after the next nightly run once the record agrees, or Dismiss to acknowledge it until then`;
+    return `Lifecycle drift: ${r.model} ${r.key} breaks invariant ${r.invariant}. Fix the record and the line clears after the next nightly run, or Dismiss to acknowledge it until the next nightly run`;
+}
+
+type DriftProblemItem = StuckItem & { detail: string; alert: true };
+
+/** Each recorded off-diagram row as a Problems alert raised when first reported; Dismiss acknowledges it until the next nightly run. */
+export async function driftProblemItems(): Promise<DriftProblemItem[]> {
     const rows = await prisma.lifecycleDriftReport.findMany({
         select: { model: true, key: true, invariant: true, firstReportedAt: true },
         orderBy: { firstReportedAt: "asc" },
     });
-    return rows.map((r) => ({
+    return rows.map((r): DriftProblemItem => ({
         id: r.key,
         step: r.invariant,
         href: DRIFT_HREF,
         failedAt: r.firstReportedAt,
-        alert: true as const,
-        detail: `Lifecycle drift: ${r.model} ${r.key} breaks invariant ${r.invariant}. Fix the record and the line clears after the next nightly run, or Dismiss to accept it while it stays off-diagram`,
+        alert: true,
+        detail: driftDetail(r),
     }));
 }
 
@@ -227,7 +284,10 @@ export async function retryDrift(): Promise<void> {
 /** Who dismissed an off-diagram row from the Problems list, when, and the note they left. */
 export type DriftAcknowledgement = { by: string; at: Date; note: string | null };
 
-/** Each violation with its acknowledgement: the dismissal of its recorded row at that row's `firstReportedAt`, or null. */
+/**
+ * Each violation with its acknowledgement: the dismissal of its recorded row at that row's `firstReportedAt` made since
+ * the latest daily check, as the Problems list counts it (`acknowledgedSince`), or null.
+ */
 export async function withAcknowledgements(
     violations: LifecycleViolation[],
 ): Promise<(LifecycleViolation & { acknowledgement: DriftAcknowledgement | null })[]> {
@@ -239,8 +299,10 @@ export async function withAcknowledgements(
         where: { library: DRIFT_LIBRARY, OR: reports.map((r) => ({ step: r.invariant, itemId: r.key, failedAt: r.firstReportedAt })) },
         select: { step: true, itemId: true, failedAt: true, dismissedById: true, dismissedAt: true, note: true },
     });
-    const people = dismissals.length === 0 ? [] : await prisma.person.findMany({
-        where: { id: { in: [...new Set(dismissals.map((d) => d.dismissedById))] } },
+    const since = dismissals.length === 0 ? null : await (await import("@/lib/problems")).acknowledgedSince(new Date());
+    const standing = dismissals.filter((d) => since !== null && d.dismissedAt > since);
+    const people = standing.length === 0 ? [] : await prisma.person.findMany({
+        where: { id: { in: [...new Set(standing.map((d) => d.dismissedById))] } },
         select: { id: true, name: true },
     });
     const nameOf = new Map(people.map((p) => [p.id, p.name?.trim() || `Person #${p.id}`]));
@@ -248,7 +310,7 @@ export async function withAcknowledgements(
 
     return violations.map((v) => {
         const at = reportedAt.get(driftIdentity(v));
-        const d = dismissals.find((x) => x.step === v.invariant && x.itemId === v.key && x.failedAt.getTime() === at);
+        const d = standing.find((x) => x.step === v.invariant && x.itemId === v.key && x.failedAt.getTime() === at);
         return {
             ...v,
             acknowledgement: d ? { by: nameOf.get(d.dismissedById) ?? `Person #${d.dismissedById}`, at: d.dismissedAt, note: d.note } : null,
@@ -257,22 +319,49 @@ export async function withAcknowledgements(
 }
 
 /**
- * The reconciler sweep: heal the one safe, unambiguous case (enrollment I1),
- * record every remaining violation for the Problems list, return a summary. Complementary
+ * The reconciler sweep: heal enrollment I1, the application-track columns, the
+ * signing requests and the payment rows, record every remaining finding the Problems list carries, return a summary. Complementary
  * to the order-driven `lib/finance/reconcile/` — this one is invariant-driven.
  */
 export async function runLifecycleReconcile(): Promise<ReconcileSummary> {
     // Heal first, so the post-heal scan doesn't re-report a row we just fixed.
-    const { healed, failed: healFailures } = await healEnrollmentI1();
+    const enrollment = await healEnrollmentI1();
+    const track = await healTrackDrift();
+    const signing = await healSigningDrift();
+    const payment = await healPaymentDrift();
+    const healed = enrollment.healed + total(track.healed) + total(signing.healed) + total(payment.healed) + payment.refundRows;
+    const failedLines = [
+        ...failedHealLines("track-heal-failed", track.failed),
+        ...failedHealLines("signing-heal-failed", signing.failed),
+        ...failedHealLines("payment-heal-failed", payment.failed),
+    ];
 
-    const { violations, scanned } = await scanLifecycleViolations();
+    const { violations: all, scanned } = await scanLifecycleViolations();
+    const violations = [...all.filter((v) => onProblems(v.tier)), ...failedLines];
     const newViolations = await recordDrift(violations);
 
     return {
         scanned,
         violations: healed + violations.length,
+        gateItems: violations.filter((v) => v.tier === "gate").length,
+        listed: all.length - all.filter((v) => onProblems(v.tier)).length,
         healed,
+        trackHealed: track.healed,
+        signingHealed: signing.healed,
+        paymentHealed: payment.healed,
+        refundRowsRecorded: payment.refundRows,
         newViolations,
-        failed: healFailures,
+        failed: enrollment.failed + failedLines.length,
     };
+}
+
+const total = (healed: Partial<Record<string, number>>) => Object.values(healed).reduce((sum: number, n) => sum + (n ?? 0), 0);
+
+type FailedHeal = "track-heal-failed" | "signing-heal-failed" | "payment-heal-failed";
+
+/** A Problems line for each row whose heal threw. */
+function failedHealLines(cls: FailedHeal, findings: { processId: number; status: string }[]): LifecycleViolation[] {
+    const { tier, title } = DRIFT_CLASSES[cls];
+    const rows = new Map(findings.map((f) => [f.processId, f.status]));
+    return [...rows].map(([processId, status]) => ({ model: "OrgMembershipProcess", key: `process ${processId}`, status, invariant: cls, tier, title }));
 }

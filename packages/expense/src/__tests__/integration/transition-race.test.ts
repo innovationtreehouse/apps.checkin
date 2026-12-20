@@ -1,7 +1,7 @@
 /** Workflow transitions compare the state they overwrite; a re-raised flag reopens. */
 import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { it, expect } from "vitest";
-import { describeDb } from "../helpers/db";
+import { describeDb, unsealed } from "../helpers/db";
 import { db } from "../../db";
 import { principal, seedExpense, seedLineItem } from "../helpers/seed";
 import { submitCapitalReview } from "../../services/capitalService";
@@ -20,8 +20,8 @@ describeDb("workflow transitions", () => {
     const gate = new Promise<void>((r) => (commit = r));
     let moved!: (pid: number) => void;
     const rowHeld = new Promise<number>((r) => (moved = r));
-    const rival = db.$transaction(async (tx) => {
-      await tx.expense.update({ where: { id }, data: { state: "qb_pending" } });
+    const rival = unsealed().$transaction(async (tx) => {
+      await tx.expense.update({ where: { id }, data: { state: "qb_pending", stage: "qb_pending" } });
       moved(await backendPid(tx));
       await gate;
     }, { timeout: 20_000 });

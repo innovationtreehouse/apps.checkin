@@ -14,6 +14,8 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 import type { TxClient } from "@/lib/db-client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { formatDate } from "@/lib/time";
+import { PAST_EVENT_CODE } from "@/lib/programs/eventRefusalCodes";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 export interface EventEditor {
     id: number;
@@ -34,9 +36,9 @@ export type EventRefusal = "invalid" | "forbidden" | "conflict";
 
 export type EventEditResult<T> =
     | { ok: true; value: T }
-    | { ok: false; refusal: EventRefusal; message: string };
+    | { ok: false; refusal: EventRefusal; message: string; code?: string };
 
-const refuse = (refusal: EventRefusal, message: string) => ({ ok: false as const, refusal, message });
+const refuse = (refusal: EventRefusal, message: string, code?: string) => ({ ok: false as const, refusal, message, ...(code ? { code } : {}) });
 
 export async function loadEventEditContext(eventId: number, actor: EventEditor): Promise<EventEditContext | null> {
     const event = await prisma.event.findUnique({
@@ -48,7 +50,7 @@ export async function loadEventEditContext(eventId: number, actor: EventEditor):
     return {
         event,
         actorId: actor.id,
-        isSysAdminOrBoard: actor.isSysadmin || actor.isBoardMember,
+        isSysAdminOrBoard: hasAnyRole(actor, SYSADMIN_OR_BOARD),
         isLeadMentor: event.program?.leadMentorId === actor.id,
         isCoreVolunteer: event.program?.volunteers?.some(v => v.personId === actor.id && v.isCore) || false,
     };
@@ -100,7 +102,7 @@ export async function editEventTime(
     // past event is meaningless. Use endAt (not startAt) so an in-progress
     // event still edits.
     if (action === 'editTime' && event.endAt.getTime() < Date.now()) {
-        return refuse("invalid", "Cannot edit a past event");
+        return refuse("invalid", "Cannot edit a past event", PAST_EVENT_CODE);
     }
 
     const timeShiftStartMs = startAt ? new Date(startAt).getTime() - event.startAt.getTime() : 0;

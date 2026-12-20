@@ -229,6 +229,14 @@ export default function MembershipPage() {
                   then. Nothing else to do.
                 </Text>
               </Card>
+            ) : inStatus === "PENDING_REFUND" ? (
+              <Card withBorder radius="md" padding="lg">
+                <Title order={2} mb="sm">Refund owed</Title>
+                <Text c="dimmed">
+                  The Board is refunding your membership payment. Nothing else to do. Contact the Board
+                  with any questions.
+                </Text>
+              </Card>
             ) : (
               <Card withBorder radius="md" padding="xl">
                 <Title order={2}>Application in progress</Title>

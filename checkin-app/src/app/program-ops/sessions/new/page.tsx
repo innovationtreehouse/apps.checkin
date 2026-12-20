@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Button, Card, Checkbox, Container, Group, Input, Select, SimpleGrid, Stack, TextInput } from '@mantine/core';
+import { Button, Card, Checkbox, Container, Group, Input, Select, SimpleGrid, Stack, Textarea, TextInput } from '@mantine/core';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { useUnsavedGuard, shallowEqual } from '@/components/UnsavedChangesProvider';
 import { errorMessage, LoadError, showError } from '@checkin/component-ui';
@@ -31,7 +31,7 @@ export function NewEventForm() {
 
   const defaultProgramId = searchParams.get('programId') || ""; // URL-prefilled, not a user edit
   const [name, setName] = useState("");
-  const [description] = useState("");
+  const [description, setDescription] = useState("");
   const [programId, setProgramId] = useState(defaultProgramId);
   const [startDate, setStartDate] = useState("");
   const [startTime, setStartTime] = useState("");
@@ -53,8 +53,8 @@ export function NewEventForm() {
   const isDirty =
     !submitted &&
     !shallowEqual(
-      { name: "", programId: defaultProgramId, startDate: "", startTime: "", endTime: "", repeats: false, daysOfWeek: "", until: "" },
-      { name, programId, startDate, startTime, endTime, repeats, daysOfWeek: daysOfWeek.join(','), until },
+      { name: "", description: "", programId: defaultProgramId, startDate: "", startTime: "", endTime: "", repeats: false, daysOfWeek: "", until: "" },
+      { name, description, programId, startDate, startTime, endTime, repeats, daysOfWeek: daysOfWeek.join(','), until },
     );
   useUnsavedGuard(isDirty);
 
@@ -167,6 +167,14 @@ export function NewEventForm() {
             value={name}
             onChange={(e) => setName(e.currentTarget.value)}
             placeholder="e.g. Session 1: Intro to Woodworking"
+          />
+
+          <Textarea
+            label="Description"
+            value={description}
+            onChange={(e) => setDescription(e.currentTarget.value)}
+            autosize
+            minRows={2}
           />
 
           <Select

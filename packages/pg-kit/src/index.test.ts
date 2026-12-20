@@ -1,7 +1,7 @@
 /**
  * Unit tests for the Postgres kit, with no database: a fake session answers the try-lock,
  * and `createLazyPrisma` is driven with a stub builder. Cross-session lock exclusion against
- * real Postgres lives in the monitoring-db and s-ingest-core integration tiers.
+ * real Postgres lives in the s-ingest-core integration tier.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 

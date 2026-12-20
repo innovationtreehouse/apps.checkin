@@ -27,7 +27,7 @@ describeDb("in-kind mark and donor (X13)", () => {
     const refuse = vi.fn(async () => {
       throw new ServiceError(403, "own household");
     });
-    const typed = { isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } };
+    const typed = { isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } };
     await expect(uploadRead(textFile(), "text/plain", { details: manualDetails(), ...typed }, refuse)).rejects.toMatchObject({ status: 403 });
     expect(await db.receipt.count()).toBe(0);
 
@@ -43,7 +43,7 @@ describeDb("in-kind mark and donor (X13)", () => {
     const refuse = vi.fn(async () => {
       throw new ServiceError(403, "own household");
     });
-    const typed = { isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } };
+    const typed = { isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } };
     await expect(uploadRead(textFile(), "text/plain", typed, refuse)).rejects.toMatchObject({ status: 403 });
     expect(await db.receiptAuditLog.count({ where: { action: "ocr_call" } })).toBe(0);
     expect(extract).not.toHaveBeenCalled();
@@ -52,7 +52,7 @@ describeDb("in-kind mark and donor (X13)", () => {
 
   it("records a typed-in donor the check passes", async () => {
     const pass = vi.fn(async () => undefined);
-    const typed = await uploadRead(textFile(), "text/plain", { details: badMath(), isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } }, pass);
+    const typed = await uploadRead(textFile(), "text/plain", { details: badMath(), isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } }, pass);
     expect(pass).toHaveBeenCalledTimes(1);
     expect(await db.receipt.findUniqueOrThrow({ where: { id: typed.id } })).toMatchObject({ isInKind: true, donorLastName: "Donor" });
   });
@@ -81,7 +81,7 @@ describeDb("in-kind mark and donor (X13)", () => {
 
   it("refuses \"I am the donor\" from a person whose profile name donations would refuse", async () => {
     const self = { isInKind: true, donor: { self: true } };
-    const typed = { isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } };
+    const typed = { isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } };
     const refused = { status: 400, message: expect.stringContaining("Your profile name can't be used as the donor") };
     const r = await uploadRead(textFile(), "text/plain", { details: badMath() });
     for (const bad of [{ firstName: "" }, { lastName: "  " }, { firstName: "x".repeat(DONOR_NAME_MAX + 1) }]) {
@@ -107,7 +107,7 @@ describeDb("in-kind mark and donor (X13)", () => {
   it("'I am the donor' sends the uploader's names; the push carries only isInKind", async () => {
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails(), isInKind: true, donor: { self: true } });
     expect(ports.calls.donors).toEqual([
-      { orgId: TEST_ORG_ID, receiptId: r.id, donor: { firstName: ALICE.firstName, lastName: ALICE.lastName, companyName: null }, seq: 0 },
+      { orgId: TEST_ORG_ID, receiptId: r.id, donor: { firstName: ALICE.firstName, lastName: ALICE.lastName, companyName: null, email: ALICE.email, noEmail: false }, seq: 0 },
     ]);
     expect(await donorSync(r.id)).toBe("synced");
     expect(ports.calls.pushes[0].isInKind).toBe(true);
@@ -118,9 +118,9 @@ describeDb("in-kind mark and donor (X13)", () => {
     await uploadRead(textFile(), "text/plain", {
       details: manualDetails(),
       isInKind: true,
-      donor: { firstName: "Dana", lastName: "Donor", companyName: "Donor Co" },
+      donor: { firstName: "Dana", lastName: "Donor", companyName: "Donor Co", email: "dana@example.org" },
     });
-    expect(ports.calls.donors[0].donor).toEqual({ firstName: "Dana", lastName: "Donor", companyName: "Donor Co" });
+    expect(ports.calls.donors[0].donor).toEqual({ firstName: "Dana", lastName: "Donor", companyName: "Donor Co", email: "dana@example.org", noEmail: false });
   });
 
   it("a failed first send stays pending, and finance's re-send delivers it", async () => {
@@ -141,6 +141,23 @@ describeDb("in-kind mark and donor (X13)", () => {
     expect(ports.calls.withdrawals).toEqual([{ orgId: TEST_ORG_ID, receiptId: r.id, seq: 1 }]);
     const row = await db.receipt.findUniqueOrThrow({ where: { id: r.id } });
     expect(row).toMatchObject({ isInKind: false, donorFirstName: null, donorSync: "synced" });
+  });
+
+  it.each([
+    ["discarding", (id: string) => receiptService.discard(id, "submitter")],
+    [
+      "rejecting",
+      (id: string) => {
+        actAs(FINANCE);
+        return receiptService.rejectFinancial(id, "not ours");
+      },
+    ],
+  ])("%s an in-kind receipt sends withdrawInKind and drops the donor names", async (_, end) => {
+    const r = await uploadRead(textFile(), "text/plain", { details: badMath(), isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } });
+    await end(r.id);
+    expect(ports.calls.withdrawals).toEqual([{ orgId: TEST_ORG_ID, receiptId: r.id, seq: 1 }]);
+    const row = await db.receipt.findUniqueOrThrow({ where: { id: r.id } });
+    expect(row).toMatchObject({ isInKind: false, donorFirstName: null, donorLastName: null, donorSync: "synced" });
   });
 
   it("refuses the mark on a receipt already in QuickBooks", async () => {
@@ -214,13 +231,13 @@ describeDb("in-kind mark and donor (X13)", () => {
 
   it("the mark change is audited without donor names", async () => {
     const r = await uploadRead(textFile(), "text/plain", { details: badMath() });
-    await receiptService.setInKind(r.id, { isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } });
+    await receiptService.setInKind(r.id, { isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } });
     const rows = await db.receiptAuditLog.findMany({ where: { receiptId: r.id } });
     expect(rows.find((a) => a.action === "in_kind_updated")).toMatchObject({ valueBefore: "false", valueAfter: "true" });
     expect(JSON.stringify(rows)).not.toContain("Dana");
   });
 
-  const DANA = { firstName: "Dana", lastName: "Donor", companyName: "Donor Co" };
+  const DANA = { firstName: "Dana", lastName: "Donor", companyName: "Donor Co", email: "dana@example.org" };
   const donorRows = async (id: string) =>
     (await db.receiptAuditLog.findMany({ where: { receiptId: id, action: "in_kind_updated", fieldChanged: { startsWith: "donor" } }, orderBy: { id: "asc" } }))
       .map(({ userId, fieldChanged, valueBefore, valueAfter }) => ({ userId, fieldChanged, valueBefore, valueAfter }));
@@ -238,7 +255,7 @@ describeDb("in-kind mark and donor (X13)", () => {
 
   it("a donor change audits each changed field in one call", async () => {
     const r = await uploadRead(textFile(), "text/plain", { details: badMath(), isInKind: true, donor: DANA });
-    await receiptService.setInKind(r.id, { isInKind: true, donor: { firstName: "Dee", lastName: "Doe", companyName: "Donor Co" } });
+    await receiptService.setInKind(r.id, { isInKind: true, donor: { firstName: "Dee", lastName: "Doe", companyName: "Donor Co", email: "dana@example.org" } });
     expect(await donorRows(r.id)).toEqual([
       { userId: ALICE.id, fieldChanged: "donorFirstName", valueBefore: "Dana", valueAfter: "Dee" },
       { userId: ALICE.id, fieldChanged: "donorLastName", valueBefore: "Donor", valueAfter: "Doe" },
@@ -253,7 +270,33 @@ describeDb("in-kind mark and donor (X13)", () => {
       { userId: ALICE.id, fieldChanged: "donorFirstName", valueBefore: "Dana", valueAfter: "Ann" },
       { userId: ALICE.id, fieldChanged: "donorLastName", valueBefore: "Donor", valueAfter: "Lee" },
       { userId: ALICE.id, fieldChanged: "donorCompanyName", valueBefore: "Donor Co", valueAfter: null },
+      { userId: ALICE.id, fieldChanged: "donorEmail", valueBefore: "dana@example.org", valueAfter: ALICE.email },
     ]);
+  });
+
+  it("refuses a typed donor with neither an email nor the no-email box", async () => {
+    await expect(
+      uploadRead(textFile(), "text/plain", { details: manualDetails(), isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(ports.calls.donors).toEqual([]);
+  });
+
+  it("sends the no-email box with no address, and keeps the box final while the receipt stays in-kind", async () => {
+    const r = await uploadRead(textFile(), "text/plain", { details: badMath(), isInKind: true, donor: { firstName: "Dana", lastName: "Donor", noEmail: true } });
+    expect(ports.calls.donors[0].donor).toMatchObject({ email: null, noEmail: true });
+    await expect(receiptService.setInKind(r.id, { isInKind: true, donor: DANA })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("final") });
+  });
+
+  it("lowercases a typed address, and \"I am the donor\" with no verified email asks for one", async () => {
+    await uploadRead(textFile(), "text/plain", { details: manualDetails(), isInKind: true, donor: { ...DANA, email: " Dana@Example.ORG " } });
+    expect(ports.calls.donors[0].donor).toMatchObject({ email: "dana@example.org" });
+    actAs({ ...ALICE, email: null });
+    await expect(uploadRead(textFile(), "text/plain", { details: manualDetails(), isInKind: true, donor: { self: true } })).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("no verified email"),
+    });
+    await uploadRead(textFile(), "text/plain", { details: manualDetails(), isInKind: true, donor: { self: true, email: "ann@example.org" } });
+    expect(ports.calls.donors[1].donor).toMatchObject({ email: "ann@example.org" });
   });
 
   it("an unchanged donor writes no donor row", async () => {
@@ -290,7 +333,7 @@ describeDb("stale donor sends (in-kind findings K2–K4)", () => {
     });
     const senderA = sendDonorSync(r.id, null);
     await vi.waitFor(() => expect(sent).toHaveLength(1));
-    await receiptService.setInKind(r.id, { isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } });
+    await receiptService.setInKind(r.id, { isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } });
     release();
     await senderA;
     expect(sent).toEqual([
@@ -370,7 +413,7 @@ describeDb("donor sync failures (X13)", () => {
   it("an editable receipt whose donor send settles no longer shows as stuck", async () => {
     const r = await gift(badMath());
     ports.fail.donor = true;
-    await receiptService.setInKind(r.id, { isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } });
+    await receiptService.setInKind(r.id, { isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } });
     expect(await db.receipt.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ firstFailedAt: expect.any(Date) });
 
     ports.fail.donor = false;

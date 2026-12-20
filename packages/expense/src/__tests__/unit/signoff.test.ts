@@ -410,6 +410,24 @@ describe("one person signs one step of an expense", () => {
   });
 });
 
+describe("a held submitter seat", () => {
+  // The reimbursee (1) is in the household the Board authorization's recorder (5) had when they recorded it, as after a person merge.
+  const recorderJoined: SignoffFacts = {
+    ...pending,
+    seatedHouseholds: [1, 5],
+    expenseSigners: [{ step: "BOARD", userId: 5 }],
+  };
+
+  it("is held when neither the reimbursee nor any Board member may confirm", () => {
+    expect(blockedSeats({ ...recorderJoined, conflicted: [1, 6, 8] }, [])).toEqual(["SUBMITTER"]);
+  });
+
+  it("is not held while a Board member may still confirm on the reimbursee's behalf", () => {
+    expect(submitterSeatRefusal(recorderJoined, [], 1)).not.toBeNull();
+    expect(blockedSeats(recorderJoined, [])).toEqual([]);
+  });
+});
+
 describe("submitterSeatRefusal", () => {
   it("the person reimbursed signs it", () => {
     expect(submitterSeatRefusal(base, [], 1)).toBeNull();

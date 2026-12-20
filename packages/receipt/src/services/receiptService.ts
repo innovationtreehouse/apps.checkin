@@ -1,5 +1,5 @@
 import { isServiceError, ServiceError } from "@checkin/component-kit";
-import { DEFAULT_CURRENCY, DONOR_NAME_MAX, InKindDonorSchema } from "@checkin/receipt-types";
+import { DEFAULT_CURRENCY, DONOR_NAME_MAX, DonorEmailSchema, InKindDonorFieldsSchema, NO_DONOR_EMAIL_LABEL, type ReceiptState } from "@checkin/receipt-types";
 import { z } from "zod";
 import { db, type ReceiptUpdate, type Tx } from "../db";
 import type { Prisma } from "../generated/prisma/client";
@@ -53,8 +53,8 @@ import { apply } from "@checkin/lifecycle";
 import { FINANCE_ACTION_STATES, SUBMITTER_ACTION_STATES } from "../nav";
 
 /**
- * Who the route admitted. `submitter` sees and acts on only the caller's own receipts;
- * `finance` acts org-wide. Authorization itself is the host route's; this narrows the rows.
+ * Who the route admitted. `submitter` acts on only the receipts the caller uploaded, and also
+ * reads and turns those naming them as reimbursee; `finance` acts org-wide. Authorization itself is the host route's; this narrows the rows.
  */
 export type Access = "submitter" | "finance";
 
@@ -63,7 +63,7 @@ export type FinanceCounts = { total: number; byState: Record<string, number> };
 
 const EDITABLE: ReadonlySet<string> = new Set(["ocr_queued", "ocr_failed", "validation_failed", "submitter_review"]);
 const IN_SUBMITTER_REVIEW: ReadonlySet<string> = new Set(["submitter_review"]);
-const NEEDS_ATTENTION = ["duplicate_flagged", "validation_failed", "submitter_review", "ocr_failed", "flow_error"];
+const NEEDS_ATTENTION: ReceiptState[] = ["duplicate_flagged", "validation_failed", "submitter_review", "ocr_failed", "flow_error"];
 
 /** When each undelivered receipt of `ids` that is stuck became stuck, as the review list shows it; no error text. */
 async function firstFailures(ids: string[]): Promise<Map<string, { lastPushFailedAt: Date }>> {
@@ -141,6 +141,14 @@ function transitionError(err: unknown): never {
 async function load(id: string, access: Access, actor: ReceiptPrincipal): Promise<ReceiptRow> {
   const row = await receiptRepo.find(id, await getOrgId());
   if (!row || (access === "submitter" && row.uploadedByUserId !== actor.id)) throw new ServiceError(404, "Receipt not found");
+  return row;
+}
+
+/** Load a receipt to read or turn: a submitter's uploaded receipts and those naming them as reimbursee. */
+async function loadToView(id: string, access: Access, actor: ReceiptPrincipal): Promise<ReceiptRow> {
+  const row = await receiptRepo.find(id, await getOrgId());
+  const theirs = row && (row.uploadedByUserId === actor.id || row.reimburseePersonId === actor.id);
+  if (!row || (access === "submitter" && !theirs)) throw new ServiceError(404, "Receipt not found");
   return row;
 }
 
@@ -297,16 +305,30 @@ async function checkTypedDonor(input: { isInKind: boolean; donor?: DonorInput },
   if (input.isInKind && input.donor && !("self" in input.donor)) await checkDonor?.(input.donor);
 }
 
-const DONOR_FIELDS = ["donorFirstName", "donorLastName", "donorCompanyName"] as const;
+const DONOR_FIELDS = ["donorFirstName", "donorLastName", "donorCompanyName", "donorEmail", "donorNoEmail"] as const;
+
+const auditValue = (v: string | boolean | null): string | null => (v === null ? null : String(v));
+
+const NO_VERIFIED_EMAIL = `Your account has no verified email to send the gift receipt to. Type your email, or tick "${NO_DONOR_EMAIL_LABEL}".`;
+
+/** The donor's email or the no-email box; "I am the donor" with neither takes the uploader's verified address. */
+function donorEmail(donor: DonorInput, actor: ReceiptPrincipal): { donorEmail: string | null; donorNoEmail: boolean } {
+  if (donor.noEmail) return { donorEmail: null, donorNoEmail: true };
+  if (donor.email) return { donorEmail: donor.email, donorNoEmail: false };
+  const verified = DonorEmailSchema.safeParse(actor.email ?? "");
+  if (!verified.success) throw new ServiceError(400, NO_VERIFIED_EMAIL);
+  return { donorEmail: verified.data, donorNoEmail: false };
+}
 
 /** "I am the donor" checks the profile name with the donor schema donations uses, and stores it as parsed. */
 function donorNames(donor: DonorInput, actor: ReceiptPrincipal) {
-  if (!("self" in donor)) return { donorFirstName: donor.firstName, donorLastName: donor.lastName, donorCompanyName: donor.companyName || null };
-  const profile = InKindDonorSchema.safeParse({ firstName: actor.firstName, lastName: actor.lastName, companyName: null });
+  const email = donorEmail(donor, actor);
+  if (!("self" in donor)) return { donorFirstName: donor.firstName, donorLastName: donor.lastName, donorCompanyName: donor.companyName || null, ...email };
+  const profile = InKindDonorFieldsSchema.pick({ firstName: true, lastName: true }).safeParse({ firstName: actor.firstName, lastName: actor.lastName });
   if (!profile.success) {
     throw new ServiceError(400, `Your profile name can't be used as the donor: it needs a first and last name, each up to ${DONOR_NAME_MAX} characters. Fix your profile name, or enter the donor's name.`);
   }
-  return { donorFirstName: profile.data.firstName, donorLastName: profile.data.lastName, donorCompanyName: null };
+  return { donorFirstName: profile.data.firstName, donorLastName: profile.data.lastName, donorCompanyName: null, ...email };
 }
 
 function ocrDetail(data: OcrData) {
@@ -488,7 +510,7 @@ const ALLOWANCE_USED_NOTE = "Today's automatic reading allowance is used up. Wil
 
 /** Notes on a queued receipt that it waits while automatic reading is turned off. */
 async function pauseOcr(id: string): Promise<void> {
-  await db.receiptDetail.updateMany({ where: { id, state: "ocr_queued" }, data: { validationNotes: OCR_PAUSED_NOTE } });
+  await db.receiptDetail.updateMany({ where: { id, stage: "ocr_queued" }, data: { validationNotes: OCR_PAUSED_NOTE } });
 }
 
 /** Lands the receipt in `ocr_failed` from `auto_upload`; a reading's failure is audited as `ocr_failed:<kind>`. */
@@ -580,10 +602,12 @@ async function afterReading(id: string, actor: Actor | null): Promise<void> {
 }
 
 /**
- * Settles the message of a receipt that may just have stopped counting, discarded or rejected. Its
- * change is already committed, so a failure here is logged; a body left at `uploaded` meets the stuck sweep.
+ * Withdraws a discarded or rejected receipt's donor from donations and settles the message of a
+ * receipt that may just have stopped counting. Its change is already committed, so a failure here is
+ * logged; a body left at `uploaded` meets the stuck sweep.
  */
-async function afterLeaving(id: string): Promise<void> {
+async function afterLeaving(id: string, actor: Actor | null): Promise<void> {
+  await sendDonorSync(id, actor);
   const message = await mailMessageOf(id);
   if (message) await settleLogged(message.orgId, message.gmailMessageId);
 }
@@ -681,7 +705,10 @@ async function discardBodyCopy(id: string, siblingIds: string[]): Promise<boolea
       throw err;
     },
   );
-  if (discarded) await recheck(orgId, held, null);
+  if (discarded) {
+    await sendDonorSync(id, null);
+    await recheck(orgId, held, null);
+  }
   return discarded;
 }
 
@@ -778,7 +805,7 @@ async function onBehalfConfirmations(actor: ReceiptPrincipal): Promise<{ rows: A
   const orgId = await getOrgId();
   const awaited = await awaitedConfirmations();
   const reimburseeOnExpense = new Map(awaited.map((a) => [a.receiptId, a.reimburseePersonId]));
-  const inReview = await receiptRepo.list({ orgId, needsReimbursement: true, reimburseePersonId: { not: null }, details: { state: "submitter_review" } });
+  const inReview = await receiptRepo.list({ orgId, needsReimbursement: true, reimburseePersonId: { not: null }, details: { stage: "submitter_review" } });
   const sent = await receiptRepo.list({ orgId, id: { in: awaited.map((a) => a.receiptId) } });
   // Once the expense exists, its reimbursee is the one confirming: finance may have named them there.
   const candidates = [
@@ -806,7 +833,7 @@ async function awaitedConfirmations(storedReimburseeIds?: number[]) {
 /** Reimbursements in submitter review that this person confirms, under any id a row may hold for them. */
 async function inReviewFor(personId: number): Promise<Prisma.ReceiptWhereInput> {
   const [orgId, ids] = await Promise.all([getOrgId(), ports().personIds.storedIdsOf(personId)]);
-  return { orgId, needsReimbursement: true, reimburseePersonId: { in: ids }, uploadedByUserId: { notIn: ids }, details: { state: "submitter_review" } };
+  return { orgId, needsReimbursement: true, reimburseePersonId: { in: ids }, uploadedByUserId: { notIn: ids }, details: { stage: "submitter_review" } };
 }
 
 /** What waits on expense for this person's confirmation, with the fields finance changed. */
@@ -939,7 +966,7 @@ async function decideGroup(
   });
   await sendOutcomeNotices(decided);
   await recheck(row.orgId, decided, actor);
-  for (const member of decided) await afterLeaving(member);
+  for (const member of decided) await afterLeaving(member, actor);
   const after = await load(id, "finance", actor);
   const holder = after.state === "duplicate_flagged" ? await checkDuplicate(after) : null;
   if (holder) {
@@ -975,7 +1002,7 @@ type WaitingGroup = { held: ReceiptRow; heldAt: Date | null; members: Array<{ id
 
 /** The groups waiting on finance, oldest hold first. A held receipt with no match left is a group of one. */
 async function waitingGroups(orgId: string): Promise<WaitingGroup[]> {
-  const held = await receiptRepo.list({ orgId, details: { state: "duplicate_flagged" } });
+  const held = await receiptRepo.list({ orgId, details: { stage: "duplicate_flagged" } });
   held.sort((a, b) => a.uploadedAt.getTime() - b.uploadedAt.getTime());
   const seen = new Set<string>();
   const groups: WaitingGroup[] = [];
@@ -1240,7 +1267,7 @@ export const receiptService = {
     const members = await memberIds(row.orgId, id);
     await step(row, "discard", {}, actor, "discarded");
     await recheck(row.orgId, members, null);
-    await afterLeaving(id);
+    await afterLeaving(id, actor);
     return load(id, access, actor);
   },
 
@@ -1275,7 +1302,7 @@ export const receiptService = {
       for (const flagged of flaggedAgainst) await audit(tx, flagged.id, actor, { action: "suspected_original_rejected", valueAfter: row.id });
     });
     await sendOutcomeNotices([id]);
-    await afterLeaving(id);
+    await afterLeaving(id, actor);
     return load(id, "finance", actor);
   },
 
@@ -1315,8 +1342,8 @@ export const receiptService = {
     await refuseConflictedMember(row, [...new Set([...(await memberIds(row.orgId, id)), otherId])], actor, "undo not this one");
     await db.$transaction(async (tx) => {
       await lockReceipts(tx, row.orgId, [id, otherId]);
-      const current = await tx.receiptDetail.findUnique({ where: { id }, select: { state: true } });
-      if (current?.state !== "duplicate_flagged") throw new ServiceError(409, "This receipt has moved on, so the decision stands");
+      const current = await tx.receiptDetail.findUnique({ where: { id }, select: { stage: true } });
+      if (current?.stage !== "duplicate_flagged") throw new ServiceError(409, "This receipt has moved on, so the decision stands");
       const decision = await tx.receiptPairDecision.findFirst({ where: { ...pairOf(id, otherId), kind: "different" } });
       if (!decision) throw new ServiceError(409, "That match is not dismissed; the group changed after you opened it");
       const released = await tx.receiptAuditLog.findFirst({ where: { receiptId: otherId, action: "duplicate_cleared", changedAt: { gte: decision.decidedAt } } });
@@ -1463,6 +1490,7 @@ export const receiptService = {
     const row = await loadForChange(id, "submitter", actor);
     const members = await memberIds(row.orgId, id);
     await step(row, "discardBySubmitter", {}, actor, "discarded");
+    await sendDonorSync(id, actor);
     await recheck(row.orgId, members, null);
     return toSubmitterView(await load(id, "submitter", actor));
   },
@@ -1515,12 +1543,16 @@ export const receiptService = {
 
     const donor = input.isInKind && input.donor
       ? donorNames(input.donor, actor)
-      : { donorFirstName: null, donorLastName: null, donorCompanyName: null };
+      : { donorFirstName: null, donorLastName: null, donorCompanyName: null, donorEmail: null, donorNoEmail: false };
     const updated = await db.$transaction(async (tx) => {
       const locked = await lockForEdit(tx, row, EDITABLE, EDIT_STATE_MESSAGE);
       if (input.isInKind && locked.needsReimbursement) throw new ServiceError(400, "An in-kind receipt cannot be reimbursed");
       if (input.isInKind && locked.qbTxnId) throw new ServiceError(400, "This receipt is already in QuickBooks, so it can't be marked as a donation");
       if (!input.isInKind && locked.donorSync === "none") return false;
+      const before = { ...locked, ...(await tx.receipt.findUniqueOrThrow({ where: { id }, select: { donorEmail: true, donorNoEmail: true } })) };
+      if (before.isInKind && before.donorNoEmail && input.isInKind && !donor.donorNoEmail) {
+        throw new ServiceError(400, `"${NO_DONOR_EMAIL_LABEL}" is final once set`);
+      }
       await tx.receipt.update({ where: { id }, data: { isInKind: input.isInKind, donorSync: "pending", donorSyncSeq: { increment: 1 }, ...donor } });
       await audit(tx, id, actor, {
         action: "in_kind_updated",
@@ -1530,8 +1562,8 @@ export const receiptService = {
       });
       if (locked.isInKind && input.isInKind) {
         for (const field of DONOR_FIELDS) {
-          if (locked[field] === donor[field]) continue;
-          await audit(tx, id, actor, { action: "in_kind_updated", fieldChanged: field, valueBefore: locked[field], valueAfter: donor[field] });
+          if (before[field] === donor[field]) continue;
+          await audit(tx, id, actor, { action: "in_kind_updated", fieldChanged: field, valueBefore: auditValue(before[field]), valueAfter: auditValue(donor[field]) });
         }
       }
       return true;
@@ -1585,7 +1617,7 @@ export const receiptService = {
 
   async get(id: string, access: Access) {
     const actor = await requireActor();
-    const row = await load(id, access, actor);
+    const row = await loadToView(id, access, actor);
     const lineItems = await receiptRepo.listLineItems(id);
     const reasons = row.state === "financial_review" ? await financialReviewReasons(row, await getOrgSettings(row.orgId)) : [];
     const receipt = access === "finance" ? { ...row, ...(await failureOf(id)), rejectionUnacknowledged: rejectionUnacknowledged(row) } : toSubmitterView(row);
@@ -1596,19 +1628,19 @@ export const receiptService = {
   },
 
   /**
-   * The stored bytes for the file route, with the owner column its scope check reads. Every
+   * The stored bytes for the file route, with the owner columns its scope check reads. Every
    * read is audited; the audit holds no bytes.
    */
-  async getFile(id: string, access: Access): Promise<{ fileBlob: Uint8Array; mimeType: string; uploadedByUserId: number }> {
+  async getFile(id: string, access: Access): Promise<{ fileBlob: Uint8Array; mimeType: string; uploadedByUserId: number; reimburseePersonId: number | null }> {
     const actor = await requireActor();
-    const row = await load(id, access, actor);
+    const row = await loadToView(id, access, actor);
     const file = await db.receipt.findUniqueOrThrow({ where: { id }, select: { fileKey: true, mimeType: true } });
     // A file retention deleted is expected to be gone, so it answers 404 without logging an error.
     const retired = !file.fileKey && (await db.receiptAuditLog.count({ where: { receiptId: id, action: RETENTION_FILE_DELETED } })) > 0;
     const fileBlob = retired ? null : await readStoredFile(file.fileKey);
     if (!fileBlob) throw new ServiceError(404, "Receipt file not found");
     await audit(db, id, actor, { action: "file_viewed" });
-    return { fileBlob, mimeType: file.mimeType, uploadedByUserId: row.uploadedByUserId };
+    return { fileBlob, mimeType: file.mimeType, uploadedByUserId: row.uploadedByUserId, reimburseePersonId: row.reimburseePersonId };
   },
 
   /**
@@ -1635,8 +1667,8 @@ export const receiptService = {
   },
 
   /**
-   * Reimbursements naming the caller that someone else uploaded, once finance has settled the
-   * receipt: finalized with its purchase outcome, or rejected with finance's reason. No uploader,
+   * Reimbursements naming the caller that someone else uploaded, at every stage, to read only:
+   * a finalized one with its purchase outcome, a rejected one with finance's reason. No uploader,
    * donor or file field.
    */
   async listReimbursedToMe() {
@@ -1647,7 +1679,6 @@ export const receiptService = {
       needsReimbursement: true,
       reimburseePersonId: { in: ids },
       uploadedByUserId: { notIn: ids },
-      details: { state: { in: ["receipt_finalized", "rejected"] } },
     });
     const owed = rows.map((r) => ({ receiptId: r.id, qbEntity: r.qbEntity, qbTxnId: r.qbTxnId }));
     const [paid, outcomes] = await Promise.all([owed.length ? paidStatus(owed) : new Map<string, PaidStatus>(), purchaseOutcomes(rows)]);
@@ -1694,12 +1725,12 @@ export const receiptService = {
     await requireActor();
     const orgId = await getOrgId();
     const [groups, notPushed, failedPushes, finance] = await Promise.all([
-      db.receiptDetail.groupBy({ by: ["state"], where: { orgId }, _count: { _all: true } }),
-      db.receipt.count({ where: { orgId, pushedAt: null, details: { state: "receipt_finalized" } } }),
+      db.receiptDetail.groupBy({ by: ["stage"], where: { orgId }, _count: { _all: true } }),
+      db.receipt.count({ where: { orgId, pushedAt: null, details: { stage: "receipt_finalized" } } }),
       db.receipt.count({ where: { orgId, ...stuckUndelivered() } }),
       financeViewerId === null ? null : receiptService.countAwaitingFinance(financeViewerId),
     ]);
-    const byState: Record<string, number> = Object.fromEntries(groups.map((g) => [g.state, g._count._all]));
+    const byState: Record<string, number> = Object.fromEntries(groups.map((g) => [g.stage, g._count._all]));
     if (byState.duplicate_flagged) byState.duplicate_flagged = (await waitingGroups(orgId)).length;
     return {
       byState,
@@ -1718,7 +1749,7 @@ export const receiptService = {
   async countAwaitingFinance(viewerId: number): Promise<FinanceCounts> {
     const orgId = await getOrgId();
     const [queued, failedPushes, household] = await Promise.all([
-      receiptRepo.listParties({ orgId, details: { state: { in: [...FINANCE_ACTION_STATES] } } }),
+      receiptRepo.listParties({ orgId, details: { stage: { in: [...FINANCE_ACTION_STATES] } } }),
       receiptRepo.listParties({ orgId, ...stuckUndelivered() }),
       ports().households.householdOf([viewerId]),
     ]);
@@ -1750,7 +1781,7 @@ export const receiptService = {
     const rows = await receiptRepo.list({
       orgId,
       ...(access === "submitter" ? { uploadedByUserId: { in: await ports().personIds.storedIdsOf(actor.id) } } : {}),
-      details: { state: { in: NEEDS_ATTENTION } },
+      details: { stage: { in: NEEDS_ATTENTION } },
     });
     if (access !== "finance") return rows.map(toSubmitterView);
     const stopped = await receiptRepo.list({ orgId, ...stuckUndelivered() });
@@ -1770,10 +1801,10 @@ export const receiptService = {
       uploadedByUserId: { in: ids },
       OR: [
         {
-          details: { state: { in: [...SUBMITTER_ACTION_STATES] } },
-          NOT: { needsReimbursement: true, reimburseePersonId: { notIn: ids }, details: { state: "submitter_review" } },
+          details: { stage: { in: [...SUBMITTER_ACTION_STATES] } },
+          NOT: { needsReimbursement: true, reimburseePersonId: { notIn: ids }, details: { stage: "submitter_review" } },
         },
-        { details: { state: "rejected", rejectionAcknowledgedAt: null } },
+        { details: { stage: "rejected", rejectionAcknowledgedAt: null } },
       ],
     });
   },
@@ -1799,7 +1830,7 @@ export const receiptService = {
   async setRotation(id: string, rawInput: unknown, access: Access): Promise<{ id: string; rotation: number }> {
     const actor = await requireActor();
     const { rotation } = parse(RotationInputSchema, rawInput);
-    const row = await load(id, access, actor);
+    const row = await loadToView(id, access, actor);
     if (row.rotation !== rotation) {
       await db.$transaction(async (tx) => {
         await tx.receipt.update({ where: { id }, data: { rotation } });

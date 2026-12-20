@@ -78,7 +78,7 @@ function matches(row: Row, where: Prisma.ReceiptWhereInput): boolean {
       case "reimburseePersonId":
         return matchesId(row[key], filter as IdFilter);
       case "details":
-        return row.state === (filter as { state: string }).state;
+        return row.state === (filter as { stage: string }).stage;
       default:
         throw new Error(`the fake receipt store reads no "${key}" filter`);
     }

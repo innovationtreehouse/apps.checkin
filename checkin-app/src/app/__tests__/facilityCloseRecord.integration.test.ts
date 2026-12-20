@@ -22,6 +22,7 @@ import { lockFacility } from '@/lib/facilityLock';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/generated/prisma/client';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('@/lib/auth', () => ({
     ...jest.requireActual('@/lib/auth'),
@@ -266,7 +267,7 @@ describe('facility close record and departure log (real DB)', () => {
 
         it.each(['DENIED', 'REVOKED'] as const)('a keyholder whose household is %s cannot close: the scan is an ordinary checkout', async (status) => {
             asKiosk();
-            const denial = await fixtureClient.orgMembership.create({ data: { householdId: keyholder2.householdId, status } });
+            const denial = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: keyholder2.householdId, status } });
             try {
                 await open(keyholder2);
                 await open(member);
@@ -498,7 +499,7 @@ describe('facility close record and departure log (real DB)', () => {
         it('logs every segment of a visit the checkout splits across an event', async () => {
             process.env.CRON_SECRET = 'test-secret';
             const program = await prisma.program.create({
-                data: { appliesToYear: 2026, name: `Program ${TAG}`, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: member.id },
+                data: { appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG}`), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: member.id },
             });
             programIds.push(program.id);
             await prisma.event.create({

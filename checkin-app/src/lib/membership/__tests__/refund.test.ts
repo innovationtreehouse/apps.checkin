@@ -15,6 +15,7 @@ const tx = {
 /** The household status the refund reads under the membership lock. */
 const householdAt = (status: string) => tx.$queryRaw.mockResolvedValue([{ status }]);
 
+jest.mock('@/lib/membership/paymentRows');
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
@@ -26,6 +27,7 @@ jest.mock('@/lib/membership/review', () => ({
     ...jest.requireActual('@/lib/membership/review'),
     applicantHousehold: jest.fn().mockResolvedValue(5),
 }));
+jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 
 const findUnique = jest.mocked(prisma.orgMembershipProcess.findUnique);
@@ -116,6 +118,29 @@ describe('recordRefund (Board)', () => {
         findUnique.mockResolvedValue(row());
         jest.mocked(hasHouseholdConflict).mockResolvedValueOnce(true);
         await expect(recordRefund(1, 7, 'Refunded')).rejects.toMatchObject({ code: 'same_household_applicant' });
+        expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+});
+
+describe('a refund-owed status, which names no held step', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+        householdAt('DENIED');
+    });
+
+    it('is refused by name on a Board refund, which records nothing', async () => {
+        findUnique.mockResolvedValue(row({ status: 'PENDING_REFUND' }));
+        await expect(recordRefund(1, 7, 'Refunded')).rejects.toMatchObject({ code: 'held_step_unknown' });
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+        expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('is refused by name on a store refund, which records nothing', async () => {
+        findUnique.mockResolvedValue(row({ status: 'PENDING_REFUND' }));
+        await expect(recordDeniedStoreRefund(1, 'o1')).rejects.toMatchObject({ code: 'held_step_unknown' });
+        expect(prisma.$transaction).not.toHaveBeenCalled();
         expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
     });
 });

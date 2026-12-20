@@ -57,12 +57,12 @@ catalog serves several orgs.**
 A component that owns data gets its own dedicated database (its own
 `*_DATABASE_URL`) on the **same** Postgres server as checkin — separate
 `schema.prisma`, separate Prisma client, own migration history. Precedent:
-`@checkin/monitoring-db`.
+`@checkin/global-catalog`.
 
 - A dedicated database namespaces the component's generic tables (`items`,
   `categories`, `org_events`), so no table/model renames are needed.
 - A second Prisma client loads in the checkin process (the first component to do
-  so was the catalog; monitoring-db is consumed only by Lambdas). The cost is a
+  so was the catalog). The cost is a
   second connection pool, bounded by the client's pool config.
 - No cross-database SQL — a crossing is a service call (below), never a JOIN,
   and no transaction spans two databases.
@@ -145,9 +145,8 @@ producer is the first instance.
   one global catalog. A failed event is recorded and waits for someone to press
   Retry; it never holds back the events after it. The catch-up cron step pages
   through the producer's rows and consumes only those with no ledger row
-  (`sweepOrgEvents` in `@checkin/component-kit`); expense and local inventory
-  also finish events their ledger holds as received but not yet processed. The producer records nothing about who consumed
-  what — tracking consumers would couple it to them.
+  (`sweepOrgEvents` in `@checkin/component-kit`). The producer records nothing
+  about who consumed what — tracking consumers would couple it to them.
 
 ## UI and nav
 

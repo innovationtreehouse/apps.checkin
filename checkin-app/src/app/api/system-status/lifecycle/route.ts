@@ -6,9 +6,9 @@ import { scanLifecycleViolations, withAcknowledgements } from "@/lib/lifecycleDr
 
 /**
  * System Status "Lifecycle" data source: the current
- * off-diagram row set across both lifecycle models, computed live from the same
- * `validate()` the reconciler cron uses — so the board sees drift without waiting
- * for the nightly run. Each row carries its acknowledgement from the Problems list
+ * off-diagram row set across both lifecycle models and the application tracks,
+ * each with its tier, computed live from the same scan the reconciler cron uses —
+ * so the board sees drift without waiting for the nightly run. Each row carries its acknowledgement from the Problems list
  * (who dismissed it, when, the note), or null. Read-only; no predicate is re-derived here.
  */
 export const GET = withAuth(

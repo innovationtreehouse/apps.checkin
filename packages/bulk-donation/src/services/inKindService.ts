@@ -96,15 +96,15 @@ async function claimSyncMark(tx: PrismaTransactionClient, orgId: string, receipt
 
 /**
  * X13: record the donor; a later call replaces it, and a replacement that differs stamps
- * donorReplacedAt for the accept screen. A stale call changes nothing. The audit row carries no
- * donor field.
+ * donorReplacedAt for the accept screen. A ticked no-email box is final: a later call keeps it and
+ * records no address. A stale call changes nothing. The audit row carries no donor field.
  */
 async function recordDonor(orgId: string, receiptId: string, donor: InKindDonor, seq: number): Promise<void> {
   await db.$transaction(async (tx) => {
     if (!(await claimSyncMark(tx, orgId, receiptId, seq))) return;
     const written = await tx.$executeRaw`
-      INSERT INTO in_kind_donations (org_id, receipt_id, donor_first_name, donor_last_name, donor_company_name, donor_recorded_at)
-      VALUES (${orgId}, ${receiptId}, ${donor.firstName}, ${donor.lastName}, ${donor.companyName}, now())
+      INSERT INTO in_kind_donations (org_id, receipt_id, donor_first_name, donor_last_name, donor_company_name, donor_email, donor_no_email, donor_recorded_at)
+      VALUES (${orgId}, ${receiptId}, ${donor.firstName}, ${donor.lastName}, ${donor.companyName}, ${donor.email}, ${donor.noEmail}, now())
       ON CONFLICT (org_id, receipt_id) DO UPDATE SET
         donor_replaced_at = CASE
           WHEN in_kind_donations.donor_recorded_at IS NOT NULL AND (
@@ -115,6 +115,8 @@ async function recordDonor(orgId: string, receiptId: string, donor: InKindDonor,
         donor_first_name = EXCLUDED.donor_first_name,
         donor_last_name = EXCLUDED.donor_last_name,
         donor_company_name = EXCLUDED.donor_company_name,
+        donor_email = CASE WHEN in_kind_donations.donor_no_email THEN NULL ELSE EXCLUDED.donor_email END,
+        donor_no_email = in_kind_donations.donor_no_email OR EXCLUDED.donor_no_email,
         donor_recorded_at = EXCLUDED.donor_recorded_at`;
     if (written === 0) return;
     await recordEvent(tx, { orgId, entityType: "in_kind", entityId: receiptId, eventType: "IN_KIND_DONOR_RECORDED" });

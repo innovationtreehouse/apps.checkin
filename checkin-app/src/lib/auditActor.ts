@@ -38,6 +38,7 @@ export const SYSTEM_ACTORS = [
     "system:person-agreement-open",
     "system:person-agreement-close-on-lead",
     "system:person-agreement-year-end",
+    "system:signing-request-open",
     "system:bootstrap-sysadmin",
     "system:dev-seed",
     "system:facility-close",

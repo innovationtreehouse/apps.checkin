@@ -15,7 +15,7 @@ const rows = [
 
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
-  useLoad: () => ({ data: rows, error: null, reload: jest.fn() }),
+  useLoad: (path: string) => ({ data: path === "/reimbursements" ? [] : rows, error: null, reload: jest.fn() }),
 }));
 
 beforeAll(() => {

@@ -23,6 +23,7 @@ const tx = {
     auditLog: { create: jest.fn(), findFirst: jest.fn() },
 };
 
+jest.mock('@/lib/membership/paymentRows');
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
@@ -36,6 +37,7 @@ jest.mock('@/lib/membership/review', () => ({
     reviewHouseholds: jest.fn().mockResolvedValue([5]),
     throwIfMoved: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
@@ -91,7 +93,10 @@ describe('closeHouseholdApplications', () => {
 
     it('a denial closes every unpaid application, BLOCKED included, from the step it held, and leaves a paid one open', async () => {
         await closeHouseholdApplications(client, [...open], personActor(2), 'deny');
-        const closed = tx.orgMembershipProcess.updateMany.mock.calls.map(([arg]) => arg);
+        const writes = tx.orgMembershipProcess.updateMany.mock.calls.map(([arg]) => arg);
+        const owed = writes.filter((c) => c.data.refundOwedAt);
+        expect(owed.map((c) => c.where.id)).toEqual([5]);
+        const closed = writes.filter((c) => c.data.status === 'ARCHIVED');
         expect(closed.map((c) => c.where.id)).toEqual([1, 2, 3, 4]);
         for (const c of closed) {
             expect(c.where.paidAt).toBeNull();
