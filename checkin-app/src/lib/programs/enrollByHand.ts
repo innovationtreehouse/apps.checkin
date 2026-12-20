@@ -75,11 +75,11 @@ export async function enrollByHandIn(
     const matched = basis === "MATCHED_ORDER";
     if (matched !== !!order) throw new ServiceError(400, "A store order is matched only with its id.");
     if (order) {
-        // An order the app's checkout made pays for the program and people it names; the
-        // webhook and reconciler activate those, so a hand match must not spend it on someone else.
+        // An order the app's checkout made pays only for the program and people it names, so a
+        // hand match places each of them in turn, never anyone else.
         if ((order.cartProgramId !== null && order.cartProgramId !== program.id)
-            || (order.cartPersonIds !== null && order.cartPersonIds.some((id) => id !== personId))) {
-            throw new ServiceError(409, "That order's checkout was for another program, or named someone besides this person; the store's own record activates it.");
+            || (order.cartPersonIds !== null && !order.cartPersonIds.includes(personId))) {
+            throw new ServiceError(409, "That order's checkout was for another program, or did not name this person.");
         }
         if (await isOrderReversed(tx, order.shopifyOrderId)) throw new ServiceError(409, "That order was refunded or cancelled.");
         const cap = await unspentSeats(tx, program, program.id, order.shopifyOrderId, order.lines);
