@@ -5,6 +5,8 @@
 // the related checkin jest unit tests, and the jest tests that read source from disk. Heavier tiers are opt-in and scoped
 // to the area. CI still runs every suite; this never replaces it.
 //
+// Exit: 0 all ran and passed, 1 a step failed, 2 all passed but a cap skipped files, 3 refused.
+//
 // Usage: node scripts/test-affected.mjs [--base <ref>] [--db] [--flow] [--wide] [--dry-run]
 //        node scripts/test-affected.mjs --all --yes
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -59,7 +61,7 @@ const WIRING = {
 // Checkin paths whose change runs the whole security tier.
 const SECURITY = [/^src\/security\//, /^src\/middleware\.ts$/, /^prisma\/schema\.prisma$/, /^tests\/security\//];
 const SECURITY_TESTS = 'src/security/__tests__/|tests/security/';
-// ponytail: fixed caps on related jest files; a core change past them is CI's job unless --wide.
+// ponytail: fixed caps on related jest files; past them only the diff's own tests run, the rest is CI's unless --wide.
 const UNIT_CAP = 80;
 const INTEGRATION_CAP = 15;
 
@@ -75,7 +77,7 @@ const opts = { db: flag('--db'), flow: flag('--flow'), all: flag('--all'), yes: 
 
 function die(msg) {
   console.error(`test:affected: ${msg}`);
-  process.exit(2);
+  process.exit(3);
 }
 const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
 
@@ -239,12 +241,17 @@ for (const dir of [...reached].sort()) {
   if (byDir.get(dir)?.vitest) add(`vitest unit ${dir}`, 'npx', ['vitest', 'run'], join(root, dir), strippedDbEnv());
 }
 
-const related = jestList('test');
-let refused = null;
-if (related.length > UNIT_CAP && !opts.wide) {
-  refused = `${related.length} related jest unit files exceed the local cap of ${UNIT_CAP}; that change is CI's to test. Re-run with --wide to run them anyway.`;
+const changedApp = new Set(appFiles);
+const skippedNotes = [];
+// Past the cap, keeps only the diff's own files and notes what it skipped.
+function capped(files, cap, kind) {
+  if (files.length <= cap || opts.wide) return files;
+  const own = files.filter((f) => changedApp.has(f));
+  const skippedCount = files.filter((f) => !changedApp.has(f) && !scanners.includes(f)).length;
+  skippedNotes.push(`${files.length} related ${kind} files exceed the local cap of ${cap}; skipped ${skippedCount}, ran the ${own.length} changed test file(s). CI runs the rest; --wide runs them here.`);
+  return own;
 }
-const unit = [...new Set([...(refused ? [] : related), ...scanners])].sort();
+const unit = [...new Set([...capped(jestList('test'), UNIT_CAP, 'jest unit'), ...scanners])].sort();
 if (unit.length) {
   add(`jest unit (${unit.length} files, ${scanners.length} source scanners)`, 'npm', ['test', '--', '--ci', '--forceExit', '--runTestsByPath', ...unit], app);
 }
@@ -253,10 +260,8 @@ if (opts.db) {
   for (const l of libs) {
     if (byDir.get(l.pkg)?.vitest) add(`vitest DB tier ${l.pkg} (Docker container)`, 'npx', ['vitest', 'run'], join(root, l.pkg), requireDbEnv());
   }
-  const integ = jestList('test:integration');
-  if (integ.length > INTEGRATION_CAP && !opts.wide) {
-    refused = [refused, `${integ.length} related integration files exceed the local cap of ${INTEGRATION_CAP}; CI runs them. Re-run with --wide to run them anyway.`].filter(Boolean).join(' ');
-  } else if (integ.length) {
+  const integ = capped(jestList('test:integration'), INTEGRATION_CAP, 'integration');
+  if (integ.length) {
     if (!process.env.DATABASE_URL && !opts.dry) die('--db needs DATABASE_URL pointing at a running Postgres (the integration tier clones a template DB from it).');
     add(`jest integration (${integ.length} files)`, 'npm', ['run', 'test:integration', '--', '--forceExit', '--runTestsByPath', ...integ], app);
   }
@@ -287,8 +292,9 @@ steps.forEach((s, i) => {
 });
 if (!steps.length) console.log('  (nothing to run)');
 if (unit.length) console.log(`\njest unit files (* = source scanner):\n  ${unit.map((f) => `${scanners.includes(f) ? '*' : ' '} ${f}`).join('\n  ')}`);
-if (refused) console.log(`\nSkipped: ${refused}`);
-if (opts.dry) process.exit(refused ? 1 : 0);
+const skipped = skippedNotes.join(' ');
+if (skipped) console.log(`\nSkipped: ${skipped}`);
+if (opts.dry) process.exit(skipped ? 2 : 0);
 
 const results = [];
 const t0 = Date.now();
@@ -301,5 +307,5 @@ for (const s of steps) {
 console.log('\nSummary:');
 for (const r of results) console.log(`  ${r.ok ? 'PASS' : 'FAIL'}  ${r.secs.toFixed(1)}s  ${r.label}`);
 console.log(`  total ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-if (refused) console.log(`  SKIPPED  ${refused}`);
-process.exit(results.every((r) => r.ok) && !refused ? 0 : 1);
+if (skipped) console.log(`  SKIPPED  ${skipped}`);
+process.exit(results.some((r) => !r.ok) ? 1 : skipped ? 2 : 0);

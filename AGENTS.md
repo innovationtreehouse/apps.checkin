@@ -91,8 +91,11 @@ heavy tiers (the full jest suite, the integration suite, flow tests, and every
 package's database tier) come from CI. Do not run them locally to "make sure".
 To run a heavy tier for your area (`--db`, `--flow`), first ask your coordinator
 or user, and wait for a yes: any Docker-backed or database-backed run needs
-one. Never run `--all` or `--wide` unasked. What each flag runs, and how a
-changed file maps to tests: `docs/ops/per-library-testing.md`.
+one. Never run `--all` or `--wide` unasked. It exits 0 when everything ran and
+passed, 1 when a step failed, 2 when every step passed but a cap skipped some
+related tests (your diff's own test files still ran; CI runs the rest), and 3
+when it refused to start. Exit 2 is a pass for your change. What each flag
+runs, and how a changed file maps to tests: `docs/ops/per-library-testing.md`.
 
 ## Test classes
 

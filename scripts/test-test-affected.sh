@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runnable check for test-affected.mjs's refusals and source-scanner selection: builds a throwaway repo with a
+# Runnable check for test-affected.mjs's refusals, source-scanner selection, the caps and the exit codes: builds a throwaway repo with a
 # fake checkin-app and library, then asserts the exit code and message per case.
 #
 #   scripts/test-test-affected.sh
@@ -8,8 +8,8 @@ SCRIPT="$(cd "$(dirname "$0")" && pwd)/test-affected.mjs"
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
-# A planned step that runs hits this stub, never a real tool.
-mkdir -p "$T/bin"; printf '#!/bin/sh\necho "npx ran: $*"; exit 1\n' > "$T/bin/npx"; chmod +x "$T/bin/npx"
+# A planned step that runs hits this stub, never a real tool; it fails unless NPX_EXIT=0.
+mkdir -p "$T/bin"; printf '#!/bin/sh\necho "npx ran: $*"; exit ${NPX_EXIT:-1}\n' > "$T/bin/npx"; chmod +x "$T/bin/npx"
 
 # setup <libraries.json body>
 setup() {
@@ -17,8 +17,9 @@ setup() {
   cd "$T/repo" || fail "cd $T/repo"
   cp "$SCRIPT" scripts/test-affected.mjs
   echo '{"name":"root","workspaces":["checkin-app","packages/*"]}' > package.json
-  # The fake jest scripts answer --listTests with one absolute test path.
-  echo "console.log(process.cwd() + '/src/lib/catalog/a.test.ts')" > checkin-app/list-tests.js
+  # The fake jest scripts answer --listTests with every catalog test file, and pass when run.
+  echo "const d = 'src/lib/catalog/'; for (const f of require('fs').readdirSync(d)) if (f.endsWith('.test.ts')) console.log(process.cwd() + '/' + d + f)" \
+    > checkin-app/list-tests.js
   echo '{"name":"checkin-app","scripts":{"test":"node list-tests.js","test:integration":"node list-tests.js"},"dependencies":{"@x/catalog":"*"}}' \
     > checkin-app/package.json
   echo '{"name":"@x/catalog","library":true}' > packages/catalog/package.json
@@ -40,12 +41,12 @@ $out"
 CATALOG='[{"name":"catalog","package":"@x/catalog"}]'
 
 setup '[{"name":"catalog","package":"@x/catalog"},{"name":"newlib","package":"@x/catalog"}]'
-expect 2 "a libraries.json entry with no WIRING entry is refused"
+expect 3 "a libraries.json entry with no WIRING entry is refused"
 grep -qF 'libraries.json entry "newlib" (@x/catalog) has no WIRING entry in scripts/test-affected.mjs.' <<<"$out" \
   || fail "message names the entry and the table: $out"
 
 setup '[{"name":"catalog","package":"@x/missing"}]'
-expect 2 "a libraries.json entry with no workspace is refused"
+expect 3 "a libraries.json entry with no workspace is refused"
 grep -qF 'libraries.json entry "catalog" (@x/missing) has no workspace.' <<<"$out" || fail "message names the package: $out"
 
 setup "$CATALOG"
@@ -60,8 +61,24 @@ expect 0 "a change outside checkin-app and packages runs no source scanner" --dr
 grep -qF 'source scanner' <<<"$out" && fail "a scanner ran for a root-only change: $out"
 
 setup "$CATALOG"
-expect 2 "--db without DATABASE_URL is refused before anything runs" --db
+expect 3 "--db without DATABASE_URL is refused before anything runs" --db
 grep -qF -- '--db needs DATABASE_URL' <<<"$out" || fail "message names DATABASE_URL: $out"
 grep -qF '▶' <<<"$out" && fail "a step ran before the refusal: $out"
+
+# 81 committed tests plus a changed one pass both caps.
+setup "$CATALOG"
+for i in $(seq 1 81); do echo 'test("x", () => {});' > "checkin-app/src/lib/catalog/b$i.test.ts"; done
+git add -A && git -c user.name=t -c user.email=t@t commit -qm wide
+echo 'test("c", () => {});' > checkin-app/src/lib/catalog/c.test.ts
+expect 2 "--dry-run past the caps exits 2 and keeps the changed tests" --dry-run --db
+grep -qF 'jest unit (2 files, 1 source scanners)' <<<"$out" || fail "plan keeps the changed test and the scanner: $out"
+grep -qF '  src/lib/catalog/c.test.ts' <<<"$out" || fail "plan lists the changed test: $out"
+grep -qF 'b1.test.ts' <<<"$out" && fail "plan kept an unchanged related test: $out"
+grep -qF 'jest integration (1 files)' <<<"$out" || fail "plan keeps the changed integration file: $out"
+grep -qF '83 related jest unit files exceed the local cap of 80; skipped 81, ran the 1 changed test file(s).' <<<"$out" \
+  || fail "Skipped line counts the skipped and the changed files: $out"
+NPX_EXIT=0 expect 2 "every step passes past the cap: exit 2"
+grep -qF 'SKIPPED' <<<"$out" || fail "summary says SKIPPED: $out"
+expect 1 "a failing step past the cap: exit 1, not 2"
 
 echo "test-affected checks passed"
