@@ -28,9 +28,10 @@
  *
  * CompliancePositionHolder — a position holder (lib/membership/positionHolders.ts):
  * Person's id, name and household id, `public`; `positions`, whose labels name
- * budget owners and role kinds, `internal` like BudgetOwner.name and
- * PersonRole.role; `year`, Program.appliesToYear's `public`; and
- * `lastBackgroundCheck` and the `standing` computed from it, `internal`.
+ * the programs and runs held, budget owners and role kinds, `internal` like
+ * BudgetOwner.name and PersonRole.role; `year`, Program.appliesToYear's `public`;
+ * `lastBackgroundCheck`, `internal`; and `standing`, computed from the check date
+ * and the age on file (NO_AGE when none), `personal` like Person.dateOfBirth.
  *
  * ComplianceUpcomingLapses — the upcoming-lapses answer
  * (lib/membership/upcomingCheckLapses.ts): `policySet`, read from BoardSettings'
@@ -136,7 +137,7 @@ export const classifications = {
     positions: "internal",
     year: "public",
     lastBackgroundCheck: "internal",
-    standing: "internal",
+    standing: "personal",
   },
   ComplianceUpcomingLapses: {
     policySet: "public",
