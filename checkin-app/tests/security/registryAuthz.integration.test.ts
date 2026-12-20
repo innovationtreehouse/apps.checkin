@@ -163,6 +163,7 @@ describe('Registry route admission gates', () => {
     let bucketId: number;
     let otherPersonId: number;
     let programLeaderId: number;
+    let programLeaderHouseholdId: number;
     const householdIds: number[] = [];
     const participantIds: number[] = [];
     const ENV_BEFORE = process.env.CHECKIN_ENV;
@@ -245,6 +246,7 @@ describe('Registry route admission gates', () => {
         participantIds.push(programLeader.id);
         householdIds.push(programLeader.householdId);
         programLeaderId = programLeader.id;
+        programLeaderHouseholdId = programLeader.householdId;
 
         // For the public route's 2xx sanity (programs/[id]). orgMemberOnly defaults
         // false, so an anonymous caller is admitted and sees it.
@@ -294,12 +296,15 @@ describe('Registry route admission gates', () => {
         if (typeof verb !== 'function') {
             throw new Error(`${plan.endpoint}: no ${plan.method} export — registry/route out of sync`);
         }
-        // Event routes carry an EVENT id in [id] and bucket routes a BUCKET id;
-        // [personId] is the other person; everything else uses the program id.
+        // Event routes carry an EVENT id in [id], bucket routes a BUCKET id and
+        // household routes the program leader's household, which archive and
+        // unarchive refuse with 409 and leave unchanged; [personId] is the other
+        // person; everything else uses the program id.
         const idValue = String(
             plan.routePath.startsWith('/api/events/') ? eventId
                 : plan.routePath.startsWith('/api/budget-owners/') ? bucketId
-                    : programId,
+                    : plan.routePath.startsWith('/api/membership-ops/households/') ? programLeaderHouseholdId
+                        : programId,
         );
         const valueFor = (name: string) => (name === 'personId' ? String(otherPersonId) : idValue);
         // The merge preview answers 400 without the two people it compares.
