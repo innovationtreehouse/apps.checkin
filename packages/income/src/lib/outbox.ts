@@ -1,6 +1,7 @@
 import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeysOf, ownEntryOf, faultTextColumn, findOrCreate, isThrottled, retryNextRun, runDrain, postFailure, postFailureError, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WaitingToPost, type WriteLine } from "@checkin/quickbooks";
 import { db, isUniqueConstraintError } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
+import { PayoutReconciliationStatus } from "../generated/prisma/enums";
 import type { MirrorBalanceTxn, MirrorOrderLine, MirrorPayout, PayoutMirror, QbDeposit } from "../contract";
 import { getIncomeConfig, incomeRuntime, orgDay } from "../runtime";
 import { readIncomeSettings } from "../services/settingsService";
@@ -24,7 +25,6 @@ import {
   RECON_KIND,
   RECON_ORIGIN,
   RECON_RESOLUTION,
-  RECON_STATUS,
   addDays,
   answeredEntryRef,
   audit,
@@ -58,12 +58,12 @@ export interface DrainResult {
 
 /** WAITING and NEEDS_MAPPING rows are the drain's; POST_FAILED and OVER_CAP rows move only on finance's retry. */
 export const isPostable = (r: Pick<PayoutReconciliation, "status" | "kind">) =>
-  r.status === RECON_STATUS.WAITING ||
-  (r.status === RECON_STATUS.OPEN &&
+  r.status === PayoutReconciliationStatus.WAITING ||
+  (r.status === PayoutReconciliationStatus.OPEN &&
     (r.kind === RECON_KIND.POST_FAILED || r.kind === RECON_KIND.OVER_CAP || r.kind === RECON_KIND.NEEDS_MAPPING));
 
 const isHeld = (r: Pick<PayoutReconciliation, "status" | "kind">) =>
-  r.status === RECON_STATUS.OPEN && r.kind === RECON_KIND.NEEDS_MAPPING;
+  r.status === PayoutReconciliationStatus.OPEN && r.kind === RECON_KIND.NEEDS_MAPPING;
 
 /** The fields a post or hold writes; the expected deposit is the handing lane's, written only by intake. */
 type RowData = Partial<Omit<PayoutReconciliation, "expected">>;
@@ -225,7 +225,7 @@ function holdForMapping(
     id,
     wait,
     (r) => postable(r) && !(isHeld(r) && r.reason === gap),
-    { status: RECON_STATUS.OPEN, kind: RECON_KIND.NEEDS_MAPPING, reason: gap, qbFaultText: null },
+    { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.NEEDS_MAPPING, reason: gap, qbFaultText: null },
     "reconciliation.needs_mapping",
     { ...actor, reason: gap },
   );
@@ -332,7 +332,7 @@ const sameDeposit = (a: PayoutReconciliation, b: PayoutReconciliation) =>
 /** A deposit the post saw, held as created (its key) or matched. */
 function holdingData(d: QbDeposit, origin: string): RowData {
   return {
-    status: origin === RECON_ORIGIN.CREATED ? RECON_STATUS.POSTED : RECON_STATUS.MATCHED,
+    status: origin === RECON_ORIGIN.CREATED ? PayoutReconciliationStatus.POSTED : PayoutReconciliationStatus.MATCHED,
     kind: null,
     resolution: RECON_RESOLUTION.AUTO,
     origin,
@@ -372,7 +372,7 @@ export async function postPayout(
   const { mirror, posting } = getIncomeConfig();
   if (!posting) throw new Error("income posting is not enabled");
   const postable = (r: PayoutReconciliation) =>
-    isPostable(r) || (!!opts.book && r.status === RECON_STATUS.OPEN && r.kind === RECON_KIND.NO_DEPOSIT);
+    isPostable(r) || (!!opts.book && r.status === PayoutReconciliationStatus.OPEN && r.kind === RECON_KIND.NO_DEPOSIT);
   const row = await db.payoutReconciliation.findUniqueOrThrow({ where: { id } });
   if (!postable(row)) return { outcome: "waiting", row };
 
@@ -510,12 +510,12 @@ export async function postPayout(
       return { outcome, row: saved };
     };
     const toQueue = (kind: string, note: string | null) =>
-      settle("queued", "reconciliation.opened", { status: RECON_STATUS.OPEN, kind, reason: null, qbNote: note }, note ?? undefined);
+      settle("queued", "reconciliation.opened", { status: PayoutReconciliationStatus.OPEN, kind, reason: null, qbNote: note }, note ?? undefined);
 
     switch (result.kind) {
       case "created":
         return settle("posted", "reconciliation.posted", {
-          status: RECON_STATUS.POSTED,
+          status: PayoutReconciliationStatus.POSTED,
           kind: null,
           resolution: RECON_RESOLUTION.AUTO,
           origin: RECON_ORIGIN.CREATED,
@@ -551,7 +551,7 @@ export async function postPayout(
         }
         // The post failed whether or not this update commits, so the report stands either way.
         reportFailed(result);
-        return settle("failed", "reconciliation.post_failed", { status: RECON_STATUS.OPEN, kind: RECON_KIND.POST_FAILED, reason: failureNote(result), qbFaultText: faultTextColumn(result) }, result.error);
+        return settle("failed", "reconciliation.post_failed", { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.POST_FAILED, reason: failureNote(result), qbFaultText: faultTextColumn(result) }, result.error);
     }
   });
 
@@ -580,8 +580,8 @@ async function parkOverCap(orgId: string, id: number, netCents: number, maxCents
     orgId,
     id,
     false,
-    (r) => r.status === RECON_STATUS.WAITING || isHeld(r),
-    { status: RECON_STATUS.OPEN, kind: RECON_KIND.OVER_CAP, reason: null, qbFaultText: null },
+    (r) => r.status === PayoutReconciliationStatus.WAITING || isHeld(r),
+    { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.OVER_CAP, reason: null, qbFaultText: null },
     "reconciliation.over_cap",
     { userId: null, reason: `net ${netCents} cents is over the per-run cap of ${maxCents}` },
   );
@@ -616,7 +616,7 @@ export async function closedThroughOf(closeDate: string | null, onAt: Date | nul
  */
 export async function incomeWaitingToPost(orgId: string): Promise<WaitingToPost[]> {
   const on = await postingOnAt(orgId);
-  const rows = await db.payoutReconciliation.findMany({ where: { orgId, status: RECON_STATUS.WAITING }, select: { id: true, source: true, createdAt: true } });
+  const rows = await db.payoutReconciliation.findMany({ where: { orgId, status: PayoutReconciliationStatus.WAITING }, select: { id: true, source: true, createdAt: true } });
   return rows.flatMap((r) => {
     const onAt = stampOf(on, r.source);
     return onAt && r.createdAt > onAt ? [{ id: String(r.id), readyAt: r.createdAt }] : [];
@@ -644,7 +644,7 @@ export async function drainIncomeOutbox(orgId: string, now: Date = new Date(), t
   const dueWhere = {
     orgId,
     ...(shopifyPosts ? {} : { source: DEPOSIT_SOURCE.BENEVITY }),
-    OR: [{ status: RECON_STATUS.WAITING }, { status: RECON_STATUS.OPEN, kind: RECON_KIND.NEEDS_MAPPING }],
+    OR: [{ status: PayoutReconciliationStatus.WAITING }, { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.NEEDS_MAPPING }],
   };
   const benevityDue = (await db.payoutReconciliation.count({ where: { ...dueWhere, source: DEPOSIT_SOURCE.BENEVITY } })) > 0;
   if (!shopifyPosts && !benevityDue) return { reconcile, post: mirror ? "gated" : "unbound" };

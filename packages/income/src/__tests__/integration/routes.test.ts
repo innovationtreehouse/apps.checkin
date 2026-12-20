@@ -3,6 +3,7 @@ import { it, expect, beforeEach, afterEach } from "vitest";
 import { QUICKBOOKS_LIST_STALE } from "@checkin/quickbooks";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
+import { PayoutReconciliationStatus } from "../../generated/prisma/enums";
 import { configureIncome, type IncomeConfig } from "../../runtime";
 import { lockReconciliation } from "../../lib/reconcile";
 import type { MirrorBalanceTxn, MirrorPayout, PayoutMirror } from "../../contract";
@@ -43,7 +44,7 @@ function bind(extra: Partial<IncomeConfig> = {}) {
 const get = () => new Request("http://test/api/income");
 const post = (body: unknown) => new Request("http://test/api/income", { method: "POST", body: JSON.stringify(body) });
 
-async function openRow(orgId: string, payoutGid = "P-open", extra: { qbNote?: string; status?: string } = {}) {
+async function openRow(orgId: string, payoutGid = "P-open", extra: { qbNote?: string; status?: PayoutReconciliationStatus } = {}) {
   return db.payoutReconciliation.create({
     data: { orgId, source: "shopify", payoutGid, payoutDate: "2026-06-01", payoutNetCents: 9700, status: extra.status ?? "OPEN", kind: "NO_DEPOSIT", qbNote: extra.qbNote ?? null },
   });

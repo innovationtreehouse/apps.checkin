@@ -1,21 +1,13 @@
 import { STALE_CLAIM_MS, findMatch, qbKey, type MatchCandidate } from "@checkin/quickbooks";
 import { db } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
+import { PayoutReconciliationStatus } from "../generated/prisma/enums";
 import type { MirrorPayout, MirrorSource, PayoutMirror, QbDeposit } from "../contract";
 import { getIncomeConfig, isoDay, orgDay } from "../runtime";
 import { recordAudit, type TxClient } from "./audit";
 import { depositsIn, type DayRange } from "./qb-deposits";
 import { readIncomeSettings } from "../services/settingsService";
 import { BANK_ROLE, BENEVITY_MATCH_WINDOW_DAYS, DEPOSIT_SOURCE, isBenevity, roleAccounts, rowKey } from "./sources";
-
-export const RECON_STATUS = {
-  WAITING: "WAITING",
-  OPEN: "OPEN",
-  MATCHED: "MATCHED",
-  POSTED: "POSTED",
-  RESOLVED: "RESOLVED",
-} as const;
-export type ReconStatus = (typeof RECON_STATUS)[keyof typeof RECON_STATUS];
 
 export const RECON_KIND = {
   NO_DEPOSIT: "NO_DEPOSIT",
@@ -49,7 +41,7 @@ export const RECON_RESOLUTION = { AUTO: "AUTO", MANUAL: "MANUAL", DISMISSED: "DI
 export const RECON_ORIGIN = { MATCHED: "matched", CREATED: "created" } as const;
 
 /** Statuses whose row holds a decision a later change to the payout or deposit must reopen. */
-export const SETTLED_STATUSES: string[] = [RECON_STATUS.MATCHED, RECON_STATUS.POSTED, RECON_STATUS.RESOLVED];
+export const SETTLED_STATUSES: PayoutReconciliationStatus[] = [PayoutReconciliationStatus.MATCHED, PayoutReconciliationStatus.POSTED, PayoutReconciliationStatus.RESOLVED];
 
 export const DEFAULT_WINDOW_DAYS = 7;
 /** Whether a post holds this payout right now. */
@@ -217,7 +209,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
   const today = await orgDay(now);
   // Another lane's expected deposits are facts as income holds them; settled ones are past matching.
   const expected = await db.payoutReconciliation.findMany({
-    where: { orgId, source: DEPOSIT_SOURCE.BENEVITY, status: { in: [RECON_STATUS.WAITING, RECON_STATUS.OPEN] } },
+    where: { orgId, source: DEPOSIT_SOURCE.BENEVITY, status: { in: [PayoutReconciliationStatus.WAITING, PayoutReconciliationStatus.OPEN] } },
   });
   const facts = [
     ...(mirror && banks.shopify ? await collectPayouts(mirror) : []),
@@ -241,7 +233,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
   const factKeys = new Set(facts.map((f) => rowKey({ source: f.depositSource, payoutGid: f.payoutGid })));
   const waiting = mirror && banks.shopify
     ? await db.payoutReconciliation.findMany({
-        where: { orgId, status: RECON_STATUS.WAITING, source: DEPOSIT_SOURCE.SHOPIFY },
+        where: { orgId, status: PayoutReconciliationStatus.WAITING, source: DEPOSIT_SOURCE.SHOPIFY },
         select: { source: true, payoutGid: true },
       })
     : [];
@@ -284,7 +276,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
         const updated = await tx.payoutReconciliation.update({
           where: { id: row.id },
           data: {
-            status: RECON_STATUS.OPEN,
+            status: PayoutReconciliationStatus.OPEN,
             kind: RECON_KIND.DRIFT,
             qbFaultText: null,
             resolution: null,
@@ -302,12 +294,12 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
 
       // A waiting payout that left paid has its window to come back; after that, finance settles it.
       for (const row of rows) {
-        if (row.status !== RECON_STATUS.WAITING || !waitingPayouts.has(rowKey(row)) || isClaimed(row, now.getTime())) continue;
+        if (row.status !== PayoutReconciliationStatus.WAITING || !waitingPayouts.has(rowKey(row)) || isClaimed(row, now.getTime())) continue;
         const cause = unpaidCause(waitingPayouts.get(rowKey(row)) ?? null);
         if (!cause || today <= addDays(row.payoutDate, windowDays(row.source, benevityDays))) continue;
         const saved = await tx.payoutReconciliation.update({
           where: { id: row.id },
-          data: { status: RECON_STATUS.OPEN, kind: RECON_KIND.PAYOUT_NOT_PAID, qbFaultText: null },
+          data: { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.PAYOUT_NOT_PAID, qbFaultText: null },
         });
         byKey.set(rowKey(row), saved);
         await audit(tx, orgId, "reconciliation.opened", row, saved, { userId: null, reason: cause });
@@ -320,8 +312,8 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
       for (const fact of facts) {
         const key = rowKey({ source: fact.depositSource, payoutGid: fact.payoutGid });
         const row = byKey.get(key);
-        const open = row?.status === RECON_STATUS.OPEN && row.kind !== RECON_KIND.DRIFT;
-        if (row && row.status !== RECON_STATUS.WAITING && !open) continue;
+        const open = row?.status === PayoutReconciliationStatus.OPEN && row.kind !== RECON_KIND.DRIFT;
+        if (row && row.status !== PayoutReconciliationStatus.WAITING && !open) continue;
         // A post holds this payout; its settle decides it.
         if (row && isClaimed(row, now.getTime())) continue;
 
@@ -345,12 +337,12 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
         // An attempted payout's own deposit may sit outside the window, so it never matches by amount
         // here: the drain's post or finance's match looks up its own deposit first.
         if (match?.kind === "found" && match.via === "amount" && row?.qbCreateAttemptedAt) {
-          if (row.status === RECON_STATUS.WAITING && !windowElapsed) continue;
-          if (row.status === RECON_STATUS.OPEN && row.kind === RECON_KIND.AMBIGUOUS_DEPOSIT) continue;
+          if (row.status === PayoutReconciliationStatus.WAITING && !windowElapsed) continue;
+          if (row.status === PayoutReconciliationStatus.OPEN && row.kind === RECON_KIND.AMBIGUOUS_DEPOSIT) continue;
           const saved = await tx.payoutReconciliation.update({
             where: { id: row.id },
             data: {
-              status: RECON_STATUS.OPEN,
+              status: PayoutReconciliationStatus.OPEN,
               kind: RECON_KIND.AMBIGUOUS_DEPOSIT,
               qbFaultText: null,
               payoutNetCents: fact.netCents,
@@ -367,7 +359,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
           if (!d) throw new Error(`matched deposit ${match.id} is not in the read`);
           const created = match.via === "key";
           const data = {
-            status: created ? RECON_STATUS.POSTED : RECON_STATUS.MATCHED,
+            status: created ? PayoutReconciliationStatus.POSTED : PayoutReconciliationStatus.MATCHED,
             kind: null,
             resolution: RECON_RESOLUTION.AUTO,
             origin: created ? RECON_ORIGIN.CREATED : RECON_ORIGIN.MATCHED,
@@ -408,18 +400,18 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
         if (!fact.sumMismatch && !windowElapsed && !handLoaded && match?.kind !== "ambiguous") {
           if (!row) {
             const saved = await tx.payoutReconciliation.create({
-              data: { ...base(orgId, fact, now), status: RECON_STATUS.WAITING },
+              data: { ...base(orgId, fact, now), status: PayoutReconciliationStatus.WAITING },
             });
             await audit(tx, orgId, "reconciliation.waiting", null, saved);
             continue;
           }
-          if (row.status === RECON_STATUS.WAITING) {
+          if (row.status === PayoutReconciliationStatus.WAITING) {
             if (row.payoutNetCents === fact.netCents) continue;
             if (row.qbCreateAttemptedAt) {
               const saved = await tx.payoutReconciliation.update({
                 where: { id: row.id },
                 data: {
-                  status: RECON_STATUS.OPEN,
+                  status: PayoutReconciliationStatus.OPEN,
                   kind: RECON_KIND.AMBIGUOUS_DEPOSIT,
                   qbFaultText: null,
                   payoutNetCents: fact.netCents,
@@ -438,7 +430,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
           if (row.qbCreateAttemptedAt || !CLEARING_KINDS.includes(row.kind)) continue;
           const saved = await tx.payoutReconciliation.update({
             where: { id: row.id },
-            data: { status: RECON_STATUS.WAITING, kind: null, qbFaultText: null, payoutNetCents: fact.netCents },
+            data: { status: PayoutReconciliationStatus.WAITING, kind: null, qbFaultText: null, payoutNetCents: fact.netCents },
           });
           await audit(tx, orgId, "reconciliation.waiting", row, saved, { userId: null, reason: `${row.kind} cleared` });
           continue;
@@ -456,10 +448,10 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
         const saved = row
           ? await tx.payoutReconciliation.update({
               where: { id: row.id },
-              data: { status: RECON_STATUS.OPEN, kind, payoutNetCents: fact.netCents, postClaimedAt: null },
+              data: { status: PayoutReconciliationStatus.OPEN, kind, payoutNetCents: fact.netCents, postClaimedAt: null },
             })
           : await tx.payoutReconciliation.create({
-              data: { ...base(orgId, fact, now), status: RECON_STATUS.OPEN, kind },
+              data: { ...base(orgId, fact, now), status: PayoutReconciliationStatus.OPEN, kind },
             });
         await audit(tx, orgId, "reconciliation.opened", row ?? null, saved);
         if (!open) result.opened++;
