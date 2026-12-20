@@ -6,7 +6,6 @@ import { getPrisma as expenseDb } from "@checkin/expense";
 import { getPrisma as catalogDb } from "@checkin/global-catalog";
 import { getPrisma as incomeDb } from "@checkin/income";
 import { getPrisma as inventoryDb } from "@checkin/local-inventory";
-import { getPrisma as receiptDb } from "@checkin/receipt";
 import prisma from "@/lib/prisma";
 import { message, withTimeout, type ConfigCheck } from "@/lib/configHealth";
 
@@ -166,20 +165,6 @@ export const STATUS_COLUMNS: Database[] = [
                 allowed: ["applied", "failed"],
                 strays: async (notIn) => {
                     const rows = await inventoryDb().receivedInventoryDelta.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
-                    return rows;
-                },
-            },
-        ],
-    },
-    {
-        name: "receipt",
-        envVar: "RECEIPT_DATABASE_URL",
-        columns: [
-            {
-                model: "ReceiptMailItem",
-                allowed: ["held", "deferred", "assigned", "discarded", "refused"],
-                strays: async (notIn) => {
-                    const rows = await receiptDb().receiptMailItem.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
                     return rows;
                 },
             },

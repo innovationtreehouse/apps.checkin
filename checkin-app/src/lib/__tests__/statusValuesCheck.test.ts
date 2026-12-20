@@ -10,7 +10,6 @@ jest.mock("@checkin/expense", () => ({ getPrisma: () => mockClient }));
 jest.mock("@checkin/global-catalog", () => ({ getPrisma: () => mockClient }));
 jest.mock("@checkin/income", () => ({ getPrisma: () => mockClient }));
 jest.mock("@checkin/local-inventory", () => ({ getPrisma: () => mockClient }));
-jest.mock("@checkin/receipt", () => ({ getPrisma: () => mockClient }));
 
 import { STATUS_COLUMNS, statusValuesCheck } from "../statusValuesCheck";
 
@@ -27,8 +26,8 @@ afterAll(() => {
 });
 
 describe("STATUS_COLUMNS", () => {
-    it("covers the 16 status columns", () => {
-        expect(STATUS_COLUMNS.flatMap((d) => d.columns.map((c) => c.model))).toHaveLength(16);
+    it("covers the 15 status columns", () => {
+        expect(STATUS_COLUMNS.flatMap((d) => d.columns.map((c) => c.model))).toHaveLength(15);
     });
 });
 
@@ -38,9 +37,9 @@ describe("Status values outside the allowed set", () => {
             id: "status-values-outside-allowed",
             label: "Status values outside the allowed set",
             ok: true,
-            detail: "0 in all 16 columns.",
+            detail: "0 in all 15 columns.",
         });
-        expect(mockGroupBy).toHaveBeenCalledTimes(16);
+        expect(mockGroupBy).toHaveBeenCalledTimes(15);
         expect(mockGroupBy).toHaveBeenCalledWith({
             by: ["status"],
             where: { status: { notIn: ["PENDING", "RESOLVED"] } },
@@ -57,10 +56,10 @@ describe("Status values outside the allowed set", () => {
 
     it("names a column it cannot read", async () => {
         mockGroupBy.mockImplementation(async ({ where }: { where: { status: { notIn: string[] } } }) => {
-            if (where.status.notIn.includes("held")) throw new Error("db down");
+            if (where.status.notIn.includes("queued")) throw new Error("db down");
             return [];
         });
-        expect(await statusValuesCheck()).toMatchObject({ ok: false, detail: "ReceiptMailItem: could not read it (db down)." });
+        expect(await statusValuesCheck()).toMatchObject({ ok: false, detail: "BulkSendItem: could not read it (db down)." });
     });
 
     it("names a database that is not configured", async () => {
