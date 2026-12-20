@@ -72,6 +72,13 @@ ALTER TABLE "T" ADD COLUMN "n" DOUBLE PRECISION;'
 expect fail "drop alone" $CHAIN 'ALTER TABLE "T" DROP COLUMN "a";'
 expect fail "re-add of a column with no known type" $CHAIN 'ALTER TABLE "T" DROP COLUMN "ghost";
 ALTER TABLE "T" ADD COLUMN "ghost" TEXT;'
+expect fail "DROP COLUMN inside a DO block" $CHAIN 'DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE column_name = '"'"'a'"'"') THEN
+    ALTER TABLE "T" DROP COLUMN "a";
+  END IF;
+END $$;'
+expect fail "DROP TABLE as the first statement of a DO body" $CHAIN 'DO $$ BEGIN DROP TABLE "U"; END $$;'
+expect fail "DROP TABLE in an EXECUTE string" $CHAIN 'DO $$ BEGIN EXECUTE '"'"'DROP TABLE "U"'"'"'; END $$;'
 expect fail "drop in a library chain" packages/lib/prisma/migrations 'ALTER TABLE "lib_rows" DROP COLUMN "note";'
 
 echo "Not drops: pass"

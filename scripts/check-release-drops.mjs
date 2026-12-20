@@ -9,7 +9,7 @@
 // A drop is DROP TABLE, or an ALTER TABLE action DROP [COLUMN]. A column the same
 // migration adds back to the same table under the same name and type is not a drop;
 // its old type comes from the chain before the drop, and an unknown one counts as a drop.
-// ponytail: statements split on `;`, so a DROP inside a dollar-quoted body counts as a drop.
+// Any other statement that holds DROP TABLE or DROP COLUMN (a DO block, an EXECUTE) counts as a drop.
 import { execFileSync } from 'node:child_process';
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -44,6 +44,7 @@ function parseEvents(sql) {
   const text = sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
   for (const raw of text.split(';')) {
     const stmt = raw.replace(/\s+/g, ' ').trim();
+    const before = events.length;
     let m;
     if ((m = stmt.match(/^DROP TABLE (?:IF EXISTS )?(.*?)(?: CASCADE| RESTRICT)?$/i))) {
       for (const t of splitTop(m[1])) events.push({ kind: 'dropTable', table: unquote(t.split('.').pop()) });
@@ -77,6 +78,9 @@ function parseEvents(sql) {
         }
       }
     }
+    if (/\bDROP (TABLE|COLUMN)\b/i.test(stmt) && !events.slice(before).some((e) => e.kind.startsWith('drop'))) {
+      events.push({ kind: 'dropUnparsed', stmt });
+    }
   }
   return events;
 }
@@ -94,6 +98,8 @@ function applyMigration(cols, events) {
       const readd = events.slice(i + 1).find((x) => x.kind === 'add' && x.table === e.table && x.col === e.col);
       if (!(readd && old && readd.type === old)) drops.push(`column "${e.table}"."${e.col}"`);
       cols.delete(key);
+    } else if (e.kind === 'dropUnparsed') {
+      drops.push(`in a statement it can't read: "${e.stmt.slice(0, 80)}"`);
     } else if (e.kind === 'add') {
       cols.set(key, e.type);
     } else if (e.kind === 'renameCol') {
