@@ -38,6 +38,22 @@ describe("idempotency key", () => {
     expect(Id).toMatch(/^\d+$/);
     created.push({ entity: "Deposit", id: Id, key });
   });
+
+  // A refused requestid creates nothing, so walking down from 50 adds one Deposit at most.
+  it("[QBO-04] the longest accepted requestid is 50 characters", async () => {
+    let longest: number | undefined;
+    for (let length = 50; length > "vendorcheck:".length + RUN.length + "-max-".length && longest === undefined; length--) {
+      const key = vendorcheckKey(RUN, "max-".padEnd(length - "vendorcheck:".length - RUN.length - 1, "x"));
+      try {
+        const { Id } = await client[CREATE](await deposit(), key);
+        created.push({ entity: "Deposit", id: Id, key });
+        longest = length;
+      } catch (err) {
+        if (!(err instanceof QboRequestError && err.status === 400 && err.codes.includes("6000"))) throw err;
+      }
+    }
+    expect(longest, `longest accepted requestid: ${longest ?? "none"} characters`).toBe(50);
+  });
 });
 
 describe("writable bodies", () => {
