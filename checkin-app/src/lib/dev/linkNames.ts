@@ -35,8 +35,11 @@ export const DEV_SEED_CLASSES = [
     "Sponsored Programs:Woodworking",
 ] as const;
 
-/** The sandbox's accounts by full name and QuickBooks account type; a colon marks a sub-account. */
-export const DEV_SEED_ACCOUNTS: readonly { name: string; accountType: string }[] = [
+/**
+ * The sandbox's accounts by full name and QuickBooks account type; a colon marks a sub-account.
+ * `accountSubType` is QuickBooks' detail type, set where its default for the type is refused.
+ */
+export const DEV_SEED_ACCOUNTS: readonly { name: string; accountType: string; accountSubType?: string }[] = [
     { name: "Cash", accountType: "Bank" },
     { name: "In-kind Clearing", accountType: "Bank" },
     { name: "CD", accountType: "Bank" },
@@ -52,16 +55,16 @@ export const DEV_SEED_ACCOUNTS: readonly { name: string; accountType: string }[]
     { name: "Prepaid expenses", accountType: "Other Current Asset" },
     { name: "Restricted Funds", accountType: "Other Current Asset" },
     { name: "Uncategorized Asset", accountType: "Other Current Asset" },
-    { name: "Accumulated depreciation", accountType: "Fixed Asset" },
-    { name: "Fixed Asset Tools Equipment", accountType: "Fixed Asset" },
-    { name: "Furniture & fixtures", accountType: "Fixed Asset" },
-    { name: "Improvements", accountType: "Fixed Asset" },
+    { name: "Accumulated depreciation", accountType: "Fixed Asset", accountSubType: "AccumulatedDepreciation" },
+    { name: "Fixed Asset Tools Equipment", accountType: "Fixed Asset", accountSubType: "MachineryAndEquipment" },
+    { name: "Furniture & fixtures", accountType: "Fixed Asset", accountSubType: "FurnitureAndFixtures" },
+    { name: "Improvements", accountType: "Fixed Asset", accountSubType: "LeaseholdImprovements" },
     { name: "Security deposits", accountType: "Other Asset" },
     { name: "Accounts Payable (A/P)", accountType: "Accounts Payable" },
     { name: "Credit Card", accountType: "Credit Card" },
     { name: "Customer prepayments", accountType: "Other Current Liability" },
-    { name: "Net Assets with Donor Restriction", accountType: "Equity" },
-    { name: "Net Assets without Donor Restriction", accountType: "Equity" },
+    { name: "Net Assets with Donor Restriction", accountType: "Equity", accountSubType: "PartnersEquity" },
+    { name: "Net Assets without Donor Restriction", accountType: "Equity", accountSubType: "PartnersEquity" },
     { name: "Opening balance equity", accountType: "Equity" },
     { name: "Retained Earnings", accountType: "Equity" },
     { name: "Billable Expenditure Revenue", accountType: "Income" },
@@ -142,7 +145,6 @@ export const DEV_SEED_ACCOUNTS: readonly { name: string; accountType: string }[]
     { name: "Uncategorized Expense", accountType: "Expense" },
     { name: "Depreciation", accountType: "Other Expense" },
     { name: "Facility Allocation", accountType: "Other Expense" },
-    { name: "Reconciliation Discrepancies", accountType: "Other Expense" },
     { name: "Vehicle expenses", accountType: "Other Expense" },
     { name: "Vehicle expenses:Parking & tolls", accountType: "Other Expense" },
     { name: "Vehicle expenses:Vehicle fines & penalties", accountType: "Other Expense" },
