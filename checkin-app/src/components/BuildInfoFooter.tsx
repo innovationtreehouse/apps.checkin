@@ -4,11 +4,9 @@ import { Text } from "@mantine/core";
 
 // The deployed commit SHA. NEXT_PUBLIC_* vars are inlined into the bundle at
 // build time (Dockerfile ARG -> ENV, passed via --build-arg by the deploy
-// workflow), so this is the SHA of the image that's actually running.
-// VERCEL_GIT_COMMIT_SHA is kept as a fallback for Vercel-style builds; unset in
+// workflow), so this is the SHA of the image that's actually running. Unset in
 // local dev -> "dev".
-const FULL_SHA =
-  process.env.NEXT_PUBLIC_GIT_SHA || process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA;
+const FULL_SHA = process.env.NEXT_PUBLIC_GIT_SHA;
 // Release tag (e.g. "v1.0.0"), set only by the prod deploy workflow. Empty on
 // dev/local builds -> the footer shows the hash alone.
 const RELEASE_TAG = process.env.NEXT_PUBLIC_RELEASE_TAG;

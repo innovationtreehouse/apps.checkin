@@ -363,7 +363,7 @@ export const POST = withAuth(
                         // either seen here or refused by setRoleFlag's DENIED check.
                         await lockBoardRoles(tx);
                         const boardMemberInHousehold = await tx.person.findFirst({
-                            where: { householdId, isBoardMember: true },
+                            where: { householdId, roles: { some: { role: "BOARD" } } },
                             select: { id: true }
                         });
                         if (boardMemberInHousehold) return "boardMember" as const;

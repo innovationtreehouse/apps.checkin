@@ -21,6 +21,7 @@ import { lockPersonRows, lockProcessRows } from "@/lib/lockOrder";
 import { SIGN_IN_VERIFIED_PERSON } from "@/lib/person/filters";
 import { householdCheckStarted, jsonField, reviewHoldsRejection } from "@/lib/membership/checkStanding";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
+import { rolesToFlags } from "@/lib/roles";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE, type GrantSubject, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
@@ -100,7 +101,10 @@ export async function notifyReviewers(db: DbClient): Promise<number[]> {
 }
 
 async function loadReviewer(reviewerId: number) {
-    return prisma.person.findUnique({ where: { id: reviewerId }, select: { id: true, householdId: true, isBackgroundCheckReviewer: true, isBoardMember: true } });
+    const person = await prisma.person.findUnique({ where: { id: reviewerId }, select: { id: true, householdId: true, roles: { select: { role: true } } } });
+    if (!person) return null;
+    const { isBackgroundCheckReviewer, isBoardMember } = rolesToFlags(person.roles);
+    return { id: person.id, householdId: person.householdId, isBackgroundCheckReviewer, isBoardMember };
 }
 
 type ReviewTarget = { orgMembershipId: number | null; subjectPersonId: number | null; requestedForHouseholdId?: number | null };
