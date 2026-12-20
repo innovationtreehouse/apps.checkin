@@ -31,6 +31,7 @@ import { getOrg, sessionUser } from "@/lib/components/host";
 import { householdOf } from "@/lib/components/ports";
 import { householdWithMembership, IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { parsePersonName } from "@/lib/person/name";
+import { peopleWithoutAccount } from "@/lib/person/filters";
 import { config } from "@/lib/config";
 import { receiptFileStore } from "@/lib/receipt/fileStore";
 import { gmailAccessToken } from "@/lib/receipt/gmailToken";
@@ -182,15 +183,6 @@ async function reimburseeById(personId: number): Promise<(ReimburseeOption & { i
   return person && { id: person.id, name: person.name, isAdult: isKnownAdult(person, await orgToday()) };
 }
 
-/** Whether a live person has an account to sign in with. */
-async function reimburseesWithoutAccount(personIds: number[]): Promise<number[]> {
-  if (personIds.length === 0) return [];
-  const [{ default: prisma }, { SIGN_IN_VERIFIED_PERSON }] = await Promise.all([import("@/lib/prisma"), import("@/lib/person/filters")]);
-  const withAccount = await prisma.person.findMany({ where: { id: { in: personIds }, ...SIGN_IN_VERIFIED_PERSON }, select: { id: true } });
-  const signsIn = new Set(withAccount.map((p) => p.id));
-  return personIds.filter((id) => !signsIn.has(id));
-}
-
 async function addNonMemberReimbursee(name: string, actorId: number): Promise<ReimburseeOption> {
   const [{ default: prisma }, { addNonMemberAdult }] = await Promise.all([import("@/lib/prisma"), import("@/lib/person/ownHousehold")]);
   return addNonMemberAdult(prisma, name, actorId);
@@ -290,7 +282,7 @@ export function configureRuntime(): void {
     personNames: { namesOf: personNames },
     problemDismissals: { withoutDismissed },
     orgDates: { day: orgDay, today: orgTodayIso },
-    reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: reimburseesWithoutAccount, addNonMemberAdult: addNonMemberReimbursee },
+    reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: peopleWithoutAccount, addNonMemberAdult: addNonMemberReimbursee },
     alerts,
     mailbox: receiptMailbox(),
     // Matches the mail-raw/ lifecycle rule on each environment's receipt bucket: 90 days in prod, 30 in dev and staging.

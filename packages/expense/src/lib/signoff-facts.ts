@@ -164,6 +164,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
   const unresolved = new Set(expenses.filter((e) => partiesOf(e).some((id) => live.get(id) == null)).map((e) => e.id));
   const reimbursees = unique(liveExpenses.flatMap((e) => (lineKind(e) === "reimbursement" && e.reimburseePersonId !== null ? [e.reimburseePersonId] : [])));
   const isMember = new Map(await Promise.all(reimbursees.map(async (id) => [id, await dir.isOrgMember(id)] as const)));
+  const noAccount = new Set(await dir.withoutAccount(reimbursees));
   const bucketIds = unique(approvals.flatMap((a) => (a.budgetOwnerId === null ? [] : [a.budgetOwnerId])));
   const buckets = new Map(await Promise.all(bucketIds.map(async (id) => [id, await dir.bucketApprovers(id)] as const)));
 
@@ -225,6 +226,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
           approvers: nobodyActs ? [] : (b?.approvers ?? []),
           orgLevel: b?.orgLevel ?? false,
           reimburseeIsMember,
+          reimburseeHasAccount: expense.reimburseePersonId !== null && !noAccount.has(expense.reimburseePersonId),
           reimburseeUnknown: kind === "reimbursement" && expense.reimburseePersonId === null,
           finance: nobodyActs ? [] : finance,
           board: nobodyActs ? [] : board,

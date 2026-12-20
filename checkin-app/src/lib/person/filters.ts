@@ -15,6 +15,15 @@ export function isSignInVerified(p: { _count: { accounts: number } }): boolean {
     return p._count.accounts > 0;
 }
 
+/** The given people who have no account to sign in with. */
+export async function peopleWithoutAccount(personIds: number[]): Promise<number[]> {
+    if (personIds.length === 0) return [];
+    const { default: prisma } = await import("@/lib/prisma");
+    const withAccount = await prisma.person.findMany({ where: { id: { in: personIds }, ...SIGN_IN_VERIFIED_PERSON }, select: { id: true } });
+    const signsIn = new Set(withAccount.map((p) => p.id));
+    return personIds.filter((id) => !signsIn.has(id));
+}
+
 /** How far back a finished program still counts as "in the building". */
 export const ATTACHMENT_LOOKBACK_MONTHS = 12;
 
