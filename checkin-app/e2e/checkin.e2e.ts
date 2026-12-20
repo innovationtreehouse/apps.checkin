@@ -72,7 +72,7 @@ test.describe.serial("check-in and check-out in the browser", () => {
     const [early, late] = [await newFamily(), await newFamily()];
     const earlyArrival = await scan(early, { intent: "IN", replay: true, scannedAt: minutesAgo(11) });
     // Any close since this arrival fences it, which a rerun on the same stack meets within 12 minutes.
-    test.skip(earlyArrival.json.visit?.facilityCloseId != null, "a close in the last 12 minutes fences the backdated arrivals");
+    test.skip(earlyArrival.json.visit?.departedAtClose === true, "a close in the last 12 minutes fences the backdated arrivals");
     expect(earlyArrival.json.type).toBe("checkin");
     expect((await scan(late, { intent: "IN", replay: true, scannedAt: minutesAgo(9) })).json.type).toBe("checkin");
     expect((await scan(KEYHOLDER, { intent: "IN" })).json.type).toBe("checkin");
