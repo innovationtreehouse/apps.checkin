@@ -633,7 +633,7 @@ model OrgMembershipProcess {
   // (participant, volunteer, or lead) or signing. Null for household INITIAL/RENEWAL.
   /// @sensitivity:public
   subjectPersonId       Int?
-  subjectPerson         Person?                    @relation("PersonBgSubject", fields: [subjectPersonId], references: [id])
+  subjectPerson         Person?                    @relation("PersonBgSubject", fields: [subjectPersonId], references: [id], onDelete: Restrict)
   /// The household whose consent opened this PERSON_BG review, set once at opening
   /// and never changed. Null on every other kind.
   /// @sensitivity:public
@@ -808,7 +808,7 @@ model SigningRequest {
   /// Set when only this person may sign.
   /// @sensitivity:public
   subjectPersonId  Int?
-  subjectPerson    Person?                   @relation("SigningRequestSubject", fields: [subjectPersonId], references: [id], onDelete: SetNull)
+  subjectPerson    Person?                   @relation("SigningRequestSubject", fields: [subjectPersonId], references: [id], onDelete: Restrict)
   /// The version the request was sent at.
   /// @sensitivity:internal
   agreementVersion Int?
