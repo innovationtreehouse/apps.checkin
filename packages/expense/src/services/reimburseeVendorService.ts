@@ -10,6 +10,7 @@ import { isConflicted } from "../lib/signoff-facts";
 import { QB_OFF } from "../lib/expense-constants";
 import { liveIdOf, reimburseeVendorLink, storedIdsFor } from "../lib/livePeople";
 import { ServiceError } from "@checkin/component-kit";
+import { qbKey } from "@checkin/quickbooks";
 
 /** A Vendor QuickBooks already has, by id, or one found or created under the reimbursee's own name. */
 export type VendorChoice = { qbVendorId: string } | { createForReimbursee: true };
@@ -101,7 +102,7 @@ export async function linkReimburseeVendor(
   if ("createForReimbursee" in choice) {
     const name = await getExpenseRuntime().people.nameOf(personId);
     if (!name?.trim()) throw new ServiceError(409, "The reimbursee has no name to give a new Vendor");
-    const result = await qb.findOrCreate(name, `reimbursee-vendor-${orgId}-${personId}`);
+    const result = await qb.findOrCreate(name, qbKey("reimbursee", `${orgId}-${personId}`));
     vendor = result;
     foundByName = !result.created;
   } else {

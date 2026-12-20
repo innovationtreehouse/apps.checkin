@@ -31,19 +31,13 @@ describe("idempotency key", () => {
     created.push({ entity: "Deposit", id: first.Id, key });
   });
 
-  it("[QBO-04] a 50-character requestid is accepted", async () => {
-    const key = vendorcheckKey(RUN, "key50-".padEnd(38 - RUN.length - 1, "x"));
-    expect(key).toHaveLength(50);
-    const { Id } = await client[CREATE](await deposit(), key);
-    expect(Id).toMatch(/^\d+$/);
-    created.push({ entity: "Deposit", id: Id, key });
-  });
-
-  // A refused requestid creates nothing, so walking down from 50 adds one Deposit at most.
-  it("[QBO-04] the longest accepted requestid is 50 characters", async () => {
+  // Each key carries one `:`, sent as `%3A`, so 48 raw is 50 on the wire: the longest key qbKey builds.
+  // A refused requestid creates nothing, so walking down from 48 adds one Deposit at most.
+  it("[QBO-04] the longest accepted requestid is 48 characters", async () => {
     let longest: number | undefined;
-    for (let length = 50; length > "vendorcheck:".length + RUN.length + "-max-".length && longest === undefined; length--) {
+    for (let length = 48; length > "vendorcheck:".length + RUN.length + "-max-".length && longest === undefined; length--) {
       const key = vendorcheckKey(RUN, "max-".padEnd(length - "vendorcheck:".length - RUN.length - 1, "x"));
+      expect(key).toHaveLength(length);
       try {
         const { Id } = await client[CREATE](await deposit(), key);
         created.push({ entity: "Deposit", id: Id, key });
@@ -52,7 +46,7 @@ describe("idempotency key", () => {
         if (!(err instanceof QboRequestError && err.status === 400 && err.codes.includes("6000"))) throw err;
       }
     }
-    expect(longest, `longest accepted requestid: ${longest ?? "none"} characters`).toBe(50);
+    expect(longest, `longest accepted requestid: ${longest ?? "none"} characters`).toBe(48);
   });
 });
 

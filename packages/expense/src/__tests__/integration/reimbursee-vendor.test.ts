@@ -5,6 +5,7 @@ import { db } from "../../db";
 import { bindPorts, directory, principal, seedExpense, ORG } from "../helpers/seed";
 import { linkReimburseeVendor, reimburseeVendorFor, reimburseeVendorId, vendorOptions } from "../../services/reimburseeVendorService";
 import { QB_OFF } from "../../lib/expense-constants";
+import { qbKey } from "@checkin/quickbooks";
 import type { QbVendorClient } from "../../contract";
 
 // finance 3 · finance 4 shares a household with reimbursee 7 · 9 is another reimbursee
@@ -80,7 +81,7 @@ describeDb("reimbursee QuickBooks Vendor", () => {
     const qb = bind();
     const id = await reimbursement(9);
     await linkReimburseeVendor(ORG, id, { createForReimbursee: true }, FINANCE);
-    expect(qb.findOrCreate).toHaveBeenCalledWith("Ann Ray", `reimbursee-vendor-${ORG}-9`);
+    expect(qb.findOrCreate).toHaveBeenCalledWith("Ann Ray", qbKey("reimbursee", `${ORG}-9`));
     expect(await reimburseeVendorId(9)).toBe("61");
     expect((await db.expenseAuditLog.findFirst({ where: { expenseId: id, action: "reimbursee_vendor_set" } }))!.notes).toBe('QuickBooks Vendor "Ann Ray"');
   });

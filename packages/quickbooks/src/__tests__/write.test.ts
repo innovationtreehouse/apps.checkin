@@ -279,21 +279,41 @@ describe("prod-realm guard on writes", () => {
 
 describe("qbKey", () => {
   it("keeps a short source id readable", () => {
-    expect(qbKey("income", "gid://shopify/ShopifyPaymentsPayout/9001")).toBe("income:gid://shopify/ShopifyPaymentsPayout/9001");
+    expect(qbKey("income", "gid://shopify/9001")).toBe("income:gid://shopify/9001");
   });
 
-  it("hashes a key that would pass 50 chars, deterministically", () => {
+  // A 15-char lane: the longest LANE_PATTERN allows.
+  const LANE = "abcdefghijklmno";
+  const wire = (key: string) => encodeURIComponent(key).length;
+
+  it("keeps a plain key up to 50 chars URL-encoded, and hashes one char past it", () => {
+    const longest = qbKey(LANE, "x".repeat(32));
+    expect(longest).toBe(`${LANE}:${"x".repeat(32)}`);
+    expect([longest.length, wire(longest)]).toEqual([48, 50]);
+    expect(qbKey(LANE, "x".repeat(33))).toMatch(new RegExp(`^${LANE}:h:[0-9a-f]{28}$`));
+    expect(qbKey(LANE, `a/${"x".repeat(29)}`)).toMatch(/:h:/);
+    expect(() => assertAppKey(longest)).not.toThrow();
+    expect(() => assertAppKey(`${longest}x`)).toThrow(/1-48 .* at most 50 chars URL-encoded/);
+    expect(() => assertAppKey(`${LANE}:${"x".repeat(31)}/`)).toThrow(/at most 50/);
+  });
+
+  it("builds the longest hashed key at 50 chars URL-encoded", () => {
+    const key = qbKey(LANE, "line 7");
+    expect([key.length, wire(key)]).toEqual([46, 50]);
+    expect(() => assertAppKey(key)).not.toThrow();
+  });
+
+  it("hashes a key that would pass the limit, deterministically", () => {
     const long = "org_cm1x2y3z4a5b6c7d8e9f0g1h2:disb_cm9z8y7x6w5v4u3t2s1r0q9p8";
     const key = qbKey("bulk-donation", long);
-    expect(key).toMatch(/^bulk-donation:h:[0-9a-f]{32}$/);
-    expect(key.length).toBeLessThanOrEqual(50);
+    expect(key).toMatch(/^bulk-donation:h:[0-9a-f]{28}$/);
     expect(qbKey("bulk-donation", long)).toBe(key);
     expect(qbKey("bulk-donation", `${long}x`)).not.toBe(key);
     expect(() => assertAppKey(key)).not.toThrow();
   });
 
   it("hashes a source id outside the key charset", () => {
-    expect(qbKey("expense", "line 7")).toMatch(/^expense:h:[0-9a-f]{32}$/);
+    expect(qbKey("expense", "line 7")).toMatch(/^expense:h:[0-9a-f]{28}$/);
   });
 
   it("rejects a bad lane or empty source id", () => {
@@ -326,7 +346,7 @@ describe("appKeyOf", () => {
     expect(appKeyOf({ PrivateNote: "[checkin:k 1]" })).toBeUndefined();
     expect(appKeyOf({ PrivateNote: "[checkin:]" })).toBeUndefined();
     expect(appKeyOf({ PrivateNote: "[ checkin:k-1]" })).toBeUndefined();
-    expect(appKeyOf({ PrivateNote: `[checkin:${"k".repeat(51)}]` })).toBeUndefined();
+    expect(appKeyOf({ PrivateNote: `[checkin:${"k".repeat(49)}]` })).toBeUndefined();
   });
 
   it("returns two different markers space-joined, so they equal no key", () => {
