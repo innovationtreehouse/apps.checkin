@@ -5,6 +5,7 @@ import { configureIncome } from "../../runtime";
 import { runReconcile, lockReconciliation, collectPayouts, incomeKey } from "../../lib/reconcile";
 import { reconciliationService } from "../../services/reconciliationService";
 import { seedIncomeDev } from "../../seed";
+import { rowKey } from "../../lib/sources";
 import type { MirrorBalanceTxn, MirrorPayout, MirrorSource, PayoutMirror, QbDeposit } from "../../contract";
 import { clearAll, ORG_A, ORG_B, newUserId } from "../helpers/fixtures";
 
@@ -626,10 +627,23 @@ describeDb("seedIncomeDev", () => {
       ["OPEN", "NO_DEPOSIT", null, null, null, null],
       ["WAITING", null, null, null, null, null],
       ["OPEN", "TXN_SUM_MISMATCH", null, null, null, null],
-      ["MATCHED", null, "DEP-seed-4", 12000, "matched", "AUTO"],
-      ["POSTED", null, "DEP-seed-5", 8650, "created", "AUTO"],
-      ["RESOLVED", null, "DEP-seed-6", 27000, "matched", "MANUAL"],
+      ["MATCHED", null, expect.stringMatching(/^DEP-s4-[0-9a-z]{4}$/), 12000, "matched", "AUTO"],
+      ["POSTED", null, expect.stringMatching(/^DEP-s5-[0-9a-z]{4}$/), 8650, "created", "AUTO"],
+      ["RESOLVED", null, expect.stringMatching(/^DEP-s6-[0-9a-z]{4}$/), 27000, "matched", "MANUAL"],
     ]);
     expect(rows[5]).toMatchObject({ payoutNetCents: 27500, reason: expect.any(String), resolvedAt: expect.any(Date) });
+    const run = rows[0].payoutGid.slice(-4);
+    expect(rows.map((r) => r.payoutGid)).toEqual([1, 2, 3, 4, 5, 6].map((n) => `gid://shopify/ShopifyPaymentsPayout/s${n}-${run}`));
+    expect(rows.map((r) => rowKey(r))).toEqual(rows.map((r) => `income:${r.payoutGid}`));
+  });
+
+  it("gives the payouts a new suffix once the old rows are gone", async () => {
+    await seedIncomeDev(ORG_A, { includeWaiting: true });
+    const before = (await seeded()).map((r) => r.payoutGid);
+    await db.payoutReconciliation.deleteMany({ where: { orgId: ORG_A } });
+    await seedIncomeDev(ORG_A, { includeWaiting: true });
+    const after = (await seeded()).map((r) => r.payoutGid);
+    expect(after).toHaveLength(6);
+    expect(after.filter((g) => before.includes(g))).toEqual([]);
   });
 });
