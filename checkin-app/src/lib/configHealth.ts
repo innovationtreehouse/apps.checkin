@@ -1,4 +1,5 @@
 import { config } from "@/lib/config";
+import { getEmailSenderIdentity } from "@/lib/emailIdentity";
 import { receiptMailboxConfig } from "@/lib/receipt/mailboxConfig";
 
 /**
@@ -191,6 +192,18 @@ export function emailAddressChecks(settings: EmailSettings | null | undefined): 
             href: "/settings/email",
         };
     });
+}
+
+/** The From address outbound mail is sent from, by EMAIL_FROM or Settings → Email; with neither set no email is sent. */
+export async function emailFromCheck(): Promise<ConfigCheck> {
+    const { from } = await getEmailSenderIdentity();
+    return {
+        id: "from-address",
+        label: "From address",
+        ok: !!from,
+        detail: from ? "Set." : "NOT set — set the From address on Settings → Email, or EMAIL_FROM (no email is sent without it).",
+        href: "/settings/email",
+    };
 }
 
 /** Count of failing checks — the red nav-badge number. */

@@ -54,7 +54,7 @@ beforeEach(() => {
         { job: 'nightly', _max: { finishedAt: LAST_SUCCESS } },
     ]);
     prisma.cronRunLog.findMany = jest.fn().mockResolvedValue([]);
-    prisma.boardSettings.findUnique = jest.fn().mockResolvedValue({ financeAlertEmailAddress: null, boardEmailAddress: 'board@example.org' });
+    prisma.boardSettings.findUnique = jest.fn().mockResolvedValue({ financeAlertEmailAddress: null, boardEmailAddress: 'board@example.org', emailFromAddress: 'Org <no-reply@org.test>' });
 });
 
 const req = () => new Request('http://localhost/api/system-status/config-health');
@@ -111,6 +111,7 @@ describe('GET /api/system-status/config-health — auth gate', () => {
             { id: 'bg-reviewer-address', ok: false },
             { id: 'finance-contact-address', ok: false },
             { id: 'tax-id-number', ok: false },
+            { id: 'from-address', ok: true },
         ]);
     });
 
