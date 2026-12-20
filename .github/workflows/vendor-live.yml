@@ -89,6 +89,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run live checkout
+        id: checkout
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         env:
           SHOPIFY_LIVE_STOREFRONT_PASSWORD: ${{ secrets.SHOPIFY_LIVE_STOREFRONT_PASSWORD }}
@@ -114,6 +115,18 @@ jobs:
             checkin-app/checkout-report.json
           if-no-files-found: ignore
           retention-days: 90
+
+      # The checkout page's aria snapshot at failure. The storefront password is
+      # posted by page.request and never typed into a page, so no snapshot holds it.
+      # Not named vendor-report-*, which the report job downloads.
+      - name: Upload checkout failure context
+        if: always() && steps.checkout.outcome == 'failure'
+        uses: actions/upload-artifact@v6
+        with:
+          name: shopify-checkout-error-context
+          path: checkin-app/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 14
 
   quickbooks:
     if: vars.QBO_LIVE_ENABLED == 'true'
