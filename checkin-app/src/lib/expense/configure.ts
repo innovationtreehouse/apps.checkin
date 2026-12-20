@@ -20,6 +20,7 @@ import type { PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import { catalogEventsSince, getOrg } from "@/lib/components/host";
 import { budgetOwners, householdIds, householdOf, householdsOf, quickBooksAccounts } from "@/lib/components/ports";
 import { catalogReader } from "@/lib/catalog/reader";
+import { peopleWithoutAccount } from "@/lib/person/filters";
 import { BOOKS_MAP_ROLE_LABELS } from "@/lib/finance/booksMapLabels";
 import { getQuickBooks } from "@/lib/quickbooks/client";
 import { outboundCall } from "@/security/outbound";
@@ -86,6 +87,8 @@ export const signoff: SignoffDirectory = {
     const { isActiveOrgMember } = await import("@/lib/orgMembership");
     return isActiveOrgMember(personId);
   },
+
+  withoutAccount: peopleWithoutAccount,
 
   async isAdult(personId) {
     const [{ isKnownAdult }, { orgToday }] = await Promise.all([import("@/lib/programAge"), import("@/lib/appSettings")]);

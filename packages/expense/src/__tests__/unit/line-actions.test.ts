@@ -13,6 +13,7 @@ const base: SignoffFacts = {
   approvers: [2],
   orgLevel: false,
   reimburseeIsMember: true,
+  reimburseeHasAccount: false,
   reimburseeUnknown: false,
   finance: [3],
   board: [5, 6],

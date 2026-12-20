@@ -72,6 +72,8 @@ export interface SignoffDirectory {
   storedIdsOf(personId: number): Promise<number[]>;
   /** Whether the person holds an org membership (reimbursing a non-member takes a Board approver). */
   isOrgMember(personId: number): Promise<boolean>;
+  /** The given people who have no account to sign in with; a Board member confirms only for them. */
+  withoutAccount(personIds: number[]): Promise<number[]>;
   /** Whether the person is a known adult; only an adult is reimbursed. */
   isAdult(personId: number): Promise<boolean>;
   /** Live known adults whose name contains `query`, by name, at most `limit` of them. */
@@ -93,6 +95,7 @@ export const inertSignoffDirectory: SignoffDirectory = {
   liveIds: async (personIds) => new Map(personIds.map((id) => [id, null])),
   storedIdsOf: async (personId) => [personId],
   isOrgMember: async () => false,
+  withoutAccount: async () => [],
   isAdult: async () => false,
   searchAdults: async () => [],
   addNonMemberAdult: async () => {
