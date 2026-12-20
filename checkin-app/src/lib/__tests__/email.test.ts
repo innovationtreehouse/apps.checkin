@@ -27,7 +27,7 @@ jest.mock('../prisma', () => ({
 }));
 
 import { sendEmail } from '../email';
-import { deliverEmail } from '../emailTransport';
+import { deliverEmail, isReservedTestAddress } from '../emailTransport';
 import { createSendGate, maskRecipient, runPaced } from '../email';
 
 // process.env.NODE_ENV is typed read-only; tests need to vary it at runtime
@@ -85,6 +85,14 @@ describe('a flagged address', () => {
             expect(mockCapture).not.toHaveBeenCalled();
         });
     });
+});
+
+describe('isReservedTestAddress', () => {
+    it.each(['a@example.com', ' A@Mail.Example.ORG ', 'a@example.net', 'a@org.test', 'a@deleted.invalid', 'a@host.localhost', 'a@site.example'])(
+        'is true for %s', (address) => expect(isReservedTestAddress(address)).toBe(true));
+
+    it.each(['a@gmail.com', 'a@notexample.com', 'a@example.co', 'a@testing.org'])(
+        'is false for %s', (address) => expect(isReservedTestAddress(address)).toBe(false));
 });
 
 describe('maskRecipient', () => {
@@ -371,6 +379,34 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
         expect(result).toBe(true);
         expect(sendMock).toHaveBeenCalledWith(expect.objectContaining({ from: 'Org <no-reply@org.test>' }));
         expect(logIntegrationErrorMock).not.toHaveBeenCalled();
+    });
+
+    it('captures, and never sends, dev mail with any recipient at a reserved test domain', async () => {
+        doMockDevToolsActive = true;
+        jest.doMock('../dev/sentMail', () => ({ captureSentEmail: jest.fn().mockResolvedValue(true) }));
+        const { deliverEmail: deliver } = await import('../emailTransport');
+
+        const delivery = await deliver('real@org.com, fiona.brennan@example.com', 'Subject', '<p>hi</p>');
+
+        expect(delivery).toEqual({ outcome: 'sent', messageId: null });
+        expect(sendMock).not.toHaveBeenCalled();
+    });
+
+    it('sends dev mail to a real domain through Resend', async () => {
+        doMockDevToolsActive = true;
+        sendMock.mockResolvedValue({ data: { id: '1' }, error: null });
+        const { deliverEmail: deliver } = await import('../emailTransport');
+
+        expect((await deliver('real@org.com', 'Subject', '<p>hi</p>')).outcome).toBe('sent');
+        expect(sendMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends prod mail to a reserved test domain through Resend', async () => {
+        sendMock.mockResolvedValue({ data: { id: '1' }, error: null });
+        const { deliverEmail: deliver } = await import('../emailTransport');
+
+        expect((await deliver('fiona.brennan@example.com', 'Subject', '<p>hi</p>')).outcome).toBe('sent');
+        expect(sendMock).toHaveBeenCalledTimes(1);
     });
 
     it('persists an IntegrationErrorLog (to+subject, no body) when Resend responds with an { error }', async () => {
