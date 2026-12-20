@@ -704,10 +704,14 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
     if (files.length === 0 && refused.length === 0 && !sideCopy) {
       refused.push({ file: "your email", reason: "no_receipt" });
     }
-    // Every file already in the ledger: nothing to take.
+    // A file over the size limit is refused unread, so it never has a ledger row.
+    const readable = files.filter((f) => f.size <= MAX_FILE_BYTES);
+    const oversize = files.filter((f) => f.size > MAX_FILE_BYTES);
+    refused.push(...oversize.map((f) => ({ file: f.name, reason: "too_large" as const })));
+    // Every readable file already in the ledger: nothing to take.
     const rows = await db.receiptMailItem.findMany({ where: { gmailMessageId: msg.id }, select: { id: true, attachmentHash: true, status: true, refusal: true } });
     const note = rows.find(isRefusalNote);
-    const ledgered = files.length > 0 && rows.length - (note ? 1 : 0) >= files.length;
+    const ledgered = readable.length > 0 && rows.length - (note ? 1 : 0) >= readable.length;
     // A file refused on an earlier pass is never read again, so its row carries it into the notice.
     refused.push(...rows.flatMap((r) => (r.refusal && !isRefusalNote(r) ? [r.refusal as unknown as MailRefusal] : [])));
     const sender: ReceiptPrincipal | null = known !== undefined ? known : !ledgered || refused.length > 0 ? await submitter() : null;
@@ -774,17 +778,15 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       return;
     }
     counts.ignored += ignored;
+    counts.rejected += oversize.length;
     let putOff = false;
+    // Copies of each file read so far this pass: a second copy in one message is ledgered apart.
+    const copies = new Map<string, number>();
 
-    for (const file of files) {
+    for (const file of readable) {
       if (sender && capped()) {
         counts.deferred++;
         putOff = true;
-        continue;
-      }
-      if (file.size > MAX_FILE_BYTES) {
-        counts.rejected++;
-        refused.push({ file: file.name, reason: "too_large" });
         continue;
       }
       if (!sender && !roomToHold(file.size)) {
@@ -794,15 +796,25 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       const bytes = await file.read();
       if (!sender) chargeHold(file, bytes);
       const key = { gmailMessageId: msg.id, attachmentHash: createHash("sha256").update(bytes).digest("hex") };
+      const item: MailItemKey = { orgId, ...key, receivedAt: new Date(Number(msg.internalDate)), senderAddress: address ?? "", dmarcVerdict: verdict };
+      const copy = copies.get(key.attachmentHash) ?? 0;
+      copies.set(key.attachmentHash, copy + 1);
       if (await db.receiptMailItem.findUnique({ where: { gmailMessageId_attachmentHash: key }, select: { id: true } })) {
+        // A later copy of a file in the same message gets its own discarded row, so the message counts as ledgered.
+        if (copy > 0) {
+          const copyHash = createHash("sha256").update(`${key.attachmentHash}\ncopy ${copy}`).digest("hex");
+          await db.receiptMailItem.createMany({ data: [{ ...item, attachmentHash: copyHash, status: ReceiptMailItemStatus.discarded }], skipDuplicates: true });
+        }
         counts.skipped++;
         continue;
       }
-      const item: MailItemKey = { orgId, ...key, receivedAt: new Date(Number(msg.internalDate)), senderAddress: address ?? "", dmarcVerdict: verdict };
       const check = ignoredHashes.has(key.attachmentHash) ? null : checkReceiptFile(bytes, file.declaredType);
       if (check && !check.ok) {
         counts.rejected++;
-        refused.push({ file: file.name, reason: bytes.length === 0 ? "empty" : bytes.length > MAX_FILE_BYTES ? "too_large" : "wrong_type" });
+        const refusal: MailRefusal = { file: file.name, reason: bytes.length === 0 ? "empty" : bytes.length > MAX_FILE_BYTES ? "too_large" : "wrong_type" };
+        refused.push(refusal);
+        // Its refused row keeps a later pass from reading it again and carries it into the sender's notice.
+        await db.receiptMailItem.createMany({ data: [{ ...item, status: ReceiptMailItemStatus.refused, refusal: { ...refusal } }], skipDuplicates: true });
         continue;
       }
       try {
