@@ -50,6 +50,7 @@ describe("PATCH /api/profile — notification settings", () => {
             emailDependentCheckins: false,
             notifyNewPrograms: false,
             emailPurchaseOutcomes: true,
+            emailHandEnrollments: false,
         };
         const res = await patch({ notificationSettings: settings });
         expect(res.status).toBe(200);

@@ -1,4 +1,4 @@
-import { sendNotification, notifyNewProgramAnnounced, sendCheckinNotifications } from '../notifications';
+import { sendNotification, sendHandEnrollmentConfirmation, notifyNewProgramAnnounced, sendCheckinNotifications } from '../notifications';
 import { sendEmail } from '../email';
 import { logIntegrationError } from '../logger';
 import { isActiveOrgMemberThrough } from '../orgMembership';
@@ -53,6 +53,33 @@ describe('sendNotification return contract', () => {
     it('returns true when user not found (nothing to ever send)', async () => {
         mockFindUnique.mockResolvedValue(null);
         await expect(sendNotification(1, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' })).resolves.toBe(true);
+        expect(mockSendEmail).not.toHaveBeenCalled();
+    });
+});
+
+describe('sendHandEnrollmentConfirmation', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockSendEmail.mockResolvedValue(true);
+    });
+
+    it.each([[{}], [null], [{ emailHandEnrollments: true }]])('sends one confirmation naming the basis when settings are %p', async (notificationSettings) => {
+        mockFindUnique.mockResolvedValue({ email: 'a@b.com', name: 'A', notificationSettings });
+        await sendHandEnrollmentConfirmation(1, 'Robotics', 'OUTSIDE_PAYMENT');
+        expect(mockSendEmail).toHaveBeenCalledTimes(1);
+        expect(mockSendEmail.mock.calls[0][0]).toBe('a@b.com');
+        expect(JSON.stringify(mockSendEmail.mock.calls[0])).toContain('paid outside the store');
+    });
+
+    it('sends nothing when the person turned the kind off', async () => {
+        mockFindUnique.mockResolvedValue({ email: 'a@b.com', name: 'A', notificationSettings: { emailHandEnrollments: false } });
+        await sendHandEnrollmentConfirmation(1, 'Robotics', 'COMP');
+        expect(mockSendEmail).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing to a person with no address', async () => {
+        mockFindUnique.mockResolvedValue({ email: null, name: 'A', notificationSettings: {} });
+        await sendHandEnrollmentConfirmation(1, 'Robotics', 'COMP');
         expect(mockSendEmail).not.toHaveBeenCalled();
     });
 });

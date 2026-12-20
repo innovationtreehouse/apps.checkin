@@ -10,7 +10,7 @@ import type { TxClient } from "@/lib/db-client";
 import type { AuthenticatedUser } from "@/types/auth";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { personActor } from "@/lib/auditActor";
-import { sendNotification } from "@/lib/notifications";
+import { sendHandEnrollmentConfirmation, sendNotification } from "@/lib/notifications";
 import { deleteAndReleaseHold, ENROLLMENT_CLOSED, type ExitOptions, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, SALE_ENDED, withdrawParticipant } from "@/lib/program/capacity";
 import { checkProgramAge, hasKnownAge, isKnownAdult } from "@/lib/programAge";
 import { hasHouseholdConflict, sharesHousehold } from "@/lib/conflictOfInterest";
@@ -143,6 +143,7 @@ export async function enrollParticipant(programId: number, personId: number, req
                     const { row, delta } = await enrollByHandIn(tx, currentProgram, personId, basis, order, currentUserId, note, today);
                     return { result: row, delta };
                 }, { inRequest: true });
+            await sendHandEnrollmentConfirmation(personId, currentProgram.name, basis);
             return { enrollment, ...(!landed && { warning: STOCK_WARNING }) };
         }
         if (currentProgram.phase === 'FINISHED') return refuse(400, PROGRAM_ENDED_PAYMENT);

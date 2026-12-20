@@ -64,7 +64,16 @@ describe("CommunicationPage", () => {
             emailDependentCheckins: true,
             notifyNewPrograms: false,
             emailPurchaseOutcomes: false,
+            emailHandEnrollments: true,
         });
+    });
+
+    it("lists the hand-enrollment confirmation, on unless turned off", async () => {
+        setSession({ id: 1, email: "a@example.com" });
+        mockFetchJson({ "/api/profile": { profile: { notificationSettings: { emailHandEnrollments: false } } } });
+        renderWithProviders(<CommunicationPage />);
+
+        expect(await screen.findByLabelText("Email me when the Board or finance confirms a program place by hand")).not.toBeChecked();
     });
 
     it("loads the receipts preference when it is off", async () => {

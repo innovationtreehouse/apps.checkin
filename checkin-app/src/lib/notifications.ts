@@ -1,4 +1,5 @@
 import prisma from "./prisma";
+import type { EnrollmentBasis } from "@/generated/prisma/client";
 import { householdLeadsWhere } from "./household/leads";
 import { runPaced } from "./email";
 import { formatTime, formatDate } from "./time";
@@ -39,6 +40,35 @@ export async function sendNotification(userId: number, eventType: NotificationEv
     } catch (error) {
         console.error("Failed to sequence notification:", error);
         return false;
+    }
+}
+
+const BASIS_WORDING: Record<EnrollmentBasis, string> = {
+    OUTSIDE_PAYMENT: "paid outside the store, by check or cash",
+    MATCHED_ORDER: "paid by your store order",
+    COMP: "a free place",
+};
+
+/**
+ * Confirm to the enrolled person that the Board or finance enrolled their claimed place by hand,
+ * unless they turned off emailHandEnrollments (default on). Best-effort: a failure is logged.
+ */
+export async function sendHandEnrollmentConfirmation(personId: number, programName: string, basis: EnrollmentBasis): Promise<void> {
+    try {
+        const person = await prisma.person.findUnique({
+            where: { id: personId },
+            select: { email: true, name: true, notificationSettings: true },
+        });
+        if (!person?.email) return;
+        const settings = person.notificationSettings;
+        if (typeof settings === "object" && settings !== null && !Array.isArray(settings) && settings.emailHandEnrollments === false) return;
+        await sendTemplated("enrollment.byHand", person.email, {
+            name: person.name ?? "",
+            programName,
+            basis: BASIS_WORDING[basis],
+        });
+    } catch (error) {
+        console.error("Failed to send hand-enrollment confirmation:", error);
     }
 }
 

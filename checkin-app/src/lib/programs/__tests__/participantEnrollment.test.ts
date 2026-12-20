@@ -14,7 +14,7 @@ import { householdMayEnrol } from '@/lib/emergencyContacts/service';
 import { isMembershipFeeSettled } from '@/lib/orgMembership';
 import { changeProgramStockWith } from '@/lib/shopify/stock';
 import { enrollByHandIn } from '@/lib/programs/enrollByHand';
-import { sendNotification } from '@/lib/notifications';
+import { sendHandEnrollmentConfirmation, sendNotification } from '@/lib/notifications';
 import { PROGRAM_ENDED_PAYMENT } from '@/lib/programs/checkoutSignature';
 
 const mockTx = { auditLog: { create: jest.fn() } };
@@ -41,7 +41,7 @@ jest.mock('@/lib/conflictOfInterest', () => ({
 jest.mock('@/lib/emergencyContacts/service', () => ({ householdMayEnrol: jest.fn(async () => true), NO_EMERGENCY_CONTACT_TO_ENROL: 'no contact' }));
 jest.mock('@/lib/orgMembership', () => ({ isMembershipFeeSettled: jest.fn(async () => true) }));
 jest.mock('@/lib/programs/storeClosed', () => ({ isProgramStoreClosed: jest.fn(async () => false) }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(async () => true) }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(async () => true), sendHandEnrollmentConfirmation: jest.fn(async () => undefined) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({ openPersonAgreementOnEngage: jest.fn(async () => undefined) }));
 jest.mock('@/lib/shopify/stock', () => ({
     changeProgramStockWith: jest.fn(async (_program: unknown, _reason: string, change: (tx: unknown) => Promise<{ result: unknown }>) =>
@@ -168,6 +168,22 @@ describe('enrollParticipant: an existing place', () => {
         expect(await enroll(board, { basis: 'OUTSIDE_PAYMENT' })).toEqual({ enrollment: { status: 'ACTIVE' }, warning: STOCK_WARNING });
         expect(enrollPlace).not.toHaveBeenCalled();
         expect(sendNotification).not.toHaveBeenCalled();
+    });
+
+    it('confirms a claim enrolled by hand to the person, once', async () => {
+        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'PENDING' });
+        await enroll(board, { basis: 'COMP' });
+        expect(sendHandEnrollmentConfirmation).toHaveBeenCalledTimes(1);
+        expect(sendHandEnrollmentConfirmation).toHaveBeenCalledWith(KID, 'Robotics', 'COMP');
+    });
+
+    it('confirms nothing when the hand enrollment is refused or the place moved on', async () => {
+        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'PENDING' });
+        jest.mocked(enrollByHandIn).mockRejectedValueOnce(new Error('This place is no longer unpaid.'));
+        await expect(enroll(board, { basis: 'OUTSIDE_PAYMENT' })).rejects.toThrow('no longer unpaid');
+        jest.mocked(hasHouseholdConflict).mockResolvedValueOnce(true);
+        expect(await enroll(board, { basis: 'OUTSIDE_PAYMENT' })).toEqual({ refused: { status: 403, error: expect.stringMatching(/your own household/) } });
+        expect(sendHandEnrollmentConfirmation).not.toHaveBeenCalled();
     });
 
     it('refuses a reserved place', async () => {

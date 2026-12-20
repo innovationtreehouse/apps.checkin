@@ -15,6 +15,7 @@ const OPTIONS = [
   { key: 'emailDependentCheckins', label: 'Email me realtime receipts when my dependents check in/out' },
   { key: 'notifyNewPrograms', label: 'Notify me when a new program is announced' },
   { key: 'emailPurchaseOutcomes', label: 'Email me about my receipts and reimbursements' },
+  { key: 'emailHandEnrollments', label: 'Email me when the Board or finance confirms a program place by hand' },
 ] as const;
 
 interface Profile {
@@ -23,6 +24,7 @@ interface Profile {
     emailDependentCheckins?: boolean;
     notifyNewPrograms?: boolean;
     emailPurchaseOutcomes?: boolean;
+    emailHandEnrollments?: boolean;
   } | null;
 }
 
@@ -37,6 +39,7 @@ export default function CommunicationPage() {
     emailDependentCheckins: false,
     notifyNewPrograms: true,
     emailPurchaseOutcomes: true,
+    emailHandEnrollments: true,
   });
 
   // Counts toggles still saving; a refetch landing meanwhile must not flip them back.
@@ -49,6 +52,7 @@ export default function CommunicationPage() {
       emailDependentCheckins: s.emailDependentCheckins || false,
       notifyNewPrograms: s.notifyNewPrograms !== undefined ? s.notifyNewPrograms : true,
       emailPurchaseOutcomes: s.emailPurchaseOutcomes !== false,
+      emailHandEnrollments: s.emailHandEnrollments !== false,
     });
   });
 
