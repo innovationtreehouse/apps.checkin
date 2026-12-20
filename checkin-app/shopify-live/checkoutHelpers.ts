@@ -40,10 +40,23 @@ export interface CheckoutOrder {
     test: boolean;
     note_attributes: { name: string; value: string }[];
     discount_codes: { code: string }[];
-    line_items: { id: number; product_id: number | null; variant_id: number | null; quantity: number; current_quantity: number; properties: unknown[] }[];
+    line_items: {
+        id: number;
+        product_id: number | null;
+        variant_id: number | null;
+        quantity: number;
+        current_quantity: number;
+        fulfillable_quantity: number;
+        properties: unknown[];
+    }[];
 }
 
 /** The order holding a line of the given product, or null. */
 export function orderForProduct(orders: CheckoutOrder[], productId: string): CheckoutOrder | null {
     return orders.find((o) => o.line_items.some((l) => String(l.product_id) === productId)) ?? null;
+}
+
+/** Shopify's restock type for refunding one unit: `cancel` while the unit is unfulfilled, `return` once it shipped. */
+export function restockTypeFor(line: Pick<CheckoutOrder["line_items"][number], "fulfillable_quantity">): "cancel" | "return" {
+    return line.fulfillable_quantity > 0 ? "cancel" : "return";
 }

@@ -17,6 +17,7 @@ import {
     citestCartLink,
     isBotChallenge,
     orderForProduct,
+    restockTypeFor,
     type CheckoutOrder,
 } from "./checkoutHelpers";
 
@@ -257,10 +258,13 @@ test.describe("live: Bogus-gateway checkout on the dev store", () => {
         const o = order!;
         const line = o.line_items.find((l) => String(l.product_id) === productId)!;
         const { locationId } = await inventoryLevel(inventoryItemId);
-        await admin("POST", `orders/${o.id}/refunds.json`, {
-            refund: { notify: false, refund_line_items: [{ line_item_id: line.id, quantity: 1, restock_type: "return", location_id: locationId }] },
-        });
+        const restockType = restockTypeFor(line);
+        const { refund } = await admin<{ refund: { refund_line_items: { restock_type: string; location_id: number | null }[] } }>(
+            "POST",
+            `orders/${o.id}/refunds.json`,
+            { refund: { notify: false, refund_line_items: [{ line_item_id: line.id, quantity: 1, restock_type: restockType, location_id: locationId }] } },
+        );
         const after = await poll(async () => (await inventoryLevel(inventoryItemId)).available, (n) => n === before);
-        expect(after).toBe(before);
+        expect(after, `refund line items: ${JSON.stringify(refund.refund_line_items)}`).toBe(before);
     });
 });
