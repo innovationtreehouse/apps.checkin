@@ -15,6 +15,7 @@ import { deliverOutbox } from "@/lib/emailOutbox";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { parseProgramName, resolveProgramYear } from "@/lib/programs/update";
 import { copyPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers } from "@/lib/programs/copy";
+import { parseDateOnly } from "@/lib/time";
 
 /** The "Start next run" form: the new run's dates and price, and optionally its name and stated year. */
 export type NextRunForm = {
@@ -32,8 +33,8 @@ export type NextRunResult = { programId: number; notice: string | null };
 
 function dateField(value: unknown, label: string): Date {
     if (typeof value !== "string" || !value) throw new ServiceError(400, `${label} is required`);
-    const date = new Date(value);
-    if (isNaN(date.getTime())) throw new ServiceError(400, `Invalid ${label.toLowerCase()}`);
+    const date = parseDateOnly(value);
+    if (!date || isNaN(date.getTime())) throw new ServiceError(400, `Invalid ${label.toLowerCase()}`);
     return date;
 }
 

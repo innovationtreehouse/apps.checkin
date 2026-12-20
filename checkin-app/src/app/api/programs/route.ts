@@ -33,6 +33,7 @@ import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
 import { copyPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { parseDateOnly } from "@/lib/time";
 
 
 // Public catalog projection: every Program column whose `/// @sensitivity:` tier
@@ -228,9 +229,9 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         if (!endAt) {
             return apiError("End date is required", 400);
         }
-        const startDate = new Date(startAt);
-        const endDate = new Date(endAt);
-        if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
+        const startDate = parseDateOnly(startAt);
+        const endDate = parseDateOnly(endAt);
+        if (!startDate || !endDate || isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
             return apiError("Invalid start or end date", 400);
         }
         if (startDate > endDate) {
