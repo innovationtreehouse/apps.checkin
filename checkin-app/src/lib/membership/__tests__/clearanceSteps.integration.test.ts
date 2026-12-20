@@ -46,7 +46,7 @@ async function family(
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: new Date() } });
     const isMember = fields.status === 'ACTIVE' || kind === 'RENEWAL';
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: isMember ? 'ACTIVE' : 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: isMember ? 'ACTIVE' : 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind, membershipYear: TEST_MEMBERSHIP_YEAR, ...fields } });
     return { householdId: household.id, appId: app.id };
 }
@@ -164,8 +164,9 @@ describe('a paid renewal that activates', () => {
     it('opens no check or agreement of their own for an adult volunteering on a current program', async () => {
         const { householdId, appId } = await family({ status: 'PENDING_PAYMENT', bgClearedAt: new Date(), contractSignedAt: new Date() }, 'RENEWAL');
         const DAY = 24 * 60 * 60 * 1000;
+        const leader = await fixtureClient.person.create({ data: { name: 'Program leader', email: `leader-${TAG}@example.com`, household: { create: { name: `${TAG} leader` } } } });
         const program = await prisma.program.create({
-            data: { ...fixtureProgramName(`${TAG} program`), appliesToYear: new Date().getUTCFullYear(), startAt: new Date(Date.now() - 30 * DAY), endAt: new Date(Date.now() + 365 * DAY) },
+            data: { ...fixtureProgramName(`${TAG} program`), leadMentorId: leader.id, appliesToYear: new Date().getUTCFullYear(), startAt: new Date(Date.now() - 30 * DAY), endAt: new Date(Date.now() + 365 * DAY) },
         });
         const adult = await fixtureClient.person.create({ data: { name: 'Adult volunteer', email: `adult-${TAG}@example.com`, householdId, isDeclaredAdult: true } });
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: adult.id } });

@@ -19,7 +19,7 @@ export function MergePreview({ mergeParticipant, keepParticipant, bgNotice, emai
 
       <List spacing="xs" my="lg">
         <List.Item><strong>{mergeParticipant.name || mergeParticipant.email || `ID ${mergeParticipant.id}`}</strong> will be deleted, and an archive of the record will name the kept participant.</List.Item>
-        <List.Item>All visits, program enrollments, RSVPs, and fee payments will be transferred to <strong>{keepParticipant.name || keepParticipant.email || `ID ${keepParticipant.id}`}</strong>.</List.Item>
+        <List.Item>All visits, program enrollments, and RSVPs will be transferred to <strong>{keepParticipant.name || keepParticipant.email || `ID ${keepParticipant.id}`}</strong>. Membership payments stay with their application: the merged participant&apos;s own application moves with them, and a household&apos;s application stays with that household.</List.Item>
         <List.Item>Missing personal info on the kept participant will be filled in from the merged participant.</List.Item>
         <List.Item>Raw badge scans will move to the kept participant.</List.Item>
       </List>
@@ -35,7 +35,7 @@ export function MergePreview({ mergeParticipant, keepParticipant, bgNotice, emai
       <TextInput
         mb="md"
         label="Reason for the sign-in email change"
-        description="A board member must give one when either person holds a position of trust."
+        description="A board member must give one when the merge changes the sign-in of someone in a position of trust: the merged-away person holds one, or the kept person holds one and takes the other's email or linked sign-in account."
         value={emailChangeReason}
         onChange={(e) => setEmailChangeReason(e.currentTarget.value)}
       />

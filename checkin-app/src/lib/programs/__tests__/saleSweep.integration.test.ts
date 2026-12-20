@@ -10,6 +10,7 @@ import { setProgramProductOffSale, adjustProgramInventory } from '@/lib/shopify/
 import { deliverOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 
 jest.mock('@/lib/shopify/stock', () => ({
     setProgramProductOffSale: jest.fn().mockResolvedValue(true),
@@ -38,6 +39,7 @@ const unpaidClaimEmails = () => prisma.emailOutbox.findMany({ where: { templateK
 async function mkProgram(name: string, data: Partial<{ startAt: Date; offSaleAt: Date | null; phase: 'UPCOMING' | 'FINISHED'; saleEndedAt: Date; claimantShopifyVariantId: string; claimantShopifyProductId: string }>) {
     return prisma.program.create({
         data: {
+            leadMentorId: programLeaderId,
             appliesToYear: 2026,
             ...fixtureProgramName(`${TAG} ${name}`),
             startAt: data.startAt ?? day('2026-11-01'),
@@ -62,6 +64,10 @@ async function cleanup() {
     await prisma.person.deleteMany({ where: { email: { contains: 'sale-sweep-test' } } });
     await prisma.household.deleteMany({ where: { name: HH } });
 }
+
+let programLeaderId: number;
+beforeAll(async () => { programLeaderId = await createFixtureLeader(fixtureClient, 'Sale Sweep Leader'); });
+afterAll(() => deleteFixtureLeader(fixtureClient, programLeaderId));
 
 describe('program sale sweep', () => {
     let restoreSettings: () => Promise<void> = async () => {};

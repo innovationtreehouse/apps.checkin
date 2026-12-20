@@ -128,9 +128,11 @@ export function createShopifyClient(cfg: ShopifyConfig): ShopifyClient {
     while (true) {
       attempt++;
       const token = await getShopifyToken(cfg);
-      let res: Response;
+      let res: Response | undefined;
+      let body: GraphQLResponse<T> | undefined;
       // Per-attempt deadline INSIDE the loop so a hang aborts and retries (not a single
-      // failure that runs to the Lambda timeout). Timer cleared in finally so it can't leak.
+      // failure that runs to the Lambda timeout). It covers reading a success's body too, so a
+      // stalled body retries like a stalled connection. Timer cleared in finally so it can't leak.
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
       try {
@@ -143,8 +145,11 @@ export function createShopifyClient(cfg: ShopifyConfig): ShopifyClient {
           body: JSON.stringify({ query, variables }),
           signal: controller.signal,
         });
+        if (res.ok) body = (await res.json()) as GraphQLResponse<T>;
       } catch (err) {
         const timedOut = controller.signal.aborted;
+        // A success whose body is not JSON is not a network error.
+        if (res && !timedOut) throw err;
         if (attempt >= MAX_ATTEMPTS) {
           if (timedOut) throw new Error(`Shopify request timed out after ${REQUEST_TIMEOUT_MS}ms (${attempt} attempts)`);
           throw err;
@@ -180,7 +185,7 @@ export function createShopifyClient(cfg: ShopifyConfig): ShopifyClient {
         throw new Error(`Shopify request failed: HTTP ${res.status} ${await safeText(res)}`);
       }
 
-      const body = (await res.json()) as GraphQLResponse<T>;
+      if (!body) throw new Error("Shopify response had no body");
 
       // GraphQL cost-throttling → wait per Shopify's formula, not exponential.
       const throttled = body.errors?.some((e) => e.extensions?.code === "THROTTLED");

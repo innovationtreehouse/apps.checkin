@@ -4,7 +4,7 @@ import { dollarsToCents, sumCents } from "@checkin/money";
 import { MAX_DRIFT_CHECKS_PER_RUN, appKeyOf, qbKey, todaysSlice, type QboBill, type QboPurchase } from "@checkin/quickbooks";
 import type { ExpensePosting } from "../contract";
 import { db } from "../db";
-import { getExpenseRuntime } from "../runtime";
+import { getExpenseRuntime, getOrgId } from "../runtime";
 import { raiseFlag } from "../services/flagService";
 import { writeAudit } from "./audit";
 import { SYSTEM_ACTOR } from "./system-actor";
@@ -151,7 +151,7 @@ export async function checkQbDrift(now = new Date()): Promise<DriftCounts | "unb
   const posting = await getExpenseRuntime().quickbooks.posting();
   if (!posting) return "unbound";
   const inQb = await db.expense.findMany({
-    where: { qbMatchState: { in: ["CREATED", "MATCHED"] }, qbTxnId: { not: null }, receiptDate: { not: null } },
+    where: { orgId: await getOrgId(), qbMatchState: { in: ["CREATED", "MATCHED"] }, qbTxnId: { not: null }, receiptDate: { not: null } },
     orderBy: { id: "asc" },
     select: { id: true },
   });

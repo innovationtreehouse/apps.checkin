@@ -791,9 +791,11 @@ describeDb("QB-2 posting — no dollar cap", () => {
   });
 });
 
+const OTHER_ORG = "org-other";
+
 /** Audit rows for `n` QuickBooks creates at `changedAt`, as settle() writes them. */
-async function createdAt(n: number, changedAt: Date) {
-  const id = await seedExpense({ state: "qb_complete" });
+async function createdAt(n: number, changedAt: Date, orgId = ORG) {
+  const id = await seedExpense({ state: "qb_complete", orgId });
   await db.expenseAuditLog.createMany({
     data: Array.from({ length: n }, () => ({ expenseId: id, userId: 0, action: "qb_created", fieldChanged: "qbMatchState", changedAt })),
   });
@@ -813,6 +815,24 @@ describeDb("QB-2 posting — daily ceiling", () => {
     expect(await expenseRow(a.id)).toMatchObject({ qbMatchState: "UNMATCHED", qbFirstFailedAt: null });
     expect(warn.mock.calls.filter(([m]) => String(m).includes('"qb_daily_cap"'))).toHaveLength(1);
     warn.mockRestore();
+  });
+
+  it("another org's creates do not count toward this org's ceiling", async () => {
+    await createdAt(MAX_CREATES_PER_DAY, new Date(), OTHER_ORG);
+    const { id } = await outboxed("2026-09-10");
+
+    expect(await postExpenseToQb(ORG, id)).toBe("posted");
+  });
+
+  it("the drain leaves another org's outboxed expense alone", async () => {
+    const mine = await outboxed("2026-09-10");
+    const theirs = await outboxed("2026-09-11");
+    await db.expense.update({ where: { id: theirs.id }, data: { orgId: OTHER_ORG } });
+    await db.expenseEvent.updateMany({ where: { expenseId: theirs.id }, data: { orgId: OTHER_ORG } });
+
+    expect(await drainExpenseOutbox()).toMatchObject({ posted: 1 });
+    expect((await expenseRow(mine.id)).qbMatchState).toBe("CREATED");
+    expect((await expenseRow(theirs.id)).qbMatchState).toBe("UNMATCHED");
   });
 
   it("a stale claim at the ceiling is released to POST_FAILED", async () => {

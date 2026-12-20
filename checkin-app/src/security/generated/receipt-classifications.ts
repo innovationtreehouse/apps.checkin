@@ -28,6 +28,8 @@ export const classifications = {
         donorFirstName: 'pii',
         donorLastName: 'pii',
         donorCompanyName: 'pii',
+        donorEmail: 'pii',
+        donorNoEmail: 'internal',
         donorSync: 'internal',
         donorSyncSeq: 'internal',
         pushedAt: 'internal',
@@ -259,7 +261,7 @@ export const relations = {
 } as const;
 
 export const marks = {
-    Receipt: ['uploadedByUserId', 'fileBlob', 'reimbursementFor', 'reimburseePersonId', 'donorFirstName', 'donorLastName', 'donorCompanyName'],
+    Receipt: ['uploadedByUserId', 'fileBlob', 'reimbursementFor', 'reimburseePersonId', 'donorFirstName', 'donorLastName', 'donorCompanyName', 'donorEmail'],
     ReceiptDetail: ['retailer', 'shippingCents', 'taxCents', 'discountCents', 'receiptTotalCents'],
     ReceiptFinanceReview: ['taxCents'],
     ReceiptLineItem: ['unitPriceCents', 'totalPriceCents'],

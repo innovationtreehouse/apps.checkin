@@ -2,7 +2,7 @@ import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeysOf, ownEntryOf, faultTe
 import { db, isUniqueConstraintError } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
 import type { MirrorBalanceTxn, MirrorOrderLine, MirrorPayout, PayoutMirror, QbDeposit } from "../contract";
-import { getIncomeConfig, incomeRuntime, isoDay } from "../runtime";
+import { getIncomeConfig, incomeRuntime, orgDay } from "../runtime";
 import { readIncomeSettings } from "../services/settingsService";
 import { bucketProblems, checkBuckets, type BucketProblem } from "./buckets";
 import { buildDepositLines } from "./deposit-lines";
@@ -157,6 +157,14 @@ export function mappingGap(sales: PayoutSales, problem: BucketProblem): string |
     ...(noOrder.size ? [`transactions with no order: ${[...noOrder].sort().join(", ")}`] : []),
   ];
   return parts.length ? parts.join("; ") : null;
+}
+
+const ORG_CURRENCY = "USD";
+
+/** Why a payout can't be booked as the org's USD with no conversion, or null when it can; an unset currency counts as USD. */
+export function currencyGap(payout: Pick<MirrorPayout, "currency">): string | null {
+  const currency = payout.currency?.trim().toUpperCase() || ORG_CURRENCY;
+  return currency === ORG_CURRENCY ? null : `payout currency "${currency}" is not ${ORG_CURRENCY}; only ${ORG_CURRENCY} payouts can be booked`;
 }
 
 /** What finance is told about a deposit with a line that names no account: one handed over before its lines named accounts or before fees reduced income. */
@@ -347,8 +355,8 @@ function holdingData(d: QbDeposit, origin: string): RowData {
  * created → POSTED; ambiguous or a lookup conflict → finance's queue; failed → POST_FAILED, except
  * on the drain, a first timeout, network error or 5xx since the last post that did not fail, which
  * leaves the payout as it was for the next run;
- * closed or needs-finance → NO_DEPOSIT, finance books it or skips it. A payout with an
- * undecided item, unusable bucket or sale missing lines holds as NEEDS_MAPPING first. Returns null when another
+ * closed or needs-finance → NO_DEPOSIT, finance books it or skips it. A payout not in USD, or with an
+ * undecided item, unusable bucket or sale missing lines, holds as NEEDS_MAPPING first. Returns null when another
  * holder has the reconcile lock and `wait` is off. `book` admits a NO_DEPOSIT payout.
  */
 export async function postPayout(
@@ -385,7 +393,7 @@ export async function postPayout(
     }
     const sales = opts.sales ?? (await payoutSales(orgId, payout.payoutGid, mirror, accounts));
     basis = { payout, sales };
-    gap = mappingGap(sales, opts.problem ?? (await bucketProblems(orgId)));
+    gap = currencyGap(payout) ?? mappingGap(sales, opts.problem ?? (await bucketProblems(orgId)));
   }
   if (gap) {
     const held = await holdForMapping(orgId, id, gap, wait, actor, postable);
@@ -592,13 +600,13 @@ async function switchOn(orgId: string, source: string, now: Date): Promise<void>
 }
 
 /**
- * The last closed date: QuickBooks' books closing date, or the day before switch-on when none
- * is set. Null when neither exists, so nothing may be created.
+ * The last closed date: QuickBooks' books closing date, or the org's day before switch-on when
+ * none is set. Null when neither exists, so nothing may be created.
  */
-export function closedThroughOf(closeDate: string | null, onAt: Date): string;
-export function closedThroughOf(closeDate: string | null, onAt: Date | null): string | null;
-export function closedThroughOf(closeDate: string | null, onAt: Date | null): string | null {
-  return closeDate ?? (onAt ? addDays(isoDay(onAt), -1) : null);
+export async function closedThroughOf(closeDate: string | null, onAt: Date): Promise<string>;
+export async function closedThroughOf(closeDate: string | null, onAt: Date | null): Promise<string | null>;
+export async function closedThroughOf(closeDate: string | null, onAt: Date | null): Promise<string | null> {
+  return closeDate ?? (onAt ? addDays(await orgDay(onAt), -1) : null);
 }
 
 /**
@@ -661,7 +669,7 @@ export async function drainIncomeOutbox(orgId: string, now: Date = new Date(), t
   const problem = await checkBuckets(orgId);
   const caps = await readIncomeSettings(db, orgId);
   const accounts = await roleAccounts();
-  const today = isoDay(now);
+  const today = await orgDay(now);
   const due = (
     await db.payoutReconciliation.findMany({
       where: dueWhere,
@@ -712,7 +720,7 @@ export async function drainIncomeOutbox(orgId: string, now: Date = new Date(), t
         return null;
       }
     }
-    const result = await postPayout(orgId, r.id, { closedThrough: closedThroughOf(closeDate, onAt), mayCreate }, false, {
+    const result = await postPayout(orgId, r.id, { closedThrough: await closedThroughOf(closeDate, onAt), mayCreate }, false, {
       problem, sales, accounts, benevityWindowDays: caps.benevityMatchWindowDays, drain: true,
     });
     busy = !result;

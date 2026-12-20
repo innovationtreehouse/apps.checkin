@@ -36,6 +36,7 @@ describe("EmailSettingsPage", () => {
       sysadminEmailAddress: null,
       bgReviewerEmailAddress: null,
       financeContactEmail: null,
+      taxIdNumber: null,
       scholarshipAckSubject: null,
       scholarshipAckMembershipBody: null,
       scholarshipAckProgramBody: null,
@@ -128,6 +129,7 @@ describe("EmailSettingsPage", () => {
       sysadminEmailAddress: null,
       bgReviewerEmailAddress: null,
       financeContactEmail: null,
+      taxIdNumber: null,
       scholarshipAckSubject: null,
       scholarshipAckMembershipBody: null,
       scholarshipAckProgramBody: null,
@@ -181,6 +183,7 @@ describe("EmailSettingsPage", () => {
       sysadminEmailAddress: null,
       bgReviewerEmailAddress: null,
       financeContactEmail: null,
+      taxIdNumber: null,
       scholarshipAckSubject: "Custom subject",
       scholarshipAckMembershipBody: null,
       scholarshipAckProgramBody: "Thanks for applying to {{programName}}!",
@@ -237,8 +240,9 @@ describe("EmailSettingsPage", () => {
     renderWithProviders(<EmailSettingsPage />);
 
     expect(await screen.findByLabelText(/^Board address/i)).toBeInTheDocument();
-    expect(screen.getAllByText("Not set")).toHaveLength(4);
+    expect(screen.getAllByText("Not set")).toHaveLength(5);
     const labelOf = (name: RegExp) => document.querySelector(`label[for="${screen.getByLabelText(name).id}"]`);
+    expect(labelOf(/^Org's EIN/i)).toHaveTextContent("Not set");
     expect(labelOf(/^Board address/i)).toHaveTextContent("Not set");
     expect(labelOf(/^Sysadmin list/i)).toHaveTextContent("Not set");
     expect(labelOf(/^Background-check reviewer list/i)).toHaveTextContent("Not set");

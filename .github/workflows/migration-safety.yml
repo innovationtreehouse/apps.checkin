@@ -496,7 +496,13 @@ jobs:
           # Every package chain, at HEAD or at the release (so a deleted package still counts).
           PACKAGE_DIRS=$( { ls -d packages/*/prisma/migrations 2>/dev/null || true
             git ls-tree -d --name-only "$LAST_RELEASE" packages/ | sed 's|$|/prisma/migrations|'; } | sort -u)
+          # Deleted chains whose database no environment ever had: no ledger references them.
+          NEVER_DEPLOYED="packages/monitoring-db/prisma/migrations"
           for DIR in checkin-app/prisma/migrations $PACKAGE_DIRS; do
+            if grep -qxF "$DIR" <<<"$NEVER_DEPLOYED" && [ -z "$(git ls-tree -d HEAD "$DIR")" ]; then
+              echo "$DIR: deleted, never deployed — skipped."
+              continue
+            fi
             BASE_DIRS=$(git ls-tree --name-only "$LAST_RELEASE:$DIR" 2>/dev/null | grep -v '^migration_lock\.toml$' | sort || true)
             HEAD_DIRS=$(git ls-tree --name-only "HEAD:$DIR" 2>/dev/null | grep -v '^migration_lock\.toml$' | sort || true)
             while IFS= read -r d; do
@@ -568,3 +574,45 @@ jobs:
           done < <(git diff --no-renames --diff-filter=A --name-only "$BASE" HEAD \
             | grep -E '^(checkin-app|packages/[^/]+)/prisma/migrations/[^/]+/migration\.sql$' || true)
           exit "$FAILED"
+
+  # Deploy rule 3: a table or column drop ships only in a vX.Y.0 release. A PR into
+  # rel/X.Y after that line's first release ships in a patch, so a drop fails it. A PR
+  # to main that adds a drop gets a warning: main can't be synced into a line while it
+  # holds one. deploy-prod.yml runs the same check on the published tag.
+  patch-release-drops:
+    name: No drop in a patch release
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Change detection must succeed
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error::Detect migration changes did not succeed (${{ needs.changes.result }})."
+          exit 1
+
+      - name: No migration changes
+        if: ${{ !(needs.changes.outputs.checkin == 'true' || needs.changes.outputs.libraries == 'true') }}
+        run: echo "No migration changes — no drop to check."
+
+      - uses: actions/checkout@v5
+        if: needs.changes.outputs.checkin == 'true' || needs.changes.outputs.libraries == 'true'
+        with:
+          fetch-depth: 0
+
+      - name: Check for a drop the next release would ship
+        if: needs.changes.outputs.checkin == 'true' || needs.changes.outputs.libraries == 'true'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          # Set only on merge_group, where github.base_ref is empty.
+          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          set -euo pipefail
+          BASE="${BASE_REF:-${QUEUE_BASE_REF#refs/heads/}}"
+          git fetch --tags --quiet origin "$BASE"
+          if [[ "$BASE" == rel/* ]]; then
+            node scripts/check-release-drops.mjs --line "$BASE"
+          else
+            node scripts/check-release-drops.mjs --warn "origin/$BASE"
+          fi

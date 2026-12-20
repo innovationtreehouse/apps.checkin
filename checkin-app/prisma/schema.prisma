@@ -596,11 +596,10 @@ enum TrustedAdultDecisionKind {
 model OrgMembership {
   /// @sensitivity:public
   id          Int                 @id @default(autoincrement())
-  /// Defaulted in the database to the UTC day. `now()` would cast in the
-  /// connection's TimeZone, so the same instant would default to a different
-  /// calendar day per session (docs/conventions.md, "A day is not a moment").
+  /// The org's calendar day, set by the writer from `orgToday()`
+  /// (docs/conventions.md, "A day is not a moment").
   /// @sensitivity:public
-  memberSince DateTime            @default(dbgenerated("((now() AT TIME ZONE 'UTC'::text))::date")) @db.Date
+  memberSince DateTime            @db.Date
   /// @sensitivity:public
   status      OrgMembershipStatus @default(NONE)
   /// @sensitivity:public
@@ -788,7 +787,9 @@ model OrgMembershipProcess {
   @@index([orgMembershipId])
   @@index([requestedForHouseholdId])
   @@index([status])
-  @@index([signingRequestId])
+  @@index([signingRequestId])  // CHECKs in raw SQL, by kind: "process_household_owner" (household kinds name the
+  // household, not a person), "process_check_review_owner" (a check review names its person
+  // or the household that asked) and "process_person_owner" (an agreement names its person).
 }
 
 /// One request for a signature on one version of one agreement: a household's, which
@@ -849,7 +850,7 @@ model SigningRequest {
   applications OrgMembershipProcess[]
 
   @@index([orgMembershipId])
-  @@index([subjectPersonId])
+  @@index([subjectPersonId])  // CHECK "signing_request_one_owner" in raw SQL: exactly one of orgMembershipId and subjectPersonId.
 }
 
 /// One membership payment: a store order, a board grant or a certified payment. Money
@@ -866,7 +867,7 @@ model MembershipPayment {
   kind              MembershipPaymentKind
   /// The order, for a store payment.
   /// @sensitivity:internal
-  shopifyOrderId    String?
+  shopifyOrderId    String?                @unique
   /// The year the payment bought. Null only on a backfilled row whose year was never recorded.
   /// @sensitivity:public
   membershipYear    Int?
@@ -909,8 +910,10 @@ model MembershipPayment {
   state             MembershipPaymentState @default(dbgenerated("\nCASE\n    WHEN (\"refundSource\" IS NOT NULL) THEN 'REFUNDED'::\"MembershipPaymentState\"\n    ELSE 'PAID'::\"MembershipPaymentState\"\nEND"))
 
   @@index([processId])
-  @@index([shopifyOrderId])
   @@index([planRequestId])
+  // Partial unique index "MembershipPayment_one_unrefunded_paying" on (processId) WHERE
+  // paying AND refundSource IS NULL, in raw SQL since Prisma's DSL can't express it: an
+  // application has at most one unrefunded paying row.
 }
 
 /// One request for a payment plan or scholarship. Nothing reads it yet.
@@ -962,6 +965,8 @@ model PaymentPlanRequest {
   payments      MembershipPayment[]
 
   @@index([processId])
+  // Partial unique index "PaymentPlanRequest_one_open" on (processId) WHERE outcome IS
+  // NULL, in raw SQL since Prisma's DSL can't express it: one open request per application.
 }
 
 /// A step owed after a clearance committed that failed: listed on the Problems list,
@@ -1172,6 +1177,9 @@ model BoardSettings {
   /// go to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
+  /// The org's Employer Identification Number, stated in the donor letter for a gift of goods.
+  /// Null = unset: no donor letter is handed over until it is set. @sensitivity:public
+  taxIdNumber                String?
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public
@@ -1455,8 +1463,8 @@ model Program {
   /// @sensitivity:internal
   nameKey                        String
   /// @sensitivity:public
-  leadMentorId                   Int?
-  leadMentor                     Person?     @relation("ProgramLeadMentor", fields: [leadMentorId], references: [id])
+  leadMentorId                   Int
+  leadMentor                     Person      @relation("ProgramLeadMentor", fields: [leadMentorId], references: [id], onDelete: Restrict)
   /// @sensitivity:public
   startAt                        DateTime @db.Date
   /// @sensitivity:public
@@ -1616,8 +1624,8 @@ model ProgramInstance {
   /// @sensitivity:public
   name             String
   /// @sensitivity:public
-  leadMentorId     Int?
-  leadMentor       Person?          @relation("InstanceLeadMentor", fields: [leadMentorId], references: [id])
+  leadMentorId     Int
+  leadMentor       Person           @relation("InstanceLeadMentor", fields: [leadMentorId], references: [id], onDelete: Restrict)
   /// @sensitivity:public
   startDate        DateTime?        @map("startAt") @db.Date
   /// @sensitivity:public
@@ -1971,24 +1979,18 @@ model Visit {
   /// @sensitivity:internal
   deletedById       Int?
 
-  /// When the kiosk last showed this keyholder the "others are still here"
-  /// force-close warning. Audit stamp only — the confirm is the token below.
+  /// Unused force-close columns: nothing reads or writes them, and @ignore keeps
+  /// them out of the client until the columns are dropped.
   /// @sensitivity:internal
-  forceCloseWarnedAt DateTime?
-
-  /// Force-close confirm token a kiosk once echoed back; whoever holds one
-  /// could close the building, so it never leaves the server.
+  forceCloseWarnedAt DateTime? @ignore
   /// @sensitivity:secret
-  forceCloseToken   String?
-  /// Who was shown the web close choice the token answers; a web confirm from
-  /// anyone else fails as if the token did not match. Null for a kiosk token.
+  forceCloseToken   String?   @ignore
   /// @sensitivity:internal
-  forceCloseActorId Int?
+  forceCloseActorId Int?      @ignore
 
   /// When the kiosk last showed this person the "the room drops below two
-  /// supervising adults" warning. Its own stamp, not forceCloseWarnedAt:
-  /// the keyholder close-guard is a separate interrupt that can be pending at the
-  /// same time.
+  /// supervising adults" warning. Its own stamp: the keyholder close-guard is a
+  /// separate interrupt that can be pending at the same time.
   /// @sensitivity:internal
   supervisionWarnedAt DateTime?
 
@@ -2508,8 +2510,8 @@ enum PaymentExceptionStatus {
   RESOLVED
 }
 
-/// An order whose money went back. Once a row exists, no payment or clearance
-/// activates anything on this order. Only recordReversal writes it.
+/// An order whose money went back. While a row is uncleared, no payment or
+/// clearance activates anything on this order. Only recordReversal inserts it.
 model OrderReversal {
   /// @sensitivity:internal
   shopifyOrderId String   @id
@@ -2518,6 +2520,9 @@ model OrderReversal {
   kind           String?
   /// @sensitivity:internal
   recordedAt     DateTime @default(now())
+  /// When the Board recorded the order's dispute as won; a later refund or cancellation sets it back to null.
+  /// @sensitivity:internal
+  clearedAt      DateTime?
 }
 
 /// A refund that put store lines back in stock, recorded once per refund.
@@ -2846,6 +2851,9 @@ model EmailOutbox {
   recipient         String
   /// @sensitivity:internal
   list              String?
+  /// The person a notice of a change is for; each send and Retry reads their address as it is then.
+  /// @sensitivity:internal
+  recipientPersonId Int?              @map("recipient_person_id")
   /// @sensitivity:personal
   subject           String
   /// @sensitivity:personal

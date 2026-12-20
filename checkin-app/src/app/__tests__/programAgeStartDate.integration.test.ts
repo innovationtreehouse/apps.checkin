@@ -38,17 +38,22 @@ describe('Program Age Start-Date Basis (authenticated route)', () => {
     let programId: number;
     let userId: number;
     let guardianId: number;
+    let leaderId: number;
 
     beforeAll(async () => {
         await fixtureClient.programParticipant.deleteMany({ where: { person: { email: { contains: 'age-startdate-test' } } } });
-        await prisma.person.deleteMany({ where: { email: { contains: 'age-startdate-test' } } });
         await prisma.program.deleteMany({ where: { name: { contains: 'Age StartDate Test' } } });
+        await prisma.person.deleteMany({ where: { email: { contains: 'age-startdate-test' } } });
 
         // minAge 14, begins 2026-09-01. Free (no prices) so enrollment is allowed.
+        leaderId = (await fixtureClient.person.create({
+            data: { email: 'lead-age-startdate-test@example.com', name: 'Leader', household: { create: { name: "Leader HH" } } }
+        })).id;
         const program = await prisma.program.create({
             data: {
                 appliesToYear: 2026,
                 ...fixtureProgramName('Age StartDate Test Program'),
+                leadMentorId: leaderId,
                 minAge: 14,
                 startAt: new Date('2026-09-01T00:00:00.000Z'),
                 endAt: new Date('2027-06-01T00:00:00.000Z'),
@@ -83,7 +88,7 @@ describe('Program Age Start-Date Basis (authenticated route)', () => {
     afterAll(async () => {
         await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.deleteMany({ where: { id: programId } });
-        await prisma.person.deleteMany({ where: { id: { in: [userId, guardianId] } } });
+        await prisma.person.deleteMany({ where: { id: { in: [userId, guardianId, leaderId] } } });
     });
 
     afterEach(async () => {

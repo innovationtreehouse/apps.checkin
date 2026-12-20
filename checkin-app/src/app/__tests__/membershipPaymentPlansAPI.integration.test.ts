@@ -74,7 +74,7 @@ describe('Membership payment-plan routes', () => {
             await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
             personId = lead.id;
         }
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
         const p = await prisma.orgMembershipProcess.create({
             data: {
                 orgMembershipId: m.id,

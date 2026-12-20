@@ -1,8 +1,10 @@
 "use client";
 
-import { Button, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
+import { Button, Checkbox, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
 
-export function AddContactModal({ opened, onClose, onSubmit, name, setName, email, setEmail, fieldErrors, setFieldErrors, saving }: {
+type FieldErrors = { email?: string; dob?: string };
+
+export function AddContactModal({ opened, onClose, onSubmit, name, setName, email, setEmail, dob, setDob, over25, setOver25, fieldErrors, setFieldErrors, saving }: {
   opened: boolean;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
@@ -10,8 +12,12 @@ export function AddContactModal({ opened, onClose, onSubmit, name, setName, emai
   setName: (value: string) => void;
   email: string;
   setEmail: (value: string) => void;
-  fieldErrors: { email?: string };
-  setFieldErrors: (errors: { email?: string }) => void;
+  dob: string;
+  setDob: (value: string) => void;
+  over25: boolean;
+  setOver25: (value: boolean) => void;
+  fieldErrors: FieldErrors;
+  setFieldErrors: (errors: FieldErrors) => void;
   saving: boolean;
 }) {
   return (
@@ -33,6 +39,21 @@ export function AddContactModal({ opened, onClose, onSubmit, name, setName, emai
             error={fieldErrors.email}
             onChange={(e) => { const value = e.currentTarget.value; setEmail(value); setFieldErrors({}); }}
           />
+          <Checkbox
+            label="Over 25"
+            checked={over25}
+            onChange={(e) => { const checked = e.currentTarget.checked; setOver25(checked); if (checked) setDob(""); setFieldErrors({}); }}
+          />
+          {!over25 && (
+            <TextInput
+              type="date"
+              label="Date of birth"
+              required
+              value={dob}
+              error={fieldErrors.dob}
+              onChange={(e) => { const value = e.currentTarget.value; setDob(value); setFieldErrors({}); }}
+            />
+          )}
         </Stack>
         <Group justify="flex-end" mt="lg">
           <Button type="button" variant="default" onClick={onClose} disabled={saving}>Cancel</Button>

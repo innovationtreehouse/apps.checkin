@@ -1,4 +1,5 @@
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import prisma from "@/lib/prisma";
 import type { Visit } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
@@ -137,6 +138,7 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
         // here only sets what the NEXT correction overwrites — a second
         // correction of the same time weighs it as a self-report, not a
         // measurement.
+        const twoDeep = await twoDeepProbe(tx, correctionSpan(live, { arrivedAt: nextArrived, departedAt: nextDeparted }));
         const edited = await tx.visit.update({
             where: { id: visitId },
             data: {
@@ -154,7 +156,7 @@ export const PATCH = handler<{ id: string }>('PATCH /api/attendance/manual/[id]'
                 affectedEntityId: edited.id,
                 secondaryAffectedEntity: visit.personId,
                 oldData: { id: live.id, arrivedAt: live.arrivedAt, departedAt: live.departedAt, arrivedVia: live.arrivedVia, departedVia: live.departedVia },
-                newData: { arrivedAt: nextArrived, departedAt: nextDeparted, type: "self_correction", ...overlapFlag(overlaps.closedIds, significance) },
+                newData: { arrivedAt: nextArrived, departedAt: nextDeparted, type: "self_correction", ...overlapFlag(overlaps.closedIds, significance), ...(await twoDeep.after()) },
             }
         });
         const flag = significance.flagged
@@ -200,6 +202,7 @@ export const DELETE = handler<{ id: string }>('DELETE /api/attendance/manual/[id
             where: { id: visitId, personId: visit.personId, deletedAt: null },
         });
         if (!live) return null;
+        const twoDeep = await twoDeepProbe(tx, correctionSpan(live, null));
         const { count } = await tx.visit.updateMany({
             where: { id: visitId, personId: visit.personId, deletedAt: null },
             data: { deletedAt: new Date(), deletedById: userId },
@@ -215,7 +218,7 @@ export const DELETE = handler<{ id: string }>('DELETE /api/attendance/manual/[id
                 affectedEntityId: visitId,
                 secondaryAffectedEntity: visit.personId,
                 oldData: { arrivedAt: live.arrivedAt, departedAt: live.departedAt, arrivedVia: live.arrivedVia, departedVia: live.departedVia },
-                newData: { type: "self_correction", significance },
+                newData: { type: "self_correction", significance, ...(await twoDeep.after()) },
             }
         });
         // Every delete flags: that is the floor.

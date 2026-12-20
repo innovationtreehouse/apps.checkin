@@ -13,8 +13,14 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { handler } from '@/security/handler';
 import { classifications } from '@/security/volunteerRosterSyntheticClassifications';
+import { SIGN_IN_VERIFIED_PERSON } from '@/lib/person/filters';
+import { orgToday } from '@/lib/appSettings';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/appSettings', () => ({
+    ...jest.requireActual('@/lib/appSettings'),
+    orgToday: jest.fn(),
+}));
 jest.mock('@/security/handler', () => {
     const actual = jest.requireActual('@/security/handler');
     return { ...actual, handler: jest.fn(actual.handler) };
@@ -60,10 +66,14 @@ function mockDb(opts: {
     memberships?: unknown[];
     designations?: unknown[];
     people?: unknown[];
+    boundary?: Date;
+    lastSettled?: { orgMembershipId: number; _max: { appliesToYear: number } }[];
 }) {
     prisma.orgMembership.findMany = jest.fn().mockResolvedValue(opts.memberships ?? []);
     prisma.volunteerDesignation.findMany = jest.fn().mockResolvedValue(opts.designations ?? []);
     prisma.person.findMany = jest.fn().mockResolvedValue(opts.people ?? []);
+    prisma.boardSettings.findUnique = jest.fn().mockResolvedValue({ orgMembershipYearBoundary: opts.boundary ?? null });
+    prisma.orgMembershipProcess.groupBy = jest.fn().mockResolvedValue(opts.lastSettled ?? []);
 }
 
 const rowsFor = async () => (await (await GET(req())).json()).rows;
@@ -71,6 +81,75 @@ const rowsFor = async () => (await (await GET(req())).json()).rows;
 beforeEach(() => {
     jest.clearAllMocks();
     mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
+    jest.mocked(orgToday).mockResolvedValue(new Date('2026-12-19T00:00:00.000Z'));
+});
+
+describe('a lapsed ACTIVE household', () => {
+    // Boundary Aug 1: on 2026-12-19 the live year is 2026, so a household last
+    // settled for 2025 was valid through 2026-08-01 and has lapsed.
+    const boundary = new Date('2025-08-01T00:00:00.000Z');
+    const settled = (orgMembershipId: number, appliesToYear: number) => ({ orgMembershipId, _max: { appliesToYear } });
+    const fullPrice = (id: number) => ({ id, status: 'ACTIVE', memberSince: new Date('2025-03-04T00:00:00.000Z'), processes: [] });
+
+    it('shows a lapsed volunteer household as not current', async () => {
+        mockDb({ memberships: [membership({ id: 40 })], boundary, lastSettled: [settled(40, 2025)] });
+
+        expect((await rowsFor())[0]).toMatchObject({ status: 'INACTIVE', memberSince: null });
+    });
+
+    it('shows a lapsed volunteer household with a renewal under way as in progress', async () => {
+        mockDb({
+            memberships: [membership({ id: 40, processes: [{ status: 'PENDING_PAYMENT' }] })],
+            boundary,
+            lastSettled: [settled(40, 2025)],
+        });
+
+        expect((await rowsFor())[0].status).toBe('IN_PROGRESS');
+    });
+
+    it('still shows a volunteer household settled for the live year as a volunteer', async () => {
+        mockDb({ memberships: [membership({ id: 40 })], boundary, lastSettled: [settled(40, 2026)] });
+
+        expect((await rowsFor())[0]).toMatchObject({ status: 'VOLUNTEER', memberSince: '2025-03-04T00:00:00.000Z' });
+    });
+
+    it('shows a designation on a lapsed full-price household as pre-designated', async () => {
+        mockDb({
+            designations: [designation(8, 'bo@example.com')],
+            people: [leadPerson('bo@example.com', { orgMembership: fullPrice(41) })],
+            boundary,
+            lastSettled: [settled(41, 2025)],
+        });
+
+        expect((await rowsFor())[0]).toMatchObject({ status: 'DESIGNATED', memberSince: null });
+    });
+
+    it('still shows a designation on a current full-price household as next renewal', async () => {
+        mockDb({
+            designations: [designation(8, 'bo@example.com')],
+            people: [leadPerson('bo@example.com', { orgMembership: fullPrice(41) })],
+            boundary,
+            lastSettled: [settled(41, 2026)],
+        });
+
+        expect((await rowsFor())[0]).toMatchObject({ status: 'NEXT_RENEWAL', memberSince: '2025-03-04T00:00:00.000Z' });
+    });
+
+    it('reads the lapse dates in one query for the whole roster', async () => {
+        mockDb({
+            memberships: [membership({ id: 40 }), membership({ id: 42, household: { id: 2, name: 'Baker', householdMembers: [] } })],
+            designations: [designation(8, 'cy@example.com')],
+            people: [leadPerson('cy@example.com', { id: 3, orgMembership: fullPrice(41) })],
+            boundary,
+            lastSettled: [settled(40, 2025), settled(41, 2026), settled(42, 2026)],
+        });
+
+        expect((await rowsFor()).map((r: { status: string }) => r.status)).toEqual(['INACTIVE', 'VOLUNTEER', 'NEXT_RENEWAL']);
+        expect(prisma.orgMembershipProcess.groupBy).toHaveBeenCalledTimes(1);
+        expect(prisma.orgMembershipProcess.groupBy).toHaveBeenCalledWith(
+            expect.objectContaining({ where: expect.objectContaining({ orgMembershipId: { in: [40, 42, 41] } }) }),
+        );
+    });
 });
 
 it('reports an ACTIVE volunteer household as a volunteer member', async () => {
@@ -222,7 +301,17 @@ it('does not resolve a designation through a non-lead person', async () => {
         email: { not: null },
         isHouseholdLead: true,
         household: { archivedAt: null },
+        accounts: { some: {} },
     });
+});
+
+it('does not resolve a designation through a lead who never signed in', async () => {
+    // The fee rule counts only a sign-in-verified lead, so the lookup asks for the same.
+    mockDb({ designations: [designation(7, 'ana@example.com')], people: [] });
+
+    const [row] = await rowsFor();
+    expect(row).toMatchObject({ key: 'des:7', householdId: null, status: 'DESIGNATED' });
+    expect(jest.mocked(prisma.person.findMany).mock.calls[0][0]?.where).toMatchObject(SIGN_IN_VERIFIED_PERSON);
 });
 
 it('skips the person lookup when there are no designations', async () => {

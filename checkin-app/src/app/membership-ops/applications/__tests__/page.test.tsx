@@ -497,6 +497,50 @@ describe("AdminMembershipPage", () => {
             expect(card).toHaveFocus();
         });
 
+        describe("a link from another page that names an application in the hash", () => {
+            afterEach(() => window.history.replaceState(null, "", "/"));
+
+            it("scrolls to the open application it names", async () => {
+                window.history.replaceState(null, "", "/membership-ops/applications#application-7");
+                mockFetchJson({ "/api/membership-ops/applications": { processes: [application, named] } });
+                renderPage();
+
+                const card = await waitFor(() => {
+                    const el = document.getElementById("application-7");
+                    expect(el).toHaveAttribute("data-highlighted", "true");
+                    return el as HTMLElement;
+                });
+                expect(card.scrollIntoView).toHaveBeenCalled();
+            });
+
+            it("opens the closed list for a closed application it names", async () => {
+                window.history.replaceState(null, "", "/membership-ops/applications#application-4");
+                mockFetchJson({
+                    "/api/membership-ops/applications?archived=1": { processes: archivedRows },
+                    "/api/membership-ops/applications": { processes: [application] },
+                });
+                renderPage();
+
+                expect(await screen.findByText("Archived Family")).toBeInTheDocument();
+                await waitFor(() => expect(document.getElementById("application-4")).toHaveAttribute("data-highlighted", "true"));
+                expect(screen.getByLabelText("Show closed applications")).toBeChecked();
+            });
+
+            it("asks for the closed list once for an application on neither list, then leaves the toggle to the Board", async () => {
+                window.history.replaceState(null, "", "/membership-ops/applications#application-99");
+                mockFetchJson({
+                    "/api/membership-ops/applications?archived=1": { processes: archivedRows },
+                    "/api/membership-ops/applications": { processes: [application] },
+                });
+                renderPage();
+
+                expect(await screen.findByText("Archived Family")).toBeInTheDocument();
+                fireEvent.click(screen.getByLabelText("Show closed applications"));
+                expect(await screen.findByText("Awaiting Family")).toBeInTheDocument();
+                expect(screen.getByLabelText("Show closed applications")).not.toBeChecked();
+            });
+        });
+
         it("scrolls to a visible target without touching the filter", async () => {
             mockFetchJson({ "/api/membership-ops/applications": { processes: [application, named] } });
             renderPage();

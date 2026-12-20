@@ -200,17 +200,20 @@ describe("the Cleared since filter while the list reloads", () => {
       personId, name, householdId: 4, year: 2026, lastBackgroundCheck: null, standing,
       positions: [{ kind: "KEYHOLDER", label: "Role: Keyholder", year: 2026 }, { kind: "VOLUNTEER", label: "Volunteer: Robotics", year: 2026 }],
     });
-    mockFetchJson({ "/api/membership-audit/compliance": { positionHolders: [row(1, "Lapsed Lee", "NOT_CURRENT"), row(2, "Current Cam", "CURRENT")] } });
+    mockFetchJson({ "/api/membership-audit/compliance": { positionHolders: [row(1, "Lapsed Lee", "NOT_CURRENT"), row(2, "Current Cam", "CURRENT"), row(3, "Ageless Ash", "NO_AGE")] } });
     renderPage();
 
     expect(await screen.findByText("Lapsed Lee")).toBeInTheDocument();
-    expect(screen.getAllByText("Role: Keyholder · Volunteer: Robotics")).toHaveLength(1);
+    expect(screen.getByText("Ageless Ash")).toBeInTheDocument();
+    expect(screen.getByText("No age on file")).toBeInTheDocument();
+    expect(screen.getAllByText("Role: Keyholder · Volunteer: Robotics")).toHaveLength(2);
     expect(screen.queryByText("Current Cam")).not.toBeInTheDocument();
     expect(screen.queryByText(/Everyone is in compliance/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Current"));
     expect(await screen.findByText("Current Cam")).toBeInTheDocument();
     expect(screen.queryByText("Lapsed Lee")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ageless Ash")).not.toBeInTheDocument();
   });
 
   it("stays mounted and focused while the filtered list loads", async () => {

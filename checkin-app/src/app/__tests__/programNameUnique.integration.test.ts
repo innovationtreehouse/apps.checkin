@@ -18,7 +18,13 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(), notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(), }));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
+}));
 jest.mock('@/lib/shopify/products', () => ({
     programProductHandle: jest.requireActual('@/lib/shopify/products').programProductHandle,
     createShopifySingleVariantProgram: jest.fn(),

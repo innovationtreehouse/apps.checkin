@@ -8,7 +8,8 @@ import type { Program } from '@/generated/prisma/client';
 import { updateProgram } from '@/lib/programs/update';
 import { LEADER_NEEDS_EMAIL, programLeaderIneligibility } from '@/lib/programs/leaderEligibility';
 import { isActiveOrgMember } from '@/lib/orgMembership';
-import { notifyLeaderChange } from '@/lib/notifications';
+import { enqueueLeaderChange } from '@/lib/changeNotices';
+import { deliverOutbox } from '@/lib/emailOutbox';
 import { checkValidFor, loadCheckReviews } from '@/lib/membership/checkStanding';
 
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn() } }));
@@ -18,7 +19,8 @@ jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/household/archiveGuard', () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/orgMembership', () => ({ isActiveOrgMember: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ notifyLeaderChange: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/changeNotices', () => ({ enqueueLeaderChange: jest.fn().mockResolvedValue([100, 101]) }));
+jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/checkStanding', () => ({
     ...jest.requireActual('@/lib/membership/checkStanding'),
     checkValidFor: jest.fn(),
@@ -40,18 +42,19 @@ const tx = {
         findUnique: jest.fn().mockResolvedValue(program),
         update: jest.fn(({ data }: { data: Partial<Program> }) => Promise.resolve({ ...program, ...data })),
     },
-    auditLog: { create: jest.fn().mockResolvedValue({}) },
+    auditLog: { create: jest.fn().mockResolvedValue({ id: 55 }) },
 };
 
 const threshold = new Date('2099-01-01');
 const fresh = { dateOfBirth: null, isDeclaredAdult: true, householdId: 3, lastBackgroundCheck: new Date('2099-06-01'), email: 'leader@example.com' };
 const mockPerson = jest.fn();
 const mockRefusalAudit = jest.fn().mockResolvedValue({});
+const mockTransaction = jest.fn((fn: (t: unknown) => unknown) => fn(tx));
 
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
-        $transaction: (fn: (t: unknown) => unknown) => fn(tx),
+        $transaction: (fn: (t: unknown) => unknown) => mockTransaction(fn),
         programParticipant: { findMany: jest.fn().mockResolvedValue([]) },
         person: { findUnique: (...a: unknown[]) => mockPerson(...a) },
         auditLog: { create: (...a: unknown[]) => mockRefusalAudit(...a) },
@@ -134,20 +137,31 @@ describe('assigning a leader on edit', () => {
 });
 
 describe('telling the leaders', () => {
-    it('tells the new leader and the replaced one once the change has saved', async () => {
+    it("writes both leaders' emails in the change's transaction and sends them once it has saved", async () => {
         expect((await updateProgram(program, { leadMentorId: 9 }, board)).ok).toBe(true);
-        expect(notifyLeaderChange).toHaveBeenCalledWith(expect.objectContaining({ id: 5, leadMentorId: 9 }), 7, 9);
+        expect(enqueueLeaderChange).toHaveBeenCalledWith(tx, expect.objectContaining({ id: 5, leadMentorId: 9 }), 7, 9, 55);
+        expect(deliverOutbox).toHaveBeenCalledWith(expect.arrayContaining([100, 101]));
     });
 
     it('names the same leader on both sides when the program keeps its leader', async () => {
         expect((await updateProgram(program, { leadMentorId: 7, name: 'Robotics 2' }, board)).ok).toBe(true);
-        expect(notifyLeaderChange).toHaveBeenCalledWith(expect.anything(), 7, 7);
+        expect(enqueueLeaderChange).toHaveBeenCalledWith(tx, expect.anything(), 7, 7, 55);
     });
 
     it('tells nobody when the save is refused', async () => {
         (isActiveOrgMember as jest.Mock).mockResolvedValue(false);
         expect((await updateProgram(program, { leadMentorId: 9 }, board)).ok).toBe(false);
-        expect(notifyLeaderChange).not.toHaveBeenCalled();
+        expect(enqueueLeaderChange).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing when the change rolls back after the emails are written', async () => {
+        mockTransaction.mockImplementationOnce(async (fn: (t: unknown) => unknown) => {
+            await fn(tx);
+            throw new Error('commit failed');
+        });
+        await expect(updateProgram(program, { leadMentorId: 9 }, board)).rejects.toThrow('commit failed');
+        expect(enqueueLeaderChange).toHaveBeenCalledTimes(1);
+        expect(deliverOutbox).not.toHaveBeenCalled();
     });
 });
 

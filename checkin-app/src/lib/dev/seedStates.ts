@@ -1,5 +1,6 @@
 import type { Person } from "@/generated/prisma/client";
 import type { FixtureClient } from "@/lib/dev/fixtureClient";
+import type { AuthenticatedUser } from "@/types/auth";
 import { withTx } from "@/lib/db-client";
 import { normalizePhone } from "@/lib/phone";
 import { mintPersonId } from "@/lib/person/mintId";
@@ -20,7 +21,7 @@ import { markCheckStarted } from "@/lib/membership/checkStarted";
 import { attest } from "@/lib/membership/review";
 import { openPersonAgreementForBoard } from "@/lib/membership/personAgreementTriggers";
 import { setRoleFlag } from "@/lib/roles";
-import { addHouseholdLead } from "@/lib/household/leads";
+import { addFoundingHouseholdLead, addHouseholdLead } from "@/lib/household/leads";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { prepareMerge, executeMerge } from "@/lib/person/merge/execute";
 import { createTrustedAdult, decideReview, renewTrustedAdult, runExpirySweep } from "@/lib/trusted-adult/service";
@@ -184,12 +185,17 @@ async function seedPersonStates(prisma: Db, byEmail: (email: string) => Promise<
 
     // Two records for one person, merged.
     const rosa = await byEmail("rosa.delgado@example.com");
-    const own = await prisma.household.create({ data: { name: "Rosa M. Delgado Household" } });
-    const duplicate = await prisma.$transaction(async (tx) => tx.person.create({
-        data: { id: await mintPersonId(tx), name: "Rosa M. Delgado", email: "rosa.m.delgado@example.com", phone: rosa.phone, householdId: own.id },
-    }));
-    const prepared = await prepareMerge(null, rosa.id, duplicate.id, { name: "keep", phone: "keep", dateOfBirth: "keep", identity: "keep" });
-    if ("plan" in prepared) await executeMerge(prepared.plan, null);
+    const duplicate = await prisma.$transaction(async (tx) => {
+        const own = await tx.household.create({ data: { name: "Rosa M. Delgado Household" } });
+        const person = await tx.person.create({
+            data: { id: await mintPersonId(tx), name: "Rosa M. Delgado", email: "rosa.m.delgado@example.com", phone: rosa.phone, isDeclaredAdult: true, householdId: own.id },
+        });
+        await addFoundingHouseholdLead(tx, own.id, person.id);
+        return person;
+    });
+    const boardUser: AuthenticatedUser = { ...boardRole, isKeyholder: false, isBackgroundCheckReviewer: false, isOperations: false };
+    const prepared = await prepareMerge(boardUser, rosa.id, duplicate.id, { name: "keep", phone: "keep", dateOfBirth: "keep", identity: "keep" });
+    if ("plan" in prepared) await executeMerge(prepared.plan, boardUser);
     else console.log(`merge refused: ${JSON.stringify(prepared.refused)}`);
 
     // Trusted adults: an approval that lapsed, and one replaced by its approved renewal.

@@ -25,38 +25,25 @@ interface ProcessPostEventEmailsOptions {
     batchSize?: number;
 }
 
-/** The closing sentence of a Link Status note for an email that was tried. */
-const REMIND_LEAD = "Remind the program lead to confirm attendance.";
-
-/**
- * A no-recipient note for an event that ended longer ago than this is written already resolved:
- * it records the event without counting on the Problems page, so old events never shown there
- * do not flood it.
- */
-const NO_RECIPIENT_COUNTS_FOR_MS = 7 * 24 * 60 * 60_000;
-
 /**
  * Ends the tries of an event's email and notes it on Link Status in one transaction, where
  * `where` still matches. A claim still set means no note yet, so only the run whose write lands
- * writes one. `resolved` writes the note already marked resolved, its `resolvedAt`
- * equal to its `timestamp`, which keeps it out of the daily Problems email's count.
+ * writes one.
  */
 async function giveUp(
     event: { id: number; name: string },
     where: Prisma.EventWhereInput,
     why: string,
-    { data = {}, closing = REMIND_LEAD, resolved = false }: { data?: Prisma.EventUpdateManyMutationInput; closing?: string; resolved?: boolean } = {},
+    data: Prisma.EventUpdateManyMutationInput,
 ) {
     await prisma.$transaction(async (tx) => {
         const cleared = await tx.event.updateMany({ where, data: { ...data, postEventEmailClaimedAt: null } });
         if (cleared.count !== 1) return;
-        const writtenAt = new Date();
         await tx.integrationErrorLog.create({
             data: {
                 source: "post-event-email",
-                message: `Post-event email for "${event.name}" (event ${event.id}) ${why}; no more attempts. ${closing}`,
+                message: `Post-event email for "${event.name}" (event ${event.id}) ${why}; no more attempts. Remind the program lead to confirm attendance.`,
                 context: { eventId: event.id },
-                ...(resolved && { timestamp: writtenAt, resolvedAt: writtenAt }),
             },
         });
     });
@@ -104,14 +91,7 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
         const finishedEvents = await prisma.event.findMany({
             where: whereClause,
             include: {
-                program: {
-                    include: {
-                        volunteers: {
-                            where: { isCore: true },
-                            include: { person: true }
-                        }
-                    }
-                },
+                program: true,
                 rsvps: true,
                 visits: { where: { deletedAt: null } }
             },
@@ -127,7 +107,7 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
         const leadMentorIds = Array.from(new Set(
             finishedEvents
                 .map(event => event.program?.leadMentorId)
-                .filter((id): id is number => id !== null && id !== undefined)
+                .filter((id): id is number => id !== undefined)
         ));
 
         // Batch fetch all lead mentors at once
@@ -153,24 +133,7 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
             const program = event.program;
             if (!program) continue;
 
-            const leadMentorId = program.leadMentorId;
-            // With no lead, the first core volunteer.
-            const recipient = leadMentorId ? leadMentorsMap.get(leadMentorId) : program.volunteers[0]?.person;
-            const recipientEmail = recipient?.email;
-
-            if (!recipientEmail) {
-                await giveUp(
-                    event,
-                    { id: event.id, postEventEmailSent: false, attendanceConfirmedAt: null, postEventEmailClaimedAt: null, postEventEmailAttempts: { lt: POST_EVENT_EMAIL_MAX_ATTEMPTS } },
-                    "was not sent: the program has no lead or core volunteer with an email address",
-                    {
-                        data: { postEventEmailAttempts: POST_EVENT_EMAIL_MAX_ATTEMPTS },
-                        closing: "Give the program a lead or core volunteer with an email address.",
-                        resolved: event.endAt.getTime() < now.getTime() - NO_RECIPIENT_COUNTS_FOR_MS,
-                    },
-                );
-                continue;
-            }
+            const recipient = leadMentorsMap.get(program.leadMentorId);
             // System Status lists the flagged address; the email goes once it is corrected or cleared.
             if (recipient?.emailUndeliverableAt) continue;
 
@@ -196,7 +159,8 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
             const baseUrl = config.baseUrl();
             const eventLink = `${baseUrl}/program-ops/sessions/${event.id}`;
 
-            const success = await sendTemplated("event.postEvent", recipientEmail, {
+            // A leader with no address on file counts as a failed try, so the Board hears of it at the cap.
+            const success = !!recipient?.email && await sendTemplated("event.postEvent", recipient.email, {
                 eventName: event.name,
                 rsvpCount: String(attendingRsvps),
                 checkinCount: String(actualVisits),
@@ -220,7 +184,7 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
                 data: { postEventEmailClaimedAt: null, ...counted },
             });
             // At the cap the give-up note is the failure's Problems item, so only a release below it counts.
-            if (released.count === 0) await giveUp(event, mine, `failed ${POST_EVENT_EMAIL_MAX_ATTEMPTS} times`, { data: counted });
+            if (released.count === 0) await giveUp(event, mine, `failed ${POST_EVENT_EMAIL_MAX_ATTEMPTS} times`, counted);
             else failed++;
         }
 
@@ -242,7 +206,7 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
             event,
             { id: event.id, postEventEmailClaimedAt: event.postEventEmailClaimedAt },
             "had a try that did not finish and may have sent",
-            { data: { postEventEmailAttempts: POST_EVENT_EMAIL_MAX_ATTEMPTS } },
+            { postEventEmailAttempts: POST_EVENT_EMAIL_MAX_ATTEMPTS },
         );
     }
 

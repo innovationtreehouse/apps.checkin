@@ -127,7 +127,9 @@ describe('Protected-route role rejection', () => {
         plainHh = (await prisma.household.create({ data: { name: `Plain HH ${TAG}` } })).id;
         plainId = (await fixtureClient.person.create({ data: { name: `Plain ${TAG}`, householdId: plainHh } })).id;
         // A real event so events/[id] GET reaches its in-handler staff gate.
-        const prog = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog ${TAG}`) } });
+        const progLeadHh = (await prisma.household.create({ data: { name: `Prog Lead HH ${TAG}` } })).id;
+        const progLeadId = (await fixtureClient.person.create({ data: { name: `ProgLead ${TAG}`, householdId: progLeadHh } })).id;
+        const prog = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog ${TAG}`), leadMentorId: progLeadId } });
         programId = prog.id;
         eventId = (await prisma.event.create({
             data: { programId, name: `Evt ${TAG}`, startAt: new Date('2030-01-01T10:00:00Z'), endAt: new Date('2030-01-01T12:00:00Z') },

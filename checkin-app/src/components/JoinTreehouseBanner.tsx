@@ -49,6 +49,12 @@ function bannerCopy(status: string | null): { title: string; sub: string; cta: s
         sub: "We're reviewing your background check and will email you when it clears.",
         cta: "View status →",
       };
+    case "PENDING_REFUND":
+      return {
+        title: "Membership application — refund owed",
+        sub: "The Board is refunding your membership payment. Contact the Board with any questions.",
+        cta: "View status →",
+      };
     default:
       // No application started yet.
       return {

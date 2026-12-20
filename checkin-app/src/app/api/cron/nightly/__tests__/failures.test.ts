@@ -7,6 +7,7 @@ import { processVisitCheckout } from '@/lib/attendanceTransitions';
 import { runPersonAgreementSweep } from '@/lib/membership/personAgreementTriggers';
 import { sendProblemsDigest } from '@/lib/problems';
 import { checkAgreementFiles } from '@/lib/membership/agreementFileCheck';
+import { unsignedRequestLines } from '@/lib/membership/signingExpiry';
 import { processPostEventEmails } from '@/lib/postEventEmails';
 import { inRun, newRun } from '@/lib/finishRun';
 import { retryDueEmails } from '@/lib/emailOutbox';
@@ -34,7 +35,9 @@ jest.mock('@/lib/specTrace', () => ({ traceOnCommit: (run: () => unknown) => run
 jest.mock('@/lib/postEventEmails', () => ({ processPostEventEmails: jest.fn().mockResolvedValue({ processedEvents: 0, emailsSent: 0, failed: 0 }) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({ runPersonAgreementSweep: jest.fn() }));
 jest.mock('@/lib/problems', () => ({ sendProblemsDigest: jest.fn() }));
+jest.mock('@/lib/attendance/boardMonthlyReport', () => ({ sendBoardMonthlyReport: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/membership/agreementFileCheck', () => ({ checkAgreementFiles: jest.fn().mockResolvedValue({ checked: 0, failures: 0 }) }));
+jest.mock('@/lib/membership/signingExpiry', () => ({ unsignedRequestLines: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn() }));
 jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 
@@ -42,7 +45,7 @@ const EMAIL = 'member@example.com';
 
 function makeTx() {
     return {
-        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) },
+        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(({ data }: { data: { closedAt: Date } }) => Promise.resolve({ id: 1, closedAt: data.closedAt })) },
         visit: {
             findMany: jest.fn().mockResolvedValue([
                 { id: 7, personId: 3, departedAt: null, departedVia: null, person: { email: EMAIL, isKeyholder: false } },
@@ -105,6 +108,17 @@ describe('nightly cron failures', () => {
 
         expect(await res.json()).toMatchObject({ failed: 1, agreementFiles: null });
         expect(sendProblemsDigest).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails the run when the unsigned agreement request check throws, and says so in tonight\'s email', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(unsignedRequestLines).mockRejectedValueOnce(new Error('database unreachable'));
+        jest.mocked(sendProblemsDigest).mockClear();
+
+        await expect(GET(new Request('http://localhost/api/cron/nightly'))).rejects.toThrow('database unreachable');
+
+        expect(jest.mocked(sendProblemsDigest).mock.calls.at(-1)?.[1]).toEqual([{ text: expect.stringContaining('could not list agreement requests') }]);
     });
 
     it("sends tonight's automatic email retries before the Problems email, so a failed retry is on it", async () => {

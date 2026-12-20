@@ -68,7 +68,7 @@ async function joiner() {
 async function family() {
     const n = seq++;
     const home = await prisma.household.create({ data: { name: `${TAG} home ${n}` } });
-    await fixtureClient.orgMembership.create({ data: { householdId: home.id, status: 'NONE' } });
+    await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: home.id, status: 'NONE' } });
     await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true, isDeclaredAdult: true } });
     const adult = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: home.id, isDeclaredAdult: true } });
     return { homeId: home.id, adultId: adult.id };

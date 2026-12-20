@@ -574,6 +574,22 @@ describe('adjustProgramInventory (the one program-stock writer)', () => {
     });
 });
 
+describe('when the store-closed switch cannot be read', () => {
+    it('records the raise, alerts, and leaves it owed for the daily heal', async () => {
+        const settings = jest.mocked(prisma.boardSettings.findUnique);
+        const readsSwitch = settings.getMockImplementation();
+        settings.mockRejectedValue(new Error('connection lost'));
+        try {
+            shopify({ ProgramStockRead: [readReply(0)] });
+            expect(await changeProgramStock(program, 5, 'initial-stock', { inRequest: true })).toEqual({ recorded: true, landed: false });
+            expect(after()).toMatchObject({ carry: 5 });
+            emailed('needs a push');
+        } finally {
+            settings.mockImplementation(readsSwitch);
+        }
+    });
+});
+
 describe('while the Board has closed the store to program seats', () => {
     beforeEach(() => { db.__state.storeClosedAt = new Date(); });
 

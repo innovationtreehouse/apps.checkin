@@ -89,6 +89,15 @@ async function flaggedRecipient(to: string): Promise<boolean> {
     }
 }
 
+/** A Reply-To header, in any case, taken out of the other headers. */
+export function splitReplyTo(headers: Record<string, string> | undefined): { replyTo: string | undefined; rest: Record<string, string> | undefined } {
+    if (!headers) return { replyTo: undefined, rest: undefined };
+    const entries = Object.entries(headers);
+    const replyTo = entries.find(([name]) => name.toLowerCase() === 'reply-to')?.[1];
+    const rest = entries.filter(([name]) => name.toLowerCase() !== 'reply-to');
+    return { replyTo, rest: rest.length > 0 ? Object.fromEntries(rest) : undefined };
+}
+
 export interface DeliverOptions {
     headers?: Record<string, string>;
     /** Resend's Idempotency-Key; at most 256 characters, the same on every try of one email. */
@@ -105,7 +114,8 @@ export interface DeliverOptions {
  *
  * The From (and optional Reply-To) come from getEmailSenderIdentity(): the board
  * can override the EMAIL_FROM env value and set a Reply-To in Settings → Email.
- * `headers` go on the message as given, e.g. Auto-Submitted on an automatic reply.
+ * `headers` go on the message as given, e.g. Auto-Submitted on an automatic reply. A Reply-To among
+ * them wins over the general one, and the message carries only that one.
  */
 export async function deliverEmail(to: string, rawSubject: string, html: string, opts: DeliverOptions = {}): Promise<Delivery> {
     const { headers, idempotencyKey, logFailures = true } = opts;
@@ -136,21 +146,21 @@ export async function deliverEmail(to: string, rawSubject: string, html: string,
             }
             if (!from) {
                 const reason = 'No From address configured — set EMAIL_FROM or the From address in Settings → Email.';
-                // A missing key is reported by the config-health check; a missing sender is
-                // not, so put it on System Status > Link Status instead of dropping silently.
                 await logFailure(reason);
                 return { outcome: "failed", reason };
             }
             return { outcome: "failed", reason: "No RESEND_API_KEY configured" };
         }
 
+        const { replyTo: ownReplyTo, rest: otherHeaders } = splitReplyTo(headers);
+        const effectiveReplyTo = ownReplyTo ?? replyTo;
         const message = {
             from,
             to,
             subject,
             html,
-            ...(replyTo ? { replyTo } : {}),
-            ...(headers ? { headers } : {}),
+            ...(effectiveReplyTo ? { replyTo: effectiveReplyTo } : {}),
+            ...(otherHeaders ? { headers: otherHeaders } : {}),
         };
         const send = () => (idempotencyKey ? resend.emails.send(message, { idempotencyKey }) : resend.emails.send(message));
         await waitForSendSlot();

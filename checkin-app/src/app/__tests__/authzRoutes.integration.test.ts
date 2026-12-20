@@ -57,7 +57,7 @@ describe('Sensitive route authorization', () => {
                 household: {
                     create: {
                         name: "Test HH", line1: '1 Test St',
-                        orgMembership: { create: { status: 'ACTIVE' } },
+                        orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } },
                     },
                 },
             },

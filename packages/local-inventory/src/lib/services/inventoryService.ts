@@ -1,12 +1,13 @@
 import type { OrgItem, Prisma } from "../../generated/prisma/client";
 import { isRecordNotFoundError, type Db } from "../db/index";
+import type { InventoryChangeType } from "../db/schema";
 import type { InventoryRepository } from "../repositories/inventoryRepository";
 import { ServiceError } from "@checkin/component-kit";
 
 export type QtyChangeMeta = {
   userId: number | null;
   username?: string | null;
-  changeType: "manual" | "automatic" | "received";
+  changeType: InventoryChangeType;
   receiptId: string | null;
   // Inventory units per receipt-line unit. The delta added to the live
   // total is rawQuantity * conversionFactor; raw/factor/derived are kept

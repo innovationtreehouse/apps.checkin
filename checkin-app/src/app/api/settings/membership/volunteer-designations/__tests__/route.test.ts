@@ -39,7 +39,7 @@ const createDesignation = prisma.volunteerDesignation.create as jest.Mock;
 const findPeople = prisma.person.findMany as jest.Mock;
 
 const BOARD = 7;
-const person = (email: string, householdId: number, orgMembership: { id: number; isVolunteerFamily: boolean } | null, signedIn = true) => ({
+const person = (email: string, householdId: number, orgMembership: { id: number; status?: string; isVolunteerFamily: boolean } | null, signedIn = true) => ({
     name: "Pat Example",
     email,
     _count: { accounts: signedIn ? 1 : 0 },
@@ -125,6 +125,24 @@ describe("POST volunteer-designations — existing person", () => {
             expect.objectContaining({ householdId: 22, signInVerified: false }),
             expect.objectContaining({ householdId: 20, signInVerified: true }),
         ]);
+    });
+});
+
+describe("POST volunteer-designations — membership status", () => {
+    it.each([undefined, 20])("refuses a denied household's mark (confirmHouseholdId %s)", async (confirmHouseholdId) => {
+        findPeople.mockResolvedValue([person("pat@example.com", 20, { id: 30, status: "DENIED", isVolunteerFamily: false })]);
+        const res = await post({ email: "pat@example.com", confirmHouseholdId });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toMatch(/denied membership/);
+        expect(tx.orgMembership.update).not.toHaveBeenCalled();
+        expect(createDesignation).not.toHaveBeenCalled();
+    });
+
+    it("marks a revoked household on confirm", async () => {
+        findPeople.mockResolvedValue([person("pat@example.com", 20, { id: 30, status: "REVOKED", isVolunteerFamily: false })]);
+        const res = await post({ email: "pat@example.com", confirmHouseholdId: 20 });
+        expect(res.status).toBe(200);
+        expect(tx.orgMembership.update).toHaveBeenCalledWith({ where: { id: 30 }, data: { isVolunteerFamily: true } });
     });
 });
 

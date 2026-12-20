@@ -21,6 +21,7 @@ import { lockPersonRows, lockProcessRows } from "@/lib/lockOrder";
 import { SIGN_IN_VERIFIED_PERSON } from "@/lib/person/filters";
 import { householdCheckStarted, jsonField, reviewHoldsRejection } from "@/lib/membership/checkStanding";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
+import { rolesToFlags } from "@/lib/roles";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE, type GrantSubject, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 
 // Loaded on use: settleHouseholdBg imports review.ts, and a static import closes that cycle at load.
@@ -68,7 +69,8 @@ export class ReviewError extends ServiceError {
             | "invalid_subject"
             | "invalid_input"
             | "not_undoable"
-            | "shopify_unavailable",
+            | "shopify_unavailable"
+            | "held_step_unknown",
         message: string,
     ) {
         super(REVIEW_ERROR_STATUS[code], message, code);
@@ -99,7 +101,10 @@ export async function notifyReviewers(db: DbClient): Promise<number[]> {
 }
 
 async function loadReviewer(reviewerId: number) {
-    return prisma.person.findUnique({ where: { id: reviewerId }, select: { id: true, householdId: true, isBackgroundCheckReviewer: true, isBoardMember: true } });
+    const person = await prisma.person.findUnique({ where: { id: reviewerId }, select: { id: true, householdId: true, roles: { select: { role: true } } } });
+    if (!person) return null;
+    const { isBackgroundCheckReviewer, isBoardMember } = rolesToFlags(person.roles);
+    return { id: person.id, householdId: person.householdId, isBackgroundCheckReviewer, isBoardMember };
 }
 
 type ReviewTarget = { orgMembershipId: number | null; subjectPersonId: number | null; requestedForHouseholdId?: number | null };
@@ -401,7 +406,8 @@ async function nameSubject(tx: TxClient, reviewerId: number, processId: number, 
 /**
  * Ruling D: a reviewer's Volunteer Family tick is written on the review's requested
  * household at once, as its own audited change, and only on a review of one of that
- * household's leads. It only ever sets the status; removing it is a Board edit.
+ * household's leads. It only ever sets the status; removing it is a Board edit. A denied
+ * household's mark can't change, so the tick is skipped there and the decision still lands.
  */
 async function markVolunteerFamily(tx: TxClient, reviewerId: number, householdId: number | null, processId: number, subjectPersonId: number) {
     if (householdId === null) throw new ReviewError("invalid_input", "This background check was not requested by a household, so it cannot mark a Volunteer Family.");
@@ -409,9 +415,9 @@ async function markVolunteerFamily(tx: TxClient, reviewerId: number, householdId
     if (subject?.householdId !== householdId || !subject.isHouseholdLead) {
         throw new ReviewError("invalid_input", "Only a review of one of the household's leads can mark a Volunteer Family.");
     }
-    const membership = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true, isVolunteerFamily: true } });
+    const membership = await tx.orgMembership.findUnique({ where: { householdId }, select: { id: true, status: true, isVolunteerFamily: true } });
     if (!membership) throw new ReviewError("invalid_input", "The household this check was requested for has no membership to mark.");
-    if (membership.isVolunteerFamily) return;
+    if (membership.isVolunteerFamily || membership.status === "DENIED") return;
     await throwIfOwnHousehold(tx, reviewerId, { householdId }, { isVolunteerFamily: true });
     await tx.orgMembership.update({ where: { id: membership.id }, data: { isVolunteerFamily: true } });
     await tx.auditLog.create({

@@ -67,7 +67,7 @@ const noParams = { params: Promise.resolve({}) };
 const post = (body: unknown) =>
     POST(new NextRequest(URL_BASE, { method: 'POST', body: JSON.stringify(body) }), noParams);
 const valid = (lastName: string) => ({
-    donor: { firstName: 'Pat', lastName, companyName: null },
+    donor: { firstName: 'Pat', lastName, companyName: null, email: 'pat@example.org', noEmail: false },
     donationDate: '2026-10-01',
     lines: [{ gtin13: '0000000000017', quantity: 2, suggestedValueCents: 1500 }],
 });

@@ -190,7 +190,7 @@ describeDb("an edit queued behind another reads the row under the lock", () => {
   it("reimbursement and in-kind stay exclusive when each commits while the other waits", async () => {
     const reimbursed = await receiptIn("submitter_review");
     const toInKind = await racing([touch(reimbursed), Prisma.sql`UPDATE receipts SET needs_reimbursement = true WHERE id = ${reimbursed}`], () =>
-      receiptService.setInKind(reimbursed, { isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } }),
+      receiptService.setInKind(reimbursed, { isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } }),
     );
     expect(toInKind).toMatchObject({ status: "rejected", reason: { status: 400 } });
 

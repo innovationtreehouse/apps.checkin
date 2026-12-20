@@ -12,6 +12,7 @@ import { toolNameKey } from "@/lib/shop/toolName";
 import { classify, effectiveOffSaleAt, enrollmentClosedBy } from "@/lib/programs/saleState";
 import { membershipYearOf, nextBoundary } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
+import { BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
 
 /**
  * Integration coverage for the dev seed/macro helpers + the reset truncate-and-reseed flow
@@ -56,6 +57,10 @@ describe("dev seed-helpers (integration)", () => {
         expect(personas).toBeGreaterThanOrEqual(9);
         expect(await prisma.program.count()).toBeGreaterThanOrEqual(1);
         expect(await prisma.person.findUnique({ where: { email: "boardmember@example.com" } })).not.toBeNull();
+    });
+
+    it("leaves no household with members but no lead", async () => {
+        expect(await prisma.household.count({ where: BROKEN_HOUSEHOLD_WHERE })).toBe(0);
     });
 
     it("keys every seeded tool by its name", async () => {
@@ -214,15 +219,16 @@ describe("dev seed-helpers (integration)", () => {
         expect(household?.householdMembers.length).toBe(3);
     });
 
-    it("+ Program adds a program with two participants", async () => {
+    it("+ Program adds a program led by a person with an email, with two participants", async () => {
         const summary = await createProgram(fixtureClient);
         expect(summary).toMatch(/Test Program/);
         const program = await prisma.program.findFirst({
             where: { name: { startsWith: "Test Program" } },
-            include: { participants: true },
+            include: { participants: true, leadMentor: { select: { email: true } } },
             orderBy: { id: "desc" },
         });
         expect(program?.participants.length).toBe(2);
+        expect(program?.leadMentor.email).toBeTruthy();
     });
 
     it("+ Event adds an event with RSVPs", async () => {

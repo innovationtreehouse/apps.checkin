@@ -30,7 +30,7 @@ let boardId: number;
 async function makeApplicant(status: 'PENDING_PAYMENT' | 'PENDING_BG_REVIEW') {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG} ${Math.random()}` } });
     const lead = await fixtureClient.person.create({ data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead', householdId: hh.id, isHouseholdLead: true } });
-    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
     const now = new Date();
     const proc = await prisma.orgMembershipProcess.create({
         data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status, contractSignedAt: now, bgConsentAt: now },

@@ -81,7 +81,7 @@ describe('Shop API Integration Tests', () => {
                 email: 'common-shop-api-test@example.com',
                 name: 'Common',
                 // Volunteer member: the household holds an ACTIVE, isVolunteerFamily membership.
-                household: { create: { name: 'Test HH', orgMembership: { create: { status: 'ACTIVE', isVolunteerFamily: true } } } }
+                household: { create: { name: 'Test HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: true } } } }
             }
         });
         commonId = commonUser.id;
@@ -96,7 +96,7 @@ describe('Shop API Integration Tests', () => {
             data: {
                 email: 'certifier-shop-api-test@example.com',
                 name: 'Certifier',
-                household: { create: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } } } },
+                household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
                 toolStatuses: {
                     create: { toolId: mockToolId, level: 'MAY_CERTIFY_OTHERS' }
                 }
@@ -372,7 +372,7 @@ describe('Shop API Integration Tests', () => {
                 data: {
                     email: 'member-certifier-shop-api-test@example.com',
                     name: 'Member Certifier',
-                    household: { create: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } } } },
+                    household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
                     toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } },
                 },
             });
@@ -415,12 +415,12 @@ describe('Shop API Integration Tests', () => {
                 data: {
                     email: 'recert-certifier-shop-api-test@example.com',
                     name: 'Recert Certifier',
-                    household: { create: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } } } },
+                    household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
                     toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } },
                 },
             });
             const target = await fixtureClient.person.create({
-                data: { email: 'recert-target-shop-api-test@example.com', name: 'Recert Target', household: { create: { name: "Test HH", orgMembership: { create: { status: 'ACTIVE' } } } } },
+                data: { email: 'recert-target-shop-api-test@example.com', name: 'Recert Target', household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } } },
             });
 
             try {
@@ -483,7 +483,7 @@ describe('Shop API Integration Tests', () => {
 
         beforeAll(async () => {
             tool = await prisma.tool.create({ data: toolNameFields('Shop Test Tool Guards') });
-            const member = { orgMembership: { create: { status: 'ACTIVE' as const } } };
+            const member = { orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' as const } } };
             certA = await fixtureClient.person.create({
                 data: { email: 'guard-cert-a-shop-api-test@example.com', name: 'Cert A', household: { create: { name: 'Test HH', ...member } }, toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } } },
             });

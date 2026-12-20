@@ -182,9 +182,9 @@ jobs:
             echo "No packages/** or *-function/** change — skipping the Vitest tier."
             echo "packages=false" >> "$GITHUB_OUTPUT"
           fi
-          # The scripts' checks (dump-task-logs.sh, smoke-live-app.sh, test-affected.mjs)
-          # run when a script, its test, or this workflow changes.
-          if grep -qE '^(scripts/(test-)?(dump-task-logs|smoke-live-app)\.sh|scripts/test-affected\.mjs|scripts/test-test-affected\.sh|\.github/workflows/ci\.yml)$' <<<"$changed"; then
+          # The scripts' checks (dump-task-logs.sh, smoke-live-app.sh, test-affected.mjs,
+          # check-release-drops.mjs) run when a script, its test, or this workflow changes.
+          if grep -qE '^(scripts/(test-)?(dump-task-logs|smoke-live-app)\.sh|scripts/test-affected\.mjs|scripts/test-test-affected\.sh|scripts/check-release-drops\.mjs|scripts/test-check-release-drops\.sh|\.github/workflows/ci\.yml)$' <<<"$changed"; then
             echo "A deploy script (or this workflow) changed — running the script checks."
             echo "scripts=true" >> "$GITHUB_OUTPUT"
           else
@@ -249,6 +249,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           ref: ${{ inputs.ref }}   # empty on push/PR = default ref; the tag when called by deploy-prod
+          fetch-depth: 0   # check-route-coverage reads deleted route files from history
 
       - name: Setup Node.js
         if: needs.changes.outputs.app == 'true'
@@ -681,7 +682,7 @@ jobs:
   # test:packages / test:functions scripts.
   #
   # ubuntu-latest ships a running Docker daemon, so @checkin/pg-test-harness'
-  # testcontainers integration suites (monitoring-db, s-ingest-core) boot a
+  # testcontainers integration suites (e.g. s-ingest-core) boot a
   # throwaway Postgres and actually run here — without Docker they fail under CI
   # (and skip locally). No extra service block is
   # needed because the harness manages the container itself.
@@ -732,15 +733,11 @@ jobs:
         if: needs.changes.outputs.packages == 'true'
         run: npm ci
 
-      # prisma generate only writes clients — no database needed. These two
-      # generated clients are imported (directly or transitively) by every DB
-      # workspace under test: monitoring-db feeds the relay/watchdog functions,
-      # s-ingest-core feeds the s-read/s-replay functions.
+      # prisma generate only writes clients — no database needed. The
+      # s-ingest-core client is imported by the s-read/s-replay functions.
       - name: Generate Prisma clients
         if: needs.changes.outputs.packages == 'true'
-        run: |
-          npm run db:generate -w @checkin/s-ingest-core
-          npm run db:generate -w @checkin/monitoring-db
+        run: npm run db:generate -w @checkin/s-ingest-core
 
       # The functions bundle at deploy time (tsc --noEmit inside `build`), but
       # that build isn't in the PR gate; typecheck them here so a type error
@@ -880,6 +877,10 @@ jobs:
       - name: Run test-affected check
         if: needs.changes.outputs.scripts == 'true'
         run: bash scripts/test-test-affected.sh
+
+      - name: Run check-release-drops check
+        if: needs.changes.outputs.scripts == 'true'
+        run: bash scripts/test-check-release-drops.sh
 
       - name: Run AI-review router self-tests
         if: needs.changes.outputs.aireview == 'true'

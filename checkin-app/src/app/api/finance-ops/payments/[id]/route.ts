@@ -9,12 +9,16 @@ import { orderAttr, ordersByLegacyIds, type MirrorOrder } from "@/lib/shopifyRea
 import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
 import { walkMergeChain } from "@/lib/person/mergeChain";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { ServiceError } from "@checkin/component-kit";
+import { clearWonDispute } from "@/lib/finance/reconcile/wonDispute";
 
 /**
  * PATCH /api/finance-ops/payments/[id] — the board acknowledges or resolves one
  * reconciler-detected payment problem.
  *   acknowledge → status ACKNOWLEDGED (seen, not yet cleared).
  *   resolve     → status RESOLVED, stamped with who/when + a note.
+ *   dispute_won → a CHARGEBACK the Board records as won (note required): resolves
+ *                 it and clears the order's reversal (`clearWonDispute`).
  * Only a real session may act (mirrors the payment-plans route), never on their
  * own household's problem; every change is audit-logged.
  */
@@ -34,11 +38,15 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
             }
             const action = 'action' in body ? body.action : undefined;
             const note = 'note' in body ? body.note : undefined;
-            if (action !== 'acknowledge' && action !== 'resolve') {
-                return apiError("action must be 'acknowledge' or 'resolve'", 400);
+            if (action !== 'acknowledge' && action !== 'resolve' && action !== 'dispute_won') {
+                return apiError("action must be 'acknowledge', 'resolve' or 'dispute_won'", 400);
             }
             if (note !== undefined && note !== null && typeof note !== 'string') {
                 return apiError("note must be a string", 400);
+            }
+            const disputeNote = typeof note === 'string' ? note.trim() : '';
+            if (action === 'dispute_won' && !disputeNote) {
+                return apiError("A won dispute needs a note saying how you know it was won", 400);
             }
 
             const conflict = await exceptionConflict(id, auth.user.id, { action });
@@ -47,6 +55,11 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
             }
             if (conflict) {
                 return apiError("You cannot act on a payment problem for yourself or your own household — someone outside your household must.", 403);
+            }
+
+            if (action === 'dispute_won') {
+                await clearWonDispute(id, auth.user.id, disputeNote);
+                return NextResponse.json({ success: true });
             }
 
             const data =
@@ -82,6 +95,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
 
             return NextResponse.json({ success: true });
         } catch (error) {
+            if (error instanceof ServiceError) return apiError(error.message, error.status);
             logger.error("Failed to update payment exception:", error);
             return apiError("Failed to update payment exception", 500);
         }

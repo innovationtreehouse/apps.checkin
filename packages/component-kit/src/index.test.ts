@@ -372,15 +372,15 @@ describe("sweepOrgEvents", () => {
 
   it("reads past received ids across pages, however many followed", async () => {
     const { result, order } = run({ all: [1, 2, 3, 4, 5], received: [1, 2, 4] });
-    expect((await result).needsAlert).toBe(false);
+    await result;
     expect(order).toEqual([3, 5]);
   });
 
-  it("counts what the cap left, and alerts only if the run processed nothing", async () => {
+  it("counts what the cap left", async () => {
     const progressed = await run({ all: [1, 2, 3], limit: 1 }).result;
-    expect(progressed).toMatchObject({ unprocessed: 2, needsAlert: false });
+    expect(progressed).toMatchObject({ unprocessed: 2 });
     const stalled = await run({ all: [1, 2], limit: 1, bad: [1] }).result;
-    expect(stalled).toMatchObject({ newlyFailed: 1, unprocessed: 1, needsAlert: true });
+    expect(stalled).toMatchObject({ counts: { failed: 1 }, unprocessed: 1 });
   });
 
   it("survives an unrecorded event and an unreadable catalog", async () => {
@@ -400,11 +400,11 @@ describe("sweepOrgEvents", () => {
     });
     expect(unrecorded).toEqual([9]);
     expect(unreadable).toBe(1);
-    expect(res).toMatchObject({ unreadable: true, needsAlert: true });
+    expect(res).toMatchObject({ unreadable: true });
     expect(res.counts.failed).toBe(1);
   });
 
-  it("an unbound event source is not connected: not unreadable, and no alert", async () => {
+  it("an unbound event source is not connected: not unreadable", async () => {
     const res = await sweepOrgEvents<number>({
       limit: 10,
       readPage: async () => { throw new NotWiredError("CatalogEventSource.eventsSince"); },
@@ -414,7 +414,7 @@ describe("sweepOrgEvents", () => {
       onUnrecorded: () => {},
       onUnreadable: () => {},
     });
-    expect(res).toMatchObject({ notConnected: true, unreadable: false, needsAlert: false });
+    expect(res).toMatchObject({ notConnected: true, unreadable: false });
   });
 
   const sweepThrowing = (err: unknown) =>
@@ -429,12 +429,12 @@ describe("sweepOrgEvents", () => {
     });
 
   it("an unbound event source from another copy of the kit is not connected", async () => {
-    expect(await sweepThrowing(foreignNotWired("CatalogEventSource.eventsSince"))).toMatchObject({ notConnected: true, unreadable: false, needsAlert: false });
+    expect(await sweepThrowing(foreignNotWired("CatalogEventSource.eventsSince"))).toMatchObject({ notConnected: true, unreadable: false });
   });
 
-  it("a missing catalog database is unreadable and raises the alert, never not connected", async () => {
+  it("a missing catalog database is unreadable, never not connected", async () => {
     const missingDb = Object.assign(new Error("database does not exist"), { code: "P1003" });
-    expect(await sweepThrowing(missingDb)).toMatchObject({ notConnected: false, unreadable: true, needsAlert: true });
+    expect(await sweepThrowing(missingDb)).toMatchObject({ notConnected: false, unreadable: true });
   });
 });
 

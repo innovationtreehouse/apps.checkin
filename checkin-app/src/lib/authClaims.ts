@@ -29,7 +29,8 @@ export type ClaimSourceParticipant = {
     programsLed?: { id: number }[];
     // Any ProgramVolunteer row on an unfinished program makes this person a Program Volunteer; one is enough.
     programVolunteers?: unknown[];
-    household?: { orgMembership?: { status: OrgMembershipStatus; isVolunteerFamily?: boolean } | null } | null;
+    // householdMembers: the household's people with no age on file (one is enough).
+    household?: { orgMembership?: { status: OrgMembershipStatus; isVolunteerFamily?: boolean } | null; householdMembers?: unknown[] } | null;
     // ops-stg access gate escape hatch — a plain Person column, NOT one of the
     // PersonRole-backed flags above (sysadmin-settable only; see lib/roles.ts).
     canAccessStaging: boolean;
@@ -66,7 +67,9 @@ export function assignParticipantClaims(token: JWT, p: ClaimSourceParticipant, t
     // Derived band, never the DOB itself. Not a role, so DENIED doesn't clear
     // it — age is a fact about the person, not an authority grant.
     token.ageBand = pending ? "unknown" : ageBand(p, today);
-    token.ageStepPending = !pending && p.ageStepPending === true && token.ageBand === "unknown";
+    // Only a lead may set ages, so a non-lead is never asked for their own; their lead's notice covers them.
+    token.ageStepPending = !pending && token.ageBand === "unknown" && (p.ageStepPending === true || p.isHouseholdLead);
+    token.householdAgeMissing = !locked && p.isHouseholdLead && (p.household?.householdMembers?.length ?? 0) > 0;
     token.toolStatuses = locked ? [] : p.toolStatuses;
     token.programsLed = locked ? [] : (p.programsLed?.map((prog) => prog.id) ?? []);
     // ops-stg access gate escape hatch — forced false on DENIED, same as every role flag.

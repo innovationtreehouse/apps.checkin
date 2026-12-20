@@ -96,6 +96,7 @@ const BULK_DONATION: Decided<bulkDonation.BulkDonationConfig> = {
   capital: "port",
   quickBooksAccounts: "port",
   partAccounts: "port",
+  donorLetters: "port",
 };
 const EXPENSE: Decided<expense.ExpenseConfig> = {
   org: "port",
@@ -133,6 +134,7 @@ const INCOME: Decided<income.IncomeConfig> = {
   quickBooksAccounts: "port",
   posting: "port",
   alerts: "port",
+  orgDay: "port",
   windowDays: "setting",
   dateGraceDays: "setting",
   reconcileFrom: "setting",

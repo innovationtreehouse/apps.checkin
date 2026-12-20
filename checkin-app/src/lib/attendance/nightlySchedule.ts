@@ -15,7 +15,8 @@ function fieldIn(value: string, max: number): number | null {
     return n <= max ? n : null;
 }
 
-function isTimeZone(timeZone: string): boolean {
+/** Whether `timeZone` names an IANA zone this runtime knows. */
+export function isTimeZone(timeZone: string): boolean {
     try {
         new Intl.DateTimeFormat("en-US", { timeZone });
         return true;

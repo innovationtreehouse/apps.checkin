@@ -21,6 +21,7 @@ import { Client } from 'pg';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -40,7 +41,7 @@ async function family(opts: { leadCheck?: Date | null; otherCheck?: Date | null;
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: opts.leadCheck === undefined ? FRESH : opts.leadCheck } });
     const other = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id, lastBackgroundCheck: opts.otherCheck ?? null } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: opts.membership ?? 'NONE' } });
     return { householdId: household.id, leadId: lead.id, otherId: other.id, orgMembershipId: membership.id };
 }
 
@@ -54,19 +55,22 @@ async function application(orgMembershipId: number, status: OrgMembershipProcess
 }
 
 async function checkReview(personId: number, status: OrgMembershipProcessStatus, sentBack?: 'board reset' | 'rejector changed to approve') {
-    const p = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: personId, status, bgConsentAt: new Date() } });
+    const p = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: personId, ...applicationTracks('PERSON_BG', status), bgConsentAt: new Date() } });
     if (sentBack) await sendBack(p.id, sentBack);
     return p.id;
 }
 
 async function sendBack(reviewId: number, action: 'board reset' | 'rejector changed to approve', from: OrgMembershipProcessStatus = 'BLOCKED') {
-    await prisma.orgMembershipProcess.update({ where: { id: reviewId }, data: { status: 'PENDING_BG_REVIEW' } });
+    await fixtureClient.orgMembershipProcess.update({ where: { id: reviewId }, data: applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW') });
     await prisma.auditLog.create({ data: { actorId: 0, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: reviewId, oldData: { status: from }, newData: { status: 'PENDING_BG_REVIEW', action } } });
 }
 
-/** The wrong-person reset: the review returns to no subject, then a reviewer names `personId`. */
-async function renameSubject(reviewId: number, personId: number) {
-    await prisma.orgMembershipProcess.update({ where: { id: reviewId }, data: { status: 'PENDING_BG_REVIEW', subjectPersonId: null } });
+/**
+ * The wrong-person reset of a review `householdId` asked for: the review returns to no
+ * subject, then a reviewer names `personId`.
+ */
+async function renameSubject(reviewId: number, householdId: number, personId: number) {
+    await fixtureClient.orgMembershipProcess.update({ where: { id: reviewId }, data: { ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), requestedForHouseholdId: householdId, subjectPersonId: null } });
     await prisma.auditLog.create({ data: { actorId: 0, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId: reviewId, oldData: { status: 'BLOCKED' }, newData: { status: 'PENDING_BG_REVIEW', action: 'board reset', subjectPersonId: null } } });
     await prisma.orgMembershipProcess.update({ where: { id: reviewId }, data: { subjectPersonId: personId } });
 }
@@ -223,14 +227,14 @@ describe('settleHouseholdBg — clearing', () => {
         const f = await family();
         const elsewhere = await family();
         const reviewId = await checkReview(elsewhere.otherId, 'BLOCKED', 'board reset');
-        await renameSubject(reviewId, f.otherId);
+        await renameSubject(reviewId, elsewhere.householdId, f.otherId);
         const id = await application(f.orgMembershipId, 'PENDING_PAYMENT');
         expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
         expect((await row(id)).bgClearedAt).not.toBeNull();
     });
 
     const unnamedReview = (householdId: number) =>
-        prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: householdId, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
+        fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: householdId, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: new Date() } });
 
     it('holds the clearance while a review requested for the household names nobody yet and no lead is cleared', async () => {
         const f = await family({ leadCheck: null });
@@ -275,7 +279,7 @@ describe('settleHouseholdBg — clearing', () => {
         const id = await application(f.orgMembershipId, 'PENDING_PAYMENT');
         expect(await settleHouseholdBg(f.householdId)).toEqual([]);
 
-        await prisma.orgMembershipProcess.update({ where: { id: reviewId }, data: { status: 'ACTIVE', bgClearedAt: new Date() } });
+        await fixtureClient.orgMembershipProcess.update({ where: { id: reviewId }, data: { ...applicationTracks('PERSON_BG', 'ACTIVE'), bgClearedAt: new Date() } });
         await fixtureClient.person.update({ where: { id: f.otherId }, data: { lastBackgroundCheck: new Date() } });
         expect(await settleHouseholdBg(f.householdId)).toEqual([]);
         expect(await prisma.orgMembershipProcess.count({ where: { requestedForHouseholdId: f.householdId } })).toBe(0);
@@ -342,7 +346,7 @@ describe('settleHouseholdBg — blocking and resuming', () => {
         expect(p.status).toBe('PENDING_EXTERNAL_ACTION');
         expect(p.bgClearedAt).toBeNull();
 
-        await prisma.orgMembershipProcess.update({ where: { id: reviewId }, data: { status: 'ACTIVE', bgClearedAt: new Date() } });
+        await fixtureClient.orgMembershipProcess.update({ where: { id: reviewId }, data: { ...applicationTracks('PERSON_BG', 'ACTIVE'), bgClearedAt: new Date() } });
         await fixtureClient.person.update({ where: { id: f.otherId }, data: { lastBackgroundCheck: new Date() } });
         expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
         p = await row(id);
@@ -467,7 +471,7 @@ describe('releaseDepartedRejection', () => {
 
     it('still blocks the household the person is in now', async () => {
         const d = await departed();
-        const newMembership = await fixtureClient.orgMembership.create({ data: { householdId: d.elsewhereId, status: 'NONE' } });
+        const newMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: d.elsewhereId, status: 'NONE' } });
         const theirs = await application(newMembership.id, 'PENDING_PAYMENT');
         await releaseDepartedRejection(d.id, d.actorId, 'moved out');
         expect(await settleHouseholdBg(d.elsewhereId)).toEqual(['blocked']);
@@ -607,7 +611,7 @@ describe('a paid application its household never signed for', () => {
         await markContractSigned(f.id);
         expect((await row(f.id)).status).toBe('PENDING_BG_CLEARANCE');
 
-        await prisma.orgMembershipProcess.update({ where: { id: f.leadReviewId }, data: { status: 'ACTIVE', bgClearedAt: FRESH } });
+        await fixtureClient.orgMembershipProcess.update({ where: { id: f.leadReviewId }, data: { ...applicationTracks('PERSON_BG', 'ACTIVE'), bgClearedAt: FRESH } });
         await fixtureClient.person.update({ where: { id: f.leadId }, data: { lastBackgroundCheck: FRESH } });
         expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
         expect((await row(f.id)).status).toBe('ACTIVE');

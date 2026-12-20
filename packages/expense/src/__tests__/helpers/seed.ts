@@ -220,6 +220,8 @@ export function directory(d: {
   board?: number[];
   households?: number[][];
   nonMembers?: number[];
+  /** People with an account to sign in with; everyone else has none. */
+  withAccount?: number[];
   minors?: number[];
   unknownPeople?: number[];
   /** Merged-away person id → the survivor it resolves to. */
@@ -246,6 +248,7 @@ export function directory(d: {
     liveIds: async (ids) => new Map(ids.map((id) => [id, d.merged?.[id] ?? ((d.unknownPeople ?? []).includes(id) ? null : id)])),
     storedIdsOf: async (id) => [id, ...Object.entries(d.merged ?? {}).filter(([, to]) => to === id).map(([from]) => Number(from))],
     isOrgMember: async (id) => !(d.nonMembers ?? []).includes(id),
+    withoutAccount: async (ids) => ids.filter((id) => !(d.withAccount ?? []).includes(id)),
     isAdult: async (id) => !(d.minors ?? []).includes(id),
     searchAdults: async (_query, limit) => (d.adults ?? []).slice(0, limit),
     addNonMemberAdult: async (name, actorId) => {

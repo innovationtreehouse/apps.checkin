@@ -30,6 +30,12 @@ describe("dollarsToCents", () => {
   it("throws on Infinity", () => expect(() => dollarsToCents(Infinity)).toThrow("Invalid monetary value"));
   it("throws on NaN number", () => expect(() => dollarsToCents(NaN)).toThrow("Invalid monetary value"));
   it("rounds float-product half-cents up (1.005 → 101)", () => expect(dollarsToCents("1.005")).toBe(101));
+  it("rounds a negative half-cent away from zero, as a positive one", () => {
+    expect(dollarsToCents("-1.005")).toBe(-101);
+    expect(dollarsToCents("-0.125")).toBe(-13);
+    expect(dollarsToCents(-12.345)).toBe(-1235);
+  });
+  it("gives 0, not -0, for a negative amount under half a cent", () => expect(dollarsToCents("-0.001")).toBe(0));
   it("rounds 7.005 → 701", () => expect(dollarsToCents("7.005")).toBe(701));
   it("rounds 1.015 → 102", () => expect(dollarsToCents("1.015")).toBe(102));
 });

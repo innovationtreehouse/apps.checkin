@@ -80,7 +80,7 @@ calendar-day fields: `dateOfBirth`, `memberSince` and `confirmationDeadline`.
    names in its later phases. When it adds the instance's off-sale column, it
    names it `offSaleDate`. The column is new, so it needs no `@map`.
 3. `Program.startAt`/`endAt`/`offSaleAt` stay as they are. The restructure's
-   contract step drops them.
+   contract step drops them, in a `vX.Y.0` release.
 
 **Blast radius.** A few readers: `lib/membership/positionHolders.ts`, the instance
 backfill and its integration tests.

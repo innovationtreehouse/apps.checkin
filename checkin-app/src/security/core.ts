@@ -38,7 +38,8 @@
  *                             closed and does NOT hold it (see scopesHeld)
  *   scope = 'their_own' | 'their_households' | 'led_households'
  *           | 'their_program_participants' | 'their_administered_participants'
- *           | 'their_administered_households' | 'all_current_visitors' — per-row
+ *           | 'their_administered_households' | 'their_led_program_staff'
+ *           | 'all_current_visitors' — per-row
  *                             predicates evaluated by the handler against a
  *                             prefetched CallerContext.
  *
@@ -87,6 +88,9 @@ const SCOPES = [
     'their_administered_participants',
     // A household lead of a participant in a program the caller administers.
     'their_administered_households',
+    // Caller leads the program this staff row belongs to. Bound only on
+    // ProgramStaffCheck, so a grant of it reaches no other model's fields.
+    'their_led_program_staff',
     // Caller is a isKeyholder (global — front-desk staff). Unconditional per-row.
     'keyholders',
     'all_current_visitors',
@@ -395,6 +399,8 @@ function scopeNeeds(scope: Scope): Partial<CtxNeeds> {
             return { administeredPrograms: true };
         case 'their_administered_households':
             return { administeredPrograms: true, administeredHouseholds: true };
+        case 'their_led_program_staff':
+            return { programs: true };
         case 'all_current_visitors':
             return { activeVisitors: true };
         default:

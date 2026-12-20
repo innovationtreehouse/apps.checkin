@@ -52,8 +52,9 @@ describe('two enrollment moves on one row', () => {
         });
         personId = person.id;
         householdId = person.householdId;
+        const leaderId = (await fixtureClient.person.create({ data: { name: 'Program Leader', householdId } })).id;
         programId = (await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(TAG), enrollmentStatus: 'OPEN' },
+            data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(TAG), enrollmentStatus: 'OPEN' },
         })).id;
         await fixtureClient.programParticipant.create({
             data: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date() },
@@ -64,7 +65,7 @@ describe('two enrollment moves on one row', () => {
         await prisma.auditLog.deleteMany({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });
         await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
-        await prisma.person.delete({ where: { id: personId } });
+        await prisma.person.deleteMany({ where: { householdId } });
         await prisma.household.delete({ where: { id: householdId } });
     });
 

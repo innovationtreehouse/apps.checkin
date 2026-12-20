@@ -1,7 +1,7 @@
 // Inputs the services accept. Money in the upload and edit shapes is in dollars, as typed.
 import { z } from "zod";
 import { dollarsToCents, dollarsToCentsOrNull } from "@checkin/money";
-import { CURRENCY_CODE, DEFAULT_CURRENCY, InKindDonorSchema, MAX_LINE_QUANTITY } from "@checkin/receipt-types";
+import { CURRENCY_CODE, DEFAULT_CURRENCY, DonorEmailSchema, donorEmailRule, InKindDonorFieldsSchema, MAX_LINE_QUANTITY } from "@checkin/receipt-types";
 import { isIsoDate } from "./missingDetails";
 
 export { CURRENCY_CODE };
@@ -66,10 +66,18 @@ export const ManualDetailsSchema = z.object({
     .max(MAX_LINE_ITEMS, { message: `At most ${MAX_LINE_ITEMS} line items` }),
 });
 
-/** "I am the donor", or the donor's name. */
+/** The donor's email or the no-email box; "I am the donor" with neither uses the uploader's verified address. */
+const donorEmailChoice = { email: DonorEmailSchema.nullable().optional(), noEmail: z.boolean().optional() };
+
+/** "I am the donor", or the donor's name, each with the donor's email or the no-email box. */
 export const DonorInputSchema = z.union([
-  z.object({ self: z.literal(true) }).strict(),
-  InKindDonorSchema.extend({ companyName: InKindDonorSchema.shape.companyName.optional() }).strict(),
+  z
+    .object({ self: z.literal(true), ...donorEmailChoice })
+    .strict()
+    .refine((d) => !(d.noEmail && d.email), { path: ["email"], message: "Leave the email blank when the donor has no email" }),
+  InKindDonorFieldsSchema.extend({ companyName: InKindDonorFieldsSchema.shape.companyName.optional(), ...donorEmailChoice })
+    .strict()
+    .superRefine(donorEmailRule),
 ]);
 export type DonorInput = z.infer<typeof DonorInputSchema>;
 

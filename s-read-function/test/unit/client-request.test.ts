@@ -222,4 +222,46 @@ describe("createShopifyClient.request — exhaustion and hard failures", () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(MAX_ATTEMPTS);
   });
+
+  it("aborts a success whose body stalls and retries it", async () => {
+    // Every timer fires at once, so each attempt's deadline has passed by the time its body is read.
+    vi.stubGlobal("setTimeout", ((cb: () => void) => {
+      cb();
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as typeof setTimeout);
+    const stalledBody = (signal: AbortSignal) =>
+      ({
+        status: 200,
+        ok: true,
+        headers: { get: () => null },
+        json: () =>
+          new Promise((_resolve, reject) => {
+            if (signal.aborted) return reject(signal.reason);
+            signal.addEventListener("abort", () => reject(signal.reason));
+          }),
+      }) as unknown as Response;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async (_url: string, init: RequestInit) => stalledBody(init.signal as AbortSignal))
+      .mockResolvedValueOnce(ok({ shop: { id: "1" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(createShopifyClient(cfg).request("q")).resolves.toEqual({ shop: { id: "1" } });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws, without retrying, a success whose body is not JSON", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200,
+      ok: true,
+      headers: { get: () => null },
+      json: async () => {
+        throw new SyntaxError("Unexpected token <");
+      },
+    } as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(createShopifyClient(cfg).request("q")).rejects.toThrow("Unexpected token <");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

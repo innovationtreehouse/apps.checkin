@@ -91,8 +91,8 @@ set up.
 The stale-run reaper (`reapStaleRuns`, called at handler startup) and the per-store run
 lock are **done** (README "Operations & monitoring"). What remains is wiring the alarms in
 deployment: emit both the freshness heartbeat and watermark lag as CloudWatch metrics,
-alarm on the **heartbeat** (not watermark lag). Full design — including why heartbeat over
-watermark lag — in [MONITORING-PRD.md](MONITORING-PRD.md) §4.1. No auto-reprojection; a dead
+alarm on the **heartbeat** (not watermark lag; README "Operations & monitoring" says why).
+No auto-reprojection; a dead
 run self-heals on the next scheduled run.
 
 ---

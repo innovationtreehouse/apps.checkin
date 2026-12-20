@@ -97,7 +97,7 @@ describe("attest on a PERSON_BG", () => {
         { movedTo = {}, attestations = [] }: { movedTo?: Record<number, number>; attestations?: { reviewerId: number; result: string; reviewer: { householdId: number } }[] } = {},
     ) {
         db.person.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) =>
-            where.id in people ? { id: where.id, householdId: people[where.id], isBackgroundCheckReviewer: true, isBoardMember: false } : null);
+            where.id in people ? { id: where.id, householdId: people[where.id], roles: [{ role: "BG_REVIEWER" }] } : null);
         db.orgMembershipProcess.findUnique.mockResolvedValue({ orgMembershipId: null, subjectPersonId, requestedForHouseholdId: null });
         const attestation = jest.fn();
         const tx = {

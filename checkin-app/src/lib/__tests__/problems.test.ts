@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 import { ServiceError } from "@checkin/component-kit";
-import { getCronJobStatuses } from "@/lib/cronRuns";
+import { cronScheduleProblems, getCronJobStatuses, unscheduledCronRoutes } from "@/lib/cronRuns";
 import { logBackendError } from "@/lib/logger";
 import type { TemplateCtx } from "@/lib/email-templates/registry";
 import { sendTemplated } from "@/lib/email-templates/send";
@@ -22,7 +22,7 @@ jest.mock("@/lib/prisma", () => ({
         },
     }),
 }));
-jest.mock("@/lib/cronRuns", () => ({ getCronJobStatuses: jest.fn() }));
+jest.mock("@/lib/cronRuns", () => ({ getCronJobStatuses: jest.fn(), cronScheduleProblems: jest.fn(() => []), unscheduledCronRoutes: jest.fn(() => []) }));
 jest.mock("@/lib/email-templates/send", () => ({ sendTemplated: jest.fn() }));
 jest.mock("@/lib/logger", () => ({ ...jest.requireActual("@/lib/logger"), logBackendError: jest.fn() }));
 jest.mock("@checkin/receipt", () => ({ stuckItems: jest.fn(), problemNotices: jest.fn(), retryStuckItem: jest.fn(), dismissStuckItem: jest.fn() }));
@@ -935,11 +935,35 @@ describe("sendProblemsDigest", () => {
     it("copies the Board the same night when a tonight line is marked for the Board", async () => {
         await sendProblemsDigest(NOW, [
             { text: "Nightly close could not check out visit 7, person 3" },
-            { text: "Nightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)", board: true },
+            { text: "Membership agreement request to the Rivera household sent Nov 1, 2026 has gone 30 days unsigned", board: true },
         ]);
 
         expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
-        expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3\nNightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)");
+        expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3\nMembership agreement request to the Rivera household sent Nov 1, 2026 has gone 30 days unsigned");
+    });
+
+    describe("on a second run the same night", () => {
+        beforeEach(() => {
+            findPreviousRun.mockResolvedValue({ startedAt: hoursAgo(2) });
+            currentPostingWarnings.mockResolvedValue([{ lane: "income", cause: "throttled", text: "QuickBooks throttled the income run 3 runs in a row." }]);
+        });
+
+        it("sends nothing more when it has no lines of its own", async () => {
+            await sendProblemsDigest(NOW);
+            expect(sendTemplated).not.toHaveBeenCalled();
+        });
+
+        it("sends when it found something itself", async () => {
+            await sendProblemsDigest(NOW, [{ text: "Nightly close could not check out visit 7, person 3" }]);
+            expect(digestCtx().items).toMatch(/^Nightly close could not check out visit 7, person 3/);
+        });
+    });
+
+    it("sends the next night's email after a run the night before", async () => {
+        findPreviousRun.mockResolvedValue({ startedAt: hoursAgo(24) });
+        currentPostingWarnings.mockResolvedValue([{ lane: "income", cause: "throttled", text: "QuickBooks throttled the income run 3 runs in a row." }]);
+        await sendProblemsDigest(NOW);
+        expect(digestCtx().items).toBe("QuickBooks posting: QuickBooks throttled the income run 3 runs in a row.");
     });
 
     it("emails the QuickBooks posting warnings in force, whichever run went first", async () => {
@@ -1050,6 +1074,31 @@ describe("sendProblemsDigest", () => {
         await sendProblemsDigest(NOW);
 
         expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
+    });
+
+    it("sends a scheduled job that has never run once it is late", async () => {
+        jest.mocked(getCronJobStatuses).mockResolvedValue([{ job: "qbo-posting", lastSuccessAt: null, stale: true }]);
+
+        await sendProblemsDigest(NOW);
+
+        expect(digestCtx().items).toBe("Scheduled job qbo-posting: has never run");
+    });
+
+    it("sends the lines about the job schedules themselves", async () => {
+        jest.mocked(cronScheduleProblems).mockReturnValueOnce(["Scheduled job bg-settle: CRON_SCHEDULES schedules it but there is no such route"]);
+
+        await sendProblemsDigest(NOW);
+
+        expect(digestCtx().items).toBe("Scheduled job bg-settle: CRON_SCHEDULES schedules it but there is no such route");
+    });
+
+    it("lists a route with no schedule on the page only, so it alone sends no email", async () => {
+        const line = "Scheduled job post-event: has a route but no schedule in CRON_SCHEDULES";
+        jest.mocked(unscheduledCronRoutes).mockReturnValueOnce([line]);
+
+        await sendProblemsDigest(NOW);
+        expect(sendTemplated).not.toHaveBeenCalled();
+        expect((await getProblems(NOW, { forPage: true })).notices).toContainEqual({ text: line, href: null });
     });
 
     it("counts a job that has not run on time", async () => {
@@ -1184,6 +1233,17 @@ describe("sendProblemsDigest", () => {
             expect(findPreviousRun).toHaveBeenCalledWith(expect.objectContaining({ where: { job: "nightly", startedAt: { lt: runStartedAt } } }));
             expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: previousStart, lte: runStartedAt }, OR: NOT_WRITTEN_RESOLVED } });
             expect(digestCtx().items).toBe("Emails failed to send: 2 since the last daily email");
+        });
+
+        it("counts from the first run of the previous night when a second run that night sent no email", async () => {
+            const firstRun = hoursAgo(26);
+            findPreviousRun.mockResolvedValueOnce({ startedAt: hoursAgo(24) }).mockResolvedValueOnce({ startedAt: firstRun });
+            windowFailures(1);
+
+            await sendProblemsDigest(NOW, [], runStartedAt);
+
+            expect(findPreviousRun).toHaveBeenLastCalledWith(expect.objectContaining({ where: { job: "nightly", startedAt: { gte: hoursAgo(36), lte: hoursAgo(24) } } }));
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: firstRun, lte: runStartedAt }, OR: NOT_WRITTEN_RESOLVED } });
         });
 
         it("counts the day before this run when no earlier nightly run is recorded", async () => {

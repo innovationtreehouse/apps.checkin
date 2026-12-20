@@ -20,6 +20,7 @@ import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock("@/lib/email", () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -87,13 +88,13 @@ async function mirrorOrder(opts: {
 async function applicant(email: string, status: "PENDING_PAYMENT" | "ACTIVE", shopifyOrderId?: string) {
     const hh = await prisma.household.create({ data: { name: `HH ${TAG} ${email}` } });
     await fixtureClient.person.create({ data: { email, name: `Lead ${email}`, isHouseholdLead: true, householdId: hh.id } });
-    const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: status === "ACTIVE" ? "ACTIVE" : "NONE" } });
-    const proc = await prisma.orgMembershipProcess.create({
+    const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: status === "ACTIVE" ? "ACTIVE" : "NONE" } });
+    const proc = await fixtureClient.orgMembershipProcess.create({
         data: {
             orgMembershipId: m.id,
             kind: "INITIAL",
             membershipYear: TEST_MEMBERSHIP_YEAR,
-            status,
+            ...applicationTracks("INITIAL", status),
             contractSignedAt: new Date(),
             bgClearedAt: new Date(),
             shopifyOrderId: shopifyOrderId ?? null,
@@ -108,8 +109,9 @@ async function enrollment(email: string) {
     const hh = await prisma.household.create({ data: { name: `HH ${TAG} ${email}` } });
     const person = await fixtureClient.person.create({ data: { email, name: `Lead ${email}`, isHouseholdLead: true, householdId: hh.id } });
     const variantId = `variant-${email}`;
+    const leader = await fixtureClient.person.create({ data: { name: `Leader ${email}`, household: { create: { name: `HH ${TAG} leader ${email}` } } } });
     const program = await prisma.program.create({
-        data: { appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG} ${email}`), startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
+        data: { leadMentorId: leader.id, appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG} ${email}`), startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
     });
     await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: person.id, status: "PENDING" } });
     return { programId: program.id, personId: person.id, variantId, checkoutSig: signCheckout(program.id, [person.id], hh.id) };

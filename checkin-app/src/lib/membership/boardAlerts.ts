@@ -93,7 +93,7 @@ const EXCEPTION_BLURB: Record<string, string> = {
     CHARGEBACK: "a chargeback/dispute was filed against an active membership/enrollment's payment",
     CANCELLED: "an active membership/enrollment's order was cancelled",
     REVERSED_BEFORE_ACTIVATION: "a payment was refunded/cancelled before the family was activated",
-    AMOUNT_MISMATCH: "a payment does not cover the expected membership fee/price",
+    AMOUNT_MISMATCH: "a paid order does not pay for what the app holds against it: its membership item was dropped, or it pays for fewer program seats than the people holding or waiting on them",
     DISCOUNT_UNAUTHORIZED: "an order used a discount its household isn't entitled to (the volunteer code on a non-volunteer membership, or a program member code from another household or an unsettled one)",
     ACTIVE_WITHOUT_PAYMENT: "a membership/enrollment is active with no matching payment on file",
     DENIED_HOUSEHOLD_ACTIVITY: "a household the board denied needs the board: something reached it after the denial (a payment, an approval or an application) and its status was not changed, or, where a program is named, one of its members is enrolled in, volunteers on or leads that program — remove that by hand once the program's leaders know",

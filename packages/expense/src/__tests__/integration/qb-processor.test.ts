@@ -20,7 +20,15 @@ const inv = vi.hoisted(() => ({
   getItemNames: vi.fn(),
 }));
 
+const engine = vi.hoisted(() => ({ real: undefined as undefined | typeof import("../../lib/workflow-engine").advanceWorkflowInTx }));
+vi.mock("../../lib/workflow-engine", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../../lib/workflow-engine")>();
+  engine.real = mod.advanceWorkflowInTx;
+  return { ...mod, advanceWorkflowInTx: vi.fn(mod.advanceWorkflowInTx) };
+});
+
 import { checkAndProcessExpense, recoverStrandedQbExpenses } from "../../lib/expense-qb-processor";
+import { advanceWorkflowInTx } from "../../lib/workflow-engine";
 import { retryStuckItem, stuckItems } from "../../stuckItems";
 import { resubmitHeldExpense, setHeldLineAccount } from "../../services/holdService";
 
@@ -98,6 +106,41 @@ describeDb("checkAndProcessExpense — negative / hold paths", () => {
     expect(holds).toHaveLength(1);
     expect(holds[0]).toMatchObject({ reason: "NO_MATCH", status: "PENDING", lineItemId: li });
     expect(await eventsFor(id)).toHaveLength(0);
+  });
+
+  it("a failed move to qb_on_hold rolls the holds back with it", async () => {
+    const id = await seedExpense({ state: "qb_pending" });
+    const li = await seedLineItem(id, { partNumber: "PN-1", totalPriceCents: 100 });
+    catalogResolvesAll({ [li]: "0000000000017" });
+    await signAllLines(id);
+    vi.mocked(advanceWorkflowInTx).mockImplementation(async (tx, opts) => {
+      if (opts.event === "holdsCreated") throw new Error("state write failed");
+      return engine.real!(tx, opts);
+    });
+
+    try {
+      await checkAndProcessExpense(ORG, id);
+    } finally {
+      vi.mocked(advanceWorkflowInTx).mockImplementation(engine.real!);
+    }
+
+    expect(await holdsFor(id)).toHaveLength(0);
+    expect(await db.expense.findUniqueOrThrow({ where: { id } })).toMatchObject({ state: "qb_error", qbLastError: "state write failed" });
+    expect(await db.expenseAuditLog.count({ where: { expenseId: id, action: "qb_holds_created" } })).toBe(0);
+  });
+
+  it("a second run of a held expense creates no new holds and no second move", async () => {
+    const id = await seedExpense({ state: "qb_pending" });
+    const li = await seedLineItem(id, { partNumber: "PN-1", totalPriceCents: 100 });
+    catalogResolvesAll({ [li]: "0000000000017" });
+    await signAllLines(id);
+
+    await checkAndProcessExpense(ORG, id);
+    await checkAndProcessExpense(ORG, id);
+
+    expect(await stateOf(id)).toBe("qb_on_hold");
+    expect(await holdsFor(id)).toHaveLength(1);
+    expect(await db.expenseAuditLog.count({ where: { expenseId: id, action: "qb_holds_created" } })).toBe(1);
   });
 
   it("creates a NO_PART_NUMBER hold for an unmapped manual line item", async () => {

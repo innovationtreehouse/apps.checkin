@@ -31,6 +31,7 @@ import { getOrg, sessionUser } from "@/lib/components/host";
 import { householdOf } from "@/lib/components/ports";
 import { householdWithMembership, IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { parsePersonName } from "@/lib/person/name";
+import { peopleWithoutAccount } from "@/lib/person/filters";
 import { config } from "@/lib/config";
 import { receiptFileStore } from "@/lib/receipt/fileStore";
 import { gmailAccessToken } from "@/lib/receipt/gmailToken";
@@ -54,19 +55,26 @@ async function purchaseOutcomes(receiptIds: string[]): Promise<Map<string, Purch
 /**
  * The signed-in person as a receipt principal; null for any session checkin refuses or one
  * that names no Person. Names and adulthood come from the Person row: the uploader's
- * names fill "I am the donor", and only an adult may ask to be reimbursed.
+ * names, and their email once a sign-in has verified it, fill "I am the donor", and only an
+ * adult may ask to be reimbursed.
  */
 async function getPrincipal(): Promise<ReceiptPrincipal | null> {
   const user = await sessionUser();
   if (!user) return null;
-  const [{ default: prisma }, { isKnownAdult }, { orgToday }] = await Promise.all([import("@/lib/prisma"), import("@/lib/programAge"), import("@/lib/appSettings")]);
+  const [{ default: prisma }, { isKnownAdult }, { orgToday }, { isSignInVerified }] = await Promise.all([
+    import("@/lib/prisma"),
+    import("@/lib/programAge"),
+    import("@/lib/appSettings"),
+    import("@/lib/person/filters"),
+  ]);
   const person = await prisma.person.findFirst({
     where: { id: user.id },
-    select: { name: true, dateOfBirth: true, isDeclaredAdult: true },
+    select: { name: true, dateOfBirth: true, isDeclaredAdult: true, email: true, _count: { select: { accounts: true } } },
   });
   if (!person) return null;
   return {
     ...toPrincipal(user.id, person.name, isKnownAdult(person, await orgToday())),
+    email: isSignInVerified(person) ? person.email : null,
     isBoardMember: user.isBoardMember === true,
     addsPeople: user.isFinance === true || user.isOperations === true || user.isBoardMember === true,
   };
@@ -175,15 +183,6 @@ async function reimburseeById(personId: number): Promise<(ReimburseeOption & { i
   return person && { id: person.id, name: person.name, isAdult: isKnownAdult(person, await orgToday()) };
 }
 
-/** Whether a live person has an account to sign in with. */
-async function reimburseesWithoutAccount(personIds: number[]): Promise<number[]> {
-  if (personIds.length === 0) return [];
-  const [{ default: prisma }, { SIGN_IN_VERIFIED_PERSON }] = await Promise.all([import("@/lib/prisma"), import("@/lib/person/filters")]);
-  const withAccount = await prisma.person.findMany({ where: { id: { in: personIds }, ...SIGN_IN_VERIFIED_PERSON }, select: { id: true } });
-  const signsIn = new Set(withAccount.map((p) => p.id));
-  return personIds.filter((id) => !signsIn.has(id));
-}
-
 async function addNonMemberReimbursee(name: string, actorId: number): Promise<ReimburseeOption> {
   const [{ default: prisma }, { addNonMemberAdult }] = await Promise.all([import("@/lib/prisma"), import("@/lib/person/ownHousehold")]);
   return addNonMemberAdult(prisma, name, actorId);
@@ -267,6 +266,12 @@ async function orgDay(at: Date): Promise<string> {
   return formatDate(at, { timeZone: await resolveDisplayTimezone(), dateStyle: "medium" });
 }
 
+/** Today in the org's display time zone, as YYYY-MM-DD. */
+async function orgTodayIso(): Promise<string> {
+  const { orgToday } = await import("@/lib/appSettings");
+  return (await orgToday()).toISOString().slice(0, 10);
+}
+
 export function configureRuntime(): void {
   configureReceipt({
     auth: { getPrincipal },
@@ -276,8 +281,8 @@ export function configureRuntime(): void {
     people: { submitterByEmail, rememberMailAlias },
     personNames: { namesOf: personNames },
     problemDismissals: { withoutDismissed },
-    orgDates: { day: orgDay },
-    reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: reimburseesWithoutAccount, addNonMemberAdult: addNonMemberReimbursee },
+    orgDates: { day: orgDay, today: orgTodayIso },
+    reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: peopleWithoutAccount, addNonMemberAdult: addNonMemberReimbursee },
     alerts,
     mailbox: receiptMailbox(),
     // Matches the mail-raw/ lifecycle rule on each environment's receipt bucket: 90 days in prod, 30 in dev and staging.

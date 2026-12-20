@@ -4,7 +4,8 @@ import { withAuth } from "@/lib/auth";
 import { ApiResponseError, handler } from "@/security/handler";
 import type { AuthenticatedUser } from "@/types/auth";
 import prisma from "@/lib/prisma";
-import { sendNotification } from "@/lib/notifications";
+import { enqueueNewProgramLeader } from "@/lib/changeNotices";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { createClaimantProduct, createShopifySingleVariantProgram, programProductHandle } from "@/lib/shopify/products";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
@@ -30,8 +31,9 @@ import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTri
 import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
-import { copyPriceRefusal, copyVolunteers, countLapsedChecks, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
+import { copyPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { parseDateOnly } from "@/lib/time";
 
 
 // Public catalog projection: every Program column whose `/// @sensitivity:` tier
@@ -158,6 +160,8 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
 const STALE_PRICE_KEYS_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
 
 const CREATED_BUT_UNFINISHED = "Program created, but finishing its setup failed. Run Sync to Shopify to link its store products.";
+// Sync to Shopify refuses a program whose store products are already linked.
+const LINKED_BUT_UNFINISHED = "Program created and linked to its store products, but finishing its setup failed, so it may show as sold out. Check System Status > Link Status.";
 
 // Creating a program names its lead, and only the Board assigns one. With
 // `copyFromProgramId` it copies that program's announce opt-in and volunteers too.
@@ -225,9 +229,9 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         if (!endAt) {
             return apiError("End date is required", 400);
         }
-        const startDate = new Date(startAt);
-        const endDate = new Date(endAt);
-        if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
+        const startDate = parseDateOnly(startAt);
+        const endDate = parseDateOnly(endAt);
+        if (!startDate || !endDate || isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
             return apiError("Invalid start or end date", 400);
         }
         if (startDate > endDate) {
@@ -275,7 +279,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         const basePriceCents = nonOrgMemberCents;
 
         // The row commits before any store product exists, so a create refused as a duplicate name leaves nothing in Shopify.
-        const { created: createdProgram, ackIds: copyAckIds } = await prisma.$transaction(async (tx) => {
+        const { created: createdProgram, ackIds: copyAckIds, emails } = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholdsOf(tx, [mentorId, ...copiedVolunteers.map((v) => v.personId)]);
             const created = await tx.program.create({
                 data: {
@@ -304,12 +308,14 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
                 newData: copySource ? { ...created, copiedFromProgramId: copySource.id } : created
             });
             const ackIds = await copyVolunteers(tx, created.id, copiedVolunteers, auth.user.id, body.acknowledgeCheck === true, today);
-            return { created, ackIds };
+            const emails = [...await enqueueNewProgramLeader(tx, created), ...await enqueueCopiedCoreVolunteers(tx, created, copiedVolunteers)];
+            return { created, ackIds, emails };
         });
         newProgram = createdProgram;
         await openPersonAgreementOnEngage(mentorId);
         for (const v of copiedVolunteers) await openPersonAgreementOnEngage(v.personId);
         for (const ackId of copyAckIds) await emailAfterAssignment([ackId], auth.user.id);
+        await deliverOutbox(emails);
 
         // Stable handles, so a Sync to Shopify run after a failure here finds these products instead of minting twice.
         if (basePriceCents && basePriceCents > 0) {
@@ -330,10 +336,6 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
                     return updated;
                 });
             }
-        }
-
-        if (newProgram.leadMentorId) {
-            await sendNotification(newProgram.leadMentorId, 'PROGRAM_ASSIGNMENT', { programName: newProgram.name, programId: newProgram.id });
         }
 
         // A new capped variant starts sold out (0 available); lift it to capacity.
@@ -360,7 +362,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
     } catch (error: unknown) {
         if (newProgram) {
             await logBackendError(error, `POST /api/programs: program ${newProgram.id} created, a later step failed`);
-            return NextResponse.json({ success: true, program: newProgram, warning: CREATED_BUT_UNFINISHED });
+            return NextResponse.json({ success: true, program: newProgram, warning: newProgram.shopifyVariantId && newProgram.claimantShopifyVariantId ? LINKED_BUT_UNFINISHED : CREATED_BUT_UNFINISHED });
         }
         if (isProgramNameTaken(error)) return apiError(PROGRAM_NAME_TAKEN, 409);
         if (error instanceof ServiceError) return apiError(error.message, error.status);

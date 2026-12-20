@@ -97,6 +97,12 @@ function keepsAgeOnFile(age: ReturnType<typeof normalizeAdultDob>, onFile: AgeOn
     return age;
 }
 
+/** The age write for a new person, refused when it gives them no age. */
+function givesAge(age: ReturnType<typeof normalizeAdultDob>, field: string) {
+    if (leavesAgeUnknown(age)) throw new IntakeError("age_required", AGE_REQUIRED_REFUSAL, [field]);
+    return age;
+}
+
 async function loadUserWithHousehold(userId: number) {
     return prisma.person.findUnique({
         where: { id: userId },
@@ -489,7 +495,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     const created = await createPersonInHousehold(tx, householdId, {
                         name: newSpName,
                         ...(sp.email && { email: sp.email.toLowerCase() }),
-                        ...normalizeAdultDob(sp.dob, today, sp.over25),
+                        ...givesAge(normalizeAdultDob(sp.dob, today, sp.over25), "secondaryParent"),
                         allergies: sp.allergies ?? null,
                     });
                     await addLead(tx, created.id);
@@ -530,7 +536,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     await createPersonInHousehold(tx, householdId, {
                         name: newChildName,
                         ...(child.email && { email: child.email.toLowerCase() }),
-                        ...normalizeAdultDob(child.dob, today),
+                        ...givesAge(normalizeAdultDob(child.dob, today), "children"),
                         allergies: child.allergies ?? null,
                     });
                 }

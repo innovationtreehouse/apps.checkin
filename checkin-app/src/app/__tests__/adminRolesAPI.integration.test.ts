@@ -24,7 +24,8 @@ import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
 import { markContractSigned } from '@/lib/membership/external';
 import { currentKvaVersion } from '@/lib/membership/keyVolunteerProcess';
 import { getServerSession } from 'next-auth/next';
-import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 /** Does this person hold OPERATIONS in the table? isOperations has no Person column. */
 async function hasOperationsRow(personId: number): Promise<boolean> {
@@ -72,7 +73,7 @@ describe('Admin Roles API Integration Tests', () => {
         const processIds = (await prisma.orgMembershipProcess.findMany({ where: { subjectPersonId: { in: ids } }, select: { id: true } })).map((p) => p.id);
         await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: ids } }, { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } }] } });
         await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
-        await prisma.person.deleteMany({ where: { id: { in: ids } } });
+        await deletePeopleWithDependents(fixtureClient, { id: { in: ids } });
     }
 
     beforeAll(async () => {
@@ -256,7 +257,7 @@ describe('Admin Roles API Integration Tests', () => {
 
         afterAll(async () => {
             await prisma.auditLog.deleteMany({ where: { actorId: { in: [boardActorId, board2Id] } } });
-            await prisma.person.deleteMany({ where: { id: { in: [boardActorId, board2Id] } } });
+            await deletePeopleWithDependents(fixtureClient, { id: { in: [boardActorId, board2Id] } });
         });
 
         it('board grants isSysadmin on a target -> 200 (reverses the old board-cannot-touch-sysadmin guard)', async () => {
@@ -354,7 +355,7 @@ describe('Admin Roles API Integration Tests', () => {
         afterAll(async () => {
             await deleteProcessesWithDependents(fixtureClient, { where: { subjectPersonId: plainTargetId } });
             await prisma.auditLog.deleteMany({ where: { affectedEntityId: plainTargetId } });
-            await prisma.person.deleteMany({ where: { id: plainTargetId } });
+            await deletePeopleWithDependents(fixtureClient, { id: plainTargetId });
         });
 
         it('sysadmin-only adds board -> 200', async () => {
@@ -394,7 +395,7 @@ describe('Admin Roles API Integration Tests', () => {
             });
             deniedPersonId = person.id;
             deniedHouseholdId = person.householdId;
-            await fixtureClient.orgMembership.create({ data: { householdId: deniedHouseholdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: deniedHouseholdId, status: 'DENIED' } });
         });
 
         afterAll(async () => {
@@ -402,7 +403,7 @@ describe('Admin Roles API Integration Tests', () => {
             await deleteProcessesWithDependents(fixtureClient, { where: { subjectPersonId: deniedPersonId } });
             await prisma.auditLog.deleteMany({ where: { affectedEntityId: deniedPersonId } });
             await deleteMembershipsWithDependents(fixtureClient, { householdId: deniedHouseholdId });
-            await prisma.person.deleteMany({ where: { id: deniedPersonId } });
+            await deletePeopleWithDependents(fixtureClient, { id: deniedPersonId });
         });
 
         it('refuses the grant (409) and writes neither the PersonRole row nor the mirror', async () => {
@@ -463,7 +464,7 @@ describe('Admin Roles API Integration Tests', () => {
             const processIds = (await prisma.orgMembershipProcess.findMany({ where: { subjectPersonId: kvTargetId }, select: { id: true } })).map((p) => p.id);
             await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: kvBoardId }, { affectedEntityId: { in: [kvTargetId, ...processIds] } }] } });
             await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
-            await prisma.person.deleteMany({ where: { id: { in: [kvBoardId, kvTargetId] } } });
+            await deletePeopleWithDependents(fixtureClient, { id: { in: [kvBoardId, kvTargetId] } });
         });
 
         const openKva = () => prisma.orgMembershipProcess.findFirst({
@@ -543,8 +544,8 @@ describe('Admin Roles API Integration Tests', () => {
             // Signed already, so the re-grant opens nothing; open one by hand at a newer version.
             expect((await PATCH(patchReq({ targetUserId: kvTargetId, isKeyVolunteer: true }))).status).toBe(200);
             expect(await openKva()).toBeNull();
-            const opened = await prisma.orgMembershipProcess.create({
-                data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvTargetId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: 99 },
+            const opened = await fixtureClient.orgMembershipProcess.create({
+                data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: kvTargetId, ...applicationTracks('KEY_VOLUNTEER_AGREEMENT', 'PENDING_EXTERNAL_ACTION'), agreementVersion: 99 },
             });
 
             const res = await PATCH(patchReq({ targetUserId: kvTargetId, isKeyVolunteer: false }));
@@ -578,7 +579,7 @@ describe('Admin Roles API Integration Tests', () => {
 
         afterAll(async () => {
             await prisma.auditLog.deleteMany({ where: { actorId: { in: [stagingTargetId, stagingBoardActorId] } } });
-            await prisma.person.deleteMany({ where: { id: { in: [stagingTargetId, stagingBoardActorId] } } });
+            await deletePeopleWithDependents(fixtureClient, { id: { in: [stagingTargetId, stagingBoardActorId] } });
         });
 
         it('a board member (non-sysadmin) cannot set canAccessStaging -> 403, target unchanged', async () => {
@@ -707,7 +708,7 @@ describe('Admin Roles API Integration Tests', () => {
             const ids = [boardSelfId, sysadminSelfId, spouseId, outsiderId].filter((id) => id !== undefined);
             if (ids.length === 0) return;
             await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: ids } }, { affectedEntityId: { in: ids } }] } });
-            await prisma.person.deleteMany({ where: { id: { in: ids } } });
+            await deletePeopleWithDependents(fixtureClient, { id: { in: ids } });
             if (householdId !== undefined) await prisma.household.deleteMany({ where: { id: householdId } });
         });
 
@@ -796,7 +797,7 @@ describe('Admin Roles API Integration Tests', () => {
             const ids = [loneBoardId, staleBoardId].filter((id) => id !== undefined);
             if (ids.length === 0) return;
             await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
-            await prisma.person.deleteMany({ where: { id: { in: ids } } });
+            await deletePeopleWithDependents(fixtureClient, { id: { in: ids } });
         });
 
         it('removing the last board member -> 409, board membership unchanged', async () => {
@@ -849,7 +850,7 @@ describe('Admin Roles API Integration Tests', () => {
             const ids = [raceAId, raceBId].filter((id) => id !== undefined);
             if (ids.length === 0) return;
             await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
-            await prisma.person.deleteMany({ where: { id: { in: ids } } });
+            await deletePeopleWithDependents(fixtureClient, { id: { in: ids } });
         });
 
         it('two concurrent cross-removals with count==2 -> exactly one 200 and one 409; final count is 1', async () => {
@@ -932,7 +933,7 @@ describe('Admin Roles API Integration Tests', () => {
                 // OPERATIONS has no column to backfill from.
                 expect(await prisma.personRole.count({ where: { role: 'OPERATIONS', personId: { in: [both.id, keyholderOnly.id, nobody.id] } } })).toBe(0);
             } finally {
-                await prisma.person.deleteMany({ where: { id: { in: [both.id, keyholderOnly.id, nobody.id] } } });
+                await deletePeopleWithDependents(fixtureClient, { id: { in: [both.id, keyholderOnly.id, nobody.id] } });
             }
         });
     });

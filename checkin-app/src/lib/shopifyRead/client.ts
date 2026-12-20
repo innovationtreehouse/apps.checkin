@@ -550,6 +550,20 @@ export async function orderDisputeCounts(orderGids: string[]): Promise<Map<strin
 }
 
 /**
+ * Whether the order's disputes were all returned in full (won), by the rule
+ * `orderDisputeCounts` uses: false while one is open or lost, or when no return is
+ * synced yet; null when the mirror is not connected.
+ */
+export async function orderDisputesReturned(orderGid: string): Promise<boolean | null> {
+    const db = await getClient();
+    if (!db) return null;
+    const returns = await db.shopBalanceTransaction.count({
+        where: { orderGid, AND: [apiSource()], type: { in: ["DISPUTE_REVERSAL", "CHARGEBACK_HOLD_RELEASE"] } },
+    });
+    return returns > 0 && !(await orderDisputeCounts([orderGid])).has(orderGid);
+}
+
+/**
  * The smallest real (non-test) order legacy id in the mirror — the mirror's low-water mark.
  * An activation whose recorded order id sits BELOW this predates the mirror's coverage and is
  * unverifiable-by-design, not a gap. Null when the mirror holds no non-test orders (or is

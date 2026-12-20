@@ -20,6 +20,8 @@ export interface SignoffFacts {
   orgLevel: boolean;
   /** False only for a reimbursement whose known reimbursee holds no org membership. */
   reimburseeIsMember: boolean;
+  /** The reimbursee has an account to sign in with, so no Board member confirms for them. */
+  reimburseeHasAccount: boolean;
   /** A reimbursement whose reimbursee is not named yet: nobody signs or approves it until they are. */
   reimburseeUnknown: boolean;
   finance: number[];
@@ -194,7 +196,7 @@ export function missingSeats(facts: SignoffFacts, filled: FilledSeat[]): Seat[] 
 /**
  * Seats nobody independent is left to sign: no eligible signer and no Board member who could
  * stand in under the same conflict, step and household rules. The submitter seat is held only
- * when neither the person reimbursed nor any Board member on their behalf may fill it. Such a
+ * when neither the person reimbursed nor, for one with no account, any Board member may fill it. Such a
  * line is held, and shows in the finance queue as a held signer.
  */
 export function blockedSeats(facts: SignoffFacts, filled: FilledSeat[]): Seat[] {
@@ -228,8 +230,8 @@ function orderRefusal(facts: SignoffFacts, filled: FilledSeat[], seat: Seat): st
 
 /**
  * Why `signerUserId` may not fill the submitter seat, or null. The person reimbursed signs it;
- * otherwise a Board member without a conflict signs on their behalf, and takes no other step on
- * the expense. Either way nobody in the signer's household holds another seat on it.
+ * a Board member without a conflict signs on behalf of one with no account, and takes no other
+ * step on the expense. Either way nobody in the signer's household holds another seat on it.
  */
 export function submitterSeatRefusal(facts: SignoffFacts, filled: FilledSeat[], signerUserId: number): string | null {
   if (filled.some((f) => f.seat === "SUBMITTER")) return "seat SUBMITTER is already filled";
@@ -237,6 +239,7 @@ export function submitterSeatRefusal(facts: SignoffFacts, filled: FilledSeat[], 
   if (facts.kind === "card_charge") return "a card charge takes no submitter seat";
   if (signerUserId !== facts.reimburseeId) {
     if (!facts.board.includes(signerUserId)) return "only the person reimbursed, or a Board member on their behalf, fills the submitter seat";
+    if (facts.reimburseeHasAccount) return "a Board member confirms only for a reimbursee with no account";
     if (facts.conflicted.includes(signerUserId)) return "signer is the submitter, the reimbursee, or in their household";
     if (otherStepSigners(facts, "SUBMITTER").has(signerUserId)) return "signer already signs another step on this expense";
   }
@@ -331,10 +334,20 @@ export function approvableByCallerWhere(me: number, household: number[], buckets
       { OR: [{ needsReimbursement: false, reimburseePersonId: null }, { reimburseePersonId: { notIn: mine } }] },
       // A reimbursement line is approved once its submitter seat is signed.
       { OR: [{ needsReimbursement: false, approvals: { some: waiting } }, { needsReimbursement: true, approvals: { some: { ...waiting, lineItem: { signoffs: { some: { seat: "SUBMITTER" } } } } } }] },
-      // `me` signs no seat or Board step on it, and nobody in their household signs any step.
-      { lineItems: { none: { signoffs: { some: { signerUserId: { in: mine } } } } } },
-      { approvals: { none: { status: "approved", decidedByUserId: { in: mates } } } },
-      { OR: [{ boardAuthorizedByUserId: null }, { boardAuthorizedByUserId: { notIn: mine } }] },
+      // `me` signs no seat or Board step on it, and was in no signer's household when they signed.
+      // A signature with no household recorded reads the signer's current one.
+      { lineItems: { none: { signoffs: { some: { OR: [{ signerUserId: me }, { signerHousehold: { has: me } }, { signerHousehold: { isEmpty: true }, signerUserId: { in: mates } }] } } } } },
+      { approvals: { none: { status: "approved", OR: [{ decidedByHousehold: { has: me } }, { decidedByHousehold: { isEmpty: true }, decidedByUserId: { in: mates } }] } } },
+      {
+        OR: [
+          { boardAuthorizedByUserId: null },
+          {
+            boardAuthorizedByUserId: { not: me },
+            NOT: { boardAuthorizedByHousehold: { has: me } },
+            OR: [{ boardAuthorizedByHousehold: { isEmpty: false } }, { boardAuthorizedByUserId: { notIn: mates } }],
+          },
+        ],
+      },
     ],
   };
 }

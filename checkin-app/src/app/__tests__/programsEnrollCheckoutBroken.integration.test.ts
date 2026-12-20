@@ -30,13 +30,13 @@ describe('Enroll into a priced-but-unsellable program is rejected', () => {
         const progs = await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const progIds = progs.map(p => p.id);
         await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
+        await prisma.program.deleteMany({ where: { id: { in: progIds } } });
         const members = await prisma.person.findMany({ where: { OR: [{ email: { contains: TAG } }, { programParticipants: { some: { programId: { in: progIds } } } }] }, select: { id: true, householdId: true } });
         const hhIds = [...new Set(members.map(m => m.householdId).filter((x): x is number => x != null))];
         await prisma.auditLog.deleteMany({ where: { actorId: { in: members.map(m => m.id) } } });
         await prisma.emergencyContact.deleteMany({ where: { householdId: { in: hhIds } } });
         await prisma.person.deleteMany({ where: { householdId: { in: hhIds } } });
         await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
-        await prisma.program.deleteMany({ where: { id: { in: progIds } } });
     }
 
     beforeAll(async () => {
@@ -50,15 +50,15 @@ describe('Enroll into a priced-but-unsellable program is rejected', () => {
         });
         adminId = admin.id;
         const broken = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Broken ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), nonOrgMemberPriceCents: 5000, shopifyVariantId: null },
+            data: { leadMentorId: adminId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Broken ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), nonOrgMemberPriceCents: 5000, shopifyVariantId: null },
         });
         brokenProgramId = broken.id;
         const sellable = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Sellable ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), nonOrgMemberPriceCents: 5000, shopifyVariantId: 'gid://shopify/ProductVariant/1' },
+            data: { leadMentorId: adminId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Sellable ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), nonOrgMemberPriceCents: 5000, shopifyVariantId: 'gid://shopify/ProductVariant/1' },
         });
         sellableProgramId = sellable.id;
         const zeroPriced = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Zero ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), orgMemberPriceCents: 0, nonOrgMemberPriceCents: 0, shopifyVariantId: null },
+            data: { leadMentorId: adminId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Zero ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), orgMemberPriceCents: 0, nonOrgMemberPriceCents: 0, shopifyVariantId: null },
         });
         zeroPricedProgramId = zeroPriced.id;
     });

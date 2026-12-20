@@ -13,7 +13,7 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { withCron } from '@/lib/cronAuth';
-import { CRON_STALE_AFTER_MS, getCronJobStatuses, recordCronRun } from '@/lib/cronRuns';
+import { getCronJobStatuses, recordCronRun } from '@/lib/cronRuns';
 
 const TAG = 'cron-runs-int';
 const JOB_A = `${TAG}-alpha`;
@@ -22,20 +22,26 @@ const SECRET = 'integration-cron-secret';
 
 const HOUR = 60 * 60 * 1000;
 const ago = (ms: number) => new Date(Date.now() - ms);
+/** Both jobs due daily at midnight UTC, so a success two days old is late. */
+const SCHEDULES = JSON.stringify([JOB_A, JOB_B].map((job) => ({ job, schedule: 'cron(0 0 * * ? *)', timezone: 'UTC' })));
 
-/** Statuses for this suite's jobs only — the DB may hold rows from other suites. */
-const mine = async () => (await getCronJobStatuses()).filter((s) => s.job.startsWith(TAG));
+/** Statuses for this suite's jobs that have recorded a run — the DB may hold rows from other suites. */
+const mine = async () => (await getCronJobStatuses()).filter((s) => s.job.startsWith(TAG) && (s.lastSuccessAt || s.lastError));
 
 describe('cron run ledger (real DB)', () => {
     const prevSecret = process.env.CRON_SECRET;
+    const prevSchedules = process.env.CRON_SCHEDULES;
 
     beforeAll(() => {
         process.env.CRON_SECRET = SECRET;
+        process.env.CRON_SCHEDULES = SCHEDULES;
     });
 
     afterAll(async () => {
         if (prevSecret === undefined) delete process.env.CRON_SECRET;
         else process.env.CRON_SECRET = prevSecret;
+        if (prevSchedules === undefined) delete process.env.CRON_SCHEDULES;
+        else process.env.CRON_SCHEDULES = prevSchedules;
         await prisma.cronRunLog.deleteMany({ where: { job: { startsWith: TAG } } });
     });
 
@@ -70,7 +76,7 @@ describe('cron run ledger (real DB)', () => {
             const row = await prisma.cronRunLog.findFirstOrThrow({ where: { job: JOB_A } });
             expect(row).toMatchObject({ success: false, error: 'sweep exploded' });
             // Never completed a run, so it is listed as failing rather than left off.
-            expect(await mine()).toEqual([{ job: JOB_A, lastSuccessAt: null, stale: false, lastError: 'sweep exploded', lastErrorAt: expect.any(Date) }]);
+            expect(await mine()).toEqual([{ job: JOB_A, lastSuccessAt: null, stale: true, lastError: 'sweep exploded', lastErrorAt: expect.any(Date) }]);
         } finally {
             logged.mockRestore();
         }
@@ -79,8 +85,8 @@ describe('cron run ledger (real DB)', () => {
     it('reports only the newest failure per job, and only while it is unresolved', async () => {
         await prisma.cronRunLog.createMany({
             data: [
-                // JOB_A: stale, and broken since — two failures, only the newest is reported.
-                { job: JOB_A, startedAt: ago(CRON_STALE_AFTER_MS + 5 * HOUR), finishedAt: ago(CRON_STALE_AFTER_MS + 5 * HOUR), success: true },
+                // JOB_A: late, and broken since — two failures, only the newest is reported.
+                { job: JOB_A, startedAt: ago(53 * HOUR), finishedAt: ago(53 * HOUR), success: true },
                 { job: JOB_A, startedAt: ago(3 * HOUR), finishedAt: ago(3 * HOUR), success: false, error: 'older failure' },
                 { job: JOB_A, startedAt: ago(HOUR), finishedAt: ago(HOUR), success: false, error: 'newest failure' },
                 // JOB_B: failed, then recovered — healthy, no error surfaced.

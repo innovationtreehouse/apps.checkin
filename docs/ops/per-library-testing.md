@@ -18,11 +18,22 @@ be run through the whole app counts as a boundary leak."
 | Flag | Runs | Needs |
 |---|---|---|
 | (none) | The light tier, below | Nothing |
-| `--dry-run` | Prints the plan and exits | Nothing |
+| `--dry-run` | Prints the plan and exits (exit codes below) | Nothing |
 | `--db` | Adds the library's database tier and the area's integration files | Docker, and `DATABASE_URL` set to a running Postgres |
 | `--flow` | Adds the area's flow files | Docker, or `FLOW_BASE_URL` for a server already up |
 | `--wide` | Runs related-test lists past the caps | Ask first |
 | `--all --yes` | `npm run test:all`: every suite, database containers included | Ask first |
+
+## Exit codes
+
+| Code | Means |
+|---|---|
+| 0 | Every planned step ran and passed |
+| 1 | A step failed; this wins over a skip |
+| 2 | Every step passed, but a cap skipped related files (see "Wide changes go to CI") |
+| 3 | Refused before running anything: a bad argument, a missing `DATABASE_URL` under `--db`, `--all` without `--yes`, or a `libraries.json` entry with no `WIRING` |
+
+`--dry-run` exits 2 when the run would skip files, and 0 otherwise.
 
 ## Ownership map
 
@@ -78,9 +89,11 @@ The other workspaces are **shared packages** (`money`, `gtin`, `receipt-types`,
   areas. Related tests are used only for checkin core and for checkin files that
   import a changed shared package.
 - **Wide changes go to CI.** If the related-tests search returns more than 80
-  unit files, or more than 15 integration files, the command drops those files,
-  names the count, runs the rest of the plan and exits 1. Source scanners don't
-  count toward the 80 and still run. `--wide` overrides
+  unit files, or more than 15 integration files, the command drops the related
+  files the diff did not change. It still runs the diff's own test files and the
+  source scanners, which don't count toward the 80. The `Skipped:` line, and
+  `SKIPPED` in the summary, say how many related files were dropped and how many
+  changed ones ran. `--wide` overrides
   this. The 15-file cap is checked against the `--db` timings below; the
   80-file cap is still a guess, to be set from a few core-change dry runs.
 

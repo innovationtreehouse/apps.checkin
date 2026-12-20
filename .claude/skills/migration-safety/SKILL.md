@@ -43,6 +43,11 @@ write null to, a rename of anything old code touches.
   Two PRs merged before the same published release still reach prod
   together; the follow-up PR stays unopened or in draft until the earlier
   one is in prod (`AGENTS.md` § Your own open PRs).
+- **A `DROP TABLE` or `DROP COLUMN`** (a rename's drop half included;
+  not a column the same migration adds back under the same name and type) → it
+  ships only in a `vX.Y.0` release, never a patch release. Keep its PR in
+  draft, or unmerged, until that `.0` release is being cut, and say so in the
+  PR description.
 
 ### 2. Grep every non-TS reader/writer, not just the TypeScript ones
 A schema change isn't cut over until these are all updated too — #917's own
@@ -141,6 +146,8 @@ workflow for that.
 - [ ] Destructive change, if any, is either split into a follow-up release
       (its PR unopened or in draft until the earlier one is in prod) or
       justified in the PR description as provably safe to ship together
+- [ ] A table or column drop ships in a `vX.Y.0` release: its PR waits in draft
+      or unmerged until that release is being cut
 - [ ] Non-TS readers/writers grepped to zero (scripts, VOCABULARY.md, audit
       `tableName` literals, seed.ts)
 - [ ] Any rename is hand-written SQL, not Prisma-generated DROP+ADD

@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-/** Which abandoned keyholders the nightly force-close notice and the Problems email name. */
+/** Which abandoned keyholders the nightly force-close notice names, and that the Problems email names none. */
 import type { Prisma } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 import { sendProblemsDigest } from '@/lib/problems';
@@ -29,7 +29,9 @@ jest.mock('@/lib/membership/personAgreementTriggers', () => ({
     runPersonAgreementSweep: jest.fn().mockResolvedValue({ opened: 0, failed: 0, yearStart: '' }),
 }));
 jest.mock('@/lib/problems', () => ({ sendProblemsDigest: jest.fn() }));
+jest.mock('@/lib/attendance/boardMonthlyReport', () => ({ sendBoardMonthlyReport: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/membership/agreementFileCheck', () => ({ checkAgreementFiles: jest.fn().mockResolvedValue({ checked: 0, failures: 0 }) }));
+jest.mock('@/lib/membership/signingExpiry', () => ({ unsignedRequestLines: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn() }));
 jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 
@@ -47,7 +49,7 @@ function personFindMany(args: { where: Prisma.PersonWhereInput }) {
 
 function makeTx() {
     return {
-        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) },
+        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(({ data }: { data: { closedAt: Date } }) => Promise.resolve({ id: 1, closedAt: data.closedAt })) },
         visit: {
             findMany: jest.fn().mockResolvedValue([1, 2, 3].map(id => ({
                 id: 10 + id, personId: id, departedAt: null, departedVia: null,
@@ -77,11 +79,12 @@ it('names an ACTIVE household keyholder and not a REVOKED or DENIED one', async 
     expect(/Abandoned keyholders: ([^.]*)\./.exec(notice())?.[1]).toBe('Active Keyholder');
 });
 
-it('puts the live abandoned keyholder in the Problems email by id, and still writes the audit row', async () => {
+it('records the live abandoned keyholder for the monthly report, and leaves it out of the Problems email', async () => {
     const res = await run();
 
-    expect(tonight()).toEqual([{ text: 'Nightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)', board: true }]);
+    expect(tonight()).toEqual([]);
     expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(prisma.auditLog.create).mock.calls[0][0].data.newData).toMatchObject({ keyholderVisitIds: [11] });
     expect(jest.mocked(prisma.auditLog.create).mock.calls[0][0].data.tableName).toBe('SYSTEM_NOTIFY');
     expect((await res.json()).facilityClose).toEqual({ checkedOutCount: 3, abandonedKeyholders: 1 });
 });

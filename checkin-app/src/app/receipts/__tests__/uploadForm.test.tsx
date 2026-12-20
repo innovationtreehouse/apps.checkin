@@ -224,7 +224,7 @@ describe("Marking a donation", () => {
     expect(data).toMatchObject({ needsReimbursement: false, isInKind: true, donor: { self: true } });
   });
 
-  it("holds the upload until a named donor's first and last name are filled in", async () => {
+  it("holds the upload until a named donor's name and email are filled in", async () => {
     uploadMock.mockResolvedValue({ id: "r1" });
     renderManual();
     fireEvent.click(screen.getByLabelText("This is a donation"));
@@ -232,7 +232,9 @@ describe("Marking a donation", () => {
     expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled();
     type("Donor first name", "Ada");
     type("Donor last name", "Lovelace");
+    expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled();
+    type("Donor's email", "ada@example.org");
     const data = await submittedData();
-    expect(data.donor).toEqual({ firstName: "Ada", lastName: "Lovelace", companyName: null });
+    expect(data.donor).toEqual({ firstName: "Ada", lastName: "Lovelace", companyName: null, email: "ada@example.org" });
   });
 });

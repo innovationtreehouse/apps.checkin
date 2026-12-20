@@ -1,4 +1,4 @@
-import { applicationsFor, blockedCount, householdCheckStarted, processLabel, reviewCountsToward, reviewsFor, type ProcessRow } from "../applicationRows";
+import { applicationsFor, blockedCount, householdCheckStarted, processLabel, reviewCountsToward, reviewsFor, statusColor, statusLabel, type ProcessRow } from "../applicationRows";
 
 const base: ProcessRow = {
   id: 0,
@@ -176,5 +176,18 @@ describe("blockedCount", () => {
 
   it("counts a blocked application whose rejected person has left", () => {
     expect(blockedCount([application(1, 3, { status: "BLOCKED" }), blockedReview(4)])).toBe(2);
+  });
+});
+
+describe("a paid application owed a refund", () => {
+  it("shows in plain words, in red", () => {
+    expect(statusLabel("PENDING_REFUND")).toBe("REFUND OWED");
+    expect(statusColor("PENDING_REFUND")).toBe("red");
+  });
+
+  it("leaves the other labels as they are", () => {
+    expect(statusLabel("ARCHIVED")).toBe("CLOSED");
+    expect(statusLabel("not-renewing")).toBe("Not renewing");
+    expect(statusLabel("PENDING_BG_CLEARANCE")).toBe("PENDING BG CLEARANCE");
   });
 });

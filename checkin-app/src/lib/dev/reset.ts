@@ -49,6 +49,7 @@ async function truncateAll(db: RawDb, keep: string[]): Promise<void> {
         keep,
     )) as { tablename: string }[];
     if (rows.length === 0) return;
+    // No RESTART IDENTITY: ids keep counting up across resets because QuickBooks keys use them.
     await db.$executeRawUnsafe(`TRUNCATE TABLE ${rows.map((r) => `"${r.tablename}"`).join(", ")} CASCADE`);
 }
 

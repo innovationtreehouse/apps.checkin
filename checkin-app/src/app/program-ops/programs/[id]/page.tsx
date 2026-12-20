@@ -24,7 +24,7 @@ export type ProgramDetail = {
   endAt: string;
   appliesToYear: number;
   offSaleAt: string | null;
-  leadMentorId: number | null;
+  leadMentorId: number;
   phase: string;
   enrollmentStatus: string;
   minAge: number | null;

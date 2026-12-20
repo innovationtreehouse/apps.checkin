@@ -71,6 +71,16 @@ describe("PaymentProblemsTable", () => {
         expect(screen.queryByText("Robotics Fall")).not.toBeInTheDocument();
     });
 
+    it("offers Dispute won on a chargeback only", () => {
+        const actions = { onAcknowledge: jest.fn(), onResolve: jest.fn(), onDisputeWon: jest.fn() };
+        const chargeback = { ...base, id: 2, kind: "CHARGEBACK" };
+        renderWithProviders(<PaymentProblemsTable rows={[base, chargeback]} busyId={null} actions={actions} />);
+        const buttons = screen.getAllByRole("button", { name: "Dispute won" });
+        expect(buttons).toHaveLength(1);
+        fireEvent.click(buttons[0]);
+        expect(actions.onDisputeWon).toHaveBeenCalledWith(chargeback);
+    });
+
     it("offers no details for a row with no order panel", () => {
         renderWithProviders(<PaymentProblemsTable rows={[{ ...base, shopifyOrderId: null, orderName: null, order: null, live: null }]} busyId={null} actions={null} />);
         expect(screen.queryByRole("button", { name: "Show order details" })).not.toBeInTheDocument();

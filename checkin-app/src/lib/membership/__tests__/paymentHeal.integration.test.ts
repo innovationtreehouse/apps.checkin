@@ -54,7 +54,7 @@ async function household(status: 'NONE' | 'DENIED' = 'NONE'): Promise<{ orgMembe
     const h = await prisma.household.create({ data: { name: `Family ${n} ${TAG}` } });
     householdIds.push(h.id);
     const decider = await fixtureClient.person.create({ data: { email: `finance-${n}-${TAG}@example.com`, name: 'Finance Member', isDeclaredAdult: true, householdId: h.id } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: h.id, status } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: h.id, status } });
     membershipIds.push(membership.id);
     return { orgMembershipId: membership.id, deciderId: decider.id };
 }
@@ -310,18 +310,6 @@ describe('what the payment heal leaves alone', () => {
         return { id, shopifyOrderId };
     }
 
-    it('leaves an application whose order another application\'s row also holds', async () => {
-        const { id, shopifyOrderId } = await refundedByOldCode();
-        const other = await application((await household()).orgMembershipId);
-        await payment(other, { shopifyOrderId, refundSource: 'STORE', refundedAt: T });
-        const before = await rowsOf(id);
-
-        await runLifecycleReconcile();
-
-        expect(await rowsOf(id)).toEqual(before);
-        expect(await healAudits(id)).toEqual([]);
-    });
-
     it('leaves an application whose paying row has no membership year', async () => {
         const { id } = await refundedByOldCode({ membershipYear: null });
         const before = await rowsOf(id);
@@ -329,21 +317,6 @@ describe('what the payment heal leaves alone', () => {
         await runLifecycleReconcile();
 
         expect(await rowsOf(id)).toEqual(before);
-        expect(await healAudits(id)).toEqual([]);
-    });
-
-    it('leaves an application with two unrefunded paying rows', async () => {
-        const id = await application((await household()).orgMembershipId, {
-            ...paid, isPaymentPlanRequested: true, scholarshipRequestKind: 'SCHOLARSHIP', paymentPlanYear: Y,
-        });
-        await storeSettle(id, T);
-        await payment(id);
-        await payment(id);
-        const before = { rows: await rowsOf(id), requests: await requestsOf(id) };
-
-        await runLifecycleReconcile();
-
-        expect({ rows: await rowsOf(id), requests: await requestsOf(id) }).toEqual(before);
         expect(await healAudits(id)).toEqual([]);
     });
 
@@ -401,5 +374,119 @@ describe('what the payment heal leaves alone', () => {
         expect(await rowsOf(failing)).toEqual([]);
         const recorded = await prisma.lifecycleDriftReport.findMany({ where: { key: `process ${failing}` } });
         expect(recorded.map((r) => r.invariant)).toContain('payment-heal-failed');
+    });
+});
+
+describe('the link of an unlinked certified payment to its approved plan', () => {
+    /** An application paid at T by a certified payment, with no request linked, and an approved plan request. */
+    async function unlinkedPairOn(over: Partial<Prisma.MembershipPaymentUncheckedCreateInput> = {}) {
+        const h = await household();
+        const id = await application(h.orgMembershipId, paid);
+        const payment = await fixtureClient.membershipPayment.create({
+            data: { processId: id, kind: 'PLAN_CERTIFIED', membershipYear: Y, recordedAt: T, recordedById: h.deciderId, paying: true, ...over },
+        });
+        const request = await approvedPlan(id, h.deciderId);
+        return { id, deciderId: h.deciderId, paymentId: payment.id, requestId: request };
+    }
+
+    async function approvedPlan(processId: number, deciderId: number): Promise<number> {
+        const r = await fixtureClient.paymentPlanRequest.create({
+            data: { processId, kind: 'PAYMENT_PLAN', year: Y, requestedAt: T0, outcome: 'APPROVED', decidedById: deciderId, decidedAt: T },
+        });
+        return r.id;
+    }
+
+    /** Every finding the report lists on the application, its rows' included. */
+    async function findingsOn(processId: number): Promise<string[]> {
+        return (await scanPaymentDrift(prisma)).filter((f) => f.processIds.includes(processId)).map((f) => f.cls);
+    }
+
+    it('links the pair, clearing both findings, once', async () => {
+        const { id, paymentId, requestId } = await unlinkedPairOn();
+        expect(await findingsOn(id)).toEqual(['payment-grant-as-certified', 'payment-approval-unlinked']);
+
+        const summary = await runLifecycleReconcile();
+
+        expect(summary.paymentHealed['payment-grant-as-certified']).toBeGreaterThanOrEqual(1);
+        expect(summary.paymentHealed['payment-approval-unlinked']).toBeGreaterThanOrEqual(1);
+        const rows = await rowsOf(id);
+        expect(rows).toEqual([expect.objectContaining({ id: paymentId, planRequestId: requestId, paying: true, recordedAt: T, refundSource: null })]);
+        expect(await findingsOn(id)).toEqual([]);
+        const audits = await healAudits(id);
+        expect(audits).toHaveLength(1);
+        expect(jsonField(audits[0].newData, 'healed')).toEqual(['payment-grant-as-certified', 'payment-approval-unlinked']);
+        expect(jsonField(audits[0].newData, 'writes')).toEqual([{ step: 'link-plan-request', payment: paymentId, request: requestId }]);
+
+        await runLifecycleReconcile();
+        expect(await rowsOf(id)).toEqual(rows);
+        expect(await healAudits(id)).toHaveLength(1);
+    });
+
+    it('links a pair whose certified settle is audited, clearing the unlinked approval', async () => {
+        const { id, deciderId, paymentId, requestId } = await unlinkedPairOn();
+        await audit(id, { status: 'PENDING_PAYMENT' }, { status: 'PENDING_BG_CLEARANCE', via: 'manual', paid: true, appliesToYear: Y }, T, { actorId: deciderId, actorSystem: null });
+        expect(await findingsOn(id)).toEqual(['payment-approval-unlinked']);
+
+        await runLifecycleReconcile();
+
+        expect(await rowsOf(id)).toEqual([expect.objectContaining({ id: paymentId, planRequestId: requestId })]);
+        expect(await findingsOn(id)).toEqual([]);
+        expect(jsonField((await healAudits(id))[0].newData, 'healed')).toEqual(['payment-approval-unlinked']);
+    });
+
+    it('leaves an application with two approved plans no payment names', async () => {
+        const { id, deciderId } = await unlinkedPairOn();
+        await approvedPlan(id, deciderId);
+        const before = await rowsOf(id);
+
+        await runLifecycleReconcile();
+
+        expect(await rowsOf(id)).toEqual(before);
+        expect(await healAudits(id)).toEqual([]);
+        expect(await findingsOn(id)).toEqual(['payment-grant-as-certified', 'payment-approval-unlinked', 'payment-approval-unlinked']);
+    });
+
+    it('leaves a refunded certified payment', async () => {
+        const { id } = await unlinkedPairOn({ refundSource: 'BOARD', refundedAt: T2 });
+        const before = await rowsOf(id);
+
+        await runLifecycleReconcile();
+
+        expect(await rowsOf(id)).toEqual(before);
+        expect(await healAudits(id)).toEqual([]);
+    });
+
+    it('leaves a certified payment for a year its approved plan is not for', async () => {
+        const { id } = await unlinkedPairOn({ membershipYear: Y - 1 });
+        const before = await rowsOf(id);
+
+        await runLifecycleReconcile();
+
+        expect(await rowsOf(id)).toEqual(before);
+        expect(await healAudits(id)).toEqual([]);
+        expect(await findingsOn(id)).toEqual(['payment-grant-as-certified', 'payment-approval-unlinked']);
+    });
+
+    it('leaves a certified payment with no year recorded', async () => {
+        const { id } = await unlinkedPairOn({ membershipYear: null });
+
+        await runLifecycleReconcile();
+
+        expect(await rowsOf(id)).toEqual([expect.objectContaining({ planRequestId: null })]);
+        expect(await findingsOn(id)).toEqual(expect.arrayContaining(['payment-grant-as-certified', 'payment-approval-unlinked']));
+    });
+
+    it('leaves a certified payment whose approved plan is on another application', async () => {
+        const h = await household();
+        const paidHere = await application(h.orgMembershipId, paid);
+        await fixtureClient.membershipPayment.create({ data: { processId: paidHere, kind: 'PLAN_CERTIFIED', membershipYear: Y, recordedAt: T, paying: true } });
+        const approvedThere = await application(h.orgMembershipId, { kind: 'RENEWAL' });
+        await approvedPlan(approvedThere, h.deciderId);
+
+        await runLifecycleReconcile();
+
+        expect(await rowsOf(paidHere)).toEqual([expect.objectContaining({ planRequestId: null })]);
+        expect(await findingsOn(paidHere)).toEqual(['payment-grant-as-certified']);
+        expect(await findingsOn(approvedThere)).toEqual(['payment-approval-unlinked']);
     });
 });

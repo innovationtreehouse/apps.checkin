@@ -61,6 +61,7 @@ import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { TEST_MEMBERSHIP_YEAR } from "@/test-helpers/membershipYear";
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 const TAG = "reconcile-matrix-test";
 // A membership variant id the board has configured; the mirror copies it onto order lines.
 const MEMBERSHIP_VARIANT = "variant-normal-1";
@@ -122,7 +123,7 @@ async function makeApplicant(opts: {
         data: { email: opts.email, name: `Lead ${opts.email}`, isHouseholdLead: true, householdId: hh.id },
     });
     const m = await fixtureClient.orgMembership.create({
-        data: { householdId: hh.id, status: opts.household ?? (opts.status === "ACTIVE" ? "ACTIVE" : "NONE"), isVolunteerFamily: !!opts.isVolunteerFamily },
+        data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: opts.household ?? (opts.status === "ACTIVE" ? "ACTIVE" : "NONE"), isVolunteerFamily: !!opts.isVolunteerFamily },
     });
     const proc = await prisma.orgMembershipProcess.create({
         data: {
@@ -163,11 +164,12 @@ async function makeProgramEnrollment(opts: {
         data: { email: opts.email, name: `Lead ${opts.email}`, isHouseholdLead: true, householdId: hh.id },
     });
     if (opts.membership) {
-        await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: opts.membership } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: opts.membership } });
     }
     const variantId = `variant-prg-${opts.email}`;
+    const leader = await fixtureClient.person.create({ data: { name: `Leader ${opts.email}`, household: { create: { name: `HH ${TAG} leader ${opts.email}` } } } });
     const program = await prisma.program.create({
-        data: { appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG} ${opts.email}`), startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
+        data: { leadMentorId: leader.id, appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG} ${opts.email}`), startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
     });
     await fixtureClient.programParticipant.create({
         data: { programId: program.id, personId: person.id, status: opts.status, shopifyOrderId: opts.shopifyOrderId ?? null },
@@ -528,8 +530,8 @@ describe("forward recovery", () => {
         const email = `attrambig-${TAG}@ex.com`;
         const oid = `${TAG}-111`;
         const a = await makeApplicant({ email, status: "PENDING_PAYMENT", bgCleared: true });
-        const second = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: a.membershipId, kind: "RENEWAL", membershipYear: TEST_MEMBERSHIP_YEAR, status: "PENDING_PAYMENT", contractSignedAt: new Date(), bgClearedAt: new Date() },
+        const second = await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: a.membershipId, kind: "RENEWAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('RENEWAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgClearedAt: new Date() },
         });
         // Email-only would raise UNMATCHED_ORDER here; the attribute names the process.
         ordersSyncedAfter.mockResolvedValue([
@@ -557,8 +559,8 @@ describe("forward recovery", () => {
         const a = await makeApplicant({ email, status: "PENDING_PAYMENT", bgCleared: true });
         // A second PENDING_PAYMENT process on the SAME membership (email is @unique, so
         // ambiguity comes from two live processes for one family, not two households).
-        await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: a.membershipId, kind: "RENEWAL", membershipYear: TEST_MEMBERSHIP_YEAR, status: "PENDING_PAYMENT", contractSignedAt: new Date(), bgClearedAt: new Date() },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: a.membershipId, kind: "RENEWAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('RENEWAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgClearedAt: new Date() },
         });
         ordersSyncedAfter.mockResolvedValue([order({ legacyId: oid, customerEmail: email })]);
         await runReconcile();

@@ -14,6 +14,7 @@ import { scanTrackDrift } from '@/lib/membership/trackDrift';
 import { DRIFT_LIBRARY, driftProblemItems, runLifecycleReconcile } from '@/lib/lifecycleDrift';
 import type { TrackDriftClass } from '@/lib/lifecycleDriftClasses';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { withoutGuards } from '@/test-helpers/withoutGuards';
 
 const TAG = 'track-drift-test';
 const T = new Date('2026-11-01T12:00:00Z');
@@ -37,7 +38,7 @@ async function family(status: 'NONE' | 'DENIED' = 'NONE'): Promise<Family> {
     const adult = await fixtureClient.person.create({
         data: { email: `adult-${n}-${TAG}@example.com`, name: 'Other Adult', isDeclaredAdult: true, householdId: household.id },
     });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status } });
     return { householdId: household.id, orgMembershipId: membership.id, leadId: lead.id, adultId: adult.id };
 }
 
@@ -177,8 +178,11 @@ describe('application-track drift report', () => {
 
     it('owner-rule: a household application that also names a person', async () => {
         const f = await family();
-        const id = await seed({ ...waiting(f), subjectPersonId: f.leadId });
-        expect(await classesOf(id)).toEqual(['owner-rule']);
+        await withoutGuards(fixtureClient, ['process_household_owner'], async (tx) => {
+            const { id } = await tx.orgMembershipProcess.create({ data: { ...waiting(f), subjectPersonId: f.leadId } });
+            const { findings } = await scanTrackDrift(tx);
+            expect(findings.filter((finding) => finding.processId === id).map((finding) => finding.cls)).toEqual(['owner-rule']);
+        });
     });
 
     it('accepted-blocked-before-submit: unsubmitted, the household holding a rejected review', async () => {

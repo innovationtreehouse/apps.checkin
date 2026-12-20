@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import type { Visit } from "@/generated/prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { OPEN_VISIT_REFUSAL, parseVisitTime, visitSpanError, isUnchangedTime } from "@/lib/visitTimes";
@@ -70,6 +71,25 @@ async function removedVisits() {
     return { Visit: visits, Person: removers };
 }
 
+// Every Visit column except the force-close capability fields, which never
+// leave the server, in the response or in the audit snapshot.
+const VISIT_EDIT_SELECT = {
+    id: true,
+    personId: true,
+    arrivedAt: true,
+    departedAt: true,
+    arrivedVia: true,
+    departedVia: true,
+    arrivedLive: true,
+    associatedEventId: true,
+    deletedAt: true,
+    deletedById: true,
+    supervisionWarnedAt: true,
+    facilityCloseId: true,
+} as const satisfies Prisma.VisitSelect;
+
+type EditedVisit = Prisma.VisitGetPayload<{ select: typeof VISIT_EDIT_SELECT }>;
+
 export const PATCH = withAuth(
     { roles: ['isSysadmin', 'isBoardMember'] },
     async (req, auth) => {
@@ -104,10 +124,10 @@ export const PATCH = withAuth(
             // it takes the same per-person advisory xact lock as /api/scan and re-reads
             // the row inside it — the pre-check above ran unserialized and a racing
             // scan or the facility-close sweep may have closed or removed the visit.
-            const result = await prisma.$transaction(async (tx): Promise<{ error: string; status: number } | { openSince: Date } | { visit: Visit }> => {
+            const result = await prisma.$transaction(async (tx): Promise<{ error: string; status: number } | { openSince: Date } | { visit: EditedVisit }> => {
                 await tx.$executeRaw`SELECT pg_advisory_xact_lock(${existing.personId})`;
 
-                const current = await tx.visit.findUnique({ where: { id: visitId } });
+                const current = await tx.visit.findUnique({ where: { id: visitId }, select: VISIT_EDIT_SELECT });
                 if (!current || current.deletedAt) return { error: "Visit not found.", status: 404 as const };
                 if (!current.departedAt) return { error: OPEN_VISIT_REFUSAL, status: 409 as const };
 
@@ -135,8 +155,10 @@ export const PATCH = withAuth(
                 // takes that lock before writing any visit row.
                 if (close) await lockFacility(tx);
 
+                const twoDeep = await twoDeepProbe(tx, correctionSpan(current, { arrivedAt: nextArrived, departedAt: nextDeparted }));
                 const visit = await tx.visit.update({
                     where: { id: visitId },
+                    select: VISIT_EDIT_SELECT,
                     data: {
                         // A corrected time becomes a typed clock: an edited
                         // arrival stamps arrivedVia TYPED, a departure staff typed
@@ -169,6 +191,7 @@ export const PATCH = withAuth(
                                 ...visit,
                                 type: "staff_correction",
                                 ...overlapFlag(overlaps.closedIds, editSignificance(current, visit, { byProxy: auth.user.id !== current.personId })),
+                                ...(await twoDeep.after()),
                             })),
                         },
                     });
@@ -209,10 +232,11 @@ export const DELETE = withAuth(
             const removed = await prisma.$transaction(async (tx) => {
                 await tx.$executeRaw`SELECT pg_advisory_xact_lock(${existing.personId})`;
 
-                const current = await tx.visit.findUnique({ where: { id: visitId } });
+                const current = await tx.visit.findUnique({ where: { id: visitId }, select: VISIT_EDIT_SELECT });
                 if (!current || current.deletedAt) return null;
                 if (!current.departedAt) return "open" as const;
 
+                const twoDeep = await twoDeepProbe(tx, correctionSpan(current, null));
                 // Tombstone, matching the member's own self-delete: a deleted visit
                 // keeps its row so the deletion stays reviewable and reversible.
                 await tx.visit.update({
@@ -230,7 +254,7 @@ export const DELETE = withAuth(
                             affectedEntityId: visitId,
                             secondaryAffectedEntity: current.personId,
                             oldData: JSON.parse(JSON.stringify(current)),
-                            newData: { type: "staff_removal", significance: deleteSignificance(current, { byProxy: auth.user.id !== current.personId }) },
+                            newData: { type: "staff_removal", significance: deleteSignificance(current, { byProxy: auth.user.id !== current.personId }), ...(await twoDeep.after()) },
                         },
                     });
                 }

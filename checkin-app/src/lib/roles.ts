@@ -258,7 +258,7 @@ export async function setRoleFlag(
     on: boolean,
     actor: RoleActor,
     { move = false }: RoleWriteOptions = {},
-): Promise<{ changed: boolean; before: boolean; after: boolean; recallRequestIds: string[] }> {
+): Promise<{ changed: boolean; before: boolean; after: boolean; recallRequestIds: string[]; auditId: number | null }> {
     return withTx(db, async (tx) => {
         // Lock the BOARD row set FIRST, then read THIS person's roles under the lock,
         // so the no-op short-circuit and the returned before/after are consistent with
@@ -269,7 +269,7 @@ export async function setRoleFlag(
         const rows = await tx.personRole.findMany({ where: { personId }, select: { role: true } });
         const held = rolesToFlags(rows);
         const before = held[flag];
-        if (before === on) return { changed: false, before, after: before, recallRequestIds: [] };
+        if (before === on) return { changed: false, before, after: before, recallRequestIds: [], auditId: null };
 
         if (!("system" in actor)) await assertNotOwnHousehold(tx, actor.id, personId);
         // Nobody in an archived household gains a role. Removing one is always allowed.
@@ -327,7 +327,7 @@ export async function setRoleFlag(
             if (on) await openKvaIfNeeded(tx, personId, auditActor);
             else recallRequestIds = await archiveOpenKvas(tx, { subjectPersonId: personId }, auditActor, "Key Volunteer role removed", "RECALL");
         }
-        await tx.auditLog.create({
+        const audit = await tx.auditLog.create({
             data: {
                 ...auditActor,
                 action: "EDIT",
@@ -337,6 +337,6 @@ export async function setRoleFlag(
                 newData: { [flag]: on },
             },
         });
-        return { changed: true, before, after: on, recallRequestIds };
+        return { changed: true, before, after: on, recallRequestIds, auditId: audit.id };
     });
 }

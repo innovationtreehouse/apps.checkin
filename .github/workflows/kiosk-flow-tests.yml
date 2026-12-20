@@ -3,52 +3,109 @@ name: Kiosk flow tests
 # Runs the kiosk image built from client/Dockerfile against the dockerized dev
 # server, with a throwaway signing key (deploy/kiosk-flow.sh). Native arm64, so it
 # tests the architecture that ships. See AGENTS.md → Flow tests.
+#
+# "Kiosk image flow tests (arm64)" is a required check, so it runs on every PR
+# and merge-group entry. When no kiosk path changed it reports success at once
+# without building the image; a skipped job would not satisfy the check.
 
 on:
   pull_request:
     branches: [main, 'rel/**']
-    paths:
-      - 'client/**'
-      - 'checkin-app/kiosk-flow/**'
-      - 'checkin-app/jest.kiosk-flow.config.mjs'
-      - 'checkin-app/src/app/api/scan/**'
-      - 'checkin-app/src/app/api/attendance/**'
-      - 'checkin-app/src/app/api/system-status/kiosk-version/**'
-      - 'checkin-app/src/lib/attendance/**'
-      - 'checkin-app/src/lib/auth.ts'
-      - 'checkin-app/src/lib/kioskAuth.ts'
-      - 'checkin-app/src/lib/verify-kiosk.ts'
-      - 'checkin-app/src/lib/kioskSeen.ts'
-      - 'deploy/docker-compose.flow.yml'
-      - 'deploy/docker-compose.flow-kiosk.yml'
-      - 'deploy/kiosk-flow.sh'
-      - '.github/workflows/kiosk-flow-tests.yml'
+  merge_group:
   workflow_dispatch: {}
 
 permissions:
   contents: read
   id-token: write      # mint the GitHub OIDC token to assume the AWS role (no stored creds)
 
+# pull_request runs share one group per ref, so a new push cancels the run it
+# supersedes. Every other event keys on run_id, so no run queues behind or replaces another.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      kiosk: ${{ steps.detect.outputs.kiosk }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MQ_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MQ_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          case "$EVENT_NAME" in
+            pull_request) base="$PR_BASE_SHA"; head="$PR_HEAD_SHA" ;;
+            merge_group)  base="$MQ_BASE_SHA"; head="$MQ_HEAD_SHA" ;;
+            *)
+              echo "$EVENT_NAME run — running the kiosk flow tier."
+              echo "kiosk=true" >> "$GITHUB_OUTPUT"
+              exit 0 ;;
+          esac
+          changed="$(git diff --name-only "$base...$head")"
+          echo "Changed files:"; printf '%s\n' "$changed"
+          kiosk_paths='^(client/'
+          kiosk_paths+='|checkin-app/kiosk-flow/'
+          kiosk_paths+='|checkin-app/jest\.kiosk-flow\.config\.mjs$'
+          kiosk_paths+='|checkin-app/src/app/api/scan/'
+          kiosk_paths+='|checkin-app/src/app/api/attendance/'
+          kiosk_paths+='|checkin-app/src/app/api/system-status/kiosk-version/'
+          kiosk_paths+='|checkin-app/src/lib/attendance/'
+          kiosk_paths+='|checkin-app/src/lib/(auth|kioskAuth|verify-kiosk|kioskSeen)\.ts$'
+          kiosk_paths+='|deploy/docker-compose\.flow(-kiosk)?\.yml$'
+          kiosk_paths+='|deploy/kiosk-flow\.sh$'
+          kiosk_paths+='|\.github/workflows/kiosk-flow-tests\.yml$)'
+          if grep -qE "$kiosk_paths" <<<"$changed"; then
+            echo "Kiosk path changed — running the kiosk flow tier."
+            echo "kiosk=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No kiosk path changed — the required check passes without a build."
+            echo "kiosk=false" >> "$GITHUB_OUTPUT"
+          fi
+
   kiosk-flow:
     name: Kiosk image flow tests (arm64)
+    needs: changes
+    # Runs even when `changes` fails, so the required check reports a failure
+    # instead of being skipped.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
+      - name: Change detection must succeed
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error::Detect changes did not succeed (${{ needs.changes.result }})."
+          exit 1
+
+      - name: Skip notice (no kiosk path changed)
+        if: needs.changes.outputs.kiosk != 'true'
+        run: echo "No kiosk path changed — no image to build; reporting success."
+
       - uses: actions/checkout@v5
+        if: needs.changes.outputs.kiosk == 'true'
         with:
           # The old image is built from the previous release tag.
           fetch-depth: 0
 
       - name: Log in to Amazon ECR Public
+        if: needs.changes.outputs.kiosk == 'true'
         uses: ./.github/actions/ecr-public-login
         with:
           role-to-assume: arn:aws:iam::639595353568:role/checkin-ci-pull-dev
           aws-region: us-east-2
 
       - name: Run the kiosk flow tier
+        if: needs.changes.outputs.kiosk == 'true'
         run: deploy/kiosk-flow.sh

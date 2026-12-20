@@ -56,6 +56,7 @@ Schema annotations classify *data*. Registry views grant *access* in the form of
 | `their_program_households` | "their program households' …" — caller leads/coreVols a program a member of the row's household is enrolled in; on Person, only household-lead rows |
 | `their_administered_participants` | "their administered participants' …" — caller is a program administrator (`ProgramAdministrator`) of a program containing the row owner, or of the row's program. Separate from `their_program_participants`, so an administrator holds no leader or core-volunteer grant |
 | `their_administered_households` | "their administered households' …" — on Person, a household lead of a participant in a program the caller administers |
+| `their_led_program_staff` | "their led program's staff …" — on ProgramStaffCheck only, the caller leads the run the row belongs to. A run's core volunteers and administrators do not hold it |
 | `all_current_visitors` | "all current visitors' …" — keyholder view of people currently in the building |
 
 **Token grammar:**
@@ -194,9 +195,13 @@ export const GET = fileHandler('GET /api/things/[id]/file', async ({ params }) =
 
 The file route is registered and migrated like any route: the route-coverage lint counts `defineFileRoute` entries, and the endpoint goes in `checkin-app/scripts/migrated-routes.txt`. When the served field carries `/// @financeMark` and the row is not the caller's own, the handler records the view in the finance view log, and a failed write is an opaque 500. The handler does not check magic bytes or stream from storage; those are the route's job (see `docs/architecture/RECEIPT.md`, "File storage").
 
+### Comparing secrets
+
+Compare a signature, HMAC, token or secret only through `constantTimeEqual` in `src/lib/signatureCompare.ts`. It hashes both sides with SHA-256 and passes the digests to `crypto.timingSafeEqual`, so the time a comparison takes reveals neither where the inputs differ nor how long the secret is. Never compare one with `===` or `!==`, which stop at the first differing character, and never check lengths before comparing, which tells a caller the secret's length. Two empty strings compare equal, so a caller whose secret may be unset refuses that case before it compares.
+
 ## What this layer does NOT cover (yet)
 
-- **Error responses & logs.** The handler returns opaque `Internal Server Error` 500s, but a richer per-route policy (`errorDetail: 'admin-only'`) is future work. An `ApiResponseError` renders as `{ error }`, plus `code` and `fields` when its thrower passed them; nothing derives a code from any other error. `fields` holds the names of refused inputs, never their submitted values. An error body skips the stripper, so its thrower answers for what it holds.
+- **Error responses & logs.** The handler returns opaque `Internal Server Error` 500s, but a richer per-route policy (`errorDetail: 'admin-only'`) is future work. An `ApiResponseError` renders as `{ error }`, plus `code` and `fields` when its thrower passed them; nothing derives a code from any other error. `fields` holds the names of refused inputs, never their submitted values. An error body skips the stripper, so its thrower answers for what it holds. A log line carries metadata only: a masked recipient, a subject, ids and a status. It never carries an email or message body, a sign-in or magic link, or a person's details, because console output and log rows reach readers the data's tier does not admit.
 - **AuditLog content.** `oldData`/`newData` JSON blobs can carry any field — they're written before this layer sees them.
 - **Server Components.** All pages are currently `"use client"` and hit `/api/`, so the registry covers everything. A future Server Component reading Prisma directly needs to register too.
 - **Per-row scope correctness in the generic contract test.** The generic contract asserts every visible field has a grantable tier, but doesn't verify per-row scope-holding (that would require route-specific personas). Route-specific tests (e.g. `programsIdAPI.test.ts`) cover those.
@@ -215,6 +220,12 @@ This happens because the middleware gates pages by decoding the cookie, which ho
 Acceptance confirmed by the owner 2026-10-30. Someone admitted to ops-stg as a verified org member (`hd`, `emailVerified`) keeps that admission after losing org standing at Google, on API routes as well as pages.
 
 Both claims are written to the token only at sign-in or at a dev persona mint, and the rebuild on each API request does not refresh them. API access therefore lasts until the session ends, at most 8 hours from sign-in. Page access lasts until the cookie's own expiry, which the refreshes described above can push past that point.
+
+### ErrorLog rows keep stack traces
+
+`logBackendError` (`src/lib/logger.ts`) stores the thrown error's `Error.stack` in the `ErrorLog` table, beside its route, message and context. Every `ErrorLog` field is `internal` tier, and the only route that reads the table is `GET /api/system-status/errors`, a `handler()` route whose registry entry admits sysadmin and board alone. Their System Status page is the operators' main diagnostic surface, because the volunteers who run the app don't have day-to-day access to CloudWatch, where production console output goes. Removing the stack would blank that page's diagnostics while protecting nothing from an attacker: a caller who already holds a sysadmin or board session can see far more than file paths.
+
+Reopen this if a stack becomes readable below the sysadmin and board gate, if any `ErrorLog` field is re-tiered out of `internal`, or if a stack appears in any response other than that route's.
 
 ## What to do if you hit a wall
 

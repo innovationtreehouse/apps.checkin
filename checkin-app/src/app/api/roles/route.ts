@@ -26,6 +26,8 @@ import { isYouth } from "@/lib/time";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
+import { enqueueRoleChanges, type RoleChange } from "@/lib/changeNotices";
+import { deliverOutbox } from "@/lib/emailOutbox";
 
 const PERSON_SELECT = {
     id: true,
@@ -168,9 +170,11 @@ export const PATCH = handler('PATCH /api/roles', async ({ req, auth }) => {
             // setRoleFlag writes one PersonRole audit row per changed flag.
             const recallRequestIds: string[] = [];
             const checkAcknowledgementIds: number[] = [];
+            const roleChanges: RoleChange[] = [];
             for (const [field, on] of orderRoleChanges(requested)) {
                 const written = await setRoleFlag(tx, targetUserId, field, on, actor);
                 recallRequestIds.push(...written.recallRequestIds);
+                if (written.auditId !== null) roleChanges.push({ personId: targetUserId, flag: field, on, changeId: written.auditId });
                 if (on && written.changed) {
                     const ackId = await gatePositionCheck(tx, { personId: targetUserId, position: FLAG_TO_KIND[field], actorId: actor.id, acknowledged: acknowledgeCheck === true, today });
                     if (ackId !== null) checkAcknowledgementIds.push(ackId);
@@ -218,6 +222,7 @@ export const PATCH = handler('PATCH /api/roles', async ({ req, auth }) => {
             return {
                 recallRequestIds,
                 checkAcknowledgementIds,
+                emails: await enqueueRoleChanges(tx, roleChanges),
                 user: {
                     id: target.id, email: target.email, name: target.name,
                     ...rolesToFlags(rows),
@@ -229,6 +234,7 @@ export const PATCH = handler('PATCH /api/roles', async ({ req, auth }) => {
         invalidateAttendanceCache();
         await recallSigningRequests(result.recallRequestIds);
         await emailAfterAssignment(result.checkAcknowledgementIds, actor.id);
+        await deliverOutbox(result.emails);
 
         return { RoleHolder: result.user };
     } catch (error) {

@@ -19,6 +19,7 @@ describe('My Events API Integration Tests', () => {
     let testUserId: number;
     let testVolunteerId: number;
     let testLeadId: number;
+    let testOwnerId: number;
     let testProgram1Id: number;
     let testProgram2Id: number;
     let testProgram3Id: number;
@@ -64,12 +65,18 @@ describe('My Events API Integration Tests', () => {
         });
         testLeadId = lead.id;
 
+        const owner = await fixtureClient.person.create({
+            data: { email: 'owner-mine-events-test@example.com', name: 'Owner Mine Test', household: { create: { name: "Test HH" } } }
+        });
+        testOwnerId = owner.id;
+
         const program1 = await prisma.program.create({
             data: {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
                 ...fixtureProgramName('Mine Test Program 1'),
+                leadMentorId: testOwnerId,
                 maxParticipants: 10,
                 minAge: 5,
                 maxAge: 18,
@@ -83,6 +90,7 @@ describe('My Events API Integration Tests', () => {
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
                 ...fixtureProgramName('Mine Test Program 2'),
+                leadMentorId: testOwnerId,
                 maxParticipants: 10,
                 minAge: 5,
                 maxAge: 18,
@@ -199,12 +207,12 @@ describe('My Events API Integration Tests', () => {
         });
         // RESTRICT: delete participants before their (auto-created) households.
         const householdIds = (await prisma.person.findMany({
-            where: { id: { in: [testUserId, testVolunteerId, testLeadId] } },
+            where: { id: { in: [testUserId, testVolunteerId, testLeadId, testOwnerId] } },
             select: { householdId: true }
         })).map(p => p.householdId);
 
         await prisma.person.deleteMany({
-            where: { id: { in: [testUserId, testVolunteerId, testLeadId] } }
+            where: { id: { in: [testUserId, testVolunteerId, testLeadId, testOwnerId] } }
         });
         await prisma.household.deleteMany({
             where: { id: { in: householdIds } }

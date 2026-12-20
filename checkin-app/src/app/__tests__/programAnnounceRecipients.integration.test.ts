@@ -20,6 +20,7 @@ import { sendEmail } from '@/lib/email';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 const mockSendEmail = sendEmail as jest.Mock;
 const TAG = 'announce-recip-test';
@@ -129,9 +130,9 @@ describe('notifyNewProgramAnnounced recipient set (covered-member audience)', ()
             });
             // Settle the covered household for the live year; without a paid process it has bought
             // nothing and reads as lapsed once the boundary passes.
-            await prisma.orgMembershipProcess.create({
+            await fixtureClient.orgMembershipProcess.create({
                 data: {
-                    kind: 'INITIAL', membershipYear: liveMembershipYear(AUG1, new Date()), status: 'ACTIVE', paidAt: new Date(), stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(AUG1, new Date()),
+                    kind: 'INITIAL', membershipYear: liveMembershipYear(AUG1, new Date()), ...applicationTracks('INITIAL', 'ACTIVE'), paidAt: new Date(), stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(AUG1, new Date()),
                     orgMembership: { connect: { householdId: (await prisma.household.findFirstOrThrow({ where: { name: `Covered HH ${TAG}` }, select: { id: true } })).id } },
                 },
             });

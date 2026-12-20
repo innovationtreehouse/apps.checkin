@@ -16,25 +16,17 @@ async function main() {
     const settings = await prisma.appSettings.findUnique({ where: { id: 1 }, select: { timezone: true } })
     const memberSince = calendarDayIn(new Date(), settings?.timezone ?? APP_TIMEZONE)
     for (let i = 1; i <= 20; i++) {
-        // Create household
-        const household = await prisma.household.create({
-            data: { name: `Test Family ${i}`, line1: `123 Test St ${i}` }
-        })
-
-        // Create participant
+        // The member leads their own household from the statement that creates both.
         const participant = await prisma.person.create({
             data: {
                 email: `testmember${i}@example.com`,
                 name: `Test Member ${i}`,
-                householdId: household.id,
+                isDeclaredAdult: true,
+                isHouseholdLead: true,
+                household: { create: { name: `Test Family ${i}`, line1: `123 Test St ${i}` } },
             }
         })
-
-        // Make household lead (a1: flag on the person).
-        await prisma.person.update({
-            where: { id: participant.id },
-            data: { isHouseholdLead: true },
-        });
+        const household = { id: participant.householdId }
 
         // Create membership
         await prisma.orgMembership.create({

@@ -29,7 +29,12 @@ jest.mock('next-auth/next', () => ({
 
 jest.mock('@/lib/notifications', () => ({
     sendNotification: jest.fn(),
-    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
 }));
 
 jest.mock('@/lib/shopify/stock', () => ({

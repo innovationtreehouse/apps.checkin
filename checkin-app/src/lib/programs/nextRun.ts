@@ -10,10 +10,12 @@ import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/se
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
-import { sendNotification } from "@/lib/notifications";
+import { enqueueNewProgramLeader } from "@/lib/changeNotices";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { parseProgramName, resolveProgramYear } from "@/lib/programs/update";
-import { copyPriceRefusal, copyVolunteers, countLapsedChecks, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers } from "@/lib/programs/copy";
+import { copyPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers } from "@/lib/programs/copy";
+import { parseDateOnly } from "@/lib/time";
 
 /** The "Start next run" form: the new run's dates and price, and optionally its name and stated year. */
 export type NextRunForm = {
@@ -31,8 +33,8 @@ export type NextRunResult = { programId: number; notice: string | null };
 
 function dateField(value: unknown, label: string): Date {
     if (typeof value !== "string" || !value) throw new ServiceError(400, `${label} is required`);
-    const date = new Date(value);
-    if (isNaN(date.getTime())) throw new ServiceError(400, `Invalid ${label.toLowerCase()}`);
+    const date = parseDateOnly(value);
+    if (!date || isNaN(date.getTime())) throw new ServiceError(400, `Invalid ${label.toLowerCase()}`);
     return date;
 }
 
@@ -54,9 +56,8 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
     });
     if (!previous) throw new ServiceError(404, "Program not found");
     if (previous.nextRun) throw new ServiceError(409, "This run already has a next run.");
-    const leader = previous.leadMentorId === null ? null
-        : await prisma.person.findUnique({ where: { id: previous.leadMentorId }, select: { id: true, householdId: true, email: true } });
-    const leaderNoEmail = leader && leaderEmailRefusal(leader);
+    const leader = await prisma.person.findUniqueOrThrow({ where: { id: previous.leadMentorId }, select: { id: true, householdId: true, email: true } });
+    const leaderNoEmail = leaderEmailRefusal(leader);
     if (leaderNoEmail) throw new ServiceError(400, leaderNoEmail);
 
     const parsedName = parseProgramName(form.name ?? previous.name);
@@ -79,7 +80,7 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
 
     // Nobody hands themself or their household a place on the staff, the copy included.
     const granted = [
-        ...(leader ? [{ personId: leader.id, householdId: leader.householdId, table: "Program" as const }] : []),
+        { personId: leader.id, householdId: leader.householdId, table: "Program" as const },
         ...administrators.map((a) => ({ personId: a.personId, householdId: a.person.householdId, table: "ProgramAdministrator" as const })),
     ];
     for (const g of granted) {
@@ -94,11 +95,12 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
     const lapsed = await countLapsedChecks(source.volunteers, today);
     if (lapsed > 0 && !acknowledged) throw new ServiceError(409, lapsedCheckMessage(lapsed), CHECK_ACKNOWLEDGEMENT_CODE);
 
-    let created: { id: number; name: string; leadMentorId: number | null };
+    let created: { id: number; name: string; leadMentorId: number };
     let ackIds: number[];
+    let emails: number[];
     try {
-        ({ created, ackIds } = await prisma.$transaction(async (tx) => {
-            const staff = [...(leader ? [leader.id] : []), ...administrators.map((a) => a.personId), ...source.volunteers.map((v) => v.personId)];
+        ({ created, ackIds, emails } = await prisma.$transaction(async (tx) => {
+            const staff = [leader.id, ...administrators.map((a) => a.personId), ...source.volunteers.map((v) => v.personId)];
             await lockLiveHouseholdsOf(tx, staff);
             const run = await tx.program.create({
                 data: {
@@ -138,7 +140,8 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
                 });
             }
             const ids = await copyVolunteers(tx, run.id, source.volunteers, actor.id, acknowledged, today);
-            return { created: run, ackIds: ids };
+            const emailIds = [...await enqueueNewProgramLeader(tx, run), ...await enqueueCopiedCoreVolunteers(tx, run, source.volunteers)];
+            return { created: run, ackIds: ids, emails: emailIds };
         }));
     } catch (e) {
         if (isProgramNameTaken(e)) throw new ServiceError(409, `${PROGRAM_NAME_TAKEN} Give the next run its own name.`);
@@ -146,13 +149,11 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
         throw e;
     }
 
-    if (created.leadMentorId !== null) {
-        await openPersonAgreementOnEngage(created.leadMentorId);
-        await sendNotification(created.leadMentorId, "PROGRAM_ASSIGNMENT", { programName: created.name, programId: created.id });
-    }
+    await openPersonAgreementOnEngage(created.leadMentorId);
     for (const a of administrators) await openPersonAgreementOnEngage(a.personId);
     for (const v of source.volunteers) await openPersonAgreementOnEngage(v.personId);
     for (const ackId of ackIds) await emailAfterAssignment([ackId], actor.id);
+    await deliverOutbox(emails);
 
     return { programId: created.id, notice: copyNotice(source.skippedVolunteerIds.length, source.demotedCoreIds.length, skippedAdministrators, (nonOrgMemberCents ?? 0) > 0) };
 }

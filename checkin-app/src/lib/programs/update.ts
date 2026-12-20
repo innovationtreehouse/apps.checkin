@@ -1,7 +1,7 @@
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { maybeAnnounceOnOpen } from "@/lib/programAnnounce";
-import { notifyLeaderChange } from "@/lib/notifications";
+import { enqueueLeaderChange } from "@/lib/changeNotices";
 import { adjustProgramInventory, setProgramInventory, STOCK_BOOKKEEPING_RESET, syncProgramPrice } from "@/lib/shopify/stock";
 import { dollarsToCentsOrNull } from "@checkin/money";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
@@ -260,10 +260,6 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         if (currentProgram.phase === 'RUNNING' || currentProgram.phase === 'FINISHED') {
             return refuse("conflict", `Cannot publish a program that is already ${currentProgram.phase.toLowerCase()}.`);
         }
-        const effLeadMentorId = leadMentorId !== undefined ? leadMentorId : currentProgram.leadMentorId;
-        if (!effLeadMentorId) {
-            return refuse("invalid", "Cannot publish a program without a Program Leader assigned");
-        }
         const eventCount = await prisma.event.count({ where: { programId } });
         if (eventCount === 0) {
             return refuse("invalid", "Cannot publish a program without any scheduled events");
@@ -316,7 +312,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     if (offSaleAt !== undefined && !actor.isBoardMember) {
         return refuse("forbidden", "Forbidden: Only the board can change the off-sale date");
     }
-    if (offSaleAt != null && (typeof offSaleAt !== "string" || isNaN(Date.parse(offSaleAt)))) {
+    if (offSaleAt != null && (typeof offSaleAt !== "string" || isNaN(parseDateOnly(offSaleAt)?.getTime() ?? NaN))) {
         return refuse("invalid", "Invalid off-sale date");
     }
     const saleEndedNow = isSaleEnded(currentProgram, today);
@@ -493,14 +489,15 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
                 if (newCap < enrolled) throw new ServiceError(400, `maxParticipants cannot be set below the current enrollment of ${enrolled}`);
             }
             const after = await tx.program.update({ where: { id: programId }, data: updateData });
-            await recordAudit(tx, personActor(actor.id), {
+            const audit = await recordAudit(tx, personActor(actor.id), {
                 action: 'EDIT',
                 tableName: 'Program',
                 affectedEntityId: after.id,
                 oldData: before ?? undefined,
                 newData: after,
             });
-            return { before, after, emails: await flagEnrollmentsNoLongerFitting(tx, before ?? currentProgram, after) };
+            const leaderEmails = await enqueueLeaderChange(tx, after, (before ?? currentProgram).leadMentorId, after.leadMentorId, audit.id);
+            return { before, after, emails: [...await flagEnrollmentsNoLongerFitting(tx, before ?? currentProgram, after), ...leaderEmails] };
         }));
     } catch (e) {
         if (e instanceof DeadlineWarnings) return refuse("acknowledge", e.message);
@@ -572,7 +569,6 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         ? "Sale reopened. The public store product stays hidden: re-list it in Shopify by hand if it should sell again."
         : undefined;
     if (newLeader !== null) await openPersonAgreementOnEngage(newLeader);
-    await notifyLeaderChange(updatedProgram, before.leadMentorId, updatedProgram.leadMentorId);
     return { ok: true, program: updatedProgram, warning, notice };
 }
 
@@ -626,7 +622,7 @@ function parseReservationPatch(patch: ProgramPatch, current: Program, isSysAdmin
     let deadlineMoved = false;
     if (patch.confirmationDeadline !== undefined) {
         const raw = patch.confirmationDeadline;
-        if (raw !== null && (typeof raw !== "string" || isNaN(Date.parse(raw)))) return refuse("invalid", "Invalid confirmation deadline");
+        if (raw !== null && (typeof raw !== "string" || isNaN(parseDateOnly(raw)?.getTime() ?? NaN))) return refuse("invalid", "Invalid confirmation deadline");
         const deadline = parseDateOnly(raw);
         if ((deadline?.getTime() ?? null) !== (current.confirmationDeadline?.getTime() ?? null)) {
             if (!isSysAdminOrBoard) return boardOnly("the confirmation deadline");

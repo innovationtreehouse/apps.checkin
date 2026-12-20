@@ -25,6 +25,25 @@ Each `major.minor` is one branch, and every patch on it ships from that branch.
   same fix is on `main`.
 - **New line:** `git push origin main:refs/heads/rel/<major>.<minor>`.
 
+A migration that drops a table or column (`DROP TABLE`, `DROP COLUMN`,
+including the drop that retires the old name in a rename) ships only in a `vX.Y.0` release, never in a patch
+release ([rule 3](DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md#3-contract-last--in-a-separate-later-release)).
+Its PR merges when that `.0` release is being cut. A patch release never carries
+one: if `main` holds a drop, don't sync `main` into an existing line; ship a
+hotfix, or cut the next `.0`. A column that the same migration adds back under
+the same name and type is not a drop. Before a patch release, run this; every
+line it prints must be such a column:
+
+```bash
+git diff v<previous> origin/rel/<major>.<minor> -- '*/migrations/*.sql' | grep -iE '^\+.*DROP +(TABLE|COLUMN)'
+```
+
+CI runs the same check, [`scripts/check-release-drops.mjs`](../../scripts/check-release-drops.mjs):
+`migration-safety.yml` → "No drop in a patch release" fails a PR into a
+`rel/<major>.<minor>` that has a release, and warns on a PR to `main` that adds
+a drop; `deploy-prod.yml` fails a published patch release that carries one,
+before revalidation and approval.
+
 ### 2. Check it on staging
 
 Any push to `rel/**` runs [`deploy-staging.yml`](../../.github/workflows/deploy-staging.yml),

@@ -162,6 +162,8 @@ describe('Registry route admission gates', () => {
     let eventId: number;
     let bucketId: number;
     let otherPersonId: number;
+    let programLeaderId: number;
+    let programLeaderHouseholdId: number;
     const householdIds: number[] = [];
     const participantIds: number[] = [];
     const ENV_BEFORE = process.env.CHECKIN_ENV;
@@ -222,7 +224,7 @@ describe('Registry route admission gates', () => {
         participantIds.push(payingLead.id);
         householdIds.push(payingLead.householdId);
         payingLeadUser = { ...plainUser, id: payingLead.id, email: payingLead.email ?? '', householdId: payingLead.householdId };
-        const payingMembership = await fixtureClient.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
+        const payingMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: payingLead.householdId, status: 'NONE' } });
         payingMembershipId = payingMembership.id;
         await prisma.orgMembershipProcess.create({ data: { orgMembershipId: payingMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT' } });
 
@@ -240,10 +242,15 @@ describe('Registry route admission gates', () => {
         participantIds.push(other.id);
         householdIds.push(other.householdId);
         otherPersonId = other.id;
+        const programLeader = await fixtureClient.person.create({ data: { name: 'Authz Program Leader', email: `program-leader-${TAG}@example.com`, household: { create: { name: `Program Leader ${TAG}` } } } });
+        participantIds.push(programLeader.id);
+        householdIds.push(programLeader.householdId);
+        programLeaderId = programLeader.id;
+        programLeaderHouseholdId = programLeader.householdId;
 
         // For the public route's 2xx sanity (programs/[id]). orgMemberOnly defaults
         // false, so an anonymous caller is admitted and sees it.
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Authz Program ${TAG}`) } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Authz Program ${TAG}`), leadMentorId: programLeaderId } });
         programId = program.id;
 
         // For event routes ('GET /api/events/[id]' etc.) whose [id] is an EVENT
@@ -289,12 +296,15 @@ describe('Registry route admission gates', () => {
         if (typeof verb !== 'function') {
             throw new Error(`${plan.endpoint}: no ${plan.method} export — registry/route out of sync`);
         }
-        // Event routes carry an EVENT id in [id] and bucket routes a BUCKET id;
-        // [personId] is the other person; everything else uses the program id.
+        // Event routes carry an EVENT id in [id], bucket routes a BUCKET id and
+        // household routes the program leader's household, which archive and
+        // unarchive refuse with 409 and leave unchanged; [personId] is the other
+        // person; everything else uses the program id.
         const idValue = String(
             plan.routePath.startsWith('/api/events/') ? eventId
                 : plan.routePath.startsWith('/api/budget-owners/') ? bucketId
-                    : programId,
+                    : plan.routePath.startsWith('/api/membership-ops/households/') ? programLeaderHouseholdId
+                        : programId,
         );
         const valueFor = (name: string) => (name === 'personId' ? String(otherPersonId) : idValue);
         // The merge preview answers 400 without the two people it compares.
@@ -495,7 +505,7 @@ describe('Registry route admission gates', () => {
         householdIds.push(leader.householdId);
         const run = { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31') };
         const target = await prisma.program.create({ data: { ...run, ...fixtureProgramName(`Authz Move Target ${TAG}`), leadMentorId: leader.id } });
-        const source = await prisma.program.create({ data: { ...run, ...fixtureProgramName(`Authz Move Source ${TAG}`) } });
+        const source = await prisma.program.create({ data: { ...run, ...fixtureProgramName(`Authz Move Source ${TAG}`), leadMentorId: programLeaderId } });
         try {
             mockSession.mockResolvedValue({ user: { ...plainUser, id: leader.id, email: leader.email ?? '', householdId: leader.householdId } });
             const mod = (await import('@/app/api/programs/[id]/reservations/[personId]/move/route')) as Record<string, unknown>;

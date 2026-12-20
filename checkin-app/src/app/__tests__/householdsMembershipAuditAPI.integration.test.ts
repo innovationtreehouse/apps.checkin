@@ -23,6 +23,7 @@ import { config } from '@/lib/config';
 import { HOUSEHOLD_CHANGED } from '@/lib/membership/grantRefusals';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -115,9 +116,9 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
         });
         boardId = board.id;
         boardHouseholdId = board.householdId;
-        const boardMembership = await fixtureClient.orgMembership.create({ data: { householdId: boardHouseholdId, status: 'NONE' } });
-        boardProcessId = (await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: boardMembership.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
+        const boardMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: boardHouseholdId, status: 'NONE' } });
+        boardProcessId = (await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: boardMembership.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('RENEWAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgClearedAt: new Date() },
         })).id;
 
         // A household with no membership row → will be granted (ACTIVE).
@@ -131,42 +132,42 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
             data: { email: `active-${TAG}@example.com`, name: 'Active Member', household: { create: { name: "Test HH" } } },
         });
         activeHouseholdId = active.householdId;
-        await fixtureClient.orgMembership.create({ data: { householdId: activeHouseholdId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: activeHouseholdId, status: 'ACTIVE' } });
 
         // RENEWAL opened by the sweep, member hasn't engaged yet → 409.
         pendingRenewalHouseholdId = await makeHousehold('pendingrenewal');
-        const prMembership = await fixtureClient.orgMembership.create({ data: { householdId: pendingRenewalHouseholdId, status: 'ACTIVE' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: prMembership.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_RENEWAL' } });
+        const prMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: pendingRenewalHouseholdId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: prMembership.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('RENEWAL', 'PENDING_RENEWAL') } });
 
         // RENEWAL awaiting the external step (sign + maybe BG consent) → 409.
         pendingExternalHouseholdId = await makeHousehold('pendingexternal');
-        const peMembership = await fixtureClient.orgMembership.create({ data: { householdId: pendingExternalHouseholdId, status: 'ACTIVE' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: peMembership.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_EXTERNAL_ACTION' } });
+        const peMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: pendingExternalHouseholdId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: peMembership.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('RENEWAL', 'PENDING_EXTERNAL_ACTION') } });
 
         // Parallel-track: PENDING_PAYMENT with bgClearedAt null, BG consent recorded
         // (review runs in parallel). Grant comps payment → PENDING_BG_CLEARANCE (200).
         midFlowHouseholdId = await makeHousehold('midflow');
-        const midMembership = await fixtureClient.orgMembership.create({ data: { householdId: midFlowHouseholdId, status: 'ACTIVE' } });
-        midFlowProcessId = (await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: midMembership.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() },
+        const midMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: midFlowHouseholdId, status: 'ACTIVE' } });
+        midFlowProcessId = (await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: midMembership.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('RENEWAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgConsentAt: new Date() },
         })).id;
         await setLead(midFlowHouseholdId, new Date());
 
         // PENDING_PAYMENT with bgClearedAt set, no lead has a fresh check. Grant comps
         // payment; BG is already cleared on the process → settles to ACTIVE (200).
         bgNotFreshHouseholdId = await makeHousehold('bgnotfresh');
-        const bnfMembership = await fixtureClient.orgMembership.create({ data: { householdId: bgNotFreshHouseholdId, status: 'ACTIVE' } });
-        bgNotFreshProcessId = (await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: bnfMembership.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
+        const bnfMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: bgNotFreshHouseholdId, status: 'ACTIVE' } });
+        bgNotFreshProcessId = (await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: bnfMembership.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('RENEWAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgClearedAt: new Date() },
         })).id;
         await setLead(bgNotFreshHouseholdId, null);
 
         // PENDING_PAYMENT + bgClearedAt + fresh lead BG → grantable (success case).
         grantableHouseholdId = await makeHousehold('grantable');
-        const grMembership = await fixtureClient.orgMembership.create({ data: { householdId: grantableHouseholdId, status: 'ACTIVE' } });
+        const grMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: grantableHouseholdId, status: 'ACTIVE' } });
         grantableMembershipId = grMembership.id;
-        grantableProcessId = (await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: grMembership.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
+        grantableProcessId = (await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: grMembership.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('RENEWAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgClearedAt: new Date() },
         })).id;
         await setLead(grantableHouseholdId, new Date());
     });
@@ -217,8 +218,8 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('grant pays an in-flight application at PENDING_PAYMENT: check pending → PENDING_BG_CLEARANCE, household stays NONE', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('grantpending');
-        const m = await prisma.orgMembership.create({ data: { householdId } });
-        const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() } });
+        const m = await prisma.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId } });
+        const p = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgConsentAt: new Date() } });
 
         const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
         expect(res.status).toBe(200);
@@ -234,8 +235,8 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('grant on a REVOKED household with a cleared check converges it to ACTIVE', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('grantrevoked');
-        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'REVOKED' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: 'REVOKED' } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgClearedAt: new Date() } });
 
         const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
         expect(res.status).toBe(200);
@@ -245,7 +246,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('grant on a DENIED household changes nothing and raises no board exception', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('grantdenied');
-        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'DENIED' } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: 'DENIED' } });
 
         const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
         expect(res.status).toBe(409);
@@ -258,8 +259,8 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('grant on a DENIED household with a payable renewal changes nothing and raises no board exception', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('comingyeardenied');
-        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'DENIED' } });
-        const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: 'DENIED' } });
+        const p = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('RENEWAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgClearedAt: new Date() } });
 
         const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
         expect(res.status).toBe(409);
@@ -274,7 +275,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('grant on a lapsed ACTIVE household with nothing in flight opens its renewal, in or out of season', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('lapsedactive');
-        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'ACTIVE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: 'ACTIVE' } });
 
         await withLiveYearVariant('990000000003887', async () => {
             const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
@@ -295,7 +296,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('grant on a lapsed ACTIVE household refuses to open a renewal while the live year has no store product', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('noproduct');
-        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'ACTIVE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: 'ACTIVE' } });
 
         // The dev mock variant would stand in for a missing product; this case needs none.
         const mockActive = jest.spyOn(config, 'shopifyMockActive').mockReturnValue(false);
@@ -310,9 +311,9 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('grant on an ACTIVE household already paid for the live year refuses and opens nothing', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('paidactive');
-        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'ACTIVE' } });
-        await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.id, kind: 'RENEWAL', membershipYear: liveMembershipYear(BOUNDARY, new Date()), status: 'ACTIVE', paidAt: new Date(), bgClearedAt: new Date(), stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(BOUNDARY, new Date()) },
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: m.id, kind: 'RENEWAL', membershipYear: liveMembershipYear(BOUNDARY, new Date()), ...applicationTracks('RENEWAL', 'ACTIVE'), paidAt: new Date(), bgClearedAt: new Date(), stageEnteredAt: new Date(), appliesToYear: liveMembershipYear(BOUNDARY, new Date()) },
         });
 
         const res = await grant({ householdId, year: YEAR, reason: 'Paid by check' });
@@ -457,8 +458,8 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it.each([[YEAR - 1], [YEAR + 2], [String(YEAR)], [null]])('refuses year %s, which no button offers (400, nothing paid)', async (year) => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold(`badyear${typeof year}${String(year)}`);
-        const m = await prisma.orgMembership.create({ data: { householdId } });
-        const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() } });
+        const m = await prisma.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId } });
+        const p = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgConsentAt: new Date() } });
 
         const res = await grant({ householdId, year, reason: 'Paid by check' });
         expect(res.status).toBe(400);
@@ -468,8 +469,8 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('refuses a grant that does not say which status the Board saw (400, nothing paid)', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('noexpectedstatus');
-        const m = await prisma.orgMembership.create({ data: { householdId } });
-        const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() } });
+        const m = await prisma.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId } });
+        const p = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgConsentAt: new Date() } });
 
         const res = await post({ householdId, year: YEAR, reason: 'Paid by check' });
         expect(res.status).toBe(400);
@@ -479,7 +480,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('a grant on a household revoked after the Board saw it ACTIVE opens nothing (409)', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('revokedwhiledeciding');
-        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'REVOKED' } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: 'REVOKED' } });
 
         const res = await post({ householdId, year: YEAR, expectedStatus: 'ACTIVE', reason: 'Paid by check' });
         expect(res.status).toBe(409);
@@ -491,8 +492,8 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('a grant carrying active: true beside its year records that year', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('activeandyear');
-        const m = await prisma.orgMembership.create({ data: { householdId } });
-        const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgConsentAt: new Date() } });
+        const m = await prisma.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId } });
+        const p = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgConsentAt: new Date() } });
 
         expect((await grant({ householdId, active: true, year: YEAR, reason: 'Paid by check' })).status).toBe(200);
         expect((await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: p.id } })).appliesToYear).toBe(YEAR);
@@ -501,7 +502,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it.each([[{ active: true }], [{ comingYear: true }], [{}]])('a body with no year and no explicit revoke (%j) changes nothing', async (body) => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold(`noyear${Object.keys(body).join('')}`);
-        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'ACTIVE' } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: 'ACTIVE' } });
 
         const res = await post({ householdId, ...body, reason: 'Paid by check' });
         expect(res.status).toBe(400);
@@ -526,8 +527,8 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
 
         async function application(label: string, kind: 'INITIAL' | 'RENEWAL', membershipYear: number) {
             const householdId = await makeHousehold(label);
-            const m = await fixtureClient.orgMembership.create({ data: { householdId, status: kind === 'RENEWAL' ? 'ACTIVE' : 'NONE' } });
-            const p = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, status: 'PENDING_PAYMENT', membershipYear, contractSignedAt: new Date(), bgConsentAt: new Date() } });
+            const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: kind === 'RENEWAL' ? 'ACTIVE' : 'NONE' } });
+            const p = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, ...applicationTracks(kind, 'PENDING_PAYMENT'), membershipYear, contractSignedAt: new Date(), bgConsentAt: new Date() } });
             return { householdId, processId: p.id };
         }
 
@@ -587,7 +588,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
     it('revoke never overwrites a deny that landed first', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const householdId = await makeHousehold('revokeafterdeny');
-        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'DENIED' } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: 'DENIED' } });
         const res = await post({ householdId, active: false, reason: 'payment lapsed' });
         expect(res.status).toBe(200);
         expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.id } })).status).toBe('DENIED');

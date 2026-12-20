@@ -20,6 +20,7 @@ import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -62,7 +63,7 @@ describe('DELETE /api/membership-ops/bg-attestations/[id]', () => {
         // Requested for a household of its own, so neither the reviewer nor the Board shares it.
         const requestedFor = await prisma.household.create({ data: { name: `Requesting HH ${TAG}` } });
         extraHouseholdIds.push(requestedFor.id);
-        processId = (await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', requestedForHouseholdId: requestedFor.id } })).id;
+        processId = (await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), requestedForHouseholdId: requestedFor.id } })).id;
         attestationId = (await prisma.backgroundCheckAttestation.create({
             data: { processId, reviewerId, result: 'APPROVE', note: 'looked fine' },
         })).id;

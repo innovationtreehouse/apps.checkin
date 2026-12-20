@@ -5,6 +5,7 @@ import type {
   BulkDonationConfig,
   BulkDonationPrincipal,
   CatalogLookup,
+  DonorLetterMail,
   IncomeDeposits,
   InKindAccounts,
   InKindCapital,
@@ -108,6 +109,11 @@ export function getInventoryApply(): InventoryApply {
 /** The in-kind drain's QuickBooks binding; undefined where QuickBooks is not wired, and the drain answers "unbound". */
 export function getInKindQbPosting(): InKindQbPosting | undefined {
   return requireRuntime().inKindQb;
+}
+
+/** The host's mail out for donor letters; undefined until the host binds it, and nothing is handed over. */
+export function getDonorLetterMail(): DonorLetterMail | undefined {
+  return requireRuntime().donorLetters;
 }
 
 /** Income's deposit ports; undefined until the host binds them, and nothing is handed over. */

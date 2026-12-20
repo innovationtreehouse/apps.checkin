@@ -22,6 +22,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Half-day offset puts each row safely inside its target day so floor() is stable.
@@ -35,13 +36,16 @@ const mkReq = (auth?: string) => new Request('http://localhost:4000/api/cron/pen
 const BOARD_LIST = 'board-pending-cron-email-test@example.com';
 
 let restoreBoardSettings: () => Promise<void> = async () => {};
+let leaderId: number;
 beforeAll(async () => {
+    leaderId = await createFixtureLeader(fixtureClient, 'Pending Cron Leader');
     restoreBoardSettings = await snapshotBoardSettings();
     await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: BOARD_LIST }, create: { id: 1, boardEmailAddress: BOARD_LIST } });
 });
 afterAll(async () => {
     await prisma.emailOutbox.deleteMany({ where: { OR: [{ recipient: BOARD_LIST }, { recipient: { contains: 'pending-cron' } }] } });
     await restoreBoardSettings();
+    await deleteFixtureLeader(fixtureClient, leaderId);
 });
 
 /** The Board digests written to the email outbox since `since`; the digest is sent through it, not the email mock. */
@@ -97,7 +101,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             await prisma.program.deleteMany({ where: { name: { contains: 'Pending Cron Test' } } });
 
             const program = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
+                data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
             });
             programId = program.id;
 
@@ -177,7 +181,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             await prisma.program.deleteMany({ where: { name: 'Pending Cron NoDigest Test Program' } });
 
             const program = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron NoDigest Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
+                data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron NoDigest Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
             });
             programId = program.id;
 
@@ -231,7 +235,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             await prisma.program.deleteMany({ where: { name: 'Pending Cron Email Test Program' } });
 
             const program = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron Email Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
+                data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron Email Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
             });
             emailProgramId = program.id;
 
@@ -354,7 +358,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
         beforeAll(async () => {
             await prisma.program.deleteMany({ where: { name: 'Pending Cron Ended Test Program' } });
             const program = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-06-30'), ...fixtureProgramName('Pending Cron Ended Test Program'), phase: 'FINISHED', enrollmentStatus: 'CLOSED' }
+                data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-06-30'), ...fixtureProgramName('Pending Cron Ended Test Program'), phase: 'FINISHED', enrollmentStatus: 'CLOSED' }
             });
             programId = program.id;
             const household = await prisma.household.create({ data: { name: 'Ended Test HH' } });

@@ -12,7 +12,8 @@ import { getKeyVolunteerSelfStatus } from '@/lib/membership/keyVolunteer';
 import { currentKvaVersion, hasSignedCurrentKva } from '@/lib/membership/keyVolunteerProcess';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import { deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -55,11 +56,11 @@ describe('Key Volunteer Agreement service', () => {
         sysadminId = (await person('sysadmin', ['SYSADMIN'])).id;
         signedId = (await person('signed', ['KEY_VOLUNTEER'])).id;
         openId = (await person('open', ['KEY_VOLUNTEER'])).id;
-        await prisma.orgMembershipProcess.create({
-            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: signedId, status: 'ACTIVE', agreementVersion: versionBefore, contractSignedAt: new Date() },
+        await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: signedId, ...applicationTracks('KEY_VOLUNTEER_AGREEMENT', 'ACTIVE'), agreementVersion: versionBefore, contractSignedAt: new Date() },
         });
-        staleOpenProcessId = (await prisma.orgMembershipProcess.create({
-            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: openId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: versionBefore, zohoEnvelopeId: `env-${TAG}` },
+        staleOpenProcessId = (await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: openId, ...applicationTracks('KEY_VOLUNTEER_AGREEMENT', 'PENDING_EXTERNAL_ACTION'), agreementVersion: versionBefore, zohoEnvelopeId: `env-${TAG}` },
         })).id;
     });
 
@@ -72,7 +73,7 @@ describe('Key Volunteer Agreement service', () => {
         });
         await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: opened.map((p) => p.id) } } });
         await prisma.agreementDocumentVersion.deleteMany({ where: { adoptedById: { in: ids } } });
-        await prisma.person.deleteMany({ where: { id: { in: ids } } });
+        await deletePeopleWithDependents(fixtureClient, { id: { in: ids } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId) } } });
     });
 
@@ -117,8 +118,8 @@ describe('Key Volunteer Agreement service', () => {
     });
 
     it('a board member records an agreement signed by hand, at the current version', async () => {
-        const open = await prisma.orgMembershipProcess.create({
-            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: signedId, status: 'PENDING_EXTERNAL_ACTION', agreementVersion: versionBefore },
+        const open = await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: signedId, ...applicationTracks('KEY_VOLUNTEER_AGREEMENT', 'PENDING_EXTERNAL_ACTION'), agreementVersion: versionBefore },
         });
         asSession({ id: boardId, isBoardMember: true });
         expect((await markContract(open.id)).status).toBe(200);

@@ -119,7 +119,7 @@ describe('intake start concurrency', () => {
 
     it('returns an existing row unchanged', async () => {
         const hh = await prisma.household.create({ data: { name: `Existing ${TAG}` } });
-        const existing = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'DENIED' } });
+        const existing = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'DENIED' } });
 
         await expect(ensureHouseholdMembership(prisma, hh.id)).resolves.toEqual({ id: existing.id, status: 'DENIED' });
         await expect(prisma.orgMembership.findUniqueOrThrow({ where: { id: existing.id } })).resolves.toEqual(existing);

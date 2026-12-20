@@ -7,7 +7,7 @@ import { HouseholdLeadLimitError, householdLeadsWhere } from "@/lib/household/le
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { type EmergencyContactWarning, reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
-import { AGE_REQUIRED_REFUSAL, normalizeAdultDob } from "@/lib/person/adultDob";
+import { AGE_REQUIRED_REFUSAL, InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
 import { nameWrite } from "@/lib/person/name";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 import { createPersonInHousehold } from "@/lib/person/householdCommands";
@@ -130,6 +130,8 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         let joinsExistingHousehold = false;
 
         const today = await orgToday();
+        // Read before anything is written, so a bad date can't leave a new parent behind.
+        const age = normalizeAdultDob(dob, today, !!over25);
         if (parentEmail) {
             // Reads are not normalized by the client extension, so a case variant of a
             // stored address must still find that parent and their household.
@@ -146,9 +148,10 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 if (!parentDob && !parentOver25) {
                     return NextResponse.json({ error: AGE_REQUIRED_REFUSAL, fields: ["parentDob"] }, { status: 400 });
                 }
+                const parentAge = normalizeAdultDob(parentDob, today, !!parentOver25);
                 parent = await withTx(prisma, async (tx) => {
                     await removeAliasesForSignInEmail(tx, parentEmail, personActor(auth.user.id), "participant_add");
-                    return auditAdd(tx, auth.user.id, await createInOwnHousehold(tx, { email: parentEmail, name: parentName.trim(), ...normalizeAdultDob(parentDob, today, !!parentOver25) }));
+                    return auditAdd(tx, auth.user.id, await createInOwnHousehold(tx, { email: parentEmail, name: parentName.trim(), ...parentAge }));
                 });
             } else {
                 joinsExistingHousehold = true;
@@ -195,7 +198,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 const person = await auditAdd(tx, auth.user.id, await createPersonInHousehold(tx, targetHouseholdId, {
                     name: personName,
                     ...(email && { email }),
-                    ...normalizeAdultDob(dob, today, !!over25),
+                    ...age,
                 }));
                 // The new person may be one of the household's emergency contacts: flag that contact and warn.
                 return { person, warning: await reconcileAndWarn(tx, targetHouseholdId) };
@@ -206,7 +209,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 return auditAdd(tx, auth.user.id, await createInOwnHousehold(tx, {
                     name: personName,
                     ...(email && { email }),
-                    ...normalizeAdultDob(dob, today, !!over25),
+                    ...age,
                 }));
             });
         }
@@ -215,6 +218,9 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
 
         return NextResponse.json({ success: true, participant: newParticipant, warning });
     } catch (error: unknown) {
+        if (error instanceof InvalidDobError) {
+            return apiError(error.message, 400);
+        }
         if (error instanceof SelfGrantAddError) {
             await recordSelfGrantRefusal(prisma, error.refusal);
             return apiError(OWN_HOUSEHOLD_ADD, 403);

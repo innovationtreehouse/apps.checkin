@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { db } from "./db";
 import { parseBenevityCsv } from "./lib/csv-parser";
 import { uploadedFileService } from "./services/uploadedFileService";
@@ -10,6 +11,8 @@ import { manualInKindService } from "./services/manualInKindService";
 // The host passes the QuickBooks account ids, the bucket the comment names, the GTINs and the
 // acting person; the caller gates the environment. Each step skips what an earlier run wrote, so a
 // re-run finishes a partial seed. Ids differ from prisma/seed.ts so both can seed one org.
+// Disbursement ids carry a per-run suffix: each keys the deposit income posts to the QuickBooks
+// sandbox, and the sandbox keeps what an earlier reset's seed posted.
 
 export interface BulkDonationSeed {
     accounts: { individual: string; matching: string; volunteering: string };
@@ -23,17 +26,17 @@ const day = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY_MS).toISOSt
 
 const COMMENT = "For the robotics team";
 
-function flatExport(): string {
+function flatExport(run: string): string {
     const header = "Company Name,Corporate / Peer Campaign,Disbursement ID,Disbursement Date,Transaction ID,Donation Date,Donation Amount,Match Amount,Cause Support Fee,Merchant Fee,Check Fee,Donor First Name,Donor Last Name,Donor Comment";
     const rows = [
-        `Seed Software Inc,Giving Season,DEV-D1,${day(40)},dev-tx-1,${day(55)},100.00,100.00,0.00,2.50,0.00,Priya,Raman,`,
-        `Seed Software Inc,Giving Season,DEV-D1,${day(40)},dev-tx-2,${day(52)},25.00,25.00,0.00,0.75,0.00,Tomas,Varga,${COMMENT}`,
-        `Seed Retail Group,Match Month,DEV-D2,${day(40)},dev-tx-3,${day(50)},50.00,50.00,0.00,1.25,0.00,Grace,Mbeki,`,
+        `Seed Software Inc,Giving Season,DEV-D1-${run},${day(40)},dev-tx-1,${day(55)},100.00,100.00,0.00,2.50,0.00,Priya,Raman,`,
+        `Seed Software Inc,Giving Season,DEV-D1-${run},${day(40)},dev-tx-2,${day(52)},25.00,25.00,0.00,0.75,0.00,Tomas,Varga,${COMMENT}`,
+        `Seed Retail Group,Match Month,DEV-D2-${run},${day(40)},dev-tx-3,${day(50)},50.00,50.00,0.00,1.25,0.00,Grace,Mbeki,`,
     ];
     return [header, ...rows].join("\n");
 }
 
-function donationsReport(): string {
+function donationsReport(run: string): string {
     const header = [
         "Company", "Project", "Donation Date", "Donor First Name", "Donor Last Name", "Email", "Address", "City", "State/Province", "Postal Code",
         "Activity", "Comment", "Transaction ID", "Donation Frequency", "Currency", "Project Remote ID", "Source", "Reason",
@@ -50,7 +53,7 @@ function donationsReport(): string {
         `Period Ending,${day(10)}`,
         "Currency,USD",
         "Payment Method,EFT",
-        "Disbursement ID,DEV-D3",
+        `Disbursement ID,DEV-D3-${run}`,
         "Note,Synthetic report for the dev seed.",
         '"#-------------------------------------------",',
         "",
@@ -82,13 +85,14 @@ export async function seedBulkDonation(orgId: string, seed: BulkDonationSeed): P
         await db.transactionCommentRule.create({ data: { orgId, comment: COMMENT, budgetOwnerId: seed.commentBucketId, createdByUserId: seed.actor.id } });
     }
 
-    for (const [name, text] of [["seed-benevity-export.csv", flatExport()], ["seed-donations-report.csv", donationsReport()]] as const) {
+    const run = randomInt(36 ** 4).toString(36).padStart(4, "0");
+    for (const [name, text] of [["seed-benevity-export.csv", flatExport(run)], ["seed-donations-report.csv", donationsReport(run)]] as const) {
         if (await db.uploadedFile.findFirst({ where: { orgId, originalFilename: name } })) continue;
         const buffer = Buffer.from(text);
         await uploadedFileService.processUpload(orgId, seed.actor.id, seed.actor.name, name, buffer, parseBenevityCsv(buffer), null);
     }
 
-    const donor = { firstName: "Hannah", lastName: "Kowalczyk", companyName: "Seed Makerspace Supply" };
+    const donor = { firstName: "Hannah", lastName: "Kowalczyk", companyName: "Seed Makerspace Supply", email: null, noEmail: true };
     const existing = await db.manualInKindDonation.findFirst({ where: { orgId, donorCompanyName: donor.companyName } });
     const giftId = existing?.id ?? (await manualInKindService.record(orgId, {
         donor,

@@ -240,6 +240,19 @@ describeDb("drainIncomeOutbox — switch-on and the open period", () => {
     expect(await db.incomeAuditLog.count({ where: { action: "reconciliation.posted" } })).toBe(1);
   });
 
+  it("a payout in another currency holds as NEEDS_MAPPING, naming it, and posts nothing; one in USD posts", async () => {
+    await switchOn();
+    const eur = payout(2, "2026-06-28", 500);
+    setPayout(eur, { currency: "EUR" });
+    const usd = payout(3, "2026-06-28", 700);
+
+    expect(await drain()).toMatchObject({ post: { posted: 1, held: 1 } });
+    expect(await rowFor(eur)).toMatchObject({ status: "OPEN", kind: "NEEDS_MAPPING", reason: 'payout currency "EUR" is not USD; only USD payouts can be booked' });
+    expect(qbo.posts).toHaveLength(1);
+    expect(qbo.posts[0].key).toBe(qbKey("income", usd));
+    expect(await rowFor(usd)).toMatchObject({ status: "POSTED", depositTotalCents: 700 });
+  });
+
   it("a payout the mirror delivers weeks late is created, not timed out to finance", async () => {
     await switchOn();
     const p = payout(2, "2026-06-10", 500);

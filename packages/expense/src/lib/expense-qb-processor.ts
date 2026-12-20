@@ -10,7 +10,7 @@ import { StaleStateError, advanceWorkflow, advanceWorkflowInTx, unlessRaceLost, 
 import { writeAudit } from "./audit";
 import { lockExpense, OUTBOX_HOLD_FIELDS, outboxHeldIds } from "./signoff-facts";
 import { postExpenseToQb, type PostOutcome } from "./expense-qb-poster";
-import { getExpenseRuntime } from "../runtime";
+import { getExpenseRuntime, getOrgId } from "../runtime";
 import { sendOutcomeNotices } from "./outcome-notices";
 import { allocationsFor } from "../qb-write";
 import type { Expense } from "../generated/prisma/client";
@@ -406,31 +406,28 @@ async function processExpenseForQb(orgId: string, expenseId: string, expense: Ex
   const { conflicts, snapshots } = resolution;
 
   if (conflicts.length > 0) {
-    // Under the lock, so a drain that outboxed the expense first is left alone.
-    const held = await db.$transaction(async (tx) => {
+    // Under the lock, so a drain that outboxed the expense first is left alone; the holds, the move
+    // to qb_on_hold and the failure reset commit together or not at all.
+    await db.$transaction(async (tx) => {
       await lockExpense(tx, expenseId);
       const current = await tx.expense.findUniqueOrThrow({ where: { id: expenseId } });
-      if (current.state !== "qb_pending" && current.state !== "qb_on_hold") return false;
-      if (await tx.expenseEvent.findFirst({ where: { orgId, expenseId } })) return false;
+      if (current.state !== "qb_pending" && current.state !== "qb_on_hold") return;
+      if (await tx.expenseEvent.findFirst({ where: { orgId, expenseId } })) return;
       if (resubmittedBy) await recordLiveRead(tx, resubmittedBy, expenseId, lineItems, rules, resolution);
       else await saveCatalogSnapshots(snapshots, tx);
       await persistConflicts(tx, orgId, expenseId, conflicts);
-      return true;
+      if (current.state === "qb_pending") {
+        await advanceWorkflowInTx(tx, {
+          expenseId,
+          orgId,
+          currentState: "qb_pending",
+          event: "holdsCreated",
+          actor: SYSTEM_ACTOR,
+          action: "qb_holds_created",
+        });
+      }
+      await tx.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 } });
     });
-    if (!held) return;
-
-    if (expense.state === "qb_pending") {
-      await advanceWorkflow({
-        db,
-        expenseId,
-        orgId,
-        currentState: "qb_pending",
-        event: "holdsCreated",
-        actor: SYSTEM_ACTOR,
-        action: "qb_holds_created",
-      });
-    }
-    await db.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 } });
     return;
   }
 
@@ -465,15 +462,16 @@ async function processExpenseForQb(orgId: string, expenseId: string, expense: Ex
 // host's daily cron step calls it; checkAndProcessExpense is idempotent. Capped; returns counts only.
 
 export async function recoverStrandedQbExpenses(limit = 50): Promise<{ checked: number; failed: number }> {
+  const orgId = await getOrgId();
   const candidates = await db.expense.findMany({
-    where: { state: "qb_pending" },
+    where: { orgId, state: "qb_pending" },
     orderBy: { submittedAt: "asc" },
     select: OUTBOX_HOLD_FIELDS,
   });
 
   const processedIds = new Set(
     (await db.expenseEvent.findMany({
-      where: { expenseId: { in: candidates.map((e) => e.id) } },
+      where: { orgId, expenseId: { in: candidates.map((e) => e.id) } },
       select: { expenseId: true },
     })).map((e) => e.expenseId),
   );
@@ -485,7 +483,7 @@ export async function recoverStrandedQbExpenses(limit = 50): Promise<{ checked: 
   for (let start = 0; start < unprocessed.length && checked < limit; start += limit) {
     const page = unprocessed.slice(start, start + limit);
     const held = await outboxHeldIds(db, page);
-    for (const { id, orgId } of page.filter((c) => !held.has(c.id)).slice(0, limit - checked)) {
+    for (const { id } of page.filter((c) => !held.has(c.id)).slice(0, limit - checked)) {
       checked++;
       try {
         await checkAndProcessExpense(orgId, id);

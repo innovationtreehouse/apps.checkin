@@ -31,7 +31,7 @@ async function setBoundary(boundary: Date | null): Promise<void> {
 
 async function newMembership(): Promise<number> {
     const household = await prisma.household.create({ data: { name: `${TAG} household` } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'ACTIVE' } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'ACTIVE' } });
     return membership.id;
 }
 

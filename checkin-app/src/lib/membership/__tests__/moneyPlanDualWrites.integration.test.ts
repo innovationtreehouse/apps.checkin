@@ -22,6 +22,7 @@ import type { OrgMembershipProcessStatus, OrgMembershipStatus } from '@/generate
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
@@ -49,13 +50,13 @@ describe('money and plan dual writes', () => {
         const n = seq++;
         const home = await prisma.household.create({ data: { name: `Family ${n} ${TAG}` } });
         const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true } });
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: home.id, status: opts.household ?? 'NONE' } });
-        const process = await prisma.orgMembershipProcess.create({
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: home.id, status: opts.household ?? 'NONE' } });
+        const process = await fixtureClient.orgMembershipProcess.create({
             data: {
                 orgMembershipId: membership.id,
                 kind: 'INITIAL',
                 membershipYear: YEAR,
-                status: opts.status ?? 'PENDING_PAYMENT',
+                ...applicationTracks('INITIAL', opts.status ?? 'PENDING_PAYMENT'),
                 contractSignedAt: new Date(),
                 paidAt: opts.paidAt ?? null,
                 shopifyOrderId: opts.shopifyOrderId ?? null,

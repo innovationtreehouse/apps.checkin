@@ -11,6 +11,7 @@ const STANDING: Record<PositionCheckStanding, { label: string; color: string }> 
   CURRENT: { label: "Current", color: "green" },
   NOT_CURRENT: { label: "Not current", color: "orange" },
   NO_CHECK: { label: "No check", color: "red" },
+  NO_AGE: { label: "No age on file", color: "grape" },
 };
 
 /** Everyone holding a position that needs a current check, filterable by whether it is current. */
@@ -30,7 +31,7 @@ export function PositionHoldersSection({ rows }: { rows: PositionHolderRow[] }) 
         value={show}
         onChange={setShow}
         data={[
-          { value: "attention", label: "Not current or no check" },
+          { value: "attention", label: "Needs attention" },
           { value: "current", label: "Current" },
           { value: "all", label: "All" },
         ]}

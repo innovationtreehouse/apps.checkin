@@ -5,6 +5,9 @@ import { isPrismaError, uniqueViolationFields } from "@/lib/prismaUniqueViolatio
 /** Says what happens if the address is held, never whether it is. */
 export const EMAIL_IN_USE_REFUSAL = "We couldn't add this member with that email. If they already have an account, they'll be linked automatically when they first sign in with Google using that email.";
 
+/** The Board's person edit gives this for a held address; like the add's, it never says whose it is. */
+export const EMAIL_CHANGE_IN_USE_REFUSAL = "That email address is already in use, so this person's email wasn't changed.";
+
 const isBlankEmail = (email: unknown): boolean =>
     email === undefined || email === null || (typeof email === "string" && normalizeEmail(email) === "");
 

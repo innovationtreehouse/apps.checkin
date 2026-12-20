@@ -60,6 +60,13 @@ export function newClassId(): string {
     return `${Date.now()}${Math.floor(Math.random() * 1e6)}`;
 }
 
+/** Today in the org's configured zone, as YYYY-MM-DD: the day the server judges a receipt's age from. */
+export async function orgToday(): Promise<string> {
+    const sysadmin = await loginAs("boardmember@example.com");
+    const { json } = await api<{ settings: { timezone: string } }>(sysadmin, "/api/admin/settings/localization");
+    return new Intl.DateTimeFormat("en-CA", { timeZone: json.settings.timezone }).format(new Date());
+}
+
 /** The id of an active account of `accountType` in the server's QuickBooks account list. */
 export async function accountOfType(finance: Session, accountType: string): Promise<string> {
     const accounts = await api<{ id: string; accountType: string; active: boolean }[]>(finance, "/api/books-map/quickbooks-accounts");

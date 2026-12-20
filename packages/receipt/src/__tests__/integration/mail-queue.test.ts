@@ -7,12 +7,13 @@ import { REFUSAL_NOTE_KEY } from "../../services/mailIntake";
 import { intakeMailedReceipt, receiptService } from "../../services/receiptService";
 import type { ReceiptLimits } from "../../lib/limits";
 import { describeDb, placeIn } from "../helpers/db";
+import type { ReceiptMailItemStatus } from "../../generated/prisma/enums";
 import { actAs, ALICE, BOB, clearAll, configure, FINANCE, okOcr, settleReads, stateOf, storeFile, TEST_ORG_ID, textFile } from "../helpers/setup";
 
 const PEOPLE: Record<string, typeof ALICE> = { "alice@example.org": ALICE, "bob@example.org": BOB, "finn@example.org": FINANCE };
 
 let seq = 0;
-async function holdItem(status = "held", senderAddress = "stranger@elsewhere.test", attachmentHash?: string, dmarcVerdict: string | null = null): Promise<number> {
+async function holdItem(status: ReceiptMailItemStatus = "held", senderAddress = "stranger@elsewhere.test", attachmentHash?: string, dmarcVerdict: string | null = null): Promise<number> {
   const n = ++seq;
   const item = await db.receiptMailItem.create({
     data: {

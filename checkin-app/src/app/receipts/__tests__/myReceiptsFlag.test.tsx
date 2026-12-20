@@ -17,11 +17,14 @@ const rows = [
   { ...row("g", "Glue", "receipt_finalized"), purchaseOutcome: { receiving: "received", money: { status: "complete", notes: [] }, gift: null } },
   { ...row("h", "Hinges", "receipt_finalized"), purchaseOutcome: { receiving: "received", money: { status: "line_rejected", notes: ["Not a program cost"] }, gift: null } },
 ];
-
+const reimbursed = (id: string, retailer: string, state: string) => ({
+  id, state, retailer, receiptDate: "2026-10-02", receiptTotalCents: 2500, rejectionReason: null, reimbursement: { paidOn: null }, purchaseOutcome: null,
+});
+const paysMeBack = [reimbursed("p", "Paint Co", "financial_review"), reimbursed("q", "Quartz", "submitter_review")];
 
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
-  useLoad: () => ({ data: rows, error: null, reload: jest.fn() }),
+  useLoad: (path: string) => ({ data: path === "/reimbursements" ? paysMeBack : rows, error: null, reload: jest.fn() }),
 }));
 
 beforeAll(() => {
@@ -67,6 +70,18 @@ describe("My receipts", () => {
     expect(within(rowOf("Glue")).getByText("Complete")).toBeInTheDocument();
     expect(within(rowOf("Hinges")).getByText("Line rejected: Not a program cost")).toBeInTheDocument();
     expect(within(rowOf("Drills")).queryByText(/Received|Complete/)).not.toBeInTheDocument();
+  });
+
+  it("lists, to read only, receipts someone else uploaded that pay the caller back, wherever they stand", () => {
+    render(<MantineProvider><MyReceiptsPage /></MantineProvider>);
+    expect(screen.getByText("Receipts others uploaded that pay you back")).toBeInTheDocument();
+    expect(within(rowOf("Paint Co")).getByText("Finance review")).toBeInTheDocument();
+    expect(within(rowOf("Quartz")).getByText("Needs your review")).toBeInTheDocument();
+    for (const retailer of ["Paint Co", "Quartz"]) {
+      expect(within(rowOf(retailer)).queryByText("Needs you")).not.toBeInTheDocument();
+      expect(within(rowOf(retailer)).queryByRole("button")).not.toBeInTheDocument();
+      expect(within(rowOf(retailer)).queryByRole("link")).not.toBeInTheDocument();
+    }
   });
 
 });

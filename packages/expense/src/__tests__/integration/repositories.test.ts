@@ -1,5 +1,5 @@
 /**
- * Unit tests for repository layer — expense, org, orgEvents, and
+ * Unit tests for repository layer — expense, org, and
  * provisionalItemMap. Tests verify CRUD correctness, org isolation,
  * join-based queries, and idempotent upserts.
  */
@@ -8,13 +8,11 @@ import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { createExpenseRepository } from "../../repositories/expense";
 import { createOrgRepository } from "../../repositories/org";
-import { createOrgEventsRepository } from "../../repositories/orgEvents";
 import { createProvisionalItemMapRepository } from "../../repositories/provisionalItemMap";
 import { seedExpense, seedLineItem, seedApproval, ORG } from "../helpers/seed";
 
 const expenseRepo = createExpenseRepository(db);
 const orgRepo = createOrgRepository(db);
-const eventsRepo = createOrgEventsRepository(db);
 const provisionalRepo = createProvisionalItemMapRepository(db);
 
 // ── ExpenseRepository ─────────────────────────────────────────────────────────
@@ -209,29 +207,6 @@ describeDb("orgRepository.update", () => {
     });
     expect(updated.capitalTotalThresholdCents).toBe(9999);
     expect(updated.capitalLineItemThresholdCents).toBe(4999);
-  });
-});
-
-// ── OrgEventsRepository ───────────────────────────────────────────────────────
-
-describeDb("orgEventsRepository.insert and exists", () => {
-  it("exists returns false before insert", async () => {
-    expect(await eventsRepo.exists(99)).toBe(false);
-  });
-
-  it("exists returns true after insert", async () => {
-    await eventsRepo.insert({ id: 5, orgId: ORG, eventType: "part_approved", payload: "{}", receivedAt: new Date() });
-    expect(await eventsRepo.exists(5)).toBe(true);
-  });
-});
-
-describeDb("orgEventsRepository.updateStatus", () => {
-  it("updates the status and failureReason", async () => {
-    await eventsRepo.insert({ id: 7, orgId: ORG, eventType: "test", payload: "{}", receivedAt: new Date() });
-    await eventsRepo.updateStatus(7, "failed", "something broke");
-    const found = await eventsRepo.findOne(7);
-    expect(found?.status).toBe("failed");
-    expect(found?.failureReason).toBe("something broke");
   });
 });
 
