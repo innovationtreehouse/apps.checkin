@@ -133,6 +133,8 @@ export const classifications = {
         donorFirstName: 'pii',
         donorLastName: 'pii',
         donorCompanyName: 'pii',
+        donorEmail: 'pii',
+        donorNoEmail: 'internal',
         donorRecordedAt: 'internal',
         uploadedByUserId: 'internal',
         donorReplacedAt: 'internal',
@@ -159,6 +161,8 @@ export const classifications = {
         donorFirstName: 'pii',
         donorLastName: 'pii',
         donorCompanyName: 'pii',
+        donorEmail: 'pii',
+        donorNoEmail: 'internal',
         donationDate: 'internal',
         recordedByUserId: 'internal',
         recordedByUsername: 'internal',
@@ -230,6 +234,7 @@ export const classifications = {
         matchState: 'internal',
         claimedAt: 'internal',
         qbCreateAttemptedAt: 'internal',
+        qbTransientFailures: 'internal',
         qbFirstFailedAt: 'internal',
         qbLastError: 'internal',
         qbFaultText: 'finance',
@@ -238,6 +243,18 @@ export const classifications = {
         bookedTxnDate: 'internal',
         createdAt: 'internal',
         updatedAt: 'internal',
+    },
+    InKindDonorLetter: {
+        id: 'internal',
+        orgId: 'internal',
+        source: 'internal',
+        giftId: 'internal',
+        handedOverAt: 'internal',
+        notOwedAt: 'internal',
+        notOwedReason: 'internal',
+        firstFailedAt: 'internal',
+        failureReason: 'personal',
+        createdAt: 'internal',
     },
 } as const;
 
@@ -280,6 +297,8 @@ export const relations = {
     },
     InKindPosting: {
     },
+    InKindDonorLetter: {
+    },
 } as const;
 
 export const marks = {
@@ -287,8 +306,8 @@ export const marks = {
     Transaction: ['companyName', 'donationAmountCents', 'matchAmountCents', 'causeSupportFeeCents', 'merchantFeeCents', 'checkFeeCents', 'donorFirstName', 'donorLastName', 'donorComment'],
     TransactionCommentRule: ['comment'],
     DisbursementEvent: ['payload'],
-    InKindDonation: ['receiptTotalCents', 'donorFirstName', 'donorLastName', 'donorCompanyName', 'uploadedByUserId'],
-    ManualInKindDonation: ['donorFirstName', 'donorLastName', 'donorCompanyName'],
+    InKindDonation: ['receiptTotalCents', 'donorFirstName', 'donorLastName', 'donorCompanyName', 'donorEmail', 'uploadedByUserId'],
+    ManualInKindDonation: ['donorFirstName', 'donorLastName', 'donorCompanyName', 'donorEmail'],
     ManualInKindDonationLine: ['valueCents', 'suggestedValueCents'],
     InKindDonationLine: ['valueCents', 'financeValueCents'],
     InKindPosting: ['bookedTotalCents'],

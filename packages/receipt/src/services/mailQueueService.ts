@@ -4,15 +4,14 @@
 // deferred one as its sender now, or discards it with a reason. Finance also keeps the ignore
 // list of files intake skips. Every view of a held file and every action is audited.
 import { z } from "zod";
-import { db } from "../db";
-import type { Prisma } from "../generated/prisma/client";
+import { db, type Db, type Tx } from "../db";
 import type { ReceiptPrincipal } from "../contract";
-import { getOrgId, ports, requireActor } from "../runtime";
+import { getOrgId, ports, rawMailRetentionDays, requireActor } from "../runtime";
 import { copyExpired, intakeDeferred, isRefusalNote, MAIL_CATCH_UP_BUDGET_MS, MAIL_CATCH_UP_CAP, mailRunState, processCapturedMessage, startMailRun, STORED_STATUSES, type CapturedOutcome, type DmarcVerdict } from "./mailIntake";
-import { intakeMailedReceipt, readInBackground } from "./receiptService";
-import { settleMailedBody } from "./ocrDrain";
-import { closeUnreplyable } from "./mailReplies";
+import { intakeMailedReceipt, readInBackground, settleLogged } from "./receiptService";
 import { deleteStoredFiles, readStoredFile } from "../lib/fileStorage";
+import { DAY_MS } from "../lib/limits";
+import { MAIL_WARNING_MS } from "../lib/mailWarnings";
 import { ServiceError } from "@checkin/component-kit";
 import { MAIL_MESSAGE } from "../stuckItems";
 
@@ -32,20 +31,20 @@ const IGNORED_FIELDS = { id: true, orgId: true, fileHash: true, reason: true, ad
 export const CANNOT_ASSIGN = "This receipt can't be assigned to that email";
 export const CANNOT_REMEMBER = "Only mail whose sender check passed can be remembered as the assignee's address";
 
-type Tx = Prisma.TransactionClient | typeof db;
+type Client = Tx | Db;
 
 /** One audit row about a mail item; it belongs to no receipt, so the item id rides in valueBefore. A null actor is a system step. */
-export const auditItem = (tx: Tx, actor: ReceiptPrincipal | null, itemId: number, action: string, valueAfter: string | null = null) =>
+export const auditItem = (tx: Client, actor: ReceiptPrincipal | null, itemId: number, action: string, valueAfter: string | null = null) =>
   tx.receiptAuditLog.create({
     data: { receiptId: null, userId: actor?.id ?? null, username: actor?.name ?? null, action, fieldChanged: "mail_item", valueBefore: String(itemId), valueAfter },
   });
 
 /** One audit row about the ignore list; it belongs to no receipt, so no receipt's audit view returns it. */
-const auditIgnored = (tx: Tx, actor: ReceiptPrincipal, action: string, fieldChanged: string, valueBefore: string, valueAfter: string) =>
+const auditIgnored = (tx: Client, actor: ReceiptPrincipal, action: string, fieldChanged: string, valueBefore: string, valueAfter: string) =>
   tx.receiptAuditLog.create({ data: { receiptId: null, userId: actor.id, username: actor.name, action, fieldChanged, valueBefore, valueAfter } });
 
 /** Lists the file unless it already is; a new entry is audited against its source, `kind` and `sourceId`. */
-async function addIgnored(tx: Prisma.TransactionClient, actor: ReceiptPrincipal, fileHash: string, reason: string, kind: string, sourceId: string) {
+async function addIgnored(tx: Tx, actor: ReceiptPrincipal, fileHash: string, reason: string, kind: string, sourceId: string) {
   const orgId = await getOrgId();
   const added = await tx.receiptIgnoredFile.createMany({ data: [{ orgId, fileHash, reason, addedByUserId: actor.id }], skipDuplicates: true });
   if (added.count === 1) await auditIgnored(tx, actor, "file_ignored", kind, sourceId, reason);
@@ -68,15 +67,33 @@ async function storedItem(id: number) {
   return { ...item, fileBlob, mimeType: item.mimeType };
 }
 
+/**
+ * Captured emails not yet processed, for any reason, and not dismissed from the Problems list, whose stored copy
+ * expires within MAIL_WARNING_MS of `now`. Those already expired are left out: the mail page marks them.
+ */
+export async function countUnprocessedMailExpiringSoon(now = Date.now()): Promise<number> {
+  const expiredBefore = now - rawMailRetentionDays() * DAY_MS;
+  const rows = await db.receiptMailMessage.findMany({
+    where: { orgId: await getOrgId(), processedAt: null, capturedAt: { gt: new Date(expiredBefore), lt: new Date(expiredBefore + MAIL_WARNING_MS) } },
+    select: { id: true, capturedAt: true },
+  });
+  const listed = await ports().problemDismissals.withoutDismissed(MAIL_MESSAGE, rows.map((r) => ({ id: String(r.id), failedAt: r.capturedAt })));
+  return listed.length;
+}
+
 export const mailQueueService = {
-  /** Held and deferred items, oldest first. Each one shown writes a view row. */
+  /**
+   * Held and deferred items, oldest first. A held item's `heldAt` is when its hold began, its row's
+   * creation where none was recorded, as the auto-discard counts it. Each one shown writes a view row.
+   */
   async listHeld() {
     const actor = await requireActor();
-    const items = await db.receiptMailItem.findMany({
+    const rows = await db.receiptMailItem.findMany({
       where: { orgId: await getOrgId(), status: { in: STORED_STATUSES } },
-      select: ITEM_FIELDS,
+      select: { ...ITEM_FIELDS, heldAt: true, createdAt: true },
       orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
     });
+    const items = rows.map(({ createdAt, ...i }) => ({ ...i, heldAt: i.status === "held" ? (i.heldAt ?? createdAt) : null }));
     if (items.length > 0) {
       await db.receiptAuditLog.createMany({
         data: items.map((i) => ({
@@ -125,14 +142,14 @@ export const mailQueueService = {
       await auditItem(db, actor, id, "mail_assign_refused");
       throw new ServiceError(403, "You cannot assign a receipt to yourself or your household");
     }
-    const auditClaim = (tx: Prisma.TransactionClient, newId: string) =>
+    const auditClaim = (tx: Tx, newId: string) =>
       tx.receiptAuditLog.create({
         data: { receiptId: newId, userId: actor.id, username: actor.name, action: release ? "mail_released" : "mail_assigned", fieldChanged: "mail_item", valueBefore: String(id) },
       });
     const { fileBlob: _file, fileKey: _key, ...shown } = item;
     if (release) {
       const receiptId = await intakeDeferred(item, assignee, { uploadLimits: false, onClaim: auditClaim });
-      void readInBackground(receiptId, assignee, () => settleMailedBody(receiptId));
+      void readInBackground(receiptId, assignee);
       return { ...shown, status: "assigned", receiptId };
     }
     const receiptId = await intakeMailedReceipt(assignee, Buffer.from(item.fileBlob), item.mimeType, async (tx, newId) => {
@@ -149,7 +166,7 @@ export const mailQueueService = {
         ? (insert) => rememberAlias({ actorId: actor.id, personId: assignee.id, address: item.senderAddress, mailItemId: id }, insert)
         : undefined,
     });
-    void readInBackground(receiptId, assignee, () => settleMailedBody(receiptId));
+    void readInBackground(receiptId, assignee);
     return { ...shown, status: "assigned", receiptId };
   },
 
@@ -167,7 +184,7 @@ export const mailQueueService = {
       orderBy: { id: "asc" },
     });
     const counted = await db.receipt.findMany({
-      where: { id: { in: items.flatMap((i) => (i.receiptId ? [i.receiptId] : [])) }, orgId, uploadedByUserId: { in: await ports().personIds.storedIdsOf(personId) }, details: { isNot: { state: "discarded" } } },
+      where: { id: { in: items.flatMap((i) => (i.receiptId ? [i.receiptId] : [])) }, orgId, uploadedByUserId: { in: await ports().personIds.storedIdsOf(personId) }, details: { isNot: { stage: "discarded" } } },
       select: { id: true },
     });
     const ids = new Set(counted.map((r) => r.id));
@@ -185,32 +202,32 @@ export const mailQueueService = {
     const actor = await requireActor();
     const { reason, ignoreFile } = parse(DiscardSchema, rawInput);
     const orgId = await getOrgId();
-    const { item, fileKeys } = await db.$transaction(async (tx) => {
+    const { item, fileKeys, messages } = await db.$transaction(async (tx) => {
       const done = await tx.receiptMailItem.updateMany({ where: { id, orgId, status: { in: STORED_STATUSES } }, data: { status: "discarded" } });
       if (done.count !== 1) throw new ServiceError(404, "Mail item not found");
       await auditItem(tx, actor, id, "mail_discarded", reason);
-      const { attachmentHash, gmailMessageId, fileKey, ...item } = await tx.receiptMailItem.findUniqueOrThrow({
+      const { attachmentHash, fileKey, gmailMessageId, ...item } = await tx.receiptMailItem.findUniqueOrThrow({
         where: { id },
-        select: { ...ITEM_FIELDS, attachmentHash: true, gmailMessageId: true, fileKey: true },
+        select: { ...ITEM_FIELDS, attachmentHash: true, fileKey: true, gmailMessageId: true },
       });
       if (ignoreFile && isRefusalNote({ attachmentHash })) throw new ServiceError(409, "This item keeps no file to ignore");
-      const messages = [gmailMessageId];
       const fileKeys = [fileKey];
+      const messages = [gmailMessageId];
       if (ignoreFile) {
         await addIgnored(tx, actor, attachmentHash, reason, "mail_item", String(id));
         const copies = await tx.receiptMailItem.updateManyAndReturn({
           where: { orgId, attachmentHash, status: { in: STORED_STATUSES } },
           data: { status: "discarded" },
-          select: { id: true, gmailMessageId: true, fileKey: true },
+          select: { id: true, fileKey: true, gmailMessageId: true },
         });
         fileKeys.push(...copies.map((c) => c.fileKey));
-        for (const copy of copies) await auditItem(tx, actor, copy.id, "mail_discarded", reason);
         messages.push(...copies.map((c) => c.gmailMessageId));
+        for (const copy of copies) await auditItem(tx, actor, copy.id, "mail_discarded", reason);
       }
-      await closeUnreplyable(tx, messages);
-      return { item, fileKeys };
+      return { item, fileKeys, messages };
     });
     await deleteStoredFiles(fileKeys);
+    for (const message of new Set(messages)) await settleLogged(orgId, message);
     return item;
   },
 
@@ -224,9 +241,9 @@ export const mailQueueService = {
   async ignoreReceiptFile(receiptId: string, rawInput: unknown) {
     const actor = await requireActor();
     const { reason } = parse(IgnoreSchema, rawInput);
-    const receipt = await db.receipt.findFirst({ where: { id: receiptId, orgId: await getOrgId() }, select: { fileHash: true, details: { select: { state: true } } } });
+    const receipt = await db.receipt.findFirst({ where: { id: receiptId, orgId: await getOrgId() }, select: { fileHash: true, details: { select: { stage: true } } } });
     if (!receipt) throw new ServiceError(404, "Receipt not found");
-    if (!IGNORABLE_STATES.has(receipt.details?.state ?? "")) throw new ServiceError(409, "Only a discarded or rejected receipt's file can be ignored");
+    if (!IGNORABLE_STATES.has(receipt.details?.stage ?? "")) throw new ServiceError(409, "Only a discarded or rejected receipt's file can be ignored");
     return db.$transaction((tx) => addIgnored(tx, actor, receipt.fileHash, reason, "receipt", receiptId));
   },
 
@@ -273,21 +290,22 @@ export const mailQueueService = {
 
   /**
    * Every captured email not yet processed that no person has dismissed from the Problems list at its capture time,
-   * oldest capture first: its id, times, and whether its stored copy is past retention, when a replay can no longer
-   * process it. Never its key, error or content.
+   * oldest capture first: its id, times, why its last processing failed, whether its stored copy is past
+   * retention, when a replay can no longer process it, and when that copy expires. Never its key or content.
    */
-  async listUnprocessed(): Promise<{ id: number; receivedAt: Date; capturedAt: Date; expired: boolean }[]> {
+  async listUnprocessed(): Promise<{ id: number; receivedAt: Date; capturedAt: Date; processError: string | null; expired: boolean; expiresAt: Date }[]> {
     const now = Date.now();
     const rows = await db.receiptMailMessage.findMany({
       where: { orgId: await getOrgId(), processedAt: null },
-      select: { id: true, receivedAt: true, capturedAt: true },
+      select: { id: true, receivedAt: true, capturedAt: true, processError: true },
       orderBy: [{ capturedAt: "asc" }, { id: "asc" }],
     });
     const listed = await ports().problemDismissals.withoutDismissed(
       MAIL_MESSAGE,
       rows.map((row) => ({ row, id: String(row.id), failedAt: row.capturedAt })),
     );
-    return listed.map(({ row }) => ({ ...row, expired: copyExpired(row.capturedAt, now) }));
+    const retentionMs = rawMailRetentionDays() * DAY_MS;
+    return listed.map(({ row }) => ({ ...row, expired: copyExpired(row.capturedAt, now), expiresAt: new Date(row.capturedAt.getTime() + retentionMs) }));
   },
 
   /** Processes one captured email again from its stored copy, audited with who asked; the answer is the outcome alone. */

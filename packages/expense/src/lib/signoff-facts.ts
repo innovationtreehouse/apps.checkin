@@ -1,5 +1,5 @@
-import type { Expense, Prisma } from "../generated/prisma/client";
-import type { Db } from "../db";
+import type { Expense } from "../generated/prisma/client";
+import type { Db, Tx } from "../db";
 import { getExpenseRuntime } from "../runtime";
 import { isEveryday, lineKind, reimburseeUnknown, withinEverydayLimits, missingSeats, needsBoardApproval, needsBoardSeat, type FilledSeat, type Seat, type SignoffFacts, type StepSigner } from "./signoff";
 import type { ExpenseSettings } from "../contract";
@@ -100,6 +100,17 @@ export interface ExpenseSignoffFacts {
 
 const unique = (ids: number[]) => [...new Set(ids)];
 
+/** Who signed a step, and their household when they signed; one without the signer was not recorded for them. */
+interface Signing {
+  userId: number;
+  household: number[];
+}
+
+/** The signer's household as it stands now, the signer included: what a new signature records. */
+export async function householdAtSigning(signerId: number): Promise<number[]> {
+  return unique([signerId, ...(await getExpenseRuntime().signoff.householdOf([signerId]))]);
+}
+
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
   const out = new Map<string, T[]>();
   for (const r of rows) out.set(key(r), [...(out.get(key(r)) ?? []), r]);
@@ -111,7 +122,8 @@ function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
  * queries and directory calls however many expenses, plus one bucketApprovers call per distinct
  * bucket and one isOrgMember call per distinct reimbursee. Everyone who signs a step is seated:
  * the lines' approvers, the seats' signers and whoever recorded the Board authorization (the Board
- * step); moving a line to a bucket signs none. `readOnly` is for counts, which must not freeze the
+ * step); moving a line to a bucket signs none. A signer's household bars only those in it when they
+ * signed: joining it later bars nobody and leaves the signature standing. `readOnly` is for counts, which must not freeze the
  * Everyday check. Every stored person is read as the live person they name. An expense with a party
  * naming nobody live has no approvers or role holders and no reimbursee to confirm, so nobody acts on it.
  */
@@ -123,10 +135,10 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     db.expenseLineItem.findMany({ where: { expenseId: { in: ids } }, orderBy: { id: "asc" }, select: { id: true, expenseId: true, unitPriceCents: true } }),
     db.lineItemOwnerApproval.findMany({
       where: { expenseId: { in: ids } },
-      select: { expenseId: true, lineItemId: true, budgetOwnerId: true, status: true, decidedByUserId: true, bucketFinal: true },
+      select: { expenseId: true, lineItemId: true, budgetOwnerId: true, status: true, decidedByUserId: true, decidedByHousehold: true, bucketFinal: true },
     }),
-    db.expenseLineSignoff.findMany({ where: { expenseId: { in: ids } }, select: { expenseId: true, lineItemId: true, seat: true, signerUserId: true } }),
-    db.expense.findMany({ where: { id: { in: ids } }, select: { id: true, boardAuthorizedByUserId: true } }),
+    db.expenseLineSignoff.findMany({ where: { expenseId: { in: ids } }, select: { expenseId: true, lineItemId: true, seat: true, signerUserId: true, signerHousehold: true } }),
+    db.expense.findMany({ where: { id: { in: ids } }, select: { id: true, boardAuthorizedByUserId: true, boardAuthorizedByHousehold: true } }),
     db.expenseAuditLog.findMany({
       where: { expenseId: { in: ids }, action: { in: ["reimbursee_set", "bucket_made_final"] } },
       orderBy: { id: "desc" },
@@ -137,9 +149,9 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
   ]);
   const live = await liveIds([
     ...expenses.flatMap(partiesOf),
-    ...storedSeats.map((s) => s.signerUserId),
-    ...storedApprovals.flatMap((a) => a.decidedByUserId ?? []),
-    ...storedRecorders.flatMap((r) => r.boardAuthorizedByUserId ?? []),
+    ...storedSeats.flatMap((s) => [s.signerUserId, ...s.signerHousehold]),
+    ...storedApprovals.flatMap((a) => [...(a.decidedByUserId === null ? [] : [a.decidedByUserId]), ...a.decidedByHousehold]),
+    ...storedRecorders.flatMap((r) => [...(r.boardAuthorizedByUserId === null ? [] : [r.boardAuthorizedByUserId]), ...r.boardAuthorizedByHousehold]),
     ...storedAudits.map((a) => a.userId),
   ]);
   const current = (id: number) => live.get(id) ?? id;
@@ -156,14 +168,21 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
   const buckets = new Map(await Promise.all(bucketIds.map(async (id) => [id, await dir.bucketApprovers(id)] as const)));
 
   const signersOf = new Map<string, StepSigner[]>(ids.map((id) => [id, []]));
-  for (const r of recorders) if (r.boardAuthorizedByUserId !== null) signersOf.get(r.id)!.push({ step: "BOARD", userId: r.boardAuthorizedByUserId });
-  for (const s of seats) signersOf.get(s.expenseId)!.push({ step: s.seat as Seat, userId: s.signerUserId });
-  for (const a of approvals) if (a.status === "approved" && a.decidedByUserId !== null) signersOf.get(a.expenseId)!.push({ step: "APPROVAL", userId: a.decidedByUserId });
+  const householdsAtSigning = new Map<string, Signing[]>(ids.map((id) => [id, []]));
+  const signed = (expenseId: string, step: StepSigner["step"], userId: number, household: number[]) => {
+    signersOf.get(expenseId)!.push({ step, userId });
+    householdsAtSigning.get(expenseId)!.push({ userId, household: household.map(current) });
+  };
+  for (const r of recorders) if (r.boardAuthorizedByUserId !== null) signed(r.id, "BOARD", r.boardAuthorizedByUserId, r.boardAuthorizedByHousehold);
+  for (const s of seats) signed(s.expenseId, s.seat as Seat, s.signerUserId, s.signerHousehold);
+  for (const a of approvals) if (a.status === "approved" && a.decidedByUserId !== null) signed(a.expenseId, "APPROVAL", a.decidedByUserId, a.decidedByHousehold);
 
   const owners = [...buckets.values()].flatMap((b) => (b.owner === null ? [] : [b.owner]));
   const people = unique([...liveExpenses.flatMap(partiesOf), ...[...signersOf.values()].flat().map((s) => s.userId), ...owners]);
   const households = await dir.householdsOf(people);
   const householdOf = (id: number) => households.get(id) ?? [];
+  // A signature with no household recorded, or one recorded for someone else, reads the signer's current household.
+  const seatedBy = (s: Signing) => (s.household.includes(s.userId) ? s.household : householdOf(s.userId)).filter((id) => id !== s.userId);
 
   const settingsByOrg = new Map<string, Promise<ExpenseSettings>>();
   const settingsOf = (orgId: string) => () => {
@@ -183,7 +202,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     const signers = signersOf.get(expense.id)!;
     const parties = partiesOf(expense);
     const conflicted = unique([...parties, ...parties.flatMap(householdOf)]);
-    const seated = unique(unique(signers.map((s) => s.userId)).flatMap((s) => householdOf(s).filter((id) => id !== s)));
+    const seated = unique(householdsAtSigning.get(expense.id)!.flatMap(seatedBy));
     const expenseAudits = auditsOf.get(expense.id) ?? [];
     const setter = expenseAudits.find((a) => a.action === "reimbursee_set")?.userId ?? null;
     const finalByConflicted = new Set(expenseAudits.filter((a) => a.action === "bucket_made_final" && conflicted.includes(a.userId)).map((a) => a.lineItemId));
@@ -375,7 +394,7 @@ export async function unsignedLinesForExpenses(
  * Locks the expense row for the rest of the transaction. Every path that reads sign-off facts
  * and then writes a seat, a reimbursee or a bucket takes it first, so those writes serialize.
  */
-export async function lockExpense(tx: Prisma.TransactionClient, expenseId: string): Promise<void> {
+export async function lockExpense(tx: Tx, expenseId: string): Promise<void> {
   await tx.$queryRaw`SELECT id FROM expenses WHERE id = ${expenseId} FOR UPDATE`;
 }
 
@@ -383,7 +402,7 @@ export async function lockExpense(tx: Prisma.TransactionClient, expenseId: strin
  * Takes a bucket's line hold: shared by every path that puts a line in the bucket, after that
  * path's expense locks; exclusive by the host while it makes the bucket a program bucket.
  */
-export async function lockBucketLines(tx: Prisma.TransactionClient, bucketId: number, mode: "shared" | "exclusive" = "shared"): Promise<void> {
+export async function lockBucketLines(tx: Tx, bucketId: number, mode: "shared" | "exclusive" = "shared"): Promise<void> {
   if (mode === "shared") await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock_shared(hashtext('expense.bucket'), ${bucketId}::int)`;
   else await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext('expense.bucket'), ${bucketId}::int)`;
 }
@@ -405,7 +424,7 @@ const IN_QUICKBOOKS = new Set(["POSTING", "CREATED", "MATCHED"]);
  * QuickBooks step's open holds and its unposted outbox row. Each clearing is audited. An expense
  * whose capital review has opened, or whose entry is already in QuickBooks, cannot go back.
  */
-async function clearStepsAfterOwnerApproval(tx: Prisma.TransactionClient, actor: Actor, expenseId: string, state: string, reason: string): Promise<void> {
+async function clearStepsAfterOwnerApproval(tx: Tx, actor: Actor, expenseId: string, state: string, reason: string): Promise<void> {
   const expense = (await tx.expense.findUnique({ where: { id: expenseId }, select: { qbMatchState: true, qbTxnId: true } }))!;
   if (IN_QUICKBOOKS.has(expense.qbMatchState) || expense.qbTxnId !== null) {
     throw new ServiceError(409, "The expense is already in QuickBooks; correct it there");
@@ -428,7 +447,7 @@ async function clearStepsAfterOwnerApproval(tx: Prisma.TransactionClient, actor:
     await writeAudit(tx, actor, { expenseId, action: "qb_outbox_cleared", fieldChanged: "qbMatchState", valueBefore: expense.qbMatchState, valueAfter: qbMatchState, notes: reason });
   }
   // Going back leaves any QuickBooks step it failed, with or without an outbox row.
-  await tx.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null } });
+  await tx.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 } });
 }
 
 /**
@@ -437,17 +456,29 @@ async function clearStepsAfterOwnerApproval(tx: Prisma.TransactionClient, actor:
  * snapshots, so each step is given again in order. Each cleared seat is audited as
  * `signoff_voided` and each reopened approval as `approval_cleared`, naming `reason`. An expense
  * past owner approval whose approval reopens returns to owner approval, and every step after it
- * is cleared too.
+ * is cleared too. A fully signed line is frozen: it keeps its approval and seats, audited as
+ * `signoff_kept_frozen` naming the seats kept, unless the line's latest such row names the same seats.
  */
 export async function clearFrom(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   actor: Actor,
   expenseId: string,
   lineItemIds: number[] | null,
   from: ClearedStep,
   reason: string,
 ): Promise<void> {
-  const lines = lineItemIds ? { lineItemId: { in: lineItemIds } } : {};
+  const expense = (await tx.expense.findUnique({ where: { id: expenseId } }))!;
+  const facts = await signoffFactsByLine(tx, expense, { readOnly: true });
+  const filled = await filledSeatsByLine(tx, expenseId);
+  const targets = lineItemIds ?? [...facts.keys()];
+  const frozen = targets.filter((id) => facts.has(id) && missingSeats(facts.get(id)!, filled.get(id) ?? []).length === 0);
+  const logged = await tx.expenseAuditLog.findMany({ where: { expenseId, action: "signoff_kept_frozen", lineItemId: { in: frozen } }, orderBy: { id: "desc" }, select: { lineItemId: true, valueBefore: true } });
+  for (const lineItemId of frozen) {
+    const kept = (filled.get(lineItemId) ?? []).map((f) => f.seat).sort().join(",");
+    if (logged.find((r) => r.lineItemId === lineItemId)?.valueBefore === kept) continue;
+    await writeAudit(tx, actor, { expenseId, action: "signoff_kept_frozen", lineItemId, fieldChanged: "seat", valueBefore: kept, valueAfter: kept, notes: `the line is fully signed; not cleared: ${reason}` });
+  }
+  const lines = { lineItemId: { in: targets.filter((id) => !frozen.includes(id)) } };
   const seats: Seat[] = from === "SUBMITTER" ? ["SUBMITTER", "TREASURER", "BOARD"] : ["TREASURER", "BOARD"];
   const voided = await tx.expenseLineSignoff.findMany({ where: { expenseId, seat: { in: seats }, ...lines }, orderBy: { id: "asc" } });
   const reopened = from === "TREASURER" ? [] : await tx.lineItemOwnerApproval.findMany({ where: { expenseId, status: "approved", ...lines }, orderBy: { id: "asc" } });
@@ -456,7 +487,7 @@ export async function clearFrom(
   await tx.expenseLineSignoff.deleteMany({ where: { id: { in: voided.map((v) => v.id) } } });
   await tx.lineItemOwnerApproval.updateMany({
     where: { id: { in: reopened.map((a) => a.id) } },
-    data: { status: "pending", decidedAt: null, decidedByUserId: null, notes: null },
+    data: { status: "pending", decidedAt: null, decidedByUserId: null, decidedByHousehold: [], notes: null },
   });
   await tx.expenseLineItem.updateMany({
     where: { id: { in: [...new Set([...voided, ...reopened].map((v) => v.lineItemId))] } },
@@ -484,9 +515,9 @@ export async function clearFrom(
     });
   }
 
-  const { state } = (await tx.expense.findUnique({ where: { id: expenseId }, select: { state: true } }))!;
+  const { state } = expense;
   if (reopened.length > 0 && PAST_OWNER_APPROVAL.has(state)) {
     await clearStepsAfterOwnerApproval(tx, actor, expenseId, state, reason);
-    await advanceWorkflowInTx(tx, { expenseId, currentState: state, event: { type: "APPROVAL_REOPENED" }, actor, action: "state_transition", auditNotes: reason });
+    await advanceWorkflowInTx(tx, { expenseId, orgId: expense.orgId, currentState: state, event: "reopenApproval", actor, action: "state_transition", auditNotes: reason });
   }
 }

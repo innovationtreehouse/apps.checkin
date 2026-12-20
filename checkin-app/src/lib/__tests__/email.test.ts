@@ -67,6 +67,24 @@ describe('a flagged address', () => {
         expect((await deliverEmail('jane@example.org', 'Checked in', '<p>hi</p>')).outcome).toBe('sent');
         expect(mockCapture).toHaveBeenCalled();
     });
+
+    describe('after the Board corrects it', () => {
+        const flagged = new Set(['gone@example.org']);
+        beforeEach(() => {
+            mockFindFlagged.mockImplementation(async ({ where }: { where: { email: { in: string[] } } }) =>
+                where.email.in.some((a) => flagged.has(a)) ? { id: 3 } : null);
+        });
+
+        it('sends to the corrected address', async () => {
+            expect((await deliverEmail('new@example.org', 'Checked in', '<p>hi</p>')).outcome).toBe('sent');
+            expect(mockCapture).toHaveBeenCalledWith(expect.anything(), 'new@example.org', 'Checked in', '<p>hi</p>');
+        });
+
+        it('still holds the old address while it stays flagged', async () => {
+            expect((await deliverEmail('gone@example.org', 'Checked in', '<p>hi</p>')).outcome).toBe('undeliverable');
+            expect(mockCapture).not.toHaveBeenCalled();
+        });
+    });
 });
 
 describe('maskRecipient', () => {
@@ -106,6 +124,16 @@ describe('sendEmail no-key logging + capture', () => {
 
         expect(console.log).toHaveBeenCalledWith(expect.stringContaining('[Email (no RESEND_API_KEY)]'));
         expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining(html));
+    });
+
+    it('logs the recipient masked', async () => {
+        mockDevToolsActive = true;
+        mockCapture.mockResolvedValue(true);
+
+        await sendEmail('jane@example.org', 'Test Subject', '<p>hi</p>');
+
+        expect(console.log).toHaveBeenCalledWith(expect.stringContaining('To: j***@example.org'));
+        expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('jane@example.org'));
     });
 
     it('sends a subject with a newline as one line', async () => {
@@ -277,6 +305,17 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
         }));
     });
 
+    it("lets the message's own Reply-To header win, and sends only that one", async () => {
+        doMockIdentity = { from: 'Org <no-reply@org.test>', replyTo: ['board@org.test'] };
+        sendMock.mockResolvedValue({ data: { id: '1' }, error: null });
+        const { sendEmail: send } = await import('../email');
+
+        await send('to@org.test', 'Subject', '<p>hi</p>', { 'Reply-To': 'finance@org.test', 'Auto-Submitted': 'auto-generated' });
+        const message = sendMock.mock.calls[0][0];
+        expect(message.replyTo).toBe('finance@org.test');
+        expect(message.headers).toEqual({ 'Auto-Submitted': 'auto-generated' });
+    });
+
     it('omits Reply-To and headers unless they are set', async () => {
         doMockIdentity = { from: 'test@test.com' };
         sendMock.mockResolvedValue({ data: { id: '1' }, error: null });
@@ -419,6 +458,45 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
         expect(sendMock).toHaveBeenCalledTimes(2);
         expect(logIntegrationErrorMock).toHaveBeenCalledTimes(1);
         expect(String(logIntegrationErrorMock.mock.calls[0][1])).toContain('Too many requests');
+    });
+
+    it.each([
+        ['no answer', { name: 'application_error', statusCode: null, message: 'Unable to fetch data.' }, true],
+        ['a 5xx', { name: 'internal_server_error', statusCode: 500, message: 'Internal server error' }, true],
+        ['a daily quota', { name: 'daily_quota_exceeded', statusCode: 429, message: 'Daily quota' }, true],
+        ['a 4xx refusal', { name: 'validation_error', statusCode: 422, message: 'Invalid `to` field' }, false],
+    ])('reads %s from Resend as transient: %s', async (_label, error, transient) => {
+        sendMock.mockResolvedValue({ data: null, error });
+        const { deliverEmail } = await import('../emailTransport');
+
+        const delivery = deliverEmail('to@test.com', 'Subject', '<p>hi</p>');
+        await jest.advanceTimersByTimeAsync(1000);
+
+        const result = await delivery;
+        expect(result.outcome).toBe('failed');
+        expect(result.outcome === 'failed' && result.transient === true).toBe(transient);
+    });
+
+    it('reads a send that throws as not transient', async () => {
+        sendMock.mockRejectedValue(new Error('boom'));
+        const { deliverEmail } = await import('../emailTransport');
+        expect(await deliverEmail('to@test.com', 'Subject', '<p>hi</p>')).toEqual({ outcome: 'failed', reason: 'boom' });
+    });
+
+    it('logs a masked recipient when the send succeeds, is refused or throws', async () => {
+        sendMock
+            .mockResolvedValueOnce({ data: { id: 'm1' }, error: null })
+            .mockResolvedValueOnce({ data: null, error: { name: 'validation_error', message: 'bad recipient' } })
+            .mockRejectedValueOnce(new Error('network down'));
+        const { deliverEmail } = await import('../emailTransport');
+
+        const sends = Promise.all([1, 2, 3].map(() => deliverEmail('jane@example.org', 'Subject', '<p>hi</p>')));
+        await jest.advanceTimersByTimeAsync(2000);
+        expect((await sends).map((d) => d.outcome)).toEqual(['sent', 'failed', 'failed']);
+
+        const logged = [...logSpy.mock.calls, ...errorSpy.mock.calls].map((args) => String(args[0])).join('\n');
+        expect(logged).toContain('j***@example.org');
+        expect(logged).not.toContain('jane@example.org');
     });
 });
 

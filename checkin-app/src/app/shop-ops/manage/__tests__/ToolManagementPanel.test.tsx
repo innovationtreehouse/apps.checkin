@@ -56,6 +56,34 @@ describe("ToolManagementPanel", () => {
     expect(screen.getByText("2 certified")).toBeInTheDocument();
   });
 
+  it("renders a valid https safety guide as a link", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({
+      "/api/shop/tools": [LASER],
+      "/api/shop/org-members": { orgMembers: MEMBERS },
+    });
+    renderWithProviders(<ToolManagementPanel />);
+
+    const link = await screen.findByRole("link", { name: "Safety Guide ↗" });
+    expect(link).toHaveAttribute("href", "https://example.com/guide");
+  });
+
+  it.each([
+    ["plain text", "see the binder by the saw"],
+    ["a javascript: value", "javascript:alert(1)"],
+  ])("renders a stored %s guide as text with no link", async (_what, guide) => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({
+      "/api/shop/tools": [{ ...TABLE_SAW, safetyGuide: guide }],
+      "/api/shop/org-members": { orgMembers: MEMBERS },
+    });
+    renderWithProviders(<ToolManagementPanel />);
+
+    expect(await screen.findByText(`${guide} (not a valid link; edit the guide)`)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Safety Guide ↗" })).not.toBeInTheDocument();
+    expect(document.querySelector(`a[href="${guide}"]`)).toBeNull();
+  });
+
   it("expanding a tool fetches and shows its certified-members roster", async () => {
     setSession({ id: 1, isSysadmin: true });
     mockFetchJson({
@@ -93,6 +121,73 @@ describe("ToolManagementPanel", () => {
       expect(fetchMock).toHaveBeenCalledWith("/api/shop/tools/1", expect.objectContaining({ method: "PATCH" }));
     });
     await waitFor(() => expect(shown()).toEqual([expect.objectContaining({ color: "green", message: "Safety guide updated." })]));
+  });
+
+  it("renames a tool: sends the trimmed name in a PATCH and reloads the tool list", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const fetchMock = mockFetchJson({
+      "/api/shop/tools/1": { success: true, tool: { ...TABLE_SAW, name: "Panel Saw" } },
+      "/api/shop/tools": [TABLE_SAW],
+      "/api/shop/org-members": { orgMembers: MEMBERS },
+    });
+    renderWithProviders(<ToolManagementPanel />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Rename" }));
+    fireEvent.change(await screen.findByLabelText("Tool name"), { target: { value: "  Panel Saw  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/shop/tools/1", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ name: "Panel Saw" }) })),
+    );
+    await waitFor(() => expect(shown()).toEqual([expect.objectContaining({ color: "green", message: "Tool renamed." })]));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === "/api/shop/tools").length).toBe(2));
+  });
+
+  it("a refused rename shows the route's error and keeps the dialog open", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (init?.method === "PATCH") return { ok: false, status: 409, ...jsonBody({ error: "A tool with that name already exists." }) } as Response;
+      if (url.includes("/api/shop/tools")) return { ok: true, ...jsonBody([TABLE_SAW]) } as Response;
+      if (url.includes("/api/shop/org-members")) return { ok: true, ...jsonBody({ orgMembers: MEMBERS }) } as Response;
+      return { ok: false, status: 404, ...jsonBody({}) } as Response;
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    renderWithProviders(<ToolManagementPanel />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Rename" }));
+    fireEvent.change(await screen.findByLabelText("Tool name"), { target: { value: "Laser Cutter" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(shown()).toEqual([expect.objectContaining({ color: "red", message: "A tool with that name already exists.", autoClose: false })]),
+    );
+    expect(screen.getByLabelText("Tool name")).toBeInTheDocument();
+  });
+
+  it.each([["blank", "   "], ["unchanged", " Table Saw "]])("disables Save while the new name is %s", async (_what, value) => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({
+      "/api/shop/tools": [TABLE_SAW],
+      "/api/shop/org-members": { orgMembers: MEMBERS },
+    });
+    renderWithProviders(<ToolManagementPanel />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Rename" }));
+    fireEvent.change(await screen.findByLabelText("Tool name"), { target: { value } });
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("hides Rename from a certifier who is not Board or sysadmin", async () => {
+    setSession({ id: 1, toolStatuses: [{ level: "MAY_CERTIFY_OTHERS" }] });
+    mockFetchJson({
+      "/api/shop/tools": [TABLE_SAW],
+      "/api/shop/org-members": { orgMembers: MEMBERS },
+    });
+    renderWithProviders(<ToolManagementPanel />);
+
+    await screen.findByText("Table Saw");
+    expect(screen.queryByRole("button", { name: "Rename" })).not.toBeInTheDocument();
   });
 
   it("By Person tab: lists members and loads a member's certifications on expand", async () => {

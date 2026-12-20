@@ -38,12 +38,12 @@ export async function importReceipts(rawBatch: unknown) {
 
   const loaded = await db.receiptDetail.findMany({
     where: { orgId, importSourceId: { in: checked.rows.map(({ row }) => row.importSourceId) } },
-    select: { id: true, importSourceId: true, state: true },
+    select: { id: true, importSourceId: true, stage: true },
   });
   const skip = new Set(loaded.map((d) => d.importSourceId));
   const fresh = checked.rows.filter(({ row }) => !skip.has(row.importSourceId));
   // A row a failed run left in "uploaded" never ran its pipeline, so this run resumes it.
-  const resume = new Map(loaded.flatMap((d): [string, string][] => (d.state === "uploaded" && d.importSourceId ? [[d.importSourceId, d.id]] : [])));
+  const resume = new Map(loaded.flatMap((d): [string, string][] => (d.stage === "uploaded" && d.importSourceId ? [[d.importSourceId, d.id]] : [])));
 
   const ids = await insertReceiptsTogether(
     fresh.map(({ row: r, file, mimeType }) => ({
@@ -93,8 +93,8 @@ export async function importReceipts(rawBatch: unknown) {
       () => undefined,
       (err: unknown) => (err instanceof Error ? err.message : String(err)),
     );
-    const after = await db.receiptDetail.findUnique({ where: { id }, select: { state: true } });
-    results.push({ importSourceId: row.importSourceId, status: "processed", id, state: after?.state, ...(error ? { error } : {}) });
+    const after = await db.receiptDetail.findUnique({ where: { id }, select: { stage: true } });
+    results.push({ importSourceId: row.importSourceId, status: "processed", id, state: after?.stage, ...(error ? { error } : {}) });
   }
 
   const byState: Record<string, number> = {};

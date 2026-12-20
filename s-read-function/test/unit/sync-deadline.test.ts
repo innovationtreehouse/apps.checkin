@@ -18,7 +18,6 @@ vi.mock("../../src/shopify/client.js", () => ({ createShopifyClient: vi.fn() }))
 vi.mock("../../src/sync/store.js", () => ({ ensureStore: vi.fn() }));
 vi.mock("../../src/sync/incremental.js", () => ({ runIncremental: vi.fn() }));
 vi.mock("../../src/sync/backfill.js", () => ({ runBackfill: vi.fn() }));
-vi.mock("../../src/monitoring.js", () => ({ buildHeartbeatSink: vi.fn() }));
 
 import { armSyncDeadline } from "../../src/handler.js";
 

@@ -193,14 +193,22 @@ export function missingSeats(facts: SignoffFacts, filled: FilledSeat[]): Seat[] 
 
 /**
  * Seats nobody independent is left to sign: no eligible signer and no Board member who could
- * stand in under the same conflict, step and household rules. Such a line is held, and shows in
- * the finance queue as a held signer.
+ * stand in under the same conflict, step and household rules. The submitter seat is held only
+ * when neither the person reimbursed nor any Board member on their behalf may fill it. Such a
+ * line is held, and shows in the finance queue as a held signer.
  */
 export function blockedSeats(facts: SignoffFacts, filled: FilledSeat[]): Seat[] {
-  return missingSeats(facts, filled).filter(
-    (s): s is Exclude<Seat, "SUBMITTER"> =>
-      s !== "SUBMITTER" && availableSigners(facts, filled, s).length === 0 && !facts.board.some(canSign(facts, filled, s)),
+  return missingSeats(facts, filled).filter((s) =>
+    s === "SUBMITTER"
+      ? submitterSeatHeld(facts, filled)
+      : availableSigners(facts, filled, s).length === 0 && !facts.board.some(canSign(facts, filled, s)),
   );
+}
+
+function submitterSeatHeld(facts: SignoffFacts, filled: FilledSeat[]): boolean {
+  if (facts.reimburseeUnknown) return false;
+  const reimbursee = facts.reimburseeId ?? facts.submitterId;
+  return [reimbursee, ...facts.board].every((id) => submitterSeatRefusal(facts, filled, id) !== null);
 }
 
 const REIMBURSEE_UNKNOWN = "the reimbursee is unknown; FINANCE names them before any sign-off";
@@ -323,10 +331,20 @@ export function approvableByCallerWhere(me: number, household: number[], buckets
       { OR: [{ needsReimbursement: false, reimburseePersonId: null }, { reimburseePersonId: { notIn: mine } }] },
       // A reimbursement line is approved once its submitter seat is signed.
       { OR: [{ needsReimbursement: false, approvals: { some: waiting } }, { needsReimbursement: true, approvals: { some: { ...waiting, lineItem: { signoffs: { some: { seat: "SUBMITTER" } } } } } }] },
-      // `me` signs no seat or Board step on it, and nobody in their household signs any step.
-      { lineItems: { none: { signoffs: { some: { signerUserId: { in: mine } } } } } },
-      { approvals: { none: { status: "approved", decidedByUserId: { in: mates } } } },
-      { OR: [{ boardAuthorizedByUserId: null }, { boardAuthorizedByUserId: { notIn: mine } }] },
+      // `me` signs no seat or Board step on it, and was in no signer's household when they signed.
+      // A signature with no household recorded reads the signer's current one.
+      { lineItems: { none: { signoffs: { some: { OR: [{ signerUserId: me }, { signerHousehold: { has: me } }, { signerHousehold: { isEmpty: true }, signerUserId: { in: mates } }] } } } } },
+      { approvals: { none: { status: "approved", OR: [{ decidedByHousehold: { has: me } }, { decidedByHousehold: { isEmpty: true }, decidedByUserId: { in: mates } }] } } },
+      {
+        OR: [
+          { boardAuthorizedByUserId: null },
+          {
+            boardAuthorizedByUserId: { not: me },
+            NOT: { boardAuthorizedByHousehold: { has: me } },
+            OR: [{ boardAuthorizedByHousehold: { isEmpty: false } }, { boardAuthorizedByUserId: { notIn: mates } }],
+          },
+        ],
+      },
     ],
   };
 }

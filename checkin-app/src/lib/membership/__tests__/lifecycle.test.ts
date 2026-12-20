@@ -23,6 +23,8 @@ import {
     settledThisCycleWhere, handledThisCycleWhere,
     IN_FLIGHT_INITIAL,
     IN_FLIGHT_RENEWAL,
+    PAYMENT_BASIS_AUDITED_STATUSES,
+    RENEWAL_UNDERWAY,
     LEGACY_STATUSES,
     classify,
     validate,
@@ -35,6 +37,7 @@ import {
     HOUSEHOLD_CLOSABLE_STATUSES,
     REFUND_LANDS_IN,
     refundLandsIn,
+    isStoredStatus,
     refundableApplication,
     RESTORABLE_STATUSES,
     LEGACY_REOPEN_STATUSES,
@@ -43,6 +46,8 @@ import {
     type ProcessKind,
     type ProcessStatus,
     asHouseholdProcess,
+    householdYear,
+    DERIVED_ONLY_STATUSES,
 } from '@/lib/membership/lifecycle';
 import { assertEnumParity, reachability } from '@/lib/lifecycle';
 
@@ -233,8 +238,9 @@ describe('isLegalTransition covers the declared edges', () => {
     test('a denial closes every unpaid open step; an archive every one but a clearance wait', () => {
         const closes = TRANSITIONS.filter((t) => t.event === 'closeHouseholdApplications');
         expect(closes.every((t) => t.to === 'ARCHIVED')).toBe(true);
-        expect(closes.map((t) => t.from).sort()).toEqual([...openProcess.statuses].sort());
-        expect((openProcess.statuses as readonly string[]).filter((s) => !(HOUSEHOLD_CLOSABLE_STATUSES as readonly string[]).includes(s))).toEqual(['PENDING_BG_CLEARANCE']);
+        const stored = ALL_STATUSES.filter((s) => openProcess.has({ status: s }) && !DERIVED_ONLY_STATUSES.includes(s));
+        expect(closes.map((t) => t.from).sort()).toEqual([...stored].sort());
+        expect(stored.filter((s) => !(HOUSEHOLD_CLOSABLE_STATUSES as readonly string[]).includes(s))).toEqual(['PENDING_BG_CLEARANCE']);
     });
 
     test('reopen returns to every closable step and to the legacy closed-from steps — ARCHIVED is not sealed', () => {
@@ -254,7 +260,7 @@ describe('isLegalTransition covers the declared edges', () => {
     // Owner ruling 2026-11-07: a refund applies at every paid step that never became a
     // membership, and lands in that step unpaid; a rejection is never erased.
     test('record refund applies to every open step, keeps each in place but a clearance wait, and never unblocks', () => {
-        for (const st of openProcess.statuses as readonly ProcessStatus[]) {
+        for (const st of ALL_STATUSES.filter(isStoredStatus).filter((s) => openProcess.has({ status: s }))) {
             expect(refundLandsIn(st)).toBe(st === 'PENDING_BG_CLEARANCE' ? 'PENDING_PAYMENT' : st);
         }
         expect(refundLandsIn('ACTIVE')).toBeNull();
@@ -266,12 +272,12 @@ describe('isLegalTransition covers the declared edges', () => {
 
     test('a refund on a denied household closes the application from every refundable step', () => {
         const closes = TRANSITIONS.filter((t) => t.event === 'recordRefund' && t.to === 'ARCHIVED').map((t) => t.from);
-        expect(closes.sort()).toEqual(Object.keys(REFUND_LANDS_IN).sort());
+        expect(closes.sort()).toEqual([...Object.keys(REFUND_LANDS_IN), 'PENDING_REFUND'].sort());
     });
 
     test('Record refund is offered on a paid row exactly where a refund lands somewhere', () => {
         for (const st of ALL_STATUSES) {
-            expect(refundableApplication.has({ status: st, paidAt: true })).toBe(refundLandsIn(st) !== null);
+            expect(refundableApplication.has({ status: st, paidAt: true })).toBe(isStoredStatus(st) ? refundLandsIn(st) !== null : true);
             expect(refundableApplication.has({ status: st, paidAt: false })).toBe(false);
         }
         expect(refundableApplication.where).toEqual({ status: { in: [...openProcess.statuses] }, paidAt: { not: null } });
@@ -312,16 +318,50 @@ describe('isLegalTransition covers the declared edges', () => {
 });
 
 test('openProcess is every status but the finished and closed ones', () => {
-    expect([...openProcess.statuses].sort()).toEqual(ALL_STATUSES.filter((st) => st !== 'ACTIVE' && st !== 'ARCHIVED').sort());
+    expect([...openProcess.statuses].sort()).toEqual(
+        ALL_STATUSES.filter((st) => st !== 'ACTIVE' && st !== 'ARCHIVED').sort(),
+    );
+});
+
+describe('a paid application owed a refund (PENDING_REFUND)', () => {
+    test('is open, and is still the board\'s to refund', () => {
+        expect(openProcess.has({ status: 'PENDING_REFUND' })).toBe(true);
+        expect(refundableApplication.has({ status: 'PENDING_REFUND', paidAt: true })).toBe(true);
+        expect(refundableApplication.where.status).toEqual({ in: expect.arrayContaining(['PENDING_REFUND']) });
+    });
+
+    test('lands by the step it is held at, never by a fixed step, and its refund closes it', () => {
+        expect(isStoredStatus('PENDING_REFUND')).toBe(false);
+        expect(Object.keys(REFUND_LANDS_IN)).not.toContain('PENDING_REFUND');
+        expect(TRANSITIONS.filter((t) => t.from === 'PENDING_REFUND').map((t) => [t.to, t.event])).toEqual([['ARCHIVED', 'recordRefund']]);
+    });
+
+    test('a refund-owed renewal is under way', () => {
+        expect(RENEWAL_UNDERWAY).toContain('PENDING_REFUND');
+    });
+
+    test('its paid order is swept for a payment basis', () => {
+        expect(PAYMENT_BASIS_AUDITED_STATUSES).toContain('PENDING_REFUND');
+    });
+
+    test('the in-flight sets stay pinned to the stored indexes, which never hold it', () => {
+        expect(IN_FLIGHT_INITIAL).not.toContain('PENDING_REFUND');
+        expect(IN_FLIGHT_RENEWAL).not.toContain('PENDING_REFUND');
+    });
+
+    test('is never a step a reopen restores to', () => {
+        expect(RESTORABLE_STATUSES.has('PENDING_REFUND')).toBe(false);
+    });
 });
 
 describe('reachability', () => {
-    test('flags the legacy RENEWAL_PENDING_BG as unreachable', () => {
+    test('flags the legacy RENEWAL_PENDING_BG and the derived-only statuses as unreachable', () => {
         const r = reachability(TRANSITIONS, ALL_STATUSES, INITIAL_STATES, ['ACTIVE', 'ARCHIVED']);
         expect(r.unreachable).toContain('RENEWAL_PENDING_BG');
+        for (const s of DERIVED_ONLY_STATUSES) expect(r.unreachable).toContain(s);
         // every other status is reachable from an entry state
         for (const s of ALL_STATUSES) {
-            if (s === 'RENEWAL_PENDING_BG') continue;
+            if (s === 'RENEWAL_PENDING_BG' || DERIVED_ONLY_STATUSES.includes(s)) continue;
             expect(r.reachable).toContain(s);
         }
     });
@@ -345,5 +385,14 @@ describe('asHouseholdProcess', () => {
     });
     test.each(['PERSON_BG', 'PERSON_AGREEMENT', 'KEY_VOLUNTEER_AGREEMENT'] as const)('throws for a %s process', (kind) => {
         expect(() => asHouseholdProcess({ id: 9, kind, orgMembershipId: null })).toThrow(`Membership process #9 (${kind}) has no household membership.`);
+    });
+});
+
+describe('householdYear', () => {
+    test("returns a household application's stored year", () => {
+        expect(householdYear({ id: 7, kind: 'RENEWAL', membershipYear: 2026 })).toBe(2026);
+    });
+    test('throws for an application stored without one', () => {
+        expect(() => householdYear({ id: 9, kind: 'INITIAL', membershipYear: null })).toThrow('Membership process #9 (INITIAL) has no membership year.');
     });
 });

@@ -98,6 +98,7 @@ async function ownEntryFirst(orgId: string, id: number, actor: Actor) {
           status: RECON_STATUS.POSTED,
           kind: null,
           qbFaultText: null,
+          qbTransientFailures: 0,
           resolution: RECON_RESOLUTION.AUTO,
           origin: RECON_ORIGIN.CREATED,
           qbNote: note,
@@ -129,7 +130,7 @@ async function goAhead(orgId: string, id: number, actor: Actor, book: boolean) {
   } catch {
     throw new ServiceError(503, "QuickBooks could not be read for its books closing date");
   }
-  const closedThrough = closedThroughOf(closeDate, stampOf(await postingOnAt(orgId), row.source));
+  const closedThrough = await closedThroughOf(closeDate, stampOf(await postingOnAt(orgId), row.source));
   if (!closedThrough) throw new ServiceError(409, "QuickBooks has no books closing date set, and income posting is not switched on");
   const turn = await postPayout(orgId, id, { closedThrough, mayCreate: true }, true, { actor, book });
   if (!turn) throw new ServiceError(409, "A reconciliation run is in progress");
@@ -247,6 +248,7 @@ export const reconciliationService = {
             status: RECON_STATUS.RESOLVED,
             kind: settledKind(current),
             qbFaultText: null,
+            qbTransientFailures: 0,
             resolution: RECON_RESOLUTION.MANUAL,
             origin: deposit.appKey === rowKey(current) ? RECON_ORIGIN.CREATED : RECON_ORIGIN.MATCHED,
             reason: why,
@@ -284,6 +286,7 @@ export const reconciliationService = {
           status: RECON_STATUS.RESOLVED,
           kind: settledKind(current),
           qbFaultText: null,
+          qbTransientFailures: 0,
           resolution: RECON_RESOLUTION.DISMISSED,
           reason: why,
           qbNote: null,

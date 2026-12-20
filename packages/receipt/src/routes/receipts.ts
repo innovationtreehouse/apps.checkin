@@ -8,6 +8,7 @@ import type { ReceiptFileRouteHandler, ReceiptRouteHandler } from "../contract";
 import { parseListFilter } from "../lib/listFilter";
 import { importReceipts } from "../services/importService";
 import { orgSettingsService } from "../services/orgSettingsService";
+import { stuckNoticeReason } from "../services/outcomeNotices";
 import { receiptService, type DonorCheck } from "../services/receiptService";
 import { MAX_UPLOAD_BODY_BYTES, ownLine, readJsonCapped, readUploadForm, stampLines } from "./_shared";
 
@@ -92,9 +93,13 @@ export const importBatch: ReceiptRouteHandler = async ({ req }) => {
   return { ReceiptImportResult: (await importReceipts(batch)).results };
 };
 
+/** The receipt, and for finance and the Board why its outcome email is stuck, when it is. */
 export const get: ReceiptRouteHandler = async ({ params, access }) => {
   const receipt = await receiptService.get(params.id, access);
-  return { ReceiptView: { ...receipt, lineItems: stampLines(receipt.lineItems, receipt.uploadedByUserId) } };
+  return {
+    ReceiptView: { ...receipt, lineItems: stampLines(receipt.lineItems, receipt) },
+    ReceiptOutcomeNoticeView: access === "finance" ? await stuckNoticeReason(params.id) : null,
+  };
 };
 
 export const addLine: ReceiptRouteHandler = async (ctx) => ({
@@ -171,7 +176,7 @@ export const deleteLine: ReceiptRouteHandler = async ({ params, access }) => {
 export const file: ReceiptFileRouteHandler = async ({ params, access }) => {
   const stored = await receiptService.getFile(params.id, access);
   return {
-    row: { fileBlob: stored.fileBlob, uploadedByUserId: stored.uploadedByUserId },
+    row: { fileBlob: stored.fileBlob, uploadedByUserId: stored.uploadedByUserId, reimburseePersonId: stored.reimburseePersonId },
     contentType: stored.mimeType,
     filename: stored.mimeType === "text/plain" ? `receipt-${params.id}.txt` : undefined,
   };

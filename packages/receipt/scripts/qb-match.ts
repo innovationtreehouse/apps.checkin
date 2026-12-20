@@ -235,9 +235,9 @@ export function readQbRows(path: string): QbRow[] {
 
 const BATCH_FILE = /^batch-\d+\.json$/;
 
-/** Writes `<prepDir>/review.json` and returns its path. */
-export function writeReview(prepDir: string, review: readonly ReviewItem[]): string {
-  const path = join(prepDir, "review.json");
+/** Writes a review list to `<prepDir>/<name>` and returns its path. */
+export function writeReview(prepDir: string, review: readonly ReviewItem[], name = "review.json"): string {
+  const path = join(prepDir, name);
   writeFileSync(path, JSON.stringify(review, null, 2));
   return path;
 }
@@ -301,12 +301,12 @@ export function matchedCsv(result: MatchResult, reportRows: readonly ReportRow[]
 }
 
 /**
- * Matches against a QuickBooks report export and writes `review.json` and `dry-run-matched.csv`. It
+ * Matches against a QuickBooks report export and writes `dry-run-review.json` and `dry-run-matched.csv`. It
  * writes no batches: the report has no QuickBooks transaction ids, so batches need the `--qb` pull.
  */
 export function dryRunFromReport(prepDir: string, units: readonly PrepUnit[], reportRows: readonly ReportRow[], maxDays: number): { summary: DryRunSummary; reviewPath: string; matchedPath: string } {
   const result = matchAll(prepDir, units, reportRows, maxDays);
-  const reviewPath = writeReview(prepDir, result.review);
+  const reviewPath = writeReview(prepDir, result.review, "dry-run-review.json");
   const matchedPath = join(prepDir, "dry-run-matched.csv");
   writeFileSync(matchedPath, matchedCsv(result, reportRows));
   return { summary: summarizeDryRun(result, reportRows), reviewPath, matchedPath };
@@ -336,9 +336,6 @@ async function main(argv: string[]) {
     console.log(`for review: ${summary.review} → ${reviewPath}`);
     for (const [reason, n] of Object.entries(summary.reviewByReason).sort((a, b) => b[1] - a[1])) console.log(`  ${n}  ${reason}`);
     console.log(`transactions left unmatched: ${summary.unmatchedTransactions} of ${summary.transactions}`);
-    if (existsSync(join(prep, "batches")) && readdirSync(join(prep, "batches")).some((f) => BATCH_FILE.test(f))) {
-      console.log(`batches already in ${join(prep, "batches")} are from an earlier --qb run and were left as they were`);
-    }
     console.log("to build the import batches, pull QuickBooks once and run again with --qb");
     return;
   }

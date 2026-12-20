@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import type { OrgMembershipProcessStatus, OrgMembershipStatus } from "@/generated/prisma/client";
-import { showError, showSuccess } from "@checkin/component-ui";
+import { NETWORK_FAILURE_TEXT, showError, showSuccess } from "@checkin/component-ui";
 import { useDisclosure } from "@mantine/hooks";
 import type { AlertTone } from "@/components/admin/AlertBanner";
 import { notifyNavRefresh } from "@/lib/nav-refresh";
@@ -9,7 +9,7 @@ import { useUnsavedGuard } from "@/components/UnsavedChangesProvider";
 import { useSeedForm } from "@/hooks/useSeedForm";
 import { useLoad } from "@/lib/api";
 import {
-  buildIntakePayload, mapServerFields, useMembershipForm, validateIntake, type IntakePrefill,
+  buildIntakePayload, mapServerFields, useMembershipForm, validateIntake, type IntakePrefill, type IntakeSaveAnswer,
 } from "./membershipForm";
 
 // Payment holdoff (below): sessionStorage key for the awaiting-payment record
@@ -74,7 +74,11 @@ export interface MembershipPayment {
 export const apiError = (data: { error?: string; detail?: string } | null | undefined, fallback: string) =>
   [data?.error, data?.detail].filter(Boolean).join(" — ") || fallback;
 
-const networkError = () => showError("Network error.");
+const networkError = () => showError(NETWORK_FAILURE_TEXT);
+
+/** A save's notes for the lead: the parts that didn't go through, then a flagged emergency contact. */
+const saveNotes = ({ rejections, warning }: IntakeSaveAnswer) =>
+  [...(rejections ?? []).map((r) => r.message), ...(warning ? [`⚠️ ${warning.message}`] : [])];
 
 const SAVED_READ_ATTEMPTS = 3;
 const UNREAD_SAVE_WARNING =
@@ -289,7 +293,9 @@ export function useMembershipPage() {
         if (saved) hydrate(saved);
         else setUnreadSave(body);
         flash("Progress saved.");
-        setWarnings((data.rejections ?? []).map((r: { message: string }) => r.message));
+        setWarnings(saveNotes(data));
+        // With no valid contact left, the form's emergency contact fields ask for a new one.
+        if (data.warning && !data.warning.hasValidContact) setFieldErrors((fe) => ({ ...fe, ...mapServerFields(["emergencyContact"]) }));
       } else flash(apiError(data, "Could not save."), true);
     } catch {
       networkError();
@@ -325,7 +331,7 @@ export function useMembershipPage() {
         flash(apiError(saveData, "Could not save."), true);
         return;
       }
-      const saveWarnings: string[] = (saveData.rejections ?? []).map((r: { message: string }) => r.message);
+      const saveWarnings = saveNotes(saveData);
       const res = await fetch("/api/membership/intake/submit", { method: "POST" });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {

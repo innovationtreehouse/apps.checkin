@@ -10,6 +10,7 @@ import { NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { changeProgramStockWith } from "@/lib/shopify/stock";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
+import { ENROLLMENT_CLOSED, lockProgramForClaim, ProgramOffSaleError, SALE_ENDED } from "@/lib/program/capacity";
 import { POST as enrol } from "../participants/route";
 import { POST as requestPlan } from "../request-payment-plan/route";
 import { POST as discountCode } from "../discount-code/route";
@@ -27,10 +28,11 @@ jest.mock("@/lib/prisma", () => ({
     default: {
         program: { findUnique: jest.fn() },
         person: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn() },
-        programParticipant: { findUnique: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
+        programParticipant: { findUnique: jest.fn(), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(), updateMany: jest.fn() },
         emergencyContact: { count: jest.fn() },
         auditLog: { create: jest.fn() },
         boardSettings: { findUnique: jest.fn() },
+        $queryRawUnsafe: jest.fn().mockResolvedValue([]),
     },
 }));
 jest.mock("@/lib/shopify/stock", () => ({
@@ -136,7 +138,7 @@ describe("POST /api/programs/[id]/participants", () => {
 describe("POST /api/programs/[id]/request-payment-plan", () => {
     beforeEach(() => {
         db.programParticipant.findUnique.mockResolvedValue({
-            programId: program.id, personId: CHILD, status: "PENDING", program,
+            programId: program.id, personId: CHILD, status: "PENDING", paymentPlanDeniedAt: null, feeHelpRequest: "NONE", program,
             person: { id: CHILD, name: "Kid", householdId: HOUSEHOLD, dateOfBirth: new Date("2015-01-01"), isDeclaredAdult: false },
         });
     });
@@ -199,7 +201,7 @@ describe("a household lead who isn't a known adult", () => {
     beforeEach(() => {
         db.emergencyContact.count.mockResolvedValue(1);
         db.programParticipant.findUnique.mockResolvedValue({
-            programId: program.id, personId: CHILD, status: "PENDING", program,
+            programId: program.id, personId: CHILD, status: "PENDING", paymentPlanDeniedAt: null, feeHelpRequest: "NONE", program,
             person: { id: CHILD, name: "Kid", householdId: HOUSEHOLD, dateOfBirth: new Date("2015-01-01"), isDeclaredAdult: false },
         });
     });
@@ -225,6 +227,25 @@ describe("a household lead who isn't a known adult", () => {
         expect(res.status).toBe(403);
         expect((await res.json()).error).toMatch(message);
         expect(db.programParticipant.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["unknown age", { dateOfBirth: null, isDeclaredAdult: false }, /Add your date of birth/],
+        ["a youth", { dateOfBirth: new Date("2012-01-01"), isDeclaredAdult: false }, /under 18/],
+    ])("signs no checkout for a lead of %s", async (_label, lead, message) => {
+        db.person.findFirst.mockResolvedValue(lead);
+        const res = await discountCode(post({ personIds: [CHILD] }), params);
+        expect(res.status).toBe(403);
+        const body = await res.json();
+        expect(body.error).toMatch(message);
+        expect(body.signature).toBeUndefined();
+    });
+
+    it("signs the checkout for a lead who is 18 or over by date of birth", async () => {
+        db.person.findFirst.mockResolvedValue({ dateOfBirth: new Date("1985-01-01"), isDeclaredAdult: false });
+        const res = await discountCode(post({ personIds: [CHILD] }), params);
+        expect(res.status).toBe(200);
+        expect((await res.json()).signature).toEqual(expect.any(String));
     });
 });
 
@@ -293,5 +314,26 @@ describe("a household with an adult lead", () => {
         const res = await enrol(post({ personId: CHILD }), params);
         expect(res.status).toBe(200);
         expect(db.programParticipant.create).toHaveBeenCalledTimes(1);
+    });
+});
+
+// The pre-check read the program open and on sale; the row under the lock decides.
+describe("a program that goes off sale while the claim is in flight", () => {
+    beforeEach(() => db.emergencyContact.count.mockResolvedValue(1));
+
+    it.each([ENROLLMENT_CLOSED, SALE_ENDED] as const)("refuses with the pre-check's response: %s", async (refusal) => {
+        jest.mocked(lockProgramForClaim).mockRejectedValueOnce(new ProgramOffSaleError(refusal));
+        const res = await enrol(post({ personId: CHILD }), params);
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: refusal, requiresOverride: true });
+        expect(db.programParticipant.create).not.toHaveBeenCalled();
+        expect(lockProgramForClaim).toHaveBeenCalledWith(expect.anything(), program.id, 1, true, expect.any(Date));
+    });
+
+    it("lets a Board override seat past it", async () => {
+        mockSession.user = BOARD;
+        const res = await enrol(post({ personId: CHILD, override: true }), params);
+        expect(res.status).toBe(200);
+        expect(lockProgramForClaim).toHaveBeenCalledWith(expect.anything(), program.id, 1, false, undefined);
     });
 });

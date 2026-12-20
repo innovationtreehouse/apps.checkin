@@ -2,12 +2,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
-    TRANSITIONS as ENROLL_TX,
-    ENROLLMENT_GUARDS,
-    type EnrollmentGuard,
-    type EnrollmentWriteName,
-} from '../../programs/enrollmentState';
-import {
     TRANSITIONS as MEMB_TX,
     ALL_STATUSES as MEMB_STATES,
     fromWhere as membFromWhere,
@@ -18,8 +12,7 @@ import {
 
 /**
  * CAS guard ↔ TRANSITIONS from-state parity, for the application machine, whose guards are
- * not yet declared as data. Enrollment guards are data: this file ties them to the table and to
- * their sites, and enrollmentGuards.integration.test.ts runs them.
+ * not yet declared as data.
  *
  * Every spreading guard uses `...fromWhere(<fromState>)`, sourcing its
  * from-state `status` clause from the ONE definition. This test pins that link:
@@ -150,66 +143,5 @@ describe('CAS guard ↔ TRANSITIONS from-state parity', () => {
         expect(read('lib/membership/personBgTriggers.ts')).not.toMatch(/fromWhere\(/);
         expect([...personBgOpen.statuses].sort()).toEqual(['BLOCKED', 'PENDING_BG_REVIEW']);
         for (const s of personBgOpen.statuses) expect(MEMB_STATES).toContain(s);
-    });
-});
-
-/** Declared writes whose site is the rollover's confirm route, which has not shipped. */
-type UnbuiltWrite = 'confirmPaid' | 'confirmComp';
-
-/** Every site that performs a declared enrollment write by name; re-enrolment picks its write first. */
-const ENROLLMENT_WRITE_SITES: Record<Exclude<EnrollmentWriteName, 'reenrollPaid' | 'reenrollComp' | UnbuiltWrite>, string> = {
-    requestFlag: 'app/api/programs/[id]/request-payment-plan/route.ts',
-    takeHold: 'app/api/programs/[id]/request-payment-plan/route.ts',
-    requestWithoutHold: 'app/api/programs/[id]/request-payment-plan/route.ts',
-    retryWithoutHold: 'app/api/programs/[id]/request-payment-plan/route.ts',
-    manualHold: 'app/api/finance-ops/payment-plans/manual-hold/route.ts',
-    activateHeld: 'lib/programs/activateEnrollment.ts',
-    activateUnheld: 'lib/programs/activateEnrollment.ts',
-    approveHeld: 'app/api/finance-ops/payment-plans/route.ts',
-    approveUnheld: 'app/api/finance-ops/payment-plans/route.ts',
-    enrollByHandHeld: 'lib/programs/enrollByHand.ts',
-    enrollByHandUnheld: 'lib/programs/enrollByHand.ts',
-    denyHeld: 'app/api/finance-ops/payment-plans/refuse/route.ts',
-    denyUnheld: 'app/api/finance-ops/payment-plans/refuse/route.ts',
-    withdraw: 'lib/program/capacity.ts',
-    releaseWithdrawnHold: 'lib/program/capacity.ts',
-};
-
-describe('enrollment guards ↔ TRANSITIONS', () => {
-    const guards: Record<string, EnrollmentGuard> = ENROLLMENT_GUARDS;
-
-    it('every row between two present states names a guard, and that guard covers the edge', () => {
-        for (const row of ENROLL_TX) {
-            const present = row.from !== 'UNENROLLED' && row.to !== 'UNENROLLED';
-            expect({ event: row.event, named: row.guard !== undefined }).toEqual({ event: row.event, named: present });
-            if (!row.guard) continue;
-            const guard = guards[row.guard];
-            expect({ event: row.event, to: guard.to }).toEqual({ event: row.event, to: row.to });
-            expect(guard.from).toContain(row.from);
-        }
-    });
-
-    it('every edge a guard takes has a row naming that guard', () => {
-        for (const [name, guard] of Object.entries(guards)) {
-            for (const from of guard.from) {
-                if (from === guard.to) continue;
-                const found = ENROLL_TX.some((t) => t.from === from && t.to === guard.to && t.guard === name);
-                expect({ name, from, found }).toEqual({ name, from, found: true });
-            }
-        }
-    });
-
-    it('every declared write is consumed at its site', () => {
-        for (const [name, file] of Object.entries(ENROLLMENT_WRITE_SITES)) {
-            expect({ name, used: read(file).includes(`ENROLLMENT_WRITES.${name}.data(`) }).toEqual({ name, used: true });
-        }
-    });
-
-    it('re-enrolment takes its filter and its data from the one write it picks', () => {
-        const route = read('app/api/programs/[id]/participants/route.ts');
-        expect(route).toContain("const reenroll = initialStatus === 'ACTIVE' ? ENROLLMENT_WRITES.reenrollComp : ENROLLMENT_WRITES.reenrollPaid;");
-        expect(route).toContain('...reenroll.where');
-        expect(route).toContain('...reenroll.data()');
-        expect(route).not.toMatch(/ENROLLMENT_WRITES\.reenroll(Paid|Comp)\.(where|data)/);
     });
 });

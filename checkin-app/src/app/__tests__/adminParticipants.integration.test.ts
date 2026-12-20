@@ -11,6 +11,8 @@ import { PUT } from '@/app/api/membership-ops/people/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -46,7 +48,7 @@ describe('Admin Participants API Integration Tests', () => {
         const rows = await prisma.person.findMany({ where: { OR: filters }, select: { householdId: true } });
         const householdIds = [...new Set(rows.map((r) => r.householdId).filter((id): id is number => id != null))];
         if (householdIds.length) {
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         }
         await prisma.person.deleteMany({ where: { OR: filters } });
         // Only sweep households the deletion above emptied — a household this file
@@ -62,12 +64,12 @@ describe('Admin Participants API Integration Tests', () => {
         await wipe(PERSISTENT_EMAIL_FILTERS);
 
         // Setup mock database records
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-participants-test@example.com', name: 'Admin Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
 
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'user-participants-test@example.com', name: 'User Test', household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
@@ -321,6 +323,80 @@ describe('Admin Participants API Integration Tests', () => {
             const data = await res.json();
             expect(data.error).toMatch(/parent name/i);
         });
+
+        describe('adding into an existing household', () => {
+            let householdId: number;
+
+            beforeEach(async () => {
+                (getServerSession as jest.Mock).mockResolvedValue({
+                    user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
+                });
+                householdId = (await prisma.household.create({ data: { name: 'Lead Check Participants Test' } })).id;
+            });
+
+            afterEach(async () => {
+                await prisma.emergencyContact.deleteMany({ where: { householdId } });
+                await wipe([{ householdId }]);
+                await prisma.household.deleteMany({ where: { id: householdId } });
+            });
+
+            const add = () => POST(new Request('http://localhost:4000/api/membership-ops/people', {
+                method: 'POST',
+                body: JSON.stringify({ name: 'Joining Adult', email: 'new-lone-participants-test-join@example.com', over25: true, householdId })
+            }) as unknown as Parameters<typeof POST>[0]);
+
+            it.each([
+                ['an empty household', false],
+                ['a household whose members include no lead', true],
+            ] as const)('refuses an add into %s -> 409, creating no one', async (_label, withMember) => {
+                if (withMember) {
+                    await fixtureClient.person.create({ data: { email: 'new-lone-participants-test-member@example.com', name: 'Member', isDeclaredAdult: true, householdId } });
+                }
+
+                const res = await add();
+                expect(res.status).toBe(409);
+                expect((await res.json()).error).toMatch(/has no lead/);
+                expect(await prisma.person.findUnique({ where: { email: 'new-lone-participants-test-join@example.com' } })).toBeNull();
+            });
+
+            it('adds a person to a household that has a lead', async () => {
+                await fixtureClient.person.create({ data: { email: 'new-lone-participants-test-lead@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId } });
+
+                const res = await add();
+                expect(res.status).toBe(200);
+                const added = await prisma.person.findUnique({ where: { email: 'new-lone-participants-test-join@example.com' } });
+                expect(added?.householdId).toBe(householdId);
+                expect(added?.isHouseholdLead).toBe(false);
+            });
+
+            describe('the household emergency contacts', () => {
+                beforeEach(() => fixtureClient.person.create({ data: { email: 'new-lone-participants-test-lead@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId } }));
+
+                it('marks a contact who is the added person invalid and returns the warning', async () => {
+                    const contact = await prisma.emergencyContact.create({
+                        data: { householdId, name: 'Contact Elsewhere', phone: '555-0100', phoneDigits: '5550100', email: 'new-lone-participants-test-join@example.com', priority: 0 },
+                    });
+
+                    const res = await add();
+                    expect(res.status).toBe(200);
+                    const added = await prisma.person.findUnique({ where: { email: 'new-lone-participants-test-join@example.com' } });
+                    const { warning } = await res.json();
+                    expect(warning).toEqual(expect.objectContaining({ code: 'EMERGENCY_CONTACT_CONFLICT', householdId, conflictedContactIds: [contact.id], hasValidContact: false }));
+                    expect((await prisma.emergencyContact.findUnique({ where: { id: contact.id } }))?.conflictParticipantId).toBe(added?.id);
+                });
+
+                it('returns no warning and leaves a contact who is not the added person valid', async () => {
+                    const contact = await prisma.emergencyContact.create({
+                        data: { householdId, name: 'Someone Else', phone: '555-0101', phoneDigits: '5550101', email: 'someone-else-participants-test@example.com', priority: 0 },
+                    });
+
+                    const res = await add();
+                    expect(res.status).toBe(200);
+                    expect((await res.json()).warning).toBeNull();
+                    expect((await prisma.emergencyContact.findUnique({ where: { id: contact.id } }))?.conflictParticipantId).toBeNull();
+                });
+            });
+        });
     });
 
     describe('PUT /api/membership-ops/people/[id]', () => {
@@ -344,7 +420,7 @@ describe('Admin Participants API Integration Tests', () => {
             });
 
             // Create a disposable user just for this edit test
-            const editUser = await prisma.person.create({
+            const editUser = await fixtureClient.person.create({
                 data: { email: 'edit-test-user@example.com', name: 'Original Name', household: { create: { name: "Test HH" } } }
             });
 
@@ -383,7 +459,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const editUser = await prisma.person.create({
+            const editUser = await fixtureClient.person.create({
                 data: { email: 'edit-test-user-blank@example.com', name: 'Keep This Name', household: { create: { name: "Test HH" } } }
             });
 
@@ -404,7 +480,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const adult = await prisma.person.create({
+            const adult = await fixtureClient.person.create({
                 data: { email: 'edit-test-user-nodob@example.com', name: 'Adult No DOB', household: { create: { name: "Test HH" } } },
             });
 
@@ -429,7 +505,7 @@ describe('Admin Participants API Integration Tests', () => {
             // record, so an unrelated name edit must still save AND heal the pair — a
             // declared-adult flag here would make them match the adults filter in
             // /api/people/search and count as a supervising adult in the safety calc.
-            const youth = await prisma.person.create({
+            const youth = await fixtureClient.person.create({
                 data: {
                     email: 'edit-test-user-dob@example.com',
                     name: 'Youth With DOB',
@@ -459,7 +535,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const adult = await prisma.person.create({
+            const adult = await fixtureClient.person.create({
                 data: { email: 'edit-test-user-declared@example.com', name: 'Declared Adult', isDeclaredAdult: true, household: { create: { name: "Test HH" } } },
             });
 
@@ -478,7 +554,7 @@ describe('Admin Participants API Integration Tests', () => {
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
-            const youth = await prisma.person.create({
+            const youth = await fixtureClient.person.create({
                 data: {
                     email: 'edit-test-user-dob@example.com',
                     name: 'Youth With DOB',
@@ -498,6 +574,47 @@ describe('Admin Participants API Integration Tests', () => {
 
             const dbCheck = await prisma.person.findUnique({ where: { id: youth.id } });
             expect(dbCheck?.isDeclaredAdult).toBe(false);
+        });
+
+        describe('a dateOfBirth in the body is not written', () => {
+            const storedDob = new Date(Date.UTC(2010, 5, 1));
+
+            function putAsBoard(id: number, body: Record<string, unknown>) {
+                (getServerSession as jest.Mock).mockResolvedValue({
+                    user: { id: testAdminId, isSysadmin: true, isBoardMember: true }
+                });
+                const req = new Request(`http://localhost:4000/api/membership-ops/people/${id}`, {
+                    method: 'PUT',
+                    body: JSON.stringify(body)
+                });
+                return PUT(req as unknown as Parameters<typeof PUT>[0], { params: Promise.resolve({ id: id.toString() }) });
+            }
+
+            it('saves the name beside it and leaves the stored date of birth', async () => {
+                const person = await fixtureClient.person.create({
+                    data: { email: 'edit-test-user-dobput@example.com', name: 'Dob Kept', dateOfBirth: storedDob, household: { create: { name: "Test HH" } } },
+                });
+
+                const res = await putAsBoard(person.id, { name: 'Dob Kept Renamed', dateOfBirth: '1990-01-01' });
+                expect(res.status).toBe(200);
+
+                const dbCheck = await prisma.person.findUnique({ where: { id: person.id } });
+                expect(dbCheck?.name).toBe('Dob Kept Renamed');
+                expect(dbCheck?.dateOfBirth).toEqual(storedDob);
+            });
+
+            it('answers 400 when it is the only field and leaves the stored date of birth', async () => {
+                const person = await fixtureClient.person.create({
+                    data: { email: 'edit-test-user-dobonly@example.com', name: 'Dob Only', dateOfBirth: storedDob, household: { create: { name: "Test HH" } } },
+                });
+
+                const res = await putAsBoard(person.id, { dateOfBirth: '1990-01-01' });
+                expect(res.status).toBe(400);
+                expect((await res.json()).error).toBe('No fields to update provided');
+
+                const dbCheck = await prisma.person.findUnique({ where: { id: person.id } });
+                expect(dbCheck?.dateOfBirth).toEqual(storedDob);
+            });
         });
     });
 });

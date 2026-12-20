@@ -35,14 +35,18 @@ EventBridge (cron)  ─▶  handler  ─┬─ incremental sync (orders + payout
   duplicates. The `store_id` is part of the key because a Shopify GID is unique only
   within a shop, so multi-store is additive (no key migration needed). This upsert keying is
   what makes the pipeline **at-least-once-safe**: a re-invoke after a crash, or a replay,
-  re-projects the same nodes and converges (the only non-idempotent hop in the fleet is the
-  monitoring relay's SNS publish).
+  re-projects the same nodes and converges.
 - Payout ↔ order association is a stored column on each balance transaction
   (`payout_gid` + `order_gid`), not a heuristic. All cents are **signed**, so refunds
   and negative adjustments within a payout need no special handling. The incremental
   balance-transaction pull filters on `processed_at` — documented (2026-04) as the same
   instant as the node's `transactionDate`, which is the field the watermark advances on, so
   the filter axis matches the watermark axis (no skips, no full re-pull).
+- Every forward pull stops the watermark at least `WATERMARK_SAFETY_LAG_MS` (5 minutes,
+  `packages/s-ingest-core/src/sync/cursor.ts`) before the moment the read started; for the
+  orders backfill, before the bulk export's `createdAt`. Shopify pages without a snapshot, so
+  a node changed mid-read can sort behind the cursor and be skipped; the next read overlaps
+  and picks it up. A re-read of an unchanged node appends nothing.
 - Payouts are pulled by `issued_at` and balance transactions by `processed_at`, and a later
   payout status change or payout assignment moves neither. So after the forward pull every
   incremental run also re-reads the last 30 days of both (`REREAD_WINDOW_DAYS` in
@@ -65,9 +69,6 @@ Copy `.env.example` to `.env` (git-ignored) and fill it in:
 | `SHOPIFY_API_VERSION` | API version to pin; defaults to `2026-04`. |
 | `STORE_ID` | Seed used **only** by offline `inject` (defaults to `SHOPIFY_SHOP`). Real syncs ignore it and derive `store_id` from the live store's `myshopifyDomain` (recorded in the `store` registry table); a mismatch is logged as a warning. |
 | `CUTOVER_DATE` | ISO date — backfill starts here and moves forward. |
-| `MONITORING_DATABASE_URL` | Optional. Monitoring Postgres the run-freshness heartbeat is pushed to; unset = no push. |
-| `MONITORING_ENV` | **Required when `MONITORING_DATABASE_URL` is set**, no default: the heartbeat's `env`, e.g. `prod`. Must match the watchdog's `MONITORING_ENV`. If it is missing, the sync still runs, but the push is disabled and an error is logged. |
-| `SERVICE_NAME` | Heartbeat `service` (default `shopify-read`). Must match the watchdog registry entry. |
 
 **Required Admin API scopes:**
 - `read_orders` — orders, line items, money, refunds.
@@ -147,7 +148,7 @@ All run locally with no AWS dependency (they read `.env`):
 npm run sync:incremental     # delta pull (orders + payouts) since the last watermark
 npm run sync:backfill        # Bulk Operation backfill from CUTOVER_DATE forward
 INJECT_ALLOW=1 npm run inject -- <fixture.json> --reason "<why>" [--test]   # load a hand-authored/fixture node (dev/staging only)
-INJECT_ALLOW=1 npm run inject -- <exports.json> --reason "<why>" --historic   # one-time pre-cutover bulk load (prod allowed)
+INJECT_ALLOW=1 npm run inject -- <exports.json> --reason "<why>" --historic   # pre-cutover bulk load (dev/staging only)
 ```
 
 `inject` validates the node with the same Zod schema the API path uses, appends it
@@ -167,11 +168,15 @@ Single loads (no flag, or `--test`) are a dev and staging tool only. Inject refu
 them against the production store's copy, when `STORE_ID` names the production store
 or when the database's `store` registry holds it, and writes nothing.
 
-The one production exception is `--historic`, the one-time bulk load of exports from
-before the API cutover. It needs `CUTOVER_DATE`, tags rows `HAND_LOADED`, records the
-operator and reason on the `ADMIN` `sync_run` like any inject, and refuses the whole
-file, writing nothing, if any record is undated or dated on or after `CUTOVER_DATE`.
-It cannot be combined with `--test`. These checks live in `@checkin/s-ingest-core`'s
+`--historic` loads exports from before the API cutover. It needs `CUTOVER_DATE`, tags
+rows `HAND_LOADED`, records the operator and reason on the `ADMIN` `sync_run` like any
+inject, and refuses the whole file, writing nothing, if any record is undated or dated on
+or after `CUTOVER_DATE`. It cannot be combined with `--test`.
+
+The one production exception is the `historic-load` command (`SYNC_MODE=historic-load`),
+the one-time bulk load of those exports from S3. It runs the same historic checks inside
+an `ADMIN` `sync_run` scoped `historic-load`, and the production copy accepts hand-made
+content from no other run, so `inject --historic` is refused there whatever its dates. These checks live in `@checkin/s-ingest-core`'s
 inject library, so every caller gets them, not just this CLI. A fixture file looks like:
 
 ```json
@@ -189,10 +194,6 @@ order status transitions (cancellation/refund), and watermark advancement.
 
 ## Operations & monitoring
 
-> Full design (signals, tiered CloudWatch-backstop + DB-enrichment, watchdog/outbox/relay,
-> fleet strategy, pricing): [MONITORING-PRD.md](MONITORING-PRD.md).
-
-
 - **No self-overlap.** The sync must never run concurrently with itself — overlapping
   runs waste API budget and can contend on the same rows. Enforced **in code** by a
   per-store Postgres advisory lock (`withAdvisoryLock` → `ConcurrentRunError`, treated as a
@@ -200,14 +201,14 @@ order status transitions (cancellation/refund), and watermark advancement.
   knob to lean on.
 - **Stale-run reaper (built in).** On startup the handler relabels `sync_run` rows
   stuck in `RUNNING` past the run deadline plus 5 minutes to `ABANDONED` (a process killed by
-  timeout/OOM) and pushes a failure heartbeat for it. It touches no watermark or data;
+  timeout/OOM). It touches no watermark or data;
   the next scheduled run self-heals via the watermark. Nothing is auto-reprojected.
-- **Primary health signal: a freshness heartbeat,** not watermark lag. Alarm on
-  `now − (latest COMPLETED sync_run.finishedAt)` exceeding a couple of cron intervals.
+- **Primary health signal: run freshness,** not watermark lag:
+  `now − (latest COMPLETED sync_run.finishedAt)` against a couple of cron intervals.
   This advances on every successful run, including empty ones, so it does **not**
   false-fire on a quiet store. (Watermark lag — `now − sync_state.lastUpdatedAtProcessed`
   — only moves when real records arrive, so use it only as a secondary per-store signal
-  where there's a known activity cadence. Rationale: [MONITORING-PRD.md](MONITORING-PRD.md) §4.1.)
+  where there's a known activity cadence.)
 
 ## Deployment
 

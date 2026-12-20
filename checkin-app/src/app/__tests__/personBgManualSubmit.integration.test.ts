@@ -22,9 +22,12 @@ import { loadCompliancePolicy } from '@/lib/membership/compliance/policy';
 import { peopleOwingCheck } from '@/lib/membership/compliance/people';
 import { attest, eligibleReviewProcessIds } from '@/lib/membership/review';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { sendEmail } from '@/lib/email';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // The reviewer ping is exercised (notifyReviewers) but must not hit Resend.
@@ -51,7 +54,7 @@ async function makeHousehold(slug: string) {
     return prisma.household.create({ data: { name: `${TAG} ${slug}` } });
 }
 async function makePerson(slug: string, householdId: number, data: Partial<{ dateOfBirth: Date | null; lastBackgroundCheck: Date | null; isBackgroundCheckReviewer: boolean; isBoardMember: boolean }> = {}) {
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: {
             email: `${slug}-${TAG}@example.com`,
             name: slug,
@@ -64,8 +67,8 @@ async function makePerson(slug: string, householdId: number, data: Partial<{ dat
     });
 }
 async function attachToProgram(slug: string, personId: number) {
-    const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `${TAG} ${slug} program` } });
-    await prisma.programParticipant.create({ data: { programId: program.id, personId } });
+    const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} ${slug} program`) } });
+    await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
     return program.id;
 }
 function personBgFor(personId: number) {
@@ -99,11 +102,11 @@ async function cleanup() {
     });
     const pids = procs.map((p) => p.id);
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: pids } } });
-    await prisma.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
     await prisma.programVolunteer.deleteMany({ where: { programId: { in: progIds } } });
     await prisma.program.deleteMany({ where: { id: { in: progIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: pids } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: pids } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { OR: [{ householdId: { in: ids } }, { id: { in: peopleIds } }] } });
     await prisma.household.deleteMany({ where: { id: { in: [...ids, ...peopleHhIds] } } });
 }

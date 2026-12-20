@@ -2,9 +2,9 @@
 import { defineFileRoute, defineRoute, type OrderedViewEntry } from '../core';
 
 // Submitters are adult members or Treehouse Volunteers (`receipt-submitter`)
-// and read only their own receipts: `their_own` resolves on the row's uploadedByUserId against
-// the session id, and grants no pii, so donor and reimbursee names
-// never come back to the uploader. Both views carry a bare `public` token for the receipt ids, which admits every `public`
+// and read only their own receipts: `their_own` resolves on the row's uploadedByUserId or
+// reimburseePersonId against the session id, and grants no pii, so donor and reimbursee names
+// never come back to the uploader or the reimbursee. Both views carry a bare `public` token for the receipt ids, which admits every `public`
 // field on every returned row with no row gate; receipt ids are the only such fields today
 // (__tests__/receipt-public-fields.test.ts). FINANCE acts org-wide; BOARD reads alongside
 // FINANCE (finance's superuser) but takes no finance action. Sysadmins get
@@ -114,7 +114,7 @@ defineRoute({ endpoint: 'POST /api/receipts/mail-items/catch-up', authorize: 'fi
 // people: FINANCE only. The answer is the outcome, never the email, its key or headers.
 defineRoute({ endpoint: 'POST /api/receipts/mail-messages/[id]/replay', authorize: 'finance', envelope: null, returns: ['ReceiptMailReplay'], orderedView: FINANCE_VIEW });
 // The captured emails a replay can act on, for the mail page: FINANCE only. Each
-// row is its id, times, whether its copy expired and its processing error, never the storage key.
+// row is its id, times, when its copy expires, whether it expired and its processing error, never the storage key.
 defineRoute({ endpoint: 'GET /api/receipts/mail-messages', authorize: 'finance', envelope: null, returns: ['ReceiptMailMessageView'], orderedView: FINANCE_VIEW });
 
 // Mail aliases: the extra addresses a person's

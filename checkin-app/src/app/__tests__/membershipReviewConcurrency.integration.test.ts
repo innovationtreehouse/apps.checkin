@@ -11,6 +11,8 @@
 import { attest, ReviewError } from '@/lib/membership/review';
 import { normalizeAuditData } from '@/lib/auditPayload';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -21,7 +23,7 @@ const TAG = 'review-concurrency-test';
 
 /** A background-check reviewer in their own (distinct) household. */
 async function makeReviewer(label: string): Promise<number> {
-    const r = await prisma.person.create({
+    const r = await fixtureClient.person.create({
         data: {
             email: `${label}-${TAG}@example.com`,
             name: label,
@@ -35,7 +37,7 @@ async function makeReviewer(label: string): Promise<number> {
 /** A fresh applicant household and a check review of its lead, awaiting review. */
 async function makePendingProcess(): Promise<{ processId: number; leadId: number }> {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const lead = await prisma.person.create({ data: { name: `Applicant Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true } });
+    const lead = await fixtureClient.person.create({ data: { name: `Applicant Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true } });
     const proc = await prisma.orgMembershipProcess.create({
         data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() },
     });
@@ -51,8 +53,8 @@ async function wipe() {
     if (ids.length) {
         const processes = { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] };
         await prisma.backgroundCheckAttestation.deleteMany({ where: { process: processes } });
-        await prisma.orgMembershipProcess.deleteMany({ where: processes });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: processes });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
     }

@@ -10,6 +10,8 @@ import { PATCH } from '@/app/api/household/member/route';
 import prisma from '@/lib/prisma';
 import { AGE_REQUIRED_REFUSAL } from '@/lib/person/adultDob';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -33,9 +35,7 @@ describe('Household Member API Integration Tests', () => {
         const existingUserIds = existingUsers.map(u => u.id);
         const existingHouseholdIds = existingUsers.map(u => u.householdId).filter(id => id !== null) as number[];
 
-        await prisma.orgMembership.deleteMany({
-            where: { householdId: { in: existingHouseholdIds } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: existingHouseholdIds } });
         
         await prisma.auditLog.deleteMany({
             where: { actorId: { in: existingUserIds } }
@@ -56,19 +56,19 @@ describe('Household Member API Integration Tests', () => {
         });
         householdId = household.id;
 
-        const leadUser = await prisma.person.create({
+        const leadUser = await fixtureClient.person.create({
             data: { email: 'lead-member-api-test@example.com', name: 'Lead User', householdId: household.id }
         });
         testLeadId = leadUser.id;
 
         await prisma.person.update({ where: { id: leadUser.id }, data: { isHouseholdLead: true } });
 
-        const memberUser = await prisma.person.create({
+        const memberUser = await fixtureClient.person.create({
             data: { email: 'child-member-api-test@example.com', name: 'Child User', householdId: household.id }
         });
         testMemberId = memberUser.id;
 
-        const nonLeadUser = await prisma.person.create({
+        const nonLeadUser = await fixtureClient.person.create({
             data: { email: 'nonlead-member-api-test@example.com', name: 'Non-Lead Adult', isDeclaredAdult: true, householdId: household.id }
         });
         testNonLeadId = nonLeadUser.id;
@@ -78,7 +78,7 @@ describe('Household Member API Integration Tests', () => {
         });
         otherHouseholdId = otherHousehold.id;
 
-        const otherMember = await prisma.person.create({
+        const otherMember = await fixtureClient.person.create({
             data: { email: 'other-child-member-api-test@example.com', name: 'Other Child', householdId: otherHousehold.id }
         });
         testOtherMemberId = otherMember.id;
@@ -88,9 +88,7 @@ describe('Household Member API Integration Tests', () => {
         const currentIds = [testLeadId, testMemberId, testNonLeadId, testOtherMemberId];
         const validHouseholdIds = [householdId, otherHouseholdId];
 
-        await prisma.orgMembership.deleteMany({
-            where: { householdId: { in: validHouseholdIds } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: validHouseholdIds } });
         
         await prisma.auditLog.deleteMany({
             where: { actorId: { in: currentIds } }

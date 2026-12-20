@@ -38,6 +38,8 @@ This isn't a mechanical "always split into two PRs" rule — it's "prove old cod
 
 Splitting the PR doesn't split the release: every PR merged to `main` before the next published release reaches prod together. The later PR stays unopened or in draft until the earlier one is in prod, as `AGENTS.md` § Your own open PRs describes.
 
+**A table or column drop ships only in a `vX.Y.0` release, never in a patch release.** This covers `DROP TABLE` and `DROP COLUMN`, including the drop that retires the old name in a rename. A column that the same migration adds back under the same name and type before `COMMIT`, as a generated column is to change its expression, is not a drop. An in-place `RENAME` drops nothing either; the paragraphs above govern it. For a drop, the standard adds to them: the cutover code is already in prod, and the release that carries the drop is a `.0`. The drop PR stays in draft, or unmerged, until that `.0` release is being cut. Once it is on `main`, a patch release can't sync `main` into its release line.
+
 ### 4. Hand-write renames — never trust Prisma's generated migration for one
 Prisma has no `RENAME` primitive in its diff engine: a column rename generates as `DROP COLUMN` + `ADD COLUMN`; a model rename generates as `DROP TABLE` + `CREATE TABLE`. On an empty database (every CI run, every fresh local setup) this looks fine. On a populated table it's a hard failure (`23502: ... contains null values`) or, worse, silent data loss when the new column happens to be nullable.
 
@@ -93,7 +95,8 @@ that packaging through its **whole-entity decommission exception**
    `schema.prisma`, the `DROP TABLE` migration, the regenerated
    `classifications.ts`, and the *entire* `SCOPE_BINDINGS` /
    `ROW_SCOPE_KEY` / `OPT_OUT_PENDING_ROUTE` entries for that model, plus
-   test-oracle updates. Alongside the boundary removal the certifier admits
+   test-oracle updates. It is a drop, so it ships in a `vX.Y.0` release
+   (rule 3). Alongside the boundary removal the certifier admits
    the migration and **the route files of the registry entries this PR
    removes** — no other deletion. "It is a deletion" is not evidence a file
    belongs to the drop: a file nothing imports can still be a security
@@ -165,6 +168,13 @@ Rollback: point web's `DATABASE_URL` back at the bootstrap user and `up -d web`.
 3. Record every migration as applied: `docker compose -f deploy/docker-compose.prod.yml --profile migrate run --rm migrate sh -c 'cd checkin-app && for m in prisma/migrations/*/; do n="$(basename "$m")"; out="$(npx --no-install prisma migrate resolve --applied "$n" 2>&1)" || case "$out" in *P3008*) echo "$n is already applied";; *) echo "$out"; exit 1;; esac; done'`. The loop is safe to re-run after a failure partway: a migration already recorded fails with `P3008` and is skipped, and any other error stops the loop.
 
 After that, `migrate` runs normally on every deploy. A fresh volume needs none of this.
+
+### 10. A migration that refuses bad rows ships with their fix
+A migration that counts rows in a bad state and aborts if it finds any (a `DO $$ ... RAISE EXCEPTION` check) ships with one of these:
+- **A backfill that runs before the check** and puts every such row in a good state: earlier in the same migration, or in an earlier migration of the same release.
+- **A page that lists those rows** and lets the owner fix each one, already in prod before the release that brings the check.
+
+"Run this SQL before the deploy" in the release notes is not a gate on its own. Agents cannot query prod, and nothing stops the deploy when nobody runs it. If the check fires, rule 6 applies: prod refuses every later deploy until the migration is marked rolled back, and only dev and staging have a workflow for that.
 
 ## How to verify
 

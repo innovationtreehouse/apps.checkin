@@ -9,10 +9,12 @@
 
 import { deleteAndReleaseHold, withdrawParticipant } from '@/lib/program/capacity';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { systemActor } from '@/lib/auditActor';
 import { DELETE } from '@/app/api/programs/[id]/participants/route';
 import { getServerSession } from 'next-auth/next';
 import type { TxClient } from "@/lib/db-client";
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -28,7 +30,7 @@ describe('participant exit and its audit commit together', () => {
         const programs = await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const programIds = programs.map((p) => p.id);
         await prisma.auditLog.deleteMany({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: { in: programIds } } });
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.program.deleteMany({ where: { id: { in: programIds } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId).filter((h): h is number => h !== null) } } });
@@ -36,16 +38,16 @@ describe('participant exit and its audit commit together', () => {
 
     beforeEach(async () => {
         await wipe();
-        personId = (await prisma.person.create({ data: { email: `kid-${TAG}@example.com`, name: 'kid', household: { create: { name: TAG } } } })).id;
+        personId = (await fixtureClient.person.create({ data: { email: `kid-${TAG}@example.com`, name: 'kid', household: { create: { name: TAG } } } })).id;
         programId = (await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2027-12-31'), name: TAG, maxParticipants: 10 },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2027-12-31'), ...fixtureProgramName(TAG), maxParticipants: 10 },
         })).id;
-        await prisma.programParticipant.create({ data: { programId, personId, status: 'ACTIVE', shopifyOrderId: '9001' } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId, status: 'ACTIVE', shopifyOrderId: '9001' } });
     });
 
     afterAll(wipe);
 
-    const failingAudit = async () => { throw new Error('audit write failed'); };
+    const failingAudit = { actor: systemActor('cron:nightly'), record: () => { throw new Error('audit write failed'); } };
     const enrollment = () => prisma.programParticipant.findUnique({ where: { programId_personId: { programId, personId } } });
     const audits = () => prisma.auditLog.count({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });
 
@@ -63,9 +65,7 @@ describe('participant exit and its audit commit together', () => {
 
     it('commits the removal and its DELETE audit together', async () => {
         await deleteAndReleaseHold(programId, personId, {}, undefined, {
-            audit: (tx, row) => tx.auditLog.create({
-                data: { ...systemActor('cron:nightly'), action: 'DELETE', tableName: 'ProgramParticipant', affectedEntityId: personId, secondaryAffectedEntity: programId, oldData: row },
-            }),
+            audit: { actor: systemActor('cron:nightly'), record: (row) => ({ action: 'DELETE', oldData: row }) },
         });
 
         expect(await enrollment()).toBeNull();
@@ -77,14 +77,26 @@ describe('participant exit and its audit commit together', () => {
         let restore: () => void = () => {};
         let consoleError: jest.SpyInstance;
 
-        /** Make the audit write inside every transaction throw. */
+        /**
+         * Make the audit write inside every transaction throw. A savepoint opened in it
+         * runs on the same broken client: a real one would go through the spied root
+         * `$transaction` and wait for a second connection.
+         */
         function breakTransactionAudits() {
             const fail = () => Promise.reject(new Error('audit write failed'));
+            const broken = (client: TxClient): TxClient => {
+                const proxy: TxClient = new Proxy(client, {
+                    get: (target, prop) => {
+                        if (prop === 'auditLog') return { create: fail };
+                        if (prop === '$transaction') return (fn: (tx: TxClient) => Promise<unknown>) => fn(proxy);
+                        return Reflect.get(target, prop);
+                    },
+                });
+                return proxy;
+            };
             const realTransaction = prisma.$transaction.bind(prisma) as (fn: (tx: TxClient) => unknown, options?: unknown) => unknown;
             const spy = jest.spyOn(prisma, '$transaction').mockImplementation(((fn: (tx: TxClient) => unknown, options?: unknown) =>
-                realTransaction((client) =>
-                    fn(new Proxy(client, { get: (target, prop) => (prop === 'auditLog' ? { create: fail } : Reflect.get(target, prop)) })),
-                options)) as unknown as typeof prisma.$transaction);
+                realTransaction((client) => fn(broken(client)), options)) as unknown as typeof prisma.$transaction);
             return () => spy.mockRestore();
         }
 
@@ -97,8 +109,8 @@ describe('participant exit and its audit commit together', () => {
         );
 
         beforeEach(async () => {
-            adminId = (await prisma.person.create({ data: { email: `admin-${TAG}@example.com`, name: 'admin', isSysadmin: true, household: { create: { name: TAG } } } })).id;
-            await prisma.programParticipant.update({ where: { programId_personId: { programId, personId } }, data: { status: 'PENDING', shopifyOrderId: null } });
+            adminId = (await fixtureClient.person.create({ data: { email: `admin-${TAG}@example.com`, name: 'admin', isSysadmin: true, household: { create: { name: TAG } } } })).id;
+            await fixtureClient.programParticipant.update({ where: { programId_personId: { programId, personId } }, data: { status: 'PENDING', shopifyOrderId: null } });
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
             consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
             restore = breakTransactionAudits();

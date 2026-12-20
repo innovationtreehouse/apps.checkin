@@ -20,8 +20,19 @@ jest.mock('@/lib/receipt/mailboxHealth', () => ({ getReceiptMailboxHealth: async
 
 jest.mock('@/lib/shopify/accessScopes', () => ({ getShopifyScopeHealth: async () => [] }));
 
+jest.mock('@/lib/membership/agreementFileCheck', () => ({
+    agreementVersionChecks: async () => [
+        { id: 'agreement-versions-membership', label: 'Membership agreement versions', ok: true, detail: 'Version 8 adopted.' },
+        { id: 'agreement-versions-key-volunteer', label: 'Key Volunteer agreement versions', ok: false, detail: 'Version 3 file changed.' },
+    ],
+}));
+
 jest.mock('@/lib/programs/leaderlessCheck', () => ({
     leaderlessProgramsCheck: async () => ({ id: 'programs-without-leader', label: 'Programs or sessions with no leader', ok: true, detail: '0 programs, 0 sessions' }),
+}));
+
+jest.mock('@/lib/statusValuesCheck', () => ({
+    statusValuesCheck: async () => ({ id: 'status-values-outside-allowed', label: 'Status values outside the allowed set', ok: true, detail: '0 in all 17 columns.' }),
 }));
 
 jest.mock('@/lib/problems', () => ({
@@ -71,6 +82,17 @@ describe('GET /api/system-status/config-health — auth gate', () => {
         }
     });
 
+    it('lists the per-agreement version rows beside the agreement bucket row', async () => {
+        const res = await call({ type: 'session', user: { isSysadmin: false, isBoardMember: true } });
+        const ids = (await res.json()).checks.map((c: { id: string }) => c.id);
+        expect(ids).toEqual(expect.arrayContaining([
+            'agreement-versions-membership',
+            'agreement-versions-key-volunteer',
+            'agreement-pdf-s3',
+        ]));
+        expect(ids).not.toContain('kva-pdf-s3');
+    });
+
     it('200 for a sysadmin', async () => {
         const res = await call({ type: 'session', user: { isSysadmin: true, isBoardMember: false } });
         expect(res.status).toBe(200);
@@ -88,15 +110,14 @@ describe('GET /api/system-status/config-health — auth gate', () => {
             { id: 'sysadmin-address', ok: false },
             { id: 'bg-reviewer-address', ok: false },
             { id: 'finance-contact-address', ok: false },
+            { id: 'tax-id-number', ok: false },
         ]);
     });
 
     it('carries the cron run ledger alongside the config checks', async () => {
         const res = await call({ type: 'session', user: { isSysadmin: false, isBoardMember: true } });
         const body = await res.json();
-        expect(body.cronJobs).toEqual([
-            { job: 'nightly', lastSuccessAt: LAST_SUCCESS.toISOString(), stale: expect.any(Boolean) },
-        ]);
+        expect(body.cronJobs).toContainEqual({ job: 'nightly', lastSuccessAt: LAST_SUCCESS.toISOString(), stale: null });
     });
 
     it('carries the receipt flow problems, the libraries\' own lines, and any library it could not read', async () => {

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import type { Visit } from "@/generated/prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { OPEN_VISIT_REFUSAL, parseVisitTime, visitSpanError, isUnchangedTime } from "@/lib/visitTimes";
@@ -9,6 +9,7 @@ import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
 import { handler } from "@/security/handler";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
+import { lockFacility } from "@/lib/facilityLock";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
 
 // Registry-governed (GET /api/facility/visits): admission anyRole
@@ -69,6 +70,25 @@ async function removedVisits() {
     return { Visit: visits, Person: removers };
 }
 
+// Every Visit column except the force-close capability fields, which never
+// leave the server, in the response or in the audit snapshot.
+const VISIT_EDIT_SELECT = {
+    id: true,
+    personId: true,
+    arrivedAt: true,
+    departedAt: true,
+    arrivedVia: true,
+    departedVia: true,
+    arrivedLive: true,
+    associatedEventId: true,
+    deletedAt: true,
+    deletedById: true,
+    supervisionWarnedAt: true,
+    facilityCloseId: true,
+} as const satisfies Prisma.VisitSelect;
+
+type EditedVisit = Prisma.VisitGetPayload<{ select: typeof VISIT_EDIT_SELECT }>;
+
 export const PATCH = withAuth(
     { roles: ['isSysadmin', 'isBoardMember'] },
     async (req, auth) => {
@@ -103,10 +123,10 @@ export const PATCH = withAuth(
             // it takes the same per-person advisory xact lock as /api/scan and re-reads
             // the row inside it — the pre-check above ran unserialized and a racing
             // scan or the facility-close sweep may have closed or removed the visit.
-            const result = await prisma.$transaction(async (tx): Promise<{ error: string; status: number } | { openSince: Date } | { visit: Visit }> => {
+            const result = await prisma.$transaction(async (tx): Promise<{ error: string; status: number } | { openSince: Date } | { visit: EditedVisit }> => {
                 await tx.$executeRaw`SELECT pg_advisory_xact_lock(${existing.personId})`;
 
-                const current = await tx.visit.findUnique({ where: { id: visitId } });
+                const current = await tx.visit.findUnique({ where: { id: visitId }, select: VISIT_EDIT_SELECT });
                 if (!current || current.deletedAt) return { error: "Visit not found.", status: 404 as const };
                 if (!current.departedAt) return { error: OPEN_VISIT_REFUSAL, status: 409 as const };
 
@@ -124,8 +144,19 @@ export const PATCH = withAuth(
                 const overlaps = await findVisitOverlaps(tx, current.personId, { arrivedAt: nextArrived, departedAt: nextDeparted }, visitId);
                 if (overlaps.openSince) return { openSince: overlaps.openSince };
 
+                const close = editedDeparted && auth.type === 'session' && auth.user.isBoardMember
+                    ? await tx.facilityClose.findFirst({
+                        where: { closerVisitId: visitId },
+                        select: { id: true, closedAt: true, closedById: true },
+                    })
+                    : null;
+                // A close correction locks other visits under the facility lock, so it
+                // takes that lock before writing any visit row.
+                if (close) await lockFacility(tx);
+
                 const visit = await tx.visit.update({
                     where: { id: visitId },
+                    select: VISIT_EDIT_SELECT,
                     data: {
                         // A corrected time becomes a typed clock: an edited
                         // arrival stamps arrivedVia TYPED, a departure staff typed
@@ -138,13 +169,7 @@ export const PATCH = withAuth(
                     },
                 });
                 // The board correcting a closer's departure corrects the close they made.
-                if (editedDeparted && auth.type === 'session' && auth.user.isBoardMember) {
-                    const close = await tx.facilityClose.findFirst({
-                        where: { closerVisitId: visitId },
-                        select: { id: true, closedAt: true, closedById: true },
-                    });
-                    if (close) await correctCloseTime(tx, close, auth.user.id, nextDeparted);
-                }
+                if (close && auth.type === 'session') await correctCloseTime(tx, close, auth.user.id, nextDeparted);
                 // Log the manual edit in the audit trail. secondaryAffectedEntity =
                 // the visit's person, so a correction review can tell self from
                 // acting-for-another by comparison alone. oldData/

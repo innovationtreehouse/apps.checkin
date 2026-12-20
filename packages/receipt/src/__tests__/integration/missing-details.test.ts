@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, FINANCE, actAs, clearAll, configure, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
@@ -78,7 +78,7 @@ describeDb("a receipt missing its retailer, date or total", () => {
     // Totals off, so the receipt is never finalized or sent downstream, which would lock it.
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptTotal: "1" }) });
     expect(r.state).toBe("validation_failed");
-    await db.receiptDetail.update({ where: { id: r.id }, data: { state: "flow_error", receiptDate: "" } });
+    await placeIn({ id: r.id }, "flow_error", { receiptDate: "" });
     actAs(FINANCE);
     await receiptService.restartFlow(r.id);
     expect(await stateOf(r.id)).toBe("submitter_review");

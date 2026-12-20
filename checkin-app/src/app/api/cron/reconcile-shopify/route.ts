@@ -10,6 +10,7 @@ import { runExpenseCatchUp } from "@checkin/expense";
 import { healProgramStock } from "@/lib/shopify/stock";
 import { catchUpOrgEvents as catchUpInventoryEvents } from "@checkin/local-inventory";
 import { catchUpOrgEvents as catchUpWorkflowEvents, sweepStuckApplying } from "@checkin/workflow-mapping";
+import { sweepDonorLetters } from "@checkin/bulk-donation";
 import { discardUnclaimedHeldMail, takeInMailbox, sweepExpiredFiles, sweepInterruptedOcr, sweepOutcomeNotices, sweepStuckUploaded } from "@checkin/receipt";
 
 /**
@@ -96,8 +97,9 @@ function rowsFailed(outcome: object): number {
  * Isolated the same way; counts only, "unbound" when no mailbox is set. A run
  * that could not read the mailbox counts toward the top-level `failed`, so the cron run records it.
  *
- * Then it hands the receipt outcome emails never tried to the email outbox (sweepOutcomeNotices). Isolated the same
- * way; counts only. A hand-over that fails leaves the notice stuck on the Problems list with Retry.
+ * Then it hands the receipt outcome emails never tried to the email outbox (sweepOutcomeNotices), and the donor letters
+ * for accepted gifts of goods never tried (sweepDonorLetters), which wait while the org's EIN is unset. Each isolated the
+ * same way; counts only. A hand-over that fails leaves the notice or letter stuck on the Problems list with Retry.
  *
  * Last, the receipt retention steps: held mail nobody acted on for 90 days is discarded
  * (discardUnclaimedHeldMail), and stored files past their retention date are deleted
@@ -123,9 +125,10 @@ export const GET = withCron(async () => {
     const receiptStuck = await isolated("receipt stuck uploads", "receipt stuck-upload sweep", sweepStuckUploaded);
     const receiptMail = await isolated("receipt mail", "receipt mail intake", takeInMailbox);
     const receiptOutcomes = await isolated("receipt outcome emails", "receipt outcome emails", sweepOutcomeNotices);
+    const donorLetters = await isolated("donor letters", "donor letter hand-over", async () => (process.env.BULK_DONATION_DATABASE_URL ? sweepDonorLetters() : { status: "unbound" as const }));
     const receiptHeldDiscard = await isolated("receipt held-mail discard", "receipt held-mail auto-discard", discardUnclaimedHeldMail);
     const receiptRetention = await isolated("receipt retention", "receipt file retention", sweepExpiredFiles);
-    const steps = [result, saleSweep, income, expense, programStock, inventoryEvents, workflowEvents, receivingApply, receipt, receiptStuck, receiptMail, receiptOutcomes, receiptHeldDiscard, receiptRetention];
+    const steps = [result, saleSweep, income, expense, programStock, inventoryEvents, workflowEvents, receivingApply, receipt, receiptStuck, receiptMail, receiptOutcomes, donorLetters, receiptHeldDiscard, receiptRetention];
     const expenseParts = "intake" in expense ? [expense.intake, expense.catalogEvents] : [];
     const catalogCatchUps = [inventoryEvents, workflowEvents, ...("catalogEvents" in expense ? [expense.catalogEvents] : [])];
     const failed = [...steps, ...expenseParts].filter(crashed).length
@@ -133,5 +136,5 @@ export const GET = withCron(async () => {
         + catalogCatchUps.filter((step) => "unreadable" in step && step.unreadable).length
         + (receiptMail.status === "listing_failed" ? 1 : 0);
     const reconciled = "configured" in result ? result : { reconcile: result };
-    return NextResponse.json({ success: true, ...reconciled, failed, saleSweep, income, expense, programStock, inventoryEvents, workflowEvents, receivingApply, receipt, receiptStuck, receiptMail, receiptOutcomes, receiptHeldDiscard, receiptRetention });
+    return NextResponse.json({ success: true, ...reconciled, failed, saleSweep, income, expense, programStock, inventoryEvents, workflowEvents, receivingApply, receipt, receiptStuck, receiptMail, receiptOutcomes, donorLetters, receiptHeldDiscard, receiptRetention });
 });

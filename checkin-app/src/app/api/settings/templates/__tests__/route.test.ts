@@ -15,6 +15,14 @@ import { POST } from '../[key]/test-send/route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email-templates/send', () => ({ sendTemplateTest: jest.fn() }));
+// The shared prisma mock has no $transaction; this one runs the callback on itself.
+jest.mock('@/lib/prisma', () => {
+    const models: Record<string, unknown> = {};
+    const client = new Proxy(models, { get: (target, prop: string) => (target[prop] ??= {}) });
+    models.$transaction = (fn: (tx: unknown) => unknown) => fn(client);
+    models.$executeRaw = jest.fn().mockResolvedValue(0);
+    return { __esModule: true, default: client };
+});
 
 type Route = (req: Request, ctx: { params: Promise<{ key: string }> }) => Promise<Response>;
 const call = (route: unknown, method: string, key: string, body?: unknown) =>
@@ -30,11 +38,16 @@ const ROW = { key: 'enrollment.confirm', subject: 'Hi {{name}}', body: 'In {{pro
 let findMany: jest.Mock;
 let upsert: jest.Mock;
 let deleteMany: jest.Mock;
+let findUnique: jest.Mock;
+let audit: jest.Mock;
 beforeEach(() => {
     findMany = jest.fn().mockResolvedValue([ROW]);
     upsert = jest.fn().mockResolvedValue(ROW);
     deleteMany = jest.fn().mockResolvedValue({ count: 1 });
-    Object.assign(prisma.emailTemplate, { findMany, upsert, deleteMany });
+    findUnique = jest.fn().mockResolvedValue(null);
+    audit = jest.fn().mockResolvedValue({});
+    Object.assign(prisma.emailTemplate, { findMany, upsert, deleteMany, findUnique });
+    Object.assign(prisma.auditLog, { create: audit });
     jest.mocked(sendTemplateTest).mockReset().mockResolvedValue(true);
 });
 
@@ -78,6 +91,44 @@ describe('PUT /api/settings/templates/[key]', () => {
         expect(res.status).toBe(400);
         expect((await res.json()).error).toMatch(/body uses \{\{actionLink\}\}/);
         expect(upsert).not.toHaveBeenCalled();
+    });
+
+    const auditRow = (oldData: unknown, newData: unknown) => ({
+        data: { actorId: 7, actorSystem: null, action: 'EDIT', tableName: 'EmailTemplate', affectedEntityId: 0, oldData, newData },
+    });
+    const DEFAULT = { key: 'enrollment.confirm', subject: null, body: null };
+
+    it('audits a first save against the registry default', async () => {
+        as({ isBoardMember: true });
+        await call(PUT, 'PUT', 'enrollment.confirm', { subject: 'Hi {{name}}', body: 'In {{programName}}.' });
+        expect(audit).toHaveBeenCalledWith(auditRow(DEFAULT, { key: 'enrollment.confirm', subject: 'Hi {{name}}', body: 'In {{programName}}.' }));
+        expect(jest.mocked(prisma.$executeRaw).mock.calls[0]).toEqual([expect.arrayContaining([expect.stringContaining('pg_advisory_xact_lock')]), 'enrollment.confirm']);
+    });
+
+    it('audits a change with the wording before and after', async () => {
+        as({ isSysadmin: true });
+        findUnique.mockResolvedValue({ subject: 'Old', body: 'Old body' });
+        await call(PUT, 'PUT', 'enrollment.confirm', { subject: 'Old', body: 'New body' });
+        expect(audit).toHaveBeenCalledWith(
+            auditRow({ key: 'enrollment.confirm', subject: 'Old', body: 'Old body' }, { key: 'enrollment.confirm', subject: 'Old', body: 'New body' }),
+        );
+    });
+
+    it('audits a revert to the registry default', async () => {
+        as({ isBoardMember: true });
+        findUnique.mockResolvedValue({ subject: 'Old', body: 'Old body' });
+        await call(PUT, 'PUT', 'enrollment.confirm', { subject: '', body: ' ' });
+        expect(audit).toHaveBeenCalledWith(auditRow({ key: 'enrollment.confirm', subject: 'Old', body: 'Old body' }, DEFAULT));
+    });
+
+    it.each([
+        ['the saved wording', { subject: 'Same', body: 'Same body' }, { subject: 'Same', body: 'Same body' }],
+        ['a blank save with no override', null, { subject: '', body: '' }],
+    ])('writes no audit row when %s is saved unchanged', async (_what, stored, draft) => {
+        as({ isBoardMember: true });
+        findUnique.mockResolvedValue(stored);
+        expect((await call(PUT, 'PUT', 'enrollment.confirm', draft)).status).toBe(200);
+        expect(audit).not.toHaveBeenCalled();
     });
 
     it.each([

@@ -160,13 +160,15 @@ describe('bulk-donation field-stripping (comment rules)', () => {
             qbFirstFailedAt: '2026-10-03T00:00:00.000Z',
             qbLastError: 'QuickBooks 500',
             capitalReviewNeeded: true,
+            donorNoEmail: false,
+            letterState: 'sending',
             lines: [{
                 id: 5, gtin13: null, description: 'Bench vise', quantity: 2, valueCents: 2500, suggestedValueCents: null, quickBooksAccountId: null,
                 isCapital: true, depreciationYears: 5, capitalBucketId: 4, capitalDecidedAt: '2026-10-04T00:00:00.000Z', registeredAt: null,
             }],
             events: [{ id: 8, eventType: 'IN_KIND_MONEY_RECEIVED', actorUsername: null, occurredAt: '2026-10-02T00:00:00.000Z', payload: null }],
         };
-        const donor = { donorFirstName: 'Pat', donorLastName: 'Doe', donorCompanyName: 'Acme' };
+        const donor = { donorFirstName: 'Pat', donorLastName: 'Doe', donorCompanyName: 'Acme', donorEmail: 'pat@example.com' };
         const row = {
             ...page,
             ...donor,

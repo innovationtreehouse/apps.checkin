@@ -5,14 +5,16 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { isServiceError, KindedError, kindOf, ServiceError } from "@checkin/component-kit";
 import { isUniqueConstraintError } from "@checkin/pg-kit";
-import { db } from "../db";
+import { db, type Db, type Tx } from "../db";
 import { isNoticeMessageId, MailMessageGone, type MailboxReader, type MailHistoryRecord, type MailMessage, type MailPart, type MailRefusal, type MailRefusalReason, type ReceiptPrincipal } from "../contract";
 import type { Prisma } from "../generated/prisma/client";
+import type { ReceiptState } from "@checkin/receipt-types";
 import { ACCEPTED_TYPES, checkReceiptFile, MAX_FILE_BYTES } from "../lib/file-type";
 import { deleteStoredFiles, newMailItemFileKey, newRawMailKey, readStoredFile, sha256Hex } from "../lib/fileStorage";
 import { parseRawMail } from "../lib/rawMail";
-import { fileStore, getOrgId, mailbox, ports, rawMailRetentionDays } from "../runtime";
+import { fileStore, getOrgId, limits, mailbox, ports, rawMailRetentionDays } from "../runtime";
 import { intakeMailedReceipt } from "./receiptService";
+import { isRefusalNote, REFUSAL_NOTE_KEY } from "../lib/mailLedger";
 import { DRAIN_BUDGET_MS, drainOcrQueue, type DrainCounts } from "./ocrDrain";
 import { OrgUploadLimitError } from "../lib/insert";
 import type { Actor } from "../repositories/receipt";
@@ -23,13 +25,15 @@ import { backlogGrowing, checkpointKey, isAfter, loadCheckpoint, moveCheckpoint,
 
 /** Days the windowed sweep lists, on a first run or an expired history; an at-risk message older than this is no longer retried. */
 export const MAIL_WINDOW_DAYS = 30;
+/** Days a stored at-risk message waits before the ageing alert: 10 days before the window drops it. */
+export const MAIL_AGEING_ALERT_DAYS = MAIL_WINDOW_DAYS - 10;
 /** New receipts per run, oldest mail first; the rest wait for the next run, inside the window. Held items do not count. */
 export const MAIL_CAP = 10;
 /** Files charged to held mail per run (see chargeHold); the rest wait for the next run. */
 export const MAIL_HELD_CAP = 50;
 /** Bytes charged to held mail per run (see chargeHold), checked before each file is taken. */
 export const MAIL_HELD_BYTES = 50 * 1024 * 1024;
-/** Held and deferred items past which nothing more is stored; finance is alerted once per run while over it. */
+/** Held and deferred items past which intake pauses storing: the mail waits in the mailbox, and finance and the sysadmins are alerted once per run while over it. */
 export const MAIL_HELD_CEILING = 500;
 /** Wall time of the daily run's mail step, inside the scheduler's 60-second wait; messages not reached wait for the next run. */
 export const MAIL_TIME_BUDGET_MS = 30_000;
@@ -69,7 +73,7 @@ export type MailRunCounts = {
       deferred: number;
       /** Files from a known sender over their daily upload limit, stored to retry on a later run. */
       overLimit: number;
-      /** Files not held because the held ceiling was reached. */
+      /** Files left in the mailbox because the held ceiling was reached; read again once it clears. */
       overCeiling: number;
       /** Captured messages not processed, plus the backlog: mail in the history or the retry ledger not yet captured. Taken up next run. */
       unread: number;
@@ -420,16 +424,17 @@ export type HoldReason = "unverified_sender" | "not_a_submitter" | "side_copy";
 /** Refused files finance is told about, in a held note with no file, when no submitter sent the mail. */
 const HELD_REFUSALS = new Set<MailRefusalReason>(["wrong_type", "forwarded", "too_large", "empty"]);
 
-/** The ledger key of a message's one refusal note, which names what finance should hear of and keeps no file. */
-export const REFUSAL_NOTE_KEY = createHash("sha256").update("receipt mail refusal note").digest("hex");
-
-/** A message's refusal note, held or since discarded: never the ledger row of a file. */
-export const isRefusalNote = (row: { attachmentHash: string }) => row.attachmentHash === REFUSAL_NOTE_KEY;
+export { isRefusalNote, REFUSAL_NOTE_KEY };
 
 const sameRefusal = (a: MailRefusal) => (b: MailRefusal) => a.file === b.file && a.reason === b.reason;
 
 /** The statuses whose items keep their file in the ledger, awaiting finance or a later run. */
 export const STORED_STATUSES = ["held", "deferred"];
+
+/** Receipt states that wait on reading or on the sender, never on finance: what a sender's cap counts. */
+const SENDER_WAITING_STATES: ReceiptState[] = ["ocr_queued", "auto_upload", "uploaded", "ocr_failed", "validation_failed", "submitter_review"];
+
+const SENDER_CAP_REASON: MailRefusalReason = "sender_cap";
 
 /**
  * Make a deferred item a receipt uploaded by its sender. The item flips to `assigned` in the
@@ -438,7 +443,7 @@ export const STORED_STATUSES = ["held", "deferred"];
 export async function intakeDeferred(
   item: { id: number; fileBlob: Uint8Array; fileKey: string | null; mimeType: string },
   sender: ReceiptPrincipal,
-  { uploadLimits, onClaim, deadline }: { uploadLimits: boolean; onClaim?: (tx: Prisma.TransactionClient, receiptId: string) => Promise<unknown>; deadline?: number },
+  { uploadLimits, onClaim, deadline }: { uploadLimits: boolean; onClaim?: (tx: Tx, receiptId: string) => Promise<unknown>; deadline?: number },
 ): Promise<string> {
   const receiptId = await intakeMailedReceipt(
     sender,
@@ -582,12 +587,6 @@ export async function mailRunState(): Promise<{ running: boolean; lastRunAt: Dat
   };
 }
 
-/** One intake pass and its drain, run to their end; `busy` while another run holds the lease. */
-export async function readMailbox(): Promise<MailIntakeResult> {
-  const run = await startMailRun();
-  return run.status === "started" ? run.done : run;
-}
-
 /**
  * The daily cron's intake pass: answers once the mail is taken in, and leaves the drain reading
  * waiting receipts after the request has answered, with or without a mailbox bound. `busy` while
@@ -602,6 +601,9 @@ export async function takeInMailbox(): Promise<MailIntakeResult> {
 }
 
 type Pass = Awaited<ReturnType<typeof createPass>>;
+
+/** The ledger fields every row of one mailed file carries. */
+type MailItemKey = { orgId: string; gmailMessageId: string; attachmentHash: string; receivedAt: Date; senderAddress: string; dmarcVerdict: DmarcVerdict };
 
 /**
  * One pass's processing state: its counts, caps and held budget, and the per-message logic that
@@ -630,7 +632,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
     heldBytes += Math.max(file.size, bytes.length);
   }
 
-  /** Whether a file of this size may be held now; counts it as deferred or over the ceiling when not. */
+  /** Whether a file of this size may be stored now; counts it as deferred, or as waiting at the ceiling, when not. */
   function roomToHold(size: number): boolean {
     if (stored() >= MAIL_HELD_CEILING) {
       counts.overCeiling++;
@@ -641,6 +643,42 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       return false;
     }
     return true;
+  }
+
+  /** The sender's mailed receipts waiting on reading or on them, and their deferred files: never held items, which wait on finance. */
+  async function senderWaiting(sender: ReceiptPrincipal, address: string): Promise<number> {
+    const [deferred, receipts] = await Promise.all([
+      db.receiptMailItem.count({ where: { orgId, senderAddress: address, status: "deferred" } }),
+      db.receiptDetail.count({ where: { orgId, stage: { in: SENDER_WAITING_STATES }, receipt: { uploadedByUserId: sender.id, intakeSource: "email" } } }),
+    ]);
+    return deferred + receipts;
+  }
+
+  /**
+   * Refuses the file for good when its sender already has their cap waiting, as a refused ledger row the
+   * sender's notice names. Finance is alerted on the first refusal of an episode: one with no cap refusal
+   * of this sender's since their last file taken. The alert goes before the row, so a failed alert fails
+   * the message, which is read again and alerts again.
+   */
+  async function refusedAtSenderCap(sender: ReceiptPrincipal, item: MailItemKey, file: string): Promise<MailRefusal | null> {
+    const address = item.senderAddress;
+    const cap = limits().mailWaitingPerSender;
+    const waiting = await senderWaiting(sender, address);
+    if (waiting < cap) return null;
+    const lastTaken = await db.receiptMailItem.findFirst({
+      where: { orgId, senderAddress: address, status: { in: ["assigned", "deferred"] } },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    });
+    const alerted = await db.receiptMailItem.count({
+      where: { orgId, senderAddress: address, status: "refused", refusal: { path: ["reason"], equals: SENDER_CAP_REASON }, ...(lastTaken && { createdAt: { gt: lastTaken.createdAt } }) },
+    });
+    if (alerted === 0) {
+      await byDeadline(deadlines.read, "the mail sender cap alert", () => ports().alerts.mailSenderCapReached({ orgId, senderAddress: address, waiting, cap }));
+    }
+    const refusal: MailRefusal = { file, reason: SENDER_CAP_REASON, waiting };
+    await db.receiptMailItem.create({ data: { ...item, status: "refused", refusal: { ...refusal } } });
+    return refusal;
   }
 
   async function readMessage(msg: MailMessage): Promise<void> {
@@ -675,19 +713,22 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
     const holdReason: HoldReason = aligned ? "not_a_submitter" : "unverified_sender";
     // Owed in the same transaction as each stored file, so a reply is owed exactly when the message has one.
     const reply = { orgId, gmailMessageId: msg.id, senderAddress: address ?? "", receivedAt: new Date(Number(msg.internalDate)), replyToSender: aligned && !isAutomated(msg.payload, address) };
-    const oweReply = (tx: Prisma.TransactionClient | typeof db) => tx.receiptMailReply.createMany({ data: [reply], skipDuplicates: true });
+    const oweReply = (tx: Tx | Db) => tx.receiptMailReply.createMany({ data: [reply], skipDuplicates: true });
     /**
-     * Written once. Reopens a row already finished, since its acknowledgement may have gone out on an
-     * earlier pass, but never one claimed and unfinished: that was tried outside the outbox.
+     * Adds this pass's refused files to the row until the sender's copy is handed over, so a message
+     * whose copy expires before a pass finishes it still names what was refused. Reopens a row
+     * finished with nothing sent, but never one claimed and unfinished: that was tried outside the outbox.
      */
     const oweRefusals = async () => {
       if (!sender || !reply.replyToSender || refused.length === 0) return;
-      const refusals = refused as unknown as Prisma.InputJsonValue;
       await oweReply(db);
-      await db.receiptMailReply.updateMany({
-        where: { gmailMessageId: msg.id, refusals: { equals: [] }, refusalSentAt: null, OR: [{ claimedAt: null }, { doneAt: { not: null } }] },
-        data: { refusals, doneAt: null, claimedAt: null },
-      });
+      const row = await db.receiptMailReply.findUniqueOrThrow({ where: { gmailMessageId: msg.id }, select: { refusals: true, senderSentAt: true, refusalSentAt: true, claimedAt: true, doneAt: true } });
+      if (row.senderSentAt || row.refusalSentAt || (row.claimedAt && !row.doneAt)) return;
+      const known = row.refusals as unknown as MailRefusal[];
+      const fresh = refused.filter((r, i) => !known.some(sameRefusal(r)) && refused.findIndex(sameRefusal(r)) === i);
+      if (fresh.length === 0) return;
+      const refusals = [...known, ...fresh] as unknown as Prisma.InputJsonValue;
+      await db.receiptMailReply.update({ where: { gmailMessageId: msg.id }, data: { refusals, doneAt: null, claimedAt: null } });
     };
     /**
      * Without a submitter to tell, the message's refused files go to finance as one held note that keeps no file, and so
@@ -745,7 +786,10 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
         refused.push({ file: file.name, reason: "too_large" });
         continue;
       }
-      if (!sender && !roomToHold(file.size)) continue;
+      if (!sender && !roomToHold(file.size)) {
+        putOff = true;
+        continue;
+      }
       const bytes = await file.read();
       if (!sender) chargeHold(file, bytes);
       const key = { gmailMessageId: msg.id, attachmentHash: createHash("sha256").update(bytes).digest("hex") };
@@ -753,7 +797,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
         counts.skipped++;
         continue;
       }
-      const item = { orgId, ...key, receivedAt: new Date(Number(msg.internalDate)), senderAddress: address ?? "", dmarcVerdict: verdict };
+      const item: MailItemKey = { orgId, ...key, receivedAt: new Date(Number(msg.internalDate)), senderAddress: address ?? "", dmarcVerdict: verdict };
       const check = ignoredHashes.has(key.attachmentHash) ? null : checkReceiptFile(bytes, file.declaredType);
       if (check && !check.ok) {
         counts.rejected++;
@@ -768,6 +812,12 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
           continue;
         }
         if (sender) {
+          const capRefusal = await refusedAtSenderCap(sender, item, file.name);
+          if (capRefusal) {
+            counts.rejected++;
+            refused.push(capRefusal);
+            continue;
+          }
           try {
             await intakeMailedReceipt(
               sender,
@@ -786,14 +836,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
             if (!isStatus(err, 429)) throw err;
           }
           if (!roomToHold(bytes.length)) {
-            // Final at the ceiling, so a later run cannot take a file the sender was told to send again.
-            if (stored() >= MAIL_HELD_CEILING) {
-              const refusal: MailRefusal = { file: file.name, reason: "ceiling" };
-              await db.receiptMailItem.create({ data: { ...item, status: "refused", refusal: { ...refusal } } });
-              refused.push(refusal);
-            } else {
-              putOff = true;
-            }
+            putOff = true;
             continue;
           }
           chargeHold(file, bytes);
@@ -820,8 +863,9 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       }
     }
     await holdRefusals();
-    // A put-off file may be refused yet, so the one notice waits for the pass that finishes the message.
-    if (!putOff) await oweRefusals();
+    // A message with a file put off owes a reply too, so one whose copy expires before a pass finishes it is still answered.
+    if (putOff) await oweReply(db);
+    await oweRefusals();
   }
 
   /**
@@ -988,8 +1032,8 @@ async function readLeased(
 
   await pass.retryDeferred();
 
-  // Mail received before this is out of the window by the next daily run.
-  const lastChance = started - (MAIL_WINDOW_DAYS - 1) * DAY_MS;
+  // Mail received before this leaves the window within 10 days, so finance is alerted.
+  const alertBefore = started - MAIL_AGEING_ALERT_DAYS * DAY_MS;
   // An alerted at-risk message received before this, or first stored before it when its age is unknown, is no longer retried.
   const windowStart = started - MAIL_WINDOW_DAYS * DAY_MS;
   // Only an alerted row is given up on: before the ageing alert re-dates it from its message, a stored date may be only the oldest unread message's.
@@ -1270,12 +1314,12 @@ async function readLeased(
   }
 
   /**
-   * One alert for stored messages not yet alerted, past lastChance or of unknown age; stamped only once it is sent.
+   * One alert for stored messages not yet alerted, past alertBefore or of unknown age; stamped only once it is sent.
    * Overlapping runs can each send it. One duplicate email is accepted: claiming rows before the send would lose the alert if the run died in between.
    */
   async function alertAtRisk(): Promise<void> {
     const due = await db.receiptMailAtRisk.findMany({
-      where: { orgId, alertedAt: null, OR: [{ receivedAt: null }, { receivedAt: { lt: new Date(lastChance) } }] },
+      where: { orgId, alertedAt: null, OR: [{ receivedAt: null }, { receivedAt: { lt: new Date(alertBefore) } }] },
       select: { id: true, gmailMessageId: true, receivedAt: true },
     });
     // A capped run stores only a lower bound, so each due row is re-dated from its own message, one at a time to spare Gmail; one that cannot be fetched keeps its stored date.
@@ -1294,7 +1338,7 @@ async function readLeased(
         .then(() => redated.add(row.id))
         .catch((err) => console.error(`[receipt] mail ageing re-date failed for row ${row.id}:`, err));
     }
-    const rows = dated.filter((r) => !r.receivedAt || r.receivedAt.getTime() < lastChance);
+    const rows = dated.filter((r) => !r.receivedAt || r.receivedAt.getTime() < alertBefore);
     if (rows.length === 0) return;
     const dates = rows.flatMap((r) => (r.receivedAt ? [r.receivedAt.getTime()] : []));
     try {
@@ -1356,7 +1400,7 @@ async function readLeased(
   if (counts.overCeiling > 0) {
     try {
       await byDeadline(deadlines.end, "the mail hold ceiling alert", () =>
-        ports().alerts.mailHoldCeilingReached({ orgId, unresolved: stored(), refused: counts.overCeiling }),
+        ports().alerts.mailHoldCeilingReached({ orgId, unresolved: stored(), waiting: counts.overCeiling }),
       );
     } catch (err) {
       console.error("[receipt] mail hold ceiling alert failed:", err);

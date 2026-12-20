@@ -4,7 +4,8 @@
  */
 import type { RoleFlag } from "@/lib/roles";
 import type { NavGate, NavSection } from "@/lib/nav/types";
-import { SYSADMIN_OR_BOARD, anyRole, everyone, signedIn } from "@/lib/nav/gates";
+import { SYSADMIN_OR_BOARD, hasAnyRole, everyone, signedIn } from "@/lib/nav/gates";
+import { shopRoles } from "@/lib/nav/sections/shopOps";
 
 export const MY_HOUSEHOLD: NavSection = { id: "my-household", label: "My Household", href: "/my-household", links: [], visible: signedIn };
 export const ATTENDANCE: NavSection = { id: "attendance", label: "Attendance", href: "/attendance", links: [], visible: signedIn };
@@ -15,6 +16,7 @@ export const INDEX: NavSection = { id: "index", label: "Index", href: "/index", 
 /** Trusted-adult management belongs to the household lead, not every household member. */
 export const isHouseholdLead: NavGate = (u) => u?.householdLead === true;
 
-/** Who reads the tool-certification grid off the kiosk; /api/kioskdisplay/certifications checks the same roles. */
-export const CERTIFICATION_GRID_ROLES = [...SYSADMIN_OR_BOARD, "isKeyholder"] as const satisfies readonly RoleFlag[];
-export const seesCertificationGrid: NavGate = anyRole(CERTIFICATION_GRID_ROLES);
+const CERTIFICATION_GRID_ROLES = [...SYSADMIN_OR_BOARD, "isKeyholder"] as const satisfies readonly RoleFlag[];
+/** Who reads the tool-certification grid: sysadmin, Board, keyholders, and a tool certifier in an active member household. /api/kioskdisplay/certifications admits the same sessions. */
+export const seesCertificationGrid: NavGate = (u) =>
+  hasAnyRole(u, CERTIFICATION_GRID_ROLES) || (shopRoles(u).mayCertify && u?.isActiveOrgMember === true);

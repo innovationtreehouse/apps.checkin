@@ -74,6 +74,22 @@ describe("household detail page", () => {
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith("/api/membership-ops/households/7/archive", expect.objectContaining({ method: "POST" })));
   });
 
+  it("reloads the household after archiving, so the badge and button show the new state", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    let archived = false;
+    mockFetchJson({
+      [ROUTE]: () => ({ household: { id: 7, name: "Rivera", archivedAt: archived ? "2026-11-01T00:00:00.000Z" : null, householdMembers: [] } }),
+      "/api/membership-ops/households/7/archive": () => { archived = true; return { household: { id: 7 } }; },
+    });
+    renderWithProviders(<HouseholdDetailPage params={params} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Archive household…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive household" }));
+
+    expect(await screen.findByRole("button", { name: "Unarchive household…" })).toBeInTheDocument();
+    expect(screen.getByText(/^Archived/)).toBeInTheDocument();
+  });
+
   it("offers unarchive on an archived household", async () => {
     setSession({ id: 1, isBoardMember: true });
     mockFetchJson({ [ROUTE]: { household: { id: 7, name: "Rivera", archivedAt: "2026-11-01T00:00:00.000Z", householdMembers: [] } } });

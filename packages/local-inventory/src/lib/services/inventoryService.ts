@@ -1,12 +1,13 @@
 import type { OrgItem, Prisma } from "../../generated/prisma/client";
 import { isRecordNotFoundError, type Db } from "../db/index";
+import type { InventoryChangeType } from "../db/schema";
 import type { InventoryRepository } from "../repositories/inventoryRepository";
 import { ServiceError } from "@checkin/component-kit";
 
 export type QtyChangeMeta = {
   userId: number | null;
   username?: string | null;
-  changeType: "manual" | "automatic" | "received";
+  changeType: InventoryChangeType;
   receiptId: string | null;
   // Inventory units per receipt-line unit. The delta added to the live
   // total is rawQuantity * conversionFactor; raw/factor/derived are kept
@@ -14,6 +15,19 @@ export type QtyChangeMeta = {
   conversionFactor?: number;
   conversionVersion?: number;
 };
+
+/** Refuse a location id that names no location of this org; null and undefined pass. */
+async function assertOwnLocations(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  ids: Array<number | null | undefined>,
+): Promise<void> {
+  for (const id of ids) {
+    if (id == null) continue;
+    const location = await tx.location.findFirst({ where: { id, orgId }, select: { id: true } });
+    if (!location) throw new ServiceError(404, "Location not found");
+  }
+}
 
 /** Add a quantity to an org item and log it, inside the caller's transaction. Returns the new total. */
 export async function applyQtyChangeIn(
@@ -78,6 +92,12 @@ export async function logRemovedOrgItem(
   });
 }
 
+const SAME_LOCATIONS = "Backstock location can't be the same as the location.";
+
+function sameLocations(locationId: number | null, backstockLocationId: number | null): boolean {
+  return locationId !== null && locationId === backstockLocationId;
+}
+
 export function createInventoryService({
   inventoryRepo,
   db,
@@ -106,6 +126,9 @@ export function createInventoryService({
       userId: number,
       username?: string,
     ) {
+      const locationId = data.locationId ?? null;
+      const backstockLocationId = data.backstockLocationId ?? null;
+      if (sameLocations(locationId, backstockLocationId)) throw new ServiceError(400, SAME_LOCATIONS);
       const existing = await inventoryRepo.findOne(orgId, data.gtin13);
       if (existing) throw new ServiceError(409, "Organization entry already exists for this GTIN-13. Use PUT to update.");
 
@@ -114,14 +137,15 @@ export function createInventoryService({
       const desQty = data.desiredQuantity ?? 0;
 
       await db.$transaction(async (tx) => {
+        await assertOwnLocations(tx, orgId, [data.locationId, data.backstockLocationId]);
         await tx.orgItem.create({
           data: {
             orgId,
             gtin13: data.gtin13,
             existingQuantity: exQty,
             desiredQuantity: desQty,
-            locationId: data.locationId ?? null,
-            backstockLocationId: data.backstockLocationId ?? null,
+            locationId,
+            backstockLocationId,
           },
         });
         await tx.inventoryLog.create({
@@ -138,6 +162,16 @@ export function createInventoryService({
             valueBefore: null, valueAfter: String(desQty), receiptId: null,
           },
         });
+        for (const [field, value] of [["locationId", locationId], ["backstockLocationId", backstockLocationId]] as const) {
+          if (value === null) continue;
+          await tx.inventoryLog.create({
+            data: {
+              orgId, userId, username: username ?? null, changedAt: now, changeType: "manual",
+              gtin13: data.gtin13, fieldChanged: field,
+              valueBefore: null, valueAfter: String(value), receiptId: null,
+            },
+          });
+        }
       });
 
       return inventoryRepo.findOneEnriched(orgId, data.gtin13);
@@ -184,9 +218,15 @@ export function createInventoryService({
         const moved = written.filter((field) => existing[field] !== expected[field]);
         if (moved.includes("existingQuantity")) throw new ServiceError(409, "Stock changed since you loaded this page; recount.");
         if (moved.length > 0) throw new ServiceError(409, "This item changed since you loaded it; check its values and save again.");
+        if (written.includes("locationId") || written.includes("backstockLocationId")) {
+          const locationId = updates.locationId === undefined ? existing.locationId : updates.locationId;
+          const backstockLocationId = updates.backstockLocationId === undefined ? existing.backstockLocationId : updates.backstockLocationId;
+          if (sameLocations(locationId, backstockLocationId)) throw new ServiceError(400, SAME_LOCATIONS);
+        }
 
         const changedFields = written.filter((field) => existing[field] !== updates[field]);
         if (changedFields.length === 0) return;
+        await assertOwnLocations(tx, orgId, [updates.locationId, updates.backstockLocationId]);
 
         await tx.orgItem.update({ where: { orgGtin: { orgId, gtin13 } }, data: updates });
         for (const field of changedFields) {

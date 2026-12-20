@@ -13,6 +13,8 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { DENIAL_REVOKE_REASON } from '@/lib/membership/denial';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -30,7 +32,7 @@ function post(body: unknown) {
 
 async function person(name: string, extra: { householdId?: number; isHouseholdLead?: boolean; isBoardMember?: boolean } = {}) {
     const { householdId, ...flags } = extra;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: {
             email: `${name.toLowerCase().replace(/\s/g, '-')}-${TAG}@example.com`,
             name,
@@ -91,10 +93,10 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         unrelatedTaId = (await approvedTrustedAdult(unrelatedLead.householdId, unrelatedLeadId, unrelatedAdult.id, 'Unrelated Adult')).id;
 
         const program = await prisma.program.create({
-            data: { name: `${TAG} Robotics`, startAt: new Date('2026-09-01'), endAt: new Date('2027-05-31'), appliesToYear: 2026, phase: 'RUNNING' },
+            data: { ...fixtureProgramName(`${TAG} Robotics`), startAt: new Date('2026-09-01'), endAt: new Date('2027-05-31'), appliesToYear: 2026, phase: 'RUNNING' },
         });
         programId = program.id;
-        await prisma.programParticipant.create({ data: { programId, personId: deniedChildId, status: 'ACTIVE' } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: deniedChildId, status: 'ACTIVE' } });
         await prisma.programVolunteer.create({ data: { programId, personId: deniedLeadId } });
     });
 
@@ -104,12 +106,12 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         const households = people.map((p) => p.householdId);
         await prisma.paymentException.deleteMany({ where: { personId: { in: ids } } });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.programVolunteer.deleteMany({ where: { programId } });
         await prisma.program.deleteMany({ where: { id: programId } });
         await prisma.trustedAdultReview.deleteMany({ where: { householdId: { in: households } } });
         await prisma.trustedAdult.deleteMany({ where: { householdId: { in: households } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: households } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: households } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: households } } });
     });
@@ -170,10 +172,10 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         const lead = await person('Revoked Lead', { isHouseholdLead: true });
         const truster = await person('Revoked Truster', { isHouseholdLead: true });
         personIds.push(lead.id, truster.id);
-        await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: lead.householdId, status: 'ACTIVE' } });
         const own = await approvedTrustedAdult(lead.householdId, lead.id, null, 'Grandpa');
         const elsewhere = await approvedTrustedAdult(truster.householdId, truster.id, lead.id, 'Revoked Lead');
-        await prisma.programParticipant.create({ data: { programId, personId: lead.id, status: 'ACTIVE' } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: lead.id, status: 'ACTIVE' } });
 
         const res = await post({ householdId: lead.householdId, active: false, reason: 'did not pay' });
         expect(res.status).toBe(200);

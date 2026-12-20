@@ -17,6 +17,8 @@ export interface ReceiptPrincipal {
   firstName: string;
   lastName: string;
   isAdult: boolean;
+  /** The person's sign-in-verified email, which "I am the donor" records; null when they have none. */
+  email?: string | null;
   /** Mailed receipts get the raised daily limit (a program lead or Board member); set by the sender lookup. */
   raisedMailLimit?: boolean;
   /** A Board member, who confirms a reimbursement on behalf of a reimbursee with no account. */
@@ -288,16 +290,26 @@ export interface MailHistoryExpired {
   status: "expired";
 }
 
-/** Mail intake stopped storing mail because too many held or deferred items are stored. */
+/** Mail intake paused storing mail because too many held or deferred items are stored; the mail waits in the mailbox. */
 export interface MailHoldCeilingEvent {
   orgId: string;
-  /** Held and deferred items stored when the run stopped storing. */
+  /** Held and deferred items stored when the run paused. */
   unresolved: number;
-  /** Files this run did not hold. */
-  refused: number;
+  /** Files this run left in the mailbox for a later run. */
+  waiting: number;
 }
 
-/** Mail the run did not fully read that will be out of the window by the next daily run. */
+/** A sender reached their cap of mailed receipts waiting, and their new file was refused; raised once per episode. */
+export interface MailSenderCapEvent {
+  orgId: string;
+  /** The sender's verified address. */
+  senderAddress: string;
+  /** Their receipts and deferred files waiting when the file was refused. */
+  waiting: number;
+  cap: number;
+}
+
+/** Mail the run did not fully read that leaves the window within 10 days. */
 export interface MailAgingOutEvent {
   orgId: string;
   /** Messages at risk: partly read or failed ones, and every message a run did not reach. One that cannot be fetched counts, since its age is unknown. */
@@ -310,12 +322,16 @@ export interface MailAgingOutEvent {
 /**
  * Why a mailed file was not accepted. `no_receipt` stands for a whole message that held nothing to
  * read, `no_amount` for a message whose only candidate was its text, which named no amount.
+ * `sender_cap`: the sender already had their cap of receipts waiting. `ceiling` is only read from
+ * stored refusals; intake never writes it.
  */
-export type MailRefusalReason = "too_large" | "wrong_type" | "empty" | "forwarded" | "ceiling" | "no_receipt" | "no_amount";
+export type MailRefusalReason = "too_large" | "wrong_type" | "empty" | "forwarded" | "ceiling" | "sender_cap" | "no_receipt" | "no_amount";
 
 export interface MailRefusal {
   file: string;
   reason: MailRefusalReason;
+  /** On `sender_cap`, the sender's receipts waiting when it was refused. */
+  waiting?: number;
 }
 
 export interface MailAcknowledgement {
@@ -325,11 +341,13 @@ export interface MailAcknowledgement {
   /** The credited person's name; null on a sender's copy when the receipt went to someone else. */
   creditedName: string | null;
   senderAddress: string;
-  /** Null on a notice that only reports refused files. */
-  receiptId: string | null;
+  /** The receipts this copy names, in ledger order; empty on a notice that only reports refused files. */
+  receiptIds: string[];
   receivedAt: Date;
   /** The message's refused files; only ever on the sender's copy. */
   refused: MailRefusal[];
+  /** True when the message's stored copy expired with files never read; only ever on the sender's copy. */
+  unprocessed: boolean;
   /** Unique to this notice; its Message-ID is built from it by `noticeMessageId`. */
   noticeId: string;
 }
@@ -382,6 +400,7 @@ export interface OutcomeMail {
 /** Finance alerts the host binds. */
 export interface ReceiptAlerts {
   mailHoldCeilingReached(event: MailHoldCeilingEvent): Promise<void>;
+  mailSenderCapReached(event: MailSenderCapEvent): Promise<void>;
   mailAgingOut(event: MailAgingOutEvent): Promise<void>;
 }
 
@@ -398,6 +417,8 @@ export interface ReceiptFileStore {
 export interface ReceiptOrgDates {
   /** The day `at` falls on in the org's time zone, as the host writes a date. */
   day(at: Date): Promise<string>;
+  /** Today in the org's time zone, as YYYY-MM-DD. */
+  today(): Promise<string>;
 }
 
 /** A stuck item a person took off the host's Problems list, keyed by its step, id and the failure time it was listed with. */

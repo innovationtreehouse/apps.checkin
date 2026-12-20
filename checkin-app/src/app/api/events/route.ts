@@ -8,6 +8,7 @@ import { getAppSettings } from "@/lib/appSettings";
 import { apiError } from "@/lib/api-response";
 import { handler } from "@/security/handler";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 // List standalone (one-time) events — those with no associated program.
 // Registry-governed (GET /api/events): admission anyRole sysadmin/board;
@@ -41,7 +42,7 @@ export const POST = withAuth({}, async (req, auth) => {
         }
 
         const user = auth.user;
-        const isSysAdminOrBoard = user.isSysadmin || user.isBoardMember;
+        const isSysAdminOrBoard = hasAnyRole(user, SYSADMIN_OR_BOARD);
         let isLeadMentor = false;
 
         if (programId) {

@@ -12,8 +12,10 @@ import { systemActor } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { lockFacility } from "@/lib/facilityLock";
 import { duringNightlyRun } from "@/lib/attendance/nightlyClose";
+import { firstScheduledCloseAfter, nightlySchedule } from "@/lib/attendance/nightlySchedule";
 import { sendProblemsDigest, type TonightLine } from "@/lib/problems";
-import { sweepEmailOutbox } from "@/lib/emailOutbox";
+import { unsignedRequestLines } from "@/lib/membership/signingExpiry";
+import { retryDueEmails, sweepEmailOutbox } from "@/lib/emailOutbox";
 import { traceOnCommit } from "@/lib/specTrace";
 import { reportTo } from "@/lib/finishRun";
 import { kindOf } from "@checkin/component-kit";
@@ -58,7 +60,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
     const tonight: TonightLine[] = [];
     try {
         // A keyholder's recorded close whose sweep never ran departs people at
-        // the keyholder's time, so it runs before this sweep stamps them at now.
+        // the keyholder's time, so it runs before this sweep departs them.
         await executePendingCloses();
 
         // 1. Find all users who are currently checked in (abandoned visits), and
@@ -101,21 +103,26 @@ export const GET = withCron(() => duringNightlyRun(async () => {
 
         if (close && abandonedVisits.length > 0) {
             const closeId = close.id;
+            const schedule = nightlySchedule();
             // One bad checkout must not abort the rest, so each visit's checkout and
             // its departure logs commit together, alone. Each takes the person lock
             // then the facility lock (the order every check-in path uses), so a
             // racing departure or close is serialized, not overwritten. Sequential:
             // concurrent transactions would only queue on the facility lock.
             for (const visit of abandonedVisits) {
-                // AUTO_CLOSE: stamped at cron-run time, so the member's real leave
-                // may be hours earlier. Correcting one of these is expected by
-                // construction and never flags (lib/visit/significance.ts).
+                // AUTO_CLOSE: stamped at the first scheduled close after arrival, or at
+                // the run's time with no schedule, so the member's real leave may be
+                // hours earlier. Correcting one of these is expected by construction
+                // and never flags (lib/visit/significance.ts).
+                const departAt = schedule
+                    ? new Date(Math.min(now.getTime(), firstScheduledCloseAfter(visit.arrivedAt, schedule).getTime()))
+                    : now;
                 try {
                     const segments = await traceOnCommit(() => prisma.$transaction(async (tx) => {
                         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${visit.personId})`;
                         await lockFacility(tx);
                         // Empty: someone else departed the visit first, so this close set nothing.
-                        const segments = await processVisitCheckout(visit.id, now, tx, "AUTO_CLOSE", closeId);
+                        const segments = await processVisitCheckout(visit.id, departAt, tx, "AUTO_CLOSE", closeId);
                         // A visit split across events departs as several rows; each is logged.
                         const departures: DepartureChange[] = segments.flatMap((seg) => seg.departedAt && seg.departedVia ? [{
                             id: seg.id,
@@ -184,6 +191,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
 
         // 2. Process all pending post-event emails immediately, regardless of 1-hour delay
         const emailResult = await processPostEventEmails({ forceImmediate: true });
+        failed += emailResult.failed;
 
         // 3. Delete DoB for everyone aged 26 or over. No
         // age-gated program can target anyone over 25 (MAX_PROGRAM_AGE), so a DoB for
@@ -235,7 +243,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         const reservations = await runReservationSteps(now);
         failed += reservations.failed;
 
-        // 6. Mark outbox sends with no answer as unconfirmed, and send rows no after-commit send took.
+        // 6. Mark outbox sends with no answer as unconfirmed, retry first sends that failed for a network reason once, and send rows no after-commit send took.
         // Before the daily Problems email, so it lists what this leaves stuck.
         let emailOutbox: Awaited<ReturnType<typeof sweepEmailOutbox>> | null = null;
         try {
@@ -255,6 +263,18 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             logger.error("Nightly cron: the agreement file check could not run:", err);
         }
 
+        // 8. Tell the Board of each agreement request that crossed its expiry unsigned since the last completed
+        // nightly run. A failure fails the run, so the next run's window covers tonight.
+        let unsignedRequests: number;
+        try {
+            const lines = await unsignedRequestLines(runStartedAt);
+            tonight.push(...lines);
+            unsignedRequests = lines.length;
+        } catch (err) {
+            tonight.push({ text: "Nightly run could not list agreement requests that went unsigned past their expiry; the next run lists them" });
+            throw err;
+        }
+
         return NextResponse.json({
             success: true,
             // Checkouts and agreement opens this run swallowed. withCron reads it and records the run
@@ -270,10 +290,12 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             personAgreements,
             reservations,
             emailOutbox,
-            agreementFiles
+            agreementFiles,
+            unsignedRequests
         });
     } finally {
-        // The daily Problems email goes out even when a step above throws.
+        // The daily Problems email goes out even when a step above throws, after tonight's automatic email retries.
+        await retryDueEmails();
         await sendProblemsDigest(new Date(), tonight, runStartedAt);
     }
 }));

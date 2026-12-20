@@ -15,6 +15,8 @@ import { checkEmailStuckItems } from '@/lib/membership/positionCheck';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -38,7 +40,7 @@ const setCore = (body: Record<string, unknown>) => call(PATCH, 'PATCH', body);
 
 async function person(fields: { lastBackgroundCheck?: Date | null; dateOfBirth?: Date | null } = {}) {
     seq += 1;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: {
             email: `p${seq}-${TAG}@example.com`,
             name: `Volunteer ${seq}`,
@@ -77,7 +79,7 @@ beforeAll(async () => {
     await wipe();
     boardId = (await person({ lastBackgroundCheck: new Date() })).id;
     programId = (await prisma.program.create({
-        data: { name: `Robotics ${TAG}`, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), phase: 'RUNNING' },
+        data: { ...fixtureProgramName(`Robotics ${TAG}`), appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), phase: 'RUNNING' },
     })).id;
 });
 

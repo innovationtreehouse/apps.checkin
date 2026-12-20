@@ -99,10 +99,8 @@ export async function retryCatalogEvent(id: number): Promise<void> {
 export async function catchUpCatalogEvents(limit = 200): Promise<Record<ConsumeResult | "unprocessed", number> & { unreadable: boolean; notConnected?: true }> {
   const orgId = await getOrgId();
   const repo = createOrgEventsRepository(db);
-  const pending = await repo.findPending(orgId);
   const sweep = await sweepOrgEvents<unknown>({
     limit,
-    failed: pending.map((r) => ({ id: r.id, orgId: r.orgId, eventType: r.eventType, payload: r.payload, createdAt: r.receivedAt })),
     readPage: (after) => getExpenseRuntime().catalogEvents.eventsSince(orgId, after),
     idOf: (raw) => CatalogOrgEventSchema.pick({ id: true }).parse(raw).id,
     receivedIds: (ids) => repo.idsIn(ids),

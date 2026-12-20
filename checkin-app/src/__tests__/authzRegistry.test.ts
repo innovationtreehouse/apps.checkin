@@ -69,7 +69,6 @@ const AUTHZ_TESTED = new Set<string>([
     // GET is handler()-governed; PATCH/DELETE still carry withAuth roles.
     'facility/visits',
     'finance-ops/payments/[id]',
-    'kioskdisplay/certifications',
     // POST deny-path (403 non-board) in personBgManualSubmit.integration.test.ts.
     'membership-audit/person-bg',
     'membership-ops/applications/archive',

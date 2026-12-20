@@ -1,4 +1,4 @@
-import { checkStanding, checkValidFor, checkValidForApplication, disputingReviews, householdQualifies, rejectionHistory, sentBackForSubject, type CheckReviewFacts, type CheckStanding } from '@/lib/membership/checkStanding';
+import { checkStanding, checkValidFor, checkValidForApplication, checkValidForLiveYear, disputingReviews, householdQualifies, rejectionHistory, sentBackForSubject, type CheckReviewFacts, type CheckStanding } from '@/lib/membership/checkStanding';
 import type { DbClient } from '@/lib/db-client';
 
 const THRESHOLD = new Date('2026-01-01T00:00:00Z');
@@ -172,21 +172,28 @@ describe('checkValidFor: a check counts when it is valid at the start of the yea
     });
 
     describe('for a household application', () => {
+        const app = (appliesToYear: number | null, membershipYear: number | null) => ({ id: 7, kind: 'RENEWAL', appliesToYear, membershipYear });
+
         it('uses the year the application paid for', async () => {
-            expect(await checkValidForApplication({ appliesToYear: 2027, membershipYear: 2026, createdAt: at('2026-03-01') }, policy)).toEqual(at('2025-06-01'));
+            expect(await checkValidForApplication(app(2027, 2026), policy)).toEqual(at('2025-06-01'));
         });
 
         it('uses the year it was opened for before payment', async () => {
-            expect(await checkValidForApplication({ appliesToYear: null, membershipYear: 2026, createdAt: at('2026-03-01') }, policy)).toEqual(at('2024-06-01'));
+            expect(await checkValidForApplication(app(null, 2026), policy)).toEqual(at('2024-06-01'));
         });
 
-        it('uses the year a renewal opened for, however late it is begun', async () => {
-            // Opened in the window before the 2026 boundary: it is the 2026 renewal.
-            expect(await checkValidForApplication({ appliesToYear: null, membershipYear: null, createdAt: at('2026-07-15') }, policy)).toEqual(at('2024-06-01'));
+        it('throws for an application stored without a year', async () => {
+            await expect(checkValidForApplication(app(null, null), policy)).rejects.toThrow('Membership process #7 (RENEWAL) has no membership year.');
+        });
+    });
+
+    describe('for a household with no open application', () => {
+        it('uses the coming year inside the renewal window', async () => {
+            expect(await checkValidForLiveYear(at('2026-07-15'), policy)).toEqual(at('2024-06-01'));
         });
 
-        it('uses the year in progress for a join outside renewal season', async () => {
-            expect(await checkValidForApplication({ appliesToYear: null, membershipYear: null, createdAt: at('2026-03-01') }, policy)).toEqual(at('2023-06-01'));
+        it('uses the year in progress outside renewal season', async () => {
+            expect(await checkValidForLiveYear(at('2026-03-01'), policy)).toEqual(at('2023-06-01'));
         });
     });
 });

@@ -7,6 +7,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -21,7 +22,7 @@ describe('Admin Participant Household API Integration Tests', () => {
 
     beforeAll(async () => {
         // Clean up any leaked state
-        await prisma.orgMembership.deleteMany({});
+        await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
             where: { email: { contains: 'household-api-test' } }
         });
@@ -29,13 +30,13 @@ describe('Admin Participant Household API Integration Tests', () => {
             where: { name: { contains: 'Household API Test' } }
         });
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-household-api-test@example.com', name: 'Admin Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
         testAdminHouseholdId = admin.householdId;
 
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'user-household-api-test@example.com', name: 'User Test', household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
@@ -44,10 +45,13 @@ describe('Admin Participant Household API Integration Tests', () => {
             data: { name: 'Household API Test 1' }
         });
         testHouseholdId = household.id;
+        await fixtureClient.person.create({
+            data: { email: 'target-lead-household-api-test@example.com', name: 'Target Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: testHouseholdId }
+        });
     });
 
     afterAll(async () => {
-        await prisma.orgMembership.deleteMany({});
+        await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
             where: { email: { contains: 'household-api-test' } }
         });
@@ -59,21 +63,21 @@ describe('Admin Participant Household API Integration Tests', () => {
     /** A second lead in the subject's household, so moving the subject out leaves it a lead. */
     async function addCoLead(): Promise<number> {
         const subject = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId } });
-        const coLead = await prisma.person.create({
+        const coLead = await fixtureClient.person.create({
             data: { email: 'colead-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, isHouseholdLead: true, householdId: subject.householdId }
         });
         return coLead.id;
     }
 
     beforeEach(async () => {
-        const participant = await prisma.person.create({
+        const participant = await fixtureClient.person.create({
             data: { email: 'subject-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
         });
         testParticipantId = participant.id;
     });
 
     afterEach(async () => {
-        await prisma.orgMembership.deleteMany({});
+        await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
             where: { name: 'Subject Test' }
         });
@@ -98,7 +102,7 @@ describe('Admin Participant Household API Integration Tests', () => {
         });
 
         it("refuses moving a member of the actor's household out -> 403, unchanged", async () => {
-            const spouse = await prisma.person.update({ where: { id: testParticipantId }, data: { householdId: testAdminHouseholdId } });
+            const spouse = await fixtureClient.person.update({ where: { id: testParticipantId }, data: { householdId: testAdminHouseholdId } });
             const res = await POST(moveReq(spouse.id, { createNew: true }), { params: Promise.resolve({ id: String(spouse.id) }) });
             expect(res.status).toBe(403);
             const after = await prisma.person.findUnique({ where: { id: spouse.id }, select: { householdId: true } });
@@ -129,7 +133,7 @@ describe('Admin Participant Household API Integration Tests', () => {
         ] as const)('refuses moving someone %s -> 409, unchanged, and raises it to the board', async (_label, deniedSide) => {
             const subject = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId }, select: { householdId: true } });
             const deniedHouseholdId = deniedSide === 'source' ? subject.householdId : testHouseholdId;
-            await fixtureClient.orgMembership.create({ data: { householdId: deniedHouseholdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: deniedHouseholdId, status: 'DENIED' } });
             try {
                 const res = await POST(moveReq(testParticipantId, { householdId: testHouseholdId }), { params: Promise.resolve({ id: String(testParticipantId) }) });
                 expect(res.status).toBe(409);
@@ -147,8 +151,8 @@ describe('Admin Participant Household API Integration Tests', () => {
             // Once: the route's own nested calls (the lead demote's savepoint) pass through.
             const spy = jest.spyOn(prisma, '$transaction').mockImplementationOnce((async (fn: unknown) => {
                 // A concurrent move into `denied` commits, then the household is denied.
-                await prisma.person.update({ where: { id: testParticipantId }, data: { householdId: denied.id } });
-                await fixtureClient.orgMembership.upsert({ where: { householdId: denied.id }, create: { householdId: denied.id, status: 'DENIED' }, update: {} });
+                await fixtureClient.person.update({ where: { id: testParticipantId }, data: { householdId: denied.id } });
+                await fixtureClient.orgMembership.upsert({ where: { householdId: denied.id }, create: { memberSince: new Date("2026-01-01"), householdId: denied.id, status: 'DENIED' }, update: {} });
                 return realTransaction(fn);
             }) as unknown as typeof prisma.$transaction);
             try {
@@ -215,6 +219,31 @@ describe('Admin Participant Household API Integration Tests', () => {
             expect(auditJson(log.oldData).householdId).toBe(priorHouseholdId);
             expect(auditJson(log.newData).householdId).toBe(testHouseholdId);
             expect(auditJson(log.oldData)).not.toHaveProperty('isHouseholdLead');
+        });
+
+        it.each([
+            ['an empty household', false],
+            ['a household whose members include no lead', true],
+        ] as const)('refuses moving someone into %s -> 409, unchanged', async (_label, withMember) => {
+            (getServerSession as jest.Mock).mockResolvedValue({
+                user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
+            });
+            const leaderless = await prisma.household.create({ data: { name: 'Household API Test Leaderless' } });
+            if (withMember) {
+                await fixtureClient.person.create({ data: { email: 'member-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, householdId: leaderless.id } });
+            }
+            const before = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId }, select: { householdId: true } });
+
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
+                method: 'POST',
+                body: JSON.stringify({ householdId: leaderless.id })
+            });
+            const res = await POST(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(testParticipantId) }) });
+            expect(res.status).toBe(409);
+            expect((await res.json()).error).toMatch(/has no lead/);
+
+            const after = await prisma.person.findUnique({ where: { id: testParticipantId }, select: { householdId: true } });
+            expect(after?.householdId).toBe(before.householdId);
         });
 
         it('clears the lead flag when a lead is moved to another household (a1 de-lead-on-transfer)', async () => {
@@ -376,6 +405,72 @@ describe('Admin Participant Household API Integration Tests', () => {
             // reassign leaves the person exactly as it found them.
             const unmoved = await prisma.person.findUnique({ where: { id: testParticipantId } });
             expect(unmoved?.isHouseholdLead).toBe(true);
+        });
+    });
+
+    describe('POST /api/membership-ops/people/[id]/household — emergency-contact flags', () => {
+        const CONTACT = 'EC Move Test Contact';
+
+        function move(body: Record<string, unknown>) {
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
+                method: 'POST',
+                body: JSON.stringify(body),
+            }) as unknown as import('next/server').NextRequest;
+            return POST(req, { params: Promise.resolve({ id: String(testParticipantId) }) });
+        }
+
+        /** A contact sharing the subject's email, optionally already flagged against them. */
+        function contactMatchingSubject(householdId: number, flagged: boolean) {
+            return prisma.emergencyContact.create({
+                data: {
+                    householdId, name: CONTACT, phone: '(555) 555-0199', phoneDigits: '5555550199',
+                    email: 'subject-household-api-test@example.com', emailNorm: 'subject-household-api-test@example.com',
+                    ...(flagged ? { conflictParticipantId: testParticipantId, conflictedAt: new Date() } : {}),
+                },
+            });
+        }
+
+        function flagOf(contactId: number) {
+            return prisma.emergencyContact.findUniqueOrThrow({ where: { id: contactId }, select: { conflictParticipantId: true } });
+        }
+
+        beforeEach(() => {
+            (getServerSession as jest.Mock).mockResolvedValue({
+                user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
+            });
+        });
+
+        afterEach(async () => {
+            await prisma.emergencyContact.deleteMany({ where: { name: CONTACT } });
+        });
+
+        it("clears the old household's flag on a contact that matched the moved person", async () => {
+            const { householdId: oldHouseholdId } = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId } });
+            const contact = await contactMatchingSubject(oldHouseholdId, true);
+
+            const res = await move({ householdId: testHouseholdId });
+            expect(res.status).toBe(200);
+
+            expect((await flagOf(contact.id)).conflictParticipantId).toBeNull();
+        });
+
+        it("flags the new household's contact that matches the moved person", async () => {
+            const contact = await contactMatchingSubject(testHouseholdId, false);
+
+            const res = await move({ householdId: testHouseholdId });
+            expect(res.status).toBe(200);
+
+            expect((await flagOf(contact.id)).conflictParticipantId).toBe(testParticipantId);
+        });
+
+        it('changes no flags on a same-household request', async () => {
+            const { householdId } = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId } });
+            const contact = await contactMatchingSubject(householdId, false);
+
+            const res = await move({ householdId });
+            expect(res.status).toBe(200);
+
+            expect((await flagOf(contact.id)).conflictParticipantId).toBeNull();
         });
     });
 });

@@ -2,7 +2,7 @@
 import { db } from "../db";
 import { STATE_LABELS } from "../lib/stateLabels";
 import { getOrgId } from "../runtime";
-import { receiptMachine } from "../workflows/receipt.machine";
+import { RECEIPT_STATES as MACHINE_STATES } from "../workflows/receipt.machine";
 
 export interface ReceiptStateCount {
   state: string;
@@ -11,7 +11,7 @@ export interface ReceiptStateCount {
 }
 
 /** Every state the receipt machine defines, in its order. */
-export const RECEIPT_STATES: readonly string[] = Object.keys(receiptMachine.config.states ?? {});
+export const RECEIPT_STATES: readonly string[] = MACHINE_STATES;
 
 /** One count per machine state, zeros included, then any stored state the machine does not define. */
 export function tallyReceiptStates(rows: readonly { state: string; _count: { _all: number } }[]): ReceiptStateCount[] {
@@ -24,8 +24,8 @@ export function tallyReceiptStates(rows: readonly { state: string; _count: { _al
 export async function receiptStateCounts(): Promise<{ states: ReceiptStateCount[]; notDelivered: number }> {
   const orgId = await getOrgId();
   const [rows, notDelivered] = await Promise.all([
-    db.receiptDetail.groupBy({ by: ["state"], where: { orgId }, _count: { _all: true } }),
-    db.receipt.count({ where: { orgId, pushedAt: null, details: { state: "receipt_finalized" } } }),
+    db.receiptDetail.groupBy({ by: ["stage"], where: { orgId }, _count: { _all: true } }),
+    db.receipt.count({ where: { orgId, pushedAt: null, details: { stage: "receipt_finalized" } } }),
   ]);
-  return { states: tallyReceiptStates(rows), notDelivered };
+  return { states: tallyReceiptStates(rows.map((r) => ({ state: r.stage, _count: r._count }))), notDelivered };
 }

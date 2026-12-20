@@ -55,7 +55,7 @@ export type ProgramDetail = {
 
 type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean; isHouseholdLead?: boolean };
 type HouseholdAnswer = { household: { householdMembers?: HouseholdMember[] } | null };
-type CheckoutPlan = { enrolledIds: number[]; variantId: string; storeDomain: string | undefined; mockPay: boolean; pricingEligible: boolean };
+type CheckoutPlan = { enrolledIds: number[]; variantId: string; storeDomain: string | undefined; mockPay: boolean };
 /** Who was refused and why, and the checkout for the rest (null when nobody was accepted). */
 export type RefusedPause = { refusals: { name: string; reason: string }[]; accepted: string[]; plan: CheckoutPlan | null };
 type IntakeAnswer = { hasEmergencyContact?: boolean };
@@ -247,7 +247,7 @@ export function useProgramEnrollment(id: string) {
   };
 
   /** Checks out exactly these children: mock payment on a local instance, else the Shopify redirect. True when leaving the page. */
-  const goToCheckout = async ({ enrolledIds, variantId, storeDomain, mockPay, pricingEligible }: CheckoutPlan): Promise<boolean> => {
+  const goToCheckout = async ({ enrolledIds, variantId, storeDomain, mockPay }: CheckoutPlan): Promise<boolean> => {
     // Every checkout starts at the server: it refuses a checkout naming
     // someone outside the household (400) or from a non-lead (403), and mints the member discount code for
     // single-pool programs when the household's membership fee covers the program. A
@@ -262,7 +262,8 @@ export function useProgramEnrollment(id: string) {
         body: JSON.stringify({ personIds: enrolledIds }),
         invalidate: false,
       });
-      discountCode = pricingEligible ? data.code ?? null : null;
+      // The server mints a code only for a household it finds eligible, and the code is single-use.
+      discountCode = data.code ?? null;
       signature = data.signature ?? null;
     } catch (e) {
       if (e instanceof HttpError && (e.status === 400 || e.status === 403)) {
@@ -324,11 +325,7 @@ export function useProgramEnrollment(id: string) {
       // Variant is always required — local synthesizes dev-mock-variant ids, so a null
       // one is a real config gap in every env.
       let mockPay = false;
-      // Pricing goes by the server-computed duration-aware flag: a member not covered
-      // through this program's end pays full price, and an absent flag gets no discount.
-      let pricingEligible = false;
       if (isPayingOnShopify && program) {
-        pricingEligible = program.viewerMemberPricingEligible === true;
         // Every app checkout follows a claim, so it sells the claimant variant when
         // the program has one; the discount code (below) does the member pricing.
         variantId = checkoutVariantId(program);
@@ -379,7 +376,7 @@ export function useProgramEnrollment(id: string) {
       if (enrolledIds.length > 0) notifyNavRefresh();
 
       if (isPayingOnShopify && variantId) {
-        const plan: CheckoutPlan = { enrolledIds, variantId, storeDomain, mockPay, pricingEligible };
+        const plan: CheckoutPlan = { enrolledIds, variantId, storeDomain, mockPay };
         // A refusal pauses before checkout so the family sees who was left out; the accepted claims stay held.
         if (refused.length > 0) {
           setRefusedPause({ refusals: named, accepted: enrolledIds.map(memberName), plan: enrolledIds.length > 0 ? plan : null });

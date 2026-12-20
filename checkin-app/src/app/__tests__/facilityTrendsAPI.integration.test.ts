@@ -24,9 +24,11 @@ import { PATCH, DELETE as VISITS_DELETE } from '@/app/api/facility/visits/route'
 import { PATCH as MANUAL_PATCH } from '@/app/api/attendance/manual/[id]/route';
 import { POST as INSERT_POST } from '@/app/api/facility/visits/insert/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { getAppSettings } from '@/lib/appSettings';
 import { fromZonedTime, toZonedTime } from 'date-fns-tz';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -73,28 +75,28 @@ describe('Facility trends API', () => {
         ANCHOR = new Date(Math.max(NOW.getTime(), monthStart(NOW).getTime() + 60 * 60 * 1000));
         BUCKET_START = monthStart(ANCHOR);
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: `admin-${TAG}@example.com`, name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
         householdId = admin.householdId;
 
-        const volunteer = await prisma.person.create({
+        const volunteer = await fixtureClient.person.create({
             data: { email: `volunteer-${TAG}@example.com`, name: 'Volunteer', dateOfBirth: new Date('1980-01-01'), householdId },
         });
         volunteerId = volunteer.id;
-        const enrolledAdult = await prisma.person.create({
+        const enrolledAdult = await fixtureClient.person.create({
             data: { email: `enrolled-${TAG}@example.com`, name: 'Enrolled Adult', dateOfBirth: new Date('1985-01-01'), householdId },
         });
         enrolledAdultId = enrolledAdult.id;
-        const youth = await prisma.person.create({
+        const youth = await fixtureClient.person.create({
             data: { email: `youth-${TAG}@example.com`, name: 'Youth', dateOfBirth: new Date('2015-01-01'), householdId },
         });
         youthId = youth.id;
 
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Prog ${TAG}` } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog ${TAG}`) } });
         programId = program.id;
-        const otherProgram = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Other ${TAG}` } });
+        const otherProgram = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Other ${TAG}`) } });
         otherProgramId = otherProgram.id;
         const event = await prisma.event.create({
             data: { programId, name: `Event ${TAG}`, startAt: arrival(2), endAt: departure(2, 3) },
@@ -102,7 +104,7 @@ describe('Facility trends API', () => {
         eventId = event.id;
 
         // Enroll the adult in `programId` (ACTIVE) — this, not their age, makes them a participant.
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: enrolledAdultId, status: 'ACTIVE' },
         });
 
@@ -135,7 +137,7 @@ describe('Facility trends API', () => {
         // assertions can scope by programId and be exact instead of leaning on the
         // shared month bucket. Four visits hang off it, one per person so that any
         // one of them leaking into the totals is individually visible.
-        const untaggedProgram = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Untagged ${TAG}` } });
+        const untaggedProgram = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Untagged ${TAG}`) } });
         untaggedProgramId = untaggedProgram.id;
         const untaggedEvent = await prisma.event.create({
             data: { programId: untaggedProgramId, name: `Untagged event ${TAG}`, startAt: arrival(2), endAt: departure(2, 3) },
@@ -167,7 +169,7 @@ describe('Facility trends API', () => {
 
     afterAll(async () => {
         await prisma.visit.deleteMany({ where: { id: { in: visitIds } } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.programVolunteer.deleteMany({ where: { personId: { in: [adminId, volunteerId, enrolledAdultId, youthId] } } });
         await prisma.event.deleteMany({ where: { id: { in: [eventId, untaggedEventId] } } });
         await prisma.program.deleteMany({ where: { id: { in: [programId, otherProgramId, untaggedProgramId] } } });
@@ -290,7 +292,7 @@ describe('Facility trends API', () => {
     // A board member fixing a badge time re-times the visit; it never removes it,
     // and the corrected duration is what the hours show.
     it('keeps a corrected scanner visit in the hours after a staff PATCH', async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Corrected ${TAG}` } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Corrected ${TAG}`) } });
         const event = await prisma.event.create({
             data: { programId: program.id, name: `Corrected event ${TAG}`, startAt: arrival(2), endAt: departure(2, 3) },
         });
@@ -335,7 +337,7 @@ describe('Facility trends API', () => {
     // Staff walk-in insert stamps TYPED (typed clocks, actor on the audit row). Hours
     // count either way; the stamp must stay off WEB and LEAD_MARKED (window, no clock).
     it('counts a real staff walk-in insert in trends hours', async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `StaffEntry ${TAG}` } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`StaffEntry ${TAG}`) } });
         const insertArrival = new Date(Date.now() - 4 * 3600000);
         const insertDeparture = new Date(Date.now() - 2 * 3600000);
         const event = await prisma.event.create({
@@ -397,7 +399,7 @@ describe('Facility trends API', () => {
     // original LEAD_MARKED observation. bySource attributes the corrected hours
     // to TYPED accordingly; the hours themselves count either way.
     it('keeps a self-corrected visit counted, and restamps its source to TYPED', async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `SelfCorrectedLM ${TAG}` } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`SelfCorrectedLM ${TAG}`) } });
         const event = await prisma.event.create({
             data: { programId: program.id, name: `SelfCorrectedLM event ${TAG}`, startAt: arrival(2), endAt: departure(2, 3) },
         });
@@ -444,7 +446,7 @@ describe('Facility trends API', () => {
     // left TYPED so the next correction weighs a self-report (TYPED=1). It still
     // applies and still counts.
     it('restamps a self-corrected SCANNER visit to TYPED after the manual PATCH route', async () => {
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `SelfCorrectedScanner ${TAG}` } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`SelfCorrectedScanner ${TAG}`) } });
         const event = await prisma.event.create({
             data: { programId: program.id, name: `SelfCorrectedScanner event ${TAG}`, startAt: arrival(2), endAt: departure(2, 3) },
         });

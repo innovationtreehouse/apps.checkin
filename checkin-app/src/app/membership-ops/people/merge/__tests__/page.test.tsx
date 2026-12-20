@@ -10,6 +10,7 @@ import { notifications } from "@mantine/notifications";
 import { pinTimezone } from "@/test-helpers/tz";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import MergeParticipants from "../page";
+import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from "@/lib/person/merge/mergeRefusalCodes";
 
 beforeEach(() => { resetRtl(); (notifications.show as jest.Mock).mockClear(); (notifications.hide as jest.Mock).mockClear(); });
 
@@ -151,6 +152,80 @@ describe("membership-ops/people/merge page", () => {
       await openPreview({ aAsKeeper: null, bAsKeeper: { date: "2026-03-05T00:00:00.000Z" } });
       expect(screen.queryByText("Background-check date will change")).not.toBeInTheDocument();
     });
+  });
+
+  describe("a merge that leaves the merged-away record's household empty", () => {
+    const loneB = { ...participantB, household: { id: 20, name: "Bob's House", householdMembers: [{ id: 2 }] } };
+    const ARCHIVE = "/api/membership-ops/households/20/archive";
+
+    async function mergeLoneB(session: { id: number; isSysadmin?: boolean; isBoardMember?: boolean }, archiveAnswer: Response) {
+      setSession(session);
+      const respond = (body: unknown) => ({ ok: true, status: 200, ...jsonBody(body) }) as Response;
+      const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("q=Alice")) return respond({ people: [participantA] });
+        if (url.includes("q=Bob")) return respond({ people: [loneB] });
+        if (url.includes("/analyze")) return respond({ participants: [participantA, loneB] });
+        if (url === ARCHIVE) return archiveAnswer;
+        return respond({ success: true });
+      });
+      global.fetch = fetchMock as unknown as typeof fetch;
+      renderWithProviders(<MergeParticipants />);
+      await selectBoth();
+      fireEvent.click(await screen.findByRole("button", { name: "Proceed to Preview" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Confirm Merge & Delete" }));
+      await screen.findByText("Merge Successful!");
+      const post = fetchMock.mock.calls.find(([url]) => url === "/api/membership-ops/people/merge") as unknown as [string, RequestInit];
+      expect(Object.keys(JSON.parse(post[1].body as string))).toEqual(["keepId", "mergeId", "fieldChoices"]);
+      return fetchMock;
+    }
+    async function mergeThenPrompt(archiveAnswer: Response) {
+      const fetchMock = await mergeLoneB({ id: 1, isBoardMember: true }, archiveAnswer);
+      expect(screen.getByText("Bob's House has nobody in it now. Archive it?")).toBeInTheDocument();
+      return fetchMock;
+    }
+    const archived = { ok: true, status: 200, ...jsonBody({ id: 20 }) } as Response;
+
+    it("offers no archive to a sysadmin who is not on the Board", async () => {
+      const fetchMock = await mergeLoneB({ id: 1, isSysadmin: true }, archived);
+      expect(screen.queryByText("Bob's House has nobody in it now. Archive it?")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Archive" })).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some(([url]) => url === ARCHIVE)).toBe(false);
+    });
+
+    it("archives the household through the Board's archive route when accepted", async () => {
+      const fetchMock = await mergeThenPrompt(archived);
+      fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+      expect(await screen.findByText("Bob's House is archived.")).toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledWith(ARCHIVE, expect.objectContaining({ method: "POST" }));
+    });
+
+    it("leaves the household alone when declined", async () => {
+      const fetchMock = await mergeThenPrompt(archived);
+      fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+      expect(screen.queryByText("Bob's House has nobody in it now. Archive it?")).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some(([url]) => url === ARCHIVE)).toBe(false);
+      expect(screen.getByText("Merge Successful!")).toBeInTheDocument();
+    });
+
+    it("shows a refused archive's reason and keeps the merge done", async () => {
+      const refusal = "This household has an application with a payment recorded.";
+      await mergeThenPrompt({ ok: false, status: 409, ...jsonBody({ error: refusal }) } as Response);
+      fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+      expect(await screen.findByText(/This household has an application with a payment recorded\..*The merge is done\./)).toBeInTheDocument();
+      expect(screen.getByText("Merge Successful!")).toBeInTheDocument();
+    });
+  });
+
+  it("offers no archive when the merge empties no household", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockRoutes();
+    renderWithProviders(<MergeParticipants />);
+    await selectBoth();
+    fireEvent.click(await screen.findByRole("button", { name: "Proceed to Preview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm Merge & Delete" }));
+    await screen.findByText("Merge Successful!");
+    expect(screen.queryByRole("button", { name: "Archive" })).not.toBeInTheDocument();
   });
 
   it("previews and confirms the merge", async () => {
@@ -435,6 +510,26 @@ describe("membership-ops/people/merge page", () => {
     global.fetch = jest.fn(() => Promise.reject("not an Error")) as unknown as typeof fetch;
     fireEvent.click(screen.getByRole("button", { name: "Confirm Merge & Delete" }));
     await waitFor(() => expect(notifications.show).toHaveBeenCalledTimes(3));
+  });
+
+  it("clears the selection when the merge is refused with the household-lead code, whatever its wording", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const routes = mockRoutes();
+    renderWithProviders(<MergeParticipants />);
+    await selectBoth();
+    await screen.findByText("Keep and augment");
+    fireEvent.click(screen.getByRole("button", { name: "Proceed to Preview" }));
+    await screen.findByText("Preview & Confirm Merge");
+
+    const refusal = { error: "Reworded refusal.", code: HOUSEHOLD_LEAD_WITH_OTHERS_CODE };
+    global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => init?.method === "POST"
+      ? ({ ok: false, status: 400, json: async () => refusal, text: async () => JSON.stringify(refusal) }) as Response
+      : routes(url, init)) as unknown as typeof fetch;
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Merge & Delete" }));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Reworded refusal." })));
+    expect(await screen.findAllByPlaceholderText("Search by name, email, or ID...")).toHaveLength(2);
+    // The search boxes keep their text and search again; let that settle.
+    expect(await screen.findByText("Alice Adams", { exact: false })).toBeInTheDocument();
   });
 
   it("resets back to the search screen after Merge More", async () => {

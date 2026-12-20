@@ -15,6 +15,7 @@ import { processCloseRequest } from '@/lib/attendance/close';
 import type { ScanOutcome } from '@/lib/attendance/scan';
 import { toResponse } from '@/app/api/scan/scanResponse';
 import { processPostEventEmails } from '@/lib/postEventEmails';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 /** A scan service's outcome as the kiosk receives it. */
 const wire = async (outcome: Promise<ScanOutcome>) => toResponse(await outcome, { signedRequest: true });
@@ -62,7 +63,7 @@ describe('db-client root detection', () => {
 
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
-        const mk = (name: string, isKeyholder: boolean) => prisma.person.create({
+        const mk = (name: string, isKeyholder: boolean) => fixtureClient.person.create({
             data: { name, email: `${name}-${TAG}@example.com`, isKeyholder, isDeclaredAdult: true, household: { create: { name } } },
         });
         k1 = (await mk('k1', true)).id;

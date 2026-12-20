@@ -22,6 +22,9 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { liveMembershipYear } from '@/lib/membership/renewal';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const TAG = 'dev-shopify-route-test';
@@ -57,9 +60,9 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
         const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
-            await prisma.programParticipant.deleteMany({ where: { person: { householdId: { in: ids } } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
+            await fixtureClient.programParticipant.deleteMany({ where: { person: { householdId: { in: ids } } } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
@@ -68,11 +71,11 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
     /** A fresh household + membership + PENDING_PAYMENT process, matching what the dev UI lists. */
     async function makeProc() {
         const hh = await prisma.household.create({ data: { name: `Dev Mock HH ${TAG}` } });
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
         // No bgClearedAt: activate() deterministically lands PENDING_BG_CLEARANCE
         // (not ACTIVE) when it advances — see payment.ts `activating = !!process.bgClearedAt`.
         const p = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.id, kind: 'INITIAL', status: 'PENDING_PAYMENT', contractSignedAt: new Date() },
+            data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date() },
         });
         return { householdId: hh.id, orgMembershipId: m.id, processId: p.id };
     }
@@ -232,14 +235,14 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
         beforeAll(async () => {
             const hh = await prisma.household.create({ data: { name: `Dev Mock Program HH ${TAG}` } });
             householdId = hh.id;
-            const person = await prisma.person.create({ data: { name: 'Dev Mock Participant', household: { connect: { id: hh.id } } } });
+            const person = await fixtureClient.person.create({ data: { name: 'Dev Mock Participant', household: { connect: { id: hh.id } } } });
             personId = person.id;
-            const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Dev Mock Program ${TAG}` } });
+            const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Dev Mock Program ${TAG}`) } });
             programId = program.id;
         });
 
         afterAll(async () => {
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.program.delete({ where: { id: programId } });
             await prisma.person.delete({ where: { id: personId } });
             await prisma.household.delete({ where: { id: householdId } });
@@ -248,7 +251,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
         afterEach(async () => {
             // Each test below manages its own participant status; leave no
             // PENDING/ACTIVE row behind for the next test in this block.
-            await prisma.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         });
 
         it('400s when participantIds is empty', async () => {
@@ -266,7 +269,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
 
         it('409s when the program has no Shopify variant configured', async () => {
             asSession();
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId, personId, status: 'PENDING', pendingSince: new Date() },
             });
 
@@ -286,7 +289,7 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
                 where: { id: programId },
                 data: { shopifyVariantId: 'dev-mock-variant-route-program-test' },
             });
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId, personId, status: 'PENDING', pendingSince: new Date() },
             });
 
@@ -308,8 +311,8 @@ describe('POST /api/dev/shopify/orders-paid (dev mock)', () => {
                 data: { shopifyVariantId: 'dev-mock-variant-route-program-test' },
             });
             const hh2 = await prisma.household.create({ data: { name: `Dev Mock Program HH2 ${TAG}` } });
-            const other = await prisma.person.create({ data: { name: 'Dev Mock Participant 2', household: { connect: { id: hh2.id } } } });
-            await prisma.programParticipant.createMany({
+            const other = await fixtureClient.person.create({ data: { name: 'Dev Mock Participant 2', household: { connect: { id: hh2.id } } } });
+            await fixtureClient.programParticipant.createMany({
                 data: [personId, other.id].map((id) => ({ programId, personId: id, status: 'PENDING' as const, pendingSince: new Date() })),
             });
 

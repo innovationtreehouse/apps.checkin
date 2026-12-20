@@ -11,6 +11,8 @@ import { POST as EXTERNAL_POST } from '@/app/api/membership-ops/applications/ext
 import { getKeyVolunteerSelfStatus } from '@/lib/membership/keyVolunteer';
 import { currentKvaVersion, hasSignedCurrentKva } from '@/lib/membership/keyVolunteerProcess';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -41,9 +43,8 @@ describe('Key Volunteer Agreement service', () => {
     let versionBefore: number;
 
     beforeAll(async () => {
-        const settings = await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
-        versionBefore = settings.keyVolunteerAgreementVersion;
-        const person = (name: string, roles: ('BOARD' | 'SYSADMIN' | 'KEY_VOLUNTEER')[] = []) => prisma.person.create({
+        versionBefore = await currentKvaVersion(prisma);
+        const person = (name: string, roles: ('BOARD' | 'SYSADMIN' | 'KEY_VOLUNTEER')[] = []) => fixtureClient.person.create({
             data: {
                 email: `${name}-${TAG}@example.com`, name, isBoardMember: roles.includes('BOARD'), isSysadmin: roles.includes('SYSADMIN'),
                 household: { create: { name: `${TAG} ${name}` } },
@@ -69,7 +70,7 @@ describe('Key Volunteer Agreement service', () => {
         await prisma.auditLog.deleteMany({
             where: { OR: [{ actorId: { in: ids } }, { tableName: 'OrgMembershipProcess', affectedEntityId: { in: opened.map((p) => p.id) } }] },
         });
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: opened.map((p) => p.id) } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: opened.map((p) => p.id) } } });
         await prisma.agreementDocumentVersion.deleteMany({ where: { adoptedById: { in: ids } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId) } } });

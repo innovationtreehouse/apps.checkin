@@ -2,10 +2,10 @@ import type { Prisma } from "@/generated/prisma/client";
 import { personActor } from "@/lib/auditActor";
 import { withTx, type DbClient } from "@/lib/db-client";
 import { addFoundingHouseholdLead } from "@/lib/household/leads";
-import { mintPersonId } from "@/lib/person/mintId";
 import { familyName } from "@/lib/person/name";
+import { createPersonInHousehold } from "@/lib/person/householdCommands";
 
-export type OwnHouseholdPerson = Omit<Prisma.PersonUncheckedCreateInput, "id" | "householdId"> & { name: string };
+export type OwnHouseholdPerson = Omit<Prisma.PersonCreateManyInput, "id" | "householdId">;
 
 /**
  * Creates a person in a new household of their own, which they lead. The household has no
@@ -15,14 +15,14 @@ export async function createInOwnHousehold(db: DbClient, data: OwnHouseholdPerso
     const family = familyName(data.name);
     // The household is its own statement: an explicit `id` is only accepted by Prisma's
     // unchecked create input, which has no room for a nested relation create.
-    const person = await withTx(db, async (tx) => {
+    return withTx(db, async (tx) => {
         const household = await tx.household.create({
             data: { name: family ? `${family} Household` : "Household" },
         });
-        return tx.person.create({ data: { ...data, id: await mintPersonId(tx), householdId: household.id } });
+        const person = await createPersonInHousehold(tx, household.id, data);
+        await addFoundingHouseholdLead(tx, household.id, person.id);
+        return person;
     });
-    await addFoundingHouseholdLead(db, person.householdId, person.id);
-    return person;
 }
 
 /** Adds a non-member adult known only by name, declared an adult by `actorId`, who is audited as adding them. */

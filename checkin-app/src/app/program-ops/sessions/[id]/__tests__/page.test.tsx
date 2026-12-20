@@ -6,6 +6,7 @@ jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), u
 import { notifications } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, setSession, setSearchParams, router, resetRtl } from "@/test-helpers/rtl";
 import EventAdminPage from "../page";
+import { PAST_EVENT_CODE } from "@/lib/programs/eventRefusalCodes";
 
 // jsdom lacks scrollIntoView, which Mantine's Select/Combobox calls on open.
 beforeAll(() => {
@@ -220,6 +221,21 @@ describe("EventAdminPage", () => {
         fetchEventThenPatchWith(future, () => { throw new Error("boom"); });
         fireEvent.click(screen.getByRole("button", { name: "Save Time Changes" }));
         await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Couldn't reach the server. Check your connection and try again.", autoClose: false })));
+    });
+
+    it("edit time: a past-event refusal closes edit mode and re-reads the event, whatever its wording", async () => {
+        setSession({ id: 1, isSysadmin: true });
+        const future = baseEvent({ startAt: "2999-01-01T18:00:00.000Z", endAt: "2999-01-01T20:00:00.000Z" });
+        mockFetchJson({ "/api/events/5": future });
+        renderPage(params);
+        await screen.findByText("Robotics Session");
+        fireEvent.click(screen.getByRole("button", { name: "Edit Date / Time" }));
+
+        const fetchMock = fetchEventThenPatchWith(future, () => jsonResponse({ error: "Reworded refusal.", code: PAST_EVENT_CODE }, 400));
+        fireEvent.click(screen.getByRole("button", { name: "Save Time Changes" }));
+        await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Reworded refusal." })));
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Save Time Changes" })).not.toBeInTheDocument());
+        await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => !init?.method)).toBe(true));
     });
 
     it("manual edit: a checked-in member (open visit) defaults to Present with time fields; Absent is disabled with a hint", async () => {

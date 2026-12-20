@@ -72,7 +72,7 @@ describe("self-grant writers", () => {
     const WRITES_GRANT = [
         /volunteerDesignation\.(create|createMany|upsert|update|updateMany)\(/,
         /data:\s*\{[^}]*\bisVolunteerFamily\s*:/,
-        /\bupdateData\.lastBackgroundCheck\s*=|data:\s*\{[^}]*\blastBackgroundCheck\s*:/,
+        /\bupdateData\.lastBackgroundCheck\s*=|data:\s*\{[^}]*\blastBackgroundCheck\s*:|\brecordBackgroundCheck\(/,
         /programVolunteer\.(create|createMany|upsert)\(|data:\s*\{[^}]*\bisCore\b/,
     ];
 
@@ -84,9 +84,14 @@ describe("self-grant writers", () => {
         });
     }
 
+    // The dev seed writes grants as the seed, with no acting person to refuse, and never runs in prod.
+    // The check-date commands write for their callers, which are writers here by `recordBackgroundCheck`'s name.
+    // A merge's `applyKeeperUpdate` is out of scope: the merge has its own guard.
+    const EXEMPT = new Set(["lib/dev/seedScenario.ts", "lib/person/backgroundCheckCommands.ts"]);
+
     const writers = sourceFiles(srcRoot)
         .map((f) => ({ rel: path.relative(srcRoot, f), src: fs.readFileSync(f, "utf8") }))
-        .filter(({ src }) => WRITES_GRANT.some((re) => re.test(src)));
+        .filter(({ rel, src }) => !EXEMPT.has(rel) && WRITES_GRANT.some((re) => re.test(src)));
 
     it("finds the known writers", () => {
         expect(writers.map((w) => w.rel).sort()).toEqual([

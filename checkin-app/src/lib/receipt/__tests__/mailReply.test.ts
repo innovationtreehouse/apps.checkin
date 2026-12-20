@@ -23,9 +23,10 @@ const ack = (over: Partial<MailAcknowledgement> = {}): MailAcknowledgement => ({
     mine: true,
     creditedName: 'Pat Smith',
     senderAddress: 'pat@example.org',
-    receiptId: 'r-1',
+    receiptIds: ['r-1'],
     receivedAt: new Date('2026-10-27T12:00:00Z'),
     refused: [],
+    unprocessed: false,
     noticeId: 'm1.senderSentAt',
     ...over,
 });
@@ -39,7 +40,7 @@ const htmlFor = async (over: Partial<MailAcknowledgement> = {}): Promise<string>
 
 describe('refused files', () => {
     const refused = [{ file: '<i>big</i>.pdf', reason: 'too_large' as const }];
-    const alone = { receiptId: null, mine: false, creditedName: null, refused };
+    const alone = { receiptIds: [], mine: false, creditedName: null, refused };
 
     it('says only what was refused and why when there is no receipt', async () => {
         const html = await htmlFor(alone);
@@ -61,14 +62,26 @@ describe('refused files', () => {
         expect(mockSendEmail.mock.calls.map((c) => c[1])).toEqual(['Receipt not accepted', 'Receipt received']);
     });
 
+    it('tells a sender at their cap how many receipts wait and what to do', async () => {
+        const html = await htmlFor({ ...alone, refused: [{ file: 'c.pdf', reason: 'sender_cap', waiting: 50 }] });
+        expect(html).toContain('c.pdf: you have 50 receipts waiting to be processed. Send more once those are done');
+    });
+
     it('never treats a file name as a template token', async () => {
         expect(await htmlFor({ ...alone, refused: [{ file: '{{when}}.pdf', reason: 'empty' }] })).toContain('{{when}}.pdf');
     });
 });
 
 describe('a message with no receipt', () => {
+    it('says some attachments were not processed, asking nothing, when only that is left to tell', async () => {
+        const html = await htmlFor({ receiptIds: [], mine: false, creditedName: null, unprocessed: true });
+        expect(html).toContain('Some attachments in this email weren');
+        expect(html).toContain('t processed; finance has been notified.');
+        expect(html).not.toContain('/receipts/upload');
+    });
+
     it('says no receipt was found and how to send one, naming no file', async () => {
-        const html = await htmlFor({ receiptId: null, mine: false, creditedName: null, refused: [{ file: 'your email', reason: 'no_receipt' }] });
+        const html = await htmlFor({ receiptIds: [], mine: false, creditedName: null, refused: [{ file: 'your email', reason: 'no_receipt' }] });
         expect(html).toContain('We found no receipt file or receipt text in it.');
         expect(html).not.toContain('no amount');
         expect(html).toContain('https://app.example.org/receipts/upload');
@@ -76,7 +89,7 @@ describe('a message with no receipt', () => {
     });
 
     it('says a text with no amount was not taken as a receipt', async () => {
-        const html = await htmlFor({ receiptId: null, mine: false, creditedName: null, refused: [{ file: 'your email', reason: 'no_amount' }] });
+        const html = await htmlFor({ receiptIds: [], mine: false, creditedName: null, refused: [{ file: 'your email', reason: 'no_amount' }] });
         expect(html).toContain('We found text in it but no amount, so we did not take it as a receipt.');
         expect(html).toContain('https://app.example.org/receipts/upload');
         expect(html).not.toContain('We could not accept these files');
@@ -89,6 +102,13 @@ describe('the acknowledgement body', () => {
         expect(html).toContain('a receipt you emailed on October 27, 2026');
         expect(html).toContain('href="https://app.example.org/receipts/r-1"');
         expect(html).toContain('Not yours? Discard it there');
+    });
+
+    it('links the receipts page and lists each receipt when a copy names several', async () => {
+        const html = await htmlFor({ receiptIds: ['r-1', 'r-2'] });
+        expect(html).toContain('href="https://app.example.org/receipts"');
+        expect(html).toContain('This email made 2 receipts:');
+        expect(html).toContain('https://app.example.org/receipts/r-2');
     });
 
     it('names the sending address to a credited person who did not send it', async () => {

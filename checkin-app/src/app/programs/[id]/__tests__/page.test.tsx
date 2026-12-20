@@ -2,11 +2,16 @@
 import { screen, waitFor, fireEvent } from "@testing-library/react";
 jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
+jest.mock("../enroll", () => {
+    const actual = jest.requireActual("../enroll");
+    return { ...actual, buildShopifyCheckoutUrl: jest.fn(actual.buildShopifyCheckoutUrl) };
+});
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 import { notifications } from "@mantine/notifications";
 import { signIn } from "next-auth/react";
 import { renderWithProviders, mockFetchJson, setSession, setShopifyStoreDomain, router, resetRtl } from "@/test-helpers/rtl";
 import ProgramEnrollmentPage from "../page";
+import { buildShopifyCheckoutUrl } from "../enroll";
 
 beforeEach(() => {
     resetRtl();
@@ -278,6 +283,48 @@ describe("ProgramEnrollmentPage", () => {
         await waitFor(() =>
             expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Successfully enrolled!" })),
         );
+    });
+
+    it("keeps the setup panel open on its contact fields when the save flags the only emergency contact", async () => {
+        setSession({ id: 500, ageBand: 'unknown' });
+        const message = "Your emergency contact is now a household member, so your household has no valid emergency contact. Please add one.";
+        const intakeState = {
+            hasEmergencyContact: true,
+            household: { emergencyContactName: "Aunt May", emergencyContactPhone: "5125550000", emergencyContactEmail: null, line1: null },
+            primaryParent: { id: 500, name: "New Parent", email: null, dob: null, over25: true, allergies: null },
+            secondaryParent: null,
+            children: [] as unknown[],
+        };
+        global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = typeof input === "string" ? input : input.toString();
+            if (url.includes("/api/household/intake")) {
+                if (init?.method === "POST") {
+                    intakeState.children = [{ id: 501, name: "Aunt May", dob: "2015-01-01", allergies: null }];
+                    return res({
+                        state: intakeState, rejections: [],
+                        warning: { code: "EMERGENCY_CONTACT_CONFLICT", householdId: 3, conflictedContactIds: [31], hasValidContact: false, message },
+                    });
+                }
+                return res(intakeState);
+            }
+            if (url.includes("/api/household")) return res({ household: { householdMembers: [{ id: 500, name: "New Parent", dateOfBirth: null, isHouseholdLead: true }] } });
+            if (url.includes("/api/programs/10")) return res(baseProgram({ participants: [] }));
+            return res({}, 404);
+        });
+        renderPage();
+
+        await screen.findByText("Robotics Club");
+        fireEvent.click(screen.getByRole("button", { name: "Add your date of birth to continue" }));
+        await screen.findByText("Finish setting up your household");
+        fireEvent.click(screen.getByRole("button", { name: "+ Add household member" }));
+        fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Aunt May" } });
+        fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "2015-01-01" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save & continue to enroll" }));
+
+        await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: `⚠️ ${message}` })));
+        expect(await screen.findAllByText("Add an emergency contact who isn't in your household.")).toHaveLength(2);
+        expect(screen.getByText("Finish setting up your household")).toBeInTheDocument();
+        expect(screen.queryByText("Which of your household wants to enroll?")).not.toBeInTheDocument();
     });
 
     it("labels the entry button 'Continue enrollment' when a household member is payment-pending", async () => {
@@ -1049,6 +1096,34 @@ describe("ProgramEnrollmentPage", () => {
         await screen.findByText("Redirecting to Shopify for secure payment...");
         const discountCall = fetchMock.mock.calls.find(([input]) => String(input).includes("/discount-code"));
         expect(JSON.parse(String(discountCall?.[1]?.body)).personIds).toHaveLength(1);
+    });
+
+    // The minted code is single-use: dropping it on a stale page flag would orphan it
+    // and charge the member full price.
+    it("puts the server's discount code on the checkout link even when the page's pricing flag is stale", async () => {
+        setSession({ id: 101, ageBand: 'adult' });
+        setShopifyStoreDomain("shop.example.com");
+        const memberHousehold = { household: { ...household.household, orgMembership: { status: "ACTIVE" } } };
+        mockFetchJson({
+            "/api/programs/10/discount-code": { code: "PRG10-SERVER", signature: "sig" },
+            "/api/household/intake": intakeWithContact, "/api/household": memberHousehold,
+            "/api/programs/10": baseProgram({
+                orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000, minAge: null, maxAge: null,
+                shopifyVariantId: "gid://single-pool",
+                viewerIsMember: true, viewerMemberPricingEligible: false,
+            }),
+            "/api/programs/10/participants": { ok: true },
+        });
+        renderPage();
+        await screen.findByText("Robotics Club");
+        fireEvent.click(screen.getByRole("button", { name: "Enroll" }));
+        await screen.findByText("Which of your household wants to enroll?");
+        await toggleMember("Kid One");
+        await waitFor(() => expect(screen.getByRole("button", { name: "Pay on Shopify" })).toBeEnabled());
+        fireEvent.click(screen.getByRole("button", { name: "Pay on Shopify" }));
+
+        await screen.findByText("Redirecting to Shopify for secure payment...");
+        expect(buildShopifyCheckoutUrl).toHaveBeenCalledWith("shop.example.com", "gid://single-pool", expect.any(Array), expect.anything(), "sig", "PRG10-SERVER");
     });
 
     it("shows the renew notice when the viewer is a member but not eligible for member pricing on this program", async () => {

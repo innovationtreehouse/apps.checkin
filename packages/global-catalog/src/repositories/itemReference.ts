@@ -1,6 +1,6 @@
 import type { Prisma } from "../generated/prisma/client";
 
-const REF_SELECT = { gtin13: true, id: true, conversionFactor: true, conversionVersion: true } as const;
+const REF_SELECT = { gtin13: true, id: true, conversionFactor: true, conversionVersion: true, item: { select: { archivedAt: true } } } as const;
 
 export function createItemReferenceRepository(db: Prisma.TransactionClient) {
   return {
@@ -110,9 +110,6 @@ export function createItemReferenceRepository(db: Prisma.TransactionClient) {
         update: {},
         create: data,
       }),
-
-    updateReferenceConflict: (id: number, data: Prisma.ReferenceConflictUncheckedUpdateInput) =>
-      db.referenceConflict.update({ where: { id }, data }),
 
     countUnresolvedConflicts: () =>
       db.referenceConflict.count({ where: { resolvedAt: null } }),

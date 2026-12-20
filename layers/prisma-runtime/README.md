@@ -2,8 +2,7 @@
 
 One shared Lambda **layer** (not a function) holding the Prisma 7 driver-adapter
 runtime. It is mounted at `/opt/nodejs/node_modules` on every function that talks to
-Postgres: `s-read-function`, `s-replay-function`, `monitoring-relay-function`,
-`monitoring-watchdog-function`.
+Postgres: `s-read-function` and `s-replay-function`.
 
 ## Why a layer
 
@@ -17,10 +16,8 @@ external:
 @aws-sdk/*                                  ← resolved from the Lambda Node runtime
 ```
 
-The runtime is identical for both schemas (`s-ingest-core` and `monitoring-db`), so it
-lives once in this layer instead of being copied into all four function zips. The two
-*generated clients* differ per schema and stay in their function bundles — that is why
-this is **one** layer, not two.
+The runtime lives once in this layer instead of being copied into each function zip.
+The *generated client* is per schema and stays in each function bundle.
 
 ## Runtime: nodejs24.x + CJS handler (not negotiable)
 
@@ -43,8 +40,8 @@ Prisma 7's driver-adapter mode is Rust-free: the query compiler ships as a porta
 
 A generated client is version-locked to its `@prisma/client` runtime. The pins in
 [`nodejs/package.json`](./nodejs/package.json) **must exactly match** the `prisma`
-version used by `prisma generate` in `packages/s-ingest-core` and
-`packages/monitoring-db` (currently `7.8.0`). Bump all of them together.
+version used by `prisma generate` in `packages/s-ingest-core` (currently `7.10.1`).
+Bump them together.
 
 `pg`, and through `overrides` its sub-dependencies `pg-pool`, `pg-protocol`,
 `pg-connection-string` and `pg-cloudflare`, are pinned to the exact versions the root

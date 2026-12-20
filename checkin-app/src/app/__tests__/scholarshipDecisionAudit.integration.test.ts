@@ -10,7 +10,9 @@ import { POST as approve } from '@/app/api/finance-ops/payment-plans/route';
 import { POST as refuse } from '@/app/api/finance-ops/payment-plans/refuse/route';
 import { POST as manualHold } from '@/app/api/finance-ops/payment-plans/manual-hold/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -31,7 +33,7 @@ describe('scholarship decisions and their audit rows', () => {
     const key = () => ({ programId_personId: { programId, personId: applicantId } });
     const signInAs = (id: number) =>
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isBoardMember: true, isFinance: true } });
-    const request = (inventoryHeldAt: Date | null) => prisma.programParticipant.create({
+    const request = (inventoryHeldAt: Date | null) => fixtureClient.programParticipant.create({
         data: { programId, personId: applicantId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt },
     });
     const auditFor = (actor: number) => prisma.auditLog.findFirstOrThrow({
@@ -41,7 +43,7 @@ describe('scholarship decisions and their audit rows', () => {
 
     beforeAll(async () => {
         const makePerson = async (label: string, isBoardMember: boolean) => {
-            const person = await prisma.person.create({
+            const person = await fixtureClient.person.create({
                 data: { email: `${label}-${TAG}@example.com`, name: label, isBoardMember, household: { create: { name: 'Test HH' } } },
             });
             householdIds.push(person.householdId);
@@ -52,7 +54,7 @@ describe('scholarship decisions and their audit rows', () => {
         applicantId = await makePerson('applicant', false);
 
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
         });
         programId = program.id;
 
@@ -68,7 +70,7 @@ describe('scholarship decisions and their audit rows', () => {
 
     afterEach(async () => {
         jest.restoreAllMocks();
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
     });
 
     afterAll(async () => {

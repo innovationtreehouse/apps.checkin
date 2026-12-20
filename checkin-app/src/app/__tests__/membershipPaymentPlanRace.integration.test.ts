@@ -12,6 +12,8 @@ import { POST as DenyPost } from '@/app/api/finance-ops/membership-payment-plans
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 
@@ -94,12 +96,13 @@ describe('payment-plan approve and deny race', () => {
 
     async function makeRequest(bgCleared: boolean) {
         const household = await prisma.household.create({ data: { name: `Race-${seq++} ${TAG}` } });
-        await prisma.person.create({ data: { name: 'Lead', email: `lead-${household.id}-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id } });
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+        await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${household.id}-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'NONE' } });
         const process = await prisma.orgMembershipProcess.create({
             data: {
                 orgMembershipId: membership.id,
                 kind: 'INITIAL',
+                membershipYear: TEST_MEMBERSHIP_YEAR,
                 status: 'PENDING_PAYMENT',
                 contractSignedAt: new Date(),
                 bgClearedAt: bgCleared ? new Date() : null,
@@ -128,8 +131,8 @@ describe('payment-plan approve and deny race', () => {
     async function wipe() {
         const households = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const ids = households.map((h) => h.id);
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
         await prisma.household.deleteMany({ where: { name: { contains: TAG } } });
     }
@@ -137,7 +140,7 @@ describe('payment-plan approve and deny race', () => {
     beforeAll(async () => {
         await wipe();
         const make = (label: string) =>
-            prisma.person.create({
+            fixtureClient.person.create({
                 data: { name: label, email: `${label}-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `${label} ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
             });
         boardX = (await make('board-x')).id;

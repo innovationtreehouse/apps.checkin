@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { orgToday } from "@/lib/appSettings";
 import { logger, logBackendError } from "@/lib/logger";
 import { personActor } from "@/lib/auditActor";
@@ -21,12 +22,12 @@ import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { addHouseholdLead, householdHasAdultLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } from "@/lib/household/leads";
 import { ADD_OWN_AGE_TO_APPLY, hasAdultLead, NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { hasKnownAge } from "@/lib/programAge";
-import { upsertPrimaryContact, reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
+import { upsertPrimaryContact, reconcileAndWarn, type EmergencyContactWarning } from "@/lib/emergencyContacts/service";
 import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/lib/address";
 import { INTAKE_PROFILES, missingRequiredFields } from "@/lib/intake/profiles";
-import { normalizeAdultDob, replacesUnder18Date, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
+import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown, normalizeAdultDob, replacesUnder18Date, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
 import { isYouth } from "@/lib/time";
-import { mintPersonId } from "@/lib/person/mintId";
+import { createPersonInHousehold } from "@/lib/person/householdCommands";
 import { nameWrite } from "@/lib/person/name";
 import type { TxClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
@@ -35,6 +36,7 @@ import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
 import { TREEHOUSE_HOUSEHOLD_REFUSAL, TREEHOUSE_SIGN_IN_REFUSAL, isTreehouseHousehold, joinsWithTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 /**
  * Membership intake service — the write/read model behind the "Join the
@@ -55,7 +57,7 @@ export class IntakeError extends Error {
      *                "primaryName".
      */
     constructor(
-        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "treehouse_account" | "no_adult_lead" | "own_age_unknown" | "no_boundary",
+        public readonly code: "no_household" | "not_lead" | "already_member" | "denied" | "blocked" | "renewal_open" | "no_process" | "incomplete" | "lead_limit" | "name_required" | "email_designated" | "email_in_use" | "under_18_declared" | "age_required" | "treehouse_account" | "no_adult_lead" | "own_age_unknown" | "no_boundary",
         message: string,
         public readonly fields?: string[],
     ) {
@@ -83,6 +85,16 @@ export interface IntakeSaveInput {
     primaryParent?: ParentInput;
     secondaryParent?: ParentInput | null;
     children?: ChildInput[];
+}
+
+type AgeOnFile = { dateOfBirth: Date | null; isDeclaredAdult: boolean | null };
+
+/** The age write for an existing person, refused when it would leave someone who has an age on file without one. */
+function keepsAgeOnFile(age: ReturnType<typeof normalizeAdultDob>, onFile: AgeOnFile | undefined, field: string) {
+    if (changesAge(age, onFile) && leavesAgeUnknown(age, onFile)) {
+        throw new IntakeError("age_required", AGE_REQUIRED_REFUSAL, [field]);
+    }
+    return age;
 }
 
 async function loadUserWithHousehold(userId: number) {
@@ -252,6 +264,8 @@ export async function startIntake(userId: number) {
             const process = await tx.orgMembershipProcess.create({
                 data: { orgMembershipId: membership.id, kind: "INITIAL", status: "INTAKE", membershipYear },
             });
+            await copySigningToRequests(tx, [process.id]);
+            await refreshCheckGates(tx, [householdId]);
 
             await tx.auditLog.create({
                 data: {
@@ -303,6 +317,7 @@ async function startRefusal(code: StartRefusal, householdId: number, userId: num
  * Persist intake form data onto the caller's household + participants, all or
  * nothing: a thrown error means nothing was saved. Resumable; never deletes.
  * `state` is null when the save committed but re-reading the form's state failed.
+ * `warning` names the emergency contacts the save flagged as household members.
  */
 export async function saveIntake(userId: number, input: IntakeSaveInput) {
     const user = await loadUserWithHousehold(userId);
@@ -390,8 +405,9 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
     };
 
     const emails: number[] = [];
+    let warning: EmergencyContactWarning | null;
     try {
-        await prisma.$transaction(async (tx) => {
+        warning = await prisma.$transaction(async (tx) => {
             // Lead promotion locks OrgMembership then Household, the order every
             // writer takes them in; the household update below would invert it.
             await lockAndFindDeniedHousehold(tx, [householdId]);
@@ -433,7 +449,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     where: { id: userId },
                     data: {
                         ...(input.primaryParent.name !== undefined && { name: nameWrite(input.primaryParent.name) }),
-                        ...normalizeAdultDob(input.primaryParent.dob, today, input.primaryParent.over25, user.dateOfBirth),
+                        ...keepsAgeOnFile(normalizeAdultDob(input.primaryParent.dob, today, input.primaryParent.over25, user.dateOfBirth), user, "primaryParent"),
                         ...(input.primaryParent.allergies !== undefined && { allergies: input.primaryParent.allergies }),
                     },
                 });
@@ -450,7 +466,8 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     if (sp.name !== undefined && sp.name !== null && !nameWrite(sp.name)) {
                         throw new IntakeError("name_required", "A name is required for the second parent / guardian.", ["secondaryParent"]);
                     }
-                    const spDobOnFile = user.household?.householdMembers.find((p) => p.id === sp.id)?.dateOfBirth;
+                    const spOnFile = user.household?.householdMembers.find((p) => p.id === sp.id);
+                    const spDobOnFile = spOnFile?.dateOfBirth;
                     if (replacesUnder18Date(sp.dob, sp.over25, spDobOnFile, today)) {
                         throw new IntakeError("under_18_declared", UNDER_18_DECLARATION_REFUSAL, ["secondaryParent"]);
                     }
@@ -458,7 +475,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                         where: { id: sp.id },
                         data: {
                             ...(sp.name !== undefined && sp.name !== null && { name: nameWrite(sp.name) }),
-                            ...normalizeAdultDob(sp.dob, today, sp.over25, spDobOnFile),
+                            ...keepsAgeOnFile(normalizeAdultDob(sp.dob, today, sp.over25, spDobOnFile), spOnFile, "secondaryParent"),
                             ...(sp.allergies !== undefined && { allergies: sp.allergies }),
                         },
                     });
@@ -469,15 +486,11 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     await refuseTreehouseAdd();
                     if (joinsWithTreehouseSignIn(sp.email)) throw new IntakeError("treehouse_account", TREEHOUSE_SIGN_IN_REFUSAL, ["secondaryParent"]);
                     if (sp.email) await removeAliasesForSignInEmail(tx, sp.email, personActor(userId), "intake_add_member");
-                    const created = await tx.person.create({
-                        data: {
-                            id: await mintPersonId(tx),
-                            householdId,
-                            name: newSpName,
-                            ...(sp.email && { email: sp.email.toLowerCase() }),
-                            ...normalizeAdultDob(sp.dob, today, sp.over25),
-                            allergies: sp.allergies ?? null,
-                        },
+                    const created = await createPersonInHousehold(tx, householdId, {
+                        name: newSpName,
+                        ...(sp.email && { email: sp.email.toLowerCase() }),
+                        ...normalizeAdultDob(sp.dob, today, sp.over25),
+                        allergies: sp.allergies ?? null,
                     });
                     await addLead(tx, created.id);
                 } else if (sp.email) {
@@ -500,11 +513,12 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     if (child.name !== undefined && !nameWrite(child.name)) {
                         throw new IntakeError("name_required", "A name is required for each child.", ["children"]);
                     }
+                    const childOnFile = user.household?.householdMembers.find((p) => p.id === child.id);
                     await tx.person.update({
                         where: { id: child.id },
                         data: {
                             ...(child.name !== undefined && { name: nameWrite(child.name) }),
-                            ...normalizeAdultDob(child.dob, today),
+                            ...keepsAgeOnFile(normalizeAdultDob(child.dob, today), childOnFile, "children"),
                             ...(child.allergies !== undefined && { allergies: child.allergies }),
                         },
                     });
@@ -513,23 +527,20 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     await refuseTreehouseAdd();
                     if (joinsWithTreehouseSignIn(child.email)) throw new IntakeError("treehouse_account", TREEHOUSE_SIGN_IN_REFUSAL, ["children"]);
                     if (child.email) await removeAliasesForSignInEmail(tx, child.email, personActor(userId), "intake_add_member");
-                    await tx.person.create({
-                        data: {
-                            id: await mintPersonId(tx),
-                            householdId,
-                            name: newChildName,
-                            ...(child.email && { email: child.email.toLowerCase() }),
-                            ...normalizeAdultDob(child.dob, today),
-                            allergies: child.allergies ?? null,
-                        },
+                    await createPersonInHousehold(tx, householdId, {
+                        name: newChildName,
+                        ...(child.email && { email: child.email.toLowerCase() }),
+                        ...normalizeAdultDob(child.dob, today),
+                        allergies: child.allergies ?? null,
                     });
                 }
             }
 
             // Members added in this save (children / second parent) may collide with an
             // existing emergency contact — re-evaluate and flag (direction B).
-            await reconcileHouseholdConflicts(tx, householdId);
+            const contactWarning = await reconcileAndWarn(tx, householdId);
             emails.push(...await notifyBoardOfYouthLeads(tx, user.household?.householdMembers ?? []));
+            return contactWarning;
         }, { maxWait: 5_000, timeout: 15_000 });
     } catch (e) {
         // Which new person collided stays unsaid: every one given an email is marked.
@@ -549,7 +560,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
         await afterSaveSettled("denied household raise", ref, () => raiseDeniedHouseholdActivity(ref));
     }
 
-    return { state: await afterSaveSettled("state read", { userId }, () => getIntakeState(userId)), rejections };
+    return { state: await afterSaveSettled("state read", { userId }, () => getIntakeState(userId)), rejections, warning };
 }
 
 /**
@@ -610,9 +621,10 @@ export async function submitIntake(userId: number) {
                 ? new IntakeError("no_adult_lead", NO_ADULT_LEAD_REFUSAL)
                 : new IntakeError("own_age_unknown", ADD_OWN_AGE_TO_APPLY, ["primaryParent"]);
         }
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: process.id, ...fromWhere("INTAKE") },
-            data: { status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+            data: { status: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, submittedAt: now },
         });
         if (count !== 1) throw new IntakeError("no_process", "No application is awaiting your information.");
 

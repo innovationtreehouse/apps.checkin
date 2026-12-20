@@ -14,6 +14,9 @@ import type * as ArchiveRoute from '@/app/api/membership-ops/households/[id]/arc
 import type * as Archived from '@/lib/household/archived';
 import type * as BoardSettingsHelpers from '@/test-helpers/boardSettings';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 process.env.DATABASE_URL = process.env.DML_DATABASE_URL;
@@ -43,18 +46,18 @@ const asBoard = () => (getServerSession as jest.Mock).mockResolvedValue({ user: 
 let seq = 0;
 async function household(status?: 'NONE' | 'ACTIVE' | 'DENIED' | 'REVOKED') {
     seq += 1;
-    const person = await prisma.person.create({
+    const person = await fixtureClient.person.create({
         data: { email: `p${seq}-${TAG}@example.com`, name: `Member ${seq}`, household: { create: { name: `HH ${seq} ${TAG}` } } },
     });
     householdIds.push(person.householdId);
-    const membership = status ? await fixtureClient.orgMembership.create({ data: { householdId: person.householdId, status } }) : null;
+    const membership = status ? await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: person.householdId, status } }) : null;
     return { householdId: person.householdId, personId: person.id, membershipId: membership?.id ?? 0 };
 }
 
 async function program(data: { phase?: 'FINISHED'; leadMentorId?: number; appliesToYear?: number } = {}) {
     const now = new Date();
     return prisma.program.create({
-        data: { name: `Program ${TAG}`, startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), ...data },
+        data: { ...fixtureProgramName(`Program ${TAG}`), startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), ...data },
     });
 }
 
@@ -77,12 +80,12 @@ beforeAll(async () => {
     ({ POST: unarchivePOST } = await import('@/app/api/membership-ops/households/[id]/unarchive/route'));
     ({ withArchivedHouseholds } = await import('@/lib/household/archived'));
     ({ setMembershipYearBoundary } = await import('@/test-helpers/boardSettings'));
-    const board = await prisma.person.create({
+    const board = await fixtureClient.person.create({
         data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
     boardId = board.id;
     householdIds.push(board.householdId);
-    const sysadmin = await prisma.person.create({
+    const sysadmin = await fixtureClient.person.create({
         data: { email: `sysadmin-${TAG}@example.com`, name: 'Sysadmin', isSysadmin: true, household: { create: { name: `Sysadmin HH ${TAG}` } } },
     });
     sysadminId = sysadmin.id;
@@ -93,9 +96,9 @@ afterAll(async () => {
     const people = await prisma.person.findMany({ where: { email: { contains: TAG } }, select: { id: true } });
     const personIds = people.map((p) => p.id);
     await prisma.auditLog.deleteMany({ where: { actorId: { in: personIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: householdIds } } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { subjectPersonId: { in: personIds } } });
-    await prisma.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: householdIds } } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { subjectPersonId: { in: personIds } } });
+    await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programAdministrator.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programInstance.deleteMany({ where: { program: { name: `Program ${TAG}` } } });
@@ -103,7 +106,7 @@ afterAll(async () => {
     await prisma.personRole.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.budgetOwnerTreasurer.deleteMany({ where: { budgetOwner: { name: `Bucket ${TAG}` } } });
     await prisma.budgetOwner.deleteMany({ where: { name: `Bucket ${TAG}` } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await withArchivedHouseholds((tx) => tx.household.deleteMany({ where: { id: { in: householdIds } } }));
 });
@@ -135,7 +138,7 @@ describe('archive refusals', () => {
 
     it('refuses a household with a current program enrollment', async () => {
         const { householdId, personId } = await household();
-        await prisma.programParticipant.create({ data: { programId: (await program()).id, personId } });
+        await fixtureClient.programParticipant.create({ data: { programId: (await program()).id, personId } });
         await expectRefused(householdId, 'enrolled in a program');
     });
 
@@ -167,7 +170,7 @@ describe('archive refusals', () => {
     it('archives a household whose member was enrolled in, volunteered on and led only finished programs', async () => {
         const { householdId, personId } = await household();
         const finished = await program({ phase: 'FINISHED', leadMentorId: personId });
-        await prisma.programParticipant.create({ data: { programId: finished.id, personId } });
+        await fixtureClient.programParticipant.create({ data: { programId: finished.id, personId } });
         await prisma.programVolunteer.create({ data: { programId: finished.id, personId } });
         await prisma.programInstance.create({ data: { programId: finished.id, name: `Run ${TAG}`, leadMentorId: personId, phase: 'FINISHED' } });
         asBoard();
@@ -233,7 +236,7 @@ describe('archive refusals', () => {
     it('refuses while an application has a payment with no recorded refund', async () => {
         const { householdId, membershipId } = await household('NONE');
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membershipId, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', paidAt: new Date() },
+            data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', paidAt: new Date() },
         });
         await expectRefused(householdId, 'payment recorded');
     });
@@ -241,7 +244,7 @@ describe('archive refusals', () => {
     it('treats a fee that bought a membership as settled', async () => {
         const { householdId, membershipId } = await household('REVOKED');
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membershipId, kind: 'INITIAL', status: 'ACTIVE', paidAt: new Date() },
+            data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'ACTIVE', paidAt: new Date() },
         });
         asBoard();
         expect((await post(householdId, { archive: true })).status).toBe(200);
@@ -251,7 +254,7 @@ describe('archive refusals', () => {
 describe('archive and unarchive', () => {
     it('closes the open blocked application, keeps the rejection, ignores per-person kinds, and unarchive leaves it closed', async () => {
         const { householdId, personId, membershipId } = await household('NONE');
-        const blocked = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'INITIAL', status: 'BLOCKED' } });
+        const blocked = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'BLOCKED' } });
         const personBg = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', subjectPersonId: personId } });
 
         asBoard();

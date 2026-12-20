@@ -6,7 +6,7 @@
  */
 import type { Program } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
-import { confirmReservation, declineReservation, releaseAtDeadline, reservePlaces, unreservePlace } from '@/lib/programs/reservations';
+import { confirmReservation, declineReservation, movePlace, releaseAtDeadline, reservePlaces, unreservePlace } from '@/lib/programs/reservations';
 import { REMINDERS_FIRST } from '@/lib/programs/reservationRules';
 import { deleteAndReleaseHold, ProgramCapacityError } from '@/lib/program/capacity';
 import { isMembershipFeeSettledThrough } from '@/lib/orgMembership';
@@ -44,8 +44,11 @@ const KID = { id: 20, householdId: 4, dateOfBirth: new Date('2087-01-01T00:00:00
 const LEAD = { id: 30, dateOfBirth: new Date('1980-01-01T00:00:00Z'), isDeclaredAdult: false };
 
 const tx = {
-    program: { findUniqueOrThrow: jest.fn() },
-    programParticipant: { create: jest.fn(), updateMany: jest.fn(), findUniqueOrThrow: jest.fn() },
+    $queryRaw: jest.fn(),
+    $queryRawUnsafe: jest.fn(),
+    program: { findUniqueOrThrow: jest.fn(), count: jest.fn() },
+    programParticipant: { create: jest.fn(), updateMany: jest.fn(), findFirst: jest.fn(), findUniqueOrThrow: jest.fn(), findUnique: jest.fn(), delete: jest.fn() },
+    rSVP: { deleteMany: jest.fn() },
     reservationNotice: { create: jest.fn() },
     auditLog: { create: jest.fn() },
 };
@@ -78,6 +81,7 @@ beforeEach(() => {
     tx.program.findUniqueOrThrow.mockResolvedValue(run);
     tx.programParticipant.create.mockImplementation(async ({ data }: { data: object }) => data);
     tx.programParticipant.updateMany.mockResolvedValue({ count: 1 });
+    tx.programParticipant.findFirst.mockResolvedValue({ programId: run.id, personId: KID.id, status: 'RESERVED', inventoryHeldAt: null, isPaymentPlanRequested: false, paymentPlanDeniedAt: null });
     tx.programParticipant.findUniqueOrThrow.mockResolvedValue({ programId: run.id, personId: KID.id, status: 'ACTIVE' });
 });
 
@@ -99,7 +103,7 @@ describe('confirming', () => {
 
     it('lets a known-adult lead confirm a free run straight to ACTIVE', async () => {
         await confirmReservation(run.id, KID.id, { id: LEAD.id });
-        expect(tx.programParticipant.updateMany.mock.calls[0][0]).toMatchObject({ where: { status: 'RESERVED' }, data: { status: 'ACTIVE' } });
+        expect(tx.programParticipant.updateMany.mock.calls[0][0]).toMatchObject({ where: { programId: run.id, personId: KID.id, AND: [{ status: 'RESERVED' }, {}] }, data: { status: 'ACTIVE' } });
     });
 
     it('makes a priced run PENDING, owed from now', async () => {
@@ -171,8 +175,8 @@ describe('reserving', () => {
 
 describe('unreserving', () => {
     it('removes only a RESERVED row and queues a RELEASED notice', async () => {
-        (deleteAndReleaseHold as jest.Mock).mockImplementationOnce(async (_p, _person, _run, _only, { audit }) => {
-            await audit(tx, { programId: run.id, personId: KID.id, status: 'RESERVED' });
+        (deleteAndReleaseHold as jest.Mock).mockImplementationOnce(async (_p, _person, _run, _only, { alsoInTx }) => {
+            await alsoInTx?.(tx);
             return { released: false, shopifyOk: true };
         });
         await unreservePlace(run.id, KID.id, LEAD.id);
@@ -183,14 +187,17 @@ describe('unreserving', () => {
 
 describe('releasing at the deadline', () => {
     it('removes only a RESERVED row on a run still past its deadline, filed as the nightly run, with the caller\'s writes and no notice', async () => {
-        (deleteAndReleaseHold as jest.Mock).mockImplementationOnce(async (_p, _person, _run, _only, { audit }) => {
-            await audit(tx, { programId: run.id, personId: KID.id, status: 'RESERVED' });
+        (deleteAndReleaseHold as jest.Mock).mockImplementationOnce(async (_p, _person, _run, _only, { alsoInTx }) => {
+            await alsoInTx?.(tx);
             return { released: false, shopifyOk: true };
         });
         const alsoInTx = jest.fn().mockResolvedValue(undefined);
         await releaseAtDeadline(run, KID.id, TODAY, alsoInTx);
         expect((deleteAndReleaseHold as jest.Mock).mock.calls[0][3]).toEqual({ status: 'RESERVED', program: { confirmationDeadline: { lt: TODAY } } });
-        expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ actorSystem: 'cron:nightly', action: 'DELETE' }) });
+        const { audit } = (deleteAndReleaseHold as jest.Mock).mock.calls[0][4];
+        const row = { programId: run.id, personId: KID.id, status: 'RESERVED' };
+        expect(audit.actor).toEqual({ actorId: 0, actorSystem: 'cron:nightly' });
+        expect(audit.record(row)).toEqual({ action: 'DELETE', oldData: row });
         expect(alsoInTx).toHaveBeenCalledWith(tx);
         expect(tx.reservationNotice.create).not.toHaveBeenCalled();
     });
@@ -198,5 +205,83 @@ describe('releasing at the deadline', () => {
     it('releases nothing once the row no longer matches, a moved deadline included', async () => {
         (deleteAndReleaseHold as jest.Mock).mockRejectedValueOnce(Object.assign(new Error('not found'), { code: 'P2025' }));
         await expect(releaseAtDeadline(run, KID.id, TODAY, jest.fn())).rejects.toMatchObject({ status: 404 });
+    });
+});
+
+describe('moving', () => {
+    const FROM = 3;
+    const { lockProgramForClaim } = jest.requireMock('@/lib/program/capacity');
+    const lockOrder = (): number[] => {
+        const order: [number, number][] = [
+            ...tx.$queryRaw.mock.calls.map((call: unknown[], i: number): [number, number] => [tx.$queryRaw.mock.invocationCallOrder[i], call[1] as number]),
+            ...lockProgramForClaim.mock.calls.map((call: unknown[], i: number): [number, number] => [lockProgramForClaim.mock.invocationCallOrder[i], call[1] as number]),
+        ];
+        return order.sort((a, b) => a[0] - b[0]).map(([, id]) => id);
+    };
+
+    beforeEach(() => {
+        db.program.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) => ({ ...run, id: where.id, name: where.id === FROM ? 'Team A' : 'Team B' }));
+        tx.programParticipant.findUnique.mockResolvedValue({ status: 'RESERVED' });
+        tx.programParticipant.delete.mockImplementation(async ({ where }: { where: object }) => ({ ...where, status: 'RESERVED' }));
+        tx.program.count.mockResolvedValue(0);
+    });
+
+    it('removes the old place and reserves the new one, with an audit row and a notice for each', async () => {
+        const batch = await movePlace(FROM, run.id, KID.id, LEAD.id);
+        expect(batch).toMatchObject({ programId: run.id, reserved: 1 });
+        expect(lockProgramForClaim).toHaveBeenCalledWith(tx, run.id, 1, true);
+        expect(tx.programParticipant.delete).toHaveBeenCalledWith({ where: { programId_personId: { programId: FROM, personId: KID.id }, AND: [{ status: 'RESERVED' }, { status: 'RESERVED' }] } });
+        expect(tx.programParticipant.create.mock.calls[0][0].data).toMatchObject({ programId: run.id, personId: KID.id, status: 'RESERVED', reservedById: LEAD.id });
+        expect(tx.auditLog.create.mock.calls.map(([{ data }]: [{ data: { action: string; secondaryAffectedEntity: number; actorId: number } }]) => [data.action, data.secondaryAffectedEntity, data.actorId]))
+            .toEqual([['DELETE', FROM, LEAD.id], ['CREATE', run.id, LEAD.id]]);
+        expect(tx.reservationNotice.create.mock.calls.map(([{ data }]: [{ data: object }]) => data)).toEqual([
+            { personId: KID.id, programId: FROM, kind: 'RELEASED' },
+            { personId: KID.id, programId: run.id, kind: 'RESERVED' },
+        ]);
+    });
+
+    it('locks both runs in ascending id order, whichever way the move goes', async () => {
+        await movePlace(FROM, run.id, KID.id, LEAD.id);
+        expect(lockOrder()).toEqual([FROM, run.id]);
+        jest.clearAllMocks();
+        await movePlace(run.id, FROM, KID.id, LEAD.id);
+        expect(lockOrder()).toEqual([FROM, run.id]);
+    });
+
+    it('refuses a move to the same run', async () => {
+        await expect(movePlace(run.id, run.id, KID.id, LEAD.id)).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('refuses when the new run takes no reservations, and keeps the old place', async () => {
+        db.program.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) => ({ ...run, id: where.id, confirmationRemindersSetAt: null }));
+        await expect(movePlace(FROM, run.id, KID.id, LEAD.id)).rejects.toMatchObject({ status: 409, message: REMINDERS_FIRST });
+        expect(tx.programParticipant.delete).not.toHaveBeenCalled();
+    });
+
+    it('refuses someone the new run may not reserve', async () => {
+        db.programParticipant.findMany.mockResolvedValue([{ personId: KID.id, status: 'ACTIVE' }]);
+        await expect(movePlace(FROM, run.id, KID.id, LEAD.id)).rejects.toMatchObject({ status: 409, message: 'Kid is already on this run.' });
+    });
+
+    it('names the places left when the new run is full, and keeps the old place', async () => {
+        lockProgramForClaim.mockRejectedValueOnce(new ProgramCapacityError(0));
+        await expect(movePlace(FROM, run.id, KID.id, LEAD.id)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('Only 0 places are left') });
+        expect(tx.programParticipant.delete).not.toHaveBeenCalled();
+    });
+
+    it('refuses a confirmed or paid place on the old run', async () => {
+        tx.programParticipant.findUnique.mockResolvedValue({ status: 'PENDING' });
+        await expect(movePlace(FROM, run.id, KID.id, LEAD.id)).rejects.toMatchObject({ status: 409 });
+        expect(tx.programParticipant.delete).not.toHaveBeenCalled();
+    });
+
+    it('refuses when the person has no place on the old run', async () => {
+        tx.programParticipant.findUnique.mockResolvedValue(null);
+        await expect(movePlace(FROM, run.id, KID.id, LEAD.id)).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('refuses when the old place was confirmed between the read and the delete', async () => {
+        tx.programParticipant.delete.mockRejectedValue(Object.assign(new Error('not found'), { code: 'P2025' }));
+        await expect(movePlace(FROM, run.id, KID.id, LEAD.id)).rejects.toMatchObject({ status: 409 });
     });
 });

@@ -8,7 +8,7 @@
  * ("Woodworking 101"), and person 10 (tool.certifier) submitted every seeded expense. The
  * approver is inventory.manager, made that bucket's owner for this suite and cleared after.
  */
-import { loginAs, api, type Session } from "./helpers";
+import { loginAs, api, accountOfType, type Session } from "./helpers";
 
 // The first test to touch each of the 46 routes waits on the dev server compiling it.
 jest.setTimeout(120_000);
@@ -220,15 +220,16 @@ describe("expense — FINANCE journey", () => {
     expect(settings.json).toMatchObject({ boardReviewTotalCents: 150_000 });
     expect((await send(f, "PUT", "/api/expense/org-settings", { boardReviewTotalCents: -1 })).status).toBe(400);
 
-    // QuickBooks accounts and an account-mapping rule: create, edit, delete. The ids are LOCAL_QUICKBOOKS_ACCOUNTS';
-    // a Bank account is refused, and a rule takes a Fixed Asset account only when it says it's capital.
-    expect((await send(f, "POST", "/api/expense/qb-accounts", { name: `Checking ${stamp}`, qbAccount: "8001" })).status).toBe(400);
-    const account = await send(f, "POST", "/api/expense/qb-accounts", { name: `Supplies ${stamp}`, qbAccount: "8006" });
+    // QuickBooks accounts and an account-mapping rule: create, edit, delete. A Bank account is
+    // refused, and a rule takes a Fixed Asset account only when it says it's capital.
+    const [bank, expense, otherExpense, fixedAsset] = await Promise.all(["Bank", "Expense", "Other Expense", "Fixed Asset"].map((t) => accountOfType(f, t)));
+    expect((await send(f, "POST", "/api/expense/qb-accounts", { name: `Checking ${stamp}`, qbAccount: bank })).status).toBe(400);
+    const account = await send(f, "POST", "/api/expense/qb-accounts", { name: `Supplies ${stamp}`, qbAccount: expense });
     expect(account.status).toBe(200);
     const accountId = (account.json as { id: number }).id;
-    expect((await send(f, "PUT", `/api/expense/qb-accounts/${accountId}`, { name: `Supplies ${stamp}`, qbAccount: "8007" })).status).toBe(200);
-    const rule = { category: "*", subcategory: "*", partNumber: "*", isDelayed: null, isCapital: null, qbAccount: "8006" };
-    expect((await send(f, "POST", "/api/expense/account-mapping", { ...rule, qbAccount: "8009" })).status).toBe(400);
+    expect((await send(f, "PUT", `/api/expense/qb-accounts/${accountId}`, { name: `Supplies ${stamp}`, qbAccount: otherExpense })).status).toBe(200);
+    const rule = { category: "*", subcategory: "*", partNumber: "*", isDelayed: null, isCapital: null, qbAccount: expense };
+    expect((await send(f, "POST", "/api/expense/account-mapping", { ...rule, qbAccount: fixedAsset })).status).toBe(400);
     expect((await send(f, "POST", "/api/expense/account-mapping", { ...rule, isCapital: true })).status).toBe(400);
     const mapping = await send(f, "POST", "/api/expense/account-mapping", rule);
     expect(mapping.status).toBe(200);
@@ -265,7 +266,7 @@ describe("expense — FINANCE journey", () => {
     const [hold] = held.json.Expense.holds;
     expect(hold).toBeDefined();
     const H = `/api/expense/expense-holds/${HELD_EXPENSE}`;
-    expect((await send(f, "PUT", `${H}/line-items/${hold.lineItemId}/account`, { qbAccount: "8006" })).status).toBe(200);
+    expect((await send(f, "PUT", `${H}/line-items/${hold.lineItemId}/account`, { qbAccount: expense })).status).toBe(200);
     expect((await send(f, "POST", `${H}/resubmit`, {})).status).toBe(200);
 
     // Reimbursee: FINANCE names an adult other than the uploader, never itself or a minor, which clears the queue reason.
@@ -322,7 +323,7 @@ describe("expense — held expense into the outbox", () => {
     expect(hold).toMatchObject({ reason: "NO_MATCH", status: "PENDING" });
     expect(await reasonsOf()).toEqual(expect.arrayContaining(["ACCOUNT_HOLD", "TAX_NOT_REVIEWED"]));
 
-    expect((await send(f, "PUT", `${H}/line-items/${hold.lineItemId}/account`, { qbAccount: "8006" })).status).toBe(200);
+    expect((await send(f, "PUT", `${H}/line-items/${hold.lineItemId}/account`, { qbAccount: await accountOfType(f, "Expense") })).status).toBe(200);
     expect((await send(f, "POST", `${HE}/tax-approval`, { note: "Tax checked against the receipt" })).status).toBe(200);
     expect((await send(f, "POST", `${HE}/tax-approval`, {})).status).toBe(409);
     expect(await reasonsOf()).not.toContain("TAX_NOT_REVIEWED");

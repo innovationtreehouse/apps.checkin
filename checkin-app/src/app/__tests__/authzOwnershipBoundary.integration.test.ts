@@ -39,7 +39,9 @@ import { GET as MEMBERSHIP_GET } from '@/app/api/membership/route';
 import { GET as HOUSEHOLD_INTAKE_GET } from '@/app/api/household/intake/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -104,8 +106,8 @@ describe('Ownership-boundary authorization', () => {
             await prisma.trustedAdult.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.emergencyContact.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.auditLog.deleteMany({ where: { tableName: 'EmergencyContact', secondaryAffectedEntity: { in: ids } } });
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
@@ -115,13 +117,13 @@ describe('Ownership-boundary authorization', () => {
         return (await prisma.household.create({ data: { name: `${label} ${TAG}` } })).id;
     }
     async function mkMember(householdId: number, name: string, lead = false) {
-        const p = await prisma.person.create({ data: { name: `${name} ${TAG}`, householdId } });
+        const p = await fixtureClient.person.create({ data: { name: `${name} ${TAG}`, householdId } });
         if (lead) await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
         return p.id;
     }
     async function mkPendingProcess(householdId: number, status: 'PENDING_PAYMENT' | 'PENDING_RENEWAL', kind: 'INITIAL' | 'RENEWAL') {
-        const m = await fixtureClient.orgMembership.create({ data: { householdId, status: 'NONE', isVolunteerFamily: false } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, status, contractSignedAt: new Date() } });
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: 'NONE', isVolunteerFamily: false } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind, membershipYear: TEST_MEMBERSHIP_YEAR, status, contractSignedAt: new Date() } });
     }
 
     beforeAll(async () => {

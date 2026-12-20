@@ -5,9 +5,8 @@
 // key is fixed, so a second hand-over writes nothing, and a send that fails is the outbox's stuck
 // item. The host decides whether a copy reaches anyone.
 import { ServiceError } from "@checkin/component-kit";
-import { db } from "../db";
+import { db, type Tx } from "../db";
 import type { OutcomeMail, OutcomeNotice } from "../contract";
-import type { Prisma } from "../generated/prisma/client";
 import { withLivePeople } from "../lib/livePeople";
 import { getOrgId, outcomeMail } from "../runtime";
 
@@ -21,6 +20,11 @@ export const STUCK_NOTICE = { doneAt: null, claimedAt: null, firstFailedAt: { no
 /** What a Retry answers when the hand-over failed again. */
 export const HAND_OVER_FAILED_AGAIN = "Retried, and the email could not be handed to the outbox again";
 
+/** Why this receipt's outcome email could not be handed over, when it is stuck; null otherwise. */
+export async function stuckNoticeReason(receiptId: string): Promise<{ failureReason: string | null } | null> {
+  return db.receiptOutcomeNotice.findFirst({ where: { orgId: await getOrgId(), receiptId, ...STUCK_NOTICE }, select: { failureReason: true } });
+}
+
 type Recipient = "uploader" | "reimbursee";
 type Counts = { handedOver: number; failed: number };
 
@@ -28,7 +32,7 @@ type Counts = { handedOver: number; failed: number };
 export const outcomeKey = (notice: Pick<OutcomeNotice, "receiptId" | "outcome">, to: Recipient): string => `receipt-outcome-${notice.receiptId}-${notice.outcome}-${to}`;
 
 /** Records the outcome's email as owed, inside the transition's transaction; a replay records nothing more. */
-export async function oweOutcomeNotice(tx: Prisma.TransactionClient, orgId: string, receiptId: string, outcome: OutcomeNotice["outcome"]): Promise<void> {
+export async function oweOutcomeNotice(tx: Tx, orgId: string, receiptId: string, outcome: OutcomeNotice["outcome"]): Promise<void> {
   await tx.receiptOutcomeNotice.createMany({ data: [{ orgId, receiptId, event: outcome }], skipDuplicates: true });
 }
 

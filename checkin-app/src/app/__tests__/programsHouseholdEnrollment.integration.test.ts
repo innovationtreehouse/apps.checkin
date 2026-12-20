@@ -20,8 +20,10 @@
 import { POST } from '@/app/api/programs/[id]/participants/route';
 import { POST as requestPlan } from '@/app/api/programs/[id]/request-payment-plan/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -48,7 +50,7 @@ describe('Multi-select household enrollment (integration)', () => {
         });
         const ids = users.map(u => u.id);
         if (ids.length) {
-            await prisma.programParticipant.deleteMany({ where: { personId: { in: ids } } });
+            await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: ids } } });
             await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
         }
         await prisma.program.deleteMany({ where: { name: { contains: 'Household Enroll Test' } } });
@@ -62,7 +64,7 @@ describe('Multi-select household enrollment (integration)', () => {
 
         // One household: a lead + three adult dependents (no age limits in play).
         const household = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             // Adult DOB: the lead self-enrolls below, and only a known adult may.
             data: {
                 email: `lead-${TAG}@example.com`,
@@ -72,7 +74,7 @@ describe('Multi-select household enrollment (integration)', () => {
             }
         });
         leadId = lead.id;
-        const mkDep = async (label: string) => (await prisma.person.create({
+        const mkDep = async (label: string) => (await fixtureClient.person.create({
             data: {
                 email: `${label}-${TAG}@example.com`,
                 name: `Dep ${label}`,
@@ -89,13 +91,13 @@ describe('Multi-select household enrollment (integration)', () => {
         });
 
         const free = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Household Enroll Test Free', phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), orgMemberPriceCents: null, nonOrgMemberPriceCents: null }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Free'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), orgMemberPriceCents: null, nonOrgMemberPriceCents: null }
         });
         freeProgramId = free.id;
 
         // Cap = 2: the lead will try to enroll 3 members.
         const capped = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Household Enroll Test Capped', phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 2 }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Capped'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 2 }
         });
         cappedProgramId = capped.id;
     });
@@ -143,7 +145,7 @@ describe('Multi-select household enrollment (integration)', () => {
         // ...while a genuinely new member in the same pass still enrolls. (depA..C
         // were all enrolled in (a); use the lead's re-pass shape: drop depB then
         // re-add to prove the new-row path coexists with the 409.)
-        await prisma.programParticipant.delete({
+        await fixtureClient.programParticipant.delete({
             where: { programId_personId: { programId: freeProgramId, personId: depBId } }
         });
         const fresh = await enroll(freeProgramId, depBId);
@@ -191,9 +193,9 @@ describe('Multi-select household enrollment (integration)', () => {
 
         beforeAll(async () => {
             pricedProgramId = (await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Household Enroll Test Priced', phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), nonOrgMemberPriceCents: 5000 }
+                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Priced'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), nonOrgMemberPriceCents: 5000 }
             })).id;
-            await prisma.programParticipant.create({ data: { programId: pricedProgramId, personId: depBId, status: 'PENDING', pendingSince: new Date() } });
+            await fixtureClient.programParticipant.create({ data: { programId: pricedProgramId, personId: depBId, status: 'PENDING', pendingSince: new Date() } });
             await prisma.person.update({ where: { id: leadId }, data: { dateOfBirth: null, isDeclaredAdult: false } });
             // A second, adult lead keeps the household able to enroll at all, so the refusal is about this lead's own age.
             await prisma.person.update({ where: { id: depAId }, data: { isHouseholdLead: true } });

@@ -10,6 +10,8 @@ import { GET } from '@/app/api/programs/[id]/eligible-participants/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -44,14 +46,12 @@ describe('Eligible Participants API Integration Tests', () => {
             .map(u => u.householdId)
             .filter((id): id is number => id !== null && id !== undefined);
 
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { personId: { in: existingUserIds } }
         });
 
         // Memberships live on the household; scope cleanup to this test's households.
-        await prisma.orgMembership.deleteMany({
-             where: { householdId: { in: existingHouseholdIds } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: existingHouseholdIds } });
 
         await prisma.person.deleteMany({
             where: { id: { in: existingUserIds } }
@@ -66,19 +66,19 @@ describe('Eligible Participants API Integration Tests', () => {
         });
 
         // Create Admin
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-elig-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         adminId = admin.id;
 
         // Create Lead
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: 'lead-elig-api-test@example.com', name: 'Lead', household: { create: { name: "Test HH" } } }
         });
         leadId = lead.id;
 
         // Create Common User
-        const commonUser = await prisma.person.create({
+        const commonUser = await fixtureClient.person.create({
             data: { email: 'common-elig-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
         });
         commonId = commonUser.id;
@@ -117,7 +117,7 @@ describe('Eligible Participants API Integration Tests', () => {
         });
         testHouseholdId = household.id;
 
-        const householdMember = await prisma.person.create({
+        const householdMember = await fixtureClient.person.create({
             data: { 
                 email: 'household-member-elig-api-test@example.com', 
                 name: 'Household Member Candidate',
@@ -127,7 +127,7 @@ describe('Eligible Participants API Integration Tests', () => {
         householdMemberId = householdMember.id;
 
         // Create Non-Member
-        const nonMember = await prisma.person.create({
+        const nonMember = await fixtureClient.person.create({
             data: {
                 email: 'non-member-elig-api-test@example.com',
                 name: 'Non Member Candidate',
@@ -138,17 +138,17 @@ describe('Eligible Participants API Integration Tests', () => {
 
         // Create mock programs
         const publicProgram = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Public Elig API Test', phase: 'RUNNING', orgMemberOnly: false, leadMentorId: leadId }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Public Elig API Test'), phase: 'RUNNING', orgMemberOnly: false, leadMentorId: leadId }
         });
         publicProgramId = publicProgram.id;
 
         const orgMemberOnlyProgram = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Member Only Elig API Test', phase: 'RUNNING', orgMemberOnly: true, leadMentorId: leadId }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Member Only Elig API Test'), phase: 'RUNNING', orgMemberOnly: true, leadMentorId: leadId }
         });
         orgMemberOnlyProgramId = orgMemberOnlyProgram.id;
 
         // Create already enrolled participant for public program
-        const alreadyEnrolled = await prisma.person.create({
+        const alreadyEnrolled = await fixtureClient.person.create({
             data: {
                 email: 'enrolled-elig-api-test@example.com',
                 name: 'Already Enrolled Candidate',
@@ -169,7 +169,7 @@ describe('Eligible Participants API Integration Tests', () => {
         const validProgramIds = [publicProgramId, orgMemberOnlyProgramId].filter(id => id !== undefined);
 
         if (existingUserIds.length > 0) {
-            await prisma.programParticipant.deleteMany({
+            await fixtureClient.programParticipant.deleteMany({
                 where: { personId: { in: existingUserIds } }
             });
 
@@ -188,9 +188,7 @@ describe('Eligible Participants API Integration Tests', () => {
             ));
 
             if (testHouseholdIds.length > 0) {
-                await prisma.orgMembership.deleteMany({
-                     where: { householdId: { in: testHouseholdIds } }
-                });
+                await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: testHouseholdIds } });
             }
         }
 
@@ -281,13 +279,13 @@ describe('Eligible Participants API Integration Tests', () => {
         it('lists a person who withdrew from the program, so they can be enrolled again', async () => {
              const where = { programId_personId: { programId: publicProgramId, personId: alreadyEnrolledId } };
              const before = await prisma.programParticipant.findUniqueOrThrow({ where });
-             await prisma.programParticipant.update({ where, data: { status: 'WITHDRAWN', endedAt: new Date() } });
+             await fixtureClient.programParticipant.update({ where, data: { status: 'WITHDRAWN', endedAt: new Date() } });
              try {
                  (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
                  const data = await (await GET(createReq(publicProgramId, 'Candidate'), createParams(publicProgramId))).json();
                  expect(data.members.map((m: { name: string }) => m.name)).toContain('Already Enrolled Candidate');
              } finally {
-                 await prisma.programParticipant.update({ where, data: { status: before.status, endedAt: null } });
+                 await fixtureClient.programParticipant.update({ where, data: { status: before.status, endedAt: null } });
              }
         });
 

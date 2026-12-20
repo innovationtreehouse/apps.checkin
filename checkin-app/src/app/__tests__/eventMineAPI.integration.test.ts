@@ -8,7 +8,9 @@
 
 import { GET } from '@/app/api/events/mine/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { fixtureProgramName } from '@/test-helpers/programName';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -33,7 +35,7 @@ describe('My Events API Integration Tests', () => {
         await prisma.event.deleteMany({
             where: { name: { contains: 'Mine Test Event' } }
         });
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { person: { email: { contains: 'mine-events-test' } } }
         });
         await prisma.programVolunteer.deleteMany({
@@ -47,17 +49,17 @@ describe('My Events API Integration Tests', () => {
         });
 
         // Setup mock database records
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'user-mine-events-test@example.com', name: 'User Mine Test', household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
 
-        const volunteer = await prisma.person.create({
+        const volunteer = await fixtureClient.person.create({
             data: { email: 'volunteer-mine-events-test@example.com', name: 'Volunteer Mine Test', household: { create: { name: "Test HH" } } }
         });
         testVolunteerId = volunteer.id;
 
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: 'lead-mine-events-test@example.com', name: 'Lead Mine Test', household: { create: { name: "Test HH" } } }
         });
         testLeadId = lead.id;
@@ -67,7 +69,7 @@ describe('My Events API Integration Tests', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: 'Mine Test Program 1',
+                ...fixtureProgramName('Mine Test Program 1'),
                 maxParticipants: 10,
                 minAge: 5,
                 maxAge: 18,
@@ -80,7 +82,7 @@ describe('My Events API Integration Tests', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: 'Mine Test Program 2',
+                ...fixtureProgramName('Mine Test Program 2'),
                 maxParticipants: 10,
                 minAge: 5,
                 maxAge: 18,
@@ -94,7 +96,7 @@ describe('My Events API Integration Tests', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: 'Mine Test Program 3',
+                ...fixtureProgramName('Mine Test Program 3'),
                 maxParticipants: 10,
                 minAge: 5,
                 maxAge: 18,
@@ -104,7 +106,7 @@ describe('My Events API Integration Tests', () => {
         testProgram3Id = program3.id;
 
         // User is enrolled in Program 1
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: {
                 programId: testProgram1Id,
                 personId: testUserId
@@ -186,7 +188,7 @@ describe('My Events API Integration Tests', () => {
         await prisma.event.deleteMany({
             where: { id: { in: [testEventUpcoming1Id, testEventUpcoming2Id, testEventUpcoming3Id, testEventPastId] } }
         });
-        await prisma.programParticipant.deleteMany({
+        await fixtureClient.programParticipant.deleteMany({
             where: { programId: { in: [testProgram1Id, testProgram2Id, testProgram3Id] } }
         });
         await prisma.programVolunteer.deleteMany({

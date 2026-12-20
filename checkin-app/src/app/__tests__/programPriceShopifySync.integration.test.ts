@@ -14,6 +14,8 @@ import { resetTokenCache } from '@/lib/shopify/client';
 import { deliverEmail } from '@/lib/emailTransport';
 import { logIntegrationError } from '@/lib/logger';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -47,10 +49,10 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
         await prisma.auditLog.deleteMany({ where: { actorId: { in: staleIds } } });
         await prisma.person.deleteMany({ where: { id: { in: staleIds } } });
 
-        adminId = (await prisma.person.create({
+        adminId = (await fixtureClient.person.create({
             data: { email: 'admin-price-shopify-sync-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: 'Test HH' } } },
         })).id;
-        leadId = (await prisma.person.create({
+        leadId = (await fixtureClient.person.create({
             data: { email: 'lead-price-shopify-sync-test@example.com', name: 'Lead', isDeclaredAdult: true, household: { create: { name: 'Test HH' } } },
         })).id;
     });
@@ -84,7 +86,7 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
         return prisma.program.create({
             data: {
                 appliesToYear: 2026,
-                name: `${TAG} ${suffix}`, leadMentorId: leadId, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'),
+                ...fixtureProgramName(`${TAG} ${suffix}`), leadMentorId: leadId, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'),
                 orgMemberPriceCents: 8000, nonOrgMemberPriceCents: 10000,
                 shopifyProductId: '501', shopifyVariantId: '601',
                 claimantShopifyProductId: '502', claimantShopifyVariantId: '602',

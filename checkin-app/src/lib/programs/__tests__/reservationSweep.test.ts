@@ -9,6 +9,7 @@ import { ServiceError } from '@checkin/component-kit';
 import prisma from '@/lib/prisma';
 import { deliverOutbox, enqueueTemplated, enqueueToHouseholdLeads, enqueueToList } from '@/lib/emailOutbox';
 import { releaseAtDeadline } from '@/lib/programs/reservations';
+import { listAddress } from '@/lib/emailRecipients';
 import {
     priceText,
     releaseExpiredReservations,
@@ -25,6 +26,7 @@ jest.mock('@/lib/emailOutbox', () => ({
     enqueueToList: jest.fn().mockResolvedValue(60),
 }));
 jest.mock('@/lib/programs/reservations', () => ({ releaseAtDeadline: jest.fn() }));
+jest.mock('@/lib/emailRecipients', () => ({ listAddress: jest.fn().mockResolvedValue('board@example.org') }));
 const releaseRunsHook = async (_run: unknown, _personId: number, _today: Date, alsoInTx: (t: unknown) => Promise<void>) => alsoInTx(tx);
 
 const tx = {
@@ -149,8 +151,8 @@ describe('sendReservationReminders', () => {
         const result = await sendReservationReminders(TODAY);
 
         expect(tx.program.updateMany).toHaveBeenCalledWith({
-            where: { id: 11, confirmationDeadline: FALL.confirmationDeadline, NOT: { confirmationRemindersSent: { has: 14 } } },
-            data: { confirmationRemindersSent: { push: 14 } },
+            where: { id: 11, confirmationDeadline: FALL.confirmationDeadline, NOT: { confirmationRemindersSent: { hasSome: [14] } } },
+            data: { confirmationRemindersSent: { push: [14] } },
         });
         expect(jest.mocked(enqueueToHouseholdLeads).mock.calls.map(([, householdId, key, ctx]) => [householdId, key, (ctx as { people: string }).people]))
             .toEqual([[4, 'program.reservation.reminder', 'Alex, Sam'], [5, 'program.reservation.reminder', 'Kim']]);
@@ -158,19 +160,57 @@ describe('sendReservationReminders', () => {
         expect(result.sent).toBe(2);
     });
 
-    it('sends nothing on a day the schedule does not name', async () => {
+    it('sends nothing before the first scheduled day', async () => {
         jest.mocked(prisma.program.findMany).mockResolvedValue([run] as never);
 
-        await sendReservationReminders(day('2027-09-02'));
+        await sendReservationReminders(day('2027-08-31'));
 
         expect(tx.program.updateMany).not.toHaveBeenCalled();
     });
 
-    it('sends a reminder already recorded on the run only once', async () => {
+    it('sends a missed day the next night, with the days actually left', async () => {
+        jest.mocked(prisma.program.findMany).mockResolvedValue([run] as never);
+        tx.program.updateMany.mockResolvedValue({ count: 1 });
+        tx.programParticipant.findMany.mockResolvedValue([{ person: { name: 'Kim', householdId: 5 } }]);
+
+        const result = await sendReservationReminders(day('2027-09-02'));
+
+        expect(tx.program.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { confirmationRemindersSent: { push: [14] } } }));
+        expect(jest.mocked(enqueueToHouseholdLeads).mock.calls[0][3]).toMatchObject({ daysLeft: '13' });
+        expect(result.sent).toBe(1);
+    });
+
+    it('sends a reminder already recorded on the run only once, on its day or after', async () => {
         jest.mocked(prisma.program.findMany).mockResolvedValue([{ ...run, confirmationRemindersSent: [14] }] as never);
 
         await sendReservationReminders(TODAY);
+        await sendReservationReminders(day('2027-09-05'));
 
+        expect(tx.program.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('sends two missed days as one reminder per household and records both', async () => {
+        jest.mocked(prisma.program.findMany).mockResolvedValue([run] as never);
+        tx.program.updateMany.mockResolvedValue({ count: 1 });
+        tx.programParticipant.findMany.mockResolvedValue([{ person: { name: 'Kim', householdId: 5 } }]);
+
+        const result = await sendReservationReminders(day('2027-09-13'));
+
+        expect(tx.program.updateMany).toHaveBeenCalledTimes(1);
+        expect(tx.program.updateMany).toHaveBeenCalledWith({
+            where: { id: 11, confirmationDeadline: FALL.confirmationDeadline, NOT: { confirmationRemindersSent: { hasSome: [14, 3] } } },
+            data: { confirmationRemindersSent: { push: [14, 3] } },
+        });
+        expect(enqueueToHouseholdLeads).toHaveBeenCalledTimes(1);
+        expect(jest.mocked(enqueueToHouseholdLeads).mock.calls[0][3]).toMatchObject({ daysLeft: '2' });
+        expect(result.sent).toBe(1);
+    });
+
+    it('looks only at runs whose deadline is still ahead', async () => {
+        jest.mocked(prisma.program.findMany).mockResolvedValue([]);
+
+        expect(await sendReservationReminders(day('2027-09-15'))).toEqual({ sent: 0, failed: 0 });
+        expect(jest.mocked(prisma.program.findMany).mock.calls[0][0]).toMatchObject({ where: { confirmationDeadline: { gt: day('2027-09-15') } } });
         expect(tx.program.updateMany).not.toHaveBeenCalled();
     });
 
@@ -249,7 +289,8 @@ describe('releaseExpiredReservations', () => {
 
 describe('remindOngoingWithoutNextRun', () => {
     const now = new Date('2027-08-02T08:00:00Z');
-    const ending = { id: 10, name: SUMMER.name, endAt: day('2027-08-31'), ongoingReminderSentAt: null };
+    const ending = { id: 10, name: SUMMER.name, endAt: day('2027-08-31'), ongoingReminderSentAt: null, leadMentor: null };
+    const ctx = { programName: SUMMER.name, endDate: expect.any(String), link: 'https://app.example.org/program-ops/programs/10' };
 
     it('looks for ongoing runs with no next run, ending within 30 days, not reminded this week', async () => {
         jest.mocked(prisma.program.findMany).mockResolvedValue([] as never);
@@ -266,16 +307,57 @@ describe('remindOngoingWithoutNextRun', () => {
         }));
     });
 
-    it('emails the Board and records the send on the run', async () => {
+    it('sends nothing to anyone when no run is due: a next run exists, ongoing is off, or it is outside the window', async () => {
+        jest.mocked(prisma.program.findMany).mockResolvedValue([] as never);
+
+        expect(await remindOngoingWithoutNextRun(day('2027-08-02'), now)).toEqual({ sent: 0, failed: 0 });
+        expect(tx.program.updateMany).not.toHaveBeenCalled();
+        expect(enqueueToList).not.toHaveBeenCalled();
+        expect(enqueueTemplated).not.toHaveBeenCalled();
+    });
+
+    it('emails the Board and the run\'s leader once each', async () => {
+        jest.mocked(prisma.program.findMany).mockResolvedValue([{ ...ending, leadMentor: { email: 'lead@example.org' } }] as never);
+        tx.program.updateMany.mockResolvedValue({ count: 1 });
+
+        const result = await remindOngoingWithoutNextRun(day('2027-08-02'), now);
+
+        expect(enqueueToList).toHaveBeenCalledTimes(1);
+        expect(enqueueToList).toHaveBeenCalledWith(tx, 'board', 'program.ongoingNoNextRun', ctx);
+        expect(enqueueTemplated).toHaveBeenCalledTimes(1);
+        expect(enqueueTemplated).toHaveBeenCalledWith(tx, 'program.ongoingNoNextRun', 'lead@example.org', ctx, expect.stringContaining(SUMMER.name));
+        expect(deliverOutbox).toHaveBeenCalledWith([60, 70]);
+        expect(result).toEqual({ sent: 2, failed: 0 });
+    });
+
+    it('sends one copy when the leader\'s address is the Board list\'s', async () => {
+        jest.mocked(prisma.program.findMany).mockResolvedValue([{ ...ending, leadMentor: { email: 'Board@Example.org' } }] as never);
+        jest.mocked(listAddress).mockResolvedValueOnce('board@example.org');
+        tx.program.updateMany.mockResolvedValue({ count: 1 });
+
+        expect(await remindOngoingWithoutNextRun(day('2027-08-02'), now)).toEqual({ sent: 1, failed: 0 });
+        expect(enqueueToList).toHaveBeenCalledTimes(1);
+        expect(enqueueTemplated).not.toHaveBeenCalled();
+    });
+
+    it('sends only the Board\'s copy when the leader has no email', async () => {
+        jest.mocked(prisma.program.findMany).mockResolvedValue([{ ...ending, leadMentor: { email: null } }] as never);
+        tx.program.updateMany.mockResolvedValue({ count: 1 });
+
+        expect(await remindOngoingWithoutNextRun(day('2027-08-02'), now)).toEqual({ sent: 1, failed: 0 });
+        expect(enqueueToList).toHaveBeenCalledTimes(1);
+        expect(enqueueTemplated).not.toHaveBeenCalled();
+    });
+
+    it('emails the Board and records the send on the run when the run has no leader', async () => {
         jest.mocked(prisma.program.findMany).mockResolvedValue([ending] as never);
         tx.program.updateMany.mockResolvedValue({ count: 1 });
 
         const result = await remindOngoingWithoutNextRun(day('2027-08-02'), now);
 
         expect(tx.program.updateMany).toHaveBeenCalledWith({ where: { id: 10, ongoingReminderSentAt: null }, data: { ongoingReminderSentAt: now } });
-        expect(enqueueToList).toHaveBeenCalledWith(tx, 'board', 'program.ongoingNoNextRun', {
-            programName: SUMMER.name, endDate: expect.any(String), link: 'https://app.example.org/program-ops/programs/10',
-        });
+        expect(enqueueToList).toHaveBeenCalledWith(tx, 'board', 'program.ongoingNoNextRun', ctx);
+        expect(enqueueTemplated).not.toHaveBeenCalled();
         expect(result).toEqual({ sent: 1, failed: 0 });
     });
 
@@ -285,5 +367,6 @@ describe('remindOngoingWithoutNextRun', () => {
 
         expect(await remindOngoingWithoutNextRun(day('2027-08-02'), now)).toEqual({ sent: 0, failed: 0 });
         expect(enqueueToList).not.toHaveBeenCalled();
+        expect(enqueueTemplated).not.toHaveBeenCalled();
     });
 });

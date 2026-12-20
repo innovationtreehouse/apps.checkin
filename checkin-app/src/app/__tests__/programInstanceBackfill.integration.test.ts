@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 /**
  * ProgramInstance backfill against a populated
@@ -52,7 +54,7 @@ describe('ProgramInstance backfill', () => {
     beforeAll(async () => {
         const household = await prisma.household.create({ data: { name: 'Backfill Test HH' } });
         householdId = household.id;
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { name: 'Backfill Lead', email: `backfill.lead.${Date.now()}@example.com`, householdId },
         });
         leadId = lead.id;
@@ -60,7 +62,7 @@ describe('ProgramInstance backfill', () => {
         const full = await prisma.program.create({
             data: {
                 appliesToYear: 2026,
-                name: 'Backfill Full Program',
+                ...fixtureProgramName('Backfill Full Program'),
                 leadMentorId: leadId,
                 startAt: new Date('2026-09-01'),
                 endAt: new Date('2026-12-01'),
@@ -79,7 +81,7 @@ describe('ProgramInstance backfill', () => {
         const bare = await prisma.program.create({
             data: {
                 appliesToYear: 2026,
-                name: 'Backfill Bare Program',
+                ...fixtureProgramName('Backfill Bare Program'),
                 startAt: new Date('2027-01-01'),
                 endAt: new Date('2027-03-01'),
                 phase: 'UPCOMING',

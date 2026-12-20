@@ -17,6 +17,9 @@ import type { AuthenticatedUser } from '@/types/auth';
 import type { NextRequest } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -40,14 +43,14 @@ async function household() {
 
 async function person(householdId: number, data: { email?: string | null; googleId?: string; isHouseholdLead?: boolean; householdJoinPending?: boolean } = {}) {
     seq += 1;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: { email: `p${seq}-${TAG}@example.com`, name: 'Same Person', householdId, isDeclaredAdult: true, ...data },
     });
 }
 
 async function program(leadMentorId: number) {
     const p = await prisma.program.create({
-        data: { name: `${TAG} program ${++seq}`, appliesToYear: 2099, startAt: new Date('2099-01-01'), endAt: new Date('2099-06-30'), phase: 'PLANNING', leadMentorId },
+        data: { ...fixtureProgramName(`${TAG} program ${++seq}`), appliesToYear: 2099, startAt: new Date('2099-01-01'), endAt: new Date('2099-06-30'), phase: 'PLANNING', leadMentorId },
     });
     programIds.push(p.id);
     return p;
@@ -78,7 +81,7 @@ afterAll(async () => {
     await prisma.auditLog.deleteMany({ where: { OR: [{ actorId: { in: ids } }, { affectedEntityId: { in: ids }, tableName: 'Person' }] } });
     await prisma.account.deleteMany({ where: { userId: { in: ids } } });
     await prisma.person.deleteMany({ where: { id: { in: ids } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: households } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: households } });
     await prisma.household.deleteMany({ where: { id: { in: households } } });
 });
 

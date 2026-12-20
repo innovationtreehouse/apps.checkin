@@ -30,26 +30,36 @@ beforeEach(() => {
     upsert = jest.fn().mockImplementation(({ update }) => Promise.resolve(update));
     audit = jest.fn().mockResolvedValue({});
     prisma.boardSettings.upsert = upsert;
+    prisma.boardSettings.findUnique = jest.fn().mockResolvedValue(null);
     prisma.auditLog.create = audit;
     prisma.emailTemplate.findMany = jest.fn().mockResolvedValue([]);
 });
 
 const BARE_ADDRESS_FIELDS = ['boardEmailAddress', 'sysadminEmailAddress', 'bgReviewerEmailAddress', 'financeContactEmail'];
+/** The bounced mark a change of each list address clears; the finance contact address is no list. */
+const BOUNCED: Record<string, string> = {
+    financeAlertEmailAddress: 'financeAlertEmailBouncedAt',
+    boardEmailAddress: 'boardEmailBouncedAt',
+    sysadminEmailAddress: 'sysadminEmailBouncedAt',
+    bgReviewerEmailAddress: 'bgReviewerEmailBouncedAt',
+};
+const cleared = (field: string) => (BOUNCED[field] ? { [BOUNCED[field]]: null } : {});
 
 describe('PUT /api/settings/email — group and contact addresses', () => {
     it.each(BARE_ADDRESS_FIELDS)('saves a valid %s and records the edit', async (field) => {
         const res = await put({ [field]: ' list@example.org ' });
         expect(res.status).toBe(200);
-        expect(upsert.mock.calls[0][0].update).toEqual({ [field]: 'list@example.org' });
+        const written = { [field]: 'list@example.org', ...cleared(field) };
+        expect(upsert.mock.calls[0][0].update).toEqual(written);
         expect(audit).toHaveBeenCalledWith({
-            data: expect.objectContaining({ actorId: 9, action: 'EDIT', tableName: 'BoardSettings', newData: { [field]: 'list@example.org' } }),
+            data: expect.objectContaining({ actorId: 9, action: 'EDIT', tableName: 'BoardSettings', newData: written }),
         });
     });
 
     it('saves the finance alert address to its own column alone', async () => {
         const res = await put({ financeAlertEmailAddress: ' finance@example.org ' });
         expect(res.status).toBe(200);
-        const written = { financeAlertEmailAddress: 'finance@example.org' };
+        const written = { financeAlertEmailAddress: 'finance@example.org', financeAlertEmailBouncedAt: null };
         expect(upsert.mock.calls[0][0].update).toEqual(written);
         expect(upsert.mock.calls[0][0].create).toEqual({ id: 1, ...written });
         expect(audit).toHaveBeenCalledWith({ data: expect.objectContaining({ newData: written }) });
@@ -83,5 +93,53 @@ describe('PUT /api/settings/email — group and contact addresses', () => {
     it('clears a blank finance alert address in its own column alone', async () => {
         await put({ financeAlertEmailAddress: '' });
         expect(upsert.mock.calls[0][0].update).toEqual({ financeAlertEmailAddress: null });
+    });
+
+    it('keeps every bounced mark when the page is saved with the list addresses unchanged', async () => {
+        (prisma.boardSettings.findUnique as jest.Mock).mockResolvedValue({ boardEmailAddress: 'Board@Example.org', sysadminEmailAddress: 'sys@example.org' });
+        await put({ boardEmailAddress: ' board@example.org ', sysadminEmailAddress: 'sys@example.org', emailReplyToAddress: 'info@example.org' });
+        expect(upsert.mock.calls[0][0].update).toEqual({ boardEmailAddress: 'board@example.org', sysadminEmailAddress: 'sys@example.org', emailReplyToAddress: 'info@example.org' });
+    });
+
+    it('clears the bounced mark of only the list whose address changes', async () => {
+        (prisma.boardSettings.findUnique as jest.Mock).mockResolvedValue({ boardEmailAddress: 'board@example.org', sysadminEmailAddress: 'sys@example.org' });
+        await put({ boardEmailAddress: 'board-new@example.org', sysadminEmailAddress: 'sys@example.org' });
+        expect(upsert.mock.calls[0][0].update).toEqual({ boardEmailAddress: 'board-new@example.org', sysadminEmailAddress: 'sys@example.org', boardEmailBouncedAt: null });
+    });
+
+    it('clears the bounced mark of a list a person confirms is fixed, and nothing else', async () => {
+        await put({ sendAgain: ['boardEmailAddress'] });
+        expect(upsert.mock.calls[0][0].update).toEqual({ boardEmailBouncedAt: null });
+        expect(audit).toHaveBeenCalledWith({ data: expect.objectContaining({ newData: { boardEmailBouncedAt: null } }) });
+    });
+
+    it.each([['boardEmailBouncedAt'], ['emailFromAddress'], ['financeContactEmail'], [1]])('refuses sendAgain naming %p and writes nothing', async (field) => {
+        const res = await put({ sendAgain: [field] });
+        expect(res.status).toBe(400);
+        expect(upsert).not.toHaveBeenCalled();
+    });
+
+    it('leaves every bounced mark alone when no list address is saved', async () => {
+        await put({ emailReplyToAddress: 'info@example.org' });
+        expect(upsert.mock.calls[0][0].update).toEqual({ emailReplyToAddress: 'info@example.org' });
+    });
+});
+
+describe('PUT /api/settings/email — the org EIN', () => {
+    it.each([['12-3456789'], ['123456789'], [' 12-3456789 ']])('stores %p as NN-NNNNNNN', async (value) => {
+        const res = await put({ taxIdNumber: value });
+        expect(res.status).toBe(200);
+        expect(upsert.mock.calls[0][0].update).toEqual({ taxIdNumber: '12-3456789' });
+    });
+
+    it('clears it back to unset on blank', async () => {
+        await put({ taxIdNumber: '  ' });
+        expect(upsert.mock.calls[0][0].update).toEqual({ taxIdNumber: null });
+    });
+
+    it.each([['12-345678'], ['1234567890'], ['AB-1234567']])('refuses %p and writes nothing', async (value) => {
+        const res = await put({ taxIdNumber: value });
+        expect(res.status).toBe(400);
+        expect(upsert).not.toHaveBeenCalled();
     });
 });

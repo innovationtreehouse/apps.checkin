@@ -10,6 +10,7 @@ import { catchUpOrgEvents as catchUpInventoryEvents } from '@checkin/local-inven
 import { catchUpOrgEvents as catchUpWorkflowEvents, sweepStuckApplying } from '@checkin/workflow-mapping';
 import { runReconcile as runIncomeReconcile } from '@checkin/income';
 import { discardUnclaimedHeldMail, takeInMailbox, sweepExpiredFiles, sweepInterruptedOcr, sweepOutcomeNotices, sweepStuckUploaded } from '@checkin/receipt';
+import { sweepDonorLetters } from '@checkin/bulk-donation';
 import { runReconcile } from '@/lib/finance/reconcile';
 import { runSaleSweep } from '@/lib/programs/saleSweep';
 import { healProgramStock } from '@/lib/shopify/stock';
@@ -17,12 +18,14 @@ import prisma from '@/lib/prisma';
 import { reportTo } from '@/lib/finishRun';
 import { GET } from '../route';
 
+jest.mock('@/lib/emailOutbox', () => ({ retryDueEmails: jest.fn().mockResolvedValue(0) }));
 jest.mock('@/lib/finance/reconcile', () => ({ runReconcile: jest.fn() }));
 jest.mock('@checkin/expense', () => ({ runExpenseCatchUp: jest.fn() }));
 jest.mock('@checkin/income', () => ({ runReconcile: jest.fn() }));
 jest.mock('@checkin/local-inventory', () => ({ catchUpOrgEvents: jest.fn() }));
 jest.mock('@checkin/workflow-mapping', () => ({ catchUpOrgEvents: jest.fn(), sweepStuckApplying: jest.fn() }));
 jest.mock('@checkin/receipt', () => ({ sweepInterruptedOcr: jest.fn(), sweepStuckUploaded: jest.fn(), takeInMailbox: jest.fn(), sweepOutcomeNotices: jest.fn(), discardUnclaimedHeldMail: jest.fn(), sweepExpiredFiles: jest.fn() }));
+jest.mock('@checkin/bulk-donation', () => ({ sweepDonorLetters: jest.fn() }));
 jest.mock('@/lib/programs/saleSweep', () => ({ runSaleSweep: jest.fn() }));
 jest.mock('@/lib/shopify/stock', () => ({ healProgramStock: jest.fn() }));
 jest.mock('@/lib/components/host', () => ({ getOrg: jest.fn().mockResolvedValue({ id: 'org-1', name: 'Org' }) }));
@@ -39,6 +42,7 @@ const RECEIPT = { swept: 2, failed: 0 };
 const RECEIPT_STUCK = { swept: 1, failed: 0 };
 const RECEIPT_MAIL = { status: 'unbound' as const };
 const RECEIPT_OUTCOMES = { handedOver: 1, failed: 0 };
+const DONOR_LETTERS = { handedOver: 1, held: 0, failed: 0 };
 const RECEIPT_HELD_DISCARD = { discarded: 1, failed: 0 };
 const RECEIPT_RETENTION = { receiptFiles: 1, mailFiles: 0, failed: 0 };
 // The one expense result every case uses; a new catch-up step adds its key here.
@@ -55,6 +59,8 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         process.env.CRON_SECRET = SECRET;
+        process.env.BULK_DONATION_DATABASE_URL = 'postgresql://donations.test/db';
+        jest.mocked(sweepDonorLetters).mockResolvedValue(DONOR_LETTERS);
         prisma.cronRunLog.create = jest.fn().mockResolvedValue({});
         prisma.cronRunLog.deleteMany = jest.fn().mockResolvedValue({ count: 0 });
         jest.mocked(runReconcile).mockResolvedValue(RECONCILED);
@@ -76,6 +82,7 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
     afterAll(() => {
         if (prev === undefined) delete process.env.CRON_SECRET;
         else process.env.CRON_SECRET = prev;
+        delete process.env.BULK_DONATION_DATABASE_URL;
     });
 
     it('returns the expense catch-up counts under the expense key, with no QuickBooks posting', async () => {
@@ -83,7 +90,7 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
 
         expect(res.status).toBe(200);
         const body = await res.json();
-        expect(body).toEqual({ success: true, ...RECONCILED, saleSweep: SALE_SWEEP, income: INCOME, expense: EXPENSE, programStock: PROGRAM_STOCK, inventoryEvents: INVENTORY_EVENTS, workflowEvents: WORKFLOW_EVENTS, receivingApply: RECEIVING_APPLY, receipt: RECEIPT, receiptStuck: RECEIPT_STUCK, receiptMail: RECEIPT_MAIL, receiptOutcomes: RECEIPT_OUTCOMES, receiptHeldDiscard: RECEIPT_HELD_DISCARD, receiptRetention: RECEIPT_RETENTION });
+        expect(body).toEqual({ success: true, ...RECONCILED, saleSweep: SALE_SWEEP, income: INCOME, expense: EXPENSE, programStock: PROGRAM_STOCK, inventoryEvents: INVENTORY_EVENTS, workflowEvents: WORKFLOW_EVENTS, receivingApply: RECEIVING_APPLY, receipt: RECEIPT, receiptStuck: RECEIPT_STUCK, receiptMail: RECEIPT_MAIL, receiptOutcomes: RECEIPT_OUTCOMES, donorLetters: DONOR_LETTERS, receiptHeldDiscard: RECEIPT_HELD_DISCARD, receiptRetention: RECEIPT_RETENTION });
         expect(Object.keys(body.expense).sort()).toEqual(['catalogEvents', 'intake']);
     });
 
@@ -112,7 +119,7 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
     });
 
     it('runs every step in order when each one throws, logging each and reporting it as an error', async () => {
-        const steps = [runIncomeReconcile, runExpenseCatchUp, healProgramStock, catchUpInventoryEvents, catchUpWorkflowEvents, sweepStuckApplying, sweepInterruptedOcr, sweepStuckUploaded, takeInMailbox, sweepOutcomeNotices, discardUnclaimedHeldMail, sweepExpiredFiles].map((step) => jest.mocked(step));
+        const steps = [runIncomeReconcile, runExpenseCatchUp, healProgramStock, catchUpInventoryEvents, catchUpWorkflowEvents, sweepStuckApplying, sweepInterruptedOcr, sweepStuckUploaded, takeInMailbox, sweepOutcomeNotices, sweepDonorLetters, discardUnclaimedHeldMail, sweepExpiredFiles].map((step) => jest.mocked(step));
         for (const step of steps) step.mockRejectedValue(new Error('step down'));
         const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
 
@@ -121,7 +128,7 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
         expect(res.status).toBe(200);
         const body = await res.json();
         const failed = { status: 'error' };
-        expect(body).toEqual({ success: true, ...RECONCILED, failed: steps.length, saleSweep: SALE_SWEEP, income: failed, expense: failed, programStock: failed, inventoryEvents: failed, workflowEvents: failed, receivingApply: failed, receipt: failed, receiptStuck: failed, receiptMail: failed, receiptOutcomes: failed, receiptHeldDiscard: failed, receiptRetention: failed });
+        expect(body).toEqual({ success: true, ...RECONCILED, failed: steps.length, saleSweep: SALE_SWEEP, income: failed, expense: failed, programStock: failed, inventoryEvents: failed, workflowEvents: failed, receivingApply: failed, receipt: failed, receiptStuck: failed, receiptMail: failed, receiptOutcomes: failed, donorLetters: failed, receiptHeldDiscard: failed, receiptRetention: failed });
         const order = steps.map((step) => step.mock.invocationCallOrder[0]);
         expect(order).toEqual([...order].sort((a, b) => a - b));
         expect(logged).toHaveBeenCalledTimes(steps.length);
@@ -136,7 +143,7 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
 
         expect(res.status).toBe(200);
         expect(runReconcile).toHaveBeenCalledTimes(1);
-        expect(await res.json()).toEqual({ success: true, ...RECONCILED, failed: 1, saleSweep: SALE_SWEEP, income: INCOME, expense: { status: 'error' }, programStock: PROGRAM_STOCK, inventoryEvents: INVENTORY_EVENTS, workflowEvents: WORKFLOW_EVENTS, receivingApply: RECEIVING_APPLY, receipt: RECEIPT, receiptStuck: RECEIPT_STUCK, receiptMail: RECEIPT_MAIL, receiptOutcomes: RECEIPT_OUTCOMES, receiptHeldDiscard: RECEIPT_HELD_DISCARD, receiptRetention: RECEIPT_RETENTION });
+        expect(await res.json()).toEqual({ success: true, ...RECONCILED, failed: 1, saleSweep: SALE_SWEEP, income: INCOME, expense: { status: 'error' }, programStock: PROGRAM_STOCK, inventoryEvents: INVENTORY_EVENTS, workflowEvents: WORKFLOW_EVENTS, receivingApply: RECEIVING_APPLY, receipt: RECEIPT, receiptStuck: RECEIPT_STUCK, receiptMail: RECEIPT_MAIL, receiptOutcomes: RECEIPT_OUTCOMES, donorLetters: DONOR_LETTERS, receiptHeldDiscard: RECEIPT_HELD_DISCARD, receiptRetention: RECEIPT_RETENTION });
         expect(logged).toHaveBeenCalledWith('[reconcile] expense catch-up failed:', expect.any(Error));
         logged.mockRestore();
     });
@@ -184,7 +191,7 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
         const res = await GET(req());
 
         expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({ success: true, ...RECONCILED, failed: 1, saleSweep: SALE_SWEEP, income: INCOME, expense: EXPENSE, programStock: PROGRAM_STOCK, inventoryEvents: INVENTORY_EVENTS, workflowEvents: WORKFLOW_EVENTS, receivingApply: RECEIVING_APPLY, receipt: { status: 'error' }, receiptStuck: RECEIPT_STUCK, receiptMail: RECEIPT_MAIL, receiptOutcomes: RECEIPT_OUTCOMES, receiptHeldDiscard: RECEIPT_HELD_DISCARD, receiptRetention: RECEIPT_RETENTION });
+        expect(await res.json()).toEqual({ success: true, ...RECONCILED, failed: 1, saleSweep: SALE_SWEEP, income: INCOME, expense: EXPENSE, programStock: PROGRAM_STOCK, inventoryEvents: INVENTORY_EVENTS, workflowEvents: WORKFLOW_EVENTS, receivingApply: RECEIVING_APPLY, receipt: { status: 'error' }, receiptStuck: RECEIPT_STUCK, receiptMail: RECEIPT_MAIL, receiptOutcomes: RECEIPT_OUTCOMES, donorLetters: DONOR_LETTERS, receiptHeldDiscard: RECEIPT_HELD_DISCARD, receiptRetention: RECEIPT_RETENTION });
         expect(logged).toHaveBeenCalledWith('[reconcile] receipt catch-up failed:', expect.any(Error));
         logged.mockRestore();
     });
@@ -196,7 +203,7 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
         const res = await GET(req());
 
         expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({ success: true, ...RECONCILED, failed: 1, saleSweep: SALE_SWEEP, income: INCOME, expense: EXPENSE, programStock: PROGRAM_STOCK, inventoryEvents: INVENTORY_EVENTS, workflowEvents: WORKFLOW_EVENTS, receivingApply: RECEIVING_APPLY, receipt: RECEIPT, receiptStuck: { status: 'error' }, receiptMail: RECEIPT_MAIL, receiptOutcomes: RECEIPT_OUTCOMES, receiptHeldDiscard: RECEIPT_HELD_DISCARD, receiptRetention: RECEIPT_RETENTION });
+        expect(await res.json()).toEqual({ success: true, ...RECONCILED, failed: 1, saleSweep: SALE_SWEEP, income: INCOME, expense: EXPENSE, programStock: PROGRAM_STOCK, inventoryEvents: INVENTORY_EVENTS, workflowEvents: WORKFLOW_EVENTS, receivingApply: RECEIVING_APPLY, receipt: RECEIPT, receiptStuck: { status: 'error' }, receiptMail: RECEIPT_MAIL, receiptOutcomes: RECEIPT_OUTCOMES, donorLetters: DONOR_LETTERS, receiptHeldDiscard: RECEIPT_HELD_DISCARD, receiptRetention: RECEIPT_RETENTION });
         expect(logged).toHaveBeenCalledWith('[reconcile] receipt stuck-upload sweep failed:', expect.any(Error));
         logged.mockRestore();
     });
@@ -271,7 +278,7 @@ describe('GET /api/cron/reconcile-shopify — expense catch-up step', () => {
         const res = await GET(req());
 
         expect(res.status).toBe(200);
-        expect(await res.json()).toMatchObject({ success: true, failed: 1, reconcile: { status: 'error' }, saleSweep: SALE_SWEEP, receiptOutcomes: RECEIPT_OUTCOMES, receiptHeldDiscard: RECEIPT_HELD_DISCARD, receiptRetention: RECEIPT_RETENTION });
+        expect(await res.json()).toMatchObject({ success: true, failed: 1, reconcile: { status: 'error' }, saleSweep: SALE_SWEEP, receiptOutcomes: RECEIPT_OUTCOMES, donorLetters: DONOR_LETTERS, receiptHeldDiscard: RECEIPT_HELD_DISCARD, receiptRetention: RECEIPT_RETENTION });
         expect(sweepOutcomeNotices).toHaveBeenCalledTimes(1);
         expect(prisma.cronRunLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ success: true, error: '1 item(s) failed' }) });
         expect(logged).toHaveBeenCalledWith('[reconcile] Shopify reconcile failed:', expect.any(Error));

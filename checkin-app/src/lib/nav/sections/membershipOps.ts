@@ -29,7 +29,6 @@ export const MEMBERSHIP_OPS: NavSection = {
     { name: "Households", href: "/membership-ops/households", icon: "🏠", visible: isMembershipOpsAdmin },
     { name: "Volunteer Families", href: "/membership-ops/volunteer-memberships", icon: "🙋", visible: isMembershipOpsAdmin },
     { name: "Applications", href: "/membership-ops/applications", icon: "📋", visible: isMembershipOpsAdmin },
-    { name: "Applications with no year", href: "/membership-ops/applications-with-no-year", icon: "📅", visible: anyRole(MEMBERSHIP_BOARD_ROLES) },
     { name: "Background-check Review", href: "/membership-ops/review", icon: "🔍", visible: canReviewMembership },
     { name: "Roles", href: "/membership-ops/roles", icon: "🔑", visible: isMembershipOpsAdmin },
   ],

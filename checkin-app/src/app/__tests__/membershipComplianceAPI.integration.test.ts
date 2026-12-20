@@ -20,6 +20,8 @@ import { liveMembershipYear } from '@/lib/membership/renewal';
 import { membershipYearStart } from '@/lib/programYear';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
+import { testMembershipYear } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -28,6 +30,7 @@ jest.mock('next-auth/next', () => ({
 const TAG = 'compliance-api-test';
 const RECHECK_MONTHS = 12;
 const BOUNDARY = new Date('2000-06-01');
+const FIXTURE_YEAR = testMembershipYear(BOUNDARY);
 const DAY = 86_400_000;
 
 function get() {
@@ -39,7 +42,7 @@ function get() {
 /** Household with one lead person; optional lastBackgroundCheck on the lead. */
 async function makeHousehold(slug: string, lastBackgroundCheck: Date | null) {
     const household = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
-    const person = await prisma.person.create({
+    const person = await fixtureClient.person.create({
         data: {
             email: `${slug}-${TAG}@example.com`,
             name: `${slug} lead`,
@@ -68,8 +71,8 @@ describe('membership compliance report', () => {
         const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const hhIds = hhs.map(h => h.id);
         const ms = await prisma.orgMembership.findMany({ where: { householdId: { in: hhIds } }, select: { id: true } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { OR: [{ orgMembershipId: { in: ms.map(m => m.id) } }, { subjectPerson: { householdId: { in: hhIds } } }] } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: hhIds } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { OR: [{ orgMembershipId: { in: ms.map(m => m.id) } }, { subjectPerson: { householdId: { in: hhIds } } }] } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
         await prisma.person.deleteMany({ where: { OR: [{ email: { contains: TAG } }, { householdId: { in: hhIds } }] } });
         await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
     };
@@ -85,24 +88,24 @@ describe('membership compliance report', () => {
             update: { bgRecheckMonths: RECHECK_MONTHS, orgMembershipYearBoundary: BOUNDARY },
         });
 
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, household: { create: { name: `${TAG} board` } } },
         });
         boardId = board.id;
 
         // ACTIVE + lead check 5 years old → STALE_BG.
         staleId = await makeHousehold('stale', new Date('2021-01-01'));
-        await fixtureClient.orgMembership.create({ data: { householdId: staleId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: staleId, status: 'ACTIVE' } });
 
         // ACTIVE + lead check today → fresh, must NOT appear.
         freshId = await makeHousehold('fresh', new Date());
-        await fixtureClient.orgMembership.create({ data: { householdId: freshId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: freshId, status: 'ACTIVE' } });
 
         // ACTIVE, lead check today, but a second adult's check review is rejected → STALE_BG
         // (the household no longer qualifies) and the adult is listed as disputed.
         disputedHhId = await makeHousehold('disputed', new Date());
-        await fixtureClient.orgMembership.create({ data: { householdId: disputedHhId, status: 'ACTIVE' } });
-        const spouse = await prisma.person.create({ data: { email: `spouse-${TAG}@example.com`, name: 'Disputed spouse', householdId: disputedHhId } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: disputedHhId, status: 'ACTIVE' } });
+        const spouse = await fixtureClient.person.create({ data: { email: `spouse-${TAG}@example.com`, name: 'Disputed spouse', householdId: disputedHhId } });
         disputedPersonId = spouse.id;
         await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'BLOCKED', subjectPersonId: spouse.id, bgConsentAt: new Date() } });
 
@@ -112,21 +115,21 @@ describe('membership compliance report', () => {
         const validFrom = new Date(membershipYearStart(BOUNDARY, liveYear));
         validFrom.setUTCMonth(validFrom.getUTCMonth() - RECHECK_MONTHS);
         paidId = await makeHousehold('paid', new Date(validFrom.getTime() + 30 * DAY));
-        const paidMembership = await fixtureClient.orgMembership.create({ data: { householdId: paidId, status: 'ACTIVE' } });
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: paidMembership.id, kind: 'INITIAL', status: 'ACTIVE', appliesToYear: liveYear } });
-        const second = await prisma.person.create({ data: { email: `second-${TAG}@example.com`, name: 'Second lead', householdId: paidId, dateOfBirth: new Date('1980-01-01') } });
+        const paidMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: paidId, status: 'ACTIVE' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: paidMembership.id, kind: 'INITIAL', membershipYear: liveYear, status: 'ACTIVE', appliesToYear: liveYear } });
+        const second = await fixtureClient.person.create({ data: { email: `second-${TAG}@example.com`, name: 'Second lead', householdId: paidId, dateOfBirth: new Date('1980-01-01') } });
         await prisma.person.update({ where: { id: second.id }, data: { isHouseholdLead: true } });
         secondLeadId = second.id;
 
         // REVOKED membership.
         revokedId = await makeHousehold('revoked', new Date());
-        await fixtureClient.orgMembership.create({ data: { householdId: revokedId, status: 'REVOKED' } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: revokedId, status: 'REVOKED' } });
 
         // Process parked at PENDING_BG_CLEARANCE.
         stuckId = await makeHousehold('stuck', new Date());
-        const stuckMembership = await fixtureClient.orgMembership.create({ data: { householdId: stuckId, status: 'NONE' } });
+        const stuckMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: stuckId, status: 'NONE' } });
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: stuckMembership.id, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE' },
+            data: { orgMembershipId: stuckMembership.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, status: 'PENDING_BG_CLEARANCE' },
         });
     });
 

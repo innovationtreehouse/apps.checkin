@@ -3,6 +3,7 @@ import fcntl
 import os
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -54,7 +55,7 @@ INSTALL_FAKES = {
 esac
 """,
     "install": 'echo "install $*" >>"$FAKE/log"\n',
-    "chown": "",
+    "chown": 'echo "chown $*" >>"$FAKE/log"\n',
 }
 
 
@@ -119,6 +120,7 @@ class HostLayerCase(unittest.TestCase):
             "KIOSK_URGENT_TAG=kiosk-urgent\n"
             f'KIOSK_HEALTH_CMD="{health}"\n'
             "KIOSK_HEALTH_TIMEOUT=9\n"
+            "KIOSK_UID=1000\n"
         ))
 
     def set_hour(self, hour):
@@ -468,7 +470,31 @@ class InstallTest(HostLayerCase):
         os.makedirs(os.path.dirname(self.autostart))
 
     def run_install(self):
-        return subprocess.run([INSTALL, "kiosk"], env=self.env(), capture_output=True, text=True)
+        env = dict(self.env(), KIOSK_KEY=self.key)
+        return subprocess.run([INSTALL, "kiosk"], env=env, capture_output=True, text=True)
+
+    @property
+    def key(self):
+        return os.path.join(self.fake, "client.key")
+
+    def test_install_makes_the_key_readable_only_by_the_container_user(self):
+        self.write(self.fake, "client.key", "seed")
+        os.chmod(self.key, 0o644)
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"chown 1000 {self.key}", self.log())
+        self.assertEqual(stat.S_IMODE(os.stat(self.key).st_mode), 0o600)
+
+    def test_install_without_a_key_prints_the_commands_to_run(self):
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"run: chown 1000 {self.key} && chmod 600 {self.key}", result.stdout)
+        self.assertFalse(any(self.key in line for line in self.log() if line.startswith("chown")))
+
+    def test_service_gives_the_key_to_the_container_user_before_start(self):
+        with open(os.path.join(HERE, "host", "kiosk-client.service")) as f:
+            self.assertIn("ExecStartPre=/bin/chown ${KIOSK_UID} /etc/kiosk/client.key\n"
+                          "ExecStartPre=/bin/chmod go-rwx /etc/kiosk/client.key\n", f.read())
 
     def test_install_turns_on_ntp_and_survives_a_rerun(self):
         for _ in range(2):
@@ -484,6 +510,27 @@ class InstallTest(HostLayerCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("install systemd-timesyncd, then run: timedatectl set-ntp true", result.stderr)
         self.assertIn("Installed.", result.stdout)
+
+
+class GenerateKeysTest(unittest.TestCase):
+    def run_generate(self, cwd):
+        return subprocess.run([sys.executable, os.path.join(HERE, "generate_keys.py")],
+                              cwd=cwd, capture_output=True, text=True)
+
+    def test_key_is_created_owner_only_and_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key = os.path.join(tmp, "client.key")
+            result = self.run_generate(tmp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(stat.S_IMODE(os.stat(key).st_mode), 0o600)
+            with open(key, "rb") as f:
+                seed = f.read()
+            self.assertEqual(len(seed), 32)
+            result = self.run_generate(tmp)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("refusing to overwrite", result.stderr)
+            with open(key, "rb") as f:
+                self.assertEqual(f.read(), seed)
 
 
 if __name__ == "__main__":

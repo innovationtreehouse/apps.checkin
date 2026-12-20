@@ -9,6 +9,7 @@
 import { GET } from '@/app/api/system-status/audit-log/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -39,19 +40,19 @@ describe('Admin Audit API Integration Tests', () => {
         });
 
         // Create Admin
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-audit-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         adminId = admin.id;
 
         // Create Common User
-        const commonUser = await prisma.person.create({
+        const commonUser = await fixtureClient.person.create({
             data: { email: 'common-audit-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
         });
         commonId = commonUser.id;
 
         // Create a board member (no sysadmin flag) — they answer for what is logged here.
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: 'board-audit-api-test@example.com', name: 'Board', isBoardMember: true, household: { create: { name: "Test HH" } } }
         });
         boardId = board.id;

@@ -26,30 +26,27 @@ RUN apt-get update -y && apt-get install -y --no-install-recommends openssl && r
 
 # Manifests + lockfile first for a cache-friendly `npm ci` layer. ALL workspace
 # manifests are copied (npm needs the full workspace graph to validate the lockfile)
-# but only the three workspaces s-read needs are installed below.
+# but only the two workspaces s-read needs are installed below.
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY checkin-app/package.json checkin-app/
 COPY s-read-function/package.json s-read-function/
 COPY s-replay-function/package.json s-replay-function/
-COPY monitoring-relay-function/package.json monitoring-relay-function/
-COPY monitoring-watchdog-function/package.json monitoring-watchdog-function/
 COPY packages/money/package.json packages/money/
-COPY packages/monitoring-db/package.json packages/monitoring-db/
 COPY packages/pg-kit/package.json packages/pg-kit/
 COPY packages/pg-test-harness/package.json packages/pg-test-harness/
 COPY packages/s-ingest-core/package.json packages/s-ingest-core/
 COPY packages/telemetry/package.json packages/telemetry/
 COPY packages/utils/package.json packages/utils/
 
-# Scoped install: s-read-function + the two DB packages it imports (their devDeps
-# carry the prisma CLI needed for generate + the migrate task's `db:deploy`).
-# --ignore-scripts: the DB packages' postinstall runs `prisma generate`, which can't
+# Scoped install: s-read-function + the DB package it imports (its devDeps carry
+# the prisma CLI needed for generate + the migrate task's `db:deploy`).
+# --ignore-scripts: the DB package's postinstall runs `prisma generate`, which can't
 # work in this manifests-only layer (no schema yet) — it runs explicitly below.
-RUN npm ci -w s-read-function -w @checkin/s-ingest-core -w @checkin/monitoring-db --ignore-scripts
+RUN npm ci -w s-read-function -w @checkin/s-ingest-core --ignore-scripts
 
 COPY packages/ packages/
 COPY s-read-function/ s-read-function/
-RUN npm run db:generate -w @checkin/s-ingest-core && npm run db:generate -w @checkin/monitoring-db
+RUN npm run db:generate -w @checkin/s-ingest-core
 
 # RDS TLS (same as checkin-app/Dockerfile): the pg driver verifies the server cert and
 # Amazon's RDS CA is not in the OS trust store — without this every query dies with

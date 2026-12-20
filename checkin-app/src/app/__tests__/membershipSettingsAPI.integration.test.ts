@@ -13,6 +13,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { variantSlotYears } from '@/lib/programYear';
 import { orgToday } from '@/lib/appSettings';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -37,7 +38,7 @@ describe('Membership settings + volunteer designations API', () => {
         const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const ids = hhs.map((h) => h.id);
         if (ids.length) {
-            await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
@@ -48,17 +49,17 @@ describe('Membership settings + volunteer designations API', () => {
         restoreBoardSettings = await snapshotBoardSettings();
         await wipe();
 
-        boardId = (await prisma.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } } })).id;
-        plainId = (await prisma.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', household: { create: { name: `Plain HH ${TAG}` } } } })).id;
+        boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } } })).id;
+        plainId = (await fixtureClient.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', household: { create: { name: `Plain HH ${TAG}` } } } })).id;
 
         // A full-price active member who has signed in, for the designation confirm flow.
         const fullMember = await fixtureClient.person.create({
-            data: { email: `fullmember-${TAG}@example.com`, name: 'Full', household: { create: { name: `Full HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE', isVolunteerFamily: false } } } } },
+            data: { email: `fullmember-${TAG}@example.com`, name: 'Full', household: { create: { name: `Full HH ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } } } },
         });
         await prisma.account.create({ data: { userId: fullMember.id, type: 'oauth', provider: 'google', providerAccountId: `${TAG}-${fullMember.id}` } });
         // A member of another household who has never signed in, holding an address before the Board designates it.
         await fixtureClient.person.create({
-            data: { email: `preclaimed-${TAG}@example.com`, name: 'Preclaim', household: { create: { name: `Preclaim HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE', isVolunteerFamily: false } } } } },
+            data: { email: `preclaimed-${TAG}@example.com`, name: 'Preclaim', household: { create: { name: `Preclaim HH ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } } } },
         });
     });
 
@@ -184,6 +185,8 @@ describe('Membership settings + volunteer designations API', () => {
         expect(delRes.status).toBe(200);
         const after = await prisma.volunteerDesignation.findUnique({ where: { id: designation.id } });
         expect(after).toBeNull();
+        const audit = await prisma.auditLog.findFirst({ where: { tableName: 'VolunteerDesignation', action: 'DELETE', affectedEntityId: designation.id, actorId: boardId } });
+        expect(audit?.oldData).toEqual({ email: `vol-${TAG}@example.com` });
     });
 
     it("shows an existing member's household and sets isVolunteerFamily only on confirm", async () => {

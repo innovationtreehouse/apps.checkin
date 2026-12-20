@@ -6,12 +6,13 @@
  * expense via anyRejected.
  */
 import { describe, it, expect } from "vitest";
-import { createActor } from "xstate";
+import { route } from "@checkin/lifecycle";
 import { capitalThresholdsUnset, classifyCapital, isTerminalApproval, anyRejected } from "../../lib/expense-rules";
 import { DEFAULT_EXPENSE_SETTINGS } from "../../services/settingsService";
 import { unitCosts, unitsOf } from "../../lib/capital-register";
 import { bookedLineCents } from "../../qb-write";
 import { expenseMachine } from "../../workflows/expense.machine";
+import { allApprovalsTerminal } from "../../workflows/expense.routing";
 
 const on = { capitalReviewEnabled: true, capitalTotalThresholdCents: 500_000, capitalLineItemThresholdCents: 250_000 };
 
@@ -35,11 +36,8 @@ describe("classifyCapital", () => {
     const hasCapital = classifyCapital(1, [1], settings);
     expect(hasCapital).toBe(true);
 
-    const actor = createActor(expenseMachine).start();
-    actor.send({ type: "FLOW_STARTED", allOwnersResolved: true });
-    actor.send({ type: "ALL_APPROVALS_TERMINAL", hasCapital, anyRejected: false });
-    expect(actor.getSnapshot().value).toBe("capital_review");
-    actor.stop();
+    const event = route(allApprovalsTerminal, "owner_approval", { hasCapital, anyRejected: false });
+    expect(expenseMachine.events[event].to).toBe("capital_review");
   });
 
   it("is not unset while review is off or both thresholds are set", () => {

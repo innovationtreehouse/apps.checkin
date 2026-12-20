@@ -23,6 +23,8 @@ import { activateByProcessId } from '@/lib/membership/payment';
 import { DEV_MOCK_SHOPIFY_WEBHOOK_SECRET } from '@/lib/config';
 import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { liveMembershipYear } from '@/lib/programYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
 
@@ -74,16 +76,16 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         // built from — seed it so the guard under test has something to match
         // line_items against.
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Webhook Test Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: PROGRAM_VARIANT_ID },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Webhook Test Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: PROGRAM_VARIANT_ID },
         });
         programId = program.id;
 
-        const a = await prisma.person.create({
+        const a = await fixtureClient.person.create({
             data: { name: 'Hook P1', email: `p1-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         p1 = a.id;
         h1 = a.householdId;
-        const b = await prisma.person.create({
+        const b = await fixtureClient.person.create({
             data: { name: 'Hook P2', email: `p2-${TAG}@example.com`, household: { connect: { id: h1 } } },
         });
         p2 = b.id;
@@ -114,14 +116,14 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         await prisma.membershipYearVariant.deleteMany({ where: { membershipYear: MEMBERSHIP_YEAR } });
         await prisma.integrationErrorLog.deleteMany({ where: { source: 'shopify-webhook' } });
         await prisma.paymentException.deleteMany({ where: { programId } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         await prisma.person.deleteMany({ where: { id: { in: [p1, p2] } } });
         await prisma.household.deleteMany({ where: { id: h1 } });
     });
 
     async function setPending(participantId: number) {
-        await prisma.programParticipant.upsert({
+        await fixtureClient.programParticipant.upsert({
             where: { programId_personId: { programId, personId: participantId } },
             update: { status: 'PENDING', pendingSince: new Date() },
             create: { programId, personId: participantId, status: 'PENDING', pendingSince: new Date() },
@@ -208,7 +210,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
 
     it('acknowledges (200) and enrolls nobody when the participant is not enrolled, raising UNCLAIMED_SEATS', async () => {
         // p1 has no programParticipant row (withdrawn or expired before paying).
-        await prisma.programParticipant.deleteMany({ where: { programId, personId: p1 } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId, personId: p1 } });
         const body = programPayload(String(p1));
         const res = await POST(webhookReq(body, sign(body)));
         expect(res.status).toBe(200);
@@ -289,7 +291,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         beforeEach(clearExceptions);
         afterEach(clearExceptions);
         // Each case starts with nobody enrolled: a row left holding order 555 would count as a seat that order spent.
-        beforeEach(() => prisma.programParticipant.deleteMany({ where: { programId } }));
+        beforeEach(() => fixtureClient.programParticipant.deleteMany({ where: { programId } }));
 
         const orderBody = (id: number, accountIds: string, quantity: number) => JSON.stringify({
             id,
@@ -301,7 +303,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
                 { name: 'CheckMeIn_Checkout_Sig', value: checkoutSig(programId, accountIds) },
             ],
         });
-        const setActive = (personId: number, shopifyOrderId: string | null) => prisma.programParticipant.upsert({
+        const setActive = (personId: number, shopifyOrderId: string | null) => fixtureClient.programParticipant.upsert({
             where: { programId_personId: { programId, personId } },
             update: { status: 'ACTIVE', pendingSince: null, shopifyOrderId },
             create: { programId, personId, status: 'ACTIVE', shopifyOrderId },
@@ -402,7 +404,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         });
 
         it('activates nobody and raises MIXED_HOUSEHOLDS when the order names children of two households', async () => {
-            const other = await prisma.person.create({
+            const other = await fixtureClient.person.create({
                 data: { name: 'Other HH Child', email: `other-hh-${TAG}@example.com`, household: { create: { name: 'Other HH' } } },
             });
             try {
@@ -420,7 +422,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
                 expect(await statusOf(other.id)).toBe('PENDING');
                 expect(await exceptionKinds()).toEqual(['MIXED_HOUSEHOLDS']);
             } finally {
-                await prisma.programParticipant.deleteMany({ where: { personId: other.id } });
+                await fixtureClient.programParticipant.deleteMany({ where: { personId: other.id } });
                 await prisma.person.delete({ where: { id: other.id } });
                 await prisma.household.delete({ where: { id: other.householdId } });
             }
@@ -430,7 +432,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             ['lacks the program variant', OTHER_VARIANT_ID, {}],
             ['was refunded', PROGRAM_VARIANT_ID, { financial_status: 'refunded' }],
         ])('raises nothing for an order that %s when nobody named is awaiting payment', async (_label, variantId, extra) => {
-            await prisma.programParticipant.upsert({
+            await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId, personId: p1 } },
                 update: { status: 'ACTIVE', pendingSince: null },
                 create: { programId, personId: p1, status: 'ACTIVE' },
@@ -492,11 +494,11 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         // their own. One order pays for one household, so an order naming two goes
         // to the board before any discount is judged.
         await setPending(p1);
-        const outsider = await prisma.person.create({
+        const outsider = await fixtureClient.person.create({
             data: { name: 'Settled Outsider', email: `outsider-${TAG}@example.com`, household: { create: { name: 'Settled HH' } } },
         });
         try {
-            await fixtureClient.orgMembership.create({ data: { householdId: outsider.householdId, status: 'ACTIVE' } });
+            await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: outsider.householdId, status: 'ACTIVE' } });
             const body = programPayload(`${p1},${outsider.id}`, PROGRAM_VARIANT_ID, [`PRG${programId}-ABCD1234`]);
             const res = await POST(webhookReq(body, sign(body)));
             expect(res.status).toBe(200);
@@ -508,7 +510,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             expect((await prisma.paymentException.findMany({ where: { shopifyOrderId: '555' } })).map((e) => e.kind)).toEqual(['MIXED_HOUSEHOLDS']);
         } finally {
             await prisma.paymentException.deleteMany({ where: { shopifyOrderId: '555' } });
-            await prisma.orgMembership.deleteMany({ where: { householdId: outsider.householdId } });
+            await deleteMembershipsWithDependents(fixtureClient, { householdId: outsider.householdId });
             await prisma.person.delete({ where: { id: outsider.id } });
             await prisma.household.delete({ where: { id: outsider.householdId } });
         }
@@ -518,7 +520,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         // The entitled half of the same judgement: the code is only evidence when the
         // paying family has no membership behind it.
         await setPending(p1);
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: h1, status: 'ACTIVE' } });
         const body = programPayload(String(p1), PROGRAM_VARIANT_ID, [`PRG${programId}-ABCD1234`]);
         try {
             const res = await POST(webhookReq(body, sign(body)));
@@ -530,7 +532,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             expect(row?.status).toBe('ACTIVE');
             expect(await prisma.paymentException.count({ where: { kind: 'DISCOUNT_UNAUTHORIZED', shopifyOrderId: '555' } })).toBe(0);
         } finally {
-            await prisma.orgMembership.delete({ where: { id: membership.id } });
+            await deleteMembershipsWithDependents(fixtureClient, { id: membership.id });
         }
     });
 
@@ -562,9 +564,9 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             const { appliesToYear: fixtureYear } = await prisma.program.findUniqueOrThrow({ where: { id: programId }, select: { appliesToYear: true } });
             await prisma.boardSettings.update({ where: { id: 1 }, data: { orgMembershipYearBoundary: BOUNDARY } });
             await prisma.program.update({ where: { id: programId }, data: { appliesToYear: liveYear } });
-            const membership = await fixtureClient.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
+            const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: h1, status: 'ACTIVE' } });
             await prisma.orgMembershipProcess.create({
-                data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'ACTIVE', appliesToYear: paidForYear, paidAt: new Date(), contractSignedAt: new Date(), bgClearedAt: new Date() },
+                data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: paidForYear, status: 'ACTIVE', appliesToYear: paidForYear, paidAt: new Date(), contractSignedAt: new Date(), bgClearedAt: new Date() },
             });
             try {
                 const body = programPayload(String(p1), PROGRAM_VARIANT_ID, [`PRG${programId}-ABCD1234`]);
@@ -575,8 +577,8 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
                 };
             } finally {
                 await prisma.paymentException.deleteMany({ where: { shopifyOrderId: '555' } });
-                await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: membership.id } });
-                await prisma.orgMembership.delete({ where: { id: membership.id } });
+                await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: membership.id } });
+                await deleteMembershipsWithDependents(fixtureClient, { id: membership.id });
                 await prisma.program.update({ where: { id: programId }, data: { appliesToYear: fixtureYear } });
             }
         }
@@ -592,7 +594,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
 
     it('activates with a member code minted for this household when it is fee-settled', async () => {
         await setPending(p1);
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: h1, status: 'ACTIVE' } });
         const body = programPayload(String(p1), PROGRAM_VARIANT_ID, [`PRG${programId}-H${h1}-ABCD1234`]);
         try {
             await POST(webhookReq(body, sign(body)));
@@ -600,13 +602,13 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             expect(row?.status).toBe('ACTIVE');
             expect(await prisma.paymentException.count({ where: { shopifyOrderId: '555' } })).toBe(0);
         } finally {
-            await prisma.orgMembership.delete({ where: { id: membership.id } });
+            await deleteMembershipsWithDependents(fixtureClient, { id: membership.id });
         }
     });
 
     it('flags DISCOUNT_UNAUTHORIZED when a settled household pays with a member code minted for another household', async () => {
         await setPending(p1);
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: h1, status: 'ACTIVE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: h1, status: 'ACTIVE' } });
         const body = programPayload(String(p1), PROGRAM_VARIANT_ID, [`PRG${programId}-H${h1 + 100000}-ABCD1234`]);
         try {
             await POST(webhookReq(body, sign(body)));
@@ -615,17 +617,17 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             expect((await prisma.paymentException.findMany({ where: { shopifyOrderId: '555' } })).map((e) => e.kind)).toEqual(['DISCOUNT_UNAUTHORIZED']);
         } finally {
             await prisma.paymentException.deleteMany({ where: { shopifyOrderId: '555' } });
-            await prisma.orgMembership.delete({ where: { id: membership.id } });
+            await deleteMembershipsWithDependents(fixtureClient, { id: membership.id });
         }
     });
 
     it('fails closed when the Program has no Shopify variant configured at all', async () => {
         // "Cannot verify" must mean "don't activate", not "trust the payload".
         const noVariantProgram = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Webhook Test No-Variant Program ${TAG}`, enrollmentStatus: 'OPEN' },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Webhook Test No-Variant Program ${TAG}`), enrollmentStatus: 'OPEN' },
         });
         try {
-            await prisma.programParticipant.create({
+            await fixtureClient.programParticipant.create({
                 data: { programId: noVariantProgram.id, personId: p1, status: 'PENDING', pendingSince: new Date() },
             });
             const body = JSON.stringify({
@@ -647,7 +649,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             expect(row?.status).toBe('PENDING');
             expect(row?.pendingSince).not.toBeNull();
         } finally {
-            await prisma.programParticipant.deleteMany({ where: { programId: noVariantProgram.id } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: noVariantProgram.id } });
             await prisma.program.delete({ where: { id: noVariantProgram.id } });
         }
     });
@@ -800,11 +802,11 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
 
         beforeAll(async () => {
             const program = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Webhook Single-Pool Test Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: SINGLE_VARIANT_ID },
+                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Webhook Single-Pool Test Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: SINGLE_VARIANT_ID },
             });
             singlePoolProgramId = program.id;
 
-            const a = await prisma.person.create({
+            const a = await fixtureClient.person.create({
                 data: { name: 'Single Pool P1', email: `sgp1-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
             });
             sgp1 = a.id;
@@ -812,7 +814,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         });
 
         afterAll(async () => {
-            await prisma.programParticipant.deleteMany({ where: { programId: singlePoolProgramId } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: singlePoolProgramId } });
             await prisma.program.delete({ where: { id: singlePoolProgramId } });
             await prisma.person.deleteMany({ where: { id: sgp1 } });
             await prisma.household.deleteMany({ where: { id: sgh1 } });
@@ -825,7 +827,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             process.env.CHECKIN_ENV = 'local';
             const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
             try {
-                await prisma.programParticipant.upsert({
+                await fixtureClient.programParticipant.upsert({
                     where: { programId_personId: { programId: singlePoolProgramId, personId: sgp1 } },
                     update: { status: 'PENDING', pendingSince: new Date() },
                     create: { programId: singlePoolProgramId, personId: sgp1, status: 'PENDING', pendingSince: new Date() },
@@ -868,7 +870,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             process.env.CHECKIN_ENV = 'local';
             const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
             try {
-                await prisma.programParticipant.upsert({
+                await fixtureClient.programParticipant.upsert({
                     where: { programId_personId: { programId: singlePoolProgramId, personId: sgp1 } },
                     update: { status: 'PENDING', pendingSince: new Date(), isPaymentPlanRequested: false, inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date() },
                     create: { programId: singlePoolProgramId, personId: sgp1, status: 'PENDING', pendingSince: new Date(), isPaymentPlanRequested: false, inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date() },

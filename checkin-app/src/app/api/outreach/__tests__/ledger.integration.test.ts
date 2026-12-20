@@ -23,6 +23,8 @@ import { dismissOutboxEmail, FAILED_STEP, retryOutboxEmail } from '@/lib/emailOu
 import { outreachOutboxKey } from '@/lib/outreach/outbox';
 import { retryProblem } from '@/lib/problems';
 import { notRenewingTargetYear } from '@/lib/membership/notRenewing';
+import { unfinishedSends, UNFINISHED_IDLE_MS } from '@/lib/outreach/unfinished';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn() }));
@@ -67,8 +69,8 @@ async function setBoundary(date: Date | null) {
 }
 
 async function makeMemberLead(label: string, email: string) {
-    const hh = await fixtureClient.household.create({ data: { name: `${label} ${TAG}`, orgMembership: { create: { status: 'ACTIVE' } } } });
-    await prisma.person.create({ data: { name: label, email, householdId: hh.id, isHouseholdLead: true } });
+    const hh = await fixtureClient.household.create({ data: { name: `${label} ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } });
+    await fixtureClient.person.create({ data: { name: label, email, householdId: hh.id, isHouseholdLead: true } });
     return hh;
 }
 
@@ -76,8 +78,8 @@ async function wipeHouseholds() {
     const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
     const ids = hhs.map((h) => h.id);
     if (ids.length) {
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: ids } } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { householdId: { in: ids } } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
     }
@@ -119,7 +121,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         // items land in the first batch). The board fixture is recreated below.
         await wipeHouseholds();
         const boardHh = await prisma.household.create({ data: { name: `Board ${TAG}` } });
-        boardId = (await prisma.person.create({ data: { name: 'Board', email: `boardperson-${TAG}@example.com`, householdId: boardHh.id, isBoardMember: true } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Board', email: `boardperson-${TAG}@example.com`, householdId: boardHh.id, isBoardMember: true } })).id;
         await setBoundary(BOUNDARY);
     });
 
@@ -222,6 +224,47 @@ describe('outreach ledger (send / process-batch / status)', () => {
         expect(finalStatus.inFlight).toBeNull();
         expect(finalStatus.lastCompleted.id).toBe(bulkSendId);
         expect(finalStatus.lastCompleted.counts.sent).toBeGreaterThanOrEqual(RECIPIENT_COUNT);
+    });
+
+    it('Resume on an older unfinished send drains that send, not a newer one', async () => {
+        const older = await makeMemberLead('Older', `older-${TAG}@example.com`);
+        const newer = await makeMemberLead('Newer', `newer-${TAG}@example.com`);
+        const lead = (hhId: number) => prisma.person.findFirstOrThrow({ where: { householdId: hhId } });
+        const [olderLead, newerLead] = [await lead(older.id), await lead(newer.id)];
+        const queuedSend = (p: { id: number; email: string | null }) =>
+            prisma.bulkSend.create({ data: { emailType: 'opening', audience: 'opening', senderId: boardId, items: { create: [{ personId: p.id, email: p.email ?? '', variant: 'renew', status: 'queued' }] } } });
+        const olderSend = await queuedSend(olderLead);
+        const newerSend = await queuedSend(newerLead);
+        asBoard(boardId);
+
+        const res = await PROCESS_BATCH(req('POST', { bulkSendId: olderSend.id }));
+        expect(await res.json()).toMatchObject({ bulkSendId: olderSend.id, processed: 1, remaining: 0 });
+        expect(delivered()).toEqual([`older-${TAG}@example.com`]);
+        expect((await prisma.bulkSend.findUniqueOrThrow({ where: { id: olderSend.id } })).completedAt).not.toBeNull();
+        expect(await prisma.bulkSendItem.count({ where: { bulkSendId: newerSend.id, status: 'queued' } })).toBe(1);
+    });
+
+    it('reminds the Board of an idle unfinished send, and not of an active or finished one', async () => {
+        for (let i = 0; i < 45; i++) await makeMemberLead(`Idle${i}`, `idle${i}-${TAG}@example.com`);
+        asBoard(boardId);
+        const created = await (await SEND(req('POST', { emailType: 'opening' }))).json();
+        const bulkSendId = created.bulkSend.id;
+        const total = await prisma.bulkSendItem.count({ where: { bulkSendId } });
+        const first = await (await PROCESS_BATCH(req('POST', { bulkSendId }))).json();
+        expect(first.remaining).toBeGreaterThan(0);
+
+        const now = new Date();
+        expect(await unfinishedSends(now)).toBeNull();
+
+        const later = new Date(now.getTime() + UNFINISHED_IDLE_MS + 60_000);
+        expect(await unfinishedSends(later)).toEqual({ left: first.remaining, total });
+
+        let remaining = first.remaining;
+        for (let guard = 0; remaining > 0 && guard < 5; guard++) {
+            remaining = (await (await PROCESS_BATCH(req('POST', { bulkSendId }))).json()).remaining;
+        }
+        expect(remaining).toBe(0);
+        expect(await unfinishedSends(later)).toBeNull();
     });
 
     it('a failed send is a stuck item, retried once from the Problems list and never sent again by the drain', async () => {
@@ -426,7 +469,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
 
         // A join item left by a send queued before this rule, for a household with no membership.
         const legacyHh = await prisma.household.create({ data: { name: `LegacyJoin ${TAG}` } });
-        const legacyPerson = await prisma.person.create({ data: { name: 'Legacy', email: `legacyjoin-${TAG}@example.com`, householdId: legacyHh.id, isHouseholdLead: true } });
+        const legacyPerson = await fixtureClient.person.create({ data: { name: 'Legacy', email: `legacyjoin-${TAG}@example.com`, householdId: legacyHh.id, isHouseholdLead: true } });
         const legacyItem = await prisma.bulkSendItem.create({
             data: { bulkSendId, personId: legacyPerson.id, email: `legacyjoin-${TAG}@example.com`, variant: 'join', status: 'queued' },
         });
@@ -471,7 +514,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         await prisma.orgMembership.update({ where: { householdId: noted.id }, data: { notRenewingYear: year } });
         const renewedMembership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: renewed.id } });
         await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: renewedMembership.id, kind: 'RENEWAL', status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: year },
+            data: { orgMembershipId: renewedMembership.id, kind: 'RENEWAL', membershipYear: year, status: 'ACTIVE', stageEnteredAt: new Date(), appliesToYear: year },
         });
         await prisma.person.updateMany({ where: { householdId: unled.id }, data: { isHouseholdLead: false } });
 

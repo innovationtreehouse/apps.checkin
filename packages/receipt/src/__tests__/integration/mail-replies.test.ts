@@ -3,12 +3,15 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { db, getPrisma } from "../../db";
 import type { MailAcknowledgement, MailboxReader, MailMessage, MailPart, ReceiptConfig } from "../../contract";
 import { MailMessageGone, noticeMessageId } from "../../contract";
-import { MAIL_CAP, MAIL_HELD_CEILING, readMailbox } from "../../services/mailIntake";
+import { MAIL_CAP, MAIL_HELD_CEILING } from "../../services/mailIntake";
 import { mailQueueService } from "../../services/mailQueueService";
 import { replyKey, sendMailReplies } from "../../services/mailReplies";
 import { describeDb } from "../helpers/db";
 import { HistoryMailbox } from "../helpers/mailHistory";
+import { runMail } from "../helpers/mailRun";
 import { toRaw } from "../helpers/mime";
+import { DAY_MS } from "../../lib/limits";
+import { rawMailRetentionDays } from "../../runtime";
 import { actAs, ALICE, BOB, clearAll, configure, FINANCE, okOcr, TEST_ORG_ID } from "../helpers/setup";
 
 const GOOGLE_PASS = "mx.google.com; dkim=pass header.i=@example.org; spf=pass; dmarc=pass header.from=example.org";
@@ -52,6 +55,8 @@ function send(id: string, { from = "alice@example.org", auth = GOOGLE_PASS, head
 }
 
 const b64 = (text: string) => Buffer.from(text).toString("base64url");
+const pdf = (name: string): MailPart => ({ mimeType: "application/pdf", filename: `${name}.pdf`, body: { data: b64(`%PDF-1.4 ${name} ${Date.now()}`), size: 30 } });
+const GOOD_PDF = (): MailPart => ({ mimeType: "application/pdf", filename: "good.pdf", body: { data: b64(`%PDF-1.4 good ${Date.now()}`), size: 30 } });
 const NO_RECEIPT = { file: "your email", reason: "no_receipt" };
 const NO_AMOUNT = { file: "your email", reason: "no_amount" };
 /** Over the body size floor, with no amount in it. */
@@ -74,6 +79,11 @@ beforeEach(async () => {
   failSends = false;
   setup();
 });
+
+/** Ages a message's stored copy past retention, as if no pass finished it in time. */
+async function expireCopy(gmailMessageId: string): Promise<void> {
+  await db.receiptMailMessage.updateMany({ where: { gmailMessageId }, data: { capturedAt: new Date(Date.now() - (rawMailRetentionDays() + 1) * DAY_MS) } });
+}
 
 async function fillToCeiling(): Promise<void> {
   await db.receiptMailItem.createMany({
@@ -104,33 +114,90 @@ function setup(overrides: Partial<ReceiptConfig> = {}): void {
 describeDb("mailed receipt acknowledgements", () => {
   it("acknowledges a member's own receipt once, to them, across reruns", async () => {
     send("m1");
-    expect(await readMailbox()).toMatchObject({ receipts: 1, replied: 1 });
-    await readMailbox();
+    expect(await runMail()).toMatchObject({ receipts: 1, replied: 1 });
+    await runMail();
     const [receipt] = await db.receipt.findMany();
     expect(sent).toEqual([
-      expect.objectContaining({ to: "alice@example.org", mine: true, creditedName: "Alice Adams", senderAddress: "alice@example.org", receiptId: receipt.id }),
+      expect.objectContaining({ to: "alice@example.org", mine: true, creditedName: "Alice Adams", senderAddress: "alice@example.org", receiptIds: [receipt.id], unprocessed: false }),
     ]);
     expect(await db.receiptMailReply.count()).toBe(1);
   });
 
   it("sends nothing for held mail until finance assigns it, then tells the sender and the credited person apart", async () => {
     send("m1", { from: "helper@example.org" });
-    await readMailbox();
+    await runMail();
     expect(sent).toEqual([]);
 
     actAs(FINANCE);
     const [item] = await db.receiptMailItem.findMany();
     await mailQueueService.assign(item.id, { email: "bob@example.org" });
-    await readMailbox();
+    await runMail();
     expect(sent).toEqual([
       expect.objectContaining({ to: "helper@example.org", mine: false, creditedName: null }),
       expect.objectContaining({ to: "bob@example.org", mine: true, creditedName: "Bob Baker", senderAddress: "helper@example.org" }),
     ]);
   });
 
+  it("tells no credited person while a file of the message is held, then each once, listing their receipts", async () => {
+    mailWith("m1", [pdf("a"), pdf("b"), pdf("c")], { from: "helper@example.org" });
+    await runMail();
+    actAs(FINANCE);
+    const [a, b, c] = await db.receiptMailItem.findMany({ orderBy: { id: "asc" } });
+    await mailQueueService.assign(a.id, { email: "bob@example.org" });
+    await mailQueueService.assign(b.id, { email: "alice@example.org" });
+    await sendMailReplies();
+    expect(sent).toEqual([]);
+
+    await mailQueueService.assign(c.id, { email: "bob@example.org" });
+    await sendMailReplies();
+    await sendMailReplies();
+    const receiptOf = async (id: number) => (await db.receiptMailItem.findUniqueOrThrow({ where: { id } })).receiptId;
+    expect(sent).toEqual([
+      expect.objectContaining({ to: "helper@example.org", mine: false, creditedName: null }),
+      expect.objectContaining({ to: "bob@example.org", mine: true, creditedName: "Bob Baker", receiptIds: [await receiptOf(a.id), await receiptOf(c.id)] }),
+      expect.objectContaining({ to: "alice@example.org", mine: true, creditedName: "Alice Adams", receiptIds: [await receiptOf(b.id)] }),
+    ]);
+  });
+
+  it("gives a sender who is credited one email naming every receipt from the message", async () => {
+    mailWith("m1", [pdf("a"), pdf("b")]);
+    await runMail();
+    await runMail();
+    const receipts = await db.receiptMailItem.findMany({ orderBy: { id: "asc" }, select: { receiptId: true } });
+    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", mine: true, receiptIds: receipts.map((r) => r.receiptId) })]);
+  });
+
+  it("hands over again only the credited person whose copy failed", async () => {
+    mailWith("m1", [pdf("a"), pdf("b")], { from: "helper@example.org" });
+    await runMail();
+    actAs(FINANCE);
+    const [a, b] = await db.receiptMailItem.findMany({ orderBy: { id: "asc" } });
+    await mailQueueService.assign(a.id, { email: "alice@example.org" });
+    await mailQueueService.assign(b.id, { email: "bob@example.org" });
+    let bobFails = true;
+    configure({
+      replies: {
+        contactOf: async (id) => CONTACTS[id] ?? null,
+        post: async (ack, key) => {
+          sent.push(ack);
+          keys.push(key);
+          if (ack.to === "bob@example.org" && bobFails) throw new Error("outbox down");
+        },
+      },
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await sendMailReplies()).toEqual({ sent: 2, failed: 1 });
+    bobFails = false;
+    expect(await sendMailReplies()).toEqual({ sent: 1, failed: 0 });
+    await sendMailReplies();
+    expect(sent.map((x) => x.to)).toEqual(["helper@example.org", "alice@example.org", "bob@example.org", "bob@example.org"]);
+    expect(keys.slice(2)).toEqual([replyKey(`m1.credited.${BOB.id}`), replyKey(`m1.credited.${BOB.id}`)]);
+    expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ creditedSentTo: [ALICE.id, BOB.id], doneAt: expect.any(Date) });
+  });
+
   it("never mails a sender whose DMARC failed, but still tells the credited person", async () => {
     send("m1", { from: "alice@example.org", auth: GOOGLE_FAIL });
-    await readMailbox();
+    await runMail();
     actAs(FINANCE);
     const [item] = await db.receiptMailItem.findMany();
     await mailQueueService.assign(item.id, { email: "bob@example.org" });
@@ -140,7 +207,7 @@ describeDb("mailed receipt acknowledgements", () => {
 
   it("tells the person a forged From names, once finance credits the receipt to them", async () => {
     send("m1", { from: "alice@example.org", auth: GOOGLE_FAIL });
-    await readMailbox();
+    await runMail();
     actAs(FINANCE);
     const [item] = await db.receiptMailItem.findMany();
     await mailQueueService.assign(item.id, { email: "alice@example.org" });
@@ -152,7 +219,7 @@ describeDb("mailed receipt acknowledgements", () => {
     send("m1");
     send("m2", { from: "bob@example.org" });
     configure({ ocr: okOcr(), mailbox: reader, people: { submitterByEmail: async (a) => PEOPLE[a] ?? null } });
-    await readMailbox();
+    await runMail();
     let throwOnce = true;
     configure({
       replies: {
@@ -177,7 +244,7 @@ describeDb("mailed receipt acknowledgements", () => {
   it("gives an automated message no sender copy, and still tells the credited person", async () => {
     send("m1", { headers: [{ name: "Auto-Submitted", value: "auto-replied" }] });
     send("m2", { from: "helper@example.org", headers: [{ name: "Precedence", value: "bulk" }] });
-    await readMailbox();
+    await runMail();
     actAs(FINANCE);
     const held = await db.receiptMailItem.findFirstOrThrow({ where: { gmailMessageId: "m2" } });
     await mailQueueService.assign(held.id, { email: "bob@example.org" });
@@ -194,7 +261,7 @@ describeDb("mailed receipt acknowledgements", () => {
 
   it("sends nothing for a message whose file never becomes a receipt", async () => {
     send("m1", { from: "stranger@example.org" });
-    await readMailbox();
+    await runMail();
     actAs(FINANCE);
     const [item] = await db.receiptMailItem.findMany();
     await mailQueueService.discard(item.id, { reason: "not a receipt" });
@@ -214,7 +281,7 @@ describeDb("mailed receipt acknowledgements", () => {
         parts: ["a", "b"].map((n) => ({ mimeType: "application/pdf", filename: `${n}.pdf`, body: { data: data(n), size: 40 } })),
       },
     });
-    await readMailbox();
+    await runMail();
     actAs(FINANCE);
     const [first, second] = await db.receiptMailItem.findMany({ orderBy: { id: "asc" } });
     await mailQueueService.discard(first.id, { reason: "logo" });
@@ -226,11 +293,11 @@ describeDb("mailed receipt acknowledgements", () => {
 
   it("tells a verified sender why a file was refused, once across reruns, with no receipt", async () => {
     mailWith("m1", [{ mimeType: "application/pdf", filename: "x.pdf", body: { data: b64("not a pdf"), size: 9 } }]);
-    expect(await readMailbox()).toMatchObject({ rejected: 1, replied: 1 });
-    await readMailbox();
+    expect(await runMail()).toMatchObject({ rejected: 1, replied: 1 });
+    await runMail();
     await sendMailReplies();
     expect(sent).toEqual([
-      expect.objectContaining({ to: "alice@example.org", receiptId: null, refused: [{ file: "x.pdf", reason: "wrong_type" }] }),
+      expect.objectContaining({ to: "alice@example.org", receiptIds: [], refused: [{ file: "x.pdf", reason: "wrong_type" }] }),
     ]);
     expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ refusalSentAt: expect.any(Date), doneAt: expect.any(Date) });
   });
@@ -242,7 +309,7 @@ describeDb("mailed receipt acknowledgements", () => {
       { mimeType: "application/pdf", filename: "empty.pdf", body: { data: "", size: 0 } },
       { mimeType: "message/rfc822", filename: "fwd.eml", body: { attachmentId: "c", size: 100 } },
     ]);
-    await readMailbox();
+    await runMail();
     expect(sent).toHaveLength(1);
     expect(sent[0].refused).toEqual(
       expect.arrayContaining([
@@ -261,7 +328,7 @@ describeDb("mailed receipt acknowledgements", () => {
       { mimeType: "text/vcard", filename: "me.vcf", body: { attachmentId: "c", size: 100 } },
       { mimeType: "application/ms-tnef", filename: "winmail.dat", body: { attachmentId: "d", size: 100 } },
     ]);
-    await readMailbox();
+    await runMail();
     expect(sent.map((a) => a.refused)).toEqual([[NO_RECEIPT]]);
   });
 
@@ -271,25 +338,25 @@ describeDb("mailed receipt acknowledgements", () => {
       { mimeType: "text/plain", body: { data: b64("receipt for the lathe, total $5") } },
       { mimeType: "image/png", filename: "logo.png", headers: inline, body: { data: b64("logo"), size: 4 } },
     ]);
-    expect(await readMailbox()).toMatchObject({ receipts: 0, held: 0, replied: 1 });
-    await readMailbox();
+    expect(await runMail()).toMatchObject({ receipts: 0, held: 0, replied: 1 });
+    await runMail();
     await sendMailReplies();
-    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", receiptId: null, refused: [NO_RECEIPT] })]);
+    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", receiptIds: [], refused: [NO_RECEIPT] })]);
     expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ refusalSentAt: expect.any(Date), doneAt: expect.any(Date) });
   });
 
   it("tells a submitter once that a long text held no amount, and stores nothing", async () => {
     mailWith("m1", [{ mimeType: "text/plain", body: { data: b64(LONG_NOTE) } }]);
-    expect(await readMailbox()).toMatchObject({ receipts: 0, held: 0, replied: 1 });
-    await readMailbox();
+    expect(await runMail()).toMatchObject({ receipts: 0, held: 0, replied: 1 });
+    await runMail();
     await sendMailReplies();
-    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", receiptId: null, refused: [NO_AMOUNT] })]);
+    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", receiptIds: [], refused: [NO_AMOUNT] })]);
     expect(await db.receiptMailItem.count()).toBe(0);
   });
 
   it("tells an unknown sender nothing about a long text with no amount, which is held for finance", async () => {
     mailWith("m1", [{ mimeType: "text/plain", body: { data: b64(LONG_NOTE) } }], { from: "stranger@example.org" });
-    expect(await readMailbox()).toMatchObject({ held: 1 });
+    expect(await runMail()).toMatchObject({ held: 1 });
     await sendMailReplies();
     expect(sent).toEqual([]);
   });
@@ -298,7 +365,7 @@ describeDb("mailed receipt acknowledgements", () => {
     const empty = [{ mimeType: "text/plain", body: { data: b64("thanks, see you Tuesday") } }];
     mailWith("cc", empty, { headers: [{ name: "To", value: "bob@example.org" }, { name: "Cc", value: "receipts@example.org" }] });
     mailWith("reply", empty, { headers: [{ name: "To", value: "receipts@example.org" }, { name: "In-Reply-To", value: noticeMessageId("a1.refusalSentAt", "receipts@example.org") }] });
-    await readMailbox();
+    await runMail();
     await sendMailReplies();
     expect(sent).toEqual([]);
     expect(await db.receiptMailReply.count()).toBe(0);
@@ -308,9 +375,9 @@ describeDb("mailed receipt acknowledgements", () => {
   it("holds a submitter's long reply to its notice with no amount for finance, telling nobody, once", async () => {
     const reply = `Yes, that was a receipt, it was forty bucks for the lathe belts. ${LONG_NOTE}`;
     mailWith("reply", [{ mimeType: "text/plain", body: { data: b64(reply) } }], { headers: [{ name: "To", value: "receipts@example.org" }, { name: "In-Reply-To", value: noticeMessageId("a1.refusalSentAt", "receipts@example.org") }] });
-    expect(await readMailbox()).toMatchObject({ held: 1 });
+    expect(await runMail()).toMatchObject({ held: 1 });
     await db.receiptMailAtRisk.create({ data: { orgId: TEST_ORG_ID, gmailMessageId: "reply", receivedAt: new Date() } });
-    expect(await readMailbox()).toMatchObject({ held: 0 });
+    expect(await runMail()).toMatchObject({ held: 0 });
     await sendMailReplies();
     expect(sent).toEqual([]);
     expect(await db.receiptMailReply.count()).toBe(0);
@@ -321,7 +388,7 @@ describeDb("mailed receipt acknowledgements", () => {
 
   it("holds a submitter's long Cc-only copy with no amount for finance, telling nobody", async () => {
     mailWith("cc", [{ mimeType: "text/plain", body: { data: b64(LONG_NOTE) } }], { headers: [{ name: "To", value: "bob@example.org" }, { name: "Cc", value: "receipts@example.org" }] });
-    await readMailbox();
+    await runMail();
     await sendMailReplies();
     expect(sent).toEqual([]);
     expect(await db.receiptMailItem.findFirstOrThrow()).toMatchObject({ status: "held", holdReason: "side_copy" });
@@ -331,7 +398,7 @@ describeDb("mailed receipt acknowledgements", () => {
     mailWith("ooo", [{ mimeType: "text/plain", body: { data: b64(LONG_NOTE) } }], {
       headers: [{ name: "Auto-Submitted", value: "auto-replied" }, { name: "In-Reply-To", value: noticeMessageId("a1.refusalSentAt", "receipts@example.org") }],
     });
-    await readMailbox();
+    await runMail();
     expect(sent).toEqual([]);
     expect(await db.receiptMailItem.count()).toBe(0);
     expect(await db.receipt.count()).toBe(0);
@@ -339,14 +406,14 @@ describeDb("mailed receipt acknowledgements", () => {
 
   it("tells a sender who forwards a message with no receipt, though the forward keeps its In-Reply-To", async () => {
     mailWith("fwd", [{ mimeType: "text/plain", body: { data: b64("see below") } }], { headers: [{ name: "To", value: "receipts@example.org" }, { name: "In-Reply-To", value: "<a1@example.org>" }] });
-    await readMailbox();
+    await runMail();
     await sendMailReplies();
     expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", refused: [NO_RECEIPT], noticeId: "fwd.refusalSentAt" })]);
   });
 
   it("still tells a sender who mailed an alias of the receipt mailbox that no receipt was found", async () => {
     mailWith("alias", [{ mimeType: "text/plain", body: { data: b64("hello") } }], { headers: [{ name: "To", value: "expenses@example.org" }, { name: "Cc", value: "bob@example.org" }] });
-    await readMailbox();
+    await runMail();
     await sendMailReplies();
     expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", refused: [NO_RECEIPT] })]);
   });
@@ -356,7 +423,7 @@ describeDb("mailed receipt acknowledgements", () => {
     mailWith("forged", empty, { auth: GOOGLE_FAIL });
     mailWith("unknown", empty, { from: "stranger@example.org" });
     mailWith("auto", empty, { headers: [{ name: "Auto-Submitted", value: "auto-replied" }] });
-    await readMailbox();
+    await runMail();
     expect(sent).toEqual([]);
     expect(await db.receiptMailReply.count()).toBe(0);
   });
@@ -366,7 +433,7 @@ describeDb("mailed receipt acknowledgements", () => {
     mailWith("forged", refused, { auth: GOOGLE_FAIL });
     mailWith("unknown", refused, { from: "stranger@example.org" });
     mailWith("auto", refused, { headers: [{ name: "Auto-Submitted", value: "auto-replied" }] });
-    await readMailbox();
+    await runMail();
     expect(sent).toEqual([]);
     expect(await db.receiptMailReply.count()).toBe(0);
   });
@@ -384,33 +451,87 @@ describeDb("mailed receipt acknowledgements", () => {
       { mimeType: "application/pdf", filename: "good.pdf", body: { data: b64(`%PDF-1.4 good ${Date.now()}`), size: 30 } },
       { mimeType: "application/msword", filename: "r.doc", body: { attachmentId: "b", size: 100 } },
     ]);
-    await readMailbox();
-    await readMailbox();
+    await runMail();
+    await runMail();
     const [receipt] = await db.receipt.findMany();
     expect(sent).toEqual([
-      expect.objectContaining({ to: "alice@example.org", mine: true, receiptId: receipt.id, refused: [{ file: "r.doc", reason: "wrong_type" }] }),
+      expect.objectContaining({ to: "alice@example.org", mine: true, receiptIds: [receipt.id], refused: [{ file: "r.doc", reason: "wrong_type" }] }),
     ]);
   });
 
-  it("does not hold a refusal for a deferred file, and acknowledges when its receipt appears", async () => {
+  it("sends nothing while a file is deferred, then one reply naming its receipt and the refused file", async () => {
     setup({ limits: { mailUploadsPerPersonPerDay: 0 } });
     mailWith("m1", [
-      { mimeType: "application/pdf", filename: "good.pdf", body: { data: b64(`%PDF-1.4 good ${Date.now()}`), size: 30 } },
+      GOOD_PDF(),
       { mimeType: "application/msword", filename: "r.doc", body: { attachmentId: "b", size: 100 } },
     ]);
-    expect(await readMailbox()).toMatchObject({ overLimit: 1 });
-    expect(sent).toEqual([expect.objectContaining({ receiptId: null, refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
+    expect(await runMail()).toMatchObject({ overLimit: 1 });
+    expect(sent).toEqual([]);
 
     setup();
-    await readMailbox();
-    await readMailbox();
+    await runMail();
+    await runMail();
     const [receipt] = await db.receipt.findMany();
-    expect(sent).toHaveLength(2);
-    expect(sent[1]).toMatchObject({ receiptId: receipt.id, refused: [] });
+    expect(sent).toEqual([expect.objectContaining({ to: "alice@example.org", receiptIds: [receipt.id], refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
   });
 
-  it("still sends a refusal that arrives after the acknowledgement, on its own", async () => {
-    // m1's first file is the run's last receipt, so its acknowledgement goes out while its second file waits.
+  it("sends nothing while a file is held, then exactly one reply naming the receipt and the refused file", async () => {
+    setup({ limits: { mailUploadsPerPersonPerDay: 0 } });
+    mailWith("m1", [
+      GOOD_PDF(),
+      { mimeType: "application/msword", filename: "r.doc", body: { attachmentId: "b", size: 100 } },
+    ]);
+    await runMail();
+    // As a retry does once the sender is no longer a submitter.
+    await db.receiptMailItem.updateMany({ where: { status: "deferred" }, data: { status: "held", heldAt: new Date(), holdReason: "not_a_submitter" } });
+    await runMail();
+    expect(sent).toEqual([]);
+
+    actAs(FINANCE);
+    const item = await db.receiptMailItem.findFirstOrThrow({ where: { status: "held" } });
+    await mailQueueService.assign(item.id, { email: "alice@example.org" });
+    await sendMailReplies();
+    await sendMailReplies();
+    const [receipt] = await db.receipt.findMany();
+    expect(sent).toEqual([
+      expect.objectContaining({ to: "alice@example.org", mine: true, receiptIds: [receipt.id], refused: [{ file: "r.doc", reason: "wrong_type" }], noticeId: "m1.senderSentAt" }),
+    ]);
+    expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ senderSentAt: expect.any(Date), refusalSentAt: expect.any(Date), doneAt: expect.any(Date) });
+  });
+
+  it("tells the refused files once when a hand-over is abandoned at its deadline", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    setup({ limits: { mailUploadsPerPersonPerDay: 0 } });
+    mailWith("m1", [
+      GOOD_PDF(),
+      { mimeType: "application/msword", filename: "r.doc", body: { attachmentId: "b", size: 100 } },
+    ]);
+    await runMail();
+    setup({ replies: undefined });
+    await runMail();
+
+    // The outbox keeps the first hand-over under each key, as the host's does.
+    const outbox = new Map<string, MailAcknowledgement>();
+    let hang = true;
+    setup({
+      replies: {
+        contactOf: async (id) => CONTACTS[id] ?? null,
+        post: async (ack, key) => {
+          if (!outbox.has(key)) outbox.set(key, ack);
+          if (hang) return new Promise<void>(() => {});
+        },
+      },
+    });
+    expect(await sendMailReplies(Date.now() + 50)).toEqual({ sent: 0, failed: 1 });
+    hang = false;
+    expect(await sendMailReplies()).toEqual({ sent: 1, failed: 0 });
+    await sendMailReplies();
+    const [receipt] = await db.receipt.findMany();
+    expect([...outbox.values()]).toEqual([expect.objectContaining({ receiptIds: [receipt.id], refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
+  });
+
+  it("waits for a file put off by the cap, then names both receipts and the refused file in one reply", async () => {
+    // m1's first file is the run's last receipt, so its second file is put off to the next run.
     setup({ limits: { mailUploadsPerPersonPerDay: MAIL_CAP * 2 } });
     for (let i = 0; i < MAIL_CAP - 1; i++) send(`a${i}`);
     mailWith("m1", [
@@ -418,35 +539,70 @@ describeDb("mailed receipt acknowledgements", () => {
       { mimeType: "application/pdf", filename: "later.pdf", body: { data: b64(`%PDF-1.4 later ${Date.now()}`), size: 30 } },
       { mimeType: "application/msword", filename: "r.doc", body: { data: b64("PK"), size: 2 } },
     ]);
-    await readMailbox();
-    expect(sent.filter((a) => a.refused.length > 0)).toEqual([]);
-    const acknowledged = sent.length;
-    await readMailbox();
-    await readMailbox();
-    expect(sent.slice(acknowledged)).toEqual([expect.objectContaining({ to: "alice@example.org", receiptId: null, refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
+    await runMail();
+    const ofM1 = () => sent.filter((a) => a.noticeId.startsWith("m1."));
+    expect(ofM1()).toEqual([]);
+    await runMail();
+    await runMail();
+    const receipts = await db.receiptMailItem.findMany({ where: { gmailMessageId: "m1", receiptId: { not: null } }, orderBy: { id: "asc" }, select: { receiptId: true } });
+    expect(receipts).toHaveLength(2);
+    expect(ofM1()).toEqual([
+      expect.objectContaining({ to: "alice@example.org", receiptIds: receipts.map((r) => r.receiptId), refused: [{ file: "r.doc", reason: "wrong_type" }] }),
+    ]);
   });
 
-  it("does not write the refusals of a message with a file put off, until a pass finishes it", async () => {
+  it("names the receipt and says attachments weren't processed when the copy expires with a file unread", async () => {
+    setup({ limits: { mailUploadsPerPersonPerDay: MAIL_CAP * 2 } });
+    for (let i = 0; i < MAIL_CAP - 1; i++) send(`a${i}`);
+    mailWith("m1", [pdf("first"), pdf("later")]);
+    await runMail();
+    const ofM1 = () => sent.filter((a) => a.noticeId.startsWith("m1."));
+    expect(ofM1()).toEqual([]);
+
+    await expireCopy("m1");
+    await sendMailReplies();
+    await sendMailReplies();
+    const { receiptId } = await db.receiptMailItem.findFirstOrThrow({ where: { gmailMessageId: "m1" } });
+    expect(ofM1()).toEqual([expect.objectContaining({ to: "alice@example.org", mine: true, receiptIds: [receiptId], refused: [], unprocessed: true })]);
+  });
+
+  it("tells a sender whose message expired with nothing read only that, and what was refused", async () => {
+    setup({ limits: { mailUploadsPerPersonPerDay: MAIL_CAP * 2 } });
+    for (let i = 0; i < MAIL_CAP; i++) send(`a${i}`);
+    mailWith("m1", [pdf("only"), { mimeType: "application/msword", filename: "r.doc", body: { attachmentId: "b", size: 100 } }]);
+    await runMail();
+    const ofM1 = () => sent.filter((a) => a.noticeId.startsWith("m1."));
+    expect(ofM1()).toEqual([]);
+
+    await expireCopy("m1");
+    await sendMailReplies();
+    await sendMailReplies();
+    expect(ofM1()).toEqual([
+      expect.objectContaining({ to: "alice@example.org", receiptIds: [], refused: [{ file: "r.doc", reason: "wrong_type" }], unprocessed: true, noticeId: "m1.refusalSentAt" }),
+    ]);
+  });
+
+  it("sends no refusal for a message with a file put off, until a pass finishes it", async () => {
     setup({ limits: { mailUploadsPerPersonPerDay: MAIL_CAP * 2 } });
     for (let i = 0; i < MAIL_CAP; i++) send(`a${i}`);
     mailWith("m1", [
       { mimeType: "application/pdf", filename: "later.pdf", body: { data: b64(`%PDF-1.4 later ${Date.now()}`), size: 30 } },
       { mimeType: "application/msword", filename: "r.doc", body: { attachmentId: "b", size: 100 } },
     ]);
-    await readMailbox();
+    await runMail();
     expect(sent.filter((a) => a.refused.length > 0)).toEqual([]);
-    await readMailbox();
+    await runMail();
     expect(sent.filter((a) => a.refused.length > 0)).toEqual([expect.objectContaining({ refused: [{ file: "r.doc", reason: "wrong_type" }] })]);
   });
 
   it("hands over again a refusal notice whose hand-over failed, and stops once it succeeds", async () => {
     failSends = true;
     mailWith("m1", [{ mimeType: "application/msword", filename: "r.doc", body: { attachmentId: "b", size: 100 } }]);
-    await readMailbox();
+    await runMail();
     failSends = false;
     sent = [];
-    await readMailbox();
-    await readMailbox();
+    await runMail();
+    await runMail();
     expect(sent).toHaveLength(1);
   });
 
@@ -456,34 +612,37 @@ describeDb("mailed receipt acknowledgements", () => {
       { mimeType: "application/pdf", filename: "good.pdf", body: { data: b64(`%PDF-1.4 good ${Date.now()}`), size: 30 } },
       { mimeType: "application/msword", filename: "r.doc", body: { attachmentId: "b", size: 100 } },
     ]);
-    await readMailbox();
+    await runMail();
     actAs(FINANCE);
     const [item] = await db.receiptMailItem.findMany();
     await mailQueueService.discard(item.id, { reason: "not a receipt" });
     expect((await db.receiptMailReply.findFirstOrThrow()).doneAt).toBeNull();
   });
 
-  it("refuses a file finally at the held ceiling, tells the sender, and never reads it again", async () => {
+  it("at the held ceiling tells the sender nothing, and acknowledges the receipt the file becomes once the ceiling clears", async () => {
     setup({ limits: { mailUploadsPerPersonPerDay: 0 } });
     await fillToCeiling();
     send("m1");
-    expect(await readMailbox()).toMatchObject({ overCeiling: 1 });
-    expect(sent).toEqual([expect.objectContaining({ receiptId: null, refused: [{ file: "m1.pdf", reason: "ceiling" }] })]);
-    expect(await db.receiptMailItem.findFirstOrThrow({ where: { gmailMessageId: "m1" } })).toMatchObject({ status: "refused", fileBlob: null });
-    expect(await readMailbox()).toMatchObject({ overCeiling: 0, captured: 0 });
-    expect(sent).toHaveLength(1);
+    expect(await runMail()).toMatchObject({ overCeiling: 1, rejected: 0 });
+    expect(sent).toEqual([]);
+    expect(await db.receiptMailItem.count({ where: { gmailMessageId: "m1" } })).toBe(0);
+
+    await db.receiptMailItem.deleteMany({ where: { gmailMessageId: { startsWith: "old" } } });
+    setup();
+    expect(await runMail()).toMatchObject({ receipts: 1, overCeiling: 0 });
+    const [receipt] = await db.receipt.findMany();
+    expect(sent).toEqual([expect.objectContaining({ receiptIds: [receipt.id], refused: [] })]);
   });
 
-  it("still names a file refused at the ceiling when a later file's read failed on that pass", async () => {
-    setup({ limits: { mailUploadsPerPersonPerDay: 0 } });
-    await fillToCeiling();
+  it("still names a file refused at the sender cap when a later file's read failed on that pass", async () => {
+    setup({ limits: { mailWaitingPerSender: 0 } });
     const b = Buffer.from(`%PDF-1.4 b ${Date.now()}`);
     const bHash = createHash("sha256").update(b).digest("hex");
     mailWith("m1", [
       { mimeType: "application/pdf", filename: "a.pdf", body: { data: b64(`%PDF-1.4 a ${Date.now()}`), size: 30 } },
       { mimeType: "application/pdf", filename: "b.pdf", body: { data: b.toString("base64url"), size: b.length } },
     ]);
-    // b's ledger lookup fails on this pass, after a was refused at the ceiling.
+    // b's ledger lookup fails on this pass, after a was refused at the cap.
     const ledger = getPrisma().receiptMailItem;
     const findUnique = ledger.findUnique;
     const lookup = vi.spyOn(ledger, "findUnique").mockImplementation(function (this: typeof ledger, args) {
@@ -491,14 +650,15 @@ describeDb("mailed receipt acknowledgements", () => {
       return findUnique.call(this, args);
     });
     vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await readMailbox()).toMatchObject({ overCeiling: 1, failed: 1 });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await runMail()).toMatchObject({ rejected: 1, failed: 1 });
     expect(sent).toEqual([]);
 
     lookup.mockRestore();
     setup();
-    await readMailbox();
+    await runMail();
     const [receipt] = await db.receipt.findMany();
-    expect(sent).toEqual([expect.objectContaining({ receiptId: receipt.id, refused: [{ file: "a.pdf", reason: "ceiling" }] })]);
+    expect(sent).toEqual([expect.objectContaining({ receiptIds: [receipt.id], refused: [{ file: "a.pdf", reason: "sender_cap", waiting: 0 }] })]);
   });
 
   it("still names a stored refusal when every file of the message is already in the ledger", async () => {
@@ -512,14 +672,14 @@ describeDb("mailed receipt acknowledgements", () => {
     });
     // The pass that stored the refusal put a file off, so it left the message at risk.
     await db.receiptMailAtRisk.create({ data: { orgId: TEST_ORG_ID, gmailMessageId: "m1", receivedAt: new Date() } });
-    expect(await readMailbox()).toMatchObject({ skipped: 1 });
-    expect(sent).toEqual([expect.objectContaining({ receiptId: null, refused: [{ file: "a.pdf", reason: "ceiling" }] })]);
+    expect(await runMail()).toMatchObject({ skipped: 1 });
+    expect(sent).toEqual([expect.objectContaining({ receiptIds: [], refused: [{ file: "a.pdf", reason: "ceiling" }] })]);
   });
 
   it("hands a copy whose hand-over failed over again on every run, under the same key, until it succeeds", async () => {
     failSends = true;
     send("m1");
-    await readMailbox();
+    await runMail();
     for (let i = 0; i < 4; i++) await sendMailReplies();
     expect(sent).toHaveLength(5);
     expect(new Set(keys)).toEqual(new Set([replyKey("m1.senderSentAt")]));
@@ -534,7 +694,7 @@ describeDb("mailed receipt acknowledgements", () => {
 
   it("hands over again only the copy whose hand-over failed", async () => {
     send("m1", { from: "helper@example.org" });
-    await readMailbox();
+    await runMail();
     actAs(FINANCE);
     const [item] = await db.receiptMailItem.findMany();
     await mailQueueService.assign(item.id, { email: "bob@example.org" });
@@ -557,7 +717,7 @@ describeDb("mailed receipt acknowledgements", () => {
   it("never hands over a row claimed and unfinished, which was tried outside the outbox", async () => {
     send("m1");
     configure({ ocr: okOcr(), mailbox: reader, people: { submitterByEmail: async (a) => PEOPLE[a] ?? null } });
-    await readMailbox();
+    await runMail();
     await db.receiptMailReply.updateMany({ data: { claimedAt: new Date() } });
     configure({
       replies: {
@@ -572,7 +732,7 @@ describeDb("mailed receipt acknowledgements", () => {
   it("keeps acknowledgements waiting while the host's mail out is unbound", async () => {
     configure({ ocr: okOcr(), mailbox: reader, people: { submitterByEmail: async (a) => PEOPLE[a] ?? null } });
     send("m1");
-    expect(await readMailbox()).toMatchObject({ receipts: 1, replied: 0 });
+    expect(await runMail()).toMatchObject({ receipts: 1, replied: 0 });
     expect(await db.receiptMailReply.findFirstOrThrow()).toMatchObject({ doneAt: null });
   });
 });

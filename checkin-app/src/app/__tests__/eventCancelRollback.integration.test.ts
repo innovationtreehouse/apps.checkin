@@ -20,6 +20,7 @@ import { PATCH } from '@/app/api/events/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { TxClient } from "@/lib/db-client";
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -43,13 +44,13 @@ describe('PATCH /api/events/[id] cancel — transaction rollback on partial fail
     let adminHouseholdId: number;
 
     beforeAll(async () => {
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             data: { name: 'Cancel Attendee', email: `attendee-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         participantId = p.id;
         householdId = p.householdId;
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { name: 'Cancel Admin', email: `admin-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;

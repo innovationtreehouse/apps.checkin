@@ -8,17 +8,22 @@ import type { TxClient } from '@/lib/db-client';
 import type { OrgMembershipProcess } from '@/generated/prisma/client';
 import { settleAfterEvent } from '@/lib/membership/settleHouseholdBg';
 import { pickUpMissedSignature } from '@/lib/membership/external';
-import { reviewHouseholds } from '@/lib/membership/review';
+import { reviewHouseholds, throwIfMoved } from '@/lib/membership/review';
 import { hasHouseholdConflict } from '@/lib/conflictOfInterest';
+import { reviewHoldsRejection } from '@/lib/membership/checkStanding';
+import { refreshCheckGates } from '@/lib/membership/checkGate';
+import { lockAndFindDeniedHousehold } from '@/lib/membership/householdStatus';
 
 const tx = {
     $queryRaw: jest.fn(),
     boardSettings: { findUnique: jest.fn() },
     orgMembership: { findUnique: jest.fn() },
+    person: { findUnique: jest.fn() },
     orgMembershipProcess: { findFirst: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn() },
     auditLog: { create: jest.fn(), findFirst: jest.fn() },
 };
 
+jest.mock('@/lib/membership/paymentRows');
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
@@ -30,11 +35,15 @@ jest.mock('@/lib/membership/review', () => ({
     ...jest.requireActual('@/lib/membership/review'),
     applicantHousehold: jest.fn().mockResolvedValue(5),
     reviewHouseholds: jest.fn().mockResolvedValue([5]),
+    throwIfMoved: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
 jest.mock('@/lib/conflictOfInterest', () => ({ hasHouseholdConflict: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/membership/checkStanding', () => ({ reviewHoldsRejection: jest.fn().mockResolvedValue(false) }));
+jest.mock('@/lib/membership/checkGate', () => ({ refreshCheckGates: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/householdStatus', () => ({ lockAndFindDeniedHousehold: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/membership/external', () => ({
     advanceExternalIfComplete: jest.fn().mockResolvedValue(null),
     pickUpMissedSignature: jest.fn().mockResolvedValue(undefined),
@@ -42,6 +51,26 @@ jest.mock('@/lib/membership/external', () => ({
 
 const findUnique = jest.mocked(prisma.orgMembershipProcess.findUnique);
 jest.mocked(prisma.$transaction).mockImplementation(((cb: (t: typeof tx) => unknown) => cb(tx)) as unknown as typeof prisma.$transaction);
+
+/** The actor clears the bar on the read before the transaction, then has joined the household by the re-check under its lock. */
+function actorJoinsBeforeTheLock() {
+    jest.mocked(hasHouseholdConflict).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+}
+
+/** Whether a Household row was locked before the conflict check ran on the transaction client. */
+function householdLockedBeforeRecheck() {
+    const lock = tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.findIndex(([sql]) => String(sql).includes('"Household"'))];
+    const recheck = jest.mocked(hasHouseholdConflict).mock.calls.findIndex(([db]) => (db as unknown) === tx);
+    return lock !== undefined && recheck !== -1 && lock < jest.mocked(hasHouseholdConflict).mock.invocationCallOrder[recheck];
+}
+
+/** A check review whose subject (3) was in household 5 when read, and is in household 8 under the lock. */
+const movedReview = { kind: 'PERSON_BG', orgMembershipId: null, subjectPersonId: 3, requestedForHouseholdId: 7 } as const;
+function subjectMovesBeforeTheLock() {
+    jest.mocked(reviewHouseholds).mockResolvedValue([5, 7]);
+    jest.mocked(throwIfMoved).mockImplementationOnce(jest.requireActual('@/lib/membership/review').throwIfMoved);
+    tx.person.findUnique.mockResolvedValue({ householdId: 8 });
+}
 
 function row(over: Partial<OrgMembershipProcess>): OrgMembershipProcess {
     return { id: 1, kind: 'INITIAL', status: 'PENDING_PAYMENT', orgMembershipId: 9, subjectPersonId: null, paidAt: null, archivedFromStatus: null, ...over } as OrgMembershipProcess;
@@ -64,7 +93,10 @@ describe('closeHouseholdApplications', () => {
 
     it('a denial closes every unpaid application, BLOCKED included, from the step it held, and leaves a paid one open', async () => {
         await closeHouseholdApplications(client, [...open], personActor(2), 'deny');
-        const closed = tx.orgMembershipProcess.updateMany.mock.calls.map(([arg]) => arg);
+        const writes = tx.orgMembershipProcess.updateMany.mock.calls.map(([arg]) => arg);
+        const owed = writes.filter((c) => c.data.refundOwedAt);
+        expect(owed.map((c) => c.where.id)).toEqual([5]);
+        const closed = writes.filter((c) => c.data.status === 'ARCHIVED');
         expect(closed.map((c) => c.where.id)).toEqual([1, 2, 3, 4]);
         for (const c of closed) {
             expect(c.where.paidAt).toBeNull();
@@ -131,6 +163,17 @@ describe('archiveApplication (Close application)', () => {
         expect(tx.auditLog.create).not.toHaveBeenCalled();
     });
 
+    it('refuses an actor who joined the household after the first check, under the household lock, writing nothing', async () => {
+        findUnique.mockResolvedValue(row({ status: 'INTAKE' }));
+        tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+        actorJoinsBeforeTheLock();
+        await expect(archiveApplication(1, 2)).rejects.toMatchObject({ code: 'same_household_applicant' });
+        expect(householdLockedBeforeRecheck()).toBe(true);
+        expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+        expect(settleAfterEvent).not.toHaveBeenCalled();
+    });
+
     it('loses to a concurrent close of the same application: succeeds as a no-op, no second audit row', async () => {
         findUnique.mockResolvedValue(row({ status: 'PENDING_PAYMENT' }));
         tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 0 });
@@ -145,6 +188,7 @@ describe('archiveApplication (Close application)', () => {
         afterEach(() => {
             jest.mocked(reviewHouseholds).mockResolvedValue([5]);
             jest.mocked(hasHouseholdConflict).mockResolvedValue(false);
+            tx.person.findUnique.mockReset();
         });
 
         it('settles every household the review touches once the close commits, as Dismiss does', async () => {
@@ -157,12 +201,47 @@ describe('archiveApplication (Close application)', () => {
             expect(settleAfterEvent).toHaveBeenCalledWith(7, 'close', {}, { processId: 1 });
         });
 
+        it('locks the membership rows of every household it touches before their household rows, and refreshes their gates', async () => {
+            findUnique.mockResolvedValue(review);
+            jest.mocked(reviewHouseholds).mockResolvedValue([5, 7]);
+            tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+            await archiveApplication(1, 2);
+            expect(lockAndFindDeniedHousehold).toHaveBeenCalledWith(tx, [5, 7]);
+            const householdLock = tx.$queryRaw.mock.calls.findIndex(([sql]) => String(sql).includes('"Household"'));
+            expect(jest.mocked(lockAndFindDeniedHousehold).mock.invocationCallOrder[0]).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[householdLock]);
+            expect(refreshCheckGates).toHaveBeenCalledWith(tx, [5, 7]);
+        });
+
         it('refuses an actor in the household the review was requested for, not only the applicant household', async () => {
             findUnique.mockResolvedValue(review);
             jest.mocked(reviewHouseholds).mockResolvedValue([5, 7]);
             jest.mocked(hasHouseholdConflict).mockImplementation(async (_db, _actor, householdId) => householdId === 7);
             await expect(archiveApplication(1, 2)).rejects.toMatchObject({ code: 'same_household_applicant', message: expect.stringContaining('check review of someone in your own household') });
             expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+            expect(settleAfterEvent).not.toHaveBeenCalled();
+        });
+
+        it('refuses a review that came to hold a rejection after the read, re-checked under the process lock, writing nothing', async () => {
+            findUnique.mockResolvedValue(review);
+            jest.mocked(reviewHoldsRejection).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+            tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+            await expect(archiveApplication(1, 2)).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringContaining('still carries a rejection') });
+            const lock = tx.$queryRaw.mock.calls.findIndex(([sql]) => String(sql).includes('"OrgMembershipProcess"'));
+            expect(lock).not.toBe(-1);
+            expect(jest.mocked(reviewHoldsRejection)).toHaveBeenLastCalledWith(tx, 1);
+            expect(tx.$queryRaw.mock.invocationCallOrder[lock]).toBeLessThan(jest.mocked(reviewHoldsRejection).mock.invocationCallOrder[1]);
+            expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+            expect(tx.auditLog.create).not.toHaveBeenCalled();
+            expect(settleAfterEvent).not.toHaveBeenCalled();
+        });
+
+        it('refuses a review whose subject moved household before the lock, writing nothing', async () => {
+            findUnique.mockResolvedValue(row({ ...movedReview, status: 'PENDING_BG_REVIEW' }));
+            subjectMovesBeforeTheLock();
+            await expect(archiveApplication(1, 2)).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringContaining('changed while it was being reviewed') });
+            expect(tx.person.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 3 } }));
+            expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+            expect(tx.auditLog.create).not.toHaveBeenCalled();
             expect(settleAfterEvent).not.toHaveBeenCalled();
         });
     });
@@ -215,6 +294,35 @@ describe('unarchiveApplication (Reopen)', () => {
         expect(tx.orgMembershipProcess.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ status: 'BLOCKED', archivedFromStatus: null }),
         }));
+    });
+
+    it('refuses an actor who joined the household after the first check, under the household lock, writing nothing', async () => {
+        findUnique.mockResolvedValue(row({ status: 'ARCHIVED', archivedFromStatus: 'INTAKE' }));
+        tx.orgMembership.findUnique.mockResolvedValue({ status: 'NONE' });
+        tx.orgMembershipProcess.findFirst.mockResolvedValue(null);
+        tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+        actorJoinsBeforeTheLock();
+        await expect(unarchiveApplication(1, 2)).rejects.toMatchObject({ code: 'same_household_applicant' });
+        expect(householdLockedBeforeRecheck()).toBe(true);
+        expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+        expect(settleAfterEvent).not.toHaveBeenCalled();
+    });
+
+    it('refuses a review whose subject moved household before the lock, writing nothing', async () => {
+        findUnique.mockResolvedValue(row({ ...movedReview, status: 'ARCHIVED', archivedFromStatus: 'PENDING_BG_REVIEW' }));
+        tx.orgMembershipProcess.findFirst.mockResolvedValue(null);
+        tx.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+        subjectMovesBeforeTheLock();
+        try {
+            await expect(unarchiveApplication(1, 2)).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringContaining('changed while it was being reviewed') });
+        } finally {
+            jest.mocked(reviewHouseholds).mockResolvedValue([5]);
+            tx.person.findUnique.mockReset();
+        }
+        expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+        expect(settleAfterEvent).not.toHaveBeenCalled();
     });
 
     it('a denied household reopens nothing', async () => {
@@ -281,18 +389,18 @@ describe('unarchiveApplication (Reopen) within the membership year', () => {
     });
     afterEach(() => jest.useRealTimers());
 
-    const renewal = (createdAt: string) =>
-        row({ kind: 'RENEWAL', status: 'ARCHIVED', archivedFromStatus: 'PENDING_RENEWAL', createdAt: new Date(createdAt) });
+    const renewal = (membershipYear: number) =>
+        row({ kind: 'RENEWAL', status: 'ARCHIVED', archivedFromStatus: 'PENDING_RENEWAL', membershipYear });
 
     it('reopens inside the same year', async () => {
         at('2026-12-01T00:00:00.000Z');
-        findUnique.mockResolvedValue(renewal('2026-07-01T00:00:00.000Z'));
+        findUnique.mockResolvedValue(renewal(2026));
         await expect(unarchiveApplication(1, 2)).resolves.toEqual({ status: 'PENDING_RENEWAL' });
     });
 
     it("refuses once the next year's renewal window has opened", async () => {
         at('2027-06-02T00:00:00.000Z');
-        findUnique.mockResolvedValue(renewal('2026-07-01T00:00:00.000Z'));
+        findUnique.mockResolvedValue(renewal(2026));
         await expect(unarchiveApplication(1, 2)).rejects.toMatchObject({
             code: 'wrong_phase',
             message: "This application is for 2026-2027. The 2027-2028 renewal period has started, so it can't be reopened; use the new renewal.",
@@ -303,13 +411,13 @@ describe('unarchiveApplication (Reopen) within the membership year', () => {
     it('reopens as before when no boundary is configured', async () => {
         at('2027-06-02T00:00:00.000Z');
         tx.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: null });
-        findUnique.mockResolvedValue(renewal('2020-07-01T00:00:00.000Z'));
+        findUnique.mockResolvedValue(renewal(2020));
         await expect(unarchiveApplication(1, 2)).resolves.toEqual({ status: 'PENDING_RENEWAL' });
     });
 
-    it('dates an off-season joining application to the year live at its creation', async () => {
+    it("refuses a joining application once the next year's renewal window has opened", async () => {
         tx.orgMembership.findUnique.mockResolvedValue({ status: 'PENDING' });
-        findUnique.mockResolvedValue(row({ kind: 'INITIAL', status: 'ARCHIVED', archivedFromStatus: 'INTAKE', createdAt: new Date('2026-03-01T00:00:00.000Z') }));
+        findUnique.mockResolvedValue(row({ kind: 'INITIAL', status: 'ARCHIVED', archivedFromStatus: 'INTAKE', membershipYear: 2025 }));
 
         at('2026-05-31T12:00:00.000Z');
         await expect(unarchiveApplication(1, 2)).resolves.toEqual({ status: 'INTAKE' });
@@ -342,49 +450,6 @@ describe('unarchiveApplication (Reopen) within the membership year', () => {
             message: "This agreement is for 2025-2026, which has ended, so it can't be reopened.",
         });
         expect(tx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
-    });
-
-    describe('a paid row closed with no year', () => {
-        const paid = (over: Partial<OrgMembershipProcess>) => row({
-            kind: 'RENEWAL', status: 'ARCHIVED', archivedFromStatus: 'PENDING_BG_CLEARANCE',
-            createdAt: new Date('2026-06-05T00:00:00.000Z'), paidAt: new Date('2026-06-10T00:00:00.000Z'), appliesToYear: null, ...over,
-        });
-        const written = () => tx.orgMembershipProcess.updateMany.mock.calls[0][0].data;
-
-        it('reopens with the year its payment falls in, and audits it', async () => {
-            at('2026-12-01T00:00:00.000Z');
-            findUnique.mockResolvedValue(paid({}));
-            await unarchiveApplication(1, 2);
-            expect(written()).toMatchObject({ status: 'PENDING_BG_CLEARANCE', appliesToYear: 2026 });
-            expect(tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
-                data: expect.objectContaining({ newData: expect.objectContaining({ appliesToYear: 2026 }) }),
-            }));
-        });
-
-        it('places a payment before the window opens in the year before', async () => {
-            at('2026-12-01T00:00:00.000Z');
-            findUnique.mockResolvedValue(paid({ createdAt: new Date('2026-06-01T00:00:00.000Z'), paidAt: new Date('2026-05-31T00:00:00.000Z') }));
-            await unarchiveApplication(1, 2);
-            expect(written()).toMatchObject({ appliesToYear: 2025 });
-        });
-
-        it.each([
-            ['a recorded year', { appliesToYear: 2025 }],
-            ['no payment', { paidAt: null }],
-        ] as const)('leaves the year alone with %s', async (_label, over) => {
-            at('2026-12-01T00:00:00.000Z');
-            findUnique.mockResolvedValue(paid(over));
-            await unarchiveApplication(1, 2);
-            expect(written()).not.toHaveProperty('appliesToYear');
-        });
-
-        it('writes no year when no boundary is configured', async () => {
-            at('2026-12-01T00:00:00.000Z');
-            tx.boardSettings.findUnique.mockResolvedValue({ orgMembershipYearBoundary: null });
-            findUnique.mockResolvedValue(paid({}));
-            await unarchiveApplication(1, 2);
-            expect(written()).not.toHaveProperty('appliesToYear');
-        });
     });
 
     it('leaves per-person kinds alone', async () => {

@@ -92,6 +92,12 @@ export function settingsMisconfigBadge(counts: TodoCounts | null): NavBadge | nu
     : null;
 }
 
+/** Orange pill on the Outreach tab while a bulk email send sits unfinished; the panel offers Resume. */
+export function outreachUnfinishedBadge(counts: TodoCounts | null): NavBadge | null {
+  const o = counts?.outreach;
+  return o ? { count: o.left, color: 'orange', label: `A bulk email send is unfinished: ${o.left} of ${o.total} left` } : null;
+}
+
 /**
  * Red pill for programs that have a price but no matching Shopify variant — paid
  * enrollment silently can't check out (parent can't pay; the participant stays

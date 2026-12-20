@@ -10,6 +10,7 @@ import { api, useLoad } from "@/lib/api";
 import { SETTINGS_ADMIN_ROLES } from "@/lib/nav/sections/settings";
 import { isValidEmailHeader, parseEmailHeaderList } from "@/lib/emailHeader";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
+import { normalizeTaxIdNumber } from "@/lib/taxIdNumber";
 import { REGISTRY } from "@/lib/email-templates/registry";
 
 const ACK_MEMBERSHIP = REGISTRY["scholarship.ackMembership"];
@@ -23,6 +24,11 @@ interface Settings {
   sysadminEmailAddress: string | null;
   bgReviewerEmailAddress: string | null;
   financeContactEmail: string | null;
+  taxIdNumber: string | null;
+  financeAlertEmailBouncedAt: string | null;
+  boardEmailBouncedAt: string | null;
+  sysadminEmailBouncedAt: string | null;
+  bgReviewerEmailBouncedAt: string | null;
 }
 
 interface TemplateRow {
@@ -41,16 +47,25 @@ const HEADER_ERROR = 'Enter an email address or "Name <addr@domain>".';
 const ADDRESS_ERROR = "Enter one email address.";
 const REPLY_TO_ERROR = 'Enter one or more comma-separated addresses, each an email address or "Name <addr@domain>".';
 
-type FieldErrors = { from?: string; replyTo?: string; financeAlert?: string; boardAddress?: string; sysadminList?: string; bgReviewerList?: string; financeContact?: string };
+type FieldErrors = { from?: string; replyTo?: string; financeAlert?: string; boardAddress?: string; sysadminList?: string; bgReviewerList?: string; financeContact?: string; taxId?: string };
 
 const MUST_BE_SET = "Must be set.";
 
-/** A label with a "Not set" pill while the saved value is empty. */
-function labelWithPill(text: string, saved: string | undefined) {
+/**
+ * A label with a "Not set" pill while the saved value is empty. While the mail provider reports a
+ * list's address bounced, a "Bounced" pill and a control to confirm the address is fixed.
+ */
+function labelWithPill(text: string, saved: string | undefined, bounce?: { at: string | null; onSendAgain: () => void }) {
   return (
     <>
       {text}
       {!saved && <Badge ml="xs" size="sm" color="red" variant="light">Not set</Badge>}
+      {saved && bounce?.at && (
+        <>
+          <Badge ml="xs" size="sm" color="red" variant="light">Bounced</Badge>
+          <Button ml="xs" size="compact-xs" variant="light" type="button" onClick={bounce.onSendAgain}>Address is fixed, send again</Button>
+        </>
+      )}
     </>
   );
 }
@@ -68,6 +83,7 @@ export default function EmailSettingsPage() {
   const [sysadminList, setSysadminList] = useState("");
   const [bgReviewerList, setBgReviewerList] = useState("");
   const [financeContact, setFinanceContact] = useState("");
+  const [taxId, setTaxId] = useState("");
   const [ackSubject, setAckSubject] = useState("");
   const [ackMembershipBody, setAckMembershipBody] = useState("");
   const [ackProgramBody, setAckProgramBody] = useState("");
@@ -105,6 +121,7 @@ export default function EmailSettingsPage() {
     const sysadmins = sysadminList.trim();
     const reviewers = bgReviewerList.trim();
     const contact = financeContact.trim();
+    const ein = taxId.trim();
     const fe: FieldErrors = {};
     if (!locked && from && !isValidEmailHeader(from)) fe.from = HEADER_ERROR;
     if (!locked && replyTo && !parseEmailHeaderList(replyTo)) fe.replyTo = REPLY_TO_ERROR;
@@ -113,6 +130,7 @@ export default function EmailSettingsPage() {
     if (sysadmins && !isValidEmail(sysadmins)) fe.sysadminList = ADDRESS_ERROR;
     if (reviewers && !isValidEmail(reviewers)) fe.bgReviewerList = ADDRESS_ERROR;
     if (contact && !isValidEmail(contact)) fe.financeContact = ADDRESS_ERROR;
+    if (ein && !normalizeTaxIdNumber(ein)) fe.taxId = "Enter nine digits, as NN-NNNNNNN.";
     if (Object.keys(fe).length > 0) { setFieldErrors(fe); return; }
     setFieldErrors({});
     setSaving(true);
@@ -129,6 +147,7 @@ export default function EmailSettingsPage() {
           sysadminEmailAddress: sysadmins || null,
           bgReviewerEmailAddress: reviewers || null,
           financeContactEmail: contact || null,
+          taxIdNumber: ein || null,
           scholarshipAckSubject: ackSubject.trim() || null,
           scholarshipAckMembershipBody: ackMembershipBody.trim() || null,
           scholarshipAckProgramBody: ackProgramBody.trim() || null,
@@ -139,11 +158,21 @@ export default function EmailSettingsPage() {
       setEmailFrom(saved.emailFrom);
       setEmailReplyTo(saved.emailReplyTo);
       setInitial(saved);
+      void reloadSettings();
     } catch (e) { showError(errorMessage(e)); }
     finally { setSaving(false); }
   };
 
-  const current = { emailFrom, emailReplyTo, financeAlert, boardAddress, sysadminList, bgReviewerList, financeContact, ackSubject, ackMembershipBody, ackProgramBody };
+  /** Clears a list's bounced mark once a person confirms its saved address is fixed. */
+  const sendAgain = (field: string) => async () => {
+    try {
+      await api("/api/settings/email", { method: "PUT", body: JSON.stringify({ sendAgain: [field] }) });
+      showSuccess("New emails to this list will be sent. Emails already stuck stay on the Problems list until someone presses Retry there.");
+      void reloadSettings();
+    } catch (e) { showError(errorMessage(e)); }
+  };
+
+  const current = { emailFrom, emailReplyTo, financeAlert, boardAddress, sysadminList, bgReviewerList, financeContact, taxId, ackSubject, ackMembershipBody, ackProgramBody };
   const isDirty = !!initial && !shallowEqual(initial, current);
   useUnsavedGuard(isDirty);
   useSeedForm(data, isDirty, ({ settings, templates }) => {
@@ -155,6 +184,7 @@ export default function EmailSettingsPage() {
       sysadminList: settings.sysadminEmailAddress ?? "",
       bgReviewerList: settings.bgReviewerEmailAddress ?? "",
       financeContact: settings.financeContactEmail ?? "",
+      taxId: settings.taxIdNumber ?? "",
       ackSubject: savedPart(templates, "scholarship.ackMembership", "subject"),
       ackMembershipBody: savedPart(templates, "scholarship.ackMembership", "body"),
       ackProgramBody: savedPart(templates, "scholarship.ackProgram", "body"),
@@ -166,6 +196,7 @@ export default function EmailSettingsPage() {
     setSysadminList(snap.sysadminList);
     setBgReviewerList(snap.bgReviewerList);
     setFinanceContact(snap.financeContact);
+    setTaxId(snap.taxId);
     setAckSubject(snap.ackSubject);
     setAckMembershipBody(snap.ackMembershipBody);
     setAckProgramBody(snap.ackProgramBody);
@@ -240,7 +271,7 @@ export default function EmailSettingsPage() {
           <Title order={4} mt="xl" mb="xs">Recipients and message text</Title>
           <Stack gap="md">
             <TextInput
-              label={labelWithPill("Finance alert address", initial?.financeAlert)}
+              label={labelWithPill("Finance alert address", initial?.financeAlert, { at: data.settings.financeAlertEmailBouncedAt, onSendAgain: sendAgain("financeAlertEmailAddress") })}
               description={`Finance's group address, for finance and QuickBooks alerts and scholarship and payment-plan requests. ${MUST_BE_SET}`}
               placeholder="finance-alerts@example.com"
               w={440}
@@ -249,7 +280,7 @@ export default function EmailSettingsPage() {
               onChange={(e) => { setFinanceAlert(e.currentTarget.value); setFieldErrors((f) => ({ ...f, financeAlert: undefined })); }}
             />
             <TextInput
-              label={labelWithPill("Board address", initial?.boardAddress)}
+              label={labelWithPill("Board address", initial?.boardAddress, { at: data.settings.boardEmailBouncedAt, onSendAgain: sendAgain("boardEmailAddress") })}
               description={`The Board's group address, for Board alerts and digests. ${MUST_BE_SET}`}
               placeholder="board@example.com"
               w={440}
@@ -258,7 +289,7 @@ export default function EmailSettingsPage() {
               onChange={(e) => { setBoardAddress(e.currentTarget.value); setFieldErrors((f) => ({ ...f, boardAddress: undefined })); }}
             />
             <TextInput
-              label={labelWithPill("Sysadmin list", initial?.sysadminList)}
+              label={labelWithPill("Sysadmin list", initial?.sysadminList, { at: data.settings.sysadminEmailBouncedAt, onSendAgain: sendAgain("sysadminEmailAddress") })}
               description={`The sysadmins' group address, for the daily Problems email, Shopify failures and lifecycle drift. ${MUST_BE_SET}`}
               placeholder="sysadmins@example.com"
               w={440}
@@ -267,7 +298,7 @@ export default function EmailSettingsPage() {
               onChange={(e) => { setSysadminList(e.currentTarget.value); setFieldErrors((f) => ({ ...f, sysadminList: undefined })); }}
             />
             <TextInput
-              label={labelWithPill("Background-check reviewer list", initial?.bgReviewerList)}
+              label={labelWithPill("Background-check reviewer list", initial?.bgReviewerList, { at: data.settings.bgReviewerEmailBouncedAt, onSendAgain: sendAgain("bgReviewerEmailAddress") })}
               description={`The background-check reviewers' group address, for applications awaiting review. ${MUST_BE_SET}`}
               placeholder="bg-reviewers@example.com"
               w={440}
@@ -283,6 +314,15 @@ export default function EmailSettingsPage() {
               value={financeContact}
               error={fieldErrors.financeContact}
               onChange={(e) => { setFinanceContact(e.currentTarget.value); setFieldErrors((f) => ({ ...f, financeContact: undefined })); }}
+            />
+            <TextInput
+              label={labelWithPill("Org's EIN", initial?.taxId)}
+              description={`The Employer Identification Number stated in the thank-you letter for a gift of goods. No letter is sent until it is set. ${MUST_BE_SET}`}
+              placeholder="12-3456789"
+              w={440}
+              value={taxId}
+              error={fieldErrors.taxId}
+              onChange={(e) => { setTaxId(e.currentTarget.value); setFieldErrors((f) => ({ ...f, taxId: undefined })); }}
             />
             <TextInput
               label="Scholarship ACK subject"

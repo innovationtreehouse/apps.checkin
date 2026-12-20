@@ -1,10 +1,12 @@
 /** The daily retention steps: held mail nobody acts on is discarded, and files past retention are deleted from the store. */
+import type { ReceiptState } from "@checkin/receipt-types";
 import { randomUUID } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
 import { fileStore } from "../../runtime";
-import { AUTO_DISCARD_REASON, HELD_MAIL_DISCARD_AFTER_MS, RESTORE_WINDOW_MS, discardUnclaimedHeldMail, sweepExpiredFiles } from "../../services/retention";
-import { describeDb } from "../helpers/db";
+import { AUTO_DISCARD_REASON, RESTORE_WINDOW_MS, countHeldMailDueForDiscard, discardUnclaimedHeldMail, sweepExpiredFiles } from "../../services/retention";
+import { HELD_MAIL_DISCARD_AFTER_MS, MAIL_WARNING_MS } from "../../lib/mailWarnings";
+import { describeDb, unsealed } from "../helpers/db";
 import { ALICE, FINANCE, TEST_ORG_ID, actAs, clearAll, configure, storeFile, storedBytes } from "../helpers/setup";
 import { receiptService } from "../../services/receiptService";
 
@@ -12,14 +14,14 @@ const NOW = new Date("2034-01-01T00:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
 let seq = 0;
 
-async function receiptIn(state: string, opts: { receiptDate?: string; endedBy?: [action: string, at: Date]; orgId?: string } = {}): Promise<{ id: string; fileKey: string }> {
+async function receiptIn(state: ReceiptState, opts: { receiptDate?: string; endedBy?: [action: string, at: Date]; orgId?: string } = {}): Promise<{ id: string; fileKey: string }> {
   const id = randomUUID();
   const orgId = opts.orgId ?? TEST_ORG_ID;
   const fileKey = await storeFile(Buffer.from(`receipt ${++seq}`), id);
-  await db.receipt.create({
+  await unsealed().receipt.create({
     data: {
       id, orgId, uploadedByUserId: ALICE.id, fileKey, fileHash: randomUUID(), mimeType: "text/plain",
-      details: { create: { orgId, state, receiptDate: opts.receiptDate ?? null } },
+      details: { create: { orgId, state, stage: state, receiptDate: opts.receiptDate ?? null } },
     },
   });
   if (opts.endedBy) await db.receiptAuditLog.create({ data: { receiptId: id, action: opts.endedBy[0], changedAt: opts.endedBy[1] } });
@@ -84,6 +86,34 @@ describeDb("held-mail auto-discard", () => {
     expect(await discardUnclaimedHeldMail(NOW)).toEqual({ discarded: 1, failed: 1 });
     expect(await itemOf(old.id)).toEqual({ status: "discarded", fileKey: old.fileKey });
     vi.restoreAllMocks();
+  });
+});
+
+describeDb("held-mail discard warning", () => {
+  const heldDaysAgo = (days: number) => new Date(NOW.getTime() - days * DAY);
+  const warnFrom = (HELD_MAIL_DISCARD_AFTER_MS - MAIL_WARNING_MS) / DAY;
+
+  it("counts held items the daily run discards within the warning window, and none outside it", async () => {
+    await mailItem("held", heldDaysAgo(warnFrom + 1));
+    await mailItem("held", heldDaysAgo(warnFrom + 9), null);
+    await mailItem("held", heldDaysAgo(warnFrom - 1));
+
+    expect(await countHeldMailDueForDiscard(NOW)).toBe(2);
+  });
+
+  it("does not count items finance has already acted on, or deferred ones", async () => {
+    for (const status of ["assigned", "discarded", "refused", "deferred"]) await mailItem(status, heldDaysAgo(warnFrom + 5), heldDaysAgo(warnFrom + 5));
+
+    expect(await countHeldMailDueForDiscard(NOW)).toBe(0);
+  });
+
+  it("leaves the discard at 90 days as it is: a warned item stays held until then", async () => {
+    const warned = await mailItem("held", heldDaysAgo(warnFrom + 9));
+
+    expect(await countHeldMailDueForDiscard(NOW)).toBe(1);
+    expect(await discardUnclaimedHeldMail(NOW)).toEqual({ discarded: 0, failed: 0 });
+    expect((await itemOf(warned.id)).status).toBe("held");
+    expect(await discardUnclaimedHeldMail(new Date(NOW.getTime() + 2 * DAY))).toEqual({ discarded: 1, failed: 0 });
   });
 });
 

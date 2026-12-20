@@ -11,6 +11,8 @@
 import { findAssociatedEventAt, processVisitCheckout } from '@/lib/attendanceTransitions';
 import { MAX_VISIT_MS } from '@/lib/visitTimes';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 const TAG = 'attendance-transitions-test';
 const HOUR = 60 * 60 * 1000;
@@ -23,20 +25,20 @@ describe('attendanceTransitions', () => {
 
     beforeAll(async () => {
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `AT Program ${TAG}`, enrollmentStatus: 'OPEN' },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`AT Program ${TAG}`), enrollmentStatus: 'OPEN' },
         });
         programId = program.id;
 
-        const p = await prisma.person.create({
+        const p = await fixtureClient.person.create({
             data: { name: 'AT Enrolled', email: `enrolled-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         participantId = p.id;
         householdIds.push(p.householdId);
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId, personId: participantId, status: 'ACTIVE', pendingSince: null },
         });
 
-        const u = await prisma.person.create({
+        const u = await fixtureClient.person.create({
             data: { name: 'AT Unenrolled', email: `unenrolled-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         unenrolledId = u.id;
@@ -49,7 +51,7 @@ describe('attendanceTransitions', () => {
     });
 
     afterAll(async () => {
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         await prisma.person.deleteMany({ where: { id: { in: [participantId, unenrolledId] } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });

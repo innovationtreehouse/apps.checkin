@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "npm run db:generate -w @checkin/s-ingest-core && npm run db:generate -w @checkin/monitoring-db && tsc --noEmit && node ../scripts/bundle-function.mjs",
+    "build": "npm run db:generate -w @checkin/s-ingest-core && tsc --noEmit && node ../scripts/bundle-function.mjs",
     "typecheck": "tsc --noEmit",
     "ping": "node --env-file=.env --import tsx src/cli.ts ping",
     "read-orders": "node --env-file=.env --import tsx src/cli.ts read-orders",
@@ -18,7 +18,6 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1075.0",
-    "@checkin/monitoring-db": "*",
     "@checkin/s-ingest-core": "*",
     "zod": "^4.6.6"
   },

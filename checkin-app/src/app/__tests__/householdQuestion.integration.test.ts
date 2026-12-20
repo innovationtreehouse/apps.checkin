@@ -30,6 +30,7 @@ jest.mock('@/lib/config', () => {
 });
 
 import { authOptions } from '@/lib/auth-options';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 const adapter = authOptions.adapter as unknown as { linkAccount: (account: Record<string, unknown>) => Promise<unknown> };
 
@@ -46,7 +47,7 @@ const householdIds: number[] = [];
 
 async function household(status?: 'DENIED') {
     const h = await fixtureClient.household.create({
-        data: { name: `${TAG} household`, ...(status && { orgMembership: { create: { status } } }) },
+        data: { name: `${TAG} household`, ...(status && { orgMembership: { create: { memberSince: new Date("2026-01-01"), status } } }) },
     });
     householdIds.push(h.id);
     return h.id;
@@ -54,7 +55,7 @@ async function household(status?: 'DENIED') {
 
 const addPerson = (householdId: number, data: { dateOfBirth?: Date; isHouseholdLead?: boolean } = {}) => {
     seq += 1;
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: { email: `p${seq}-${TAG}@example.com`, name: 'Name the household typed', householdId, ...data },
     });
 };
@@ -91,7 +92,7 @@ afterAll(async () => {
     await prisma.personRole.deleteMany({ where: { personId: { in: ids } } });
     await prisma.account.deleteMany({ where: { userId: { in: ids } } });
     await prisma.person.deleteMany({ where: { id: { in: ids } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: households } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: households } });
     await prisma.household.deleteMany({ where: { id: { in: households } } });
 });
 

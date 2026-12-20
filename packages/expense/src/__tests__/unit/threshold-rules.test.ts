@@ -77,6 +77,11 @@ describe("financeCeilingCents", () => {
 });
 
 describe("QuickBooks settings", () => {
+  it("leaves the posting wait warning to finance in either direction", () => {
+    expect(boardOnlyChanges(DEFAULT_EXPENSE_SETTINGS, { qbWaitWarningDays: 30 })).toEqual([]);
+    expect(boardOnlyChanges(DEFAULT_EXPENSE_SETTINGS, { qbWaitWarningDays: 2 })).toEqual([]);
+  });
+
   it("leaves the match window to finance in either direction", () => {
     expect(boardOnlyChanges(DEFAULT_EXPENSE_SETTINGS, { qbMatchWindowDays: 14 })).toEqual([]);
     expect(boardOnlyChanges(DEFAULT_EXPENSE_SETTINGS, { qbMatchWindowDays: 3 })).toEqual([]);

@@ -16,7 +16,7 @@ import { UnsavedChangesProvider } from "@/components/UnsavedChangesProvider";
 import { notifications } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, setSession, setCheckinEnv, resetRtl } from "@/test-helpers/rtl";
 import { jsonBody } from "@/test-helpers/jsonBody";
-import { invalidateLoads } from "@checkin/component-ui";
+import { invalidateLoads, NETWORK_FAILURE_TEXT } from "@checkin/component-ui";
 import { settleAfter } from "@/test-helpers/settle";
 import MembershipPage from "../page";
 
@@ -1030,7 +1030,7 @@ describe("membership page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Sign your membership agreement/ }));
 
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Network error.", autoClose: false })));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: NETWORK_FAILURE_TEXT, autoClose: false })));
   });
 
   // ── startApplication failures ─────────────────────────────────────────────
@@ -1059,7 +1059,7 @@ describe("membership page", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Start application" }));
 
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Network error.", autoClose: false })));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: NETWORK_FAILURE_TEXT, autoClose: false })));
   });
 
   // ── save() failures + warnings branches ──────────────────────────────────
@@ -1115,7 +1115,7 @@ describe("membership page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save progress" }));
 
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Network error.", autoClose: false })));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: NETWORK_FAILURE_TEXT, autoClose: false })));
   });
 
   it("surfaces save warnings for parts of the update the server rejected", async () => {
@@ -1131,6 +1131,46 @@ describe("membership page", () => {
 
     expect(await screen.findByText("Second guardian limit reached.")).toBeInTheDocument();
     expect(screen.getByText("Saved — with a couple of things to know")).toBeInTheDocument();
+  });
+
+  it("warns the lead and asks for a new emergency contact when a save flags theirs", async () => {
+    setSession({ id: 1 });
+    const message = "Your emergency contact is now a household member, so your household has no valid emergency contact. Please add one.";
+    mockFetchJson({
+      "/api/membership/intake": {
+        state: state({ process: { id: 1, kind: "INITIAL", status: "INTAKE" } }),
+        rejections: [],
+        warning: { code: "EMERGENCY_CONTACT_CONFLICT", householdId: 3, conflictedContactIds: [31], hasValidContact: false, message },
+      },
+      "/api/membership": state({ process: { id: 1, kind: "INITIAL", status: "INTAKE" } }),
+    });
+    renderWithProviders(<MembershipPage />);
+    await screen.findByText("Your household");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save progress" }));
+
+    expect(await screen.findByText(`⚠️ ${message}`)).toBeInTheDocument();
+    expect(screen.getAllByText("Add an emergency contact who isn't in your household.")).toHaveLength(2);
+  });
+
+  it("warns without asking for a new contact when the household keeps a valid one", async () => {
+    setSession({ id: 1 });
+    const message = "An emergency contact is now also a household member and was marked invalid. Please review your emergency contacts.";
+    mockFetchJson({
+      "/api/membership/intake": {
+        state: state({ process: { id: 1, kind: "INITIAL", status: "INTAKE" } }),
+        rejections: [],
+        warning: { code: "EMERGENCY_CONTACT_CONFLICT", householdId: 3, conflictedContactIds: [32], hasValidContact: true, message },
+      },
+      "/api/membership": state({ process: { id: 1, kind: "INITIAL", status: "INTAKE" } }),
+    });
+    renderWithProviders(<MembershipPage />);
+    await screen.findByText("Your household");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save progress" }));
+
+    expect(await screen.findByText(`⚠️ ${message}`)).toBeInTheDocument();
+    expect(screen.queryByText("Add an emergency contact who isn't in your household.")).not.toBeInTheDocument();
   });
 
   it("clears warnings when a save response omits rejections", async () => {
@@ -1286,7 +1326,7 @@ describe("membership page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Submit & continue" }));
 
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Network error.", autoClose: false })));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: NETWORK_FAILURE_TEXT, autoClose: false })));
   });
 
   // ── renew() failures ──────────────────────────────────────────────────────
@@ -1317,7 +1357,7 @@ describe("membership page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Renew now" }));
 
-    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: "Network error.", autoClose: false })));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ color: "red", message: NETWORK_FAILURE_TEXT, autoClose: false })));
   });
 
   // ── hydrate() with a prefilled secondary parent + children ───────────────

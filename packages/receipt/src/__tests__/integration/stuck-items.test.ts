@@ -1,4 +1,5 @@
-/** The Problems list's read and retry ports: receipts stuck in the flow or on a failed push, timed by their first failure. */
+/** The Problems list's read and retry ports: receipts stuck in the flow, on a failed push or on a failed donor sync, timed by their first failure. */
+import type { ReceiptState } from "@checkin/receipt-types";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,15 +9,15 @@ import { db } from "../../db";
 import { PUSH_GRACE_MS, receiptRepo } from "../../repositories/receipt";
 import { receiptService } from "../../services/receiptService";
 import { READING_FAILURES_NOTICE_AT, STILL_STUCK, problemNotices, retryStuckItem, stuckItems } from "../../stuckItems";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn, unsealed } from "../helpers/db";
 import { ALICE, FINANCE, TEST_ORG_ID, actAs, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
-async function makeReceipt(state: string, opts: { orgId?: string; pushed?: boolean; firstFailedAt?: Date } = {}): Promise<string> {
+async function makeReceipt(state: ReceiptState, opts: { orgId?: string; pushed?: boolean; firstFailedAt?: Date } = {}): Promise<string> {
   const orgId = opts.orgId ?? TEST_ORG_ID;
   const id = randomUUID();
-  await db.receipt.create({
+  await unsealed().receipt.create({
     data: {
       id,
       orgId,
@@ -27,7 +28,7 @@ async function makeReceipt(state: string, opts: { orgId?: string; pushed?: boole
       pushedAt: opts.pushed ? new Date() : null,
       firstFailedAt: opts.firstFailedAt ?? null,
       lastError: opts.firstFailedAt ? "failure text" : null,
-      details: { create: { orgId, state } },
+      details: { create: { orgId, state, stage: state } },
     },
   });
   return id;
@@ -38,7 +39,7 @@ const failure = (id: string) => db.receipt.findUniqueOrThrow({ where: { id }, se
 beforeEach(async () => {
   await clearAll();
   ports = recordingPorts();
-  configure({ receiptSink: ports.receiptSink });
+  configure({ receiptSink: ports.receiptSink, donorSink: ports.donorSink });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -103,9 +104,26 @@ describeDb("stuckItems", () => {
     expect(ports.calls.pushes).toHaveLength(sent);
   });
 
+  it("a discarded in-kind receipt whose withdrawal failed is listed, and its retry sends the withdrawal", async () => {
+    const r = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptTotal: "1" }), isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } });
+    ports.fail.donor = true;
+    await receiptService.discard(r.id, "submitter");
+    const { firstFailedAt } = await failure(r.id);
+    expect(await stuckItems()).toEqual([{ id: r.id, step: "donor sync", href: `/receipts/${r.id}`, failedAt: firstFailedAt }]);
+    ports.fail.donor = false;
+
+    await retryStuckItem({ id: r.id, step: "donor sync" });
+
+    const withdrawal = { orgId: TEST_ORG_ID, receiptId: r.id, seq: 1 };
+    expect(ports.calls.withdrawals).toEqual([withdrawal, withdrawal]);
+    expect(await db.receipt.findUniqueOrThrow({ where: { id: r.id }, select: { donorSync: true } })).toEqual({ donorSync: "synced" });
+    expect(await failure(r.id)).toEqual({ firstFailedAt: null, lastError: null });
+    expect(await stuckItems()).toEqual([]);
+  });
+
   it("a flow retry reruns the checks, and the receipt leaves flow_error with its failure cleared", async () => {
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails() });
-    await db.receiptDetail.update({ where: { id: r.id }, data: { state: "flow_error" } });
+    await placeIn({ id: r.id }, "flow_error");
     await db.receipt.update({ where: { id: r.id }, data: { pushedAt: null, firstFailedAt: new Date(), lastError: "boom" } });
 
     await retryStuckItem({ id: r.id, step: "flow" });
@@ -283,5 +301,11 @@ describeDb("problemNotices: receipts waiting to be read", () => {
     const reading = await makeReceipt("auto_upload");
     await db.receiptDetail.update({ where: { id: reading }, data: { ocrQueuedAt: hoursAgo(80) } });
     expect(await problemNotices(now)).toEqual(["1 receipt waiting to be read, the oldest for 1 day"]);
+  });
+
+  it("shows no line while automatic reading is switched off", async () => {
+    await queued(hoursAgo(75));
+    await db.receiptOrgSettings.upsert({ where: { orgId: TEST_ORG_ID }, create: { orgId: TEST_ORG_ID, ocrEnabled: false }, update: { ocrEnabled: false } });
+    expect(await problemNotices(now)).toEqual([]);
   });
 });

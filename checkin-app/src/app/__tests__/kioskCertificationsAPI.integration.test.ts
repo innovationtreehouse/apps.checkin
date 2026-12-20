@@ -11,6 +11,8 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { getKioskPublicKeys, verifyKioskSignature } from '@/lib/verify-kiosk';
 import { NextRequest } from 'next/server';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { toolNameFields } from '@/lib/shop/toolName';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -59,14 +61,14 @@ describe('Kiosk Certifications API Integration Tests', () => {
         });
 
         // Setup mock database records
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'user-certifications-api-test@example.com', name: 'User Kiosk Test', household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
         testHouseholdId = user.householdId;
 
         const tool = await prisma.tool.create({
-            data: { name: 'Test CNC Router' }
+            data: toolNameFields('Test CNC Router')
         });
         toolId = tool.id;
 

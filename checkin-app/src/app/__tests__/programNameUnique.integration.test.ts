@@ -12,6 +12,7 @@ import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { createClaimantProduct, createShopifySingleVariantProgram } from '@/lib/shopify/products';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
@@ -50,10 +51,10 @@ describe('program name is unique per membership year', () => {
 
     beforeAll(async () => {
         restoreBoundary = await setMembershipYearBoundary();
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isDeclaredAdult: true, household: { create: { name: TAG } } },
         });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, household: { create: { name: TAG } } },
         });
         boardId = board.id;

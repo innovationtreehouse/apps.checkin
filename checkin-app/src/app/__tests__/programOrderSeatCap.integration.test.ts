@@ -7,6 +7,8 @@
  */
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -24,8 +26,8 @@ describe('an order seat activates one person', () => {
     let nextPerson = 0;
 
     async function pendingChild(): Promise<number> {
-        const p = await prisma.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } });
-        await prisma.programParticipant.create({ data: { programId, personId: p.id, status: 'PENDING', pendingSince: new Date() } });
+        const p = await fixtureClient.person.create({ data: { name: `Child ${TAG}`, email: `child-${nextPerson++}-${TAG}@example.com`, householdId } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: p.id, status: 'PENDING', pendingSince: new Date() } });
         return p.id;
     }
     const activeOn = (oid: string) => prisma.programParticipant.count({ where: { programId, shopifyOrderId: oid, status: 'ACTIVE' } });
@@ -33,13 +35,13 @@ describe('an order seat activates one person', () => {
     beforeAll(async () => {
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
         programId = (await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Program ${TAG}`, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT, maxParticipants: 10 },
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT, maxParticipants: 10 },
         })).id;
     });
 
     afterAll(async () => {
         await prisma.paymentException.deleteMany({ where: { shopifyOrderId: { startsWith: `${TAG}-` } } });
-        await prisma.programParticipant.deleteMany({ where: { programId } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         await prisma.person.deleteMany({ where: { householdId } });
         await prisma.household.delete({ where: { id: householdId } });
@@ -51,7 +53,7 @@ describe('an order seat activates one person', () => {
         const child = await pendingChild();
         const sibling = await pendingChild();
         // Another writer seats the sibling on the order after the webhook judged it.
-        await prisma.programParticipant.update({
+        await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId, personId: sibling } },
             data: { status: 'ACTIVE', shopifyOrderId: oid, pendingSince: null },
         });
@@ -83,12 +85,12 @@ describe('an order seat activates one person', () => {
         const oid = orderId('approved-between');
         const a = await pendingChild();
         const b = await pendingChild();
-        await prisma.programParticipant.updateMany({
+        await fixtureClient.programParticipant.updateMany({
             where: { programId, personId: { in: [a, b] } },
             data: { isPaymentPlanRequested: true, inventoryHeldAt: new Date() },
         });
         // The daily check judged one order paying for both while both were pending; then the Board approves a.
-        await prisma.programParticipant.update({
+        await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId, personId: a } },
             data: { status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, seatTakenWithoutSaleAt: new Date() },
         });

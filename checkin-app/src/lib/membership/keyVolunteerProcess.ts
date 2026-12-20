@@ -1,7 +1,9 @@
+import type { CloseReason } from "@/generated/prisma/client";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import type { AuditActor } from "@/lib/auditActor";
 import { fromWhere } from "@/lib/membership/lifecycle";
 import { agreementMinimum, currentAgreementVersion } from "@/lib/membership/agreementVersions";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 /**
  * The Key Volunteer Agreement (KVA) process rows: which version is current,
@@ -12,17 +14,17 @@ import { agreementMinimum, currentAgreementVersion } from "@/lib/membership/agre
 
 export const KVA_KIND = "KEY_VOLUNTEER_AGREEMENT" as const;
 
+/** The version a database with no adopted KVA (a freshly seeded local one) opens and counts at. */
+const KVA_VERSION_UNADOPTED = 2;
+
 /**
  * The adopted version and the minimum in force, which a Board raise without a new file
- * may have set. Before any version is adopted (a freshly seeded local database) both
- * fall back to the BoardSettings counter.
+ * may have set.
  */
 async function adoptedKva(db: DbClient): Promise<{ version: number; minimumVersion: number }> {
     const adopted = await currentAgreementVersion(db, "KEY_VOLUNTEER");
     if (adopted) return { version: adopted.version, minimumVersion: (await agreementMinimum(db, "KEY_VOLUNTEER")) ?? adopted.minimumVersion };
-    const settings = await db.boardSettings.findUnique({ where: { id: 1 }, select: { keyVolunteerAgreementVersion: true } });
-    const counter = settings?.keyVolunteerAgreementVersion ?? 1;
-    return { version: counter, minimumVersion: counter };
+    return { version: KVA_VERSION_UNADOPTED, minimumVersion: KVA_VERSION_UNADOPTED };
 }
 
 /** The current version: the one a new agreement opens at. */
@@ -79,6 +81,7 @@ export async function createKva(tx: TxClient, personId: number, version: number,
             agreementVersion: version,
         },
     });
+    await copySigningToRequests(tx, [created.id]);
     await tx.auditLog.create({
         data: {
             ...actor,
@@ -102,6 +105,7 @@ export async function archiveOpenKvas(
     where: { subjectPersonId?: number; agreementVersion?: { lt: number } },
     actor: AuditActor,
     reason: string,
+    closeReason: CloseReason,
 ): Promise<string[]> {
     const open = await tx.orgMembershipProcess.findMany({
         where: { kind: KVA_KIND, contractSignedAt: null, ...where, ...fromWhere("PENDING_EXTERNAL_ACTION") },
@@ -109,11 +113,13 @@ export async function archiveOpenKvas(
     });
     const requestIds: string[] = [];
     for (const process of open) {
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: process.id, contractSignedAt: null, ...fromWhere("PENDING_EXTERNAL_ACTION") },
-            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
         });
         if (count !== 1) continue;
+        await copySigningToRequests(tx, [process.id], closeReason);
         await tx.auditLog.create({
             data: {
                 ...actor,

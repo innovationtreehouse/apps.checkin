@@ -1,4 +1,4 @@
-import { db, type Db } from "../db";
+import { db, type Db, type Tx } from "../db";
 import { Prisma } from "../generated/prisma/client";
 import { day, describeKept, describeReceipt, REJECTED_AS_COPY } from "./describeReceipt";
 import { BODY_COPY_DISCARDED } from "./receipt-flow";
@@ -10,7 +10,7 @@ export type DuplicateMember = { id: string; state: string; label: string; copyOf
 export type DuplicateGroup = { members: DuplicateMember[]; dismissed: string[] };
 
 type Node = { id: string; state: string; uploadedAt: Date; pushedAt: Date | null };
-type Client = Db | Prisma.TransactionClient;
+type Client = Db | Tx;
 
 const isLive = (n: Pick<Node, "state">) => n.state !== "discarded";
 const byUpload = (a: Node, b: Node) => a.uploadedAt.getTime() - b.uploadedAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -26,13 +26,14 @@ const sameNumber = (column: NumberColumn) =>
 /**
  * Every receipt matching one of `ids` on any tier, in either direction, minus pairs a person
  * decided are different purchases. A mailed body discarded as a copy of its own message's
- * attachment matches nothing. Retailers compare case- and whitespace-folded on both sides, and
+ * attachment matches nothing, and one still waiting on its message (`settleMessage`) is not met
+ * from that message's other files. Retailers compare case- and whitespace-folded on both sides, and
  * order and receipt numbers as `foldedNumber`; an empty retailer, or a number empty once folded,
  * matches nothing.
  */
 async function matchesOf(client: Client, orgId: string, ids: string[]): Promise<Node[]> {
   return client.$queryRaw<Node[]>`
-    SELECT DISTINCT o.id, o.state, ro.uploaded_at AS "uploadedAt", ro.pushed_at AS "pushedAt"
+    SELECT DISTINCT o.id, o.stage::text AS state, ro.uploaded_at AS "uploadedAt", ro.pushed_at AS "pushedAt"
     FROM receipt_details d
     JOIN receipts r ON r.id = d.id
     JOIN receipt_details o ON o.org_id = d.org_id AND o.id <> d.id
@@ -51,6 +52,14 @@ async function matchesOf(client: Client, orgId: string, ids: string[]): Promise<
         )
       )
       AND NOT EXISTS (SELECT 1 FROM receipt_audit_log a WHERE a.receipt_id IN (d.id, o.id) AND a.action = ${BODY_COPY_DISCARDED})
+      AND NOT (
+        o.stage = 'uploaded' AND ro.mime_type = 'text/plain'
+        AND EXISTS (
+          SELECT 1 FROM receipt_mail_items mo
+          JOIN receipt_mail_items md ON md.org_id = mo.org_id AND md.gmail_message_id = mo.gmail_message_id
+          WHERE mo.receipt_id = o.id AND md.receipt_id = d.id
+        )
+      )
       AND NOT EXISTS (
         SELECT 1 FROM receipt_pair_decisions p
         WHERE p.kind = 'different' AND p.receipt_id = LEAST(d.id, o.id) AND p.other_receipt_id = GREATEST(d.id, o.id)
@@ -123,7 +132,7 @@ async function labels(client: Client, nodes: Node[]): Promise<Map<string, Omit<D
 /** The live receipts joined to `id` by matches, dismissals against it included: the whole group a queue row stands for. */
 export async function liveGroup(orgId: string, id: string, client: Client = db): Promise<Array<{ id: string; state: string }>> {
   const [start] = await client.$queryRaw<Node[]>`
-    SELECT d.id, d.state, r.uploaded_at AS "uploadedAt", r.pushed_at AS "pushedAt"
+    SELECT d.id, d.stage::text AS state, r.uploaded_at AS "uploadedAt", r.pushed_at AS "pushedAt"
     FROM receipt_details d JOIN receipts r ON r.id = d.id
     WHERE d.id = ${id} AND d.org_id = ${orgId}`;
   if (!start) return [];
@@ -138,7 +147,7 @@ export async function liveGroup(orgId: string, id: string, client: Client = db):
  */
 export async function duplicateGroup(orgId: string, id: string, client: Client = db): Promise<DuplicateGroup | null> {
   const [viewed] = await client.$queryRaw<Node[]>`
-    SELECT d.id, d.state, r.uploaded_at AS "uploadedAt", r.pushed_at AS "pushedAt"
+    SELECT d.id, d.stage::text AS state, r.uploaded_at AS "uploadedAt", r.pushed_at AS "pushedAt"
     FROM receipt_details d JOIN receipts r ON r.id = d.id
     WHERE d.id = ${id} AND d.org_id = ${orgId}`;
   if (!viewed) return null;

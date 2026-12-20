@@ -84,10 +84,10 @@ jest.mock('@/lib/prisma', () => {
 });
 
 describe('POST /api/programs — name', () => {
-    const post = (name: unknown) => POST(new Request('http://localhost/api/programs', {
+    const post = (name: unknown, extra: Record<string, unknown> = {}) => POST(new Request('http://localhost/api/programs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5 }),
+        body: JSON.stringify({ name, leadMentorId: 7, startAt: '2024-09-01', endAt: '2024-12-15', maxParticipants: 5, ...extra }),
     }) as unknown as import('next/server').NextRequest);
 
     beforeEach(() => {
@@ -181,6 +181,51 @@ describe('POST /api/programs — name', () => {
         }) as unknown as import('next/server').NextRequest);
         expect(res.status).toBe(200);
         expect((await res.json()).warning).toMatch(/reserved-seat product failed/);
+    });
+
+    it('reports the program created, with a warning, when saving its Shopify ids fails after the row committed', async () => {
+        const { createShopifySingleVariantProgram, createClaimantProduct } = jest.requireMock('@/lib/shopify/products');
+        createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
+        createClaimantProduct.mockResolvedValueOnce({ claimantShopifyProductId: 'c1', claimantShopifyVariantId: 'cv1' });
+        (prisma.program.update as jest.Mock).mockRejectedValueOnce(new Error('connection lost'));
+        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.program).toMatchObject({ id: 45 });
+        expect(body.warning).toMatch(/Program created.*Run Sync to Shopify/);
+        const { logBackendError } = jest.requireMock('@/lib/logger');
+        expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), expect.stringContaining('program 45'));
+        expect(JSON.stringify(logBackendError.mock.calls)).not.toMatch(/orphan/i);
+    });
+
+    it('sends the user to Link Status, not Sync to Shopify, when setting stock throws after the Shopify ids saved', async () => {
+        const { createShopifySingleVariantProgram, createClaimantProduct } = jest.requireMock('@/lib/shopify/products');
+        createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
+        createClaimantProduct.mockResolvedValueOnce({ claimantShopifyProductId: 'c1', claimantShopifyVariantId: 'cv1' });
+        (jest.requireMock('@/lib/shopify/stock').adjustProgramInventory as jest.Mock).mockRejectedValueOnce(new Error('store-closed read failed'));
+        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.program).toMatchObject({ id: 45, shopifyVariantId: 'v1' });
+        expect(body.warning).toMatch(/Link Status/);
+        expect(body.warning).not.toMatch(/Sync to Shopify/);
+    });
+
+    it('keeps the Sync to Shopify warning when the reserved-seat product failed and a later step throws', async () => {
+        const { createShopifySingleVariantProgram, createClaimantProduct } = jest.requireMock('@/lib/shopify/products');
+        createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
+        createClaimantProduct.mockResolvedValueOnce(null);
+        (jest.requireMock('@/lib/shopify/stock').adjustProgramInventory as jest.Mock).mockRejectedValueOnce(new Error('connection lost'));
+        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        expect(res.status).toBe(200);
+        expect((await res.json()).warning).toMatch(/Run Sync to Shopify/);
+    });
+
+    it('answers 500 when the program row fails to save', async () => {
+        mockProgramCreate.mockRejectedValueOnce(new Error('connection lost'));
+        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        expect(res.status).toBe(500);
+        expect((await res.json()).error).toBe('Failed to create program');
     });
 });
 

@@ -28,6 +28,8 @@ export const classifications = {
         donorFirstName: 'pii',
         donorLastName: 'pii',
         donorCompanyName: 'pii',
+        donorEmail: 'pii',
+        donorNoEmail: 'internal',
         donorSync: 'internal',
         donorSyncSeq: 'internal',
         pushedAt: 'internal',
@@ -48,6 +50,7 @@ export const classifications = {
         discountCents: 'internal',
         receiptTotalCents: 'internal',
         state: 'internal',
+        stage: 'internal',
         ocrStartedAt: 'internal',
         ocrQueuedAt: 'internal',
         duplicateFlaggedAt: 'internal',
@@ -134,6 +137,7 @@ export const classifications = {
         claimedAt: 'internal',
         senderSentAt: 'internal',
         creditedSentAt: 'internal',
+        creditedSentTo: 'internal',
         refusals: 'pii',
         refusalSentAt: 'internal',
         doneAt: 'internal',
@@ -193,7 +197,6 @@ export const classifications = {
         uploaderSentAt: 'internal',
         reimburseeSentAt: 'internal',
         doneAt: 'internal',
-        attempts: 'internal',
         firstFailedAt: 'internal',
         failureReason: 'internal',
         createdAt: 'internal',
@@ -258,7 +261,7 @@ export const relations = {
 } as const;
 
 export const marks = {
-    Receipt: ['uploadedByUserId', 'fileBlob', 'reimbursementFor', 'reimburseePersonId', 'donorFirstName', 'donorLastName', 'donorCompanyName'],
+    Receipt: ['uploadedByUserId', 'fileBlob', 'reimbursementFor', 'reimburseePersonId', 'donorFirstName', 'donorLastName', 'donorCompanyName', 'donorEmail'],
     ReceiptDetail: ['retailer', 'shippingCents', 'taxCents', 'discountCents', 'receiptTotalCents'],
     ReceiptFinanceReview: ['taxCents'],
     ReceiptLineItem: ['unitPriceCents', 'totalPriceCents'],

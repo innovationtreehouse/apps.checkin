@@ -17,6 +17,23 @@ datasource db {
   provider = "postgresql"
 }
 
+/// The expense machine's states, in its order.
+enum ExpenseState {
+  pending
+  assign_ownership
+  owner_approval
+  capital_review
+  set_depreciation_cycle
+  qb_pending
+  qb_on_hold
+  qb_error
+  qb_complete
+  qb_skipped
+  rejected
+
+  @@map("expense_state")
+}
+
 // The org's money thresholds and QuickBooks posting limits, one row per org. A missing row reads as the column defaults.
 model ExpenseOrgSettings {
   /// @sensitivity:internal
@@ -52,6 +69,9 @@ model ExpenseOrgSettings {
   qbMaxCreatesPerRun           Int    @default(25) @map("qb_max_creates_per_run")
   /// @sensitivity:internal
   qbMaxCreatesPerDay           Int    @default(50) @map("qb_max_creates_per_day")
+  // Days a record may wait to post to QuickBooks, in any lane, before finance is warned.
+  /// @sensitivity:internal
+  qbWaitWarningDays            Int    @default(7) @map("qb_wait_warning_days")
 
   @@map("org_settings")
 }
@@ -148,8 +168,12 @@ model Expense {
   reimburseePersonId Int?      @map("reimbursee_person_id")
   /// @sensitivity:internal
   submittedAt        DateTime  @map("submitted_at")
+  /// The expense machine's state. Its CHECK names the machine's states; `stage` takes its place over the next releases.
   /// @sensitivity:internal
   state              String    @default("pending")
+  /// The same state as an enum, written beside `state` until reads move onto it.
+  /// @sensitivity:internal
+  stage              ExpenseState?
   // Historical QB-linked backfill: already booked in QuickBooks. Owner re-signoff is auto-approved
   // and the QB posting step is skipped (lands terminal `qb_skipped`); capital review + depreciation
   // still run so the capital register is built.
@@ -193,6 +217,9 @@ model Expense {
   // up the app's own entry created since then before anything creates, matches or skips it.
   /// @sensitivity:internal
   qbCreateAttemptedAt DateTime? @map("qb_create_attempted_at")
+  // Timeouts, network errors and 5xx answers since the last post that did not fail; one is retried on the next run.
+  /// @sensitivity:internal
+  qbTransientFailures Int       @default(0) @map("qb_transient_failures")
   // Set only outside prod (seed, FINANCE toggle). Outside prod only test data posts to QuickBooks; prod never posts it.
   /// @sensitivity:internal
   isTestData         Boolean   @default(false) @map("is_test_data")
@@ -204,6 +231,9 @@ model Expense {
   boardAuthorizedByUserId       Int?      @map("board_authorized_by_user_id")
   /// @sensitivity:pii
   boardAuthorizedByUsername     String?   @map("board_authorized_by_username")
+  // The recorder's household when they recorded it, the recorder included; empty for one recorded before it was kept.
+  /// @sensitivity:pii
+  boardAuthorizedByHousehold    Int[]     @default([]) @map("board_authorized_by_household")
   /// @sensitivity:internal
   boardAuthorizedAt             DateTime? @map("board_authorized_at")
   // The Everyday amount check and the limits it used, frozen when the expense is created, or on
@@ -371,6 +401,9 @@ model LineItemOwnerApproval {
   decidedAt         DateTime? @map("decided_at")
   /// @sensitivity:pii
   decidedByUserId   Int?      @map("decided_by_user_id")
+  // The approver's household when they approved, the approver included; empty for an approval made before it was kept.
+  /// @sensitivity:pii
+  decidedByHousehold Int[]    @default([]) @map("decided_by_household")
   /// @sensitivity:personal
   notes             String?
   // Finance made the line's bucket final while settling an exception: no further exception is raised on it.
@@ -470,9 +503,9 @@ model ExpenseOutcomeNotice {
   // Set once every owed copy is handed to the email outbox, or at creation when nothing is owed.
   /// @sensitivity:internal
   doneAt           DateTime? @map("done_at")
-  // Read and written by nothing.
+  // Unused column awaiting its drop. Hidden from the client so no code reads or writes it before the column goes.
   /// @sensitivity:internal
-  attempts         Int       @default(0)
+  attempts         Int       @default(0) @ignore
   // Set by the first hand-over to the email outbox that failed; an unfinished row with it set is stuck until a person retries it.
   /// @sensitivity:internal
   firstFailedAt    DateTime? @map("first_failed_at")
@@ -793,6 +826,9 @@ model ExpenseLineSignoff {
   signerUserId   Int      @map("signer_user_id")
   /// @sensitivity:pii
   signerUsername String?  @map("signer_username")
+  // The signer's household when they signed, the signer included; empty for a seat signed before it was kept.
+  /// @sensitivity:pii
+  signerHousehold Int[]   @default([]) @map("signer_household")
   /// @sensitivity:internal
   signedAt       DateTime @default(now()) @map("signed_at")
 

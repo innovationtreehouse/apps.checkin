@@ -4,7 +4,7 @@
 const tryBuildQuickBooks = jest.fn();
 jest.mock("@/lib/quickbooks/client", () => ({ tryBuildQuickBooks }));
 const listQuickBooksAccounts = jest.fn();
-jest.mock("@/lib/finance/booksMap", () => ({ listQuickBooksAccounts }));
+jest.mock("@/lib/finance/quickBooksLists", () => ({ listQuickBooksAccounts }));
 // The libraries' root entries pull in their generated Prisma clients, which the jest env does not build.
 const expensePicks = jest.fn();
 jest.mock("@checkin/expense", () => ({ misTypedQuickBooksPicks: expensePicks }));

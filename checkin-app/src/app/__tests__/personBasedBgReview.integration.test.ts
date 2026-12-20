@@ -21,6 +21,8 @@ import { withdrawOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { personActor } from '@/lib/auditActor';
 
+import { testMembershipYear } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -32,13 +34,16 @@ jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox
 const CHECK_REJECTED_EMAIL = -41;
 
 const TAG = 'person-based-bg-review-test';
+// A boundary a month ahead puts today inside the next year's renewal window.
+const BOUNDARY = new Date(Date.now() + 30 * 86400_000);
+const FIXTURE_YEAR = testMembershipYear(BOUNDARY);
 let seq = 0;
 let restoreBoardSettings: () => Promise<void> = async () => {};
 let revA: number, revB: number, revC: number, board: number;
 
 async function staff(label: string, role: 'isBackgroundCheckReviewer' | 'isBoardMember') {
     const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    const p = await prisma.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, [role]: true } });
+    const p = await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, [role]: true } });
     return p.id;
 }
 
@@ -46,14 +51,15 @@ async function staff(label: string, role: 'isBackgroundCheckReviewer' | 'isBoard
 async function family(status: OrgMembershipProcessStatus = 'PENDING_EXTERNAL_ACTION', opts: { consent?: boolean; signed?: boolean; paid?: boolean; kind?: 'INITIAL' | 'RENEWAL'; leadCheck?: Date | null; membership?: 'NONE' | 'ACTIVE' } = {}) {
     const n = seq++;
     const household = await prisma.household.create({ data: { name: `${TAG} family ${n}` } });
-    const lead = await prisma.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: opts.leadCheck ?? null } });
-    const lead2 = await prisma.person.create({ data: { name: `Lead2 ${n}`, email: `lead2-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true } });
-    const adult = await prisma.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: opts.membership ?? 'NONE' } });
+    const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: opts.leadCheck ?? null } });
+    const lead2 = await fixtureClient.person.create({ data: { name: `Lead2 ${n}`, email: `lead2-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true } });
+    const adult = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: opts.membership ?? 'NONE' } });
     const app = await prisma.orgMembershipProcess.create({
         data: {
             orgMembershipId: membership.id,
             kind: opts.kind ?? 'INITIAL',
+            membershipYear: FIXTURE_YEAR,
             status,
             contractSignedAt: opts.signed === false ? null : new Date(),
             bgConsentAt: opts.consent ? new Date() : null,
@@ -92,15 +98,15 @@ async function wipe() {
     await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: processIds } } });
     await prisma.auditLog.deleteMany({ where: { OR: [{ tableName: 'OrgMembershipProcess', affectedEntityId: { in: processIds } }, { tableName: 'OrgMembership', affectedEntityId: { in: memberships.map((m) => m.id) } }, { actorId: { in: personIds } }] } });
     await prisma.paymentException.deleteMany({ where: { processId: { in: processIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }
 
 beforeAll(async () => {
     restoreBoardSettings = await snapshotBoardSettings();
-    const data = { bgRecheckMonths: 29, orgMembershipYearBoundary: new Date(Date.now() + 30 * 86400_000) };
+    const data = { bgRecheckMonths: 29, orgMembershipYearBoundary: BOUNDARY };
     await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data });
     await wipe();
     revA = await staff('RevA', 'isBackgroundCheckReviewer');
@@ -267,6 +273,15 @@ describe('ruling D: the Volunteer Family tick', () => {
         const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'OrgMembership', affectedEntityId: f.orgMembershipId } });
         expect(audit).toMatchObject({ actorId: revA, newData: expect.objectContaining({ isVolunteerFamily: true }) });
         expect((await prisma.backgroundCheckAttestation.findFirstOrThrow({ where: { processId: reviewId } })).isMarkedVolunteerFamily).toBe(false);
+    });
+
+    it('lands a rejection with the tick on a denied household and leaves its mark unchanged', async () => {
+        const f = await family();
+        const reviewId = await unnamedReview(f);
+        await fixtureClient.orgMembership.update({ where: { id: f.orgMembershipId }, data: { status: 'DENIED' } });
+        await attest(revA, reviewId, { result: 'REJECT', note: 'concerning', isMarkedVolunteerFamily: true, subjectPersonIds: [f.leadId] });
+        expect((await row(reviewId)).status).toBe('BLOCKED');
+        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: f.orgMembershipId } })).isVolunteerFamily).toBe(false);
     });
 
     it('refuses the tick on a review no household asked for', async () => {
@@ -485,7 +500,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
     it('refuses to reopen once the person has cleared since the close', async () => {
         const { f, own } = await blockedFamily();
         await close(own);
-        await prisma.person.update({ where: { id: f.adultId }, data: { lastBackgroundCheck: new Date() } });
+        await fixtureClient.person.update({ where: { id: f.adultId }, data: { lastBackgroundCheck: new Date() } });
         await expect(reopen(own)).rejects.toMatchObject({ code: 'wrong_phase' });
     });
 
@@ -506,7 +521,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
         await attest(revA, other, { result: 'REJECT', note: 'concerning', subjectPersonIds: [g.leadId] });
         await boardResetReview(other, board, { reason: 'not this lead', wrongPerson: true });
         await close(other);
-        await prisma.person.update({ where: { id: g.lead2Id }, data: { lastBackgroundCheck: new Date() } });
+        await fixtureClient.person.update({ where: { id: g.lead2Id }, data: { lastBackgroundCheck: new Date() } });
         await expect(reopen(other)).rejects.toMatchObject({ code: 'wrong_phase' });
         expect((await row(other)).status).toBe('ARCHIVED');
     });
@@ -552,7 +567,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
     it('release: a close lifts the block itself, and a reopen after a release leaves the released application where it is', async () => {
         const { f, own } = await blockedFamily();
         const elsewhere = await prisma.household.create({ data: { name: `${TAG} moved-to ${seq++}` } });
-        await prisma.person.update({ where: { id: f.adultId }, data: { householdId: elsewhere.id } });
+        await fixtureClient.person.update({ where: { id: f.adultId }, data: { householdId: elsewhere.id } });
         await releaseDepartedRejection(f.appId, board, 'moved out');
         const released = (await row(f.appId)).status;
         expect(released).not.toBe('BLOCKED');
@@ -656,7 +671,7 @@ describe('an outcome settles both households', () => {
         const reviewId = await unnamedReview(f);
         await attest(revA, reviewId, { result: 'APPROVE', subjectPersonIds: [f.leadId] });
         const g = await family('PENDING_PAYMENT', { consent: true });
-        await prisma.person.update({ where: { id: f.leadId }, data: { householdId: g.householdId } });
+        await fixtureClient.person.update({ where: { id: f.leadId }, data: { householdId: g.householdId } });
 
         await expect(attest(revB, reviewId, { result: 'REJECT', note: 'concerning' })).resolves.toMatchObject({ status: 'BLOCKED' });
         expect((await row(g.appId)).status).toBe('BLOCKED');
@@ -689,7 +704,7 @@ describe('the Board hears of each rejection once', () => {
 
     it('emails the Board when a person in a household with no membership is rejected', async () => {
         const household = await prisma.household.create({ data: { name: `${TAG} no membership ${seq++}` } });
-        const person = await prisma.person.create({ data: { name: `Loner ${seq}`, email: `loner-${seq}-${TAG}@example.com`, householdId: household.id } });
+        const person = await fixtureClient.person.create({ data: { name: `Loner ${seq}`, email: `loner-${seq}-${TAG}@example.com`, householdId: household.id } });
         const reviewId = await ownReview(person.id);
         await attest(revA, reviewId, { result: 'REJECT' });
         expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId);

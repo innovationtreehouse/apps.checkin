@@ -4,7 +4,8 @@
 /**
  * An archived household refuses every change (HA-9): writes keyed by a household or
  * person id that row security does not reach answer 409, a role grant and an archive
- * racing each other cannot both commit, and unarchiving lifts the refusal.
+ * racing each other cannot both commit, and unarchiving lifts the refusal. A role
+ * removal, a member's own profile edit and a background-check decision still land.
  * Reads and writes as the DML role, so row security binds every query here.
  */
 import { getServerSession } from 'next-auth/next';
@@ -17,6 +18,8 @@ import type * as Guard from '@/lib/household/archiveGuard';
 import { PrismaPg } from '@prisma/adapter-pg';
 import type * as FixtureClientModule from '@/lib/dev/fixtureClient';
 import { PrismaClient } from '@/generated/prisma/client';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
@@ -30,6 +33,7 @@ afterAll(() => holder.$disconnect());
 const TAG = `household-archive-writes-${Date.now()}`;
 
 let prisma: typeof PrismaSingleton;
+let fixtureClient: FixtureClientModule.FixtureClient;
 let withArchivedHouseholds: typeof Archived.withArchivedHouseholds;
 let archiveHousehold: typeof ArchiveAction.archiveHousehold;
 let unarchiveHousehold: typeof ArchiveAction.unarchiveHousehold;
@@ -45,7 +49,7 @@ const boardActor = () => ({ id: boardId, isBoardMember: true, isSysadmin: false 
 let seq = 0;
 async function household() {
     seq += 1;
-    const person = await prisma.person.create({
+    const person = await fixtureClient.person.create({
         data: {
             email: `p${seq}-${TAG}@example.com`, name: `Member ${seq}`, isDeclaredAdult: true, isHouseholdLead: true,
             household: { create: { name: `HH ${seq} ${TAG}` } },
@@ -64,7 +68,7 @@ async function archivedHousehold() {
 async function program() {
     const now = new Date();
     const p = await prisma.program.create({
-        data: { name: `Program ${TAG}`, startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), enrollmentStatus: 'OPEN' },
+        data: { ...fixtureProgramName(`Program ${TAG}`), startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), enrollmentStatus: 'OPEN' },
     });
     programIds.push(p.id);
     return p;
@@ -83,14 +87,15 @@ let restoreBoardSettings: () => Promise<void> = async () => {};
 
 beforeAll(async () => {
     prisma = (await import('@/lib/prisma')).default;
-    const { asFixtureClient } = await import('@/lib/dev/fixtureClient');
+    const { asFixtureClient, fixtureClient: appFixtureClient } = await import('@/lib/dev/fixtureClient');
+    fixtureClient = appFixtureClient;
     holder = asFixtureClient(new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) }));
     ({ withArchivedHouseholds } = await import('@/lib/household/archived'));
     ({ archiveHousehold, unarchiveHousehold } = await import('@/lib/household/archiveAction'));
     ({ setRoleFlag } = await import('@/lib/roles'));
     ({ ArchivedHouseholdError } = await import('@/lib/household/archiveGuard'));
     restoreBoardSettings = await (await import('@/test-helpers/boardSettings')).setMembershipYearBoundary();
-    const board = await prisma.person.create({
+    const board = await fixtureClient.person.create({
         data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
     await prisma.personRole.create({ data: { personId: board.id, role: 'BOARD' } });
@@ -105,12 +110,16 @@ afterAll(async () => {
     await prisma.visit.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.trustedAdultReview.deleteMany({ where: { householdId: { in: householdIds } } });
     await prisma.trustedAdult.deleteMany({ where: { householdId: { in: householdIds } } });
-    await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { householdId: { in: householdIds } } } });
-    await prisma.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
+    const reviews = await prisma.orgMembershipProcess.findMany({ where: { subjectPersonId: { in: personIds } }, select: { id: true } });
+    const reviewIds = reviews.map((r) => r.id);
+    await prisma.backgroundCheckAttestation.deleteMany({ where: { processId: { in: reviewIds } } });
+    await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: reviewIds } } });
+    await deleteProcessesWithDependents(fixtureClient, { where: { OR: [{ id: { in: reviewIds } }, { orgMembership: { householdId: { in: householdIds } } }] } });
+    await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.programVolunteer.deleteMany({ where: { personId: { in: personIds } } });
     await prisma.program.deleteMany({ where: { id: { in: programIds } } });
     await prisma.personRole.deleteMany({ where: { personId: { in: personIds } } });
-    await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+    await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
     await prisma.person.deleteMany({ where: { id: { in: personIds } } });
     await withArchivedHouseholds((tx) => tx.household.deleteMany({ where: { id: { in: householdIds } } }));
     await restoreBoardSettings();
@@ -245,6 +254,67 @@ describe('writes to an archived household answer 409', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: personId } });
         await expectArchivedRefusal(await POST(request('/api/membership', 'POST')));
         expect(await prisma.orgMembership.count({ where: { householdId } })).toBe(0);
+    });
+});
+
+describe('writes an archived household still takes', () => {
+    beforeEach(asBoard);
+
+    const archivedAt = async (householdId: number) =>
+        (await withArchivedHouseholds((tx) => tx.household.findUniqueOrThrow({ where: { id: householdId }, select: { archivedAt: true } }))).archivedAt;
+
+    it('PATCH /api/roles: a role removal', async () => {
+        const { PATCH } = await import('@/app/api/roles/route');
+        const { householdId, personId } = await archivedHousehold();
+        await prisma.personRole.create({ data: { personId, role: 'KEYHOLDER' } });
+        await prisma.person.update({ where: { id: personId }, data: { isKeyholder: true } });
+        const before = await archivedAt(householdId);
+
+        const res = await PATCH(request('/api/roles', 'PATCH', { targetUserId: personId, isKeyholder: false }));
+        expect(res.status).toBe(200);
+        expect(await prisma.personRole.count({ where: { personId } })).toBe(0);
+        expect((await prisma.person.findUniqueOrThrow({ where: { id: personId } })).isKeyholder).toBe(false);
+        expect(before).not.toBeNull();
+        expect(await archivedAt(householdId)).toEqual(before);
+    });
+
+    it('PATCH /api/profile: a member saving their own profile', async () => {
+        const { PATCH } = await import('@/app/api/profile/route');
+        const { householdId, personId } = await archivedHousehold();
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: personId } });
+        const before = await archivedAt(householdId);
+
+        const res = await PATCH(request('/api/profile', 'PATCH', { nickname: `Nick ${TAG}` }));
+        expect(res.status).toBe(200);
+        expect((await prisma.person.findUniqueOrThrow({ where: { id: personId } })).nickname).toBe(`Nick ${TAG}`);
+        expect(before).not.toBeNull();
+        expect(await archivedAt(householdId)).toEqual(before);
+    });
+
+    it('POST /api/membership/reviews: the Board clearing a background check', async () => {
+        const { POST } = await import('@/app/api/membership/reviews/route');
+        const { householdId, personId } = await archivedHousehold();
+        const reviewer = await fixtureClient.person.create({
+            data: { email: `reviewer-${TAG}@example.com`, name: 'Reviewer', isBackgroundCheckReviewer: true, household: { create: { name: `Reviewer HH ${TAG}` } } },
+        });
+        householdIds.push(reviewer.householdId);
+        const review = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: personId, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
+        const before = await archivedAt(householdId);
+
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: reviewer.id, isBackgroundCheckReviewer: true } });
+        const first = await POST(request('/api/membership/reviews', 'POST', { processId: review.id, result: 'APPROVE' }));
+        expect(first.status).toBe(200);
+        asBoard();
+        const second = await POST(request('/api/membership/reviews', 'POST', { processId: review.id, result: 'APPROVE' }));
+        expect(second.status).toBe(200);
+
+        expect((await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: review.id } })).status).toBe('ACTIVE');
+        expect(await prisma.backgroundCheckAttestation.count({ where: { processId: review.id, result: 'APPROVE' } })).toBe(2);
+        expect((await prisma.person.findUniqueOrThrow({ where: { id: personId } })).lastBackgroundCheck).not.toBeNull();
+        const audit = await prisma.auditLog.findFirst({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: review.id, actorId: boardId } });
+        expect(audit?.newData).toMatchObject({ status: 'ACTIVE', bgCleared: true, subjectPersonId: personId });
+        expect(before).not.toBeNull();
+        expect(await archivedAt(householdId)).toEqual(before);
     });
 });
 

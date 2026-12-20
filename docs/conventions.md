@@ -93,8 +93,8 @@ a seat still held against it — long after the process that produced it exited.
 ## We name the role, not the vendor
 
 - **A rule that governs agents says "agent", never a product name.** More than
-  one works in this repo: `AGENTS.md` is the shared contract, and `CLAUDE.md`,
-  `GEMINI.md` and `.jules/sentinel.md` carry what is specific to each. A
+  one works in this repo: `AGENTS.md` is the shared contract, and `CLAUDE.md`
+  and `GEMINI.md` carry what is specific to each. A
   convention written against one product binds that product alone — every other
   agent is exempt from it while appearing to be covered.
 
@@ -243,8 +243,7 @@ missed a row stored at a different time of day.
   - `@checkin/component-kit`: a library's errors, route parsing (`parseId`,
     `readJson`, `parseBody`) and runtime (`defineRuntime`, which gives `getOrgId`).
   - `@checkin/pg-kit`: the advisory lock, unique-race retries and the lazy Prisma
-    client. `monitoring-db` and `s-ingest-core` wrap the lock only to bind their
-    own database.
+    client. `s-ingest-core` wraps the lock only to bind its own database.
   - `@checkin/quickbooks`: moving a day for a books window (`shiftDate`).
   - `@checkin/money` and `@checkin/component-ui`: as the section above says.
 

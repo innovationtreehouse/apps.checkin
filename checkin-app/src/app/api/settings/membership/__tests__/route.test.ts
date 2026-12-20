@@ -7,9 +7,11 @@ import prisma from '@/lib/prisma';
 import { variantSlotYears } from '@/lib/programYear';
 import { APP_TIMEZONE, calendarDayIn } from '@/lib/time';
 import { settleApplicationsAwaitingCheck } from '@/lib/membership/settleHouseholdBg';
+import { refreshAllCheckGates } from '@/lib/membership/checkGate';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleApplicationsAwaitingCheck: jest.fn() }));
+jest.mock('@/lib/membership/checkGate', () => ({ refreshAllCheckGates: jest.fn().mockResolvedValue(undefined) }));
 
 const tx = {
     boardSettings: { findUnique: jest.fn(), upsert: jest.fn(), findUniqueOrThrow: jest.fn() },
@@ -139,6 +141,7 @@ describe('PUT /api/settings/membership check yardstick', () => {
         tx.boardSettings.findUniqueOrThrow.mockResolvedValue({ id: 1, bgRecheckMonths: 27, orgMembershipYearBoundary: boundary });
         expect((await put({ bgRecheckMonths: 27 })).status).toBe(200);
         expect(settleApplicationsAwaitingCheck).toHaveBeenCalledWith('a Board settings change');
+        expect(jest.mocked(refreshAllCheckGates).mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(settleApplicationsAwaitingCheck).mock.invocationCallOrder[0]);
     });
 
     it('settles every waiting application when the year boundary changes', async () => {
@@ -152,5 +155,6 @@ describe('PUT /api/settings/membership check yardstick', () => {
         tx.boardSettings.findUniqueOrThrow.mockResolvedValue({ id: 1, bgRecheckMonths: 0, orgMembershipYearBoundary: new Date(boundary) });
         expect((await put({ bgRecheckMonths: 0, standardMembershipFeeCents: 5000 })).status).toBe(200);
         expect(settleApplicationsAwaitingCheck).not.toHaveBeenCalled();
+        expect(refreshAllCheckGates).not.toHaveBeenCalled();
     });
 });

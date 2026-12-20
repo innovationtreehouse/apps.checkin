@@ -8,10 +8,9 @@ An npm-workspaces monorepo. The web app lives in `checkin-app/`; the rest are sa
 
 - **[`checkin-app/`](checkin-app/)** — the Next.js + Prisma web app: membership, programs, attendance, payments, ops.
 - **[`client/`](client/README.md)** — Python kiosk client for Raspberry Pi devices at the facility entrance (a transparent Ed25519 signing proxy in front of the backend).
-- **[`s-read-function/`](s-read-function/README.md)** — Lambda that pulls Shopify orders/payouts/balance transactions into a dedicated Postgres ([deploy notes](s-read-function/DEPLOY.md), [monitoring PRD](s-read-function/MONITORING-PRD.md)).
+- **[`s-read-function/`](s-read-function/README.md)** — Lambda that pulls Shopify orders/payouts/balance transactions into a dedicated Postgres ([deploy notes](s-read-function/DEPLOY.md)).
 - **[`s-replay-function/`](s-replay-function/README.md)** — admin/replay operations for that ingestion pipeline (pure database consumer).
-- **[`monitoring-watchdog-function/`](monitoring-watchdog-function/README.md)** / **[`monitoring-relay-function/`](monitoring-relay-function/README.md)** — the detection and delivery halves of fleet monitoring.
-- **[`packages/`](packages/)** — shared workspaces: [`telemetry`](packages/telemetry/README.md) (emission core), [`monitoring-db`](packages/monitoring-db/README.md) (monitoring Postgres layer), [`pg-test-harness`](packages/pg-test-harness/README.md) (throwaway-Postgres integration testing).
+- **[`packages/`](packages/)** — shared workspaces: [`telemetry`](packages/telemetry/README.md) (structured logging), [`pg-test-harness`](packages/pg-test-harness/README.md) (throwaway-Postgres integration testing).
 - **[`layers/prisma-runtime/`](layers/prisma-runtime/README.md)** — shared Lambda layer with the Prisma 7 driver-adapter runtime.
 - **[`deploy/`](deploy/)** — docker-compose stacks (local dev DB, self-hosted prod, flow tests) and Caddyfile.
 - **[`docs/`](docs/)** — cross-cutting documentation: setup, designs, security (see the map below).
@@ -53,7 +52,7 @@ variables go in `checkin-app/.env` — the setup guides list them.
 - **[Production Runbook](docs/ops/production-runbook.md)** — how to deploy to ops.innovationtreehouse.org and roll back.
 - **[Deploy / Migration Order of Operations](docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md)** — why migrations run before rollout and what that implies for schema changes.
 - **[Migration Coalesce Flow](docs/ops/MIGRATION_COALESCE_FLOW.md)** — a release may apply at most **one** new migration; how to coalesce accumulated migrations ([`checkin-app/scripts/coalesce-migrations.ts`](checkin-app/scripts/coalesce-migrations.ts)).
-- **[`.github/workflows/`](.github/workflows/)** — [`ci.yml`](.github/workflows/ci.yml) (lint, tests, build — also reused to revalidate release tags), [`deploy-dev.yml`](.github/workflows/deploy-dev.yml) (merge to main → dev), [`deploy-prod.yml`](.github/workflows/deploy-prod.yml) (published `v*` release → prod, human-approved), [`migration-safety.yml`](.github/workflows/migration-safety.yml) (new migrations must apply to a *populated* DB), [`flow-tests.yml`](.github/workflows/flow-tests.yml), [`shopify-live.yml`](.github/workflows/shopify-live.yml), [`security-boundary-isolation.yml`](.github/workflows/security-boundary-isolation.yml).
+- **[`.github/workflows/`](.github/workflows/)** — [`ci.yml`](.github/workflows/ci.yml) (lint, tests, build — also reused to revalidate release tags), [`deploy-dev.yml`](.github/workflows/deploy-dev.yml) (merge to main → dev), [`deploy-prod.yml`](.github/workflows/deploy-prod.yml) (published `v*` release → prod, human-approved), [`migration-safety.yml`](.github/workflows/migration-safety.yml) (new migrations must apply to a *populated* DB), [`flow-tests.yml`](.github/workflows/flow-tests.yml), [`vendor-live.yml`](.github/workflows/vendor-live.yml) (weekly vendor live checks), [`security-boundary-isolation.yml`](.github/workflows/security-boundary-isolation.yml).
 
 ### Security
 

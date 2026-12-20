@@ -13,6 +13,8 @@ import prisma from '@/lib/prisma';
 import { buildCallerContext } from '../access-resolvers';
 import type { CtxNeeds } from '../core';
 import type { AuthResult } from '@/types/auth';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 const TAG = 'caller-ctx-no-id';
 // Program scopes only: householdLeadship's findUnique already throws on an
@@ -49,12 +51,12 @@ describe('buildCallerContext with a session lacking a numeric id', () => {
     let programId: number;
 
     beforeAll(async () => {
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead', household: { create: { name: TAG } } },
         });
         leadId = lead.id;
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, name: TAG, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), phase: 'RUNNING', leadMentorId: leadId },
+            data: { appliesToYear: 2026, ...fixtureProgramName(TAG), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), phase: 'RUNNING', leadMentorId: leadId },
         });
         programId = program.id;
     });

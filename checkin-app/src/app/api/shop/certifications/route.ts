@@ -3,11 +3,13 @@ import { withAuth } from "@/lib/auth";
 import { handler, forbidden, unauthorized } from "@/security/handler";
 import { Prisma, ToolLevel, type ToolStatus } from '@/generated/prisma/client';
 import prisma from "@/lib/prisma";
+import type { SealedTx } from "@/lib/lifecycle/sealed";
 import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { isActiveOrgMember } from "@/lib/orgMembership";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 const CERTIFIER_LEVEL = ToolLevel.MAY_CERTIFY_OTHERS;
 const NOT_A_CERTIFIER_MESSAGE = "Forbidden: You are not authorized to certify users on this tool";
@@ -43,6 +45,11 @@ type CertWrite =
     | { kind: 'notCertifier' }
     | { kind: 'targetNotMember' }
     | { kind: 'conflict' };
+
+async function callerStillCertifies(tx: SealedTx, personId: number, toolId: number): Promise<boolean> {
+    const [row] = await tx.$queryRaw<{ level: ToolLevel }[]>`SELECT level FROM "ToolStatus" WHERE "personId" = ${personId} AND "toolId" = ${toolId} FOR SHARE`;
+    return row?.level === CERTIFIER_LEVEL;
+}
 
 function isToolLevel(value: unknown): value is ToolLevel {
     return typeof value === 'string' && (Object.values(ToolLevel) as string[]).includes(value);
@@ -115,7 +122,7 @@ export const POST = withAuth({}, async (req, auth) => {
         }
 
         const currentUserId = session.user.id;
-        const isSysAdminOrBoard = session.user?.isSysadmin || session.user?.isBoardMember;
+        const isSysAdminOrBoard = hasAnyRole(session.user, SYSADMIN_OR_BOARD);
         const tId = parseInt(toolId, 10);
         const pId = parseInt(personId, 10);
 
@@ -176,7 +183,10 @@ export const POST = withAuth({}, async (req, auth) => {
 
             // A level below certifier on a non-certifier is set only by a certifier on this tool;
             // the Board's demotion of a certifier is the one write that reaches here without it.
-            if (level !== CERTIFIER_LEVEL && currentStatus?.level !== CERTIFIER_LEVEL && !isToolCertifier) {
+            // The caller's level is re-read under a row lock so a concurrent demotion of the caller
+            // either commits first and refuses this write, or waits for it.
+            if (level !== CERTIFIER_LEVEL && currentStatus?.level !== CERTIFIER_LEVEL
+                && !(isToolCertifier && await callerStillCertifies(tx, currentUserId, tId))) {
                 return { kind: 'notCertifier' };
             }
 

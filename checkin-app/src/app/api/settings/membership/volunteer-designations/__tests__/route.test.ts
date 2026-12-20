@@ -11,13 +11,13 @@
 import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
-import { POST } from "@/app/api/settings/membership/volunteer-designations/route";
+import { DELETE, POST } from "@/app/api/settings/membership/volunteer-designations/route";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/membership/selfGrantGuard", () => ({ refuseSelfGrant: jest.fn().mockResolvedValue(false), SELF_GRANT_REFUSAL_MESSAGE: "refused" }));
 
-const designationDelegate = { findMany: jest.fn(), create: jest.fn() };
+const designationDelegate = { findMany: jest.fn(), create: jest.fn(), findUnique: jest.fn(), deleteMany: jest.fn() };
 const tx = {
     orgMembership: { update: jest.fn() },
     auditLog: { create: jest.fn() },
@@ -39,7 +39,7 @@ const createDesignation = prisma.volunteerDesignation.create as jest.Mock;
 const findPeople = prisma.person.findMany as jest.Mock;
 
 const BOARD = 7;
-const person = (email: string, householdId: number, orgMembership: { id: number; isVolunteerFamily: boolean } | null, signedIn = true) => ({
+const person = (email: string, householdId: number, orgMembership: { id: number; status?: string; isVolunteerFamily: boolean } | null, signedIn = true) => ({
     name: "Pat Example",
     email,
     _count: { accounts: signedIn ? 1 : 0 },
@@ -128,6 +128,24 @@ describe("POST volunteer-designations — existing person", () => {
     });
 });
 
+describe("POST volunteer-designations — membership status", () => {
+    it.each([undefined, 20])("refuses a denied household's mark (confirmHouseholdId %s)", async (confirmHouseholdId) => {
+        findPeople.mockResolvedValue([person("pat@example.com", 20, { id: 30, status: "DENIED", isVolunteerFamily: false })]);
+        const res = await post({ email: "pat@example.com", confirmHouseholdId });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toMatch(/denied membership/);
+        expect(tx.orgMembership.update).not.toHaveBeenCalled();
+        expect(createDesignation).not.toHaveBeenCalled();
+    });
+
+    it("marks a revoked household on confirm", async () => {
+        findPeople.mockResolvedValue([person("pat@example.com", 20, { id: 30, status: "REVOKED", isVolunteerFamily: false })]);
+        const res = await post({ email: "pat@example.com", confirmHouseholdId: 20 });
+        expect(res.status).toBe(200);
+        expect(tx.orgMembership.update).toHaveBeenCalledWith({ where: { id: 30 }, data: { isVolunteerFamily: true } });
+    });
+});
+
 describe("POST volunteer-designations — no household membership to set", () => {
     it("stores a designation when nobody in the app has the address", async () => {
         const res = await post({ email: "newcomer@example.com" });
@@ -151,5 +169,26 @@ describe("POST volunteer-designations — no household membership to set", () =>
         expect(res.status).toBe(201);
         expect(createDesignation).toHaveBeenCalled();
         expect(tx.orgMembership.update).not.toHaveBeenCalled();
+    });
+});
+
+describe("DELETE volunteer-designations", () => {
+    const remove = (id: number) => DELETE(new Request(`http://localhost/api/settings/membership/volunteer-designations?id=${id}`, { method: "DELETE" }) as unknown as NextRequest);
+
+    it("removes the designation and audits the removal against the Board member", async () => {
+        designationDelegate.findUnique.mockResolvedValue({ id: 5, email: "vol@example.com" });
+        designationDelegate.deleteMany.mockResolvedValue({ count: 1 });
+        expect((await remove(5)).status).toBe(200);
+        expect(designationDelegate.deleteMany).toHaveBeenCalledWith({ where: { id: 5 } });
+        expect(tx.auditLog.create).toHaveBeenCalledWith({
+            data: { actorId: BOARD, actorSystem: null, action: "DELETE", tableName: "VolunteerDesignation", affectedEntityId: 5, oldData: { email: "vol@example.com" } },
+        });
+    });
+
+    it("writes no audit row when the designation is already gone", async () => {
+        designationDelegate.findUnique.mockResolvedValue(null);
+        expect((await remove(5)).status).toBe(200);
+        expect(designationDelegate.deleteMany).not.toHaveBeenCalled();
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
     });
 });

@@ -260,6 +260,7 @@ export const BULK_OPERATION_QUERY = `
     bulkOperation(id: $id) {
       id
       status
+      createdAt
       errorCode
       objectCount
       url

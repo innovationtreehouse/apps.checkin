@@ -47,7 +47,7 @@ export async function quickBooks() {
 }
 
 /** The app's copy of QuickBooks' accounts, as the books map reads it. */
-export const quickBooksAccounts: QboAccountList = async () => (await import("@/lib/finance/booksMap")).listQuickBooksAccounts();
+export const quickBooksAccounts: QboAccountList = async () => (await import("@/lib/finance/quickBooksLists")).listQuickBooksAccounts();
 
 /** The active Classes in the app's copy of QuickBooks' Class list. */
 export const savedClasses = {

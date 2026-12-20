@@ -26,7 +26,8 @@ const txQueryRaw = jest.fn();
 // so the assertions in this file stay pointed at one place.
 const mockPerson = { findUnique: jest.fn(), update: jest.fn(), create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) };
 const mockHousehold = { update: jest.fn() };
-const tx = { $queryRaw: txQueryRaw, person: mockPerson, household: mockHousehold, orgMembershipProcess: txMembershipProcess, auditLog: txAuditLog };
+const txEmergencyContact = { findMany: jest.fn().mockResolvedValue([]), update: jest.fn(), count: jest.fn().mockResolvedValue(0) };
+const tx = { $queryRaw: txQueryRaw, person: mockPerson, household: mockHousehold, orgMembershipProcess: txMembershipProcess, auditLog: txAuditLog, emergencyContact: txEmergencyContact };
 /** The id txQueryRaw hands back for mintPersonId. */
 const MINTED_ID = 2503;
 
@@ -56,9 +57,10 @@ jest.mock('@/lib/prisma', () => ({
 
 jest.mock('@/lib/membership/external', () => ({ getExternalStatus: jest.fn(), advanceExternalIfComplete: jest.fn() }));
 jest.mock('@/lib/membership/checkStarted', () => ({ getOwnBackgroundCheck: jest.fn() }));
+// The real conflict check runs, against the tx mock's people and contacts.
 jest.mock('@/lib/emergencyContacts/service', () => ({
     upsertPrimaryContact: jest.fn(),
-    reconcileHouseholdConflicts: jest.fn(),
+    reconcileAndWarn: jest.fn(jest.requireActual<typeof import('@/lib/emergencyContacts/service')>('@/lib/emergencyContacts/service').reconcileAndWarn),
 }));
 jest.mock('@/lib/household/leads', () => {
     const actual = jest.requireActual('@/lib/household/leads');
@@ -86,7 +88,7 @@ const prisma = require('@/lib/prisma').default;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { getExternalStatus } = require('@/lib/membership/external');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { upsertPrimaryContact, reconcileHouseholdConflicts } = require('@/lib/emergencyContacts/service');
+const { upsertPrimaryContact, reconcileAndWarn } = require('@/lib/emergencyContacts/service');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { addHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } = require('@/lib/household/leads');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -683,14 +685,10 @@ describe('saveIntake', () => {
                 expect(mockPerson.update).not.toHaveBeenCalled();
             });
 
-            it('accepts a declaration in a later save once the date is cleared', async () => {
-                prisma.person.findUnique.mockResolvedValue(withSecond(youthDob));
-                await saveIntake(1, { secondaryParent: { id: 4, dob: null, over25: false } });
-                expect(mockPerson.update.mock.calls[0][0].data).toEqual({ dateOfBirth: null, isDeclaredAdult: false });
-
+            it('accepts a declaration for a second parent with no age on file', async () => {
                 prisma.person.findUnique.mockResolvedValue(withSecond(null));
                 await saveIntake(1, { secondaryParent: { id: 4, dob: null, over25: true } });
-                expect(mockPerson.update.mock.calls[1][0].data).toEqual({ dateOfBirth: null, isDeclaredAdult: true });
+                expect(mockPerson.update.mock.calls[0][0].data).toEqual({ dateOfBirth: null, isDeclaredAdult: true });
             });
 
             it('accepts a declaration replacing a date of 18 or over', async () => {
@@ -698,6 +696,53 @@ describe('saveIntake', () => {
                 await saveIntake(1, { secondaryParent: { id: 4, dob: null, over25: true } });
                 expect(mockPerson.update.mock.calls[0][0].data).toEqual({ dateOfBirth: null, isDeclaredAdult: true });
             });
+        });
+    });
+
+    describe('an age on file', () => {
+        const adultDob = new Date(new Date().getFullYear() - 22, 0, 1);
+        const childDob = new Date(new Date().getFullYear() - 9, 0, 1);
+        const onFile = {
+            ...baseUser,
+            dateOfBirth: adultDob,
+            isDeclaredAdult: false,
+            household: {
+                ...baseUser.household,
+                householdMembers: [
+                    { id: 1, isHouseholdLead: true, dateOfBirth: adultDob, isDeclaredAdult: false },
+                    { id: 4, isHouseholdLead: true, dateOfBirth: adultDob, isDeclaredAdult: false },
+                    { id: 5, isHouseholdLead: false, dateOfBirth: childDob, isDeclaredAdult: false },
+                ],
+            },
+        };
+
+        beforeEach(() => {
+            mockPerson.update.mockClear();
+            prisma.person.findUnique.mockResolvedValue(onFile);
+        });
+
+        it.each([
+            ['the lead clears their date with nothing declared', { primaryParent: { dob: '', over25: false } }, 'primaryParent'],
+            ['a child\'s date is cleared', { children: [{ id: 5, dob: '' }] }, 'children'],
+            ['the second parent\'s date is cleared', { secondaryParent: { id: 4, dob: null, over25: false } }, 'secondaryParent'],
+        ])('is refused when %s, saving nothing', async (_case, input, field) => {
+            await expect(saveIntake(1, input)).rejects.toMatchObject({
+                code: 'age_required',
+                message: 'Enter a date of birth, or tick "over 25" for an adult. Everyone needs an age on file.',
+                fields: [field],
+            });
+            expect(mockPerson.update).not.toHaveBeenCalled();
+        });
+
+        it('saves a date changed to another valid date', async () => {
+            await saveIntake(1, { primaryParent: { dob: '2003-05-04', over25: false }, children: [{ id: 5, dob: '2016-02-03' }] });
+            expect(mockPerson.update.mock.calls[0][0].data).toEqual({ dateOfBirth: new Date('2003-05-04T00:00:00Z'), isDeclaredAdult: false });
+            expect(mockPerson.update.mock.calls[1][0].data).toEqual({ dateOfBirth: new Date('2016-02-03T00:00:00Z'), isDeclaredAdult: false });
+        });
+
+        it('saves a date replaced with "over 25"', async () => {
+            await saveIntake(1, { primaryParent: { dob: '', over25: true } });
+            expect(mockPerson.update.mock.calls[0][0].data).toEqual({ dateOfBirth: null, isDeclaredAdult: true });
         });
     });
 
@@ -762,7 +807,47 @@ describe('saveIntake', () => {
             phone: '555-555-2000',
             email: undefined,
         });
-        expect(reconcileHouseholdConflicts).toHaveBeenCalledWith(tx, 7);
+        expect(reconcileAndWarn).toHaveBeenCalledWith(tx, 7);
+    });
+
+    describe('a new child who matches an emergency contact', () => {
+        const contact = { id: 31, householdId: 7, name: 'Aunt May', phone: '555-555-2000', email: 'may@example.com', relationship: null, priority: 0, conflictParticipantId: null, conflictedAt: null };
+        // The household's people as read after the save, the new child among them.
+        const withChild = (child: { name: string; email?: string }) =>
+            mockPerson.findMany.mockResolvedValue([{ id: 1, name: 'Lead', email: null, phone: null }, { id: MINTED_ID, name: child.name, email: child.email ?? null, phone: null }]);
+        afterEach(() => mockPerson.findMany.mockResolvedValue([]));
+
+        it.each([
+            ['name', { name: 'Aunt May' }],
+            ['email', { name: 'Junior', email: 'MAY@example.com' }],
+        ])('flags the contact and warns when the child shares its %s', async (_key, child: { name: string; email?: string }) => {
+            txEmergencyContact.findMany.mockResolvedValueOnce([contact]);
+            withChild(child);
+
+            const { warning } = await saveIntake(1, { children: [child] });
+
+            expect(txEmergencyContact.update).toHaveBeenCalledWith({
+                where: { id: 31 },
+                data: { conflictParticipantId: MINTED_ID, conflictedAt: expect.any(Date) },
+            });
+            expect(warning).toMatchObject({
+                code: 'EMERGENCY_CONTACT_CONFLICT',
+                householdId: 7,
+                conflictedContactIds: [31],
+                hasValidContact: false,
+                message: expect.stringContaining('no valid emergency contact'),
+            });
+        });
+
+        it('returns no warning when the child matches no contact', async () => {
+            txEmergencyContact.findMany.mockResolvedValueOnce([contact]);
+            withChild({ name: 'Junior' });
+
+            const { warning } = await saveIntake(1, { children: [{ name: 'Junior' }] });
+
+            expect(txEmergencyContact.update).not.toHaveBeenCalled();
+            expect(warning).toBeNull();
+        });
     });
 
     it('no address keys and no emergency-contact keys → neither household.update nor upsertPrimaryContact is called', async () => {
@@ -988,7 +1073,7 @@ describe('saveIntake', () => {
 
             const result = await saveIntake(1, { primaryParent: { name: 'Pat' } });
 
-            expect(result).toEqual({ state: null, rejections: [] });
+            expect(result).toEqual({ state: null, rejections: [], warning: null });
             expect(prisma.person.update).toHaveBeenCalled();
             expect(logBackendError).toHaveBeenCalledWith(dbDown, 'saveIntake state read', { userId: 1 });
         });

@@ -36,6 +36,8 @@ import { configureRuntime as configureIncomeRuntime } from '@/lib/income/configu
 import '@/security/registry';
 import libraries from '../../libraries.json';
 
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { fixtureProgramName } from '@/test-helpers/programName';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // This tier has no library databases; the qbo-posting and bucket-archive admission cases assert only the gate.
 jest.mock('@checkin/expense', () => ({
@@ -174,7 +176,7 @@ describe('Registry route admission gates', () => {
         configureExpenseRuntime();
         configureIncomeRuntime();
 
-        const plain = await prisma.person.create({
+        const plain = await fixtureClient.person.create({
             data: {
                 name: 'Authz Plain',
                 email: `plain-${TAG}@example.com`,
@@ -196,7 +198,7 @@ describe('Registry route admission gates', () => {
         };
 
         // The not-renewing routes, adding a household member and reading the emergency contacts act only for a household lead; any other caller is refused 403.
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: {
                 name: 'Authz Lead',
                 email: `lead-${TAG}@example.com`,
@@ -209,7 +211,7 @@ describe('Registry route admission gates', () => {
         leadUser = { ...plainUser, id: lead.id, email: lead.email ?? '', householdId: lead.householdId };
 
         // GET /api/membership/payment answers 409 unless the lead's household has an application awaiting payment.
-        const payingLead = await prisma.person.create({
+        const payingLead = await fixtureClient.person.create({
             data: {
                 name: 'Authz Paying Lead',
                 email: `paying-lead-${TAG}@example.com`,
@@ -220,13 +222,13 @@ describe('Registry route admission gates', () => {
         participantIds.push(payingLead.id);
         householdIds.push(payingLead.householdId);
         payingLeadUser = { ...plainUser, id: payingLead.id, email: payingLead.email ?? '', householdId: payingLead.householdId };
-        const payingMembership = await fixtureClient.orgMembership.create({ data: { householdId: payingLead.householdId, status: 'NONE' } });
+        const payingMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: payingLead.householdId, status: 'NONE' } });
         payingMembershipId = payingMembership.id;
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: payingMembership.id, kind: 'INITIAL', status: 'PENDING_PAYMENT' } });
+        await prisma.orgMembershipProcess.create({ data: { orgMembershipId: payingMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT' } });
 
         // [personId] target outside the caller and their household, so
         // self/own-household edit guards never decide the case.
-        const other = await prisma.person.create({
+        const other = await fixtureClient.person.create({
             data: {
                 name: 'Authz Other',
                 email: `other-${TAG}@example.com`,
@@ -241,7 +243,7 @@ describe('Registry route admission gates', () => {
 
         // For the public route's 2xx sanity (programs/[id]). orgMemberOnly defaults
         // false, so an anonymous caller is admitted and sees it.
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `Authz Program ${TAG}` } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Authz Program ${TAG}`) } });
         programId = program.id;
 
         // For event routes ('GET /api/events/[id]' etc.) whose [id] is an EVENT
@@ -485,4 +487,28 @@ describe('Registry route admission gates', () => {
             });
         });
     }
+
+    // The move gate needs reservation staff on run [id] AND on the body's fromProgramId.
+    it('POST /api/programs/[id]/reservations/[personId]/move rejects a leader of run [id] only with 403', async () => {
+        const leader = await fixtureClient.person.create({ data: { name: 'Authz Move Leader', email: `move-leader-${TAG}@example.com`, household: { create: { name: `Move ${TAG}` } } } });
+        participantIds.push(leader.id);
+        householdIds.push(leader.householdId);
+        const run = { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31') };
+        const target = await prisma.program.create({ data: { ...run, ...fixtureProgramName(`Authz Move Target ${TAG}`), leadMentorId: leader.id } });
+        const source = await prisma.program.create({ data: { ...run, ...fixtureProgramName(`Authz Move Source ${TAG}`) } });
+        try {
+            mockSession.mockResolvedValue({ user: { ...plainUser, id: leader.id, email: leader.email ?? '', householdId: leader.householdId } });
+            const mod = (await import('@/app/api/programs/[id]/reservations/[personId]/move/route')) as Record<string, unknown>;
+            const POST = mod.POST as (req: Request, ctx?: unknown) => Promise<Response>;
+            const req = new Request(`http://localhost/api/programs/${target.id}/reservations/${otherPersonId}/move`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ fromProgramId: source.id }),
+            });
+            const res = await POST(req, { params: Promise.resolve({ id: String(target.id), personId: String(otherPersonId) }) });
+            expect(res.status).toBe(403);
+        } finally {
+            await prisma.program.deleteMany({ where: { id: { in: [target.id, source.id] } } });
+        }
+    });
 });

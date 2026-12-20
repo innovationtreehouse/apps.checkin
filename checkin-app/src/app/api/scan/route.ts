@@ -342,6 +342,17 @@ export const POST = withKiosk(
                         && await openedByLiveBadge(tx, participant.id))) {
                         hold = true;
                     }
+                } else if (intent === "OUT") {
+                    // The nightly run can stamp its departure before the run itself:
+                    // an OUT scanned between the two moves that departure to the scan.
+                    const last = await tx.visit.findFirst({
+                        where: { personId: participant.id, deletedAt: null, arrivedAt: { lte: eventTime } },
+                        orderBy: { arrivedAt: "desc" },
+                        select: { id: true, departedVia: true, facilityClose: { select: { closedAt: true } } },
+                    });
+                    if (last?.departedVia === "AUTO_CLOSE" && last.facilityClose && last.facilityClose.closedAt > eventTime) {
+                        pullBackVisitId = last.id;
+                    }
                 }
             }
 

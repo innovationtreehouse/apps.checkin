@@ -7,7 +7,7 @@ import { formatDateOnly } from '@/lib/time';
 import { membershipYearLabel } from '@/lib/programYear';
 import { isMembershipLapsed } from '@/lib/membership/lapsed';
 import { applicationStepRefusal, renewalProductMissingMessage } from '@/lib/membership/grantRefusals';
-import { EFFECT_VERB, type GrantEffect, type GrantYear, type Household, type PendingGrant } from './households';
+import { EFFECT_VERB, householdName, type GrantEffect, type GrantYear, type Household, type PendingGrant } from './households';
 
 const effectFor = (awaitingPayment: boolean, status?: string): GrantEffect =>
   awaitingPayment ? "grant" : status === "ACTIVE" ? "openRenewal" : "openApplication";
@@ -43,6 +43,9 @@ export function HouseholdRow({
   renewalProductMissing, navigate, onEdit, onRevoke, onSetDenied, onOpenGrant,
 }: HouseholdRowActions & { household: Household }) {
   const status = household.orgMembership?.status;
+  const archived = !!household.archivedAt;
+  // A household with no membership row is NONE, the status the server reads for it.
+  const expectedStatus = status ?? "NONE";
   const hasActiveMembership = status === "ACTIVE";
   const lapsed = isMembershipLapsed(household.validUntil, today);
   const isDenied = status === "DENIED";
@@ -52,9 +55,6 @@ export function HouseholdRow({
   const ownHouseholdConflict = sharesHousehold(meHouseholdId, household.id);
   const ownHouseholdTitle = "You can't change your own household's membership — someone outside your household must.";
   const hasBrokenEmail = household.householdMembers?.some((p) => p.emailUndeliverableAt) ?? false;
-  // A current member household whose leads all lack an email: no household notice reaches it.
-  const leads = household.householdMembers?.filter((p) => p.isHouseholdLead) ?? [];
-  const noLeadWithEmail = hasActiveMembership && !lapsed && leads.length > 0 && !leads.some((p) => p.email?.trim());
   // Staff households aren't program families: block adding participants and
   // granting membership. Revoke stays allowed.
   const isStaffHousehold = household.householdMembers?.some((p) => isOrgAccount({ email: p.email })) ?? false;
@@ -78,19 +78,15 @@ export function HouseholdRow({
             style={{ cursor: "pointer" }}
             onClick={() => navigate(`/membership-ops/households/${household.id}`)}
           >
-            {household.name || `Household #${household.id}`}
+            {householdName(household)}
           </Text>
+          {archived && (
+            <Badge color="gray" variant="filled" size="sm">Archived</Badge>
+          )}
           {hasBrokenEmail && (
             <Tooltip label="A household member's email is undeliverable — update their address">
               <Badge color="red" variant="filled" size="sm" style={{ cursor: "default" }}>
                 ✉ Broken email
-              </Badge>
-            </Tooltip>
-          )}
-          {noLeadWithEmail && (
-            <Tooltip label="No lead of this household has an email — add one to a lead">
-              <Badge color="orange" variant="filled" size="sm" style={{ cursor: "default" }}>
-                ✉ No lead with email
               </Badge>
             </Tooltip>
           )}
@@ -140,6 +136,16 @@ export function HouseholdRow({
       </Table.Td>
       <Table.Td>{fmtDate(household.bgValidUntil)}</Table.Td>
       <Table.Td>
+        {archived ? (
+          // An archived household refuses every change; its page offers Unarchive.
+          <Button
+            size="xs" fz={15}
+            variant="light"
+            onClick={() => navigate(`/membership-ops/households/${household.id}`)}
+          >
+            Open to unarchive
+          </Button>
+        ) : (
         <Stack gap="xs" align="flex-start">
         <Group gap="xs" wrap="nowrap">
           <Button
@@ -195,7 +201,7 @@ export function HouseholdRow({
                       ? ownHouseholdTitle
                       : inProgressRefusal ?? undefined
                 }
-                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: yearInProgress, appliedFor: household.awaitingPaymentYear })}
+                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: yearInProgress, expectedStatus, appliedFor: household.awaitingPaymentYear })}
               >
                 {EFFECT_VERB[inProgressEffect]} {yearInProgress.label}
               </Button>}
@@ -220,12 +226,13 @@ export function HouseholdRow({
             variant="light"
             disabled={settledForComingYear}
             title={settledForComingYear ? "This household is already set for this year." : undefined}
-            onClick={() => onOpenGrant(household.id, { effect: "grant", year: comingYear, appliedFor: household.awaitingPaymentYear })}
+            onClick={() => onOpenGrant(household.id, { effect: "grant", year: comingYear, expectedStatus, appliedFor: household.awaitingPaymentYear })}
           >
             {settledForComingYear ? "Granted" : "Grant"} {comingYear.label}
           </Button>
         )}
         </Stack>
+        )}
       </Table.Td>
     </Table.Tr>
   );

@@ -251,13 +251,22 @@ reported. The drain tries it once more after the client's pause; a second thrott
 ends the run, and the rest wait for the next run. A throttled
 "book it" or retry answers 503 and asks finance to try again in a minute.
 
+A transient failure on the drain (a timeout, a network error or a 5xx answer) gets one
+automatic retry. The post releases its claim, leaves the expense as it was, and counts
+the failure in `qbTransientFailures`; nothing is reported, and the next run posts it
+again. If that retry fails transiently too, the expense goes to finance as below. The
+count survives a restart. It resets when a post settles without failing, when finance
+settles the expense, and when finance retries it. Finance's retry and "book it" get no
+automatic retry: they answer at once. Nor does a failure building the entry from the
+app's own records, before any QuickBooks call.
+
 Any other failed post, whatever its cause, leaves the expense at `NEEDS_FINANCE`, stuck.
 `qbFirstFailedAt` keeps the first failure's time and `qbLastError` the latest error;
 a refusal's error is "QuickBooks refused: code N (request R)", never the fault text.
 The fault text goes to `qbFaultText` alone, a `finance`-tier column that only finance's
 view of the expense page receives; it is never logged or put in a note or audit row.
 The drain never retries a stuck expense and never stops on a failure: an outage
-leaves every expense it reached stuck. Finance's retry, or Retry on the Problems list
+over two runs leaves every expense it reached stuck. Finance's retry, or Retry on the Problems list
 (`retryStuckItem`), runs the post once; the claim and the key lookup make it safe to
 repeat. A post that settles clears both fields. The failure's kind is still reported
 to the on-failure port.
@@ -272,8 +281,8 @@ to the on-failure port.
 
 The two create limits and the match window are org settings, read once per drain run;
 finance lowers a limit, raising one takes the Board, and finance or the Board moves the
-window either way, from 1 to 30 days. The drift check reads at 30 days either side, so
-narrowing the window never reports a linked entry as gone. These caps count entries;
+window either way, from 1 to 30 days. The drift check reads each entry by its id, so
+neither the window nor a re-dated entry makes a linked entry read as gone. These caps count entries;
 nothing caps the total amount. Hitting a drain cap writes a
 log line.
 
@@ -305,8 +314,8 @@ with a required note: `QB_DUPLICATE_TO_VOID`, `QB_DRIFT` and `QB_POST_HELD`.
 
 ## Checks after posting
 
-**Drift.** `checkQbDrift` re-reads each `CREATED` and `MATCHED` entry through the
-windowed reader around its receipt date. A created entry is compared with what the
+**Drift.** `checkQbDrift` re-reads each `CREATED` and `MATCHED` entry by its
+QuickBooks id, so an entry re-dated any distance is still found. A created entry is compared with what the
 app posted (amount, date, key, accounts, Vendor). A matched entry is compared with
 its baseline, and the accounts on it are compared only when the baseline recorded
 them, because they are finance's. Any difference, or a missing entry, raises

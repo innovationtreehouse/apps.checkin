@@ -62,6 +62,8 @@ export interface ReasonFacts {
   boardApprovalNeeded: boolean;
   /** A seat no one without a conflict can fill. */
   signerHeld: boolean;
+  /** The held seat is a reimbursement's submitter seat: no one may confirm for the person reimbursed. */
+  submitterHeld: boolean;
   /** Why the expense last went to NEEDS_FINANCE: its failed post's error, or why it cannot post. */
   lastPostError: string | null;
   /**
@@ -120,7 +122,7 @@ export function deriveReasons(f: ReasonFacts): DerivedReason[] {
 
   if (open) {
     if (f.boardApprovalNeeded) out.push(reason("BOARD_APPROVAL", "board", { amountCents: e.receiptTotalCents }));
-    if (f.signerHeld) out.push(reason("SIGNER_HELD", "board"));
+    if (f.signerHeld) out.push(reason("SIGNER_HELD", "board", { detail: f.submitterHeld ? "SUBMITTER" : null }));
   }
   return out;
 }

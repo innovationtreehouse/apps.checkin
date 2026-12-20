@@ -36,8 +36,8 @@ function signIn(flags: Record<string, boolean | string> = {}) {
 const call = () => list(new NextRequest("http://localhost/api/receipts/mail-messages"), { params: Promise.resolve({}) });
 
 const LISTED = [
-  { id: 3, receivedAt: "2026-08-01T09:00:00.000Z", capturedAt: "2026-08-01T09:05:00.000Z", expired: true, processError: null },
-  { id: 7, receivedAt: "2026-11-20T09:00:00.000Z", capturedAt: "2026-11-20T09:05:00.000Z", expired: false, processError: "system: no amount from jane@example.com" },
+  { id: 3, receivedAt: "2026-08-01T09:00:00.000Z", capturedAt: "2026-08-01T09:05:00.000Z", expired: true, expiresAt: "2026-08-31T09:05:00.000Z", processError: null },
+  { id: 7, receivedAt: "2026-11-20T09:00:00.000Z", capturedAt: "2026-11-20T09:05:00.000Z", expired: false, expiresAt: "2026-12-20T09:05:00.000Z", processError: "system: no amount from jane@example.com" },
 ];
 
 beforeEach(() => {
@@ -46,12 +46,12 @@ beforeEach(() => {
 });
 
 describe("GET /api/receipts/mail-messages", () => {
-  it("lists FINANCE the captured emails as id, times, expired and processing error, dropping the key and every other column", async () => {
+  it("lists FINANCE the captured emails as id, times, expired, copy expiry and processing error, dropping the key and every other column", async () => {
     signIn({ isFinance: true });
     service.listUnprocessed.mockResolvedValue(
       LISTED.map((row) =>
         Object.assign(
-          { ...row, receivedAt: new Date(row.receivedAt), capturedAt: new Date(row.capturedAt) },
+          { ...row, receivedAt: new Date(row.receivedAt), capturedAt: new Date(row.capturedAt), expiresAt: new Date(row.expiresAt) },
           { rawKey: `mail-raw/${row.id}.eml`, gmailMessageId: "18c2f0a1b2", rawSha256: "ab12", orgId: "org-1" },
         ),
       ),

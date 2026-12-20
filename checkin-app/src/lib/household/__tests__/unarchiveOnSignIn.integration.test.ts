@@ -14,7 +14,7 @@ async function seedArchived(status: string | null): Promise<{ householdId: numbe
         `INSERT INTO "Household" (name, "archivedAt") VALUES ($1, now() - interval '400 days') RETURNING id`,
         [`household ${TAG}`],
     );
-    if (status) await admin.query(`INSERT INTO "OrgMembership" ("householdId", status) VALUES ($1, $2)`, [household.id, status]);
+    if (status) await admin.query(`INSERT INTO "OrgMembership" ("householdId", status, "memberSince") VALUES ($1, $2, DATE '2026-01-01')`, [household.id, status]);
     const { rows: [person] } = await admin.query<{ id: number }>(
         `INSERT INTO "Person" (name, "householdId") VALUES ($1, $2) RETURNING id`,
         [`member ${TAG}`, household.id],

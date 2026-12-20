@@ -3,15 +3,15 @@
 import { ServiceError } from "@checkin/component-kit";
 import { sumCents } from "@checkin/money";
 import {
-  STALE_CLAIM_MS, SWEEP_DAYS, TEST_PREFIX, THROTTLED_MESSAGE, faultTextColumn, findOrCreate, postFailure, postFailureError, qbGate, qbKey, readCloseDate, runDrain, shiftDate,
-  type CloseRead, type FindOrCreateResult, type PostFailure, type PostGate, type PostingTurn, type QboPurchase, type TxnWrite,
+  STALE_CLAIM_MS, SWEEP_DAYS, TEST_PREFIX, THROTTLED_MESSAGE, appKeysOf, faultTextColumn, findOrCreate, postFailure, postFailureError, qbGate, qbKey, readCloseDate, retryNextRun, runDrain, shiftDate,
+  type CloseRead, type FindOrCreateResult, type WaitingToPost, type PostFailure, type PostGate, type PostingTurn, type QboPurchase, type TxnWrite,
 } from "@checkin/quickbooks";
 import { db, type Db } from "../db";
 import type { ExpensePosting, OutboundBag } from "../contract";
 import type { Expense } from "../db/schema";
 import { assertOrg, expenseRuntime, getExpenseRuntime, getOrgId } from "../runtime";
 import {
-  appKeysOf, claimQbTxn, claimedQbTxnIds, excludedQbTxnIds, lookupOwnEntry, type OwnEntry, type QbMatchEntity,
+  claimQbTxn, claimedQbTxnIds, excludedQbTxnIds, lookupOwnEntry, type OwnEntry, type QbMatchEntity,
 } from "../services/qbMatchService";
 import { writeAudit } from "./audit";
 import type { Actor } from "./workflow-engine";
@@ -50,6 +50,7 @@ function notSendable(posting: ExpensePosting, e: { isTestData: boolean; vendorNa
 /**
  * `failed`: the post failed and the expense is stuck at NEEDS_FINANCE until a person retries it.
  * `throttled`: QuickBooks throttled the post; the expense is as it was before the claim.
+ * `waiting` also covers a transient failure left for the next run.
  */
 export type PostOutcome = "posted" | "matched" | "queued" | "failed" | "throttled" | "waiting" | "not_sent" | "needs_finance" | "no_class" | "unpostable";
 
@@ -80,8 +81,11 @@ export async function switchQbPostingOn(orgId: string, now = new Date()): Promis
   return at;
 }
 
-/** How one post runs: `book` is finance's "book it"; `close` and `settings` are what the run already read. */
-export type PostOptions = { book?: boolean; close?: CloseRead; settings?: ExpenseSettings };
+/**
+ * How one post runs: `book` is finance's "book it"; `close` and `settings` are what the run already
+ * read; `drain` marks the drain's own post, which may leave a transient failure for its next run.
+ */
+export type PostOptions = { book?: boolean; close?: CloseRead; settings?: ExpenseSettings; drain?: boolean };
 
 /** QuickBooks entries created since UTC midnight, counted from the audit rows settle() writes. */
 export async function qbCreatesToday(client: Db = db): Promise<number> {
@@ -107,13 +111,21 @@ const reportFailure = (f: PostFailure, expenseId: string) => expenseRuntime.fail
 
 /**
  * Records a failed post: the expense is stuck at NEEDS_FINANCE with the error, and keeps the time
- * of its first failure, until a person retries it. A throttled post only releases the claim.
+ * of its first failure, until a person retries it. A throttled post only releases the claim; so
+ * does a drain's transient failure with a retry left, counting it, and the next run posts the expense again.
  */
-async function recordFailure(tx: Db, current: Expense, f: PostFailure, note = failureNote(f)): Promise<"failed" | "throttled"> {
+async function recordFailure(tx: Db, current: Expense, f: PostFailure, drain: boolean, note = failureNote(f)): Promise<"failed" | "throttled" | "waiting"> {
+  // A stale claim read before the post re-claimed it goes back as a failed post the drain retries.
+  const qbMatchState = current.qbMatchState === POSTING ? "POST_FAILED" : current.qbMatchState;
   if (f.throttled) {
     logWarn("qb_post_throttled", { expenseId: current.id, requestId: f.requestId ?? null });
-    await tx.expense.update({ where: { id: current.id }, data: { qbMatchState: current.qbMatchState, qbClaimedAt: null } });
+    await tx.expense.update({ where: { id: current.id }, data: { qbMatchState, qbClaimedAt: null } });
     return "throttled";
+  }
+  if (drain && retryNextRun(f.failure, current.qbTransientFailures)) {
+    logWarn("qb_post_retry_next_run", { expenseId: current.id, requestId: f.requestId ?? null });
+    await tx.expense.update({ where: { id: current.id }, data: { qbMatchState, qbClaimedAt: null, qbTransientFailures: current.qbTransientFailures + 1 } });
+    return "waiting";
   }
   reportFailure(f, current.id);
   await tx.expense.update({
@@ -197,7 +209,7 @@ type SettleData = { qbMatchState: string; qbVendorId?: string; qbMatchBaseline?:
 
 /** Settles a post that did not fail. Any outcome but `waiting` leaves the posting step, so it clears a failure. */
 async function settle(tx: Db, before: Expense, outcome: PostOutcome, data: SettleData, notes?: string): Promise<PostOutcome> {
-  const cleared = outcome === "waiting" ? {} : { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null };
+  const cleared = outcome === "waiting" ? {} : { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 };
   await tx.expense.update({ where: { id: before.id }, data: { ...cleared, ...data, qbClaimedAt: null } });
   if (data.qbTxnId) await checkOffOnLink(tx, before.id, data.qbTxnEntity, data.qbTxnId);
   if (before.qbMatchState === data.qbMatchState && !data.qbTxnId) return outcome;
@@ -220,7 +232,8 @@ async function settle(tx: Db, before: Expense, outcome: PostOutcome, data: Settl
  * unmapped reimbursee → AMBIGUOUS; dated in closed books (by the closing date read for the run,
  * re-read before the create, or refused as fault 6210), or not allowed to create → UNBOOKED for
  * finance; any failure → NEEDS_FINANCE, stuck with its error until a person retries it
- * (recordFailure), except a QuickBooks throttle, which leaves the expense as it was; an expense the test-data gate stops → NOT_TEST_DATA / TEST_DATA_REFUSED, re-checked each run. An expense whose
+ * (recordFailure), except a QuickBooks throttle, which leaves the expense as it was, and, on the
+ * drain, a first timeout, network error or 5xx since the last post that did not fail, which leaves it for the next run; an expense the test-data gate stops → NOT_TEST_DATA / TEST_DATA_REFUSED, re-checked each run. An expense whose
  * own data cannot make an entry (no receipt date, no lines, a line with no account) → NEEDS_FINANCE
  * at once with the reason, no attempt counted. A line whose bucket
  * has no QuickBooks Class → no_class, state unchanged (a stale claim goes back to POST_FAILED),
@@ -237,22 +250,23 @@ export async function postExpenseToQb(orgId: string, expenseId: string, opts: Po
   const posting = await getExpenseRuntime().quickbooks.posting();
   if (!posting) return "unbound";
   const book = opts.book ?? false;
+  const drain = opts.drain ?? false;
 
   let claim: Claim | null = null;
   try {
     const [close, onAt, settings] = await Promise.all([opts.close ?? readCloseDate(posting.client), qbPostingOnAt(orgId), opts.settings ?? readExpenseSettings(db, orgId)]);
-    const claimed = await claimForPost(orgId, expenseId, posting, { close, onAt, book, settings });
+    const claimed = await claimForPost(orgId, expenseId, posting, { close, onAt, book, drain, settings });
     if (typeof claimed === "string") return claimed;
     claim = claimed.claim;
-    return await callAndSettle(orgId, expenseId, posting, claimed, close, settings.qbMatchWindowDays);
+    return await callAndSettle(orgId, expenseId, posting, claimed, close, settings.qbMatchWindowDays, drain);
   } catch (err) {
     // The failing transaction rolled back, so the failure is recorded in a fresh one.
     logError("qb_post_threw", { expenseId, orgId }, err);
     const failure = postFailure(err);
     const held = claim;
     return held
-      ? withClaim(orgId, expenseId, held, (tx) => recordFailure(tx, held.before, failure))
-      : withPostable(orgId, expenseId, (tx, current) => recordFailure(tx, current, failure), book);
+      ? withClaim(orgId, expenseId, held, (tx) => recordFailure(tx, held.before, failure, drain))
+      : withPostable(orgId, expenseId, (tx, current) => recordFailure(tx, current, failure, drain), book);
   }
 }
 
@@ -267,7 +281,7 @@ type Claimed = {
   afterSwitchOn: boolean;
 };
 
-type ClaimInputs = { close: CloseRead; onAt: Date | null; book: boolean; settings: ExpenseSettings };
+type ClaimInputs = { close: CloseRead; onAt: Date | null; book: boolean; drain: boolean; settings: ExpenseSettings };
 
 /**
  * Why an expense may not post: an unknown reimbursee, tax waiting on finance, an unfilled seat or
@@ -327,9 +341,10 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
     try {
       built = await buildWrite(tx, orgId, current, posting);
     } catch (e) {
-      return recordFailure(tx, current, postFailure(e));
+      // A build reads the app's own records, not QuickBooks, so its failure goes to finance with no retry.
+      return recordFailure(tx, current, postFailure(e), false);
     }
-    if ("error" in built) return recordFailure(tx, current, { error: built.error, failure: "bug" });
+    if ("error" in built) return recordFailure(tx, current, { error: built.error, failure: "bug" }, false);
     // Retrying cannot fix the expense's own data, so it waits for finance.
     if ("unpostable" in built) return settle(tx, current, "unpostable", { qbMatchState: "NEEDS_FINANCE" }, built.unpostable);
     if ("queue" in built) return settle(tx, current, "queued", { qbMatchState: "AMBIGUOUS" }, built.queue);
@@ -367,7 +382,7 @@ type PostResult = FindOrCreateResult | { kind: "lookup"; own: Exclude<OwnEntry, 
  * up the entry created since then by the expense's key (kept in its PrivateNote) instead of
  * creating a second one.
  */
-async function callAndSettle(orgId: string, expenseId: string, posting: ExpensePosting, claimed: Claimed, close: CloseRead, windowDays: number): Promise<PostOutcome> {
+async function callAndSettle(orgId: string, expenseId: string, posting: ExpensePosting, claimed: Claimed, close: CloseRead, windowDays: number, drain: boolean): Promise<PostOutcome> {
   const { claim, write, lineAccounts, gate, attemptedAt, afterSwitchOn } = claimed;
   const { before } = claim;
   const entity: QbMatchEntity = write.entity === "Bill" ? "Bill" : "Purchase";
@@ -413,7 +428,7 @@ async function callAndSettle(orgId: string, expenseId: string, posting: ExpenseP
       switch (result.kind) {
         case "lookup":
           if (result.own.kind === "own") return linkCreated(tx, result.own.entry.Id, "the app had already booked this expense");
-          if (result.own.kind === "failed") return recordFailure(tx, before, result.own.failure, result.own.note);
+          if (result.own.kind === "failed") return recordFailure(tx, before, result.own.failure, drain, result.own.note);
           return settle(tx, before, "needs_finance", { qbMatchState: "NEEDS_FINANCE" }, result.own.note);
         case "created":
           return linkCreated(tx, result.id);
@@ -435,7 +450,7 @@ async function callAndSettle(orgId: string, expenseId: string, posting: ExpenseP
           if (!close.ok) return settle(tx, before, "waiting", { qbMatchState: before.qbMatchState });
           return settle(tx, before, "queued", { qbMatchState: "UNBOOKED" });
         case "failed":
-          return recordFailure(tx, before, result);
+          return recordFailure(tx, before, result, drain);
       }
     },
     result.kind === "created" ? { entity, id: result.id } : undefined,
@@ -559,11 +574,27 @@ export async function sweepExpenseQbStrays(orgId: string, posting: ExpensePostin
 }
 
 /**
+ * Each expense the drain will create that is still waiting to post: submitted after switch-on,
+ * unposted, claimed or failed and due a retry. It became ready when it was outboxed. Unbooked and
+ * test-gated expenses wait on a person, not the drain, so they are left out.
+ */
+export async function expenseWaitingToPost(orgId: string): Promise<WaitingToPost[]> {
+  const onAt = await qbPostingOnAt(orgId);
+  if (!onAt) return [];
+  const waiting = await db.expense.findMany({
+    where: { orgId, backfill: false, qbTxnId: null, qbMatchState: { in: ["UNMATCHED", "POST_FAILED", POSTING] }, submittedAt: { gt: onAt } },
+    select: { id: true },
+  });
+  const events = await db.expenseEvent.findMany({ where: { orgId, expenseId: { in: waiting.map((e) => e.id) } }, select: { expenseId: true, createdAt: true } });
+  return events.map((e) => ({ id: e.expenseId, readyAt: e.createdAt }));
+}
+
+/**
  * The catch-up drain. It switches the lane's posting on (once, for good) and reads the books
  * closing date once for the run. Then every outboxed expense not yet in QuickBooks, oldest receipt
  * first, plus any claim gone stale, and last the orphan sweep. Stops at the daily and per-run count
  * caps and logs the hit (the alarm hook); the rest waits for the next run. A failed expense is
- * stuck and the run goes on. A throttled expense is tried once more after the pause; a second
+ * stuck and the run goes on; a first transient failure waits for the next run instead. A throttled expense is tried once more after the pause; a second
  * throttle ends the run. Returns counts only.
  */
 export async function drainExpenseOutbox(now = new Date(), turn?: PostingTurn): Promise<DrainCounts | "unbound"> {
@@ -595,7 +626,7 @@ export async function drainExpenseOutbox(now = new Date(), turn?: PostingTurn): 
     turn,
     post: async (e) => {
       try {
-        const result = await postExpenseToQb(e.orgId, e.id, { close, settings });
+        const result = await postExpenseToQb(e.orgId, e.id, { close, settings, drain: true });
         return result === "unbound" ? null : result;
       } catch (err) {
         logError("qb_drain_failed", { expenseId: e.id, orgId: e.orgId }, err);

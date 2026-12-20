@@ -1,19 +1,21 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
-import type { Prisma } from "@/generated/prisma/client";
+import type { EmailOutboxStatus, Prisma } from "@/generated/prisma/client";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { deliverEmail, type Delivery } from "@/lib/emailTransport";
 import { renderTemplated } from "@/lib/email-templates/send";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
-import { householdLeadAddresses, isEmailList, listAddress, listLabel, type EmailList } from "@/lib/emailRecipients";
+import { householdLeadAddresses, isEmailList, listLabel, listTarget, type EmailList } from "@/lib/emailRecipients";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
+import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 
 /**
  * The email outbox: every decision-or-money email is a row, written with the decision and sent
- * after it commits under a stable Resend Idempotency-Key. A send that fails, or has no answer
- * after 15 minutes, is a stuck item on the Problems list until a person retries or dismisses it.
- * Nothing resends a failed or unconfirmed row on its own.
+ * after it commits under a Resend Idempotency-Key that is stable per address. A first send that fails
+ * for a network reason, or has no answer after 15 minutes, gets one automatic retry at the end of the
+ * next cron run while the provider still recognises its key. A send that fails otherwise, or fails
+ * again, is a stuck item on the Problems list until a person retries or dismisses it.
  */
 
 /** The Problems list's name for the outbox. */
@@ -25,10 +27,17 @@ export const UNCONFIRMED_STEP = "unconfirmed email";
 export const UNCONFIRMED_AFTER_MS = 15 * 60 * 1000;
 /** Resend keeps an idempotency key this long; past it, a resend may deliver a second copy. */
 export const DECIDE_AFTER_MS = 24 * 60 * 60 * 1000;
+/** The automatic retry goes this long after the first send at most, 15 minutes inside the provider's key window. */
+export const AUTO_RETRY_WITHIN_MS = DECIDE_AFTER_MS - 15 * 60 * 1000;
+/** The automatic retry waits at least this long after the failure. */
+export const AUTO_RETRY_PAUSE_MS = 60 * 1000;
+/** An automatic retry whose request would reach the provider this close to the end of its key window is not sent. */
+const KEY_WINDOW_MARGIN_MS = 30 * 1000;
 
 const NO_ANSWER = "No answer from the mail provider within 15 minutes; it may or may not have been delivered";
 const IN_FLIGHT = "The mail provider was still processing an earlier try";
 const DECIDE = "Over a day old: Retry may deliver a second copy, so decide whether it should still go";
+const NO_ADDRESS = "The person this email is for no longer has an email address";
 
 /** The Problems list's name for each outbox email. */
 const LABELS: Partial<Record<TemplateKey, string>> = {
@@ -54,6 +63,7 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "receipt.rejected": "Receipt-rejected email",
     "expense.lineRejected": "Expense-line-rejected email",
     "expense.reimbursementComplete": "Reimbursement-complete email",
+    "donation.inKindThanks": "Donor letter",
     "receipt.mailRefused": "Mailed-receipt refusal email",
     "receipt.mailReplySender": "Mailed-receipt acknowledgement",
     "receipt.mailReplyCredited": "Mailed-receipt acknowledgement",
@@ -77,7 +87,8 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "scholarship.ackProgram": "Payment-plan request acknowledgement",
     "scholarship.ackProgramHoldFailed": "Payment-plan request acknowledgement",
     "shopify.error": "Shopify store-write failure alert",
-    "finance.receiptMailCeiling": "Mailed-receipt hold ceiling alert",
+    "finance.receiptMailCeiling": "Mailed-receipt intake paused alert",
+    "finance.receiptMailSenderCap": "Mailed-receipt sender cap alert",
     "finance.receiptMailAgeing": "Mailed-receipt ageing alert",
     "finance.expensePaymentAccount": "Expense payment-account alert",
     "finance.expenseSweepIncomplete": "Expense orphan-check alert",
@@ -91,20 +102,47 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
 
 const label = (key: TemplateKey): string => LABELS[key] ?? `"${key}" email`;
 
-/** A stuck row: failed, unconfirmed, or a send claimed `UNCONFIRMED_AFTER_MS` ago with no answer. */
+/** A row waiting for its automatic retry, which is not yet stuck. */
+const awaitingRetry = (now: Date): Prisma.EmailOutboxWhereInput => ({ status: { in: ["FAILED", "UNCONFIRMED"] }, autoRetryBy: { gt: now } });
+
+/** A stuck row: failed, unconfirmed, or a send claimed `UNCONFIRMED_AFTER_MS` ago with no answer, and not awaiting its automatic retry. */
 function stuckWhere(now: Date): Prisma.EmailOutboxWhereInput {
     return {
-        OR: [
-            { status: { in: ["FAILED", "UNCONFIRMED"] } },
-            { status: "PENDING", claimedAt: { lt: new Date(now.getTime() - UNCONFIRMED_AFTER_MS) } },
+        AND: [
+            {
+                OR: [
+                    { status: { in: ["FAILED", "UNCONFIRMED"] } },
+                    { status: "PENDING", claimedAt: { lt: new Date(now.getTime() - UNCONFIRMED_AFTER_MS) } },
+                ],
+            },
+            { OR: [{ autoRetryBy: null }, { autoRetryBy: { lte: now } }] },
         ],
     };
 }
 
+/** The deadline for the automatic retry of a first send claimed at `claimedAt`; null when the send was not the first. */
+const autoRetryByFor = (attempts: number, claimedAt: Date): Date | null =>
+    attempts === 1 ? new Date(claimedAt.getTime() + AUTO_RETRY_WITHIN_MS) : null;
+
 /** When a send claimed at `claimedAt` became unconfirmed. */
 const unconfirmedAt = (claimedAt: Date): Date => new Date(claimedAt.getTime() + UNCONFIRMED_AFTER_MS);
 
-type Row = { recipient: string; subject: string; html: string; headers: Prisma.JsonValue; idempotencyKey: string; firstFailedAt: Date | null };
+/** Whether the provider's key for a first send claimed at `autoRetryBy - AUTO_RETRY_WITHIN_MS` is too near expiry at `now` to retry under it. */
+const keyWindowClosed = (autoRetryBy: Date, now: Date): boolean =>
+    now.getTime() >= autoRetryBy.getTime() - AUTO_RETRY_WITHIN_MS + DECIDE_AFTER_MS - KEY_WINDOW_MARGIN_MS;
+
+/** An automatic retry's row as it stood before the claim. */
+type AutoRetry = { status: EmailOutboxStatus; autoRetryBy: Date };
+
+type Row = { recipient: string; subject: string; html: string; headers: Prisma.JsonValue; idempotencyKey: string; firstFailedAt: Date | null; attempts: number };
+
+/**
+ * Resend's Idempotency-Key for a row sent to `recipient`: the same on every try to that address, and
+ * never one a send to another address used, so a readdressed email is not refused as a changed body.
+ */
+export function providerKey(idempotencyKey: string, recipient: string): string {
+    return `outbox-${createHash("sha256").update(`${idempotencyKey}\n${recipient}`).digest("hex")}`;
+}
 
 /** The stored headers as the transport takes them; anything not a string map is sent without. */
 function headersOf(stored: Prisma.JsonValue): Record<string, string> | undefined {
@@ -127,27 +165,28 @@ async function writeRow<K extends TemplateKey>(
     key: K,
     ctx: TemplateCtx<K>,
     fields: Pick<Prisma.EmailOutboxUncheckedCreateInput, "recipient" | "about" | "list" | "status" | "firstFailedAt" | "failureReason">,
+    idempotencyKey?: string,
 ): Promise<number> {
     const { subject, html } = await renderTemplated(db, key, ctx);
-    const row = await db.emailOutbox.create({
-        data: { templateKey: key, subject, html, idempotencyKey: `outbox-${randomUUID()}`, ...fields },
-        select: { id: true },
-    });
-    return row.id;
+    const data = { templateKey: key, subject, html, idempotencyKey: idempotencyKey ?? `outbox-${randomUUID()}`, ...fields };
+    if (!idempotencyKey) return (await db.emailOutbox.create({ data, select: { id: true } })).id;
+    await db.emailOutbox.createMany({ data: [data], skipDuplicates: true });
+    return (await db.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey }, select: { id: true } })).id;
 }
 
 /**
- * Writes the email `key` to a role list through `db`. While the list is unset the row is written
- * failed, so it is a stuck item; its Retry reads the address again.
+ * Writes the email `key` to a role list through `db`. While the list is unset or bounced the row
+ * is written failed, so it is a stuck item; its Retry reads the address again. A row already under
+ * `idempotencyKey` is kept as it is.
  */
-export async function enqueueToList<K extends TemplateKey>(db: DbClient, list: EmailList, key: K, ctx: TemplateCtx<K>): Promise<number> {
-    const to = await listAddress(list, db);
+export async function enqueueToList<K extends TemplateKey>(db: DbClient, list: EmailList, key: K, ctx: TemplateCtx<K>, idempotencyKey?: string): Promise<number> {
+    const target = await listTarget(list, db);
     const about = `${label(key)} to the ${listLabel(list)}`;
-    if (to) return writeRow(db, key, ctx, { recipient: to, about, list });
+    if (target.to !== null) return writeRow(db, key, ctx, { recipient: target.to, about, list }, idempotencyKey);
     return writeRow(db, key, ctx, {
         recipient: "", about, list,
-        status: "FAILED", firstFailedAt: new Date(), failureReason: `The ${listLabel(list)} is not set (Settings → Email)`,
-    });
+        status: "FAILED", firstFailedAt: new Date(), failureReason: target.reason,
+    }, idempotencyKey);
 }
 
 /** Writes the email `key` once per lead of the household through `db`. */
@@ -167,20 +206,24 @@ export async function enqueueToEach<K extends TemplateKey>(db: DbClient, address
     return ids;
 }
 
-/** Records what the provider said to the send claimed at `claim`. */
-async function record(id: number, row: Row, claim: Date, delivery: Delivery): Promise<void> {
+/**
+ * Records what the provider said to the send claimed at `claim`. With `armRetry`, a first send that
+ * got no answer or failed for a network reason waits for its automatic retry.
+ */
+async function record(id: number, row: Row, claim: Date, delivery: Delivery, armRetry: boolean): Promise<void> {
+    const autoRetryBy = armRetry ? autoRetryByFor(row.attempts, claim) : null;
     switch (delivery.outcome) {
         case "sent":
             // A late answer still records the truth, whatever the row was marked meanwhile.
             await prisma.emailOutbox.update({
                 where: { id },
-                data: { status: "SENT", sentAt: new Date(), providerMessageId: delivery.messageId, claimedAt: null, failureReason: null },
+                data: { status: "SENT", recipient: row.recipient, sentAt: new Date(), providerMessageId: delivery.messageId, claimedAt: null, failureReason: null, autoRetryBy: null },
             });
             return;
         case "in_flight":
             await prisma.emailOutbox.updateMany({
                 where: { id, claimedAt: claim },
-                data: { status: "UNCONFIRMED", claimedAt: null, failureReason: IN_FLIGHT, firstFailedAt: row.firstFailedAt ?? new Date() },
+                data: { status: "UNCONFIRMED", claimedAt: null, failureReason: IN_FLIGHT, firstFailedAt: row.firstFailedAt ?? new Date(), autoRetryBy },
             });
             return;
         case "body_mismatch":
@@ -190,29 +233,49 @@ async function record(id: number, row: Row, claim: Date, delivery: Delivery): Pr
         case "failed":
             await prisma.emailOutbox.updateMany({
                 where: { id, claimedAt: claim },
-                data: { status: "FAILED", claimedAt: null, failureReason: delivery.reason, firstFailedAt: row.firstFailedAt ?? new Date() },
+                data: {
+                    status: "FAILED", claimedAt: null, failureReason: delivery.reason, firstFailedAt: row.firstFailedAt ?? new Date(),
+                    autoRetryBy: delivery.outcome === "failed" && delivery.transient ? autoRetryBy : null,
+                },
             });
     }
 }
 
-/** Claims the row where `where` still matches it, sends it, and records the answer; null when another send holds it. */
-async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput): Promise<Delivery["outcome"] | null> {
+/**
+ * Claims the row where `where` still matches it, sends it, and records the answer; null when another
+ * send holds it. `armRetry` lets a first send's network failure wait for the automatic retry. An
+ * `autoRetry` whose provider key is near expiry when the request would go is released unsent, stuck
+ * with no automatic retry, and null. A role list's row goes to the list's address as it is now, and
+ * is stuck with the reason while the list is unset or marked bounced.
+ */
+async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput, armRetry: boolean, autoRetry?: AutoRetry): Promise<Delivery["outcome"] | null> {
     const claim = new Date();
     const { count } = await prisma.emailOutbox.updateMany({
         where: { AND: [{ id }, where] },
-        data: { status: "PENDING", claimedAt: claim, attempts: { increment: 1 } },
+        data: { status: "PENDING", claimedAt: claim, attempts: { increment: 1 }, autoRetryBy: null },
     });
     if (count === 0) return null;
     const row = await prisma.emailOutbox.findUniqueOrThrow({
         where: { id },
-        select: { recipient: true, subject: true, html: true, headers: true, idempotencyKey: true, firstFailedAt: true },
+        select: { recipient: true, list: true, subject: true, html: true, headers: true, idempotencyKey: true, firstFailedAt: true, attempts: true },
     });
-    const delivery = await deliverEmail(row.recipient, row.subject, row.html, {
-        headers: headersOf(row.headers),
-        idempotencyKey: row.idempotencyKey,
-        logFailures: false,
-    });
-    await record(id, row, claim, delivery);
+    const target = row.list && isEmailList(row.list) ? await listTarget(row.list) : { to: row.recipient };
+    if (autoRetry && keyWindowClosed(autoRetry.autoRetryBy, new Date())) {
+        await prisma.emailOutbox.updateMany({
+            where: { id, claimedAt: claim },
+            data: { status: autoRetry.status, claimedAt: null, attempts: { increment: -1 }, autoRetryBy: null },
+        });
+        return null;
+    }
+    if (target.to !== null && target.to !== row.recipient) await prisma.emailOutbox.update({ where: { id }, data: { recipient: target.to } });
+    const delivery: Delivery = target.to === null
+        ? { outcome: "undeliverable", reason: target.reason }
+        : await deliverEmail(target.to, row.subject, row.html, {
+            headers: headersOf(row.headers),
+            idempotencyKey: providerKey(row.idempotencyKey, target.to),
+            logFailures: false,
+        });
+    await record(id, { ...row, recipient: target.to ?? row.recipient }, claim, delivery, armRetry);
     return delivery.outcome;
 }
 
@@ -224,7 +287,7 @@ async function claimAndSend(id: number, where: Prisma.EmailOutboxWhereInput): Pr
 export async function deliverOutbox(ids: readonly number[]): Promise<void> {
     for (const id of ids) {
         try {
-            await claimAndSend(id, { status: "PENDING", claimedAt: null });
+            await claimAndSend(id, { status: "PENDING", claimedAt: null }, true);
         } catch (err) {
             logger.error(`[email outbox] could not send row ${id}:`, err);
         }
@@ -247,7 +310,7 @@ export interface KeyedEmail<K extends TemplateKey> {
     ctx: TemplateCtx<K>;
     /** Follows the email's name on the Problems list, e.g. "to the uploader of receipt r1". */
     about: string;
-    /** Fixed per email by the library, at most 256 characters; doubles as Resend's Idempotency-Key. */
+    /** Fixed per email by the library, at most 256 characters; Resend's Idempotency-Key is derived from it and the address. */
     idempotencyKey: string;
     headers?: Record<string, string>;
     /** Fixed text after the editable body. */
@@ -295,7 +358,7 @@ export async function outboxStatesByKey(keys: readonly string[], now = new Date(
     if (keys.length === 0) return states;
     const rows = await prisma.emailOutbox.findMany({
         where: { idempotencyKey: { in: [...keys] } },
-        select: { idempotencyKey: true, status: true, claimedAt: true },
+        select: { idempotencyKey: true, status: true, claimedAt: true, autoRetryBy: true },
     });
     const staleBefore = now.getTime() - UNCONFIRMED_AFTER_MS;
     for (const r of rows) {
@@ -303,6 +366,7 @@ export async function outboxStatesByKey(keys: readonly string[], now = new Date(
             r.status === "SENT" ? "sent"
             : r.status === "DISMISSED" ? "dismissed"
             : r.status === "PENDING" && !(r.claimedAt && r.claimedAt.getTime() < staleBefore) ? "sending"
+            : r.autoRetryBy && r.autoRetryBy.getTime() > now.getTime() ? "sending"
             : "stuck";
         states.set(r.idempotencyKey, state);
     }
@@ -312,10 +376,11 @@ export async function outboxStatesByKey(keys: readonly string[], now = new Date(
 /**
  * Writes the alert `key` to a role list and sends it. It resolves once the row is written, so the
  * caller may record the alert as raised: from then a failed send is the outbox's stuck item.
- * Rejects only when the row could not be written.
+ * Rejects only when the row could not be written. A row already under `idempotencyKey` is kept as
+ * it is, so a repeat writes nothing and sends only a row still pending.
  */
-export async function postToList<K extends TemplateKey>(list: EmailList, key: K, ctx: TemplateCtx<K>): Promise<void> {
-    await deliverOutbox([await enqueueToList(prisma, list, key, ctx)]);
+export async function postToList<K extends TemplateKey>(list: EmailList, key: K, ctx: TemplateCtx<K>, idempotencyKey?: string): Promise<void> {
+    await deliverOutbox([await enqueueToList(prisma, list, key, ctx, idempotencyKey)]);
 }
 
 /** Writes the email `key` to a role list and sends it. Never rejects. */
@@ -329,32 +394,82 @@ export async function emailListDecision<K extends TemplateKey>(list: EmailList, 
 
 /**
  * The scheduled pass: marks each send claimed `UNCONFIRMED_AFTER_MS` ago with no answer as
- * unconfirmed, then sends the pending rows no after-commit send took. It never resends a failed
- * or unconfirmed row.
+ * unconfirmed, gives each first send that failed for a network reason or got no answer its one
+ * automatic retry, then sends the pending rows no after-commit send took. A retry that fails
+ * again is stuck.
  */
-export async function sweepEmailOutbox(now = new Date()): Promise<{ unconfirmed: number; sent: number; failed: number }> {
+export async function sweepEmailOutbox(now = new Date()): Promise<{ unconfirmed: number; retried: number; sent: number; failed: number }> {
     const stale = await prisma.emailOutbox.findMany({
         where: { status: "PENDING", claimedAt: { lt: new Date(now.getTime() - UNCONFIRMED_AFTER_MS) } },
-        select: { id: true, claimedAt: true, firstFailedAt: true },
+        select: { id: true, claimedAt: true, firstFailedAt: true, attempts: true },
     });
     let unconfirmed = 0;
     for (const row of stale) {
         if (!row.claimedAt) continue;
         const { count } = await prisma.emailOutbox.updateMany({
             where: { id: row.id, status: "PENDING", claimedAt: row.claimedAt },
-            data: { status: "UNCONFIRMED", claimedAt: null, failureReason: NO_ANSWER, firstFailedAt: row.firstFailedAt ?? unconfirmedAt(row.claimedAt) },
+            data: {
+                status: "UNCONFIRMED", claimedAt: null, failureReason: NO_ANSWER, firstFailedAt: row.firstFailedAt ?? unconfirmedAt(row.claimedAt),
+                autoRetryBy: autoRetryByFor(row.attempts, row.claimedAt),
+            },
         });
         unconfirmed += count;
     }
+
+    const retried = await retryDue(now);
 
     const missed = await prisma.emailOutbox.findMany({ where: { status: "PENDING", claimedAt: null }, select: { id: true }, orderBy: { id: "asc" } });
     await deliverOutbox(missed.map((r) => r.id));
     const outcomes = await prisma.emailOutbox.findMany({ where: { id: { in: missed.map((r) => r.id) } }, select: { status: true } });
     return {
         unconfirmed,
+        retried,
         sent: outcomes.filter((o) => o.status === "SENT").length,
         failed: outcomes.filter((o) => o.status !== "SENT").length,
     };
+}
+
+/** Sends the automatic retry of each row whose pause has passed at `now`; returns how many it sent. */
+async function retryDue(now: Date): Promise<number> {
+    const due = await prisma.emailOutbox.findMany({
+        where: { AND: [awaitingRetry(now), { firstFailedAt: { lte: new Date(now.getTime() - AUTO_RETRY_PAUSE_MS) } }] },
+        select: { id: true, status: true, autoRetryBy: true },
+        orderBy: { id: "asc" },
+    });
+    let retried = 0;
+    for (const { id, status, autoRetryBy } of due) {
+        if (!autoRetryBy) continue;
+        try {
+            const unchanged = { AND: [awaitingRetry(new Date()), { status, autoRetryBy }] };
+            if ((await claimAndSend(id, unchanged, false, { status, autoRetryBy })) !== null) retried++;
+        } catch (err) {
+            logger.error(`[email outbox] could not retry row ${id}:`, err);
+        }
+    }
+    return retried;
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The end of every cron run: waits out the pause of the latest failure still awaiting its
+ * automatic retry, at most `AUTO_RETRY_PAUSE_MS`, then sends every retry that is due, so a send
+ * that failed during the run is retried in the same run. Never rejects.
+ */
+export async function retryDueEmails(wait: (ms: number) => Promise<void> = sleep): Promise<number> {
+    try {
+        const now = new Date();
+        const latest = await prisma.emailOutbox.findFirst({
+            where: { AND: [awaitingRetry(now), { firstFailedAt: { gt: new Date(now.getTime() - AUTO_RETRY_PAUSE_MS) } }] },
+            select: { firstFailedAt: true },
+            orderBy: { firstFailedAt: "desc" },
+        });
+        if (latest?.firstFailedAt) await wait(latest.firstFailedAt.getTime() + AUTO_RETRY_PAUSE_MS - now.getTime());
+        return await retryDue(new Date());
+    } catch (err) {
+        logger.error("[email outbox] the automatic retries could not run:", err);
+        return 0;
+    }
 }
 
 /** A stuck item with the line the Problems page shows under it. */
@@ -396,21 +511,44 @@ const isOutboxStep = (step: string): boolean => step === FAILED_STEP || step ===
 /**
  * Resends one stuck email once, the stored copy under its own idempotency key; past a day that may
  * deliver a second copy, which the Problems list warns of. 404 when it is not stuck, 409 when the
- * send fails again or is still unanswered, or its list is still unset.
+ * send fails again or is still unanswered, or its list is still unset or bounced. A role list's
+ * email goes to the list's address as it is now.
  */
 export async function retryOutboxEmail({ id, step }: { id: string; step: string }, now = new Date()): Promise<void> {
     if (!isOutboxStep(step)) throw new ServiceError(404, "No such email on the Problems list");
     const outboxId = rowId(id);
     const row = await prisma.emailOutbox.findFirst({ where: { AND: [{ id: outboxId }, stuckWhere(now)] }, select: { recipient: true, list: true } });
     if (!row) throw new ServiceError(404, "No such email on the Problems list");
-    if (!row.recipient) {
-        const to = row.list && isEmailList(row.list) ? await listAddress(row.list) : null;
-        if (!to) throw new ServiceError(409, "The list this email is for is still not set");
-        await prisma.emailOutbox.update({ where: { id: outboxId }, data: { recipient: to } });
+    if (row.list) {
+        if (!isEmailList(row.list)) throw new ServiceError(409, "The list this email is for is not a list on Settings → Email");
+        const target = await listTarget(row.list);
+        if (target.to === null) throw new ServiceError(409, target.reason);
+    } else if (!row.recipient) {
+        throw new ServiceError(409, NO_ADDRESS);
     }
-    const outcome = await claimAndSend(outboxId, stuckWhere(now));
+    const outcome = await claimAndSend(outboxId, stuckWhere(now), false);
     if (outcome === null) throw new ServiceError(404, "No such email on the Problems list");
     if (outcome !== "sent") throw new ServiceError(409, "The email did not send; it stays on the Problems list");
+}
+
+/**
+ * Points a person's unsent, stuck and in-flight emails at their `prior` address to their `next` one,
+ * in the transaction that changes the address, so every later try sends to the address they have now.
+ * A send in flight goes out to the address it read; if it fails, its retry sends to `next`. When
+ * `next` is empty those emails are stuck with nothing to send to. Nothing changes when `prior` is
+ * empty or the two are the same address.
+ */
+export async function readdressUnsentEmails(db: DbClient, prior: string | null | undefined, next: string | null | undefined): Promise<void> {
+    const from = normalizeEmail(prior ?? "");
+    const to = normalizeEmail(next ?? "");
+    if (!from || from === to) return;
+    const where: Prisma.EmailOutboxWhereInput = { recipient: { equals: from, mode: "insensitive" }, list: null, status: { in: ["PENDING", "FAILED", "UNCONFIRMED"] } };
+    if (to) {
+        await db.emailOutbox.updateMany({ where, data: { recipient: to } });
+        return;
+    }
+    await db.emailOutbox.updateMany({ where: { ...where, firstFailedAt: null }, data: { firstFailedAt: new Date() } });
+    await db.emailOutbox.updateMany({ where, data: { recipient: "", status: "FAILED", claimedAt: null, autoRetryBy: null, failureReason: NO_ADDRESS } });
 }
 
 /** Marks one stuck email dismissed, in the transaction that records the dismissal. */

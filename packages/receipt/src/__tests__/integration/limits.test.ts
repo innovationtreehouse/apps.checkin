@@ -2,7 +2,7 @@ import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import { readQueued, receiptService } from "../../services/receiptService";
 import type { ReceiptLimits } from "../../lib/limits";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, BOB, actAs, clearAll, configure, failingOcr, manualDetails, okOcr, recordingPorts, stateOf, textFile, uploadRead, retryRead } from "../helpers/setup";
 
 const LOOSE: ReceiptLimits = {
@@ -12,6 +12,7 @@ const LOOSE: ReceiptLimits = {
   uploadBytesPerPersonPerDay: 10 * 1024 * 1024,
   uploadBytesPerDay: 10 * 1024 * 1024,
   ocrCallsPerPersonPerDay: 100,
+  mailWaitingPerSender: 100,
 };
 
 function withLimits(limits: Partial<ReceiptLimits>) {
@@ -72,16 +73,17 @@ describeDb("upload limits", () => {
 describeDb("OCR call quota", () => {
   const ALLOWANCE_NOTE = /allowance is used up/;
 
-  it("counts every model call, retries included; past the daily limit a reading lands in ocr_failed with the allowance note", async () => {
+  it("counts every model call, retries included; past the daily limit a reading waits in ocr_queued with the allowance note", async () => {
     configure({ receiptSink: recordingPorts().receiptSink, ocr: failingOcr("data"), limits: { ...LOOSE, ocrCallsPerPersonPerDay: 2 } });
     const failed = await uploadRead(textFile(), "text/plain", {});
     expect(failed.state).toBe("ocr_failed");
     await retryRead(failed.id, "submitter");
-    await retryRead(failed.id, "submitter");
     expect(await stateOf(failed.id)).toBe("ocr_failed");
+    await retryRead(failed.id, "submitter");
+    expect(await stateOf(failed.id)).toBe("ocr_queued");
     expect((await receiptService.get(failed.id, "submitter")).validationNotes).toMatch(ALLOWANCE_NOTE);
     const over = await uploadRead(textFile(), "text/plain", {});
-    expect(over).toMatchObject({ state: "ocr_failed", validationNotes: expect.stringMatching(ALLOWANCE_NOTE) });
+    expect(over).toMatchObject({ state: "ocr_queued", validationNotes: expect.stringMatching(ALLOWANCE_NOTE) });
     expect(await db.receiptAuditLog.count({ where: { userId: ALICE.id, action: "ocr_call" } })).toBe(2);
   });
 
@@ -110,9 +112,9 @@ describeDb("OCR call quota", () => {
   it("spends one call when two readers race for one queued receipt", async () => {
     withLimits({ ocrCallsPerPersonPerDay: 5 });
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails() });
-    await db.receiptDetail.update({ where: { id: r.id }, data: { state: "ocr_queued", ocrQueuedAt: new Date() } });
+    await placeIn({ id: r.id }, "ocr_queued", { ocrQueuedAt: new Date() });
     const claims = await Promise.all([readQueued(r.id, ALICE), readQueued(r.id, ALICE)]);
-    expect(claims.sort()).toEqual([false, true]);
+    expect(claims.sort()).toEqual(["read", "taken"]);
     expect(await db.receiptAuditLog.count({ where: { action: "ocr_call", userId: ALICE.id } })).toBe(1);
   });
 

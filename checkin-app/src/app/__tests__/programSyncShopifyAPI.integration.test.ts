@@ -21,7 +21,9 @@
  */
 import { POST } from '@/app/api/programs/[id]/sync-shopify/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -47,15 +49,15 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
         prevCheckinEnv = process.env.CHECKIN_ENV;
         process.env.CHECKIN_ENV = 'local';
 
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: `admin-${TAG}@example.com`, name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: "Test HH" } } },
         });
         boardId = board.id;
-        const common = await prisma.person.create({
+        const common = await fixtureClient.person.create({
             data: { email: `common-${TAG}@example.com`, name: 'Common', household: { create: { name: "Test HH" } } },
         });
         commonId = common.id;
@@ -77,7 +79,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: `Broken Prog ${TAG} ${Math.round(performance.now())}`,
+                ...fixtureProgramName(`Broken Prog ${TAG} ${Math.round(performance.now())}`),
                 phase: 'RUNNING',
                 orgMemberPriceCents: 5000,
                 nonOrgMemberPriceCents: 7500,
@@ -134,7 +136,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const program = await makeBrokenProgram();
         await prisma.program.update({ where: { id: program.id }, data: { maxParticipants: 5, shopifyStockCarry: -3, offSaleAt: new Date("2999-01-01") } });
-        await prisma.programParticipant.create({ data: { programId: program.id, personId: commonId, status: 'ACTIVE' } });
+        await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: commonId, status: 'ACTIVE' } });
         const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
         try {
             const res = await POST(req(), params(program.id));
@@ -146,7 +148,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
             expect(after.shopifyStockCarry).toBe(0);
         } finally {
             logSpy.mockRestore();
-            await prisma.programParticipant.deleteMany({ where: { programId: program.id } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: program.id } });
         }
     });
 
@@ -186,7 +188,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: `Pre-claimant Prog ${TAG}`,
+                ...fixtureProgramName(`Pre-claimant Prog ${TAG}`),
                 phase: 'RUNNING',
                 orgMemberPriceCents: 5000,
                 nonOrgMemberPriceCents: 7500,
@@ -214,7 +216,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: `Configured Prog ${TAG}`,
+                ...fixtureProgramName(`Configured Prog ${TAG}`),
                 phase: 'RUNNING',
                 orgMemberPriceCents: 5000,
                 nonOrgMemberPriceCents: 7500,

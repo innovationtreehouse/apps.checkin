@@ -4,7 +4,7 @@
 /**
  * Admission and view for listing the captured emails a replay can act on
  * (registry/receipt.ts): FINANCE only, like replay itself. Each row leaves as its
- * id, times, expired flag and processing error; the storage key never does.
+ * id, times, expired flag, expiry time and processing error; the storage key never does.
  * Auth runs through the real authenticateRequest; only next-auth's
  * getServerSession is stubbed (jest.setup.js mocks it).
  */
@@ -24,6 +24,7 @@ const ROWS = [
         receivedAt: '2026-11-20T09:00:00.000Z',
         capturedAt: '2026-11-20T09:05:00.000Z',
         expired: false,
+        expiresAt: '2026-12-20T09:05:00.000Z',
         rawKey: 'mail/org-1/jane@example.com/7.eml',
         processError: 'system: no amount from jane@example.com',
         gmailMessageId: '18c2f0a1b2',
@@ -35,13 +36,14 @@ const ROWS = [
         receivedAt: '2026-08-01T09:00:00.000Z',
         capturedAt: '2026-08-01T09:05:00.000Z',
         expired: true,
+        expiresAt: '2026-08-31T09:05:00.000Z',
         rawKey: 'mail/org-1/3.eml',
         processError: null,
     },
 ];
 const STRIPPED = [
-    { id: 7, receivedAt: '2026-11-20T09:00:00.000Z', capturedAt: '2026-11-20T09:05:00.000Z', expired: false, processError: 'system: no amount from jane@example.com' },
-    { id: 3, receivedAt: '2026-08-01T09:00:00.000Z', capturedAt: '2026-08-01T09:05:00.000Z', expired: true, processError: null },
+    { id: 7, receivedAt: '2026-11-20T09:00:00.000Z', capturedAt: '2026-11-20T09:05:00.000Z', expired: false, expiresAt: '2026-12-20T09:05:00.000Z', processError: 'system: no amount from jane@example.com' },
+    { id: 3, receivedAt: '2026-08-01T09:00:00.000Z', capturedAt: '2026-08-01T09:05:00.000Z', expired: true, expiresAt: '2026-08-31T09:05:00.000Z', processError: null },
 ];
 
 type Flag = 'isFinance' | 'isBoardMember' | 'isInventoryManager' | 'isSysadmin' | 'isOperations' | 'isKeyholder';
@@ -78,7 +80,7 @@ describe('receipt mail messages route', () => {
         expect(getRoute(GET)?.returns).toEqual(['ReceiptMailMessageView']);
     });
 
-    it('lets FINANCE list captured emails as id, times, expired and processing error only', async () => {
+    it('lets FINANCE list captured emails as id, times, expired, expiry time and processing error only', async () => {
         signIn({ isFinance: true });
         const { res } = await call();
         expect(res.status).toBe(200);

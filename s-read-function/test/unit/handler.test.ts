@@ -31,11 +31,9 @@ vi.mock("../../src/shopify/client.js", () => ({ createShopifyClient: vi.fn(() =>
 vi.mock("../../src/sync/store.js", () => ({ ensureStore: vi.fn() }));
 vi.mock("../../src/sync/incremental.js", () => ({ runIncremental: vi.fn() }));
 vi.mock("../../src/sync/backfill.js", () => ({ runBackfill: vi.fn() }));
-vi.mock("../../src/monitoring.js", () => ({ buildHeartbeatSink: vi.fn(() => undefined) }));
 
 import { handler } from "../../src/handler.js";
 import { prisma, reapStaleRuns, runRetention, loadDbConfig } from "@checkin/s-ingest-core";
-import { buildHeartbeatSink } from "../../src/monitoring.js";
 import { ensureStore } from "../../src/sync/store.js";
 import { runIncremental } from "../../src/sync/incremental.js";
 import { runBackfill } from "../../src/sync/backfill.js";
@@ -104,16 +102,9 @@ it("reaps stale runs before resolving the store, and uses the configured store i
   expect(loadDbConfig).toHaveBeenCalled();
 });
 
-it("hands the reaper the heartbeat sink, so the watchdog hears about killed runs", async () => {
-  const sink = vi.fn();
-  vi.mocked(buildHeartbeatSink).mockReturnValueOnce(sink);
-  await handler({});
-  expect(reapStaleRuns).toHaveBeenCalledWith(prisma, sink);
-});
-
 it("runs on the live store id, not the configured one", async () => {
   await handler({});
-  // runIncremental(prisma, client, storeId, cfg, heartbeat) — storeId is the resolved live value
+  // runIncremental(prisma, client, storeId, cfg) — storeId is the resolved live value
   expect(vi.mocked(runIncremental).mock.calls[0][2]).toBe("live-store");
 });
 
@@ -127,6 +118,23 @@ it("swallows ConcurrentRunError into a benign skip result", async () => {
 it("rethrows any other error", async () => {
   vi.mocked(runIncremental).mockRejectedValue(new Error("boom"));
   await expect(handler({})).rejects.toThrow("boom");
+});
+
+it("stops before any run when the store is unreachable", async () => {
+  vi.mocked(ensureStore).mockRejectedValue(new Error("store unreachable"));
+  await expect(handler({})).rejects.toThrow("store unreachable");
+  expect(runIncremental).not.toHaveBeenCalled();
+  expect(runBackfill).not.toHaveBeenCalled();
+  expect(runRetention).not.toHaveBeenCalled();
+});
+
+it("stops before resolving the store or starting a run when the reaper fails", async () => {
+  vi.mocked(reapStaleRuns).mockRejectedValue(new Error("database unreachable"));
+  await expect(handler({})).rejects.toThrow("database unreachable");
+  expect(ensureStore).not.toHaveBeenCalled();
+  expect(runIncremental).not.toHaveBeenCalled();
+  expect(runBackfill).not.toHaveBeenCalled();
+  expect(runRetention).not.toHaveBeenCalled();
 });
 
 it("rejects an unknown mode at the Zod boundary", async () => {

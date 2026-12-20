@@ -6,6 +6,7 @@ import type { SealedClient } from "@/lib/lifecycle/sealed";
 import { personActor, systemActor } from "@/lib/auditActor";
 import { config } from "@/lib/config";
 import { AgreementUnavailableError, readAgreementObject } from "@/lib/membership/contract/agreementDocument";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
 /**
  * Adopts the agreement files in use as the first recorded versions (membership 7,
@@ -141,9 +142,8 @@ export async function adoptAgreementVersions(
 ): Promise<AdoptionResult> {
     const { files, adoptedById, production } = input;
 
-    // Serialises against a concurrent run and the Board's KVA version bump.
-    const [settings] = await tx.$queryRaw<{ keyVolunteerAgreementVersion: number }[]>`
-        SELECT "keyVolunteerAgreementVersion" FROM "BoardSettings" WHERE id = 1 FOR UPDATE`;
+    // Serialises against a concurrent run.
+    await tx.$queryRaw`SELECT 1 FROM "BoardSettings" WHERE id = 1 FOR UPDATE`;
 
     const existing = await tx.agreementDocumentVersion.findMany({
         where: { document: { in: files.map((f) => f.document) } },
@@ -154,11 +154,10 @@ export async function adoptAgreementVersions(
     const adopter = await tx.personRole.findFirst({ where: { personId: adoptedById, role: "BOARD" }, select: { personId: true } });
     if (!adopter) throw new AdoptionRefused(`Person ${adoptedById} is not a Board member; name the Board member who adopted the versions.`);
 
-    const kvaCounter = settings?.keyVolunteerAgreementVersion ?? KVA_VERSION_BEFORE;
     const laterKva = await tx.orgMembershipProcess.count({
         where: { kind: "KEY_VOLUNTEER_AGREEMENT", agreementVersion: { gt: KVA_VERSION } },
     });
-    if (kvaCounter > KVA_VERSION || laterKva > 0) {
+    if (laterKva > 0) {
         throw new AdoptionRefused(
             `The Key Volunteer Agreement version has moved past ${KVA_VERSION} on this instance, so its signatures cannot be renumbered. Resolve this by hand.`,
         );
@@ -196,24 +195,6 @@ export async function adoptAgreementVersions(
         });
     }
 
-    if (kvaCounter < KVA_VERSION) {
-        await tx.boardSettings.upsert({
-            where: { id: 1 },
-            create: { id: 1, keyVolunteerAgreementVersion: KVA_VERSION },
-            update: { keyVolunteerAgreementVersion: KVA_VERSION },
-        });
-        await tx.auditLog.create({
-            data: {
-                ...BACKFILL_ACTOR,
-                action: "EDIT",
-                tableName: "BoardSettings",
-                affectedEntityId: 1,
-                oldData: { keyVolunteerAgreementVersion: kvaCounter },
-                newData: { keyVolunteerAgreementVersion: KVA_VERSION },
-            },
-        });
-    }
-
     const changes = new Map<number, { oldData: Record<string, unknown>; newData: Record<string, unknown> }>();
     const change = (id: number) => {
         let c = changes.get(id);
@@ -228,6 +209,7 @@ export async function adoptAgreementVersions(
     const kvaIds = kvaRows.map((r) => r.id);
     if (kvaIds.length > 0) {
         await tx.orgMembershipProcess.updateMany({ where: { id: { in: kvaIds } }, data: { agreementVersion: KVA_VERSION } });
+        await copySigningToRequests(tx, kvaIds);
         for (const id of kvaIds) {
             const c = change(id);
             c.oldData.agreementVersion = KVA_VERSION_BEFORE;
@@ -257,6 +239,7 @@ export async function adoptAgreementVersions(
     const membershipIds = signed.filter((r) => (MEMBERSHIP_KINDS as readonly string[]).includes(r.kind)).map((r) => r.id);
     if (membershipIds.length > 0) {
         await tx.orgMembershipProcess.updateMany({ where: { id: { in: membershipIds } }, data: { agreementVersion: MEMBERSHIP_VERSION } });
+        await copySigningToRequests(tx, membershipIds);
         for (const row of signed.filter((r) => membershipIds.includes(r.id))) {
             const c = change(row.id);
             c.oldData.agreementVersion = row.agreementVersion;
@@ -272,6 +255,7 @@ export async function adoptAgreementVersions(
     }
     for (const [source, ids] of bySource) {
         await tx.orgMembershipProcess.updateMany({ where: { id: { in: ids } }, data: { signatureSource: source } });
+        await copySigningToRequests(tx, ids);
     }
 
     if (changes.size > 0) {

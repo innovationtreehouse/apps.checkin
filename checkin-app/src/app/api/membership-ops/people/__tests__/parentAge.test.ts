@@ -3,6 +3,8 @@
  *
  * A staff add that names a parent who is not on file creates that parent, so it must give the
  * parent's age (a date of birth or over 25). A parent already on file needs none.
+ *
+ * Every person the add creates is audited in the transaction that creates them.
  */
 
 import type { NextRequest } from "next/server";
@@ -10,6 +12,7 @@ import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { POST } from "@/app/api/membership-ops/people/route";
 import { AGE_REQUIRED_REFUSAL } from "@/lib/person/adultDob";
+import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
@@ -21,8 +24,20 @@ jest.mock("@/lib/prisma", () => ({
         $transaction: jest.fn(),
     },
 }));
+jest.mock("@/lib/appSettings", () => ({ ...jest.requireActual("@/lib/appSettings"), orgToday: jest.fn().mockResolvedValue(new Date("2026-12-12")) }));
+jest.mock("@/lib/roles", () => ({ ...jest.requireActual("@/lib/roles"), lockBoardRoles: jest.fn() }));
+jest.mock("@/lib/membership/householdStatus", () => ({ ...jest.requireActual("@/lib/membership/householdStatus"), lockAndFindDeniedHousehold: jest.fn().mockResolvedValue(null) }));
+jest.mock("@/lib/household/archiveGuard", () => ({ ...jest.requireActual("@/lib/household/archiveGuard"), lockLiveHouseholds: jest.fn() }));
+jest.mock("@/lib/household/treehouseAccount", () => ({ ...jest.requireActual("@/lib/household/treehouseAccount"), isTreehouseHousehold: jest.fn().mockResolvedValue(false) }));
+jest.mock("@/lib/membership/selfGrantGuard", () => ({ ...jest.requireActual("@/lib/membership/selfGrantGuard"), findSelfGrantRefusal: jest.fn().mockResolvedValue(null) }));
+jest.mock("@/lib/person/mailAliases", () => ({ removeAliasesForSignInEmail: jest.fn() }));
+jest.mock("@/lib/person/mintId", () => ({ mintPersonId: jest.fn().mockResolvedValue(500) }));
+jest.mock("@/lib/person/ownHousehold", () => ({ createInOwnHousehold: jest.fn() }));
+jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileAndWarn: jest.fn().mockResolvedValue(null) }));
+jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
 
 const findPerson = prisma.person.findUnique as jest.Mock;
+const tx = { person: { create: jest.fn(), count: jest.fn().mockResolvedValue(1) }, auditLog: { create: jest.fn() } };
 
 function post(body: Record<string, unknown>) {
     return POST(new Request("http://localhost/api/membership-ops/people", { method: "POST", body: JSON.stringify(body) }) as unknown as NextRequest);
@@ -34,6 +49,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 1, isSysadmin: true } });
     findPerson.mockResolvedValue(null);
+    (prisma.$transaction as jest.Mock).mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx));
 });
 
 describe("POST /api/membership-ops/people — a new parent's age", () => {
@@ -49,5 +65,59 @@ describe("POST /api/membership-ops/people — a new parent's age", () => {
         findPerson.mockResolvedValue({ id: 7, householdId: 70 });
         const res = await post(CHILD);
         expect(res.status).not.toBe(400);
+    });
+});
+
+describe("POST /api/membership-ops/people — the audit row", () => {
+    const BOARD_ID = 3;
+
+    beforeEach(() => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: BOARD_ID, isBoardMember: true } });
+    });
+
+    it("writes one row naming the Board actor and the person added to an existing household", async () => {
+        tx.person.create.mockResolvedValue({ id: 500, householdId: 70, email: "kid@example.com", name: "Kid" });
+
+        const res = await post({ name: "Kid", email: "kid@example.com", over25: true, householdId: 70 });
+
+        expect(res.status).toBe(200);
+        expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(tx.auditLog.create).toHaveBeenCalledWith({
+            data: {
+                actorId: BOARD_ID,
+                actorSystem: null,
+                action: "EDIT",
+                tableName: "Person",
+                affectedEntityId: 500,
+                newData: { householdId: 70, email: "kid@example.com", name: "Kid" },
+            },
+        });
+    });
+
+    it("writes one row for a person added in a household of their own", async () => {
+        (createInOwnHousehold as jest.Mock).mockResolvedValue({ id: 501, householdId: 71, email: "solo@example.com", name: "Solo" });
+
+        const res = await post({ name: "Solo", email: "solo@example.com", over25: true });
+
+        expect(res.status).toBe(200);
+        expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(tx.auditLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ actorId: BOARD_ID, affectedEntityId: 501, newData: { householdId: 71, email: "solo@example.com", name: "Solo" } }),
+        });
+    });
+
+    it("writes a row for a new parent and a row for the child, each in its own transaction", async () => {
+        (createInOwnHousehold as jest.Mock).mockResolvedValue({ id: 502, householdId: 72, email: "new.parent@example.com", name: "New Parent" });
+        tx.person.create.mockResolvedValue({ id: 500, householdId: 72, email: null, name: "Kid" });
+
+        const res = await post({ ...CHILD, parentOver25: true });
+
+        expect(res.status).toBe(200);
+        expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+        expect(tx.auditLog.create).toHaveBeenCalledTimes(2);
+        expect(tx.auditLog.create.mock.calls.map(([arg]) => arg.data)).toEqual([
+            expect.objectContaining({ actorId: BOARD_ID, affectedEntityId: 502, newData: { householdId: 72, email: "new.parent@example.com", name: "New Parent" } }),
+            expect.objectContaining({ actorId: BOARD_ID, affectedEntityId: 500, newData: { householdId: 72, email: null, name: "Kid" } }),
+        ]);
     });
 });

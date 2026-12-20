@@ -2,6 +2,8 @@
 import prisma from "@/lib/prisma";
 import { sendCheckinNotifications } from "@/lib/notifications";
 import { sendEmail } from "@/lib/email";
+import { fixtureClient } from "@/lib/dev/fixtureClient";
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from "@/test-helpers/membershipCleanup";
 
 jest.mock("@/lib/email", () => ({
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -22,8 +24,8 @@ describe("sendCheckinNotifications()", () => {
             where: { email: { contains: "notify-test" } }
         });
         await prisma.backgroundCheckAttestation.deleteMany({ where: { process: { orgMembership: { household: { householdMembers: { none: {} } } } } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { household: { householdMembers: { none: {} } } } } });
-        await prisma.orgMembership.deleteMany({ where: { household: { householdMembers: { none: {} } } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { household: { householdMembers: { none: {} } } } } });
+        await deleteMembershipsWithDependents(fixtureClient, { household: { householdMembers: { none: {} } } });
         await prisma.household.deleteMany({
             where: { householdMembers: { none: {} } }
         });
@@ -34,7 +36,7 @@ describe("sendCheckinNotifications()", () => {
         householdId = hh.id;
 
         // Create Lead
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: {
                 email: "lead-notify-test@example.com",
                 name: "Test Lead",
@@ -53,7 +55,7 @@ describe("sendCheckinNotifications()", () => {
         });
 
         // Create Dependent
-        const dependent = await prisma.person.create({
+        const dependent = await fixtureClient.person.create({
             data: {
                 email: "dependent-notify-test@example.com",
                 name: "Test Dependent",
@@ -73,8 +75,8 @@ describe("sendCheckinNotifications()", () => {
             where: { email: { contains: "notify-test" } }
         });
         await prisma.backgroundCheckAttestation.deleteMany({ where: { process: { orgMembership: { household: { householdMembers: { none: {} } } } } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { orgMembership: { household: { householdMembers: { none: {} } } } } });
-        await prisma.orgMembership.deleteMany({ where: { household: { householdMembers: { none: {} } } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { orgMembership: { household: { householdMembers: { none: {} } } } } });
+        await deleteMembershipsWithDependents(fixtureClient, { household: { householdMembers: { none: {} } } });
         await prisma.household.deleteMany({
             where: { householdMembers: { none: {} } }
         });

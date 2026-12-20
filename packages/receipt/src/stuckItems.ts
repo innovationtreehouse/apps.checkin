@@ -1,7 +1,8 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import type { Prisma } from "./generated/prisma/client";
 import { db } from "./db";
-import { pushReceipt, runFullFlow } from "./lib/receipt-flow";
+import { sendDonorSync } from "./lib/donor-sync";
+import { getOrgSettings, pushReceipt, runFullFlow } from "./lib/receipt-flow";
 import { DAY_MS } from "./lib/limits";
 import { getOrgId, rawMailRetentionDays } from "./runtime";
 import { dismissMailIntakeAlert, isMailIntakeAlertStep, mailIntakeAlertItems, type MailIntakeAlertItem } from "./mailIntakeAlerts";
@@ -11,6 +12,7 @@ import { stuckSince, stuckUndelivered } from "./repositories/receipt";
 
 const FLOW = "flow";
 const PUSH = "push to mapping";
+const DONOR_SYNC = "donor sync";
 /** The Problems list's step for a captured email left unprocessed. */
 export const MAIL_MESSAGE = "mail message";
 const OUTCOME_EMAIL = "outcome email";
@@ -19,8 +21,10 @@ const OUTCOME_EMAIL = "outcome email";
 export const WAITING_NOTICE_MS = 25 * 60 * 60_000;
 
 const STUCK_IN = {
-  [FLOW]: () => ({ firstFailedAt: { not: null }, details: { state: "flow_error" } }),
+  [FLOW]: () => ({ firstFailedAt: { not: null }, details: { stage: "flow_error" } }),
   [PUSH]: () => stuckUndelivered(),
+  // The flow and the push send a pending donor sync themselves, so their receipts stay under those steps.
+  [DONOR_SYNC]: () => ({ donorSync: "pending", firstFailedAt: { not: null }, details: { stage: { notIn: ["flow_error", "receipt_finalized"] } } }),
 } satisfies Record<string, () => Prisma.ReceiptWhereInput>;
 
 /** What a retry that left the receipt stuck answers; the error itself stays on the receipt's page. */
@@ -40,14 +44,14 @@ const stuckMail = (orgId: string, now = Date.now()): Prisma.ReceiptMailMessageWh
 const copyExpired = (capturedAt: Date, now = Date.now()): boolean => now - capturedAt.getTime() >= rawMailRetentionDays() * DAY_MS;
 
 /**
- * Receipts stuck in the flow (`flow_error`) or finalized and not delivered to mapping, timed by
- * `stuckSince`; captured emails left unprocessed, timed from capture and marked `expired` once their stored copy is gone;
+ * Receipts stuck in the flow (`flow_error`), finalized and not delivered to mapping, or elsewhere
+ * with a failed donor sync still pending, timed by `stuckSince`; captured emails left unprocessed, timed from capture and marked `expired` once their stored copy is gone;
  * outcome emails not handed to the email outbox, timed by their first failure; and the undismissed mail intake alerts,
  * each with its line.
  */
 export async function stuckItems(): Promise<(StuckItem | MailIntakeAlertItem)[]> {
   const orgId = await getOrgId();
-  const steps = [FLOW, PUSH] as const;
+  const steps = [FLOW, PUSH, DONOR_SYNC] as const;
   const [since, mail, notices, alerts] = await Promise.all([
     Promise.all(steps.map((step) => stuckSince({ orgId, ...STUCK_IN[step]() }))),
     db.receiptMailMessage.findMany({ where: stuckMail(orgId), select: { id: true, capturedAt: true }, orderBy: { capturedAt: "asc" } }),
@@ -98,17 +102,19 @@ type ProblemRetrier = { userId: number; username: string | null };
 
 /**
  * Runs `step` once for one stuck item. Safe to repeat: the flow runs only from `uploaded` or
- * `flow_error`, a push only for a finalized receipt not yet delivered, a mail message replay creates only what is missing, and an
+ * `flow_error`, a push only for a finalized receipt not yet delivered, a donor sync sends the
+ * receipt's current in-kind state under its donorSyncSeq, a mail message replay creates only what is missing, and an
  * outcome email's copies carry fixed outbox keys. An item not
  * stuck in `step` answers 404; one still stuck afterwards answers 409, with no error text.
  */
 export async function retryStuckItem({ id, step }: { id: string; step: string }, by: ProblemRetrier | null = null): Promise<void> {
   if (step === MAIL_MESSAGE) return retryMail(id, by);
   if (step === OUTCOME_EMAIL) return retryOutcomeNotice(Number(id));
-  if (step !== FLOW && step !== PUSH) throw new ServiceError(404, `No step ${step} in receipt`);
+  if (step !== FLOW && step !== PUSH && step !== DONOR_SYNC) throw new ServiceError(404, `No step ${step} in receipt`);
   if (!(await isStuck(id, step))) throw new ServiceError(404, "No receipt stuck in this step");
   // A failure is recorded on the receipt, which the check below reads.
-  await (step === FLOW ? runFullFlow(id, null) : pushReceipt(id, null)).catch((err: unknown) => console.error(`[receipt] retrying ${step} for receipt ${id} failed:`, err));
+  const run = { [FLOW]: runFullFlow, [PUSH]: pushReceipt, [DONOR_SYNC]: sendDonorSync }[step];
+  await run(id, null).catch((err: unknown) => console.error(`[receipt] retrying ${step} for receipt ${id} failed:`, err));
   if (await isStuck(id, step)) throw new ServiceError(409, STILL_STUCK);
 }
 
@@ -121,23 +127,25 @@ const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
  * The Problems list's lines for reading that leaves nothing stuck: readings that failed
  * (`ocr_failed:<kind>`) in the day before `now`, once there are READING_FAILURES_NOTICE_AT of them;
  * and receipts waiting to be read longer than WAITING_NOTICE_MS, which a daily drain has passed by.
+ * While automatic reading is switched off, receipts wait by design and make no line.
  * Counts only, with no error text or names.
  */
 export async function problemNotices(now = new Date()): Promise<string[]> {
   const orgId = await getOrgId();
+  const { ocrEnabled } = await getOrgSettings(orgId);
   const [failed, waiting] = await Promise.all([
     db.receiptAuditLog.count({
       where: { action: { startsWith: "ocr_failed:" }, changedAt: { gt: new Date(now.getTime() - DAY_MS) }, receipt: { orgId } },
     }),
     db.receiptDetail.aggregate({
-      where: { orgId, state: "ocr_queued", ocrQueuedAt: { lt: new Date(now.getTime() - WAITING_NOTICE_MS) } },
+      where: { orgId, stage: "ocr_queued", ocrQueuedAt: { lt: new Date(now.getTime() - WAITING_NOTICE_MS) } },
       _count: { _all: true },
       _min: { ocrQueuedAt: true },
     }),
   ]);
   const lines = failed >= READING_FAILURES_NOTICE_AT ? [`Receipt reading failed ${failed} times in the last day`] : [];
   const oldest = waiting._min.ocrQueuedAt;
-  if (oldest) {
+  if (ocrEnabled && oldest) {
     const days = Math.floor((now.getTime() - oldest.getTime()) / DAY_MS);
     lines.push(`${plural(waiting._count._all, "receipt")} waiting to be read, the oldest for ${plural(days, "day")}`);
   }

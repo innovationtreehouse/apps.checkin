@@ -21,7 +21,7 @@ const CATALOG = new Map([
 ]);
 
 const input: ManualInKindInput = {
-  donor: { firstName: "Jane", lastName: "Donor", companyName: "Acme" },
+  donor: { firstName: "Jane", lastName: "Donor", companyName: "Acme", email: "donor@example.org", noEmail: false },
   donationDate: "2026-10-01",
   lines: [
     { gtin13: DRILL, quantity: 2, description: "Cordless drill, boxed", suggestedValueCents: 15000 },
@@ -147,6 +147,18 @@ describeDb("recordInKindWithoutReceipt", () => {
     expect(row.lines.map(({ valueCents, suggestedValueCents, description }) => ({ valueCents, suggestedValueCents, description }))).toEqual([
       { valueCents: null, suggestedValueCents: null, description: null },
     ]);
+  });
+
+  it.each(["REFUSED", "RETURNED"])("does not load the goods of a %s gift", async (outcome) => {
+    applyFails = true;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { id } = await recordInKindWithoutReceipt(input);
+    await db.manualInKindDonation.update({ where: { id }, data: { decisionOutcome: outcome } });
+    applyFails = false;
+
+    await expect(loadInKindInventory(id)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/goods do not go into stock/) });
+    expect(applied).toEqual([]);
+    expect((await db.manualInKindDonation.findUniqueOrThrow({ where: { id } })).inventoryLoadedAt).toBeNull();
   });
 
   it("does not load another org's donation", async () => {

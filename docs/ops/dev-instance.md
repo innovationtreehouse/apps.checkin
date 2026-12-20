@@ -181,16 +181,26 @@ this consolidated.
 ### Reset
 
 Truncates every table in checkin, then in each library database listed in
-`checkin-app/libraries.json`, then in the Shopify-read mirror, and reseeds
-checkin's baseline. Each table list is read from the catalog at runtime, so a
+`checkin-app/libraries.json`, then in the Shopify-read mirror, and reseeds:
+checkin's baseline, the scenario (`seedScenario.ts`: households in each
+membership state, enrollments, attendance, trusted adults), the states it does
+not reach (`seedStates.ts`), then the catalog, local-inventory, income and
+bulk-donation seeds (`seedLibraries.ts`). Each table list is read from the catalog at runtime, so a
 new model is picked up automatically and nobody maintains a list. A library or
 mirror with no connection configured is skipped and named in the ledger row,
 and a reset that fails records its error there.
 
 Before anything is truncated, every connection must name the environment's own
 database (`<name>_dev` on dev; the local name on a local host), or the reset
-refuses. The library seeds do not run on dev yet, so the libraries are empty
-after a reset.
+refuses. The library seeds run only when all four of their databases are
+configured. Before writing any library, they refresh the saved QuickBooks lists
+off `local` and look up the donation accounts by name. A missing connection or
+account stops the reset before any library row, and the dashboard shows its
+message; checkin stays reseeded and the libraries stay empty.
+
+On `local` the CLI seed (`prisma/seed.ts`) also runs the library seeds after
+the baseline, without the scenario and without the WAITING payout, whose
+deposit exclusions would read QuickBooks.
 
 In each database `_prisma_migrations` survives, so the schema stays migrated and
 the reset takes seconds rather than minutes. In checkin `DevLedger` survives
@@ -200,6 +210,46 @@ shows recent ledger activity before anything is destroyed.
 Deliberately not `prisma migrate reset`: this runs from a live server action on
 an always-on shared instance without dropping and rebuilding the schema. Schema
 drift is caught by the migration pipeline, not by this button.
+
+### Rebuild
+
+When dev's schema itself has drifted from one built by the current migrations,
+the **Rebuild the dev database** workflow (`.github/workflows/db-rebuild-dev.yml`,
+dispatched by hand, confirmed by typing `checkin_dev`) rebuilds it. One task, run
+as the migrate role on the latest migrate image:
+
+1. `checkin-app/scripts/dev-rebuild-drop.sql` empties checkin's `public` schema.
+   The schema itself stays, because the DML role's grants and default privileges
+   are set on it; dropping the database would need the infra bootstrap, which
+   rotates the dev passwords.
+2. `prisma migrate deploy` rebuilds it from an empty ledger.
+3. `dev-rebuild-seed.mjs` runs the reset's clean-out and reseed. Checkin is
+   seeded or the run fails. A library seed that fails, for example on QuickBooks,
+   leaves the libraries empty and says so; the dashboard reset fills them. The
+   Shopify-read mirror is left alone, and the external-id link is not run.
+
+Ticking **full_reset** makes it the full reset (`docs/in-design/DEV_RESET.md`).
+After the rebuild it empties the dev receipt-files bucket, every version and
+delete marker included, in a task that runs as the dev task role. Then it
+deletes the dev store's orders, customers and minted member discount codes
+through the live-test guard. The `dev-seed` catalog, the volunteer code and
+`citest-` objects stay, and any other product is listed but not deleted. The
+wipes run after the rebuild, so a wipe that fails leaves no database row whose
+file is gone. The bucket and store names come from the dev app's task
+definition, and the run refuses before the rebuild unless they are dev's. The
+store step needs the vendor-live job's dev-store credentials, and an app that
+holds `write_orders`, `write_customers` and `write_discounts`. Without those
+scopes it deletes nothing and fails. The QuickBooks sandbox is not touched.
+
+The full reset does not empty the Shopify-read mirror: only the app's DML role
+may truncate it, and the rebuild runs as the migrate role. Press the
+dashboard's Reset after a full reset to empty it.
+
+Every run ends with `dev-data-check.mjs --strict`, which fails the run if any
+person or household is neither seeded nor an org account.
+
+Every dev row and the `DevLedger` history are lost. Run it while no Deploy dev
+run is migrating, then re-run Deploy dev.
 
 ### The ledger
 

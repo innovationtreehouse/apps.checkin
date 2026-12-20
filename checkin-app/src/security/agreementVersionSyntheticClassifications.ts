@@ -16,8 +16,9 @@
  * AgreementResignRow — one entry on the needs-to-re-sign list (GET
  * /api/membership-audit/agreement-resign): a household owing a lead's re-sign,
  * or an adult owing their own agreement, below the membership minimum. Names
- * are `public` as Person.name and Household.name are; the versions and whether a
- * request is open are `internal`, as OrgMembershipProcess.agreementVersion is.
+ * are `public` as Person.name and Household.name are; the versions, whether a
+ * request is open and the open request's process id are `internal`, as
+ * OrgMembershipProcess.agreementVersion is.
  *
  * AgreementMinimumChangeRow — one Board raise of an agreement's minimum version
  * without a new file: the document, the minimum it set, the re-sign timing and
@@ -61,6 +62,7 @@ export const classifications = {
     signedVersion: "internal",
     minimumVersion: "internal",
     requestOpen: "internal",
+    processId: "internal",
   },
   AgreementMinimumChangeRow: {
     document: "internal",

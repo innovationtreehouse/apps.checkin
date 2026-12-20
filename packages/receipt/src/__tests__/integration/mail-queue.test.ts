@@ -6,7 +6,7 @@ import { CANNOT_ASSIGN, CANNOT_REMEMBER, mailQueueService } from "../../services
 import { REFUSAL_NOTE_KEY } from "../../services/mailIntake";
 import { intakeMailedReceipt, receiptService } from "../../services/receiptService";
 import type { ReceiptLimits } from "../../lib/limits";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { actAs, ALICE, BOB, clearAll, configure, FINANCE, okOcr, settleReads, stateOf, storeFile, TEST_ORG_ID, textFile } from "../helpers/setup";
 
 const PEOPLE: Record<string, typeof ALICE> = { "alice@example.org": ALICE, "bob@example.org": BOB, "finn@example.org": FINANCE };
@@ -203,12 +203,13 @@ describeDb("finance mail queue", () => {
     expect(await db.receiptAuditLog.count({ where: { action: "mail_file_viewed", valueBefore: String(id) } })).toBe(1);
   });
 
-  it("lists deferred items beside held ones", async () => {
+  it("lists deferred items beside held ones, dating a hold with no heldAt by its row", async () => {
     const held = await holdItem();
     const deferred = await holdItem("deferred", "alice@example.org");
-    expect((await mailQueueService.listHeld()).map((i) => [i.id, i.status])).toEqual([
-      [held, "held"],
-      [deferred, "deferred"],
+    const created = (id: number) => db.receiptMailItem.findUniqueOrThrow({ where: { id }, select: { createdAt: true } }).then((r) => r.createdAt);
+    expect((await mailQueueService.listHeld()).map((i) => [i.id, i.status, i.heldAt])).toEqual([
+      [held, "held", await created(held)],
+      [deferred, "deferred", null],
     ]);
   });
 
@@ -342,7 +343,7 @@ describeDb("mailbox ignore list", () => {
     it("refuses a discarded receipt, but finds a later live one", async () => {
       const first = await assignedTo("alice@example.org");
       const { receiptId } = await db.receiptMailItem.findUniqueOrThrow({ where: { id: first } });
-      await db.receiptDetail.updateMany({ where: { receipt: { id: receiptId ?? "" } }, data: { state: "discarded" } });
+      await placeIn({ receipt: { id: receiptId ?? "" } }, "discarded");
       expect(await mailQueueService.assignedPassingItem(FROM, ALICE.id)).toBeNull();
       const second = await assignedTo("alice@example.org");
       expect(await mailQueueService.assignedPassingItem(FROM, ALICE.id)).toEqual({ id: second });

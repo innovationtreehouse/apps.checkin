@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { membershipVariantYears } from "@/lib/finance/reconcile/membership";
+import { PAYMENT_BASIS_AUDITED_STATUSES } from "@/lib/membership/lifecycle";
 import { isPaid, isReversed } from "@/lib/finance/reconcile/orderStatus";
 import * as mirror from "@/lib/shopifyRead/client";
 import { normalizeAuditData } from "@/lib/auditPayload";
@@ -261,7 +262,7 @@ export async function runMatchAudit(): Promise<MatchAuditResult> {
     // including them would flood NO_PAYMENT_BASIS with false positives.
     const [procs, enrolls, noProcessMemberships] = await Promise.all([
         prisma.orgMembershipProcess.findMany({
-            where: { status: { in: ["ACTIVE", "PENDING_BG_CLEARANCE"] }, kind: { in: ["INITIAL", "RENEWAL"] } },
+            where: { status: { in: [...PAYMENT_BASIS_AUDITED_STATUSES] }, kind: { in: ["INITIAL", "RENEWAL"] } },
             select: {
                 id: true,
                 shopifyOrderId: true,

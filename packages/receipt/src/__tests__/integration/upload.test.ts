@@ -5,7 +5,7 @@ import { pushReceipt } from "../../lib/receipt-flow";
 import { receiptService } from "../../services/receiptService";
 import { drainOcrQueue } from "../../services/ocrDrain";
 import { OCR_INTERRUPTED_AFTER_MS, sweepInterruptedOcr } from "../../services/catchUp";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, BOB, FINANCE, MINOR, actAs, actions, clearAll, configure, failingOcr, manualDetails, okOcr, recordingPorts, settleReads, stateOf, textFile, uploadRead, retryRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
@@ -316,7 +316,7 @@ describeDb("auto upload, read after it answers", () => {
     configure({ receiptSink: ports.receiptSink, ocr: okOcr() });
     // A receipt left queued, as by a process that died after saving it and before its reading's claim.
     const r = await uploadRead(textFile(), "text/plain", { details: manualDetails() });
-    await db.receiptDetail.update({ where: { id: r.id }, data: { state: "ocr_queued", ocrQueuedAt: new Date() } });
+    await placeIn({ id: r.id }, "ocr_queued", { ocrQueuedAt: new Date() });
     expect(await drainOcrQueue(Date.now() + 60_000)).toEqual({ read: 1, failed: 0, waiting: 0 });
     expect(await stateOf(r.id)).toBe("submitter_review");
   });

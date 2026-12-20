@@ -18,7 +18,9 @@
  */
 import { GET as EVENT_GET } from '@/app/api/events/[id]/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -49,7 +51,7 @@ describe('GET /api/events/[id] — roster visit times reach program staff', () =
         await prisma.visit.deleteMany({ where: { person: { household: { name: { contains: TAG } } } } });
         await prisma.event.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.programVolunteer.deleteMany({ where: { program: { name: { contains: TAG } } } });
-        await prisma.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { program: { name: { contains: TAG } } } });
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.person.deleteMany({ where: { household: { name: { contains: TAG } } } });
         await prisma.household.deleteMany({ where: { name: { contains: TAG } } });
@@ -58,7 +60,7 @@ describe('GET /api/events/[id] — roster visit times reach program staff', () =
     beforeAll(async () => {
         await wipe();
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
-        const person = (name: string) => prisma.person.create({ data: { name: `${name} ${TAG}`, householdId } });
+        const person = (name: string) => fixtureClient.person.create({ data: { name: `${name} ${TAG}`, householdId } });
         leadId = (await person('Lead')).id;
         coreVolId = (await person('CoreVol')).id;
         participantId = (await person('Attendee')).id;
@@ -66,7 +68,7 @@ describe('GET /api/events/[id] — roster visit times reach program staff', () =
         const program = await prisma.program.create({
             data: {
                 appliesToYear: 2026,
-                name: `Prog ${TAG}`,
+                ...fixtureProgramName(`Prog ${TAG}`),
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
                 leadMentorId: leadId,
@@ -77,7 +79,7 @@ describe('GET /api/events/[id] — roster visit times reach program staff', () =
         // A program the staff above have nothing to do with — its event is the
         // negative case.
         const otherProgram = await prisma.program.create({
-            data: { appliesToYear: 2026, name: `Other prog ${TAG}`, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31') },
+            data: { appliesToYear: 2026, ...fixtureProgramName(`Other prog ${TAG}`), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31') },
         });
 
         const makeEvent = (programId: number, label: string) => prisma.event.create({

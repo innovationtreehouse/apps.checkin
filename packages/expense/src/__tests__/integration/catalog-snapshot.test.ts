@@ -1,11 +1,11 @@
 /**
  * A line's catalog inputs to its QuickBooks account are fixed at sign-off for the first post: a later
- * catalog edit does not move a signed line's account, clearing a step clears the snapshot, and a line
+ * catalog edit does not move a signed line's account, a fully signed line keeps its snapshot, and a line
  * whose snapshot failed at sign-off takes it at its first successful posting lookup. A person's Retry or
  * Resubmit before the expense is in QuickBooks reads the live catalog and audits each account it moves.
  */
 import { it, expect, vi, beforeEach } from "vitest";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { db } from "../../db";
 import { bindPorts, directory, principal, seedAccountMapping, seedApproval, seedExpense, seedLineItem, ORG } from "../helpers/seed";
 import { signLine } from "../../services/signoffService";
@@ -57,7 +57,7 @@ async function seedLine(mapped: Array<"Hardware" | "Tools"> = ["Hardware", "Tool
 }
 
 async function postedAccount(id: string): Promise<string> {
-  await db.expense.update({ where: { id }, data: { state: "qb_pending" } });
+  await placeIn(id, "qb_pending");
   await checkAndProcessExpense(ORG, id);
   return (await db.expenseLineItem.findFirstOrThrow({ where: { expenseId: id } })).resolvedQbAccount!;
 }
@@ -116,13 +116,15 @@ describeDb("a signed line's account is fixed at sign-off", () => {
     expect((await snapshot(li)).signedCategory).toBe("Hardware");
   });
 
-  it("clearing the line's approval clears its snapshot", async () => {
+  it("a fully signed line is frozen: clearing its approval keeps its seat and its snapshot", async () => {
     const { id, li } = await seedLine();
     catalogFiles(li, "Hardware");
     await signLine(FINANCE, li, "TREASURER");
 
     await db.$transaction((tx) => clearFrom(tx, { userId: 3 }, id, [li], "APPROVAL", "test"));
-    expect(await snapshot(li)).toEqual({ signedGtin13: null, signedCategory: null, signedSubcategory: null });
+    expect(await snapshot(li)).toEqual({ signedGtin13: GTIN, signedCategory: "Hardware", signedSubcategory: "Cables" });
+    expect(await db.expenseLineSignoff.count({ where: { lineItemId: li } })).toBe(1);
+    expect(await db.expenseAuditLog.findFirst({ where: { expenseId: id, action: "signoff_kept_frozen" } })).toMatchObject({ lineItemId: li, valueBefore: "TREASURER" });
   });
 });
 
@@ -131,7 +133,7 @@ describeDb("a Retry or Resubmit before QuickBooks reads the live catalog", () =>
     const { id, li } = await seedLine(["Hardware"]);
     catalogFiles(li, "Tools");
     await signLine(FINANCE, li, "TREASURER");
-    await db.expense.update({ where: { id }, data: { state: "qb_pending" } });
+    await placeIn(id, "qb_pending");
     await checkAndProcessExpense(ORG, id);
     expect((await db.expense.findUniqueOrThrow({ where: { id } })).state).toBe("qb_on_hold");
 
@@ -203,7 +205,7 @@ describeDb("a Retry or Resubmit before QuickBooks reads the live catalog", () =>
     files("Tools");
     await signLine(FINANCE, li, "TREASURER");
     await signLine(FINANCE, other, "TREASURER");
-    await db.expense.update({ where: { id }, data: { state: "qb_pending" } });
+    await placeIn(id, "qb_pending");
     await checkAndProcessExpense(ORG, id);
     expect((await db.expense.findUniqueOrThrow({ where: { id } })).state).toBe("qb_on_hold");
 
@@ -219,7 +221,7 @@ describeDb("a Retry or Resubmit before QuickBooks reads the live catalog", () =>
     const { id, li } = await seedLine(["Hardware"]);
     catalogFiles(li, "Tools");
     await signLine(FINANCE, li, "TREASURER");
-    await db.expense.update({ where: { id }, data: { state: "qb_pending" } });
+    await placeIn(id, "qb_pending");
     await checkAndProcessExpense(ORG, id);
 
     inv.getItem.mockResolvedValue(null);
@@ -234,7 +236,7 @@ describeDb("a Retry or Resubmit before QuickBooks reads the live catalog", () =>
     const { id, li } = await seedLine();
     inv.lookupItems.mockRejectedValue(new Error("catalog down"));
     await signLine(FINANCE, li, "TREASURER");
-    await db.expense.update({ where: { id }, data: { state: "qb_pending" } });
+    await placeIn(id, "qb_pending");
     await checkAndProcessExpense(ORG, id);
     expect((await db.expense.findUniqueOrThrow({ where: { id } })).state).toBe("qb_error");
 
@@ -249,11 +251,11 @@ describeDb("a Retry or Resubmit before QuickBooks reads the live catalog", () =>
     const { id, li } = await seedLine(["Hardware"]);
     catalogFiles(li, "Hardware");
     await signLine(FINANCE, li, "TREASURER");
-    await db.expense.update({ where: { id }, data: { state: "qb_on_hold" } });
+    await placeIn(id, "qb_on_hold");
 
     catalogFiles(li, "Tools");
     inv.lookupItems.mockImplementationOnce(async () => {
-      await db.expense.update({ where: { id }, data: { state: "qb_complete" } });
+      await placeIn(id, "qb_complete");
       await db.expenseEvent.create({ data: { orgId: ORG, expenseId: id } });
       return [{ index: li, gtin13: GTIN, conversionVersion: 1 }];
     });

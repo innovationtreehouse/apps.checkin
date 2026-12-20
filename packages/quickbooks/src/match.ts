@@ -1,5 +1,5 @@
 import { dollarsToCents } from "@checkin/money";
-import { qboDate } from "./client";
+import { appKeysOf, qboDate } from "./client";
 import type { QboBill, QboDeposit, QboJournalEntry, QboPurchase } from "./types";
 
 /** A YYYY-MM-DD day moved by whole days, in UTC so it never crosses a zone. */
@@ -94,4 +94,31 @@ export function billCandidate(b: QboBill, appKeyOf?: AppKeyOf<QboBill>): MatchCa
 
 export function journalCandidate(j: QboJournalEntry, appKeyOf?: AppKeyOf<QboJournalEntry>): MatchCandidate {
   return { id: j.Id, date: j.TxnDate, amountCents: dollarsToCents(j.TotalAmt), appKey: appKeyOf?.(j) };
+}
+
+/** What a read of entries created since a record's first attempt says about the record's own entry. */
+export type OwnEntryMatch<E> =
+  | { kind: "none" }
+  | { kind: "one"; entry: E }
+  | { kind: "unsure"; reason: "fullPage" }
+  | { kind: "unsure"; reason: "manyKeys"; entry: E }
+  | { kind: "unsure"; reason: "severalKeyed"; entries: E[] };
+
+/**
+ * The record's own entry among those read, found by its key. A full page may hide more entries,
+ * an entry carrying another key beside it is never taken as the record's own, and several keyed
+ * entries leave it unsure. A voided entry keeps its memo at a zero total, so a $0 entry counts
+ * only when `zeroMayBeOwn`.
+ */
+export function ownEntryOf<E extends { TotalAmt: number; PrivateNote?: string }>(
+  read: { entries: E[]; full: boolean },
+  key: string,
+  zeroMayBeOwn: boolean,
+): OwnEntryMatch<E> {
+  if (read.full) return { kind: "unsure", reason: "fullPage" };
+  const keyed = read.entries.filter((e) => appKeysOf(e).includes(key) && (e.TotalAmt !== 0 || zeroMayBeOwn));
+  const shared = keyed.find((e) => appKeysOf(e).length > 1);
+  if (shared) return { kind: "unsure", reason: "manyKeys", entry: shared };
+  if (keyed.length > 1) return { kind: "unsure", reason: "severalKeyed", entries: keyed };
+  return keyed.length ? { kind: "one", entry: keyed[0] } : { kind: "none" };
 }

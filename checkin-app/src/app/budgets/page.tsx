@@ -200,7 +200,7 @@ export default function BudgetsPage() {
                   </Table.Td>
                   <Table.Td>
                     <Group gap="xs" justify="flex-end">
-                      {!b.isOrgLevel && (
+                      {!b.isOrgLevel && !b.archivedAt && (
                         <Button size="xs" variant="light" onClick={() => setApproverBucket(b)}>Approvers</Button>
                       )}
                       {isFinance && (

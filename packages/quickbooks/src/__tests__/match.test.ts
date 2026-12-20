@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { billCandidate, depositCandidate, findMatch, purchaseCandidate, shiftDate, type MatchRequest } from "../match";
-import { appKeyOf } from "../client";
+import { billCandidate, depositCandidate, findMatch, ownEntryOf, purchaseCandidate, shiftDate, type MatchRequest } from "../match";
+import { appKeyOf, appKeysOf } from "../client";
 import type { QboBill, QboDeposit, QboPurchase } from "../types";
 
 // Recorded-shape QBO fixtures (trimmed to the fields matching reads).
@@ -185,5 +185,48 @@ describe("shiftDate", () => {
 
   it("throws on a date that does not parse", () => {
     expect(() => shiftDate("not-a-date", 1)).toThrow(RangeError);
+  });
+});
+
+describe("ownEntryOf", () => {
+  const KEY = "income:1";
+  const keyed = (Id: string, TotalAmt = 10, note = `[checkin:${KEY}]`) => deposit(Id, "2025-03-04", TotalAmt, { PrivateNote: note });
+  const read = (entries: QboDeposit[], full = false) => ({ entries, full });
+
+  it("splits a memo's keys", () => {
+    expect(appKeysOf({ PrivateNote: "[checkin:a]\n[checkin:b]" })).toEqual(["a", "b"]);
+    expect(appKeysOf({})).toEqual([]);
+  });
+
+  it("finds none when no entry carries the key", () => {
+    expect(ownEntryOf(read([deposit("1", "2025-03-04", 10), keyed("2", 10, "[checkin:income:2]")]), KEY, false)).toEqual({ kind: "none" });
+  });
+
+  it("finds the one entry carrying the key", () => {
+    const own = keyed("3");
+    expect(ownEntryOf(read([deposit("1", "2025-03-04", 10), own]), KEY, false)).toEqual({ kind: "one", entry: own });
+  });
+
+  it("is unsure on a full page, even with a match", () => {
+    expect(ownEntryOf(read([keyed("3")], true), KEY, false)).toEqual({ kind: "unsure", reason: "fullPage" });
+  });
+
+  it("is unsure when several entries carry the key", () => {
+    const [a, b] = [keyed("4"), keyed("5")];
+    expect(ownEntryOf(read([a, b]), KEY, false)).toEqual({ kind: "unsure", reason: "severalKeyed", entries: [a, b] });
+  });
+
+  it("never takes an entry carrying another key beside it, alone or beside a clean one", () => {
+    const shared = keyed("6", 10, `[checkin:${KEY}] [checkin:income:9]`);
+    expect(ownEntryOf(read([shared]), KEY, false)).toEqual({ kind: "unsure", reason: "manyKeys", entry: shared });
+    expect(ownEntryOf(read([keyed("7"), shared]), KEY, false)).toEqual({ kind: "unsure", reason: "manyKeys", entry: shared });
+  });
+
+  it("counts a $0 entry only when $0 may be the record's own", () => {
+    const voided = keyed("8", 0);
+    expect(ownEntryOf(read([voided]), KEY, false)).toEqual({ kind: "none" });
+    expect(ownEntryOf(read([voided]), KEY, true)).toEqual({ kind: "one", entry: voided });
+    const live = keyed("9");
+    expect(ownEntryOf(read([voided, live]), KEY, false)).toEqual({ kind: "one", entry: live });
   });
 });

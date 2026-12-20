@@ -1,10 +1,11 @@
+import type { ReceiptState } from "@checkin/receipt-types";
 import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
 import { Prisma } from "../../generated/prisma/client";
 import { pushReceipt, runFullFlow } from "../../lib/receipt-flow";
 import { receiptService } from "../../services/receiptService";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { ALICE, FINANCE, actAs, actions, clearAll, configure, manualDetails, recordingPorts, stateOf, textFile, uploadRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
@@ -17,15 +18,15 @@ beforeEach(async () => {
 });
 
 /** ALICE's balanced receipt, never delivered, moved straight to `state`. */
-async function receiptIn(state: string, detail: Prisma.ReceiptDetailUncheckedUpdateInput = {}): Promise<string> {
+async function receiptIn(state: ReceiptState, detail: Prisma.ReceiptDetailUncheckedUpdateInput = {}): Promise<string> {
   const r = await uploadRead(textFile(), "text/plain", { details: manualDetails() });
   await db.receipt.update({ where: { id: r.id }, data: { pushedAt: null } });
-  await db.receiptDetail.update({ where: { id: r.id }, data: { state, ...detail } });
+  await placeIn({ id: r.id }, state, { ...detail });
   ports.calls.pushes.length = 0;
   return r.id;
 }
 
-const setState = (id: string, state: string) => Prisma.sql`UPDATE receipt_details SET state = ${state} WHERE id = ${id}`;
+const setState = (id: string, state: string) => Prisma.sql`UPDATE receipt_details SET state = ${state}, stage = ${state}::receipt_state WHERE id = ${id}`;
 
 /**
  * Runs `action` while another transaction holds `statements` uncommitted, and commits them once
@@ -81,6 +82,35 @@ describeDb("a state change racing the receipt flow", () => {
     expect(await pushReceipt(id, null)).toBe(false);
     expect(ports.calls.pushes).toHaveLength(0);
     expect(await actions(id)).not.toContain("push_failed");
+  });
+
+  it("two pushes at once deliver the receipt once, with one pushed audit row", async () => {
+    const id = await receiptIn("receipt_finalized");
+    const pushedRows = async () => (await actions(id)).filter((a) => a === "pushed").length;
+    const before = await pushedRows();
+    expect(await Promise.all([pushReceipt(id, null), pushReceipt(id, null)])).toEqual([true, true]);
+    expect(ports.calls.pushes.filter((p) => p.receiptId === id)).toHaveLength(1);
+    expect(await pushedRows()).toBe(before + 1);
+    expect(await db.receipt.findUniqueOrThrow({ where: { id }, select: { pushedAt: true } })).not.toEqual({ pushedAt: null });
+  });
+
+  it("when the first of two pushes fails, the second delivers and the receipt ends delivered and not stuck", async () => {
+    const id = await receiptIn("receipt_finalized");
+    let failNext = true;
+    configure({
+      receiptSink: {
+        ingestReceipt: async (r: Parameters<typeof ports.receiptSink.ingestReceipt>[0]) => {
+          ports.calls.pushes.push(r);
+          if (!failNext) return { id: 1, state: "pending_review", created: true };
+          failNext = false;
+          throw new Error("workflow-mapping down");
+        },
+      },
+    });
+    expect((await Promise.all([pushReceipt(id, null), pushReceipt(id, null)])).sort()).toEqual([false, true]);
+    expect(ports.calls.pushes.filter((p) => p.receiptId === id)).toHaveLength(2);
+    expect(await db.receipt.findUniqueOrThrow({ where: { id }, select: { firstFailedAt: true, lastError: true } })).toEqual({ firstFailedAt: null, lastError: null });
+    expect((await actions(id)).slice(-2)).toEqual(["push_failed", "pushed"]);
   });
 });
 
@@ -160,7 +190,7 @@ describeDb("an edit queued behind another reads the row under the lock", () => {
   it("reimbursement and in-kind stay exclusive when each commits while the other waits", async () => {
     const reimbursed = await receiptIn("submitter_review");
     const toInKind = await racing([touch(reimbursed), Prisma.sql`UPDATE receipts SET needs_reimbursement = true WHERE id = ${reimbursed}`], () =>
-      receiptService.setInKind(reimbursed, { isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } }),
+      receiptService.setInKind(reimbursed, { isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } }),
     );
     expect(toInKind).toMatchObject({ status: "rejected", reason: { status: 400 } });
 
@@ -214,7 +244,7 @@ describeDb("an edit racing the freeze", () => {
     expect(result).toMatchObject({ status: "rejected", reason: { status: 400 } });
     const after = await snapshot(id);
     expect(after.lines).toEqual(before.lines);
-    expect({ ...after.detail, state: "submitter_review" }).toEqual(before.detail);
+    expect({ ...after.detail, state: "submitter_review", stage: "submitter_review" }).toEqual(before.detail);
     expect(after.receipt).toEqual(before.receipt);
   });
 });

@@ -20,6 +20,8 @@ import { systemActor, personActor, personOrSystemActor, recordAudit, type AuditA
 import { membershipYearLabel } from "@/lib/programYear";
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import type { TxClient } from "@/lib/db-client";
+import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
+import { CONTRACT_EXPIRATION_DAYS } from "@/lib/membership/signingExpiry";
 
 /**
  * EXTERNAL-phase service — the actions an applicant completes after intake:
@@ -153,10 +155,8 @@ async function advanceExternal(processId: number, retryOnLoss: boolean): Promise
         });
         if (count !== 1) return null; // lost the race or no longer eligible — no audit, no notify
         // The membership fee is read at PENDING_PAYMENT (ensurePaymentLink), normally BEFORE the
-        // background check clears — so a pre-designated volunteer family must get
-        // isVolunteerFamily here, not only at clearance. Sticky + idempotent;
-        // clearBackgroundCheck's reviewer-marked pass remains the supplement.
-        if (membership) await applyVolunteerFamilyStatus(tx, orgMembershipId, membership.householdId, false);
+        // background check clears, so a designated volunteer family is marked here.
+        if (membership) await applyVolunteerFamilyStatus(tx, orgMembershipId, membership.householdId, systemActor("system:membership-external-advance"));
         await tx.auditLog.create({
             data: {
                 ...systemActor("system:membership-external-advance"),
@@ -222,6 +222,7 @@ export async function markContractSigned(processId: number, actorId?: number, re
             data: settlesOnSignature ? { ...signed, status: "ACTIVE", stageEnteredAt: signedAt } : signed,
         });
         if (count !== 1) return { deniedHouseholdId: null, recallRequestIds: [] };
+        await copySigningToRequests(tx, [processId]);
         await tx.auditLog.create({
             data: {
                 ...actor,
@@ -282,11 +283,13 @@ async function closeOpenResigns(tx: TxClient, orgMembershipId: number, signedPro
     });
     const requestIds: string[] = [];
     for (const resign of open) {
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: resign.id, contractSignedAt: null, ...fromWhere("PENDING_EXTERNAL_ACTION") },
-            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
         });
         if (count !== 1) continue;
+        await copySigningToRequests(tx, [resign.id], "SUPERSEDED");
         await recordAudit(tx, actor, {
             action: "EDIT",
             tableName: "OrgMembershipProcess",
@@ -357,11 +360,13 @@ export async function closeEndedPersonAgreement(process: Pick<OrgMembershipProce
     }
     const year = process.membershipYear === null ? "its year" : membershipYearLabel(process.membershipYear);
     return prisma.$transaction(async (tx) => {
+        const now = new Date();
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: process.id, kind: "PERSON_AGREEMENT", contractSignedAt: null, zohoEnvelopeId: requestId, ...fromWhere("PENDING_EXTERNAL_ACTION") },
-            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: new Date() },
+            data: { status: "ARCHIVED", archivedFromStatus: "PENDING_EXTERNAL_ACTION", stageEnteredAt: now, archivedAt: now },
         });
         if (count !== 1) return "unchanged" as const;
+        await copySigningToRequests(tx, [process.id], "YEAR_ENDED");
         await tx.auditLog.create({
             data: {
                 ...systemActor("system:person-agreement-year-end"),
@@ -392,6 +397,7 @@ export async function setZohoEnvelope(processId: number, requestId: string, acto
     return prisma.$transaction(async (tx) => {
         const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, contractSignedAt: null, ...openProcess.where }, data: { zohoEnvelopeId: requestId, zohoActionId: null, zohoSignerPersonId: null } });
         if (!count) throw new ExternalError("wrong_phase", "This application is closed or already signed; its signing request can't be changed.");
+        await copySigningToRequests(tx, [processId]);
         const updated = await tx.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } });
         await recordAudit(tx, personActor(actorId), {
             action: "EDIT",
@@ -422,6 +428,7 @@ async function clearDeadSigningRequest(processId: number, requestId: string, act
             data: { zohoEnvelopeId: null, zohoActionId: null, zohoSignerPersonId: null },
         });
         if (count !== 1) return false;
+        await copySigningToRequests(tx, [processId]);
         await tx.auditLog.create({
             data: {
                 actorId,
@@ -527,9 +534,6 @@ async function assertSignerIs(signerId: number | null, userId: number) {
         `${name} started signing. Ask ${name} to finish, or ask the board to reset the signing so you can sign.`,
     );
 }
-
-/** Days an applicant has to sign before the Zoho request expires (mirrors the script's default). */
-const CONTRACT_EXPIRATION_DAYS = 15;
 
 /** The document a signing request carries and where Zoho returns the signer. */
 export interface SigningDocument {
@@ -709,13 +713,17 @@ async function claimAndCreateRequest(
     recipient: SigningRecipient,
 ): Promise<SigningIds> {
     const claimedAt = new Date();
-    const claim = await prisma.orgMembershipProcess.updateMany({
-        where: {
-            id: process.id,
-            OR: [{ zohoEnvelopeId: null }, { zohoActionId: null }],
-            AND: [{ OR: [{ zohoSignerPersonId: null }, { zohoClaimedAt: { lt: new Date(claimedAt.getTime() - SIGNING_CLAIM_WINDOW_MS) } }] }],
-        },
-        data: { zohoSignerPersonId: userId, zohoClaimedAt: claimedAt },
+    const claim = await prisma.$transaction(async (tx) => {
+        const claimed = await tx.orgMembershipProcess.updateMany({
+            where: {
+                id: process.id,
+                OR: [{ zohoEnvelopeId: null }, { zohoActionId: null }],
+                AND: [{ OR: [{ zohoSignerPersonId: null }, { zohoClaimedAt: { lt: new Date(claimedAt.getTime() - SIGNING_CLAIM_WINDOW_MS) } }] }],
+            },
+            data: { zohoSignerPersonId: userId, zohoClaimedAt: claimedAt },
+        });
+        if (claimed.count) await copySigningToRequests(tx, [process.id]);
+        return claimed;
     });
     if (claim.count === 0) {
         const current = await prisma.orgMembershipProcess.findUnique({ where: { id: process.id } });
@@ -731,9 +739,12 @@ async function claimAndCreateRequest(
 
     // Matching on claimedAt stops a holder that was taken over from touching the newer claim.
     const ownClaim = { id: process.id, zohoSignerPersonId: userId, zohoClaimedAt: claimedAt };
-    const releaseClaim = () => prisma.orgMembershipProcess.updateMany({
-        where: { ...ownClaim, OR: [{ zohoEnvelopeId: null }, { zohoActionId: null }] },
-        data: { zohoSignerPersonId: null },
+    const releaseClaim = () => prisma.$transaction(async (tx) => {
+        const released = await tx.orgMembershipProcess.updateMany({
+            where: { ...ownClaim, OR: [{ zohoEnvelopeId: null }, { zohoActionId: null }] },
+            data: { zohoSignerPersonId: null },
+        });
+        if (released.count) await copySigningToRequests(tx, [process.id]);
     });
 
     let created: Awaited<ReturnType<typeof createSigningRequest>>;
@@ -760,6 +771,7 @@ async function claimAndCreateRequest(
                 },
             });
             if (count) {
+                await copySigningToRequests(tx, [process.id]);
                 await recordAudit(tx, personActor(userId), {
                     action: "EDIT",
                     tableName: "OrgMembershipProcess",
@@ -920,6 +932,7 @@ export async function resetSigning(processId: number, actorId: number, reason: s
             data: { zohoEnvelopeId: null, zohoActionId: null, zohoSignerPersonId: null },
         });
         if (count !== 1) return false;
+        await copySigningToRequests(tx, [processId]);
         await tx.auditLog.create({
             data: {
                 actorId,

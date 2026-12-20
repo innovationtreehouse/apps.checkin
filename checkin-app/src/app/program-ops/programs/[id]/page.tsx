@@ -16,6 +16,7 @@ import { useProgramStoreClosed } from '../../useProgramStoreClosed';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useMembershipYearBoundary } from '../../ProgramYearField';
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 export type ProgramDetail = {
   id: number;
   name: string;
@@ -93,8 +94,8 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
 
   const [activeTab, setActiveTab] = useState<'general' | 'roster' | 'reservations' | 'events'>('general');
 
-  const yearBoundary = useMembershipYearBoundary(!!(sessionUser?.isSysadmin || sessionUser?.isBoardMember));
-  const storeClosed = useProgramStoreClosed(!!(sessionUser?.isSysadmin || sessionUser?.isBoardMember));
+  const yearBoundary = useMembershipYearBoundary(hasAnyRole(sessionUser, SYSADMIN_OR_BOARD));
+  const storeClosed = useProgramStoreClosed(hasAnyRole(sessionUser, SYSADMIN_OR_BOARD));
 
   if (authLoading) {
     return <PageLoader />;
@@ -133,7 +134,7 @@ export default function ProgramDetailsPage({ params }: { params: Promise<{ id: s
     );
   }
 
-  const isSysAdminOrBoard = user?.isSysadmin || user?.isBoardMember;
+  const isSysAdminOrBoard = hasAnyRole(user, SYSADMIN_OR_BOARD);
   // Finance reaches only the roster, to enroll places paid outside the store; administrators also reserve.
   const rosterOnly = !isSysAdminOrBoard && !isLeader;
   const seesReservations = !!(isSysAdminOrBoard || isLeader || program.viewerAdministers);

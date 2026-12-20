@@ -199,6 +199,21 @@ describe("membership-ops/volunteer-memberships page", () => {
     );
   });
 
+  it("reloads the roster after a remove, so the removed address leaves the list", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    let removed = false;
+    mockFetchJson({
+      [ROSTER]: () => (removed ? { rows: roster.rows.filter((r) => r.key !== "des:7") } : roster),
+      [DESIGNATIONS]: () => { removed = true; return {}; },
+    });
+    renderWithProviders(<VolunteerMembershipsPage />);
+    await screen.findByText("zoe@example.com");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove zoe@example.com" }));
+
+    await waitFor(() => expect(screen.queryByText("zoe@example.com")).not.toBeInTheDocument());
+  });
+
   it("gives every designation on one household its own Remove action", async () => {
     setSession({ id: 1, isSysadmin: true });
     const rows = [{

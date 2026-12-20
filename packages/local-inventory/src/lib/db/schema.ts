@@ -14,8 +14,8 @@ export type {
   ReceivedInventoryDelta,
 } from "../../generated/prisma/client";
 
-// NOTE: these enum arrays are used for runtime validation in workflows.
-export const inventoryChangeTypeEnum = ["manual", "automatic", "received"] as const;
+// Each list is the source of its type; the columns themselves store plain strings.
+export const inventoryChangeTypeEnum = ["manual", "automatic", "received", "side_effect"] as const;
 export type InventoryChangeType = (typeof inventoryChangeTypeEnum)[number];
 
 export const provisionalItemStatusEnum = ["pending", "approved", "rejected", "mapped_to_existing"] as const;

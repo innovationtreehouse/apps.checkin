@@ -44,8 +44,9 @@ enum AuditAction {
 ///   FACILITY_CLOSE = departure only; the building closed (last keyholder badged
 ///                    out) — stamped at the close moment, bounded by building hours.
 ///   AUTO_CLOSE     = departure only; the nightly cron swept an abandoned open
-///                    visit — stamped at cron-run time, so the real leave may be
-///                    hours earlier. Correcting one is expected by construction.
+///                    visit — stamped at the first scheduled close after arrival,
+///                    or the run time if earlier, so the real leave may be hours
+///                    earlier. Correcting one is expected by construction.
 /// Domains: arrivedVia ∈ {SCANNER, TYPED, LEAD_MARKED};
 ///          departedVia ∈ {SCANNER, TYPED, LEAD_MARKED, FACILITY_CLOSE, AUTO_CLOSE}.
 ///
@@ -79,6 +80,13 @@ enum ProgramParticipantStatus {
   ACTIVE
   WITHDRAWN
   RESERVED // a leader holds the seat; the family has not confirmed; nothing owed
+}
+
+/// Where a family's scholarship or payment-plan ask on a program place stands.
+enum FeeHelpRequest {
+  NONE
+  OPEN
+  DENIED
 }
 
 /// What a hand enrollment by the Board or Finance stands for.
@@ -211,6 +219,13 @@ model Person {
   bgAttestationsAsSubject BackgroundCheckAttestation[] @relation("BgAttestationSubject")
   personBgProcesses   OrgMembershipProcess[]       @relation("PersonBgSubject")
   zohoSigningRequests OrgMembershipProcess[]       @relation("ZohoSigner")
+  signingRequestsAsSubject SigningRequest[]        @relation("SigningRequestSubject")
+  signingRequestsClaimed   SigningRequest[]        @relation("SigningRequestClaimedBy")
+  signingRequestsSigned    SigningRequest[]        @relation("SigningRequestSignedBy")
+  membershipPaymentsRecorded MembershipPayment[]   @relation("MembershipPaymentRecordedBy")
+  membershipPaymentsRefunded MembershipPayment[]   @relation("MembershipPaymentRefundedBy")
+  paymentPlanRequestsMade    PaymentPlanRequest[]  @relation("PaymentPlanRequestRequestedBy")
+  paymentPlanRequestsDecided PaymentPlanRequest[]  @relation("PaymentPlanRequestDecidedBy")
   agreementVersionsAdopted AgreementDocumentVersion[] @relation("AgreementVersionAdopter")
   agreementMinimumChanges  AgreementMinimumChange[]   @relation("AgreementMinimumChanger")
   corporationLeads    CorporationLead[]
@@ -220,6 +235,7 @@ model Person {
   budgetOwnerTreasurerships BudgetOwnerTreasurer[]
   mailAliases         PersonMailAlias[]
   programParticipants ProgramParticipant[]
+  programOrderSeats   ProgramOrderSeat[]
   placesReserved      ProgramParticipant[]         @relation("ProgramParticipantReservedBy")
   programsAdministered ProgramAdministrator[]
   reservationNotices  ReservationNotice[]
@@ -313,6 +329,9 @@ model Tool {
   id           Int          @id @default(autoincrement())
   /// @sensitivity:public
   name         String
+  /// Trimmed, lower-cased name; unique. A tool with a blank or shared name holds a tab then its id. Written by lib/shop/toolName.ts.
+  /// @sensitivity:internal
+  nameKey      String       @unique
   /// @sensitivity:public
   safetyGuide  String?
   toolStatuses ToolStatus[]
@@ -463,6 +482,76 @@ enum OrgMembershipProcessStatus {
   // status value (not a parallel flag) so "is this live?" stays a single
   // declarative status check. Who/when/from-phase live in the AuditLog row.
   ARCHIVED
+  // Paid and kept open after the household's denial until its refund is recorded.
+  // Only derivedStatus holds it; nothing stores it.
+  PENDING_REFUND
+}
+
+/// The household's background check, as one application sees it.
+enum CheckGate {
+  NOT_STARTED
+  UNDERWAY
+  CLEARED
+  BLOCKED
+}
+
+/// Why an application or signing request closed.
+enum CloseReason {
+  BOARD
+  DENIAL
+  MERGE
+  REVIEW_CLOSED
+  WRONG_PERSON
+  SUPERSEDED
+  RECALL
+  LEAD
+  APPLICATION_CLOSED
+  // An adult's agreement left unsigned when its membership year ended.
+  YEAR_ENDED
+}
+
+/// A signing request's step, generated from its columns.
+enum SigningRequestStatus {
+  PENDING_EXTERNAL_ACTION
+  ACTIVE
+  ARCHIVED
+}
+
+/// How a membership payment was made.
+enum MembershipPaymentKind {
+  STORE_ORDER
+  BOARD_GRANT
+  // A certified payment, including the one an approved payment-plan request records.
+  PLAN_CERTIFIED
+}
+
+/// Who recorded a membership payment's refund.
+enum RefundSource {
+  BOARD
+  // Resolving the payment's exception as refunded.
+  PAYMENT_EXCEPTION
+  // The store's full-refund report.
+  STORE
+  // A refund known to have happened, with no record of when or by whom.
+  UNKNOWN
+}
+
+enum MembershipPaymentState {
+  PAID
+  REFUNDED
+}
+
+enum PaymentPlanRequestOutcome {
+  APPROVED
+  REFUSED
+  WITHDRAWN
+}
+
+enum PaymentPlanRequestState {
+  REQUESTED
+  APPROVED
+  REFUSED
+  WITHDRAWN
 }
 
 enum AttestationResult {
@@ -507,11 +596,10 @@ enum TrustedAdultDecisionKind {
 model OrgMembership {
   /// @sensitivity:public
   id          Int                 @id @default(autoincrement())
-  /// Defaulted in the database to the UTC day. `now()` would cast in the
-  /// connection's TimeZone, so the same instant would default to a different
-  /// calendar day per session (docs/conventions.md, "A day is not a moment").
+  /// The org's calendar day, set by the writer from `orgToday()`
+  /// (docs/conventions.md, "A day is not a moment").
   /// @sensitivity:public
-  memberSince DateTime            @default(dbgenerated("((now() AT TIME ZONE 'UTC'::text))::date")) @db.Date
+  memberSince DateTime            @db.Date
   /// @sensitivity:public
   status      OrgMembershipStatus @default(NONE)
   /// @sensitivity:public
@@ -525,7 +613,8 @@ model OrgMembership {
   householdId Int       @unique
   household   Household @relation(fields: [householdId], references: [id])
 
-  processes OrgMembershipProcess[]
+  processes       OrgMembershipProcess[]
+  signingRequests SigningRequest[]
 
   @@index([status])
 }
@@ -626,7 +715,8 @@ model OrgMembershipProcess {
   /// The membership year this joining application or renewal is for, as the year
   /// its boundary opens in (2026 for 2026-2027). Set when the row is created and
   /// never changed. Also set on an adult's PERSON_AGREEMENT and on a MEMBERSHIP_RESIGN,
-  /// the year it re-signs. Null on PERSON_BG and KEY_VOLUNTEER_AGREEMENT.
+  /// the year it re-signs. Null on PERSON_BG and KEY_VOLUNTEER_AGREEMENT. The
+  /// database check process_has_year requires it on the four kinds that carry one.
   /// @sensitivity:public
   membershipYear        Int?
   // The @map holds the physical column on its old name: most reads of this model
@@ -657,13 +747,220 @@ model OrgMembershipProcess {
   /// @sensitivity:hardship
   /// @financeMark
   paymentPlanYear       Int?
+  /// When the family submitted its intake or confirmed its renewal.
+  /// @sensitivity:internal
+  submittedAt           DateTime?
+  /// Set while a payment on this application is owed back.
+  /// @sensitivity:internal
+  refundOwedAt          DateTime?
+  /// The household's background check for this application; written by one function.
+  /// @sensitivity:internal
+  checkGate             CheckGate               @default(NOT_STARTED)
+  /// A check review's rejection, or a household application's legacy block.
+  /// @sensitivity:internal
+  blockedAt             DateTime?
+  /// @sensitivity:internal
+  archivedAt            DateTime?
+  /// @sensitivity:internal
+  archivedReason        CloseReason?
+  /// When the application first became ACTIVE; an activated application derives ACTIVE for good.
+  /// @sensitivity:internal
+  activatedAt           DateTime?
+  /// Set while the application is paid on an order the reversal ledger holds.
+  /// @sensitivity:internal
+  paymentReversedAt     DateTime?
+  /// Generated by the database from the track columns; never written. The default is
+  /// the generation expression as Postgres reports it, so migrate diff finds no change.
+  /// @sensitivity:internal
+  derivedStatus         OrgMembershipProcessStatus @default(dbgenerated("\nCASE\n    WHEN (\"archivedAt\" IS NOT NULL) THEN 'ARCHIVED'::\"OrgMembershipProcessStatus\"\n    WHEN ((kind = 'PERSON_BG'::\"OrgMembershipProcessKind\") AND (\"blockedAt\" IS NOT NULL)) THEN 'BLOCKED'::\"OrgMembershipProcessStatus\"\n    WHEN ((kind = 'PERSON_BG'::\"OrgMembershipProcessKind\") AND (\"bgClearedAt\" IS NOT NULL)) THEN 'ACTIVE'::\"OrgMembershipProcessStatus\"\n    WHEN (kind = 'PERSON_BG'::\"OrgMembershipProcessKind\") THEN 'PENDING_BG_REVIEW'::\"OrgMembershipProcessStatus\"\n    WHEN ((kind = ANY (ARRAY['PERSON_AGREEMENT'::\"OrgMembershipProcessKind\", 'KEY_VOLUNTEER_AGREEMENT'::\"OrgMembershipProcessKind\", 'MEMBERSHIP_RESIGN'::\"OrgMembershipProcessKind\"])) AND (\"contractSignedAt\" IS NOT NULL)) THEN 'ACTIVE'::\"OrgMembershipProcessStatus\"\n    WHEN (kind = ANY (ARRAY['PERSON_AGREEMENT'::\"OrgMembershipProcessKind\", 'KEY_VOLUNTEER_AGREEMENT'::\"OrgMembershipProcessKind\", 'MEMBERSHIP_RESIGN'::\"OrgMembershipProcessKind\"])) THEN 'PENDING_EXTERNAL_ACTION'::\"OrgMembershipProcessStatus\"\n    WHEN (\"activatedAt\" IS NOT NULL) THEN 'ACTIVE'::\"OrgMembershipProcessStatus\"\n    WHEN (\"refundOwedAt\" IS NOT NULL) THEN 'PENDING_REFUND'::\"OrgMembershipProcessStatus\"\n    WHEN ((\"blockedAt\" IS NOT NULL) OR (\"checkGate\" = 'BLOCKED'::\"CheckGate\")) THEN 'BLOCKED'::\"OrgMembershipProcessStatus\"\n    WHEN ((\"submittedAt\" IS NULL) AND (kind = 'RENEWAL'::\"OrgMembershipProcessKind\")) THEN 'PENDING_RENEWAL'::\"OrgMembershipProcessStatus\"\n    WHEN (\"submittedAt\" IS NULL) THEN 'INTAKE'::\"OrgMembershipProcessStatus\"\n    WHEN (\"contractSignedAt\" IS NULL) THEN 'PENDING_EXTERNAL_ACTION'::\"OrgMembershipProcessStatus\"\n    WHEN ((\"paidAt\" IS NOT NULL) AND ((\"paymentReversedAt\" IS NOT NULL) OR (\"checkGate\" <> 'CLEARED'::\"CheckGate\"))) THEN 'PENDING_BG_CLEARANCE'::\"OrgMembershipProcessStatus\"\n    WHEN (\"paidAt\" IS NOT NULL) THEN 'ACTIVE'::\"OrgMembershipProcessStatus\"\n    WHEN (\"checkGate\" = 'NOT_STARTED'::\"CheckGate\") THEN 'PENDING_EXTERNAL_ACTION'::\"OrgMembershipProcessStatus\"\n    ELSE 'PENDING_PAYMENT'::\"OrgMembershipProcessStatus\"\nEND"))
+  /// The household signing request this application waits on.
+  /// @sensitivity:internal
+  signingRequestId      Int?
+  // Restrict: a request is closed, never deleted.
+  signingRequest        SigningRequest?         @relation(fields: [signingRequestId], references: [id], onDelete: Restrict)
 
   attestations BackgroundCheckAttestation[]
   clearanceStepFailures ClearanceStepFailure[]
+  payments              MembershipPayment[]
+  paymentPlanRequests   PaymentPlanRequest[]
 
   @@index([orgMembershipId])
   @@index([requestedForHouseholdId])
   @@index([status])
+  @@index([signingRequestId])
+}
+
+/// One request for a signature on one version of one agreement: a household's, which
+/// any of its leads may sign, or one person's. Nothing reads it yet.
+model SigningRequest {
+  /// Drawn from OrgMembershipProcess's sequence, so no id names a row in both tables. The
+  /// migration sets that default by hand; Prisma reads any sequence default as autoincrement.
+  /// @sensitivity:public
+  id               Int                       @id @default(autoincrement())
+  /// @sensitivity:public
+  document         AgreementDocument
+  /// Set when any lead of this household may sign.
+  /// @sensitivity:public
+  orgMembershipId  Int?
+  orgMembership    OrgMembership?            @relation(fields: [orgMembershipId], references: [id], onDelete: Restrict)
+  /// Set when only this person may sign.
+  /// @sensitivity:public
+  subjectPersonId  Int?
+  subjectPerson    Person?                   @relation("SigningRequestSubject", fields: [subjectPersonId], references: [id], onDelete: SetNull)
+  /// The version the request was sent at.
+  /// @sensitivity:internal
+  agreementVersion Int?
+  /// Hex SHA-256 of the PDF sent to the signing service.
+  /// @sensitivity:internal
+  agreementSha256  String?
+  /// @sensitivity:internal
+  zohoEnvelopeId   String?
+  /// @sensitivity:internal
+  zohoActionId     String?
+  /// When claimedById last claimed this request to send it.
+  /// @sensitivity:internal
+  zohoClaimedAt    DateTime?
+  /// The person the open request at the signing service is addressed to.
+  /// @sensitivity:internal
+  claimedById      Int?
+  claimedBy        Person?                   @relation("SigningRequestClaimedBy", fields: [claimedById], references: [id], onDelete: SetNull)
+  /// @sensitivity:internal
+  contractSignedAt DateTime?
+  /// Who signed through the signing service; null for a signature the Board recorded.
+  /// @sensitivity:internal
+  signedById       Int?
+  signedBy         Person?                   @relation("SigningRequestSignedBy", fields: [signedById], references: [id], onDelete: SetNull)
+  /// @sensitivity:internal
+  signatureSource  AgreementSignatureSource?
+  /// @sensitivity:internal
+  archivedAt       DateTime?
+  /// @sensitivity:internal
+  archivedReason   CloseReason?
+  /// @sensitivity:public
+  createdAt        DateTime                  @default(now())
+  /// @sensitivity:internal
+  stageEnteredAt   DateTime?                 @default(now())
+  /// Generated by the database; never written. The default is the generation expression
+  /// as Postgres reports it, so migrate diff finds no change.
+  /// @sensitivity:internal
+  status           SigningRequestStatus      @default(dbgenerated("\nCASE\n    WHEN (\"archivedAt\" IS NOT NULL) THEN 'ARCHIVED'::\"SigningRequestStatus\"\n    WHEN (\"contractSignedAt\" IS NOT NULL) THEN 'ACTIVE'::\"SigningRequestStatus\"\n    ELSE 'PENDING_EXTERNAL_ACTION'::\"SigningRequestStatus\"\nEND"))
+
+  applications OrgMembershipProcess[]
+
+  @@index([orgMembershipId])
+  @@index([subjectPersonId])
+}
+
+/// One membership payment: a store order, a board grant or a certified payment. Money
+/// only; the store order holds the amount. Nothing reads it yet.
+model MembershipPayment {
+  /// @sensitivity:public
+  id                Int                    @id @default(autoincrement())
+  /// The application the money was paid against.
+  /// @sensitivity:public
+  processId         Int
+  // Restrict: an application is closed, never deleted.
+  process           OrgMembershipProcess   @relation(fields: [processId], references: [id], onDelete: Restrict)
+  /// @sensitivity:internal
+  kind              MembershipPaymentKind
+  /// The order, for a store payment.
+  /// @sensitivity:internal
+  shopifyOrderId    String?
+  /// The year the payment bought. Null only on a backfilled row whose year was never recorded.
+  /// @sensitivity:public
+  membershipYear    Int?
+  /// Null only on a backfilled row whose payment time was never recorded.
+  /// @sensitivity:internal
+  recordedAt        DateTime?
+  /// Who recorded a manual payment.
+  /// @sensitivity:internal
+  recordedById      Int?
+  recordedBy        Person?                @relation("MembershipPaymentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  /// The Board's note on a manual payment.
+  /// @sensitivity:internal
+  certificationNote String?
+  /// The payment-plan request whose approval created this payment.
+  /// @sensitivity:hardship
+  /// @financeMark
+  planRequestId     Int?
+  // Restrict: a request is closed, never deleted.
+  planRequest       PaymentPlanRequest?    @relation(fields: [planRequestId], references: [id], onDelete: Restrict)
+  /// True for a payment that paid its application, refunded or not; false for a duplicate.
+  /// @sensitivity:internal
+  paying            Boolean
+  /// Set while this money is owed back.
+  /// @sensitivity:internal
+  refundOwedAt      DateTime?
+  /// Null on a refund whose source is UNKNOWN.
+  /// @sensitivity:internal
+  refundedAt        DateTime?
+  /// @sensitivity:internal
+  refundedById      Int?
+  refundedBy        Person?                @relation("MembershipPaymentRefundedBy", fields: [refundedById], references: [id], onDelete: SetNull)
+  /// Set on every recorded refund.
+  /// @sensitivity:internal
+  refundSource      RefundSource?
+  /// @sensitivity:internal
+  refundReason      String?
+  /// Generated by the database; never written. The default is the generation expression
+  /// as Postgres reports it, so migrate diff finds no change.
+  /// @sensitivity:internal
+  state             MembershipPaymentState @default(dbgenerated("\nCASE\n    WHEN (\"refundSource\" IS NOT NULL) THEN 'REFUNDED'::\"MembershipPaymentState\"\n    ELSE 'PAID'::\"MembershipPaymentState\"\nEND"))
+
+  @@index([processId])
+  @@index([shopifyOrderId])
+  @@index([planRequestId])
+}
+
+/// One request for a payment plan or scholarship. Nothing reads it yet.
+model PaymentPlanRequest {
+  /// @sensitivity:public
+  id            Int                        @id @default(autoincrement())
+  /// The application it asks about.
+  /// @sensitivity:hardship
+  /// @financeMark
+  processId     Int
+  // Restrict: an application is closed, never deleted.
+  process       OrgMembershipProcess       @relation(fields: [processId], references: [id], onDelete: Restrict)
+  /// Null on a request from before the kind was asked; never inferred.
+  /// @sensitivity:hardship
+  /// @financeMark
+  kind          ScholarshipRequestKind?
+  /// The membership year it asks about.
+  /// @sensitivity:hardship
+  /// @financeMark
+  year          Int
+  /// Null on a backfilled request: who asked was never recorded.
+  /// @sensitivity:hardship
+  /// @financeMark
+  requestedById Int?
+  requestedBy   Person?                    @relation("PaymentPlanRequestRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+  /// On a backfilled request, when its application last reached the payment step.
+  /// @sensitivity:hardship
+  /// @financeMark
+  requestedAt   DateTime
+  /// Null while the request is open.
+  /// @sensitivity:hardship
+  /// @financeMark
+  outcome       PaymentPlanRequestOutcome?
+  /// @sensitivity:hardship
+  decidedById   Int?
+  decidedBy     Person?                    @relation("PaymentPlanRequestDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  /// @sensitivity:hardship
+  /// @financeMark
+  decidedAt     DateTime?
+  /// @sensitivity:hardship
+  /// @financeMark
+  reason        String?
+  /// Generated by the database; never written. The default is the generation expression
+  /// as Postgres reports it, so migrate diff finds no change.
+  /// @sensitivity:hardship
+  /// @financeMark
+  state         PaymentPlanRequestState    @default(dbgenerated("\nCASE\n    WHEN (outcome IS NULL) THEN 'REQUESTED'::\"PaymentPlanRequestState\"\n    WHEN (outcome = 'APPROVED'::\"PaymentPlanRequestOutcome\") THEN 'APPROVED'::\"PaymentPlanRequestState\"\n    WHEN (outcome = 'REFUSED'::\"PaymentPlanRequestOutcome\") THEN 'REFUSED'::\"PaymentPlanRequestState\"\n    ELSE 'WITHDRAWN'::\"PaymentPlanRequestState\"\nEND"))
+
+  payments      MembershipPayment[]
+
+  @@index([processId])
 }
 
 /// A step owed after a clearance committed that failed: listed on the Problems list,
@@ -874,6 +1171,9 @@ model BoardSettings {
   /// go to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
+  /// The org's Employer Identification Number, stated in the donor letter for a gift of goods.
+  /// Null = unset: no donor letter is handed over until it is set. @sensitivity:public
+  taxIdNumber                String?
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public
@@ -887,6 +1187,16 @@ model BoardSettings {
   /// The background-check reviewers' group address: applications awaiting review.
   /// @sensitivity:internal
   bgReviewerEmailAddress     String?
+  /// When the mail provider reported each list address above as bounced; nothing is sent
+  /// to it while set. Saving the address on Settings → Email clears it.
+  /// @sensitivity:internal
+  financeAlertEmailBouncedAt DateTime?
+  /// @sensitivity:internal
+  boardEmailBouncedAt        DateTime?
+  /// @sensitivity:internal
+  sysadminEmailBouncedAt     DateTime?
+  /// @sensitivity:internal
+  bgReviewerEmailBouncedAt   DateTime?
   /// @sensitivity:internal
   shopifyOrgMembershipProductId String?
   /// @sensitivity:internal
@@ -1145,7 +1455,7 @@ model Program {
   name                           String
   /// Trimmed, lower-cased name; unique per appliesToYear. Written by lib/programs/nameKey.ts.
   /// @sensitivity:internal
-  nameKey                        String?
+  nameKey                        String
   /// @sensitivity:public
   leadMentorId                   Int?
   leadMentor                     Person?     @relation("ProgramLeadMentor", fields: [leadMentorId], references: [id])
@@ -1261,7 +1571,7 @@ model Program {
   /// Board-set: a next run is expected after this one ends.
   /// @sensitivity:public
   ongoing                   Boolean   @default(false)
-  /// Last "ongoing run has no next run" reminder sent to the Board.
+  /// Last "ongoing run has no next run" reminder sent to the Board and the run's leader.
   /// @sensitivity:internal
   ongoingReminderSentAt     DateTime?
   /// Board-set: leaders and program administrators may reserve places.
@@ -1283,6 +1593,7 @@ model Program {
   volunteers   ProgramVolunteer[]
   administrators ProgramAdministrator[]
   participants ProgramParticipant[]
+  orderSeats   ProgramOrderSeat[]
   reservationNotices ReservationNotice[]
   events       Event[]
   instances    ProgramInstance[]
@@ -1399,6 +1710,11 @@ model ProgramParticipant {
   /// @sensitivity:hardship
   /// @financeMark
   paymentPlanDeniedAt  DateTime?
+  /// Where the family's scholarship or payment-plan ask stands. NONE on every
+  /// place not awaiting payment. Same tier as the flags it replaces.
+  /// @sensitivity:hardship
+  /// @financeMark
+  feeHelpRequest       FeeHelpRequest @default(NONE)
   /// Shopify order id (numeric, from the orders/paid webhook) this enrollment was
   /// activated by. Stored so the reconciler can join a later refund/chargeback/cancel
   /// on that order back to the enrollment (mirror shop_order.legacyId ↔ this).
@@ -1431,6 +1747,26 @@ model ProgramParticipant {
   reservedBy Person? @relation("ProgramParticipantReservedBy", fields: [reservedById], references: [id])
 
   @@id([programId, personId])
+}
+
+/// One seat a Shopify order has spent: the order seated this person in this program.
+/// Written on the seating transaction; an exit or a re-enrolment never removes it.
+model ProgramOrderSeat {
+  /// Numeric Shopify order id (mirror shop_order.legacyId), as on ProgramParticipant.
+  /// @sensitivity:internal
+  shopifyOrderId String
+  /// @sensitivity:public
+  programId      Int
+  /// @sensitivity:public
+  personId       Int
+  /// @sensitivity:internal
+  seatedAt       DateTime @default(now())
+
+  program Program @relation(fields: [programId], references: [id], onDelete: Cascade)
+  person  Person  @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@id([shopifyOrderId, programId, personId])
+  @@index([personId])
 }
 
 /// A person who may reserve places on one program, and nothing else on it.
@@ -1642,10 +1978,9 @@ model Visit {
   /// @sensitivity:internal
   forceCloseWarnedAt DateTime?
 
-  /// Confirm token minted with that warning and returned to the kiosk. Only a
-  /// scan echoing it force-closes, so an ordinary double-tap cannot; validity
-  /// is by issuance, not elapsed time, so a confirm queued through an outage
-  /// still closes when it lands. @sensitivity:internal
+  /// Force-close confirm token a kiosk once echoed back; whoever holds one
+  /// could close the building, so it never leaves the server.
+  /// @sensitivity:secret
   forceCloseToken   String?
   /// Who was shown the web close choice the token answers; a web confirm from
   /// anyone else fails as if the token did not match. Null for a kiosk token.
@@ -2015,6 +2350,20 @@ model LifecycleDriftReport {
   @@unique([model, key, invariant])
 }
 
+/// A sign-in of the app's (QuickBooks, receipt mailbox) whose token refresher failed at its
+/// latest check, listed on Problems. Deleted at the next check that succeeds, so a later
+/// failure is listed anew.
+model SignInFailure {
+  /// The sign-in's name in lib/signInFailures.ts.
+  /// @sensitivity:internal
+  signIn       String   @id
+  /// The latest failure's message, unless the login was revoked. Never a token.
+  /// @sensitivity:internal
+  reason       String?
+  /// @sensitivity:internal
+  failingSince DateTime @default(now())
+}
+
 /// Permanent record of a participant merge, written by
 /// membership-ops/people/merge in the merge transaction.
 ///
@@ -2161,8 +2510,8 @@ enum PaymentExceptionStatus {
   RESOLVED
 }
 
-/// An order whose money went back. Once a row exists, no payment or clearance
-/// activates anything on this order. Only recordReversal writes it.
+/// An order whose money went back. While a row is uncleared, no payment or
+/// clearance activates anything on this order. Only recordReversal inserts it.
 model OrderReversal {
   /// @sensitivity:internal
   shopifyOrderId String   @id
@@ -2171,6 +2520,9 @@ model OrderReversal {
   kind           String?
   /// @sensitivity:internal
   recordedAt     DateTime @default(now())
+  /// When the Board recorded the order's dispute as won; a later refund or cancellation sets it back to null.
+  /// @sensitivity:internal
+  clearedAt      DateTime?
 }
 
 /// A refund that put store lines back in stock, recorded once per refund.
@@ -2485,9 +2837,10 @@ enum EmailOutboxStatus {
   DISMISSED
 }
 
-/// One decision-or-money email, rendered when it was owed. A failed or unconfirmed row is a stuck item on
-/// the Problems list until a person retries or dismisses it; Retry resends the stored copy under the same
-/// idempotency key.
+/// One decision-or-money email, rendered when it was owed. A first send that fails for a network reason or
+/// gets no answer is retried once by the nightly job; otherwise a failed or unconfirmed row is a stuck item
+/// on the Problems list until a person retries or dismisses it. Every try resends the stored copy under the
+/// same idempotency key.
 model EmailOutbox {
   /// @sensitivity:internal
   id                Int               @id @default(autoincrement())
@@ -2508,7 +2861,7 @@ model EmailOutbox {
   /// The Problems list's name for the email, e.g. "Payment-open email to the Smith household leads".
   /// @sensitivity:personal
   about             String
-  /// Sent as Resend's Idempotency-Key header, the same on every try.
+  /// Resend's Idempotency-Key header is derived from it and the recipient, the same on every try to one address.
   /// @sensitivity:internal
   idempotencyKey    String            @unique @map("idempotency_key")
   /// @sensitivity:internal
@@ -2528,6 +2881,9 @@ model EmailOutbox {
   sentAt            DateTime?         @map("sent_at")
   /// @sensitivity:internal
   dismissedAt       DateTime?         @map("dismissed_at")
+  /// Set while the row waits for its one automatic retry, to the last moment that retry may go under the same provider key.
+  /// @sensitivity:internal
+  autoRetryBy       DateTime?         @map("auto_retry_by")
   /// @sensitivity:internal
   createdAt         DateTime          @default(now()) @map("created_at")
 

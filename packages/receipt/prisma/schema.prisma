@@ -17,6 +17,24 @@ datasource db {
   provider = "postgresql"
 }
 
+/// The receipt machine's states, in its order.
+enum ReceiptState {
+  uploaded
+  ocr_queued
+  auto_upload
+  ocr_failed
+  duplicate_flagged
+  validation_failed
+  submitter_review
+  financial_review
+  flow_error
+  receipt_finalized
+  discarded
+  rejected
+
+  @@map("receipt_state")
+}
+
 model ReceiptOrgSettings {
   /// @sensitivity:internal
   orgId                       String  @id @map("org_id")
@@ -84,6 +102,12 @@ model Receipt {
   /// @sensitivity:pii
   /// @financeMark
   donorCompanyName   String?  @map("donor_company_name")
+  /// @sensitivity:pii
+  /// @financeMark
+  donorEmail         String?  @map("donor_email")
+  // The donor has no email and doesn't want a gift receipt; final once set while the receipt stays in-kind.
+  /// @sensitivity:internal
+  donorNoEmail       Boolean  @default(false) @map("donor_no_email")
   // X13 delivery: none (never in-kind) | pending | synced
   /// @sensitivity:internal
   donorSync          String   @default("none") @map("donor_sync")
@@ -147,8 +171,12 @@ model ReceiptDetail {
   /// @sensitivity:internal
   /// @financeMark
   receiptTotalCents          Int?      @map("receipt_total_cents")
+  /// The receipt machine's state as text, written beside `stage` until its column is dropped. Its CHECK names the machine's states.
   /// @sensitivity:internal
   state                      String    @default("uploaded")
+  /// The receipt machine's state, which its moves read and compare-and-set.
+  /// @sensitivity:internal
+  stage                      ReceiptState @default(uploaded)
   /// @sensitivity:internal
   ocrStartedAt               DateTime? @map("ocr_started_at")
   // When the receipt last entered `ocr_queued`; the drain reads the oldest first.
@@ -184,6 +212,7 @@ model ReceiptDetail {
 
   @@unique([orgId, importSourceId], name: "receipt_details_org_import_source_unique")
   @@index([orgId, state])
+  @@index([orgId, stage])
   @@map("receipt_details")
 }
 
@@ -392,14 +421,19 @@ model ReceiptMailReply {
   claimedAt      DateTime? @map("claimed_at")
   /// @sensitivity:internal
   senderSentAt   DateTime? @map("sender_sent_at")
+  // A row with it set owes no credited copy.
   /// @sensitivity:internal
   creditedSentAt DateTime? @map("credited_sent_at")
+  // The live person ids whose credited copy is handed to the email outbox.
+  /// @sensitivity:internal
+  creditedSentTo Int[]     @default([]) @map("credited_sent_to")
   // The files refused from this message, as [{ file, reason }]; written once, after a pass that finishes the message.
   /// @sensitivity:pii
   refusals       Json      @default("[]")
+  // Set when the sender's copy naming the refused files is handed to the email outbox.
   /// @sensitivity:internal
   refusalSentAt  DateTime? @map("refusal_sent_at")
-  // Set once every copy is handed to the email outbox, or the message can no longer become a receipt.
+  // Set once the message is settled and every copy is handed to the email outbox.
   /// @sensitivity:internal
   doneAt         DateTime? @map("done_at")
   // Read and written by nothing.
@@ -555,9 +589,9 @@ model ReceiptOutcomeNotice {
   // Set once every owed copy is handed to the email outbox.
   /// @sensitivity:internal
   doneAt           DateTime? @map("done_at")
-  // Read and written by nothing.
+  // Unused column awaiting its drop. Hidden from the client so no code reads or writes it before the column goes.
   /// @sensitivity:internal
-  attempts         Int       @default(0)
+  attempts         Int       @default(0) @ignore
   // Set by the first hand-over to the email outbox that failed; an unfinished row with it set is stuck until a person retries it.
   /// @sensitivity:internal
   firstFailedAt    DateTime? @map("first_failed_at")

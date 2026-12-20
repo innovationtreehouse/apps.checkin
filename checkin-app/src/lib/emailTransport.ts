@@ -48,13 +48,17 @@ export const EMAIL_SENDS_PER_SECOND = 2;
 const waitForSendSlot = createSendGate(1000 / EMAIL_SENDS_PER_SECOND);
 const RATE_LIMIT_RETRY_MS = 1000;
 
+/** No status (the request never got an answer), 429, or 5xx. */
+const isTransient = (statusCode: number | null): boolean => statusCode === null || statusCode === 429 || statusCode >= 500;
+
 /** Stand-in shown on /dev/sent-mail when no sender is configured. */
 const UNCONFIGURED_FROM = '(no From configured)';
 
 /** What the provider said to one send. */
 export type Delivery =
     | { outcome: "sent"; messageId: string | null }
-    | { outcome: "failed"; reason: string }
+    /** `transient` when the provider could not be reached, was rate-limited, or answered 5xx: a later try may succeed. */
+    | { outcome: "failed"; reason: string; transient?: true }
     /** Resend's 409 concurrent_idempotent_requests: a send under the same key is still being processed. */
     | { outcome: "in_flight" }
     /** Resend's 409 invalid_idempotent_request: the same key arrived with a different body, which is a bug. */
@@ -85,6 +89,15 @@ async function flaggedRecipient(to: string): Promise<boolean> {
     }
 }
 
+/** A Reply-To header, in any case, taken out of the other headers. */
+export function splitReplyTo(headers: Record<string, string> | undefined): { replyTo: string | undefined; rest: Record<string, string> | undefined } {
+    if (!headers) return { replyTo: undefined, rest: undefined };
+    const entries = Object.entries(headers);
+    const replyTo = entries.find(([name]) => name.toLowerCase() === 'reply-to')?.[1];
+    const rest = entries.filter(([name]) => name.toLowerCase() !== 'reply-to');
+    return { replyTo, rest: rest.length > 0 ? Object.fromEntries(rest) : undefined };
+}
+
 export interface DeliverOptions {
     headers?: Record<string, string>;
     /** Resend's Idempotency-Key; at most 256 characters, the same on every try of one email. */
@@ -101,7 +114,8 @@ export interface DeliverOptions {
  *
  * The From (and optional Reply-To) come from getEmailSenderIdentity(): the board
  * can override the EMAIL_FROM env value and set a Reply-To in Settings → Email.
- * `headers` go on the message as given, e.g. Auto-Submitted on an automatic reply.
+ * `headers` go on the message as given, e.g. Auto-Submitted on an automatic reply. A Reply-To among
+ * them wins over the general one, and the message carries only that one.
  */
 export async function deliverEmail(to: string, rawSubject: string, html: string, opts: DeliverOptions = {}): Promise<Delivery> {
     const { headers, idempotencyKey, logFailures = true } = opts;
@@ -121,7 +135,7 @@ export async function deliverEmail(to: string, rawSubject: string, html: string,
         // Nothing can be delivered without a key, and nothing may be sent without a
         // sender — an unverified From is rejected by Resend for every recipient.
         if (!resend || !from) {
-            console.log(`[Email (${resend ? 'no From address' : 'no RESEND_API_KEY'})] To: ${to} | Subject: ${subject}`);
+            console.log(`[Email (${resend ? 'no From address' : 'no RESEND_API_KEY'})] To: ${maskRecipient(to)} | Subject: ${subject}`);
             // Dev/local: capture the email so link/token flows are retrievable at /dev/sent-mail,
             // and report success so gating callers follow the prod happy-path. devToolsActive
             // fails safe to prod, so a prod box that somehow lost its key still fails loud.
@@ -140,13 +154,15 @@ export async function deliverEmail(to: string, rawSubject: string, html: string,
             return { outcome: "failed", reason: "No RESEND_API_KEY configured" };
         }
 
+        const { replyTo: ownReplyTo, rest: otherHeaders } = splitReplyTo(headers);
+        const effectiveReplyTo = ownReplyTo ?? replyTo;
         const message = {
             from,
             to,
             subject,
             html,
-            ...(replyTo ? { replyTo } : {}),
-            ...(headers ? { headers } : {}),
+            ...(effectiveReplyTo ? { replyTo: effectiveReplyTo } : {}),
+            ...(otherHeaders ? { headers: otherHeaders } : {}),
         };
         const send = () => (idempotencyKey ? resend.emails.send(message, { idempotencyKey }) : resend.emails.send(message));
         await waitForSendSlot();
@@ -160,18 +176,18 @@ export async function deliverEmail(to: string, rawSubject: string, html: string,
 
         if (error?.name === 'concurrent_idempotent_requests') return { outcome: "in_flight" };
         if (error) {
-            console.error(`[Email Error] Failed to send to ${to}:`, error);
+            console.error(`[Email Error] Failed to send to ${maskRecipient(to)}:`, error);
             // Deliberately no `html` in the log context — log-hygiene contract asserted in email.test.ts.
             await logFailure(error.message);
             return error.name === 'invalid_idempotent_request'
                 ? { outcome: "body_mismatch", reason: error.message }
-                : { outcome: "failed", reason: error.message };
+                : { outcome: "failed", reason: error.message, ...(isTransient(error.statusCode) && { transient: true }) };
         }
 
-        console.log(`[Email Sent] To: ${to} | Subject: ${subject}`);
+        console.log(`[Email Sent] To: ${maskRecipient(to)} | Subject: ${subject}`);
         return { outcome: "sent", messageId: data?.id ?? null };
     } catch (err) {
-        console.error(`[Email Exception] Failed to send to ${to}:`, err);
+        console.error(`[Email Exception] Failed to send to ${maskRecipient(to)}:`, err);
         await logFailure(err).catch(() => undefined);
         return { outcome: "failed", reason: err instanceof Error ? err.message : String(err) };
     }

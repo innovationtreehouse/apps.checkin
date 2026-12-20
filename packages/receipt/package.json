@@ -9,7 +9,8 @@
   "exports": {
     ".": {
       "types": "./src/index.ts",
-      "import": "./src/index.ts"
+      "import": "./src/index.ts",
+      "default": "./src/index.ts"
     },
     "./pages/*": {
       "types": "./src/pages/*.tsx",
@@ -31,21 +32,21 @@
     "db:seed": "node -e \"console.log('receipt: no seed rows; it starts empty')\"",
     "test": "vitest run",
     "test:ci": "vitest run --coverage",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "generate:lifecycle-artifacts": "UPDATE_ARTIFACTS=1 vitest run src/__tests__/unit/lifecycleArtifacts.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.132.1",
     "@checkin/component-kit": "*",
     "@checkin/component-ui": "*",
+    "@checkin/lifecycle": "*",
     "@checkin/money": "*",
     "@checkin/pg-kit": "*",
     "@checkin/receipt-types": "*",
     "@checkin/utils": "*",
-    "@checkin/workflows": "*",
-    "@prisma/adapter-pg": "^7.8.0",
-    "@prisma/client": "^7.8.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "postal-mime": "^2.7.4",
-    "xstate": "^5.32.0",
     "zod": "^4.6.6"
   },
   "devDependencies": {
@@ -54,7 +55,7 @@
     "@types/pg": "^8.0.0",
     "@vitest/coverage-v8": "^4.1.12",
     "dotenv": "^17.0.0",
-    "prisma": "^7.8.0",
+    "prisma": "^7.10.1",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }

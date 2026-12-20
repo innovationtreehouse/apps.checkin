@@ -20,6 +20,8 @@ import { loadCompliancePolicy } from '@/lib/membership/compliance/policy';
 import { peopleOwingCheck } from '@/lib/membership/compliance/people';
 import { complianceReport } from '@/lib/membership/compliance/report';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -48,7 +50,7 @@ async function makePerson(slug: string, data: {
     lastBackgroundCheck?: Date | null;
 }) {
     const household = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
-    return prisma.person.create({
+    return fixtureClient.person.create({
         data: {
             email: `${slug}-${TAG}@example.com`,
             name: `${slug} person`,
@@ -80,7 +82,7 @@ describe('compliance report — person BG buckets', () => {
     const cleanup = async () => {
         const progs = await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const progIds = progs.map(p => p.id);
-        await prisma.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
         await prisma.programVolunteer.deleteMany({ where: { programId: { in: progIds } } });
         await prisma.programInstance.deleteMany({ where: { programId: { in: progIds } } });
         // Drop the leadMentor FK before deleting the lead person.
@@ -89,7 +91,7 @@ describe('compliance report — person BG buckets', () => {
         await prisma.budgetOwner.deleteMany({ where: { name: { contains: TAG } } });
         const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const hhIds = hhs.map(h => h.id);
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: hhIds } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
         await prisma.person.deleteMany({ where: { OR: [{ email: { contains: TAG } }, { householdId: { in: hhIds } }] } });
         await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
     };
@@ -105,7 +107,7 @@ describe('compliance report — person BG buckets', () => {
             update: { bgRecheckMonths: RECHECK_MONTHS, orgMembershipYearBoundary: BOUNDARY_SEED },
         });
 
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, household: { create: { name: `${TAG} board` } } },
         });
         boardId = board.id;
@@ -123,11 +125,11 @@ describe('compliance report — person BG buckets', () => {
         // No DOB, not declared adult → DOB_MISSING, not NEEDED.
         missingDobId = (await makePerson('nodob', { dateOfBirth: null })).id;
 
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: `${TAG} program`, leadMentorId: leadId } });
+        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} program`), leadMentorId: leadId } });
         programId = program.id;
-        await prisma.programParticipant.create({ data: { programId, personId: participantId } });
-        await prisma.programParticipant.create({ data: { programId, personId: freshId } });
-        await prisma.programParticipant.create({ data: { programId, personId: missingDobId } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: participantId } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: freshId } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: missingDobId } });
         await prisma.programVolunteer.create({ data: { programId, personId: volunteerId } });
         await prisma.programVolunteer.create({ data: { programId, personId: minorId } });
         // Adult, no check → NEEDED. Leads a run of the program and nothing else.
@@ -138,7 +140,7 @@ describe('compliance report — person BG buckets', () => {
         const lead = async (slug: string) => {
             const p = await makePerson(slug, { dateOfBirth: new Date('1982-01-01') });
             await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
-            await fixtureClient.orgMembership.create({ data: { householdId: p.householdId, status: 'ACTIVE' } });
+            await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: p.householdId, status: 'ACTIVE' } });
             return p.id;
         };
         plainLeadId = await lead('plainlead');

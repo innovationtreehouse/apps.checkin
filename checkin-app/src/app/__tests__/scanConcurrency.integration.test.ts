@@ -29,6 +29,7 @@
 import { POST } from '@/app/api/scan/route';
 import prisma from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('@/lib/auth', () => ({
     authenticateRequest: jest.fn(),
@@ -78,7 +79,7 @@ describe('POST /api/scan concurrency (advisory lock)', () => {
         await prisma.person.deleteMany({ where: { id: { in: leakedIds } } });
         await prisma.household.deleteMany({ where: { id: { in: leakedHouseholdIds } } });
 
-        const keeper = await prisma.person.create({
+        const keeper = await fixtureClient.person.create({
             data: { email: `keeper-${EMAIL_TAG}@example.com`, name: 'Keeper', isKeyholder: true, household: { create: { name: "Test HH" } } },
         });
         keeperId = keeper.id;
@@ -86,12 +87,12 @@ describe('POST /api/scan concurrency (advisory lock)', () => {
         // and non-isKeyholder check-outs skip the last-isKeyholder force-close path.
         await prisma.visit.create({ data: { personId: keeperId, arrivedAt: new Date() } });
 
-        const checkinSubject = await prisma.person.create({
+        const checkinSubject = await fixtureClient.person.create({
             data: { email: `checkin-${EMAIL_TAG}@example.com`, name: 'Checkin Subject', household: { create: { name: "Test HH" } } },
         });
         checkinSubjectId = checkinSubject.id;
 
-        const checkoutSubject = await prisma.person.create({
+        const checkoutSubject = await fixtureClient.person.create({
             data: { email: `checkout-${EMAIL_TAG}@example.com`, name: 'Checkout Subject', household: { create: { name: "Test HH" } } },
         });
         checkoutSubjectId = checkoutSubject.id;

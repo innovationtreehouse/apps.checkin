@@ -166,7 +166,6 @@ export const PAGES: PageEntry[] = [
   // reviewers (Review). Pages that are not tabs take the admin gate.
   { href: '/membership-ops', label: 'Membership Ops', section: 'Membership Ops', visible: isMembershipOpsAdmin },
   { href: '/membership-ops/applications', label: 'Applications', section: 'Membership Ops', visible: MOPS('/membership-ops/applications') },
-  { href: '/membership-ops/applications-with-no-year', label: 'Applications with no year', section: 'Membership Ops', visible: MOPS('/membership-ops/applications-with-no-year') },
   { href: '/membership-ops/households', label: 'Households', section: 'Membership Ops', visible: MOPS('/membership-ops/households') },
   { href: '/membership-ops/volunteer-memberships', label: 'Volunteer Families', section: 'Membership Ops', visible: MOPS('/membership-ops/volunteer-memberships') },
   { href: '/membership-ops/people', label: 'People', section: 'Membership Ops', visible: MOPS('/membership-ops/people') },
@@ -189,7 +188,7 @@ export const PAGES: PageEntry[] = [
   { href: '/program-ops/programs', label: 'All Programs', section: 'Program Ops', visible: PROGRAM_OPS.visible },
   { href: '/program-ops/events', label: 'Events', section: 'Program Ops', visible: PROGRAM_OPS.visible },
   { href: '/program-ops/new', label: 'New Program', section: 'Program Ops', visible: anyRole(NEW_PROGRAM_ROLES) },
-  { href: '/program-ops/sessions', label: 'Sessions', section: 'Program Ops', visible: PROGRAM_OPS.visible },
+  { href: '/program-ops/sessions', label: 'New One Time Event', section: 'Program Ops', visible: PROGRAM_OPS.visible },
   { href: '/program-ops/sessions/new', label: 'New Session', section: 'Program Ops', visible: PROGRAM_OPS.visible },
 
   // Revenue Ops (path /finance-ops) — finance reads the payment plans; the other finance tools are board-only

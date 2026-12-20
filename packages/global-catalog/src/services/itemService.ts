@@ -1,5 +1,5 @@
 import { Prisma } from "../generated/prisma/client";
-import { db, isUniqueConstraintError } from "../db";
+import { conflictOnUniqueRace, db } from "../db";
 import { createCatalogRepository } from "../repositories/catalog";
 import type { UsageBehavior } from "../db/schema";
 
@@ -8,6 +8,8 @@ import { buildGtin13 } from "../lib/gtin";
 import { ServiceError } from "@checkin/component-kit";
 
 type Tx = Prisma.TransactionClient;
+
+export const ITEM_NAME_TAKEN = "An item with that name already exists";
 
 export interface CreateItemParams {
   name: string;
@@ -23,8 +25,6 @@ export interface ResolvedItemContext {
   categoryId: number;
   subcategoryId: number;
   usageBehavior: UsageBehavior;
-  categoryLetter: string;
-  subcategoryNumber: number;
 }
 
 export interface CreatedItem {
@@ -40,16 +40,16 @@ export async function resolveItemContext(params: CreateItemParams): Promise<Reso
   if (!sub) throw new ServiceError(404, "Subcategory not found");
   if (sub.categoryId !== params.categoryId) throw new ServiceError(400, "Subcategory does not belong to the selected category");
 
-  const duplicate = await catalogRepo.findItemByName(params.name.trim());
-  if (duplicate) throw new ServiceError(409, "An item with that name already exists");
+  const name = params.name.trim();
+  if (!name) throw new ServiceError(400, "Item name is required");
+  const duplicate = await catalogRepo.findItemByName(name);
+  if (duplicate) throw new ServiceError(409, ITEM_NAME_TAKEN);
 
   return {
-    name: params.name.trim(),
+    name,
     categoryId: cat.id,
     subcategoryId: sub.id,
     usageBehavior: params.usageBehavior,
-    categoryLetter: cat.letter,
-    subcategoryNumber: sub.number,
   };
 }
 
@@ -59,14 +59,20 @@ export async function allocateAndInsertItem(
   createdByUserId?: number,
   createdByUsername?: string
 ): Promise<CreatedItem> {
+  // Holds the category row until tx ends, so its letter can't change under the Part ID built from it.
+  const [category] = await tx.$queryRaw<{ letter: string }[]>`SELECT letter FROM categories WHERE id = ${ctx.categoryId} FOR SHARE`;
+  if (!category) throw new ServiceError(404, "Category not found");
+  const { number: subcategoryNumber } = await tx.subcategory.findUniqueOrThrow({ where: { id: ctx.subcategoryId }, select: { number: true } });
+
+  // Part IDs encode the subcategory number, not its id, so archived subcategories with that number count too.
   const agg = await tx.item.aggregate({
     _max: { sequence: true },
-    where: { categoryId: ctx.categoryId, subcategoryId: ctx.subcategoryId },
+    where: { categoryId: ctx.categoryId, subcategory: { number: subcategoryNumber } },
   });
   const nextSeq = (agg._max.sequence ?? 0) + 1;
   if (nextSeq >= 9999) throw new ServiceError(400, "Sequence number limit reached for this category/subcategory");
 
-  const gtin13 = buildGtin13(ctx.categoryLetter, ctx.subcategoryNumber, nextSeq);
+  const gtin13 = buildGtin13(category.letter, subcategoryNumber, nextSeq);
   await tx.item.create({
     data: {
       gtin13,
@@ -87,11 +93,8 @@ export async function allocateAndInsertItem(
 }
 
 export async function createItem(params: CreateItemParams): Promise<CreatedItem> {
-  const ctx = await resolveItemContext(params);
-  try {
-    return await db.$transaction((tx) => allocateAndInsertItem(ctx, tx, params.createdByUserId, params.createdByUsername));
-  } catch (err) {
-    if (isUniqueConstraintError(err)) throw new ServiceError(409, "An item with that name or sequence already exists");
-    throw err;
-  }
+  return conflictOnUniqueRace(async () => {
+    const ctx = await resolveItemContext(params);
+    return db.$transaction((tx) => allocateAndInsertItem(ctx, tx, params.createdByUserId, params.createdByUsername));
+  }, "An item with that name or sequence already exists");
 }

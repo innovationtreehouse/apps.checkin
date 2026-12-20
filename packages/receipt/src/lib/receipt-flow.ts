@@ -1,15 +1,17 @@
 import { kindOf } from "@checkin/component-kit";
 import { CompletedReceiptSchema, type FinancialReviewReason } from "@checkin/receipt-types";
-import { db, type Db } from "../db";
-import type { Prisma, ReceiptOrgSettings } from "../generated/prisma/client";
+import { db, type Db, type Tx } from "../db";
+import type { ReceiptOrgSettings } from "../generated/prisma/client";
 import { ingestResultSchema } from "../contract";
-import { audit, CLEARED, logUnrecorded, ReceiptStateConflictError, receiptRepo, recordFailure, type Actor, type ReceiptRow } from "../repositories/receipt";
+import { audit, CLEARED, logUnrecorded, ReceiptStateConflictError, receiptRepo, recordFailure, type Actor, type AuditEntry, type ReceiptMove, type ReceiptRow } from "../repositories/receipt";
 import { getOrgId, ports } from "../runtime";
 import { sendDonorSync } from "./donor-sync";
 import { duplicateGroup } from "./duplicateGroup";
 import { liveIds } from "./livePeople";
-import { resolveNextState } from "../workflows/receipt.invariants";
+import { route } from "@checkin/lifecycle";
 import { NEUTRAL_CONTEXT, type ReceiptMachineContext } from "../workflows/receipt.guards";
+import type { ReceiptEvent } from "../workflows/receipt.machine";
+import { runPipeline } from "../workflows/receipt.routing";
 import { disagreementText, receiptMath, type StoredLine } from "./lineMath";
 import { missingDetails, missingDetailsNote } from "./missingDetails";
 import { describeCorrection, submitterCorrections } from "./submitterCorrections";
@@ -24,13 +26,17 @@ export function validateLineItemMath(
   return receiptMath(lineItems, shippingCents, taxCents, discountCents, receiptTotalCents).balanced;
 }
 
+type ReviewSettings = Pick<ReceiptOrgSettings, "taxExempt" | "requireFinanceReviewWithTax" | "enforceReceiptAgeLimit" | "receiptAgeLimitDays">;
+
+/** `today` is the org's day (YYYY-MM-DD), so a receipt's age is counted in days, never from a moment. */
 export function computeFinancialReviewFlags(
-  settings: ReceiptOrgSettings,
+  settings: ReviewSettings,
   taxCents: number,
   receiptDate: string,
   isInKind: boolean,
+  today: string,
 ): { taxReview: boolean; ageReview: boolean; futureReview: boolean; ageLimitDays: number; diffDays: number } {
-  const diffDays = Math.floor((Date.now() - new Date(receiptDate).getTime()) / (1000 * 60 * 60 * 24));
+  const diffDays = Math.floor((Date.parse(today) - Date.parse(receiptDate)) / (1000 * 60 * 60 * 24));
   // The org paid no tax on donated goods, so the tax check does not apply in-kind.
   const taxReview = !isInKind && taxCents > 0 && settings.taxExempt && settings.requireFinanceReviewWithTax;
   const ageLimitDays = settings.receiptAgeLimitDays;
@@ -61,7 +67,8 @@ async function reviewFlags(row: ReceiptRow, settings: ReceiptOrgSettings) {
   const before = (field: string) =>
     edits.flatMap((e) => (e.fieldChanged === field && e.valueBefore !== null ? [e.valueBefore] : []));
   const date = row.receiptDate ?? "";
-  const flags = (taxCents: number, receiptDate: string) => computeFinancialReviewFlags(settings, taxCents, receiptDate, row.isInKind);
+  const today = await ports().orgDates.today();
+  const flags = (taxCents: number, receiptDate: string) => computeFinancialReviewFlags(settings, taxCents, receiptDate, row.isInKind, today);
   const current = flags(row.taxCents, date);
   return {
     ...current,
@@ -86,7 +93,7 @@ export async function financialReviewReasons(row: ReceiptRow, settings: ReceiptO
  * The org's settings, created with defaults on first read. ON CONFLICT DO NOTHING (skipDuplicates)
  * lets concurrent first reads all succeed, where an upsert's find-then-create would race.
  */
-export async function getOrgSettings(orgId: string, client: Db | Prisma.TransactionClient = db): Promise<ReceiptOrgSettings> {
+export async function getOrgSettings(orgId: string, client: Db | Tx = db): Promise<ReceiptOrgSettings> {
   await client.receiptOrgSettings.createMany({ data: [{ orgId }], skipDuplicates: true });
   return client.receiptOrgSettings.findUniqueOrThrow({ where: { orgId } });
 }
@@ -132,102 +139,150 @@ function submitterConfirmation(row: ReceiptRow) {
  * person retries it. A receipt whose donor sync is still pending is held back, so donations has
  * the final in-kind state (and refuses any older call still in flight) before the money side
  * reaches it. A receipt that is not finalized is refused before anything is sent or written.
+ * The push holds the receipt's push lock until `pushedAt` commits, so of two at once one delivers
+ * and the other waits, then answers true without sending or writing anything. Only pushes take
+ * that lock, so edits and duplicate decisions never wait on a push. A failure is recorded before
+ * the lock is released, so a waiting push that then delivers clears it. A crash rolls the lock
+ * back and leaves the receipt undelivered, so the Problems list can retry it.
  */
 export async function pushReceipt(receiptId: string, actor: Actor | null): Promise<boolean> {
   try {
     const orgId = await getOrgId();
-    const detail = await db.receiptDetail.findFirst({ where: { id: receiptId, orgId }, select: { state: true } });
-    if (detail?.state !== "receipt_finalized") return false;
-    await sendDonorSync(receiptId, actor);
-    const row = await receiptRepo.find(receiptId, orgId);
-    if (!row) throw new Error(`receipt ${receiptId} not found`);
-    if (row.donorSync === "pending") {
-      await audit(db, receiptId, actor, { action: "push_deferred", valueAfter: "donor sync pending" });
-      return false;
-    }
-    const lineItems = await receiptRepo.listLineItems(receiptId);
-    const review = await db.receiptFinanceReview.findUnique({ where: { receiptId } });
-    // Like the receipt's own person columns, an id naming nobody live goes as stored: expense keeps it as a record.
-    const decider = review && (await liveIds([review.decidedByUserId])).get(review.decidedByUserId);
-    const { taxReview } = computeFinancialReviewFlags(await getOrgSettings(orgId), row.taxCents, row.receiptDate ?? "", row.isInKind);
-    const payload = CompletedReceiptSchema.refine((r) => r.orgId === orgId, {
-      message: "receipt orgId does not match this org",
-      path: ["orgId"],
-    }).parse({
-      receiptId,
-      orgId,
-      submitterId: row.uploadedByUserId,
-      vendorName: row.retailer ?? null,
-      receiptNumber: row.receiptNumber ?? null,
-      orderNumber: row.orderNumber ?? null,
-      currency: row.currency,
-      taxCents: row.taxCents,
-      shippingCents: row.shippingCents,
-      discountCents: row.discountCents,
-      receiptTotalCents: row.receiptTotalCents,
-      receiptDate: row.receiptDate ?? null,
-      needsReimbursement: row.needsReimbursement,
-      reimbursementFor: row.reimbursementFor ?? null,
-      reimburseePersonId: row.reimburseePersonId ?? undefined,
-      submittedAt: new Date().toISOString(),
-      // QB-linked ⇒ historical backfill: downstream skips the QB re-post.
-      backfill: !!row.qbTxnId,
-      isInKind: row.isInKind,
-      submitterConfirmation: submitterConfirmation(row),
-      financeReview:
-        review?.outcome === "approved"
-          ? {
-              outcome: review.outcome,
-              reasons: review.reasons,
-              decidedByPersonId: decider ?? review.decidedByUserId,
-              note: review.note,
-              taxCents: review.taxCents ?? undefined,
-              decidedAt: review.decidedAt.toISOString(),
-            }
-          : undefined,
-      taxReviewRequired: taxReview,
-      lineItems: lineItems.map((li) => ({
-        receiptLineItemId: li.id,
-        lineNumber: li.lineNumber,
-        description: li.description,
-        partNumber: li.partNumber ?? null,
-        manufacturer: li.manufacturer ?? null,
-        quantity: li.quantity,
-        unitPriceCents: li.unitPriceCents,
-        totalPriceCents: li.totalPriceCents,
-        isDelayed: li.isDelayed,
-      })),
-    });
-    const answer = ingestResultSchema.safeParse(await ports().receiptSink.ingestReceipt(payload));
-    // An answer we can't read is our bug, not mapping refusing the receipt.
-    if (!answer.success) throw new Error(`workflow-mapping answer unreadable: ${answer.error.message}`);
-    const result = answer.data;
-    await db.$transaction(async (tx) => {
-      await tx.receipt.update({ where: { id: receiptId }, data: { pushedAt: new Date(), ...CLEARED } });
-      await audit(tx, receiptId, actor, { action: "pushed", valueAfter: result.created ? "created" : "replayed" });
-    });
-    return true;
+    return await db.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('receipt_push'), hashtext(${receiptId}))`;
+        const claimed = await tx.receipt.findFirst({ where: { id: receiptId, orgId }, select: { pushedAt: true, details: { select: { stage: true } } } });
+        if (claimed?.details?.stage !== "receipt_finalized") return false;
+        if (claimed.pushedAt) return true;
+        return deliver(tx, receiptId, orgId, actor).catch(async (err: unknown) => {
+          await recordPushFailure(tx, receiptId, actor, err);
+          return false;
+        });
+      },
+      { timeout: PUSH_LOCK_MS },
+    );
   } catch (err) {
     console.error(`[receipt] push failed for receipt ${receiptId}:`, err);
-    const kind = kindOf(err);
-    const valueAfter = err instanceof Error ? err.message : String(err);
-    await audit(db, receiptId, actor, { action: "push_failed", valueBefore: kind, valueAfter }).catch(() => undefined);
+    await audit(db, receiptId, actor, pushFailed(err)).catch(() => undefined);
     await recordFailure(db, receiptId, err).catch(logUnrecorded(receiptId));
     return false;
   }
 }
 
-async function finalizeReceipt(row: ReceiptRow, actor: Actor | null): Promise<void> {
-  await db.$transaction(async (tx) => {
-    await receiptRepo.update(row.id, { core: CLEARED, detail: { state: "receipt_finalized", validationNotes: null } }, row.state, tx);
-    await audit(tx, row.id, actor, {
-      action: "finalized",
-      fieldChanged: "state",
-      valueBefore: row.state,
-      valueAfter: "receipt_finalized",
-    });
+/** The audit entry of a failed push, with the failure's kind in `valueBefore`. */
+const pushFailed = (err: unknown) => ({ action: "push_failed", valueBefore: kindOf(err), valueAfter: err instanceof Error ? err.message : String(err) });
+
+/** Records a failed push inside its transaction; a write that fails here rolls back to the outer catch. */
+async function recordPushFailure(tx: Tx, receiptId: string, actor: Actor | null, err: unknown): Promise<void> {
+  console.error(`[receipt] push failed for receipt ${receiptId}:`, err);
+  await audit(tx, receiptId, actor, pushFailed(err));
+  await recordFailure(tx, receiptId, err);
+}
+
+/** How long one push, the receiver's call included, may hold the receipt's push lock. */
+const PUSH_LOCK_MS = 2 * 60_000;
+
+/** Sends the claimed receipt and stamps `pushedAt` in the claim's transaction. Throws on any failure. */
+async function deliver(tx: Tx, receiptId: string, orgId: string, actor: Actor | null): Promise<boolean> {
+  await sendDonorSync(receiptId, actor);
+  const row = await receiptRepo.find(receiptId, orgId);
+  if (!row) throw new Error(`receipt ${receiptId} not found`);
+  if (row.donorSync === "pending") {
+    await audit(db, receiptId, actor, { action: "push_deferred", valueAfter: "donor sync pending" });
+    return false;
+  }
+  const lineItems = await receiptRepo.listLineItems(receiptId);
+  const review = await db.receiptFinanceReview.findUnique({ where: { receiptId } });
+  // Like the receipt's own person columns, an id naming nobody live goes as stored: expense keeps it as a record.
+  const decider = review && (await liveIds([review.decidedByUserId])).get(review.decidedByUserId);
+  const { taxReview } = computeFinancialReviewFlags(await getOrgSettings(orgId), row.taxCents, row.receiptDate ?? "", row.isInKind, await ports().orgDates.today());
+  const payload = CompletedReceiptSchema.refine((r) => r.orgId === orgId, {
+    message: "receipt orgId does not match this org",
+    path: ["orgId"],
+  }).parse({
+    receiptId,
+    orgId,
+    submitterId: row.uploadedByUserId,
+    vendorName: row.retailer ?? null,
+    receiptNumber: row.receiptNumber ?? null,
+    orderNumber: row.orderNumber ?? null,
+    currency: row.currency,
+    taxCents: row.taxCents,
+    shippingCents: row.shippingCents,
+    discountCents: row.discountCents,
+    receiptTotalCents: row.receiptTotalCents,
+    receiptDate: row.receiptDate ?? null,
+    needsReimbursement: row.needsReimbursement,
+    reimbursementFor: row.reimbursementFor ?? null,
+    reimburseePersonId: row.reimburseePersonId ?? undefined,
+    submittedAt: new Date().toISOString(),
+    // QB-linked ⇒ historical backfill: downstream skips the QB re-post.
+    backfill: !!row.qbTxnId,
+    isInKind: row.isInKind,
+    submitterConfirmation: submitterConfirmation(row),
+    financeReview:
+      review?.outcome === "approved"
+        ? {
+            outcome: review.outcome,
+            reasons: review.reasons,
+            decidedByPersonId: decider ?? review.decidedByUserId,
+            note: review.note,
+            taxCents: review.taxCents ?? undefined,
+            decidedAt: review.decidedAt.toISOString(),
+          }
+        : undefined,
+    taxReviewRequired: taxReview,
+    lineItems: lineItems.map((li) => ({
+      receiptLineItemId: li.id,
+      lineNumber: li.lineNumber,
+      description: li.description,
+      partNumber: li.partNumber ?? null,
+      manufacturer: li.manufacturer ?? null,
+      quantity: li.quantity,
+      unitPriceCents: li.unitPriceCents,
+      totalPriceCents: li.totalPriceCents,
+      isDelayed: li.isDelayed,
+    })),
   });
+  const answer = ingestResultSchema.safeParse(await ports().receiptSink.ingestReceipt(payload));
+  // An answer we can't read is our bug, not mapping refusing the receipt.
+  if (!answer.success) throw new Error(`workflow-mapping answer unreadable: ${answer.error.message}`);
+  await tx.receipt.update({ where: { id: receiptId }, data: { pushedAt: new Date(), ...CLEARED } });
+  await audit(tx, receiptId, actor, { action: "pushed", valueAfter: answer.data.created ? "created" : "replayed" });
+  return true;
+}
+
+async function finalizeReceipt(row: ReceiptRow, actor: Actor | null): Promise<void> {
+  await receiptRepo.move(row, "finalize", {
+    core: CLEARED,
+    detail: { validationNotes: null },
+    audit: { action: "finalized", fieldChanged: "state", valueBefore: row.state, valueAfter: "receipt_finalized" },
+  }, actor);
   await pushReceipt(row.id, actor);
+}
+
+/**
+ * Moves a receipt whose checks threw into `flow_error` with `failed` as its audit row. A receipt
+ * already there stays, and its failure is audited all the same. False when the receipt has moved
+ * on since it was read, and nothing is written.
+ */
+async function recordFlowFailure(row: ReceiptRow, failed: AuditEntry, actor: Actor | null): Promise<boolean> {
+  if (row.state === "uploaded") {
+    try {
+      await receiptRepo.move(row, "failFlow", { audit: failed }, actor);
+      return true;
+    } catch (conflict) {
+      if (conflict instanceof ReceiptStateConflictError) return false;
+      throw conflict;
+    }
+  }
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM receipt_details WHERE id = ${row.id} FOR UPDATE`;
+    const now = await tx.receiptDetail.findFirst({ where: { id: row.id, orgId: row.orgId }, select: { stage: true } });
+    if (now?.stage !== row.state) return false;
+    await audit(tx, row.id, actor, failed);
+    return true;
+  });
 }
 
 /**
@@ -241,17 +296,13 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
   const row = await receiptRepo.find(receiptId, orgId);
   if (!row || (row.state !== "uploaded" && row.state !== "flow_error")) return;
 
-  const transition = async (detail: Parameters<typeof receiptRepo.update>[1]["detail"], valueAfter: string) => {
+  const transition = async (event: ReceiptEvent, detail: ReceiptMove["detail"], valueAfter: string) => {
     try {
-      await db.$transaction(async (tx) => {
-        await receiptRepo.update(receiptId, { core: CLEARED, detail }, row.state, tx);
-        await audit(tx, receiptId, actor, {
-          action: "pipeline_transition",
-          fieldChanged: "state",
-          valueBefore: row.state,
-          valueAfter,
-        });
-      });
+      await receiptRepo.move(row, event, {
+        core: CLEARED,
+        detail,
+        audit: { action: "pipeline_transition", fieldChanged: "state", valueBefore: row.state, valueAfter },
+      }, actor);
     } catch (err) {
       if (err instanceof ReceiptStateConflictError) return;
       throw err;
@@ -262,9 +313,8 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
     const total = row.receiptTotalCents;
     const missing = missingDetails(row);
     if (total === null || missing.length > 0) {
-      const held = resolveNextState(row.state, { type: "RUN_PIPELINE" }, { ...NEUTRAL_CONTEXT, detailsMissing: true });
-      if (held !== "submitter_review") throw new Error(`Unexpected next state '${held}' from '${row.state}' for a receipt missing details`);
-      await transition({ state: "submitter_review", validationNotes: missingDetailsNote(missing) }, `submitter_review (missing ${missing.join(", ")})`);
+      const held = route(runPipeline, row.state, { ...NEUTRAL_CONTEXT, detailsMissing: true });
+      await transition(held, { validationNotes: missingDetailsNote(missing) }, `submitter_review (missing ${missing.join(", ")})`);
       return;
     }
 
@@ -294,22 +344,24 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
       needsFinancialReview: taxReview || futureReview || (ageReview && !isQbLinked) || corrected,
     };
 
-    const nextState = resolveNextState(row.state, { type: "RUN_PIPELINE" }, context);
+    const event = route(runPipeline, row.state, context);
 
-    switch (nextState) {
-      case "duplicate_flagged":
+    switch (event) {
+      case "flagDuplicate":
         await transition(
-          { state: "duplicate_flagged", duplicateFlaggedAt: new Date(), validationNotes: null },
+          event,
+          { duplicateFlaggedAt: new Date(), validationNotes: null },
           `duplicate_flagged (suspect: ${dupId})`,
         );
         return;
-      case "validation_failed":
+      case "failValidation":
         await transition(
+          event,
           noLines
-            ? { state: "validation_failed", validationNotes: "The receipt has no line items. Add at least one line." }
+            ? { validationNotes: "The receipt has no line items. Add at least one line." }
             : disagreeing.length > 0
-              ? { state: "validation_failed", validationNotes: `A line's total does not add up. ${disagreeing.join("; ")}.` }
-              : { state: "validation_failed", validationNotes: "Line items total does not match the receipt total." },
+              ? { validationNotes: `A line's total does not add up. ${disagreeing.join("; ")}.` }
+              : { validationNotes: "Line items total does not match the receipt total." },
           noLines
             ? "validation_failed (no line items)"
             : disagreeing.length > 0
@@ -317,10 +369,10 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
               : "validation_failed (line items total does not match receipt total)",
         );
         return;
-      case "submitter_review":
-        await transition({ state: "submitter_review", validationNotes: null }, "submitter_review");
+      case "routeToSubmitter":
+        await transition(event, { validationNotes: null }, "submitter_review");
         return;
-      case "financial_review": {
+      case "routeToFinance": {
         const reasons = [
           taxReview && "tax review required (tax-exempt org with tax > 0)",
           ageReview && `age limit exceeded (${diffDays}d > ${ageLimitDays}d)`,
@@ -329,31 +381,19 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
         ]
           .filter(Boolean)
           .join("; ");
-        await transition({ state: "financial_review", validationNotes: null }, reasons ? `financial_review (${reasons})` : "financial_review");
+        await transition(event, { validationNotes: null }, reasons ? `financial_review (${reasons})` : "financial_review");
         return;
       }
-      case "receipt_finalized":
+      case "finalize":
         await finalizeReceipt(row, actor);
         return;
       default:
-        if (nextState === row.state) throw new Error(`Machine blocked RUN_PIPELINE from state '${row.state}'`);
-        throw new Error(`Unexpected next state '${nextState}' from '${row.state}'`);
+        throw new Error(`RUN_PIPELINE picked '${event}', which the flow does not handle`);
     }
   } catch (err) {
     if (err instanceof ReceiptStateConflictError) return;
-    try {
-      await db.$transaction(async (tx) => {
-        await receiptRepo.update(receiptId, { detail: { state: "flow_error" } }, row.state, tx);
-        await audit(tx, receiptId, actor, {
-          action: "pipeline_failed",
-          fieldChanged: "state",
-          valueBefore: row.state,
-          valueAfter: err instanceof Error ? err.message : String(err),
-        });
-      });
-    } catch (conflict) {
-      throw conflict instanceof ReceiptStateConflictError ? err : conflict;
-    }
+    const failed: AuditEntry = { action: "pipeline_failed", fieldChanged: "state", valueBefore: row.state, valueAfter: err instanceof Error ? err.message : String(err) };
+    if (!(await recordFlowFailure(row, failed, actor))) throw err;
     await recordFailure(db, receiptId, err);
     throw err;
   }

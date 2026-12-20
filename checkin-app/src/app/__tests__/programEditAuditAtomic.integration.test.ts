@@ -8,6 +8,8 @@
  */
 import prisma from '@/lib/prisma';
 import { updateProgram } from '@/lib/programs/update';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 const TAG = 'program-edit-audit-atomic-test';
 
@@ -38,12 +40,12 @@ describe('program edit — change and audit are atomic', () => {
 
     beforeAll(async () => {
         await wipe();
-        const actor = await prisma.person.create({
+        const actor = await fixtureClient.person.create({
             data: { name: 'Board', email: `board-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } } },
         });
         actorId = actor.id;
         const program = await prisma.program.create({
-            data: { name: `Before ${TAG}`, appliesToYear: 2026, startAt: new Date('2026-09-01'), endAt: new Date('2026-12-01'), leadMentorId: actor.id },
+            data: { ...fixtureProgramName(`Before ${TAG}`), appliesToYear: 2026, startAt: new Date('2026-09-01'), endAt: new Date('2026-12-01'), leadMentorId: actor.id },
         });
         programId = program.id;
     });

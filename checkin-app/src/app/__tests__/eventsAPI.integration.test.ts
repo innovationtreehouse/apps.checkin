@@ -11,6 +11,8 @@ import { normalizeAuditData } from '@/lib/auditPayload';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { formatInTimeZone } from 'date-fns-tz';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -47,17 +49,17 @@ describe('Events API Integration Tests', () => {
         });
 
         // Setup mock database records
-        const admin = await prisma.person.create({
+        const admin = await fixtureClient.person.create({
             data: { email: 'admin-events-api-test@example.com', name: 'Admin Events Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
 
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'user-events-api-test@example.com', name: 'User Events Test', household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
 
-        const mentor = await prisma.person.create({
+        const mentor = await fixtureClient.person.create({
             data: { email: 'mentor-events-api-test@example.com', name: 'Mentor Events Test', household: { create: { name: "Test HH" } } }
         });
         testLeadMentorId = mentor.id;
@@ -67,7 +69,7 @@ describe('Events API Integration Tests', () => {
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: 'Events Test Program',
+                ...fixtureProgramName('Events Test Program'),
                 leadMentorId: testLeadMentorId,
                 maxParticipants: 10,
                 minAge: 5,

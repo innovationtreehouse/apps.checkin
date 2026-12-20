@@ -124,7 +124,7 @@ export const REGISTRY = {
         allowedTokens: { programName: text, endDate: text, link: link("Open the program") },
         sampleCtx: { programName: "Robotics — Summer 2026", endDate: "Aug 31, 2026", link: SAMPLE_URL },
         defaultSubject: "{{programName}} is ongoing and has no next run",
-        defaultBody: "{{programName}} is ongoing, ends {{endDate}} and has no next run. Start it, or turn off ongoing.\n\n{{link}}",
+        defaultBody: "{{programName}} is ongoing, ends {{endDate}} and has no next run. The Board starts the next run or turns off ongoing; a program leader asks the Board to do one or the other.\n\n{{link}}",
     },
     "event.postEvent": {
         allowedTokens: { eventName: text, rsvpCount: text, checkinCount: text, actionLink: link("Review & Confirm Attendance") },
@@ -268,10 +268,16 @@ export const REGISTRY = {
 
     // ── finance ─────────────────────────────────────────────────────────────
     "finance.receiptMailCeiling": {
-        allowedTokens: { unresolved: text, refused: text, actionLink: link("Open the incoming receipt queue") },
-        sampleCtx: { unresolved: "200", refused: "4", actionLink: SAMPLE_URL },
-        defaultSubject: "Receipts: mail intake stopped holding mail",
-        defaultBody: "{{unresolved}} mailed item(s) are held or deferred in the incoming receipt queue, the most the receipt mailbox holds. Today's mail run did not store {{refused}} more file(s) from unknown or unverified senders, or from members over their daily upload limit; they stay in the mailbox only. Receipts from members within their limit are still read. Resolve or release queued items to resume holding. {{actionLink}}",
+        allowedTokens: { unresolved: text, waiting: text, actionLink: link("Open the incoming receipt queue") },
+        sampleCtx: { unresolved: "500", waiting: "4", actionLink: SAMPLE_URL },
+        defaultSubject: "Receipts: mail intake paused",
+        defaultBody: "{{unresolved}} mailed item(s) are held or deferred in the incoming receipt queue, the most the receipt mailbox stores. Mail intake has paused storing more: today's mail run left {{waiting}} file(s) from unknown or unverified senders, or from members over their daily upload limit, waiting in the mailbox. Nothing was refused, and no sender was told anything. Receipts from members within their limit are still read. Once queued items are resolved or released, the next run reads the waiting mail as if there had been no pause. {{actionLink}}",
+    },
+    "finance.receiptMailSenderCap": {
+        allowedTokens: { sender: text, waiting: text, cap: text, actionLink: link("Open the incoming receipt queue") },
+        sampleCtx: { sender: "pat@example.org", waiting: "50", cap: "50", actionLink: SAMPLE_URL },
+        defaultSubject: "Receipts: one sender reached the mailed-receipt cap",
+        defaultBody: "{{sender}} has {{waiting}} mailed receipt(s) waiting to be read or reviewed, at or over the cap of {{cap}} per sender. Their new mailed receipts are refused, and they are told to send more once those are done. Other senders are not affected. Almost no one has more than a few waiting, so this may be a taken-over account or a mistake: check with them. You get this once until they are under the cap again. {{actionLink}}",
     },
     "finance.incomePostCap": {
         allowedTokens: { created: text, limit: text, remaining: text, actionLink: link("Open income reconciliation") },
@@ -284,8 +290,8 @@ export const REGISTRY = {
         // since: ", the oldest received <date>", or empty when the date is unknown.
         allowedTokens: { messages: text, since: text, actionLink: link("Open the incoming receipt queue") },
         sampleCtx: { messages: "6", since: ", the oldest received Sat, 07 Mar 2026 10:05:00 GMT", actionLink: SAMPLE_URL },
-        defaultSubject: "Receipts: mailed receipts are about to be missed",
-        defaultBody: "Mail runs did not finish reading {{messages}} message(s) in the receipt mailbox{{since}}. They have left the 30-day reading window or will before the next run, so no receipt will be made from them. Open the receipt mailbox in Gmail and upload or forward them again. {{actionLink}}",
+        defaultSubject: "Receipts: mailed receipts will be missed within 10 days",
+        defaultBody: "Mail runs did not finish reading {{messages}} message(s) in the receipt mailbox{{since}}. The oldest are at least 20 days old and leave the 30-day reading window within 10 days; no receipt is made from a message once it has left. Open the receipt mailbox in Gmail and upload or forward them again. {{actionLink}}",
     },
     "finance.incomeBucketUnusable": {
         allowedTokens: { bucketName: text, issue: text, itemCount: text, actionLink: link("Open income items") },
@@ -333,6 +339,15 @@ export const REGISTRY = {
         sampleCtx: { since: "2026-10-01", actionLink: SAMPLE_URL },
         defaultSubject: "Gifts of goods: the daily check for stray QuickBooks journal entries could not see them all",
         defaultBody: "QuickBooks returned more journal entries created since {{since}} than the daily check reads at once, so a journal entry the app created for a gift of goods may sit in QuickBooks unlinked. Check recent journal entries that carry a checkin key in their memo. {{actionLink}}",
+    },
+
+    // ── donation ────────────────────────────────────────────────────────────
+    // A gift of goods' thank-you letter. No token carries a value, a total or a bucket.
+    "donation.inKindThanks": {
+        allowedTokens: { goods: text, dateGiven: text, orgName: text, taxIdNumber: text, donorName: text },
+        sampleCtx: { goods: "2 × drill press, 1 × shop vacuum", dateGiven: "March 7, 2026", orgName: "Example Makerspace", taxIdNumber: "12-3456789", donorName: "Alex Rivera (Rivera Tools)" },
+        defaultSubject: "Thank you for your gift to {{orgName}}",
+        defaultBody: "Thank you for your donation of {{goods}} on {{dateGiven}} to benefit the programs at the {{orgName}}. Your contribution is greatly appreciated! {{orgName}} is a non-profit corporation and is tax-exempt under Section 501(c)(3) of the Internal Revenue Code. Our Employer Identification Number is {{taxIdNumber}}.\n\nWe have not given you any goods or services as a direct result of your contribution to the {{orgName}}.\n\nThank you very much for your support!",
     },
 
     // ── receipt ─────────────────────────────────────────────────────────────

@@ -44,7 +44,7 @@ const BOOLS = [false, true] as const;
 
 describe('enrollment — exhaustive state space', () => {
     // Reachable diagram nodes (statuses/state-names), following legal edges from ∅.
-    const reachable = new Set(bfsStates(ENROLLMENT_TRANSITIONS, ['UNENROLLED']));
+    const reachable = new Set(bfsStates(ENROLLMENT_TRANSITIONS, ['∅']));
     const realized = new Set<string>();
 
     test('every (status × held × req × den) tuple is on-diagram-clean or off-diagram-flagged', () => {
@@ -68,8 +68,8 @@ describe('enrollment — exhaustive state space', () => {
     test('every reachable node (bar ∅/no-row) is realized by some legal tuple', () => {
         const orphans = reachableStatesViolating(
             ENROLLMENT_TRANSITIONS,
-            ['UNENROLLED'],
-            (s) => s === 'UNENROLLED' || realized.has(s),
+            ['∅'],
+            (s) => s === '∅' || realized.has(s),
         );
         expect(orphans).toEqual([]);
     });
@@ -123,16 +123,17 @@ describe('membership — exhaustive state space', () => {
         expect(orphans).toEqual([]);
     });
 
-    test('the legacy status surfaces as unreachable, not as a dead-end', () => {
+    test('the legacy status and the derived-only status surface as unreachable, not as dead-ends', () => {
         // The reachability tool is where RENEWAL_PENDING_BG (dead-but-guarded) is
-        // meant to show up — proven here rather than grepped for by hand.
+        // meant to show up — proven here rather than grepped for by hand. PENDING_REFUND
+        // is only ever derived, so no stored edge reaches it.
         const r = reachability(
             MEMBERSHIP_TRANSITIONS,
             MEMBERSHIP_ALL_STATUSES,
             MEMBERSHIP_INITIAL_STATES,
             ['ACTIVE', 'ARCHIVED'],
         );
-        expect(r.unreachable).toEqual(['RENEWAL_PENDING_BG']);
+        expect(r.unreachable).toEqual(['RENEWAL_PENDING_BG', 'PENDING_REFUND']);
         expect(r.deadEnds).toEqual([]);
     });
 });

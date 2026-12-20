@@ -30,6 +30,7 @@ jest.mock('@/lib/prisma', () => ({
         orgMembership: { findUnique: jest.fn() },
         orgMembershipProcess: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn(), findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn(), count: jest.fn() },
         auditLog: { create: jest.fn() },
+        integrationErrorLog: { findFirst: jest.fn(), findMany: jest.fn(), count: jest.fn() },
         $queryRaw: jest.fn(),
         // signingMockActive reads the dev signing-target radio; null = default ('zoho').
         boardSettings: { findUnique: jest.fn().mockResolvedValue(null) },
@@ -43,6 +44,7 @@ jest.mock('@/lib/membership/review', () => ({
 }));
 
 jest.mock('@/lib/membership/agreementVersions', () => ({ agreementMinimum: jest.fn(), agreementBaselineVersion: jest.fn(), currentAgreementVersion: jest.fn() }));
+jest.mock('@/lib/membership/signingRequestCopy', () => ({ copySigningToRequests: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleAfterEvent: jest.fn() }));
 jest.mock('@/lib/membership/householdStatus', () => ({ raiseDeniedHouseholdActivity: jest.fn() }));
 
@@ -215,7 +217,7 @@ describe('advanceExternalIfComplete', () => {
         const result = await advanceExternalIfComplete(20);
 
         // Allowlist matched now — the membership fee is read at PENDING_PAYMENT, before clearance.
-        expect(applyVolunteerFamilyStatus).toHaveBeenCalledWith(prisma, 42, 7, false);
+        expect(applyVolunteerFamilyStatus).toHaveBeenCalledWith(prisma, 42, 7, { actorId: 0, actorSystem: 'system:membership-external-advance' });
         expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
         expect(notifyReviewers).not.toHaveBeenCalled();
         expect(result).toEqual(advanced);
@@ -230,7 +232,7 @@ describe('advanceExternalIfComplete', () => {
 
         await advanceExternalIfComplete(20);
 
-        expect(applyVolunteerFamilyStatus).toHaveBeenCalledWith(prisma, 42, 7, false);
+        expect(applyVolunteerFamilyStatus).toHaveBeenCalledWith(prisma, 42, 7, { actorId: 0, actorSystem: 'system:membership-external-advance' });
         expect(notifyReviewers).not.toHaveBeenCalled();
     });
 
@@ -538,6 +540,35 @@ describe('getOrCreateContractSigningUrl', () => {
             data: { zohoEnvelopeId: 'req-1', zohoActionId: 'act-1', ...sent },
         }));
         expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ newData: expect.objectContaining(sent) }) });
+    });
+
+    it('a failed file check on the current version does not stop signing', async () => {
+        config.zohoMockActive.mockReturnValue(false);
+        config.isProd.mockReturnValue(true);
+        prisma.person.findUnique.mockResolvedValue(leadUser);
+        const failure = {
+            source: 'agreement-file', resolvedAt: null,
+            context: { document: 'MEMBERSHIP', version: 8, s3Key: MEMBERSHIP_8.s3Key, problem: 'changed', detail: 'no longer matches' },
+        };
+        prisma.integrationErrorLog.findFirst.mockResolvedValue(failure);
+        prisma.integrationErrorLog.findMany.mockResolvedValue([failure]);
+        prisma.integrationErrorLog.count.mockResolvedValue(1);
+        const pdf = Buffer.from('version-8-bytes');
+        loadCurrentAgreementVersion.mockResolvedValue({ pdf, version: 8, lastPageNo: 1, pageWidth: 612, pageHeight: 792 });
+        zohoSign.getAccessToken.mockResolvedValue('token-1');
+        zohoSign.createRequest.mockResolvedValue({ requestId: 'req-1', actionId: 'act-1', documentId: 'doc-1' });
+        zohoSign.submitRequest.mockResolvedValue(undefined);
+        zohoSign.getEmbeddedSignUrl.mockResolvedValue('https://sign.example/embed');
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+
+        await expect(getOrCreateContractSigningUrl(1)).resolves.toBe('https://sign.example/embed');
+
+        expect(zohoSign.createRequest).toHaveBeenCalledWith(expect.objectContaining({ pdf }));
+        expect(zohoSign.submitRequest).toHaveBeenCalledTimes(1);
+        expect(zohoSign.getEmbeddedSignUrl).toHaveBeenCalledWith(expect.objectContaining({ requestId: 'req-1', actionId: 'act-1' }));
+        expect(prisma.integrationErrorLog.findFirst).not.toHaveBeenCalled();
+        expect(prisma.integrationErrorLog.findMany).not.toHaveBeenCalled();
+        expect(prisma.integrationErrorLog.count).not.toHaveBeenCalled();
     });
 
     it('already claimed ids → skips create/submit and goes straight to the embed URL', async () => {
@@ -860,7 +891,7 @@ describe('markContractSigned', () => {
         }));
         expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith({
             where: { id: 57, contractSignedAt: null, status: 'PENDING_EXTERNAL_ACTION' },
-            data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', stageEnteredAt: expect.any(Date) },
+            data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', stageEnteredAt: expect.any(Date), archivedAt: expect.any(Date) },
         });
         expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ affectedEntityId: 57, newData: expect.objectContaining({ status: 'ARCHIVED' }) }) });
     });

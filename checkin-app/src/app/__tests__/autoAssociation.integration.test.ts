@@ -2,7 +2,9 @@
  * @jest-environment node
  */
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { findAssociatedEventAt, processVisitCheckout } from '@/lib/attendanceTransitions';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 describe('Auto-Association and Checkout Chunking Logic', () => {
     let programAId: number;
@@ -22,7 +24,7 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
     beforeAll(async () => {
         // Clean up
         await prisma.visit.deleteMany();
-        await prisma.programParticipant.deleteMany();
+        await fixtureClient.programParticipant.deleteMany();
         await prisma.event.deleteMany();
         await prisma.programInstance.deleteMany();
         await prisma.program.deleteMany();
@@ -31,21 +33,21 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
         });
 
         // Setup User
-        const user = await prisma.person.create({
+        const user = await fixtureClient.person.create({
             data: { email: 'auto-assoc-test@example.com', name: 'Auto Assoc Tester', household: { create: { name: "Test HH" } } }
         });
         participantId = user.id;
         householdId = user.householdId;
 
         // Setup Programs
-        const progA = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Program A' } });
+        const progA = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program A') } });
         programAId = progA.id;
-        const progB = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Program B' } });
+        const progB = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program B') } });
         programBId = progB.id;
-        const progC = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Program C' } });
+        const progC = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program C') } });
         programCId = progC.id;
         const progD = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), name: 'Program D', leadMentorId: participantId }
+            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program D'), leadMentorId: participantId }
         });
         programDId = progD.id;
 
@@ -95,10 +97,10 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
         eventDId = evtD.id;
 
         // Enroll User in A and B
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId: programAId, personId: participantId }
         });
-        await prisma.programParticipant.create({
+        await fixtureClient.programParticipant.create({
             data: { programId: programBId, personId: participantId }
         });
     });
@@ -106,7 +108,7 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
     afterAll(async () => {
         // Clean up
         await prisma.visit.deleteMany();
-        await prisma.programParticipant.deleteMany();
+        await fixtureClient.programParticipant.deleteMany();
         await prisma.event.deleteMany();
         await prisma.programInstance.deleteMany();
         await prisma.program.deleteMany();
@@ -206,7 +208,7 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
 
         it('should continue to chunk into the first event if the user is not enrolled in subsequent events', async () => {
             // Un-enroll user from B so they are ONLY enrolled in A.
-            await prisma.programParticipant.deleteMany({
+            await fixtureClient.programParticipant.deleteMany({
                 where: { personId: participantId, programId: programBId }
             });
 

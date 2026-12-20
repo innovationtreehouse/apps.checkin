@@ -10,6 +10,7 @@ import {
     ZohoError,
     _resetTokenCache,
 } from "@/lib/membership/contract/zohoClient";
+import * as zohoClient from "@/lib/membership/contract/zohoClient";
 
 const ORIGINAL_ENV = { ...process.env };
 
@@ -158,5 +159,12 @@ describe("zohoClient", () => {
         deadline.abort(new DOMException("The operation timed out", "TimeoutError"));
         await expect(p).rejects.toThrow(/Zoho token exchange timed out after 20000ms/);
         timeoutSpy.mockRestore();
+    });
+});
+
+describe("zohoClient exports", () => {
+    it("offers no call that downloads a signed document", () => {
+        const calls = Object.entries(zohoClient).filter(([, value]) => typeof value === "function" && !/^[A-Z]/.test(value.name)).map(([name]) => name);
+        expect(calls.sort()).toEqual(["_resetTokenCache", "createRequest", "getAccessToken", "getEmbeddedSignUrl", "getRequestStatus", "recallRequest", "submitRequest"]);
     });
 });

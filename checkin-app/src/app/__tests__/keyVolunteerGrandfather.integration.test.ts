@@ -4,6 +4,8 @@
 import fs from 'fs';
 import path from 'path';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 /**
  * The Key Volunteer grandfathering migration. Runs the migration's OWN statement
@@ -47,7 +49,7 @@ describe('Key Volunteer grandfathering migration', () => {
         const household = await prisma.household.create({ data: { name: `${TAG} household` } });
         householdId = household.id;
         const person = (name: string) =>
-            prisma.person.create({ data: { name, email: `${name}-${TAG}@example.com`, householdId } });
+            fixtureClient.person.create({ data: { name, email: `${name}-${TAG}@example.com`, householdId } });
 
         boardId = (await person('board')).id;
         alreadyKvId = (await person('already-kv')).id;
@@ -78,11 +80,11 @@ describe('Key Volunteer grandfathering migration', () => {
         });
         const processIds = written.filter((a) => a.tableName === 'OrgMembershipProcess').map((a) => a.affectedEntityId);
         const rolePersonIds = written.filter((a) => a.tableName === 'PersonRole').map((a) => a.affectedEntityId);
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: { in: processIds } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
         await prisma.personRole.deleteMany({ where: { personId: { in: rolePersonIds }, role: 'KEY_VOLUNTEER' } });
         await prisma.auditLog.deleteMany({ where: { id: { in: written.map((a) => a.id) } } });
         const ours = [boardId, alreadyKvId, opsOnlyId, keyholderId, financeId];
-        await prisma.orgMembershipProcess.deleteMany({ where: { subjectPersonId: { in: ours } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { subjectPersonId: { in: ours } } });
         await prisma.personRole.deleteMany({ where: { personId: { in: ours } } });
         await prisma.person.deleteMany({ where: { id: { in: [boardId, alreadyKvId, opsOnlyId, keyholderId, financeId] } } });
         await prisma.household.deleteMany({ where: { id: householdId } });

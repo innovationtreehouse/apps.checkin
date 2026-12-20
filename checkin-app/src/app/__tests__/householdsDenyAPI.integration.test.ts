@@ -16,6 +16,8 @@ import { setRoleFlag } from '@/lib/roles';
 import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/generated/prisma/client';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -49,20 +51,20 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
 
         // Acting board member (in their own household).
-        const board = await prisma.person.create({
+        const board = await fixtureClient.person.create({
             data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, household: { create: { name: "Test HH" } } },
         });
         boardId = board.id;
 
         // A plain household to deny.
-        const member = await prisma.person.create({
+        const member = await fixtureClient.person.create({
             data: { email: `member-${TAG}@example.com`, name: 'Plain Member', household: { create: { name: "Test HH" } } },
         });
         plainMemberId = member.id;
         plainHouseholdId = member.householdId;
 
         // A household that contains a board member — must be undeniable.
-        const protectedBoard = await prisma.person.create({
+        const protectedBoard = await fixtureClient.person.create({
             data: { email: `protected-${TAG}@example.com`, name: 'Protected Board', isBoardMember: true, household: { create: { name: "Test HH" } } },
         });
         boardHouseholdId = protectedBoard.householdId;
@@ -73,8 +75,8 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
             where: { email: { contains: TAG } }, select: { id: true, householdId: true },
         });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: ids.map(u => u.id) } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: { in: ids.map(u => u.id) } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids.map(u => u.householdId) } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { kind: 'KEY_VOLUNTEER_AGREEMENT', subjectPersonId: { in: ids.map(u => u.id) } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids.map(u => u.householdId) } });
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
         await prisma.household.deleteMany({ where: { id: { in: ids.map(u => u.householdId) } } });
     });
@@ -112,7 +114,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         // The lock is on existing BOARD rows; production always has at least one.
         await prisma.personRole.upsert({ where: { personId_role: { personId: boardId, role: 'BOARD' } }, create: { personId: boardId, role: 'BOARD' }, update: {} });
-        const grantee = await prisma.person.create({
+        const grantee = await fixtureClient.person.create({
             data: { email: `grantee-${TAG}@example.com`, name: 'Grantee', household: { create: { name: "Test HH" } } },
         });
 
@@ -181,13 +183,13 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
         ['BLOCKED', {}],
     ] as const)('deny closes an unpaid %s application in the same act, and leaves a paid one open for its refund', async (status, extra) => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `deny-close-${status}-${TAG}@example.com`, name: 'Deny Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
-        const unpaid = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', status, ...extra } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: lead.householdId, status: 'NONE' } });
+        const unpaid = await prisma.orgMembershipProcess.create({ data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status, ...extra } });
         const paid = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
+            data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
         });
         try {
             const res = await post({ householdId: lead.householdId, deny: true, reason: 'safeguarding' });
@@ -199,18 +201,18 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
             expect(audit?.newData).toMatchObject({ status: 'ARCHIVED', reason: 'household denied' });
             expect((await prisma.orgMembershipProcess.findUnique({ where: { id: paid.id } }))?.status).toBe('PENDING_BG_CLEARANCE');
         } finally {
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: membership.id } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: membership.id } });
         }
     });
 
     it('deny closes an unpaid clearance wait', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `deny-clearance-${TAG}@example.com`, name: 'Clearance Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: lead.householdId, status: 'NONE' } });
         const waiting = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date() },
+            data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date() },
         });
         try {
             expect((await post({ householdId: lead.householdId, deny: true, reason: 'safeguarding' })).status).toBe(200);
@@ -218,36 +220,36 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
             const closed = await prisma.orgMembershipProcess.findUnique({ where: { id: waiting.id } });
             expect([closed?.status, closed?.archivedFromStatus]).toEqual(['ARCHIVED', 'PENDING_BG_CLEARANCE']);
         } finally {
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: membership.id } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: membership.id } });
         }
     });
 
     it('deny closes an unpaid legacy RENEWAL_PENDING_BG application', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `deny-legacy-${TAG}@example.com`, name: 'Legacy Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'NONE' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: lead.householdId, status: 'NONE' } });
         const legacy = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'RENEWAL', status: 'RENEWAL_PENDING_BG' },
+            data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'RENEWAL_PENDING_BG' },
         });
         try {
             expect((await post({ householdId: lead.householdId, deny: true, reason: 'safeguarding' })).status).toBe(200);
             const closed = await prisma.orgMembershipProcess.findUnique({ where: { id: legacy.id } });
             expect([closed?.status, closed?.archivedFromStatus]).toEqual(['ARCHIVED', 'RENEWAL_PENDING_BG']);
         } finally {
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: membership.id } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: membership.id } });
         }
     });
 
     it('restore closes nothing, returns the household to NONE, and is refused while a refund is owed', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `restore-${TAG}@example.com`, name: 'Restore Lead', household: { create: { name: "Test HH" } } },
         });
-        const membership = await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'DENIED' } });
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: lead.householdId, status: 'DENIED' } });
         const paid = await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: membership.id, kind: 'INITIAL', status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
+            data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_CLEARANCE', contractSignedAt: new Date(), paidAt: new Date() },
         });
         try {
             const refused = await post({ householdId: lead.householdId, deny: false, reason: 'appeal upheld' });
@@ -262,7 +264,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
             expect((await prisma.orgMembership.findUnique({ where: { id: membership.id } }))?.status).toBe('NONE');
             expect(await prisma.auditLog.count({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: paid.id } })).toBe(auditsBefore);
         } finally {
-            await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: membership.id } });
+            await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: membership.id } });
         }
     });
 

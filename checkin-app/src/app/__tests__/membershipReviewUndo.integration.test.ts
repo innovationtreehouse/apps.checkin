@@ -14,6 +14,7 @@ import { auditJson } from '@/test-helpers/expectAuditRow';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({
@@ -24,7 +25,7 @@ jest.mock('@/lib/email', () => ({
 const TAG = 'review-undo-test';
 
 async function makeReviewer(label: string): Promise<number> {
-    const r = await prisma.person.create({
+    const r = await fixtureClient.person.create({
         data: {
             email: `${label}-${TAG}@example.com`,
             name: label,
@@ -38,9 +39,9 @@ async function makeReviewer(label: string): Promise<number> {
 /** An applicant household with two leads, and the check review its consent opened, naming nobody yet. */
 async function makePendingProcess(): Promise<{ processId: number; leadA: number; leadB: number }> {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
-    const leadA = (await prisma.person.create({ data: { name: `Lead A ${TAG}`, householdId: hh.id, isHouseholdLead: true } })).id;
-    const leadB = (await prisma.person.create({ data: { name: `Lead B ${TAG}`, householdId: hh.id, isHouseholdLead: true } })).id;
-    await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
+    const leadA = (await fixtureClient.person.create({ data: { name: `Lead A ${TAG}`, householdId: hh.id, isHouseholdLead: true } })).id;
+    const leadB = (await fixtureClient.person.create({ data: { name: `Lead B ${TAG}`, householdId: hh.id, isHouseholdLead: true } })).id;
+    await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
     const proc = await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() } });
     return { processId: proc.id, leadA, leadB };
 }
@@ -57,8 +58,8 @@ async function wipe() {
         const processes = { OR: [{ orgMembership: { householdId: { in: ids } } }, { requestedForHouseholdId: { in: ids } }] };
         await prisma.backgroundCheckAttestation.deleteMany({ where: { process: processes } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: (await prisma.orgMembershipProcess.findMany({ where: processes, select: { id: true } })).map((p) => p.id) } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: processes });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: ids } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: processes });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
     }

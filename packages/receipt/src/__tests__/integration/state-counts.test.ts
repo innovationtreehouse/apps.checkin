@@ -1,16 +1,16 @@
 /** The flow status page's receipt counts: raw org-wide totals per state. */
+import type { ReceiptState } from "@checkin/receipt-types";
 import { randomUUID } from "node:crypto";
 import { beforeEach, expect, it } from "vitest";
-import { db } from "../../db";
 import { receiptStateCounts } from "../../services/stateCounts";
-import { describeDb } from "../helpers/db";
+import { describeDb, unsealed } from "../helpers/db";
 import { ALICE, TEST_ORG_ID, clearAll, configure } from "../helpers/setup";
 
 const OTHER_ORG_ID = "00000000-0000-0000-0000-000000000099";
 
-async function makeReceipt(state: string, opts: { orgId?: string; pushed?: boolean } = {}): Promise<void> {
+async function makeReceipt(state: ReceiptState, opts: { orgId?: string; pushed?: boolean } = {}): Promise<void> {
   const orgId = opts.orgId ?? TEST_ORG_ID;
-  await db.receipt.create({
+  await unsealed().receipt.create({
     data: {
       id: randomUUID(),
       orgId,
@@ -18,7 +18,7 @@ async function makeReceipt(state: string, opts: { orgId?: string; pushed?: boole
       fileHash: randomUUID(),
       mimeType: "text/plain",
       pushedAt: opts.pushed ? new Date() : null,
-      details: { create: { orgId, state } },
+      details: { create: { orgId, state, stage: state } },
     },
   });
 }

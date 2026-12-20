@@ -168,6 +168,14 @@ describe('PrismaAdapter user-model shim (auth-options.ts)', () => {
         );
     });
 
+    test('createUser never names the household after the email address', async () => {
+        prismaMockTx.household.create.mockResolvedValue({ id: 9 });
+        prismaMockTx.person.create.mockResolvedValue({ id: 7, email: 'nodisplay@example.com' });
+        prismaMockTx.$queryRaw.mockResolvedValue([{ value: 2503 }]);
+        await adapter.createUser({ email: 'nodisplay@example.com' });
+        expect(prismaMockTx.household.create).toHaveBeenLastCalledWith({ data: { name: 'Household' } });
+    });
+
     test('createUser defaults a whitespace-only name to the email local-part', async () => {
         prismaMockTx.household.create.mockResolvedValue({ id: 9 });
         prismaMockTx.person.create.mockResolvedValue({ id: 8, email: 'blank@example.com' });

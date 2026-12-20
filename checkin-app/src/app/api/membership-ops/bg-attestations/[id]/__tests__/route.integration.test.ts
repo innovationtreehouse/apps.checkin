@@ -18,6 +18,8 @@ import { POST as MERGE_POST } from '@/app/api/membership-ops/people/merge/route'
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -55,9 +57,12 @@ describe('DELETE /api/membership-ops/bg-attestations/[id]', () => {
 
         const hh = await prisma.household.create({ data: { name: `HH ${TAG}` } });
         householdId = hh.id;
-        reviewerId = (await prisma.person.create({ data: { name: `Reviewer ${TAG}`, householdId } })).id;
-        boardId = (await prisma.person.create({ data: { name: `Board ${TAG}`, isBoardMember: true, householdId } })).id;
-        processId = (await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW' } })).id;
+        reviewerId = (await fixtureClient.person.create({ data: { name: `Reviewer ${TAG}`, householdId } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, isBoardMember: true, householdId } })).id;
+        // Requested for a household of its own, so neither the reviewer nor the Board shares it.
+        const requestedFor = await prisma.household.create({ data: { name: `Requesting HH ${TAG}` } });
+        extraHouseholdIds.push(requestedFor.id);
+        processId = (await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', requestedForHouseholdId: requestedFor.id } })).id;
         attestationId = (await prisma.backgroundCheckAttestation.create({
             data: { processId, reviewerId, result: 'APPROVE', note: 'looked fine' },
         })).id;
@@ -68,12 +73,12 @@ describe('DELETE /api/membership-ops/bg-attestations/[id]', () => {
         const personIds = [reviewerId, boardId, ...extraPersonIds];
         await prisma.backgroundCheckAttestation.deleteMany({ where: { OR: [{ processId }, { reviewerId: { in: personIds } }] } });
         await prisma.auditLog.deleteMany({ where: { OR: [{ affectedEntityId: attestationId, tableName: 'BackgroundCheckAttestation' }, { actorId: { in: personIds } }] } });
-        await prisma.orgMembershipProcess.deleteMany({ where: { id: processId } });
+        await deleteProcessesWithDependents(fixtureClient, { where: { id: processId } });
         // A case here runs a real merge, which archives it. PersonMerge.toId is
         // RESTRICT, so the archive row goes before its survivor.
         await prisma.personMerge.deleteMany({ where: { OR: [{ toId: { in: personIds } }, { fromId: { in: personIds } }] } });
         await prisma.person.deleteMany({ where: { id: { in: personIds } } });
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: [householdId, ...extraHouseholdIds] } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: [householdId, ...extraHouseholdIds] } });
         await prisma.household.deleteMany({ where: { id: { in: [householdId, ...extraHouseholdIds] } } });
     });
 
@@ -116,9 +121,9 @@ describe('DELETE /api/membership-ops/bg-attestations/[id]', () => {
     // deleting one of the two duplicate rows is what turns the refusal into a
     // mergeable state.
     it('unblocks a merge the bgAttestation collision check refused', async () => {
-        const otherReviewerId = (await prisma.person.create({ data: { name: `Other Reviewer ${TAG}`, householdId } })).id;
+        const otherReviewerId = (await fixtureClient.person.create({ data: { name: `Other Reviewer ${TAG}`, householdId } })).id;
         const actorHh = (await prisma.household.create({ data: { name: `Actor HH ${TAG}` } })).id;
-        const actorId = (await prisma.person.create({ data: { name: `Merge Actor ${TAG}`, isBoardMember: true, householdId: actorHh } })).id;
+        const actorId = (await fixtureClient.person.create({ data: { name: `Merge Actor ${TAG}`, isBoardMember: true, householdId: actorHh } })).id;
         extraPersonIds.push(otherReviewerId, actorId);
         extraHouseholdIds.push(actorHh);
 

@@ -13,6 +13,7 @@ import { oweOutcomeNotice, sweepOutcomeNotices } from "../../lib/outcome-notices
 import { retryStuckItem, stuckItems } from "../../stuckItems";
 import { checkAndProcessExpense } from "../../lib/expense-qb-processor";
 import { SYSTEM_ACTOR } from "../../lib/system-actor";
+import { detail } from "../../routes/expenses";
 
 const LEADER = principal(2);
 const FINANCE = principal(3, { isFinance: true });
@@ -21,6 +22,8 @@ const REIMBURSEE = 8;
 
 const send = vi.fn<OutcomeMail["post"]>();
 const notices = (expenseId: string) => db.expenseOutcomeNotice.findMany({ where: { expenseId } });
+const noticeOnDetail = async (id: string, viewer = FINANCE) =>
+  (await detail({ req: new Request("http://test"), params: { id }, principal: viewer })).ExpenseOutcomeNoticeView;
 const sentTo = () => send.mock.calls.map(([n, to]) => [n.receiptId, n.outcome, to]);
 
 beforeEach(() => {
@@ -46,7 +49,7 @@ async function inQbPending(opts: { needsReimbursement: boolean; backfill?: boole
 }
 
 const complete = (expenseId: string) =>
-  advanceWorkflow({ db, expenseId, currentState: "qb_pending", event: { type: "QB_COMPLETE" }, actor: SYSTEM_ACTOR, action: "qb_event_emitted" });
+  advanceWorkflow({ db, expenseId, orgId: ORG, currentState: "qb_pending", event: "qbComplete", actor: SYSTEM_ACTOR, action: "qb_event_emitted" });
 
 describeDb("outcome notices: written by the final transitions only", () => {
   it("an approver's exception owes nothing; FINANCE's rejection of it emails the uploader and the reimbursee once each", async () => {
@@ -142,14 +145,14 @@ describeDb("outcome notices: commit or roll back with the state change", () => {
   it("a transition that rolls back leaves no notice; one that commits leaves exactly one", async () => {
     const id = await inQbPending({ needsReimbursement: true });
     const rolledBack = db.$transaction(async (tx) => {
-      await advanceWorkflowInTx(tx, { expenseId: id, currentState: "qb_pending", event: { type: "QB_COMPLETE" }, actor: SYSTEM_ACTOR, action: "qb_event_emitted" });
+      await advanceWorkflowInTx(tx, { expenseId: id, orgId: ORG, currentState: "qb_pending", event: "qbComplete", actor: SYSTEM_ACTOR, action: "qb_event_emitted" });
       throw new Error("later write failed");
     });
     await expect(rolledBack).rejects.toThrow("later write failed");
     expect((await db.expense.findUniqueOrThrow({ where: { id } })).state).toBe("qb_pending");
     expect(await notices(id)).toEqual([]);
 
-    await db.$transaction((tx) => advanceWorkflowInTx(tx, { expenseId: id, currentState: "qb_pending", event: { type: "QB_COMPLETE" }, actor: SYSTEM_ACTOR, action: "qb_event_emitted" }));
+    await db.$transaction((tx) => advanceWorkflowInTx(tx, { expenseId: id, orgId: ORG, currentState: "qb_pending", event: "qbComplete", actor: SYSTEM_ACTOR, action: "qb_event_emitted" }));
     expect((await db.expense.findUniqueOrThrow({ where: { id } })).state).toBe("qb_complete");
     expect(await notices(id)).toHaveLength(1);
   });
@@ -179,6 +182,9 @@ describeDb("outcome notices: the sweep", () => {
     expect(row).toMatchObject({ doneAt: null, claimedAt: null, failureReason: "Not handed to the email outbox: outbox down" });
     expect(row.firstFailedAt).not.toBeNull();
     expect(await stuckItems()).toEqual([{ id: String(row.id), step: "outcome email", href: `/expense/expenses/${id}`, failedAt: row.firstFailedAt }]);
+    const reason = { failureReason: "Not handed to the email outbox: outbox down" };
+    expect(await noticeOnDetail(id)).toEqual(reason);
+    expect(await noticeOnDetail(id, principal(4, { isBoard: true }))).toEqual(reason);
     const keys = send.mock.calls.map(([, , key]) => key);
 
     send.mockReset().mockResolvedValue(undefined);
@@ -189,6 +195,7 @@ describeDb("outcome notices: the sweep", () => {
     expect(send.mock.calls.map(([, , key]) => key)).toEqual([keys[0], `expense-outcome-${id}-reimbursement_complete-reimbursee`]);
     expect((await notices(id))[0].doneAt).not.toBeNull();
     expect(await stuckItems()).toEqual([]);
+    expect(await noticeOnDetail(id)).toBeNull();
   });
 
   it("the sweep counts a hand-over that fails, and a Retry that fails again answers 409 and keeps the first failure time", async () => {

@@ -7,12 +7,13 @@ import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
 import { formatDateOnly } from "@/lib/time";
 import { deliverOutbox, enqueueTemplated, enqueueToHouseholdLeads, enqueueToList } from "@/lib/emailOutbox";
+import { listAddress } from "@/lib/emailRecipients";
 import { netReservationChanges, type NetChange } from "@/lib/programs/reservationNetting";
 import { reminderDay } from "@/lib/programs/reservationRules";
 import { releaseAtDeadline } from "@/lib/programs/reservations";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** How long before an ongoing run ends the Board is first reminded it has no next run. */
+/** How long before an ongoing run ends the Board and the run's leader are first reminded it has no next run. */
 export const ONGOING_REMINDER_LEAD_DAYS = 30;
 /** A reminder sent this close to a week ago counts as a week ago, so a run a little earlier than last week's still sends. */
 const ONGOING_REMINDER_EVERY_MS = 7 * DAY_MS - 12 * 60 * 60 * 1000;
@@ -132,9 +133,10 @@ export async function sendReservationSummaries(): Promise<SweepStep> {
 }
 
 /**
- * On each day the leader's schedule names before a run's deadline, one
- * `program.reservation.reminder` per household still holding a reservation on
- * it. The day is recorded on the run with the emails, so it sends once.
+ * One `program.reservation.reminder` per household still holding a reservation
+ * on a run, once a scheduled day before its deadline has come. Every unsent day
+ * on or before today goes in one send, so a missed night sends one late
+ * reminder. The days are recorded on the run with the emails, so each sends once.
  */
 export async function sendReservationReminders(today: Date): Promise<SweepStep> {
     const runs = await prisma.program.findMany({
@@ -145,14 +147,15 @@ export async function sendReservationReminders(today: Date): Promise<SweepStep> 
     for (const run of runs) {
         const deadline = run.confirmationDeadline;
         if (!deadline) continue;
-        const daysBefore = run.confirmationReminderDays.find((d) =>
-            !run.confirmationRemindersSent.includes(d) && reminderDay(deadline, d).getTime() === today.getTime());
-        if (daysBefore === undefined) continue;
+        const due = run.confirmationReminderDays.filter((d) =>
+            !run.confirmationRemindersSent.includes(d) && reminderDay(deadline, d).getTime() <= today.getTime());
+        if (due.length === 0) continue;
+        const daysLeft = Math.round((deadline.getTime() - today.getTime()) / DAY_MS);
         try {
             result.sent += await inOneTransaction(async (tx) => {
                 const { count } = await tx.program.updateMany({
-                    where: { id: run.id, confirmationDeadline: deadline, NOT: { confirmationRemindersSent: { has: daysBefore } } },
-                    data: { confirmationRemindersSent: { push: daysBefore } },
+                    where: { id: run.id, confirmationDeadline: deadline, NOT: { confirmationRemindersSent: { hasSome: due } } },
+                    data: { confirmationRemindersSent: { push: due } },
                 });
                 // Sent already, or the deadline moved since the read.
                 if (count === 0) return null;
@@ -168,7 +171,7 @@ export async function sendReservationReminders(today: Date): Promise<SweepStep> 
                         people: names.join(", "),
                         price: priceText(run),
                         deadline: dateText(deadline),
-                        daysLeft: String(daysBefore),
+                        daysLeft: String(daysLeft),
                         link: programLink(run.id),
                     }));
                 }
@@ -176,7 +179,7 @@ export async function sendReservationReminders(today: Date): Promise<SweepStep> 
             });
         } catch (err) {
             result.failed += 1;
-            logger.error(`Nightly cron: the ${daysBefore}-day reservation reminder for program ${run.id} failed:`, err);
+            logger.error(`Nightly cron: the reservation reminder (days ${due.join(", ")} before) for program ${run.id} failed:`, err);
         }
     }
     return result;
@@ -254,9 +257,11 @@ export async function releaseExpiredReservations(today: Date): Promise<SweepStep
 }
 
 /**
- * A weekly `program.ongoingNoNextRun` email to the Board for each ongoing run
- * with no next run, from 30 days before it ends until a next run exists or the
- * Board turns ongoing off. The send is recorded on the run with the email.
+ * A weekly `program.ongoingNoNextRun` email to the Board, and a copy to the run's
+ * leader, for each ongoing run with no next run, from 30 days before it ends
+ * until a next run exists or the Board turns ongoing off. A leader whose address
+ * is the Board list's gets only the Board's copy. The send is recorded on the run
+ * with the emails.
  */
 export async function remindOngoingWithoutNextRun(today: Date, now: Date = new Date()): Promise<SweepStep> {
     const runs = await prisma.program.findMany({
@@ -266,7 +271,7 @@ export async function remindOngoingWithoutNextRun(today: Date, now: Date = new D
             endAt: { lte: new Date(today.getTime() + ONGOING_REMINDER_LEAD_DAYS * DAY_MS) },
             OR: [{ ongoingReminderSentAt: null }, { ongoingReminderSentAt: { lte: new Date(now.getTime() - ONGOING_REMINDER_EVERY_MS) } }],
         },
-        select: { id: true, name: true, endAt: true, ongoingReminderSentAt: true },
+        select: { id: true, name: true, endAt: true, ongoingReminderSentAt: true, leadMentor: { select: { email: true } } },
     });
     const result: SweepStep = { sent: 0, failed: 0 };
     for (const run of runs) {
@@ -277,9 +282,13 @@ export async function remindOngoingWithoutNextRun(today: Date, now: Date = new D
                     data: { ongoingReminderSentAt: now },
                 });
                 if (count === 0) return null;
-                return [await enqueueToList(tx, "board", "program.ongoingNoNextRun", {
-                    programName: run.name, endDate: dateText(run.endAt), link: opsLink(run.id),
-                })];
+                const ctx = { programName: run.name, endDate: dateText(run.endAt), link: opsLink(run.id) };
+                const ids = [await enqueueToList(tx, "board", "program.ongoingNoNextRun", ctx)];
+                const leaderEmail = run.leadMentor?.email?.trim();
+                if (leaderEmail && leaderEmail.toLowerCase() !== (await listAddress("board", tx))?.toLowerCase()) {
+                    ids.push(await enqueueTemplated(tx, "program.ongoingNoNextRun", leaderEmail, ctx, `Ongoing-run-without-next-run email to the leader of ${run.name}`));
+                }
+                return ids;
             });
         } catch (err) {
             result.failed += 1;

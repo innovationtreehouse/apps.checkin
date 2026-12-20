@@ -7,6 +7,8 @@ import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { handler } from "@/security/handler";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { unknownTokenError, writeTemplateFields, type FieldTargets } from "@/lib/email-templates/settingsFields";
+import { clearedBounces, isListAddressField } from "@/lib/emailRecipients";
+import { normalizeTaxIdNumber } from "@/lib/taxIdNumber";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +20,11 @@ const SELECT = {
     sysadminEmailAddress: true,
     bgReviewerEmailAddress: true,
     financeContactEmail: true,
+    taxIdNumber: true,
+    financeAlertEmailBouncedAt: true,
+    boardEmailBouncedAt: true,
+    sysadminEmailBouncedAt: true,
+    bgReviewerEmailBouncedAt: true,
 } as const;
 
 const ACK_BODY_MAX_LEN = 5000;
@@ -54,17 +61,19 @@ export const GET = handler('GET /api/settings/email', async () => {
  * `EmailTemplate` rows; the subject is all three ACK rows').
  * Body may include emailFromAddress, emailReplyToAddress,
  * financeAlertEmailAddress, boardEmailAddress, sysadminEmailAddress, bgReviewerEmailAddress,
- * financeContactEmail (string|null), scholarshipAckSubject, scholarshipAckMembershipBody, and
+ * financeContactEmail, taxIdNumber (string|null), scholarshipAckSubject, scholarshipAckMembershipBody, and
  * scholarshipAckProgramBody. emailFromAddress is a single address shape (bare or
  * `Name <addr@domain>`). emailReplyToAddress may be a
  * comma-separated list of one or more addresses, each in that same shape (e.g.
  * "info@x.org, ops@x.org") — replies can fan out to more than one inbox.
- * The five group and contact addresses are each one bare address. The ACK
+ * The five group and contact addresses are each one bare address. taxIdNumber is the org's EIN,
+ * nine digits stored as `NN-NNNNNNN`; no donor letter is sent while it is unset. The ACK
  * subject/bodies are plain text (HTML-escaped when sent, not interpreted as markup) capped at
  * ACK_BODY_MAX_LEN chars. A malformed value rejects the whole update (400) so the
  * previous value survives. Blank/empty clears back to null (env default From; no
  * Reply-To; default ACK copy). The From must be on a Resend-verified domain to
- * actually deliver.
+ * actually deliver. Changing a list address clears its bounced mark; `sendAgain`, a list of
+ * list address field names, clears theirs for an address a person confirms is fixed.
  */
 export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (req, auth) => {
     let body: {
@@ -75,9 +84,11 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         sysadminEmailAddress?: string | null;
         bgReviewerEmailAddress?: string | null;
         financeContactEmail?: string | null;
+        taxIdNumber?: string | null;
         scholarshipAckSubject?: string | null;
         scholarshipAckMembershipBody?: string | null;
         scholarshipAckProgramBody?: string | null;
+        sendAgain?: unknown;
     };
     try {
         body = await req.json();
@@ -104,6 +115,12 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         if (v && !isValidEmail(v)) return apiError(`${field} must be an email address`, 400);
         data[field] = v || null;
     }
+    if (body.taxIdNumber !== undefined) {
+        const raw = body.taxIdNumber?.trim();
+        const ein = raw ? normalizeTaxIdNumber(raw) : null;
+        if (raw && !ein) return apiError("taxIdNumber must be nine digits, as NN-NNNNNNN", 400);
+        data.taxIdNumber = ein;
+    }
     const ack: Partial<Record<AckField, string | null>> = {};
     for (const field of ACK_FIELDS) {
         if (body[field] === undefined) continue;
@@ -112,17 +129,25 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         ack[field] = v || null;
     }
 
+    const sendAgain = body.sendAgain ?? [];
+    if (!Array.isArray(sendAgain) || !sendAgain.every((f) => typeof f === "string" && isListAddressField(f))) {
+        return apiError("sendAgain must be a list of role list address field names", 400);
+    }
+
     const tokenError = unknownTokenError(ACK_TARGETS, ack);
     if (tokenError) return apiError(tokenError, 400);
 
     await prisma.$transaction(async (tx) => {
-        await tx.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data, select: SELECT });
+        const prior = await tx.boardSettings.findUnique({ where: { id: 1 }, select: SELECT });
+        const changed = ADDRESS_FIELDS.filter((f) => f in data && (data[f] ?? "").toLowerCase() !== (prior?.[f]?.trim() ?? "").toLowerCase());
+        const update = { ...data, ...clearedBounces([...changed, ...sendAgain]) };
+        await tx.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...update }, update, select: SELECT });
         await writeTemplateFields(tx, ACK_TARGETS, ack, auth.user.id);
         await recordAudit(tx, personActor(auth.user.id), {
             action: "EDIT",
             tableName: "BoardSettings",
             affectedEntityId: 1,
-            newData: { ...data, ...ack },
+            newData: { ...update, ...ack },
         });
     });
     const settings = await readSettings();

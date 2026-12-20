@@ -4,14 +4,17 @@ import { withAuth } from "@/lib/auth";
 import { logBackendError, logger } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
-import { addHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadEmailError, HouseholdLeadLimitError, HouseholdLeadMismatchError, HouseholdLeadYouthError, removeHouseholdLead } from "@/lib/household/leads";
+import { addHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadEmailError, HouseholdLeadLimitError, HouseholdLeadMismatchError, HouseholdLeadYouthError, householdLeadsWhere, removeHouseholdLead } from "@/lib/household/leads";
 import type { DbClient } from "@/lib/db-client";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
 import { lockBoardRoles } from "@/lib/roles";
 import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
+import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { TreehouseHouseholdError, isTreehouseHousehold } from "@/lib/household/treehouseAccount";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
+import { moveToHousehold } from "@/lib/person/householdCommands";
 
 /** The person's row was deleted, by a merge or otherwise, between the pre-check and the write. */
 class PersonGoneError extends Error {}
@@ -21,6 +24,9 @@ class StaleSourceHouseholdError extends Error {}
 
 /** The person is their household's only lead, and a household keeps one. */
 class LastLeadMoveError extends Error {}
+
+/** The destination household has no lead, so nobody may be moved into it. */
+class LeaderlessTargetError extends Error {}
 
 /** The source or destination household is DENIED. */
 class DeniedHouseholdMoveError extends Error {
@@ -123,6 +129,11 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
             // Re-read under the Household locks, so an actor who joined either household since the check above is refused.
             const lockedRefusal = await moveSelfGrantRefusal(tx, auth.user.id, participant, to);
             if (lockedRefusal) throw new SelfGrantMoveError(lockedRefusal);
+            // Read under the target's Household lock, the one a lead demote takes, so a demote can't empty it meanwhile.
+            if (requestedHouseholdId !== null && requestedHouseholdId !== participant.householdId
+                && await tx.person.count({ where: householdLeadsWhere(requestedHouseholdId) }) === 0) {
+                throw new LeaderlessTargetError();
+            }
 
             // New household starts as a visitor (no membership) — membership is
             // earned via the application process or set on the households page.
@@ -141,14 +152,7 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
 
             // Conditional on the person still being in the household locked above, so a
             // merge or another move that lands after the pre-check is refused.
-            const { count } = await tx.person.updateMany({
-                where: { id: personId, householdId: participant.householdId },
-                data: {
-                    householdId: targetHouseholdId,
-                    ...(participant.householdId !== targetHouseholdId ? { isHouseholdLead: false } : {}),
-                },
-            });
-            if (count !== 1) {
+            if (await moveToHousehold(tx, personId, participant.householdId, targetHouseholdId) !== 1) {
                 const now = await tx.person.findUnique({ where: { id: personId }, select: { id: true } });
                 throw now === null ? new PersonGoneError() : new StaleSourceHouseholdError();
             }
@@ -160,6 +164,14 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
                 oldData: { householdId: participant.householdId, ...(leadCleared ? { isHouseholdLead: true } : {}) },
                 newData: { householdId: targetHouseholdId, ...(leadCleared ? { isHouseholdLead: false } : {}), createNew: Boolean(createNew) },
             });
+
+            // A contact that matches a member is flagged, so both households' flags follow the move.
+            if (participant.householdId !== targetHouseholdId) {
+                await reconcileHouseholdConflicts(tx, participant.householdId);
+                await reconcileHouseholdConflicts(tx, targetHouseholdId);
+                // A lead whose check carried a household may have just left it.
+                await refreshCheckGates(tx, [participant.householdId, targetHouseholdId]);
+            }
 
             if (!createNew) return { updatedParticipant: updated, targetHouseholdId };
 
@@ -189,6 +201,9 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
         }
         if (error instanceof LastLeadMoveError) {
             return apiError("This person is the household's only lead. Make someone else a lead first, then move them.", 409);
+        }
+        if (error instanceof LeaderlessTargetError) {
+            return apiError("That household has no lead, so no one can be moved into it. Choose a household that has a lead, or move this person into a new household of their own.", 409);
         }
         if (error instanceof HouseholdLeadEmailError) return apiError(error.message, error.status);
         if (error instanceof StaleSourceHouseholdError || error instanceof HouseholdLeadMismatchError) {

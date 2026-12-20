@@ -5,14 +5,10 @@ import { fixtureClient, type FixtureClient } from "@/lib/dev/fixtureClient";
 import { assertDevActor } from "@/lib/dev/guard";
 import { truncateDevDatabases } from "@/lib/dev/reset";
 import { recordLedger, recentActivity, type LedgerEntry } from "@/lib/dev/ledger";
-import { DevLinkError, linkDevExternalIds } from "@/lib/dev/link";
-import {
-    seedBaseline,
-    createFamily,
-    createProgram,
-    createEvent,
-    createCheckins,
-} from "@/lib/dev/seed-helpers";
+import { linkDevExternalIds } from "@/lib/dev/link";
+import { DevLinkError } from "@/lib/dev/linkError";
+import { createFamily, createProgram, createEvent, createCheckins } from "@/lib/dev/seed-helpers";
+import { reseedCheckin, reseedLibraries } from "@/lib/dev/reseed";
 
 /**
  * The dev dashboard's server actions (docs/ops/dev-instance.md, "The dev dashboard"). Every export is fenced by
@@ -23,7 +19,7 @@ import {
  */
 
 export type ActionResult = { ok: true; summary: string };
-/** A reset whose link step failed: the databases are reseeded, the external ids are not. */
+/** A reset that could not reach QuickBooks or find what it names: the tester sees the message. */
 export type ResetResult = ActionResult | { ok: false; error: string };
 
 // ── Macros (additive scenario seeders) ─────────────────────────────────────
@@ -54,15 +50,16 @@ export async function resetDevInstance(): Promise<ResetResult> {
 
     let detail: string | null = null;
     try {
-        const { skipped } = await truncateDevDatabases(fixtureClient, () => seedBaseline(fixtureClient));
+        const { skipped } = await truncateDevDatabases(fixtureClient, () => reseed(fixtureClient));
         if (skipped.length) detail = `not configured: ${skipped.join(", ")}`;
     } catch (e) {
         await recordLedger("reset", real, `failed: ${e instanceof Error ? e.message : String(e)}`);
         revalidatePath("/", "layout");
+        if (e instanceof DevLinkError) return { ok: false, error: e.message };
         throw e;
     }
 
-    // A link failure is returned, not thrown, because a production build hides a thrown server-action message.
+    // A DevLinkError is returned, not thrown, because a production build hides a thrown server-action message.
     let linked: string;
     try {
         linked = await linkDevExternalIds();
@@ -75,7 +72,12 @@ export async function resetDevInstance(): Promise<ResetResult> {
 
     await recordLedger("reset", real, [detail, linked].filter(Boolean).join("; "));
     revalidatePath("/", "layout");
-    return { ok: true, summary: `Dev instance reset to baseline. ${linked}` };
+    return { ok: true, summary: [`Dev instance reset to baseline.`, detail && `Skipped databases (${detail}).`, linked].filter(Boolean).join(" ") };
+}
+
+async function reseed(prisma: FixtureClient): Promise<void> {
+    await reseedCheckin(prisma);
+    await reseedLibraries(prisma);
 }
 
 // ── Ledger reader (for the dashboard activity line + reset confirm dialog) ──

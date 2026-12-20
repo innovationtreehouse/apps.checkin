@@ -9,6 +9,8 @@
 import { setZohoEnvelope } from '@/lib/membership/external';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
+import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 
 const TAG = 'set-envelope-audit-test';
 
@@ -20,16 +22,16 @@ describe('setZohoEnvelope and its audit row', () => {
     // One household per application: a household has at most one in-flight INITIAL.
     const application = async (label: string) => {
         const hh = await prisma.household.create({ data: { name: `HH ${label} ${TAG}` } });
-        const { id: orgMembershipId } = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE' } });
-        return prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', status: 'PENDING_EXTERNAL_ACTION' } });
+        const { id: orgMembershipId } = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
+        return prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_EXTERNAL_ACTION' } });
     };
     const envelopeAudits = (processId: number) =>
         prisma.auditLog.findMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: processId } });
 
     beforeAll(async () => {
         householdId = (await prisma.household.create({ data: { name: `HH actors ${TAG}` } })).id;
-        refusedActorId = (await prisma.person.create({ data: { email: `refused-${TAG}@example.com`, name: 'Refused Actor', householdId } })).id;
-        actorId = (await prisma.person.create({ data: { email: `actor-${TAG}@example.com`, name: 'Board Actor', householdId } })).id;
+        refusedActorId = (await fixtureClient.person.create({ data: { email: `refused-${TAG}@example.com`, name: 'Refused Actor', householdId } })).id;
+        actorId = (await fixtureClient.person.create({ data: { email: `actor-${TAG}@example.com`, name: 'Board Actor', householdId } })).id;
 
         await prisma.$executeRawUnsafe(`
             CREATE OR REPLACE FUNCTION set_envelope_audit_refuse() RETURNS trigger AS $$
@@ -47,8 +49,8 @@ describe('setZohoEnvelope and its audit row', () => {
         const ours = { orgMembership: { household: { name: { endsWith: TAG } } } };
         const processes = await prisma.orgMembershipProcess.findMany({ where: ours, select: { id: true } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: { in: processes.map((p) => p.id) } } });
-        await prisma.orgMembershipProcess.deleteMany({ where: ours });
-        await prisma.orgMembership.deleteMany({ where: { household: { name: { endsWith: TAG } } } });
+        await deleteProcessesWithDependents(fixtureClient, { where: ours });
+        await deleteMembershipsWithDependents(fixtureClient, { household: { name: { endsWith: TAG } } });
         await prisma.person.deleteMany({ where: { householdId } });
         await prisma.household.deleteMany({ where: { name: { endsWith: TAG } } });
     });

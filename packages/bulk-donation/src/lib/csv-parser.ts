@@ -75,6 +75,8 @@ const rateNullable = z
 
 const str = z.string().default("");
 
+const ORG_CURRENCY = "USD";
+
 const MONTHS: Record<string, string> = {
   jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
   jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12",
@@ -122,7 +124,13 @@ const benevityRowSchema = z.object({
   donationDate: isoDate,
   donationAmountCents: moneyCents,
   matchAmountCents: moneyCents,
-  currency: z.string().transform((s) => (s.trim() === "" ? "USD" : s.trim())),
+  // Amounts are booked as the org's USD with no conversion, so any other currency is refused.
+  currency: z
+    .string()
+    .transform((s) => (s.trim() === "" ? ORG_CURRENCY : s.trim().toUpperCase()))
+    .superRefine((s, ctx) => {
+      if (s !== ORG_CURRENCY) ctx.addIssue({ code: "custom", message: `"${s}" is not ${ORG_CURRENCY}; only ${ORG_CURRENCY} gifts can be imported` });
+    }),
   foreignExchangeRate: rateNullable,
   causeSupportFeeCents: moneyCents,
   merchantFeeCents: moneyCents,
@@ -337,16 +345,6 @@ export function parseBenevityCsv(buffer: Buffer): BenevityRow[] {
   return rows;
 }
 
-/** The currency amounts in this file's messages are shown in, and a note when the file's own code is unusable. */
-function displayCurrency(rows: BenevityRow[]): { currency: string; shownIn: string } {
-  const fileCurrency = rows[0]?.currency ?? "USD";
-  // Intl accepts any three-letter code and throws a RangeError on anything else.
-  const known = /^[A-Za-z]{3}$/.test(fileCurrency);
-  return known
-    ? { currency: fileCurrency, shownIn: "" }
-    : { currency: "USD", shownIn: ` (shown in USD; the file's Currency "${fileCurrency}" is not a currency code)` };
-}
-
 /** Compares the Net Total Payment footer, what Benevity paid, with the net the gifts deposit: gross less every fee. */
 function checkNet({ record, info }: Located, rows: BenevityRow[]): string[] {
   const label = record[0].trim();
@@ -357,13 +355,11 @@ function checkNet({ record, info }: Located, rows: BenevityRow[]): string[] {
     ...rows.flatMap((r) => [r.donationAmountCents, r.matchAmountCents, -r.causeSupportFeeCents, -r.merchantFeeCents, -r.checkFeeCents]),
   );
   if (reported.data === net) return [];
-  const { currency, shownIn } = displayCurrency(rows);
-  return [`line ${info.lines}: "${label}" is ${formatCents(reported.data, currency)} but the gifts net to ${formatCents(net, currency)}${shownIn}`];
+  return [`line ${info.lines}: "${label}" is ${formatCents(reported.data, ORG_CURRENCY)} but the gifts net to ${formatCents(net, ORG_CURRENCY)}`];
 }
 
 /** Compares each amount a Totals row gives with the sum of the parsed gifts; a column the row leaves empty is not checked. */
 function checkTotals({ record, info }: Located, rows: BenevityRow[], bindings: Map<keyof BenevityRow, Binding>): string[] {
-  const { currency, shownIn } = displayCurrency(rows);
   const issues: string[] = [];
   for (const field of TOTALLED) {
     const b = bindings.get(field) ?? null;
@@ -378,7 +374,7 @@ function checkTotals({ record, info }: Located, rows: BenevityRow[], bindings: M
     }
     const summed = sumCents(...rows.map((r) => r[field]));
     if (reported.data !== summed) {
-      issues.push(`${where}: report says ${formatCents(reported.data, currency)}, gifts add up to ${formatCents(summed, currency)}${shownIn}`);
+      issues.push(`${where}: report says ${formatCents(reported.data, ORG_CURRENCY)}, gifts add up to ${formatCents(summed, ORG_CURRENCY)}`);
     }
   }
   return issues;

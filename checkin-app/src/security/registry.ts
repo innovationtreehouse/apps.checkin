@@ -390,6 +390,24 @@ defineRoute({
     orderedView: RESERVATION_STAFF_VIEW,
 });
 
+// The runs the caller may reserve on, for the roster's "Move to…" picker: the
+// runs they lead or administer, or every run for the Board and sysadmins. Any
+// session is admitted; the handler narrows the rows with reservationStaffRuns
+// (access-resolvers), the predicate the reservation staff gates admit by.
+// Bag: { Program } rows of id, name, phase, reservationsEnabled and
+// confirmationDeadline, and { ProgramReservationSetup } rows of programId and
+// remindersSaved, all public; the picker lists a run only when reservationRefusal
+// admits it, which needs the reminder schedule saved.
+defineRoute({
+    endpoint: 'GET /api/programs/reservation-staffed',
+    authorize: 'authenticated',
+    envelope: 'programs',
+    returns: ['Program', 'ProgramReservationSetup'],
+    orderedView: [
+        ['authenticated', ['public']],
+    ],
+});
+
 // A program's administrators: the leader appoints and removes them, and the Board
 // and sysadmins may too. Bag: { ProgramAdministrator } with person (Person). The
 // leader sees names; the Board's view adds contact details.
@@ -504,51 +522,6 @@ defineRoute({
     ],
 });
 
-// Board runs the waiting-application settle sweep once: every household
-// application waiting on its background check is settled, as the bg-settle cron
-// does. Board-only, as refund here and review-override's withAuth gate: settling
-// moves membership state. The bag is { ApplicationSettleCounts }, three counts,
-// sent unwrapped.
-defineRoute({
-    endpoint: 'POST /api/membership-ops/applications/settle-waiting',
-    authorize: { anyRole: ['isBoardMember'] },
-    envelope: null,
-    returns: ['ApplicationSettleCounts'],
-    orderedView: [
-        ['isBoardMember', ['everyones:internal', 'public']],
-    ],
-});
-
-// Board's temporary list of paid joining applications and renewals with no
-// appliesToYear, and the years the Board may set on one. Board only, as refund
-// and settle-waiting here: the year a payment bought is a membership decision.
-// The bag is { OrgMembershipProcess } with orgMembership (OrgMembership →
-// household Household), plus { MembershipYearVariant } for the years offered.
-// The grant stops at internal: paidAt and shopifyOrderId are internal, the
-// household's name is public, and no pii/personal field is needed. Release 2
-// of the membership-year change deletes both entries with the page.
-defineRoute({
-    endpoint: 'GET /api/membership-ops/applications-with-no-year',
-    authorize: { anyRole: ['isBoardMember'] },
-    envelope: null,
-    returns: ['OrgMembershipProcess', 'OrgMembership', 'Household', 'MembershipYearVariant'],
-    orderedView: [
-        ['isBoardMember', ['everyones:internal', 'public']],
-    ],
-});
-
-// The Board sets the year on one application from that list. Responds with the
-// application's id and new appliesToYear only.
-defineRoute({
-    endpoint: 'POST /api/membership-ops/applications-with-no-year',
-    authorize: { anyRole: ['isBoardMember'] },
-    envelope: null,
-    returns: ['OrgMembershipProcess'],
-    orderedView: [
-        ['isBoardMember', ['everyones:internal', 'public']],
-    ],
-});
-
 // Board's in-flight membership applications. Exposes every applicant household's
 // PII (parents + children names/emails), so only isSysadmin/board may see it, and
 // the field grant is explicit per role.
@@ -605,6 +578,20 @@ defineRoute({
     orderedView: [
         ['isSysadmin',    ['everyones:pii', 'everyones:internal', 'member', 'public']],
         ['isBoardMember', ['everyones:pii', 'everyones:internal', 'member', 'public']],
+    ],
+});
+
+// Board downloads current members' addresses as CSV text. Board-only: the list
+// is every current member's email and name. The bag is { MembersExport }, the
+// CSV text (pii) and its row count, sent unwrapped. The route ships in a
+// follow-up PR; until then the entry is inert.
+defineRoute({
+    endpoint: 'GET /api/membership-ops/members/export',
+    authorize: { anyRole: ['isBoardMember'] },
+    envelope: null,
+    returns: ['MembersExport'],
+    orderedView: [
+        ['isBoardMember', ['everyones:pii', 'everyones:internal', 'public']],
     ],
 });
 
@@ -988,8 +975,9 @@ defineRoute({
 
 // The needs-to-re-sign list on the membership compliance page: households and
 // adults whose membership signature this cycle is below the minimum. It sits
-// with the compliance page's other lists, sysadmin-or-board. Names, versions and
-// whether a request is open; no contact detail, as the Board follows up in person.
+// with the compliance page's other lists, sysadmin-or-board. Names, versions,
+// whether a request is open and its process id, which the Board's "Record paper
+// signature" posts; no contact detail, as the Board follows up in person.
 defineRoute({
     endpoint: 'GET /api/membership-audit/agreement-resign',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
@@ -1003,8 +991,9 @@ defineRoute({
 
 // Board's membership payment-plan approval queue. Returns PENDING_PAYMENT
 // OrgMembershipProcess rows the household asked to pay by plan, with the
-// membership + household nested. Board/finance only, no sysadmin, and they hold
-// everyones:* so they see every field — the win is the declared policy: any role
+// membership + household and each one's open PaymentPlanRequest nested, so a
+// finance view names the application. Board/finance only, no sysadmin, and they
+// hold everyones:* so they see every field — the win is the declared policy: any role
 // later added to this view is field-stripped automatically. everyones:hardship is
 // the request itself; only Board and finance views hold it. BoardSettings carries
 // orgMembershipYearBoundary alone, the year cutoff after which approval is refused.
@@ -1012,7 +1001,7 @@ defineRoute({
     endpoint: 'GET /api/finance-ops/membership-payment-plans',
     authorize: 'finance-or-board',
     envelope: null,
-    returns: ['OrgMembershipProcess', 'OrgMembership', 'Household', 'Person', 'BoardSettings'],
+    returns: ['OrgMembershipProcess', 'PaymentPlanRequest', 'OrgMembership', 'Household', 'Person', 'BoardSettings'],
     orderedView: [
         ['isFinance',     ['everyones:pii', 'everyones:personal', 'everyones:internal', 'everyones:hardship', 'member', 'public']],
         ['isBoardMember', ['everyones:pii', 'everyones:personal', 'everyones:internal', 'everyones:hardship', 'member', 'public']],
@@ -1276,16 +1265,6 @@ defineRoute({
 defineRoute({
     endpoint: 'GET /api/cron/qbo-posting',
     authorize: { cronSecret: 'qbo-posting' },
-    envelope: null,
-    orderedView: [],
-});
-
-// Daily household background-check catch-up (opens a check review where one is
-// due, settles applications waiting on their check). It writes membership state,
-// so it answers only to its own secret. Admission gate only: counts, no rows.
-defineRoute({
-    endpoint: 'GET /api/cron/bg-settle',
-    authorize: { cronSecret: 'bg-settle' },
     envelope: null,
     orderedView: [],
 });

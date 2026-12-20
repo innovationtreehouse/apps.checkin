@@ -101,7 +101,7 @@ export const POST = withWebhook({ provider: "shopify", verify: (req, rawBody) =>
                 const variantYears = await membershipVariantYears(settings, order.processed_at ? new Date(order.processed_at) : new Date());
                 const line = findMembershipLine(variantYears, (order.line_items ?? []).map((li) => String(li.variant_id)));
                 const result = await activateByProcessId(processId, orderId, line);
-                await raiseMembershipPaymentOutcome(result.outcome, { shopifyOrderId: orderId || null, processId });
+                await raiseMembershipPaymentOutcome(result.outcome, { shopifyOrderId: orderId || null, processId, membershipYear: line?.appliesToYear });
                 outcome = `process ${processId}: ${result.outcome}`;
                 logger.info(`[SHOPIFY WEBHOOK] Membership payment for process ${processId}: ${result.outcome}`);
             }
@@ -170,6 +170,7 @@ export const POST = withWebhook({ provider: "shopify", verify: (req, rawBody) =>
                         personIds,
                         shopifyOrderId: orderId ?? "",
                         lines: facts.lines,
+                        order: facts,
                     });
 
                     outcome = reversed

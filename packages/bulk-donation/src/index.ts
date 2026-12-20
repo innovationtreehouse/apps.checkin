@@ -54,9 +54,11 @@ export {
 export { getNavCounts, type DonationNavCounts } from "./services/navCountsService";
 export { transactionService } from "./services/transactionService";
 export { uploadedFileService } from "./services/uploadedFileService";
+export { seedBulkDonation, type BulkDonationSeed } from "./seed";
 export { disbursementMachine, STATES } from "./workflows/disbursement.machine";
 export { sendDisbursementEvent, type AuditContext } from "./workflows/disbursement.actor";
 export { WorkflowTransitionError } from "@checkin/workflows";
 export * as routes from "./routes";
 
 export { retryStuckItem, stuckItems } from "./stuckItems";
+export { letterKey, sweepDonorLetters, type LetterState } from "./lib/donor-letters";

@@ -4,12 +4,12 @@
  * projects it into the live tables — identical to a real API ingest, but auditable
  * via the raw log's `source` column. Used by the `inject` CLI command and by test
  * / batch infrastructure to seed matching raw events without calling Shopify. Single
- * loads run in dev and staging only; the production copy accepts only a historic load.
+ * loads run in dev and staging only; the production copy accepts only the historic load.
  */
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import type { PrismaClient } from "../db/client.js";
-import { EventSource, ObjectType } from "../generated/prisma/client.js";
+import { EventSource, ObjectType, SyncKind } from "../generated/prisma/client.js";
 import { ingestNode, type IngestNodeResult } from "./ingestNode.js";
 import { rawMetaForNode } from "../shopify/schemas.js";
 import { PROD_STORE_DOMAIN } from "../config.js";
@@ -29,11 +29,14 @@ export interface InjectOptions {
   /** The ADMIN sync_run recording who injected and why. */
   syncRunId?: bigint | null;
   /**
-   * Historic mode: the one-time bulk load of pre-cutover exports, the only inject the
-   * production copy accepts. Every record must be dated before this instant.
+   * Historic mode: the one-time bulk load of pre-cutover exports. Every record must be
+   * dated before this instant.
    */
   historicCutover?: Date;
 }
+
+/** The ADMIN sync_run scope of the historic load, the only inject the production copy accepts. */
+export const HISTORIC_LOAD_SCOPE = "historic-load";
 
 /** A TEST_LOADED order must carry Shopify's own test flag, which every downstream reader filters on. */
 function asTestNode(objectType: ObjectType, node: unknown): unknown {
@@ -50,15 +53,23 @@ async function isProductionCopy(prisma: PrismaClient, storeId: string): Promise<
   return prodHere !== null;
 }
 
+async function isHistoricLoadRun(prisma: PrismaClient, syncRunId: bigint | null | undefined): Promise<boolean> {
+  if (syncRunId == null) return false;
+  const run = await prisma.syncRun.findUnique({ where: { id: syncRunId }, select: { kind: true, objectScope: true } });
+  return run?.kind === SyncKind.ADMIN && run.objectScope === HISTORIC_LOAD_SCOPE;
+}
+
 /**
  * Single loads are a dev and staging tool. The production copy, by the target store or by
- * the production store's registry row in this database, accepts only a historic load.
+ * the production store's registry row in this database, accepts hand-made content only as
+ * the historic load: historic mode inside the ADMIN `historic-load` sync_run.
  */
 async function assertModeAllowed(prisma: PrismaClient, opts: InjectOptions): Promise<void> {
   if (opts.historicCutover && opts.test) {
     throw new Error("inject refused: a historic load cannot also be a test load");
   }
-  if (!opts.historicCutover && (await isProductionCopy(prisma, opts.storeId))) {
+  if (!(await isProductionCopy(prisma, opts.storeId))) return;
+  if (!opts.historicCutover || !(await isHistoricLoadRun(prisma, opts.syncRunId))) {
     throw new Error("inject refused: hand-loading is not allowed into the production copy");
   }
 }

@@ -136,9 +136,6 @@ own name typed into a Shopify checkout. DR-1 asks the owner to confirm this.
 | Shopify dev store | Orders, customers, and app-minted discount codes that the seed did not create | Admin API, through the live-test guard |
 | QuickBooks sandbox | Entries carrying the app's key marker | Sandbox-only script (DR-3) |
 
-The monitoring database is not reset; it holds telemetry about the instance, not
-member data. If it turns out to store request bodies, it joins the list.
-
 ### How it is proven gone
 
 The full reset ends with a read-only check, `dev-data-check`, that runs the same
@@ -240,9 +237,10 @@ link step finds each object by a stable name and writes its id back:
 
 | Stored id | Found by |
 |---|---|
-| Each bucket's QuickBooks Class (`BudgetOwner.quickBooksClassId`) | Class name, matched to the seeded bucket name |
+| Each bucket's QuickBooks Class (`BudgetOwner.quickBooksClassId`) | Class full name, from a fixed bucket-to-Class table, since Classes nest ("Sponsored Programs:Woodworking") |
 | Books map role accounts (`BooksMapRoleAccount`) | Account name, from a fixed role-to-name table in the seed |
 | Membership year variants (`MembershipYearVariant`) | Product handle `dev-seed-membership`, variant per year |
+| Volunteer discount code (`BoardSettings.volunteerFamilyDiscountCode`) | The dev-store discount code named in `linkNames.ts` |
 | Program and program-instance product and variant ids | Product handle `dev-seed-program-…` |
 | Refresher secrets (QuickBooks and Gmail tokens) | Nothing to do: they live in Secrets Manager, kept current by the refresher functions, and the reset never touches them |
 | Shopify webhook subscriptions | Nothing to do: registered once against dev's stable address, held by the store |
@@ -250,7 +248,9 @@ link step finds each object by a stable name and writes its id back:
 The link step only reads QuickBooks and Shopify. A name it cannot find fails the
 link, naming every missing object and saying to run the setup scripts; nothing is
 written, and it never creates the object. The names live in
-`checkin-app/src/lib/dev/linkNames.ts`, shared with the setup scripts. On `local`
+`checkin-app/src/lib/dev/linkNames.ts`, shared with the setup scripts: the
+bucket-to-Class table maps each seeded bucket's name to its Class's full name,
+and a seeded bucket missing from the table fails the link too. On `local`
 there is no sandbox or dev store: the link reads the stand-in Class and account
 lists, which carry the same names, and leaves Shopify to the mock.
 
@@ -258,7 +258,9 @@ Linking the membership variant reverses decision O4 in
 `docs/ops/shopify-dev-store.md`, which keeps the dev store's variant unset. O4's
 reason was that a seeded placeholder id would fail the real store's variant
 check; a looked-up id is the store's own, so that failure cannot happen. The owner
-agreed (DR-4).
+agreed (DR-4). Dev's Settings → Membership carries the volunteer discount code
+too: the link step finds the code in the dev store and writes it to
+`BoardSettings.volunteerFamilyDiscountCode` (DR-4).
 
 ---
 
@@ -270,10 +272,13 @@ never deletes, what the full reset wipes, and what nothing touches.
 ### QuickBooks sandbox
 
 - **Set up once:** the Classes the seeded buckets name and the accounts the books
-  map roles name. No script does this today; PR 6 adds one to
-  `packages/quickbooks/scripts` that creates only what is missing. It is also the
-  recovery step whenever the link step reports a Class or account it cannot find,
-  for example after the sandbox company is reset by hand.
+  map roles name. `npm run sandbox-setup -w @checkin/quickbooks` creates only what
+  is missing, reading every name from `linkNames.ts`, and never changes or deletes
+  a record; an inactive record or an account of the wrong type is reported for a
+  person to fix. It is also the recovery step whenever the link step reports a
+  Class or account it cannot find, for example after the sandbox company is reset
+  by hand. On dev it runs from the **Run a dev setup script** workflow, with the
+  refresher's token.
 - **Wiped by a full reset:** Deposits, Purchases, Bills and Journal Entries
   carrying the app's key marker, found with the same created-since read the
   closed-books checks use. The closing date is set back to a fixed value so the
@@ -293,14 +298,19 @@ never deletes, what the full reset wipes, and what nothing touches.
 ### Shopify dev store
 
 - **Set up once:** a `dev-seed-membership` product with one variant per seeded
-  membership year, and one product per seeded program, tagged `dev-seed`. A new
-  idempotent script (PR 6) creates what is missing.
+  membership year, a public and a reserved-seat product per seeded program, all
+  tagged `dev-seed`, and the volunteer discount code, which takes the whole price
+  off the membership product. `npm run dev-store-setup` (from `checkin-app/`)
+  creates only what is missing and never changes or deletes anything. It refuses
+  any store but the one the live-test guard allows. On dev it runs from the
+  **Run a dev setup script** workflow, with the dev app's Shopify credentials.
 - **Wiped by a full reset:** every order; every customer; discount codes the app
   minted. Products are untouched unless they carry neither the `dev-seed` tag nor
   the `citest-` prefix, in which case they are listed, not deleted, so a
   hand-made product is never lost by accident.
-- **Left alone:** the `dev-seed` catalog, the custom app and its credentials, the
-  webhook subscriptions, and `citest-` objects, which the live-test janitor owns.
+- **Left alone:** the `dev-seed` catalog, the volunteer discount code, the custom
+  app and its credentials, the webhook subscriptions, and `citest-` objects,
+  which the live-test janitor owns.
 - **Guards:** the live-test guard in `shopify-live/guard.ts`, unchanged and
   unrelaxed. The domain must not be the production store, must equal a separately
   provisioned allowed domain, and must be a `*.myshopify.com` storefront.
@@ -373,6 +383,10 @@ Stable ids; a resolved question keeps its number.
   the matcher as entries finance booked.
 - **DR-4. Seed the Shopify membership variant on dev?** Decided: yes, by
   looking up the dev store's own variant, which reverses O4 in the dev-store doc.
+  The owner also ruled that dev's Settings → Membership carries the volunteer
+  discount code: the link step writes the dev store's code to
+  `BoardSettings.volunteerFamilyDiscountCode`, which reverses "stays empty" in the
+  dev-store doc's §2 and O4.
 - **DR-5. How is the dev mailbox cleared?** Decided: a Workspace retention rule
   on that mailbox, deleting mail older than seven days, set once by a Workspace
   admin as a rollout step (below). The rejected alternative is widening the dev refresher's grant
@@ -405,7 +419,8 @@ entry ships first in its own PR.
    callers, drop the hard-coded checkin ids.
 5a. **Receipt seed** (app): synthetic receipts, one per screen state.
 6. **One-time setup scripts** for sandbox Classes and accounts, and dev-store
-   products (scripts only; neither exists today).
+   products and the volunteer discount code; the link step writes the code to
+   `BoardSettings`.
 7. **Link step** (app): read-only lookups after the seed; updates
    `shopify-dev-store.md` O4 to match DR-4.
 8. **Full-reset workflow and script** (app): files, dev store, then the PR 4

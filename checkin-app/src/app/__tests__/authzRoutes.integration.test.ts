@@ -14,6 +14,7 @@ import { GET as DevPersonasGet } from '@/app/api/auth/dev-personas/route';
 import { GET as CertsGet } from '@/app/api/kioskdisplay/certifications/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -40,7 +41,7 @@ describe('Sensitive route authorization', () => {
     const ENV_BEFORE = process.env.CHECKIN_ENV;
 
     beforeAll(async () => {
-        const plain = await prisma.person.create({
+        const plain = await fixtureClient.person.create({
             data: { name: 'Authz Plain', email: `plain-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
         });
         plainId = plain.id;
@@ -56,7 +57,7 @@ describe('Sensitive route authorization', () => {
                 household: {
                     create: {
                         name: "Test HH", line1: '1 Test St',
-                        orgMembership: { create: { status: 'ACTIVE' } },
+                        orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } },
                     },
                 },
             },
@@ -64,7 +65,7 @@ describe('Sensitive route authorization', () => {
         searchTargetId = target.id;
         householdIds.push(target.householdId);
 
-        const persona = await prisma.person.create({
+        const persona = await fixtureClient.person.create({
             data: { name: 'Persona One', email: `persona-${TAG}@example.com`, isSysadmin: true, household: { create: { name: "Test HH" } } },
         });
         personaId = persona.id;
@@ -77,20 +78,20 @@ describe('Sensitive route authorization', () => {
             d.setFullYear(d.getFullYear() - n);
             return d;
         };
-        const adult = await prisma.person.create({
+        const adult = await fixtureClient.person.create({
             data: { name: `ZZAdult ${TAG}`, email: `adult-${TAG}@example.com`, dateOfBirth: yearsAgo(40), household: { create: { name: "Test HH" } } },
         });
         adultId = adult.id;
         householdIds.push(adult.householdId);
 
         // 20 years old — an adult (18+) but below the leader floor (23).
-        const youngAdult = await prisma.person.create({
+        const youngAdult = await fixtureClient.person.create({
             data: { name: `ZZYoungAdult ${TAG}`, email: `youngadult-${TAG}@example.com`, dateOfBirth: yearsAgo(20), household: { create: { name: "Test HH" } } },
         });
         youngAdultId = youngAdult.id;
         householdIds.push(youngAdult.householdId);
 
-        const minor = await prisma.person.create({
+        const minor = await fixtureClient.person.create({
             data: { name: `ZZMinor ${TAG}`, email: `minor-${TAG}@example.com`, dateOfBirth: yearsAgo(10), household: { create: { name: "Test HH" } } },
         });
         minorId = minor.id;
@@ -98,7 +99,7 @@ describe('Sensitive route authorization', () => {
 
         // No DoB, but a lead marked them 25+ — must survive the filter, or every
         // null-DoB adult mentor vanishes from the picker.
-        const declared = await prisma.person.create({
+        const declared = await fixtureClient.person.create({
             data: { name: `ZZDeclared ${TAG}`, email: `declared-${TAG}@example.com`, dateOfBirth: null, isDeclaredAdult: true, household: { create: { name: "Test HH" } } },
         });
         declaredAdultId = declared.id;
@@ -114,7 +115,7 @@ describe('Sensitive route authorization', () => {
         process.env.CHECKIN_ENV = ENV_BEFORE;
         await prisma.person.deleteMany({ where: { id: { in: [plainId, searchTargetId, personaId, adultId, youngAdultId, minorId, declaredAdultId] } } });
         // The target's orgMembership row must go before its household (RESTRICT FK).
-        await prisma.orgMembership.deleteMany({ where: { householdId: { in: householdIds } } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
     });
 
@@ -257,6 +258,11 @@ describe('Sensitive route authorization', () => {
         it('403 for a plain member — the roster + youth PII must not leak', async () => {
             mockSession.mockResolvedValue({ user: { id: plainId } });
             expect((await CertsGet(req(url))).status).toBe(403);
+        });
+
+        it('200 for a tool certifier in an active member household with no other role', async () => {
+            mockSession.mockResolvedValue({ user: { id: plainId, isActiveOrgMember: true, toolStatuses: [{ toolId: 1, level: 'MAY_CERTIFY_OTHERS' }] } });
+            expect((await CertsGet(req(url))).status).toBe(200);
         });
 
         it('200 for a isKeyholder, returning the roster', async () => {

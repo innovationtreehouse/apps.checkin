@@ -9,6 +9,8 @@
 import { GET } from '@/app/api/household/visits/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -34,9 +36,7 @@ describe('Household Visits API Integration Tests', () => {
             where: { personId: { in: existingUserIds } }
         });
 
-        await prisma.orgMembership.deleteMany({
-            where: { householdId: { in: existingHouseholdIds } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: existingHouseholdIds } });
         
         await prisma.auditLog.deleteMany({
             where: { actorId: { in: existingUserIds } }
@@ -56,14 +56,14 @@ describe('Household Visits API Integration Tests', () => {
             data: { name: 'Visits Test Household' }
         });
 
-        const leadUser = await prisma.person.create({
+        const leadUser = await fixtureClient.person.create({
             data: { email: 'lead-house-visits-api-test@example.com', name: 'Lead User', householdId: household.id }
         });
         testUserId = leadUser.id;
 
         await prisma.person.update({ where: { id: leadUser.id }, data: { isHouseholdLead: true } });
 
-        const memberUser = await prisma.person.create({
+        const memberUser = await fixtureClient.person.create({
             data: { email: 'child-house-visits-api-test@example.com', name: 'Child User', householdId: household.id }
         });
         testMemberId = memberUser.id;
@@ -72,13 +72,13 @@ describe('Household Visits API Integration Tests', () => {
             data: { name: 'Other Visits Test Household' }
         });
 
-        const otherUser = await prisma.person.create({
+        const otherUser = await fixtureClient.person.create({
             data: { email: 'other-house-visits-api-test@example.com', name: 'Other User', householdId: otherHousehold.id }
         });
         testOtherHouseUserId = otherUser.id;
 
         // Every participant belongs to a household; this user's own household simply has no visits.
-        const noHouseUser = await prisma.person.create({
+        const noHouseUser = await fixtureClient.person.create({
             data: { email: 'nohouse-visits-api-test@example.com', name: 'No House User', household: { create: { name: "Test HH" } } }
         });
         testNoHouseId = noHouseUser.id;
@@ -116,9 +116,7 @@ describe('Household Visits API Integration Tests', () => {
             where: { personId: { in: currentIds } }
         });
 
-        await prisma.orgMembership.deleteMany({
-            where: { householdId: { in: validHouseholdIds } }
-        });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: validHouseholdIds } });
         
         await prisma.auditLog.deleteMany({
             where: { actorId: { in: currentIds } }

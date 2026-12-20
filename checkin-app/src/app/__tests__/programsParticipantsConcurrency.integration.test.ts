@@ -19,8 +19,10 @@
  */
 import { POST } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -45,7 +47,7 @@ describe('POST /api/programs/[id]/participants concurrency (capacity lock)', () 
         });
         const ids = users.map(u => u.id);
         const householdIds = [...new Set(users.map(u => u.householdId))];
-        await prisma.programParticipant.deleteMany({ where: { personId: { in: ids } } });
+        await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: ids } } });
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
@@ -58,17 +60,17 @@ describe('POST /api/programs/[id]/participants concurrency (capacity lock)', () 
         const household = await prisma.household.create({ data: { name: `${TAG} household`, ...WITH_EMERGENCY_CONTACT } });
         householdId = household.id;
 
-        const lead = await prisma.person.create({
+        const lead = await fixtureClient.person.create({
             data: { email: `lead-${TAG}@example.com`, name: 'Lead', householdId, isDeclaredAdult: true },
         });
         leadId = lead.id;
         await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
 
-        const m1 = await prisma.person.create({
+        const m1 = await fixtureClient.person.create({
             data: { email: `m1-${TAG}@example.com`, name: 'Member One', householdId },
         });
         member1Id = m1.id;
-        const m2 = await prisma.person.create({
+        const m2 = await fixtureClient.person.create({
             data: { email: `m2-${TAG}@example.com`, name: 'Member Two', householdId },
         });
         member2Id = m2.id;
@@ -78,7 +80,7 @@ describe('POST /api/programs/[id]/participants concurrency (capacity lock)', () 
                 appliesToYear: 2026,
                 startAt: new Date('2026-01-01'),
                 endAt: new Date('2026-12-31'),
-                name: `${TAG} program`,
+                ...fixtureProgramName(`${TAG} program`),
                 phase: 'RUNNING',
                 enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'),
                 maxParticipants: 1, // one seat

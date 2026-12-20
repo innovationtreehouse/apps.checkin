@@ -20,10 +20,11 @@
  * a projection ever passes it through: the file leaves only through the file
  * route (plan rule 7).
  *
- * ReceiptLineView — a line item stamped with its receipt's `uploadedByUserId`.
- * A line row has no owner column of its own, and the stripper scopes each nested
- * row by itself, so without the stamp a submitter's `their_own` view would strip
- * every line of their own receipt. A line without the stamp fails closed.
+ * ReceiptLineView — a line item stamped with its receipt's `uploadedByUserId`
+ * and `reimburseePersonId`. A line row has no owner column of its own, and the
+ * stripper scopes each nested row by itself, so without the stamps a submitter's
+ * `their_own` view would strip every line of their own receipt. A line without
+ * them fails closed.
  *
  * ReceiptQueueCounts — how many of the org's receipts each review queue holds:
  * a count per state, finalized receipts not yet delivered, and those whose push
@@ -48,7 +49,8 @@
  *
  * ReceiptMailMessageView — one captured email not yet processed, as the mail
  * page lists it for replay: its `id`, when it was received and captured,
- * whether its stored copy has `expired`, all `internal`, and why its last
+ * whether its stored copy has `expired` and when it expires (`expiresAt`), all
+ * `internal`, and why its last
  * processing failed (`processError`), `pii` like its column, since the reason
  * can quote a sender's address. Never the storage key or any email content: the
  * stripper drops every other column of `ReceiptMailMessage`.
@@ -172,6 +174,7 @@ export const classifications = {
     id: "internal",
     receiptId: "internal",
     uploadedByUserId: "internal",
+    reimburseePersonId: "internal",
     lineNumber: "internal",
     description: "internal",
     partNumber: "internal",
@@ -283,7 +286,7 @@ export const classifications = {
   },
   ReceiptMailCatchUp: { status: "internal", lastRunAt: "internal", lastRun: "internal" },
   ReceiptMailReplay: { status: "internal", message: "internal" },
-  ReceiptMailMessageView: { id: "internal", receivedAt: "internal", capturedAt: "internal", expired: "internal", processError: "pii" },
+  ReceiptMailMessageView: { id: "internal", receivedAt: "internal", capturedAt: "internal", expired: "internal", expiresAt: "internal", processError: "pii" },
   ReceiptOutcomeNoticeView: { failureReason: "personal" },
 } as const;
 
@@ -303,7 +306,7 @@ export const relations = {
 // Finance marks: the fields whose presence in a response makes it a logged finance view.
 export const marks = {
   ReceiptView: ["retailer", "uploadedByUserId", "reimbursementFor", "reimburseePersonId", "donorFirstName", "donorLastName", "donorCompanyName", "shippingCents", "taxCents", "discountCents", "receiptTotalCents"],
-  ReceiptLineView: ["uploadedByUserId", "unitPriceCents", "totalPriceCents"],
+  ReceiptLineView: ["uploadedByUserId", "reimburseePersonId", "unitPriceCents", "totalPriceCents"],
   ReceiptConfirmationView: ["retailer", "reimburseePersonId", "shippingCents", "taxCents", "discountCents", "receiptTotalCents"],
   ReceiptConfirmationLineView: ["reimburseePersonId", "unitPriceCents", "totalPriceCents"],
   ReceiptReimbursedView: ["retailer", "reimburseePersonId", "receiptTotalCents"],

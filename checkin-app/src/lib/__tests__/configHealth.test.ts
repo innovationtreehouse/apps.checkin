@@ -50,8 +50,6 @@ describe("getConfigHealth — prod, nothing configured", () => {
         expect(c["zoho-esign"].detail).toContain("ZOHO_CLIENT_ID");
         expect(c["agreement-pdf-s3"].ok).toBe(false);
         expect(c["agreement-pdf-s3"].detail).toContain("AGREEMENT_PDF_S3_BUCKET");
-        expect(c["kva-pdf-s3"].ok).toBe(false);
-        expect(c["kva-pdf-s3"].detail).toContain("AGREEMENT_PDF_S3_BUCKET");
         expect(c["zoho-webhook-secret"].ok).toBe(false);
         expect(c["zoho-webhook-secret"].detail).toContain("ZOHO_WEBHOOK_SECRET");
         expect(c["resend-email"].ok).toBe(false);
@@ -66,7 +64,7 @@ describe("getConfigHealth — prod, nothing configured", () => {
         expect(c["receipt-mailbox"].detail).toContain("RECEIPT_MAILBOX_ADDRESS");
         expect(c["receipt-files-s3"].ok).toBe(false);
         expect(c["receipt-files-s3"].detail).toContain("RECEIPT_FILES_S3_BUCKET");
-        expect(openConfigIssues(checks)).toBe(10);
+        expect(openConfigIssues(checks)).toBe(9);
     });
 });
 
@@ -168,6 +166,7 @@ describe("emailAddressChecks", () => {
         ["sysadmin-address", "sysadminEmailAddress", "Sysadmin list"],
         ["bg-reviewer-address", "bgReviewerEmailAddress", "Background-check reviewer list"],
         ["finance-contact-address", "financeContactEmail", "Finance contact address"],
+        ["tax-id-number", "taxIdNumber", "Org's EIN"],
     ] as const;
     const ALL_SET = Object.fromEntries(FIELDS.map(([, field]) => [field, "list@example.org"]));
     const checkFor = (id: string, settings: Record<string, string | null | undefined>): ConfigCheck => {
@@ -176,8 +175,19 @@ describe("emailAddressChecks", () => {
         return check;
     };
 
-    it("selects exactly the five addresses", () => {
-        expect(Object.keys(REQUIRED_EMAIL_SELECT).sort()).toEqual(FIELDS.map(([, field]) => field).sort());
+    const BOUNCED = ["financeAlertEmailBouncedAt", "boardEmailBouncedAt", "sysadminEmailBouncedAt", "bgReviewerEmailBouncedAt"];
+
+    it("selects exactly the five addresses, the EIN and the four lists' bounced marks", () => {
+        expect(Object.keys(REQUIRED_EMAIL_SELECT).sort()).toEqual([...FIELDS.map(([, field]) => field), ...BOUNCED].sort());
+    });
+
+    it.each(FIELDS.slice(0, 4).map(([id, , label], i) => [id, BOUNCED[i], label] as const))("%s fails while %s is set, naming it bounced", (id, bounced, label) => {
+        const check = emailAddressChecks({ ...ALL_SET, [bounced]: new Date() }).find((c) => c.id === id);
+        expect(check?.ok).toBe(false);
+        expect(check?.detail).toContain("BOUNCED");
+        expect(check?.detail).toContain(label);
+        expect(check?.href).toBe("/settings/email");
+        expect(emailAddressChecks({ ...ALL_SET, [bounced]: new Date() }).filter((c) => !c.ok)).toHaveLength(1);
     });
 
     it.each(FIELDS)("%s fails when %s is unset, naming the field and linking to Settings → Email", (id, field, label) => {
@@ -196,15 +206,15 @@ describe("emailAddressChecks", () => {
         expect(check.detail).not.toContain("list@example.org");
     });
 
-    it("has one check per address and none for the scholarship notify list", () => {
+    it("has one check per address and the EIN, and none for the scholarship notify list", () => {
         expect(emailAddressChecks(ALL_SET).map((c) => c.id)).toEqual(FIELDS.map(([id]) => id));
     });
 
-    it("fails all five when the settings row is missing, and each counts toward the badge", () => {
+    it("fails all six when the settings row is missing, and each counts toward the badge", () => {
         const checks = emailAddressChecks(null);
-        expect(checks.map((c) => c.ok)).toEqual([false, false, false, false, false]);
+        expect(checks.map((c) => c.ok)).toEqual([false, false, false, false, false, false]);
         const ok: ConfigCheck = { id: "x", label: "x", ok: true, detail: "" };
-        expect(openConfigIssues([ok, ...checks])).toBe(5);
+        expect(openConfigIssues([ok, ...checks])).toBe(6);
         expect(openConfigIssues([ok, ...emailAddressChecks({ ...ALL_SET, boardEmailAddress: null })])).toBe(1);
     });
 });

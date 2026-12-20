@@ -33,6 +33,7 @@ beforeEach(() => {
   fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input.toString();
     if (url.startsWith("/api/finance/quickbooks/catch-up")) return jsonResponse(200, catchUp(init));
+    if (url.startsWith("/api/finance/quickbooks/aging")) return jsonResponse(200, { thresholdDays: 7, aged: [] });
     if (init?.method) return write();
     if (url.includes("/quickbooks-classes")) return jsonResponse(200, [{ id: "9003", name: "Programs:Robotics", active: true }]);
     if (url.includes("/quickbooks-accounts")) return jsonResponse(200, [
@@ -177,7 +178,7 @@ describe("books map page", () => {
       const base = fetchMock.getMockImplementation()!;
       fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = input.toString();
-        if (init?.method || url.includes("/quickbooks/catch-up")) return base(input, init);
+        if (init?.method || url.includes("/quickbooks/catch-up") || url.includes("/quickbooks/aging")) return base(input, init);
         if (url.includes("/quickbooks-classes")) return jsonResponse(200, [
           { id: "9003", name: "Programs:Robotics", active: true },
           { id: "9005", name: "Retired", active: false },

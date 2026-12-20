@@ -158,7 +158,7 @@ routes, auth, and DB together.
   server) — keep it that way; run it only via `npm run test:flow`.
 - `*.shopify-live.ts` (`checkin-app/shopify-live/`) hits the REAL Shopify
   dev store — excluded from every local/CI run; executed only by
-  `.github/workflows/shopify-live.yml` (`npm run test:shopify-live`). Dev-store-only
+  `.github/workflows/vendor-live.yml` (`npm run test:shopify-live`). Dev-store-only
   by a triple guard; see `docs/ops/shopify-live-tests.md`.
   Deliberately NOT named `*.test.ts`: that keeps them structurally invisible to
   every other jest invocation, including scripts that override ignore patterns
@@ -178,6 +178,8 @@ routes, auth, and DB together.
 from `client/Dockerfile` on the flow stack, with a throwaway signing key and a
 fake `evdev` fed from a pipe. Run it with `npm run test:flow:kiosk`, a Docker-backed
 tier: ask first. CI runs it on arm64 for PRs touching `client/**` or kiosk routes.
+Its check, "Kiosk image flow tests (arm64)", is required: it runs on every PR and in
+the merge queue, and passes at once when no kiosk path changed.
 It does not cover the real scanner, Chromium or the host's systemd units.
 Its browser tier, `checkin-app/kiosk-flow/*.kiosk-e2e.ts`, drives Chromium on the
 kiosk's own page through the same harness (`npm run test:e2e:kiosk`, Docker-backed:
@@ -325,6 +327,9 @@ on the thread. Do not leave it and start something else.
   reaches prod at once, and two ordered PRs merged before the same release
   lose their order. A draft opened early is based on `main`, not on the
   earlier PR's branch.
+- **A table or column drop ships only in a `vX.Y.0` release**, never in a
+  patch release. Its PR stays in draft, or unmerged, until that `.0` release is
+  being cut (`docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md` rule 3).
 
 ## AI review and approval
 
@@ -383,6 +388,8 @@ Read these before changing the relevant area — start here, then follow links.
 
 When a change would conflict with an organisational policy, stop and escalate to the owner.
 
+**Domain rules — read first.** The Board and operations decisions a change must respect are kept outside this repo. Read the relevant domain before changing behaviour in it. If a change contradicts a rule, raise it rather than quietly going ahead; a Policy-tier rule can't be changed in a PR. A session that changes a rule edits it there itself, and never quotes or links it from this repo, a PR or an issue.
+
 **Docs and conventions**
 - `docs/DOCUMENTATION_STANDARD.md` — how documentation is organised, written, and retired: the document classes and the working-doc lifecycle (write it in `docs/in-design/`, delete it at merge). Read before writing or moving any doc.
 - `docs/conventions.md` — how we build, independent of any domain.
@@ -393,7 +400,7 @@ When a change would conflict with an organisational policy, stop and escalate to
 - `docs/backlog/CUJS.md` — **critical user journeys**, per step with state tags (the basis for flow tests); `docs/backlog/INDEX.md` is the gap inventory behind it.
 - `CONSTITUTION.md` — project principles//ground rules.
 - `docs/WRITING_STANDARD.md` — how agents write: docs prose, PR/issue bodies, review comments, session replies. Voice only; the Comments section above still governs code comments.
-- `GEMINI.md`, `.jules/sentinel.md` — instructions for other agents (Gemini, Jules); keep cross-consistent with this file.
+- `GEMINI.md` — instructions for another agent (Gemini); keep cross-consistent with this file.
 - `TRADEMARKS.md` — naming/brand constraints.
 
 **Operations** (`docs/ops/`)
@@ -416,9 +423,10 @@ When a change would conflict with an organisational policy, stop and escalate to
 - `BACKGROUND_CHECKS.md` — how a clearance is recorded, and where a background-check date carried by a person merge came from (read before touching clearance or person-merge code).
 - `PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md` — single-pool Shopify capacity model + the scholarship hold-ledger state machine (read before touching `Program`/`ProgramParticipant` capacity or payment-plan logic).
 - `PROGRAM_ROLLOVER.md` — the chain of runs, "Start next run", leader reservations and the family's confirm, and the nightly summary, reminders and release (read before touching `previousRunId`, `RESERVED` places or the reservation sweep).
+- `MEMBERSHIP_YEAR.md` — the year a joining application, renewal or agreement is for, stored when it opens, beside the year a payment bought (read before touching membership years, renewals or the membership checkout).
 - `EMAIL_TEMPLATES.md` — how every email is sent through `sendTemplated`: registry defaults, Board overrides, what an editor can write, and what stays with the caller (read before adding or changing an email).
 - `RECEIPT_PIPELINE.md` — one receipt from arrival to its QuickBooks entry: each hand-off between the receipt, workflow-mapping, expense and bulk-donation libraries, and the host file that binds it.
 
 **Subprojects** (each has its own `README.md`)
 - `client/` — the Raspberry-Pi kiosk client (Python).
-- `packages/*` (e.g. `monitoring-db`, `pg-test-harness`, `telemetry`), `layers/prisma-runtime/`, and the Lambda `*-function/` dirs — see the README in each; `s-read-function/` also has `MONITORING-PRD.md` + `FUTUREWORK.md`.
+- `packages/*` (e.g. `pg-test-harness`, `telemetry`), `layers/prisma-runtime/`, and the Lambda `*-function/` dirs — see the README in each; `s-read-function/` also has `FUTUREWORK.md`.

@@ -56,6 +56,7 @@ export default function PaymentProblemsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [resolveOpened, { open: openResolve, close: closeResolve }] = useDisclosure(false);
   const [pendingResolve, setPendingResolve] = useState<PaymentException | null>(null);
+  const [disputeWon, setDisputeWon] = useState(false);
   const [note, setNote] = useState("");
   const [syncing, setSyncing] = useState(false);
   // The daily check held the lease after a sync, so this page still owes a check.
@@ -122,13 +123,13 @@ export default function PaymentProblemsPage() {
     }
   }, [ready, fetchRows, fetchSyncStatus]);
 
-  const patch = async (id: number, action: 'acknowledge' | 'resolve', noteText?: string) => {
+  const patch = async (id: number, action: 'acknowledge' | 'resolve' | 'dispute_won', noteText?: string) => {
     setBusyId(id);
     try {
       await api(`/api/finance-ops/payments/${id}`, { method: 'PATCH', body: JSON.stringify({ action, note: noteText }) });
       await fetchRows();
       notifyNavRefresh();
-      showSuccess(action === 'resolve' ? 'Payment problem resolved.' : 'Payment problem acknowledged.');
+      showSuccess(action === 'acknowledge' ? 'Payment problem acknowledged.' : action === 'dispute_won' ? 'Dispute recorded as won.' : 'Payment problem resolved.');
     } catch (e) {
       showError(errorMessage(e));
       if (e instanceof HttpError && e.status === 409) fetchRows();
@@ -237,8 +238,9 @@ export default function PaymentProblemsPage() {
     }
   };
 
-  const handleResolve = (row: PaymentException) => {
+  const handleResolve = (row: PaymentException, won = false) => {
     setPendingResolve(row);
+    setDisputeWon(won);
     setNote("");
     openResolve();
   };
@@ -248,7 +250,7 @@ export default function PaymentProblemsPage() {
     closeResolve();
     const { id } = pendingResolve;
     setPendingResolve(null);
-    await patch(id, 'resolve', note);
+    await patch(id, disputeWon ? 'dispute_won' : 'resolve', note);
   };
 
   if (authLoading || loading) {
@@ -275,7 +277,7 @@ export default function PaymentProblemsPage() {
         <PaymentProblemsTable
           rows={rows}
           busyId={busyId}
-          actions={isBoard ? { onAcknowledge: (id) => patch(id, 'acknowledge'), onResolve: handleResolve } : null}
+          actions={isBoard ? { onAcknowledge: (id) => patch(id, 'acknowledge'), onResolve: (row) => handleResolve(row), onDisputeWon: (row) => handleResolve(row, true) } : null}
         />
       )}
 
@@ -287,6 +289,7 @@ export default function PaymentProblemsPage() {
             opened={resolveOpened}
             onClose={closeResolve}
             problemKind={pendingResolve?.kind}
+            disputeWon={disputeWon}
             note={note}
             onNoteChange={setNote}
             onConfirm={confirmResolve}

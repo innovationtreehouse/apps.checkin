@@ -52,11 +52,14 @@ const HARDSHIP_FIELDS = {
         'wasOrgMemberAtApproval',
         'inventoryHeldAt',
         'paymentPlanDeniedAt',
+        'feeHelpRequest',
         'seatTakenWithoutSaleAt',
         'enrollmentBasis',
     ],
     ProgramPaymentPlanDecision: ['outcome', 'decidedAt'],
     MembershipPaymentPlanDecision: ['outcome', 'decidedAt'],
+    PaymentPlanRequest: ['processId', 'kind', 'year', 'requestedById', 'requestedAt', 'outcome', 'decidedById', 'decidedAt', 'reason', 'state'],
+    MembershipPayment: ['planRequestId'],
 } as const;
 
 // The Board and finance are the only staff audiences.
@@ -83,6 +86,7 @@ const participantRow = {
     wasOrgMemberAtApproval: true,
     inventoryHeldAt: '2026-01-06T00:00:00.000Z',
     paymentPlanDeniedAt: '2026-01-08T00:00:00.000Z',
+    feeHelpRequest: 'OPEN',
     seatTakenWithoutSaleAt: '2026-01-09T00:00:00.000Z',
     enrollmentBasis: 'OUTSIDE_PAYMENT',
     shopifyOrderId: '1001',
@@ -111,6 +115,8 @@ describe('hardship tier: which fields carry it', () => {
             ProgramParticipant: [...HARDSHIP_FIELDS.ProgramParticipant].sort(),
             ProgramPaymentPlanDecision: [...HARDSHIP_FIELDS.ProgramPaymentPlanDecision].sort(),
             MembershipPaymentPlanDecision: [...HARDSHIP_FIELDS.MembershipPaymentPlanDecision].sort(),
+            PaymentPlanRequest: [...HARDSHIP_FIELDS.PaymentPlanRequest].sort(),
+            MembershipPayment: [...HARDSHIP_FIELDS.MembershipPayment].sort(),
             MyProgramEnrollment: ['isPaymentPlanRequested'],
             IntakeProcess: ['isPaymentPlanRequested'],
         });
@@ -248,6 +254,66 @@ describe('hardship tier: the decided requests on the Past views', () => {
         const familyTokens: readonly Token[] = ['their_own:hardship', 'their_households:hardship', 'led_households:hardship', 'public'];
         const out = stripValue(model, decisionRows[model], familyTokens, caller) as Record<string, unknown>;
         for (const f of HARDSHIP_FIELDS[model]) expect(out).not.toHaveProperty(f);
+    });
+});
+
+describe('hardship tier: payment-plan requests and the payments they approve', () => {
+    const requestRow = {
+        id: 40,
+        processId: 12,
+        kind: 'PAYMENT_PLAN',
+        year: 2026,
+        requestedById: 501,
+        requestedAt: '2026-01-06T00:00:00.000Z',
+        outcome: 'APPROVED',
+        decidedById: 9,
+        decidedAt: '2026-01-07T00:00:00.000Z',
+        reason: 'Two incomes lost',
+        state: 'APPROVED',
+    };
+    const paymentRow = { id: 70, processId: 12, kind: 'PLAN_CERTIFIED', membershipYear: 2026, planRequestId: 40, paying: true };
+    const processWithRows = { ...processRow, paymentPlanRequests: [{ ...requestRow, payments: [paymentRow] }], payments: [paymentRow] };
+
+    it('the queue declares the request among the records it returns', () => {
+        expect(getRoute(MEMBERSHIP_PAYMENT_PLANS)?.returns).toContain('PaymentPlanRequest');
+    });
+
+    it.each<Role>(['isFinance', 'isBoardMember'])('the queue as %s keeps every request field and the plan a payment came from', (role) => {
+        const tokens = tokensFor(MEMBERSHIP_PAYMENT_PLANS, role);
+        const request = stripValue('PaymentPlanRequest', { ...requestRow, payments: [paymentRow] }, tokens, ctx()) as Record<string, unknown>;
+        for (const f of HARDSHIP_FIELDS.PaymentPlanRequest) expect(request[f]).toBe(requestRow[f]);
+        expect(request.payments).toEqual([paymentRow]);
+    });
+
+    it('the queue without the hardship token keeps only the request id and drops the plan a payment came from', () => {
+        const tokens = tokensFor(MEMBERSHIP_PAYMENT_PLANS, 'isFinance').filter((t) => t !== 'everyones:hardship');
+        const request = stripValue('PaymentPlanRequest', { ...requestRow, payments: [paymentRow] }, tokens, ctx()) as Record<string, unknown>;
+        for (const f of HARDSHIP_FIELDS.PaymentPlanRequest) expect(request).not.toHaveProperty(f);
+        expect(request.id).toBe(40);
+        const [payment] = request.payments as Record<string, unknown>[];
+        for (const f of HARDSHIP_FIELDS.MembershipPayment) expect(payment).not.toHaveProperty(f);
+        expect(payment.kind).toBe('PLAN_CERTIFIED');
+    });
+
+    const staffApplicationViews: Array<[string, Role]> = [
+        ['GET /api/membership-ops/applications', 'isSysadmin'],
+        ['GET /api/membership-ops/applications', 'isBoardMember'],
+        ['GET /api/membership-audit/bg-attestations', 'isSysadmin'],
+        ['POST /api/membership-audit/person-agreement', 'isSysadmin'],
+        ['GET /api/membership/reviews', 'isBackgroundCheckReviewer'],
+    ];
+
+    it.each(staffApplicationViews)('%s as %s drops the request and payment hardship fields nested in an application', (endpoint, role) => {
+        const out = stripValue('OrgMembershipProcess', processWithRows, tokensFor(endpoint, role), ctx()) as Record<string, unknown>;
+        for (const request of (out.paymentPlanRequests ?? []) as Record<string, unknown>[]) {
+            for (const f of HARDSHIP_FIELDS.PaymentPlanRequest) expect(request).not.toHaveProperty(f);
+            for (const payment of (request.payments ?? []) as Record<string, unknown>[]) {
+                for (const f of HARDSHIP_FIELDS.MembershipPayment) expect(payment).not.toHaveProperty(f);
+            }
+        }
+        for (const payment of (out.payments ?? []) as Record<string, unknown>[]) {
+            for (const f of HARDSHIP_FIELDS.MembershipPayment) expect(payment).not.toHaveProperty(f);
+        }
     });
 });
 
