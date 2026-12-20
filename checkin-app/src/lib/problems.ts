@@ -209,17 +209,28 @@ async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]
     ];
 }
 
-/**
- * When the previous nightly run started, or null if none is recorded. The daily email's failed-email span runs from
- * it to the start of this run, so consecutive emails cover every moment once; with none, the day before this one.
- */
-async function previousNightlyStart(runStartedAt: Date): Promise<Date | null> {
+/** When the latest nightly run before `before` started, or null if none is recorded. */
+async function previousNightlyStart(before: Date): Promise<Date | null> {
     const previous = await prisma.cronRunLog.findFirst({
-        where: { job: "nightly", startedAt: { lt: runStartedAt } },
+        where: { job: "nightly", startedAt: { lt: before } },
         orderBy: { startedAt: "desc" },
         select: { startedAt: true },
     });
     return previous?.startedAt ?? null;
+}
+
+/**
+ * The start of the first run of the night the previous nightly run belongs to. The daily email's failed-email span
+ * runs from it to the start of this run, so consecutive emails cover every moment once, even when a second run that
+ * night sent no email.
+ */
+async function previousNightStart(previous: Date): Promise<Date> {
+    const first = await prisma.cronRunLog.findFirst({
+        where: { job: "nightly", startedAt: { gte: new Date(previous.getTime() - SAME_NIGHT_MS), lte: previous } },
+        orderBy: { startedAt: "asc" },
+        select: { startedAt: true },
+    });
+    return first?.startedAt ?? previous;
 }
 
 /** How long the Shopify store copy may go without a completed scheduled read before it is listed. */
@@ -501,8 +512,12 @@ export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[
         });
         // A finished run's email already went tonight; a second run that night sends one only for lines of its own.
         if (previousStart && runStartedAt.getTime() - previousStart.getTime() < SAME_NIGHT_MS && tonight.length === 0) return;
-        const emailWindow: EmailWindow = previousStart
-            ? { from: previousStart, to: runStartedAt, label: "since the last daily email" }
+        const windowStart = previousStart && await previousNightStart(previousStart).catch((err: unknown) => {
+            logger.error("[problems] could not read the previous night's first run; counting failed emails from its last:", err);
+            return previousStart;
+        });
+        const emailWindow: EmailWindow = windowStart
+            ? { from: windowStart, to: runStartedAt, label: "since the last daily email" }
             : lastDay(runStartedAt);
         const [{ items, unread, notices }, jobs, quickBooks, timeZone] = await Promise.all([
             getProblems(now, { emailWindow, acknowledgedSince: runStartedAt }),

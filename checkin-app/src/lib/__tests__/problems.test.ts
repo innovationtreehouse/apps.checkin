@@ -1210,6 +1210,17 @@ describe("sendProblemsDigest", () => {
             expect(digestCtx().items).toBe("Emails failed to send: 2 since the last daily email");
         });
 
+        it("counts from the first run of the previous night when a second run that night sent no email", async () => {
+            const firstRun = hoursAgo(26);
+            findPreviousRun.mockResolvedValueOnce({ startedAt: hoursAgo(24) }).mockResolvedValueOnce({ startedAt: firstRun });
+            windowFailures(1);
+
+            await sendProblemsDigest(NOW, [], runStartedAt);
+
+            expect(findPreviousRun).toHaveBeenLastCalledWith(expect.objectContaining({ where: { job: "nightly", startedAt: { gte: hoursAgo(36), lte: hoursAgo(24) } } }));
+            expect(countEmailFailures).toHaveBeenCalledWith({ where: { source: { in: ["email", "post-event-email"] }, timestamp: { gt: firstRun, lte: runStartedAt }, OR: NOT_WRITTEN_RESOLVED } });
+        });
+
         it("counts the day before this run when no earlier nightly run is recorded", async () => {
             windowFailures(1);
 
