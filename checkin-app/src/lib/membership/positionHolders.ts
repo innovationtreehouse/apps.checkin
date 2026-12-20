@@ -72,10 +72,10 @@ export async function positionHolders(db: DbClient, boundary: Date, recheckMonth
     const runningProgram = { endAt: { gte: today } };
     const [volunteers, programs, administrators, runs, buckets, treasurers, roles] = await Promise.all([
         db.programVolunteer.findMany({ where: { program: runningProgram }, select: { personId: true, isCore: true, program: { select: { name: true, appliesToYear: true } } } }),
-        db.program.findMany({ where: { ...runningProgram, leadMentorId: { not: null } }, select: { leadMentorId: true, name: true, appliesToYear: true } }),
+        db.program.findMany({ where: runningProgram, select: { leadMentorId: true, name: true, appliesToYear: true } }),
         db.programAdministrator.findMany({ where: { program: runningProgram }, select: { personId: true, program: { select: { name: true, appliesToYear: true } } } }),
         db.programInstance.findMany({
-            where: { leadMentorId: { not: null }, program: runningProgram, OR: [{ endDate: null }, { endDate: { gte: today } }] },
+            where: { program: runningProgram, OR: [{ endDate: null }, { endDate: { gte: today } }] },
             select: { leadMentorId: true, name: true, program: { select: { name: true, appliesToYear: true } } },
         }),
         db.budgetOwner.findMany({ where: { archivedAt: null, ownerId: { not: null } }, select: { ownerId: true, name: true } }),
@@ -88,9 +88,9 @@ export async function positionHolders(db: DbClient, boundary: Date, recheckMonth
     for (const v of volunteers) {
         hold(v.personId, { kind: v.isCore ? "CORE_VOLUNTEER" : "VOLUNTEER", label: `${v.isCore ? "Core volunteer" : "Volunteer"}: ${v.program.name}`, year: v.program.appliesToYear });
     }
-    for (const p of programs) hold(p.leadMentorId!, { kind: "PROGRAM_LEADER", label: `Program leader: ${p.name}`, year: p.appliesToYear });
+    for (const p of programs) hold(p.leadMentorId, { kind: "PROGRAM_LEADER", label: `Program leader: ${p.name}`, year: p.appliesToYear });
     for (const a of administrators) hold(a.personId, { kind: "PROGRAM_ADMINISTRATOR", label: `Program administrator: ${a.program.name}`, year: a.program.appliesToYear });
-    for (const r of runs) hold(r.leadMentorId!, { kind: "RUN_LEADER", label: `Run leader: ${r.program.name} (${r.name})`, year: r.program.appliesToYear });
+    for (const r of runs) hold(r.leadMentorId, { kind: "RUN_LEADER", label: `Run leader: ${r.program.name} (${r.name})`, year: r.program.appliesToYear });
     for (const b of buckets) hold(b.ownerId!, { kind: "BUCKET_OWNER", label: `Bucket owner: ${b.name}`, year: liveYear });
     for (const t of treasurers) hold(t.personId, { kind: "BUCKET_TREASURER", label: `Bucket treasurer: ${t.budgetOwner.name}`, year: liveYear });
     for (const r of roles) hold(r.personId, { kind: r.role, label: `Role: ${ROLE_LABEL[r.role]}`, year: liveYear });

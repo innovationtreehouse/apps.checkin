@@ -164,8 +164,9 @@ describe('a paid renewal that activates', () => {
     it('opens no check or agreement of their own for an adult volunteering on a current program', async () => {
         const { householdId, appId } = await family({ status: 'PENDING_PAYMENT', bgClearedAt: new Date(), contractSignedAt: new Date() }, 'RENEWAL');
         const DAY = 24 * 60 * 60 * 1000;
+        const leader = await fixtureClient.person.create({ data: { name: 'Program leader', email: `leader-${TAG}@example.com`, household: { create: { name: `${TAG} leader` } } } });
         const program = await prisma.program.create({
-            data: { ...fixtureProgramName(`${TAG} program`), appliesToYear: new Date().getUTCFullYear(), startAt: new Date(Date.now() - 30 * DAY), endAt: new Date(Date.now() + 365 * DAY) },
+            data: { ...fixtureProgramName(`${TAG} program`), leadMentorId: leader.id, appliesToYear: new Date().getUTCFullYear(), startAt: new Date(Date.now() - 30 * DAY), endAt: new Date(Date.now() + 365 * DAY) },
         });
         const adult = await fixtureClient.person.create({ data: { name: 'Adult volunteer', email: `adult-${TAG}@example.com`, householdId, isDeclaredAdult: true } });
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: adult.id } });

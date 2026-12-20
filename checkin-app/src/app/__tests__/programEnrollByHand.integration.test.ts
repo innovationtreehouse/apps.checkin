@@ -98,8 +98,10 @@ describe('enroll by hand', () => {
         financeId = (await fixtureClient.person.create({ data: { name: `Finance ${TAG}`, email: `finance-${TAG}@example.com`, householdId: financeHouseholdId } })).id;
         sysadminId = (await fixtureClient.person.create({ data: { name: `Sysadmin ${TAG}`, email: `sysadmin-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isSysadmin: true } })).id;
         boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;
+        const leaderId = (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, email: `leader-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } } } })).id;
         programId = (await prisma.program.create({
             data: {
+                leadMentorId: leaderId,
                 appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`),
                 phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 20,
                 orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 1000, shopifyVariantId: VARIANT,

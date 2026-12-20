@@ -214,15 +214,16 @@ describe("dev seed-helpers (integration)", () => {
         expect(household?.householdMembers.length).toBe(3);
     });
 
-    it("+ Program adds a program with two participants", async () => {
+    it("+ Program adds a program led by a person with an email, with two participants", async () => {
         const summary = await createProgram(fixtureClient);
         expect(summary).toMatch(/Test Program/);
         const program = await prisma.program.findFirst({
             where: { name: { startsWith: "Test Program" } },
-            include: { participants: true },
+            include: { participants: true, leadMentor: { select: { email: true } } },
             orderBy: { id: "desc" },
         });
         expect(program?.participants.length).toBe(2);
+        expect(program?.leadMentor.email).toBeTruthy();
     });
 
     it("+ Event adds an event with RSVPs", async () => {

@@ -25,6 +25,7 @@ import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { liveMembershipYear } from '@/lib/programYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
@@ -62,6 +63,10 @@ function webhookReq(body: string, signature: string | null, ip?: string) {
     });
 }
 
+let programLeaderId: number;
+beforeAll(async () => { programLeaderId = await createFixtureLeader(fixtureClient, 'Webhook Program Leader'); });
+afterAll(() => deleteFixtureLeader(fixtureClient, programLeaderId));
+
 describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
     let programId: number;
     let p1: number;
@@ -77,7 +82,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         // built from — seed it so the guard under test has something to match
         // line_items against.
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Webhook Test Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: PROGRAM_VARIANT_ID },
+            data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Webhook Test Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: PROGRAM_VARIANT_ID },
         });
         programId = program.id;
 
@@ -625,7 +630,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
     it('fails closed when the Program has no Shopify variant configured at all', async () => {
         // "Cannot verify" must mean "don't activate", not "trust the payload".
         const noVariantProgram = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Webhook Test No-Variant Program ${TAG}`), enrollmentStatus: 'OPEN' },
+            data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Webhook Test No-Variant Program ${TAG}`), enrollmentStatus: 'OPEN' },
         });
         try {
             await fixtureClient.programParticipant.create({
@@ -803,7 +808,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
 
         beforeAll(async () => {
             const program = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Webhook Single-Pool Test Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: SINGLE_VARIANT_ID },
+                data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Webhook Single-Pool Test Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: SINGLE_VARIANT_ID },
             });
             singlePoolProgramId = program.id;
 

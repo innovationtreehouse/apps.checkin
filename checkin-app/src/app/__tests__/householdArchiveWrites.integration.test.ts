@@ -77,7 +77,7 @@ async function archivedHousehold() {
 async function program() {
     const now = new Date();
     const p = await prisma.program.create({
-        data: { ...fixtureProgramName(`Program ${TAG}`), startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), enrollmentStatus: 'OPEN' },
+        data: { ...fixtureProgramName(`Program ${TAG}`), startAt: now, endAt: new Date(now.getTime() + 30 * 86400000), appliesToYear: now.getUTCFullYear(), enrollmentStatus: 'OPEN', leadMentorId: boardId },
     });
     programIds.push(p.id);
     return p;

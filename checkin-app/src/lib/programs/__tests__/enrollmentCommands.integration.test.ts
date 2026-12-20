@@ -41,7 +41,7 @@ describe('enroll and re-enroll commands', () => {
         householdIds.push(person.householdId, actor.householdId);
         const mkProgram = async (name: string, priceCents: number | null) => (await prisma.program.create({
             data: {
-                appliesToYear: 2099, startAt: new Date('2099-01-01'), endAt: new Date('2099-12-31'), enrollmentStatus: 'OPEN',
+                leadMentorId: actorId, appliesToYear: 2099, startAt: new Date('2099-01-01'), endAt: new Date('2099-12-31'), enrollmentStatus: 'OPEN',
                 ...fixtureProgramName(`${TAG} ${name}`), orgMemberPriceCents: priceCents, nonOrgMemberPriceCents: priceCents,
             },
         })).id;

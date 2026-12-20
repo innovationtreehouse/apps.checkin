@@ -68,6 +68,7 @@ describe('capacity and phase are judged under the Program lock', () => {
                 appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'),
                 ...fixtureProgramName(`${TAG} program`), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'),
                 maxParticipants: 2,
+                leadMentorId: board.id,
                 participants: { create: { personId: seatedId, status: 'ACTIVE' } },
             },
         })).id;

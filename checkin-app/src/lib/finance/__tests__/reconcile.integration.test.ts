@@ -167,8 +167,9 @@ async function makeProgramEnrollment(opts: {
         await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: opts.membership } });
     }
     const variantId = `variant-prg-${opts.email}`;
+    const leader = await fixtureClient.person.create({ data: { name: `Leader ${opts.email}`, household: { create: { name: `HH ${TAG} leader ${opts.email}` } } } });
     const program = await prisma.program.create({
-        data: { appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG} ${opts.email}`), startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
+        data: { leadMentorId: leader.id, appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG} ${opts.email}`), startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
     });
     await fixtureClient.programParticipant.create({
         data: { programId: program.id, personId: person.id, status: opts.status, shopifyOrderId: opts.shopifyOrderId ?? null },

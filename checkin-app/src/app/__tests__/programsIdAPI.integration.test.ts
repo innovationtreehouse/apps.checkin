@@ -572,7 +572,7 @@ describe('Individual Program API Integration Tests', () => {
             });
 
             const pastBoundaryProgram = await prisma.program.create({
-                data: { appliesToYear: boundary.getUTCFullYear(), offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), ...fixtureProgramName('Past Boundary Prog ID API Test'), phase: 'UPCOMING', endAt: new Date(boundary.getTime() + 10 * DAY_MS) },
+                data: { leadMentorId: leadId, appliesToYear: boundary.getUTCFullYear(), offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), ...fixtureProgramName('Past Boundary Prog ID API Test'), phase: 'UPCOMING', endAt: new Date(boundary.getTime() + 10 * DAY_MS) },
             });
             pastBoundaryProgramId = pastBoundaryProgram.id;
         });
@@ -611,7 +611,7 @@ describe('Individual Program API Integration Tests', () => {
         it('prices a program by its stated membership year, not its end date, and returns the year', async () => {
             const statedYear = boundary.getUTCFullYear() - 1;
             const stated = await prisma.program.create({
-                data: { appliesToYear: statedYear, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), ...fixtureProgramName('Stated Year Prog ID API Test'), phase: 'UPCOMING', endAt: new Date(boundary.getTime() + 10 * DAY_MS) },
+                data: { leadMentorId: leadId, appliesToYear: statedYear, offSaleAt: new Date('2999-01-01'), startAt: new Date('2026-01-01'), ...fixtureProgramName('Stated Year Prog ID API Test'), phase: 'UPCOMING', endAt: new Date(boundary.getTime() + 10 * DAY_MS) },
             });
             try {
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: memberId } });
@@ -859,7 +859,6 @@ describe('Individual Program API Integration Tests', () => {
 
     // ── Validation guards (consolidated from the former publish/ and settings/ routes) ──
     describe('PATCH /api/programs/[id] — validation guards', () => {
-        let noLeadProgramId: number;
         let noEventsProgramId: number;
         let finishedProgramId: number;
         let validPublishProgramId: number;
@@ -870,17 +869,6 @@ describe('Individual Program API Integration Tests', () => {
                 data: { email: 'newlead-prog-id-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
             });
             newLeadId = newLead.id;
-
-            const noLeadProgram = await prisma.program.create({
-                data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'),
-                    ...fixtureProgramName('No Lead Prog ID API Test'),
-                    phase: 'PLANNING',
-                    startAt: new Date('2026-01-01'),
-                    endAt: new Date('2026-12-31'),
-                    events: { create: { name: 'No Lead Event', startAt: new Date(Date.now() + 86400000), endAt: new Date(Date.now() + 90000000) } }
-                }
-            });
-            noLeadProgramId = noLeadProgram.id;
 
             const noEventsProgram = await prisma.program.create({
                 data: { appliesToYear: 2026, offSaleAt: new Date('2999-01-01'), ...fixtureProgramName('No Events Prog ID API Test'), phase: 'PLANNING', startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: leadId }
@@ -914,7 +902,7 @@ describe('Individual Program API Integration Tests', () => {
         });
 
         afterAll(async () => {
-            const ids = [noLeadProgramId, noEventsProgramId, finishedProgramId, validPublishProgramId].filter(Boolean);
+            const ids = [noEventsProgramId, finishedProgramId, validPublishProgramId].filter(Boolean);
             await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: ids } } });
             await prisma.event.deleteMany({ where: { programId: { in: ids } } });
             await prisma.program.deleteMany({ where: { id: { in: ids } } });
@@ -923,19 +911,6 @@ describe('Individual Program API Integration Tests', () => {
         });
 
         // ── Publish guards ──
-        it('rejects publishing without a lead mentor (400)', async () => {
-            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
-
-            const req = new Request(`http://localhost:4000/api/programs/${noLeadProgramId}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ phase: 'UPCOMING', enrollmentStatus: 'OPEN' })
-            });
-            const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(noLeadProgramId) as unknown as never);
-            expect(res.status).toBe(400);
-            const data = await res.json();
-            expect(data.error).toBe('Cannot publish a program without a Program Leader assigned');
-        });
-
         it('rejects publishing without scheduled events (400)', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
 

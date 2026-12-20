@@ -25,7 +25,7 @@ type ParticipantOption = {
 type CopySourceProgram = {
   id: number;
   name: string;
-  leadMentorId: number | null;
+  leadMentorId: number;
   leadMentor: { name: string | null; email: string } | null;
   minAge: number | null;
   maxAge: number | null;
@@ -62,7 +62,7 @@ function copyValues(source: CopySourceProgram): FormValues {
     maxParticipants: source.maxParticipants == null ? "" : String(source.maxParticipants),
     orgMemberOnly: source.orgMemberOnly,
     publiclyVisible: source.publiclyVisible,
-    leadMentorId: source.leadMentorId == null ? "" : String(source.leadMentorId),
+    leadMentorId: String(source.leadMentorId),
   };
 }
 

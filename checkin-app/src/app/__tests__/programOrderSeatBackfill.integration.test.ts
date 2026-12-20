@@ -42,7 +42,7 @@ describe('ProgramOrderSeat backfill', () => {
     beforeAll(async () => {
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
         programId = (await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 10 },
+            data: { leadMentorId: (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, householdId } })).id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 10 },
         })).id;
         keeper = await person('keeper');
         held = await person('held');

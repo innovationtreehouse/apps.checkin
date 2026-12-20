@@ -98,7 +98,7 @@ describe('compliance report library', () => {
         id.unchecked = await makePerson('unchecked', programHh.householdId);
         id.noDob = await makePerson('nodob', programHh.householdId, { dateOfBirth: null });
         id.checked = await makePerson('checked', programHh.householdId, { lastBackgroundCheck: FRESH_CHECK });
-        const program = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} program`) } });
+        const program = await prisma.program.create({ data: { leadMentorId: id.checked, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} program`) } });
         id.program = program.id;
         for (const personId of [id.unchecked, id.noDob, id.checked]) await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
 

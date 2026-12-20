@@ -21,6 +21,7 @@ import type { Person } from '@/generated/prisma/client';
 import { orgToday } from '@/lib/appSettings';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 
 /** A scan service's outcome as the kiosk receives it. */
 const wire = async (outcome: Promise<ScanOutcome>) => toResponse(await outcome, { signedRequest: true });
@@ -34,6 +35,10 @@ const HOUR = 60 * 60 * 1000;
 const CLEARED = new Date('2026-06-01');
 /** A recheck policy under which CLEARED stays valid for years. */
 const POLICY = { bgRecheckMonths: 120, orgMembershipYearBoundary: new Date('2000-08-01') };
+
+let programLeaderId: number;
+beforeAll(async () => { programLeaderId = await createFixtureLeader(fixtureClient, 'Supervision Leader'); });
+afterAll(() => deleteFixtureLeader(fixtureClient, programLeaderId));
 
 describe('supervising adults (integration)', () => {
     const people: Record<string, Person> = {};
@@ -106,7 +111,7 @@ describe('supervising adults (integration)', () => {
         householdIds.push(people.fay.householdId);
 
         // Meeting now: one event brackets now.
-        const byEvent = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Event Prog ${TAG}`) } });
+        const byEvent = await prisma.program.create({ data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Event Prog ${TAG}`) } });
         programIds.push(byEvent.id);
         await prisma.event.create({
             data: {
@@ -121,6 +126,7 @@ describe('supervising adults (integration)', () => {
         // Between meetings: RUNNING, its dates cover today, its only meeting is over.
         const byDates = await prisma.program.create({
             data: {
+                leadMentorId: programLeaderId,
                 appliesToYear: 2026,
                 ...fixtureProgramName(`Dates Prog ${TAG}`),
                 phase: 'RUNNING',

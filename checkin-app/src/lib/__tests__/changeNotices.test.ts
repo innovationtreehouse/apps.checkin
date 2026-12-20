@@ -46,12 +46,6 @@ describe('enqueueLeaderChange', () => {
         expect(rows[1].html).not.toContain('/program-ops/programs/42');
     });
 
-    it('writes only the new leader when the program had none', async () => {
-        const { tx, rows } = fakeTx(people);
-        await enqueueLeaderChange(tx, program, null, 9, 55);
-        expect(rows.map((r) => r.recipient)).toEqual(['new@b.com']);
-    });
-
     it('writes nothing when the leader stays the same', async () => {
         const { tx, rows } = fakeTx(people);
         expect(await enqueueLeaderChange(tx, program, 7, 7, 55)).toEqual([]);
@@ -67,12 +61,6 @@ describe('enqueueNewProgramLeader', () => {
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({ recipient: 'new@b.com', subject: 'Your Innovation Treehouse Program has been Created!', idempotencyKey: 'program-created:42' });
         expect(rows[0].html).toContain('/program-ops/programs/42');
-    });
-
-    it('writes nothing for a program with no leader', async () => {
-        const { tx, rows } = fakeTx(people);
-        expect(await enqueueNewProgramLeader(tx, { id: 42, name: 'FLL Team A', leadMentorId: null })).toEqual([]);
-        expect(rows).toEqual([]);
     });
 });
 
