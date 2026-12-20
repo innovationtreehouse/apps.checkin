@@ -123,3 +123,21 @@ test('a checkout that reports closes its could-not-run', () => {
     });
     assert.deepEqual(kinds(actions), [`close ${couldNotRunTitle(CHECKOUT)}`]);
 });
+
+test('a checkout that ran no test opens no No sample issue for its IDs', () => {
+    const reg = parseRegister(
+        [
+            '| SHOP-01 | Version served as itself. | `client.ts` | `canary.shopify-live.ts` |',
+            '| SHOP-14 | Checkout takes stock. | `route.ts` | `checkout.shopify-checkout.ts` |',
+        ].join('\n'),
+    );
+    const only01 = report(['[SHOP-01] a', 'passed']);
+    const vendors = (checkoutRan) => ({
+        shopify: { result: 'success', report: only01, previous: [only01, only01], checkoutRan },
+        [CHECKOUT]: { result: 'success', report: null, previous: [] },
+    });
+    const held = plan({ register: reg, run, open: new Map(), vendors: vendors(false) });
+    assert.deepEqual(kinds(held), [`create ${couldNotRunTitle(CHECKOUT)}`]);
+    const ran = plan({ register: reg, run, open: new Map(), vendors: vendors(true) });
+    assert.deepEqual(kinds(ran), [`create ${couldNotRunTitle(CHECKOUT)}`, `create ${failingTitle('SHOP-14')}`].sort());
+});

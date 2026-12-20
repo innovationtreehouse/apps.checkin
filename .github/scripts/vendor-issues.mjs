@@ -16,18 +16,20 @@ export const LABEL = 'vendor-assumption';
 export const VENDOR_BY_PREFIX = { SHOP: 'shopify', QBO: 'quickbooks', GMAIL: 'gmail', GWS: 'workspace' };
 const TITLE_ID = /^\[([A-Z]+-\d+)\] /;
 const FILE_CHECK = /^`[^`/]+`(, `[^`/]+`)*$/;
+const CHECKOUT_FILE = /\.shopify-checkout\.ts`/;
 
 export const failingTitle = (id) => `Vendor assumption failing: ${id}`;
 export const couldNotRunTitle = (vendor) => `Vendor checks could not run: ${vendor}`;
 export const vendorOf = (id) => VENDOR_BY_PREFIX[id.split('-')[0]];
 
-/** Register rows: id → { assumption, live }, where live means the Check names files. */
+/** Register rows: id → { assumption, live, checkout }: live when the Check names files, checkout when one is the checkout spec. */
 export function parseRegister(markdown) {
     const rows = new Map();
     for (const line of markdown.split('\n')) {
         if (!/^\|\s*[A-Z]+-\d+\s*\|/.test(line)) continue;
         const cells = line.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
-        rows.set(cells[0], { assumption: cells[1], live: FILE_CHECK.test(cells[cells.length - 1]) });
+        const check = cells[cells.length - 1];
+        rows.set(cells[0], { assumption: cells[1], live: FILE_CHECK.test(check), checkout: CHECKOUT_FILE.test(check) });
     }
     return rows;
 }
@@ -77,7 +79,9 @@ export function mergeReports(report, checkoutReport) {
 
 /**
  * The issue actions for one run. `vendors` maps vendor → { result, report,
- * previous: [report|null, report|null] }; `open` maps open issue title → number.
+ * previous: [report|null, report|null], checkoutRan? }; `open` maps open issue
+ * title → number. checkoutRan false holds back No sample for the checkout's IDs,
+ * which its own could-not-run already covers.
  * Each action is { kind: 'comment'|'create'|'close', title, body }.
  */
 export function plan({ register, vendors, open, run }) {
@@ -89,7 +93,7 @@ export function plan({ register, vendors, open, run }) {
         if (open.has(title)) actions.push({ kind: 'close', title, body });
     };
 
-    for (const [vendor, { result, report, previous }] of Object.entries(vendors)) {
+    for (const [vendor, { result, report, previous, checkoutRan = true }] of Object.entries(vendors)) {
         const ownIds = [...register.keys()].filter((id) => vendorOf(id) === vendor);
 
         if (result === 'skipped') {
@@ -111,7 +115,7 @@ export function plan({ register, vendors, open, run }) {
         const now = resultsById(report);
         const before = previous.map((r) => (r ? resultsById(r) : null));
         for (const id of ownIds) {
-            const { assumption, live } = register.get(id);
+            const { assumption, live, checkout } = register.get(id);
             const res = now.get(id);
             const head = `**${id}**: ${assumption}`;
             if (res?.failed.length) {
@@ -119,7 +123,7 @@ export function plan({ register, vendors, open, run }) {
                 touch(failingTitle(id), `${head}\n\nFailing tests:\n${titles}\n\n${where}`);
             } else if (res) {
                 resolve(failingTitle(id), `The ${id} check passes again.\n\n${where}`);
-            } else if (live && before.length === 2 && before.every((b) => b && !b.has(id))) {
+            } else if (live && !(checkout && !checkoutRan) && before.length === 2 && before.every((b) => b && !b.has(id))) {
                 touch(
                     failingTitle(id),
                     `${head}\n\nNo sample: no test carrying ${id} passed or failed in this run or the two before it.\n\n${where}`,
@@ -165,7 +169,7 @@ function main() {
     const vendors = {};
     for (const [vendor, { result }] of Object.entries(needs)) {
         const { report, checkout } = readReports(join(env.REPORTS_DIR, `vendor-report-${vendor}`));
-        vendors[vendor] = { result, report, previous: report ? previousReports(vendor, env.RUN_ID) : [] };
+        vendors[vendor] = { result, report, previous: report ? previousReports(vendor, env.RUN_ID) : [], checkoutRan: checkout !== null };
         // A shopify job that wrote no report already opens its own could-not-run.
         if (vendor === 'shopify' && (report || result === 'skipped')) {
             vendors[CHECKOUT] = { result, report: checkout, previous: [] };

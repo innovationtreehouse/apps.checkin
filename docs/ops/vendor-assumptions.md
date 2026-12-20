@@ -304,7 +304,8 @@ way the nightly browser-test job does.
   suite's. When the suite reported but the checkout ran no test (its guard or
   password check refused, Chromium failed to install, or a bot challenge skipped
   it), the script opens or updates `Vendor checks could not run: shopify-checkout`,
-  closed by the next run in which the checkout reports.
+  closed by the next run in which the checkout reports. Such a run counts
+  toward No sample for none of the checkout's IDs.
 - **No sample.** The script reads the previous two runs' reports (artifacts are
   kept 90 days); an ID with "no sample" in all three opens its issue with that
   reason.

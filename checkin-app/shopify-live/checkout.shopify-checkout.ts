@@ -133,10 +133,15 @@ test.describe("live: Bogus-gateway checkout on the dev store", () => {
     let inventoryItemId: number;
     let before: number;
     let order: CheckoutOrder | null = null;
+    const startedAt = new Date(Date.now() - 60_000).toISOString();
+    const findOrder = async () =>
+        orderForProduct(
+            (await admin<{ orders: CheckoutOrder[] }>("GET", `orders.json?status=any&created_at_min=${encodeURIComponent(startedAt)}&limit=50`)).orders,
+            productId,
+        );
 
     test.beforeAll(async ({ browser }) => {
         test.setTimeout(300_000);
-        const startedAt = new Date(Date.now() - 60_000).toISOString();
 
         // Created as lib/shopify/products.ts creates a program's product.
         const { product } = await admin<{ product: { id: number; variants: { id: number; inventory_item_id: number }[] } }>(
@@ -172,16 +177,13 @@ test.describe("live: Bogus-gateway checkout on the dev store", () => {
             await page.close();
         }
 
-        const findOrder = async () =>
-            orderForProduct(
-                (await admin<{ orders: CheckoutOrder[] }>("GET", `orders.json?status=any&created_at_min=${encodeURIComponent(startedAt)}&limit=50`)).orders,
-                productId,
-            );
         order = await poll(findOrder, (o) => o !== null);
         if (!order) throw new Error("the checkout finished but no order holds the product");
     });
 
     test.afterAll(async () => {
+        // A checkout that stopped after paying still placed an order.
+        if (!order && productId) order = await findOrder().catch(() => null);
         if (order) {
             await admin("POST", `orders/${order.id}/cancel.json`, {}).catch((e) => console.error("cleanup: cancel order", order?.id, e));
             await admin("DELETE", `orders/${order.id}.json`).catch((e) => console.error("cleanup: delete order", order?.id, e));
