@@ -112,7 +112,6 @@ const ORACLES = [
     'trusted-adult-conflicts-strip.test.ts',
     'trusted-adult-queue-strip.test.ts',
     'unconfirmed-stock-strip.test.ts',
-    'visit-force-close-token-strip.test.ts',
     'visit-household-lead-scope.test.ts',
     'visit-program-scope.test.ts',
     'volunteer-roster-strip.test.ts',

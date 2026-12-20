@@ -1973,24 +1973,18 @@ model Visit {
   /// @sensitivity:internal
   deletedById       Int?
 
-  /// When the kiosk last showed this keyholder the "others are still here"
-  /// force-close warning. Audit stamp only — the confirm is the token below.
+  /// Unused force-close columns: nothing reads or writes them, and @ignore keeps
+  /// them out of the client until the columns are dropped.
   /// @sensitivity:internal
-  forceCloseWarnedAt DateTime?
-
-  /// Force-close confirm token a kiosk once echoed back; whoever holds one
-  /// could close the building, so it never leaves the server.
+  forceCloseWarnedAt DateTime? @ignore
   /// @sensitivity:secret
-  forceCloseToken   String?
-  /// Who was shown the web close choice the token answers; a web confirm from
-  /// anyone else fails as if the token did not match. Null for a kiosk token.
+  forceCloseToken   String?   @ignore
   /// @sensitivity:internal
-  forceCloseActorId Int?
+  forceCloseActorId Int?      @ignore
 
   /// When the kiosk last showed this person the "the room drops below two
-  /// supervising adults" warning. Its own stamp, not forceCloseWarnedAt:
-  /// the keyholder close-guard is a separate interrupt that can be pending at the
-  /// same time.
+  /// supervising adults" warning. Its own stamp: the keyholder close-guard is a
+  /// separate interrupt that can be pending at the same time.
   /// @sensitivity:internal
   supervisionWarnedAt DateTime?
 
