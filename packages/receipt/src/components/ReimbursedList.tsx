@@ -1,9 +1,9 @@
 "use client";
 import { Alert, Table, Text } from "@mantine/core";
-import { latestOutcome, useLoad, type PurchaseOutcomeView } from "./api";
+import { latestOutcome, receiptStateLabel, useLoad, type PurchaseOutcomeView } from "./api";
 import { formatCents } from "@checkin/money";
 
-/** A reimbursement naming the caller that someone else uploaded, once finance has settled its receipt. */
+/** A reimbursement naming the caller that someone else uploaded, at any stage. */
 export interface ReimbursedRow {
   id: string;
   state: string;
@@ -17,6 +17,7 @@ export interface ReimbursedRow {
 
 function status(r: ReimbursedRow): { text: string; color?: string } {
   if (r.state === "rejected") return { text: `Rejected: ${r.rejectionReason ?? "no reason was recorded"}`, color: "red" };
+  if (r.state !== "receipt_finalized") return { text: receiptStateLabel(r) };
   const step = latestOutcome(r.purchaseOutcome);
   if (!step) return { text: "Receipt finalized" };
   const notes = step.notes.length ? `: ${step.notes.join("; ")}` : "";
@@ -24,12 +25,12 @@ function status(r: ReimbursedRow): { text: string; color?: string } {
 }
 
 function paid(r: ReimbursedRow): string {
-  if (r.state === "rejected") return "—";
+  if (r.state === "rejected" || r.state === "discarded") return "—";
   if (r.reimbursement.paidOn) return `Paid on ${r.reimbursement.paidOn}`;
   return r.reimbursement.statusUnavailable ? "Payment status unavailable" : "Not yet paid";
 }
 
-/** Reimbursements someone else uploaded for the caller: what finance and the approvers did with each. */
+/** Reimbursements someone else uploaded for the caller, read only: where each stands, and what finance and the approvers did with it. */
 export default function ReimbursedList() {
   const rows = useLoad<ReimbursedRow[]>("/reimbursements");
   if (rows.error) return <Alert color="red">{rows.error}</Alert>;
