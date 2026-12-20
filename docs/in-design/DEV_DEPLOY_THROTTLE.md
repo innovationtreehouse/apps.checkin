@@ -35,11 +35,12 @@ the CI minutes each merge costs.
 |---|---|---|
 | PR authors | A merge can take up to one window (plus the 15-minute deploy) to reach dev, instead of about 15 minutes. The `deploy-now` label, added before merge, deploys at once. The comment on the PR names the deploy that shipped it and the other PRs that went with it. | The deploy itself: building the image, migrating the database, rolling out the service, deploying s-read. |
 | Anyone debugging dev | A broken deploy may hold several PRs; its comment lists all of them. Finding the PR at fault means reading that list, not looking at one commit. | Every deploy still runs to completion; none is cancelled partway. |
-| CI cost | A merge that went through the queue costs one full CI run, not two. The second run becomes a check of about a minute that confirms the queue already passed this commit. | PR checks and merge-queue checks are unchanged. Required status checks are unchanged. |
+| CI cost | A merge that went through the queue costs one full CI run, not two. The second run becomes a check of about a minute that confirms the queue already passed this commit. | What PR checks and merge-queue checks run, and the required status checks. PR runs restore their npm and Jest caches from `main`, and only a full push run saves them there; section 1 keeps those caches fresh. |
 | Deploy cost | Fewer deploys in busy periods. A small job now starts at every window boundary and stops in seconds when there is nothing new. | — |
 
-Cost of the change: edits to two workflow files (CI and Deploy dev). No app
-code, no infrastructure, no change to the protection on `main`.
+Cost of the change: edits to three workflow files (CI, Deploy dev, and the
+dev database rebuild). No app code, no infrastructure, no change to the
+protection on `main`.
 
 This answers D18 in the developer discussions doc ("CI runs the full pipeline
 twice on every merge"). The owner combined D18 with this proposal on 2026-12-19.
@@ -71,6 +72,8 @@ SHA equals the pushed SHA.
   minute.
 - **Not found:** the commit reached `main` some other way. CI runs in full, as
   it does today.
+- **Found, but the commit changes `package-lock.json`:** CI runs in full anyway.
+  See "Caches" below.
 
 This keeps the push run as the signal Deploy dev listens for, so Deploy dev needs
 no new way to find out a commit passed. A push run is green only if the commit
@@ -81,6 +84,19 @@ then never be tested, and Deploy dev would have no event to start from. The
 protection on `main` makes such a push rare (required checks, applied to admins
 too, no force pushes), but the skip check is what lets the design rely on that
 rather than assume it.
+
+**Caches.** PR runs restore their npm and Jest caches from `main`. A cache the
+merge queue saves stays on the queue's temporary branch, so only a full push
+run on `main` saves the caches PR runs read. On the skip path those steps do
+not run.
+
+Both caches are keyed on the lockfile. Between lockfile changes, a skipped push
+run costs little. The npm cache is unchanged. The Jest cache key also carries
+the commit, so PR runs fall back to the newest cache with the same lockfile. That
+cache is somewhat older, but still warm. A merge that changes the lockfile would
+leave PR runs with no cache to restore until the next full push run. So such a
+merge always gets the full push run: lockfile changes are rare, and that run
+saves fresh caches under the new key.
 
 ### 2. Deploy dev: one queue, deploy the newest green commit
 
@@ -116,23 +132,25 @@ shouldn't. Its inputs:
 
 Rules, in order:
 
-1. Target equals live: stop. Nothing new.
-2. The run came from `workflow_dispatch`: deploy.
-3. Any PR between live and target carries the `deploy-now` label: deploy.
-4. The run came from the schedule: deploy.
-5. The run came from CI and the live deploy started a full window ago or more:
+1. A dev database rebuild is running: stop. The first scheduled run after it
+   finishes deploys `main` (rule 5).
+2. Target equals live: stop. Nothing new.
+3. The run came from `workflow_dispatch`: deploy.
+4. Any PR between live and target carries the `deploy-now` label: deploy.
+5. The run came from the schedule: deploy.
+6. The run came from CI and the live deploy started a full window ago or more:
    deploy. This is the first merge after a quiet spell.
-6. Otherwise stop. The next scheduled run will deploy it.
+7. Otherwise stop. The next scheduled run will deploy it.
 
 Worked example, a burst of 10 with a 30-minute window and dev quiet since 09:00:
 
 | Time | Event | Gate | Result |
 |---|---|---|---|
-| 10:02 | PRs 1–5 land; push CI passes for each | Rule 5 for the first: last deploy started 62 minutes ago | Deploy starts, shipping PR 1 and any of 2–5 whose push CI has already passed |
+| 10:02 | PRs 1–5 land; push CI passes for each | Rule 6 for the first: last deploy started 62 minutes ago | Deploy starts, shipping PR 1 and any of 2–5 whose push CI has already passed |
 | 10:03 | Runs for 2–5 | Each waits, then replaces the one before | One waiting run |
 | 10:14 | PRs 6–10 land | Their runs replace the waiting one | One waiting run |
-| 10:17 | First deploy finishes | Waiting run starts: target is PR 10, last deploy started 15 minutes ago, rule 6 | Stops |
-| 10:37 | Scheduled run | Rule 4 | Deploys PR 10's commit, shipping everything not yet on dev |
+| 10:17 | First deploy finishes | Waiting run starts: target is PR 10, last deploy started 15 minutes ago, rule 7 | Stops |
+| 10:37 | Scheduled run | Rule 5 | Deploys PR 10's commit, shipping everything not yet on dev |
 
 PR 10 reached dev 23 minutes after it merged, and dev ran two deploys instead of
 ten.
@@ -140,7 +158,9 @@ ten.
 **The deploy itself**
 
 Unchanged, except that it checks out and builds the target commit the gate
-picked instead of `workflow_run.head_sha`.
+picked instead of `workflow_run.head_sha`. The gate passes that commit as a job
+output. The s-read job also reads `workflow_run.head_sha` today, which is empty
+on a scheduled or manual run, so it takes the same output.
 
 **The comment on each PR**
 
@@ -160,8 +180,13 @@ still waits for a deploy that is already running, up to about 15 minutes.
 - The nightly browser e2e run reads `main` on its own schedule and is not
   affected.
 - Staging and prod deploys run CI through `workflow_call` and are not affected.
-- The dev database rebuild has its own concurrency group. It can still run
-  during a deploy, as it can today.
+- The dev database rebuild has its own concurrency group. Today its summary
+  tells the operator to hold merges while it runs. Under this design that is no
+  longer enough: a commit merged before the hold can deploy at the next
+  scheduled run and migrate mid-rebuild. The gate's rule 1 stops any deploy
+  while a rebuild runs. The rebuild's summary changes to say so, and drops
+  "then re-run Deploy dev", because the next scheduled run deploys `main`. A
+  deploy already running when the rebuild starts is not covered, as today.
 
 ## Open questions
 
@@ -178,7 +203,7 @@ this workflow.
 
 Example: a deploy is rolled back by hand to commit `f7e5fab`. ECS reports
 `f7e5fab`, and the next run redeploys `main`. The last green run still reports
-`9afc595`, which equals the target, so the gate stops (rule 1) and dev stays on
+`9afc595`, which equals the target, so the gate stops (rule 2) and dev stays on
 the rolled-back commit until the next merge.
 
 **Q3. A failed deploy.** Proposed: no special case. Live stays at the last good
@@ -193,7 +218,7 @@ The change is workflow YAML; CI has no test harness for workflows. Checking it:
 
 - The gate's decision is a shell script with its inputs passed in (target, live,
   live start time, event, labels). It gets a self-check script that runs the
-  six rules against the burst example above and against each Q2 and Q3 case,
+  seven rules against the burst example above and against each Q2 and Q3 case,
   run in CI.
 - After merge: watch the first burst on dev and compare the deploy comments
   against the merged PRs.
