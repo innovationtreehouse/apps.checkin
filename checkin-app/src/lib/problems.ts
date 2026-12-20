@@ -499,7 +499,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[
             logger.error("[problems] could not read the previous nightly run; counting failed emails over the last day:", err);
             return null;
         });
-        // A finished run's email already went tonight; a retry sends one only for lines of its own.
+        // A finished run's email already went tonight; a second run that night sends one only for lines of its own.
         if (previousStart && runStartedAt.getTime() - previousStart.getTime() < SAME_NIGHT_MS && tonight.length === 0) return;
         const emailWindow: EmailWindow = previousStart
             ? { from: previousStart, to: runStartedAt, label: "since the last daily email" }

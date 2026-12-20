@@ -86,8 +86,8 @@ export const GET = withCron(() => duringNightlyRun(async () => {
                     person: true
                 }
             });
-            // A retry finishes tonight's close for visits from before it; only an
-            // arrival after that close needs a close of the retry's own.
+            // A second run the same night finishes tonight's close for visits from
+            // before it; only an arrival after that close needs a close of its own.
             const beforeTonight = (visit: { arrivedAt: Date }) => sweptTonight !== null && visit.arrivedAt <= sweptTonight.closedAt;
             const close = sweptTonight && abandonedVisits.every(beforeTonight) ? sweptTonight : await tx.facilityClose.create({
                 data: { closedAt: now, closedById: null, via: "NIGHTLY_SWEEP" },

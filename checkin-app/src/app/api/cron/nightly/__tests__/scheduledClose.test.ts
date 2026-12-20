@@ -89,13 +89,13 @@ describe('nightly close departure time', () => {
     });
 });
 
-describe('a retry the same night', () => {
+describe('a second run the same night', () => {
     const FIRST_CLOSE = { id: 5, closedAt: ON_TIME };
-    const RETRY_AT = new Date(ON_TIME.getTime() + 3 * 60_000);
+    const RERUN_AT = new Date(ON_TIME.getTime() + 2 * 3_600_000);
     const visit = (id: number, arrivedAt: Date) =>
         ({ id, personId: id, arrivedAt, departedAt: null, departedVia: null, person: { email: 'm@example.com', isKeyholder: false } });
 
-    async function retry(visits: ReturnType<typeof visit>[]) {
+    async function rerun(visits: ReturnType<typeof visit>[]) {
         const tx = {
             facilityClose: { findFirst: jest.fn().mockResolvedValue(FIRST_CLOSE), create: jest.fn(({ data }: { data: { closedAt: Date } }) => Promise.resolve({ id: 6, closedAt: data.closedAt })) },
             visit: { findMany: jest.fn().mockResolvedValue(visits) },
@@ -105,7 +105,7 @@ describe('a retry the same night', () => {
         };
         jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
         jest.mocked(processVisitCheckout).mockClear();
-        jest.useFakeTimers({ now: RETRY_AT, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'queueMicrotask'] });
+        jest.useFakeTimers({ now: RERUN_AT, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'queueMicrotask'] });
         try {
             await GET(new Request('http://localhost/api/cron/nightly'));
         } finally {
@@ -121,20 +121,20 @@ describe('a retry the same night', () => {
     });
 
     it('records no close when the first run left nobody inside', async () => {
-        expect(await retry([])).toEqual({ created: 0, departures: [] });
+        expect(await rerun([])).toEqual({ created: 0, departures: [] });
     });
 
     it('departs a visit the first run left open at that run\'s close, recording no close of its own', async () => {
-        expect(await retry([visit(7, new Date('2026-12-13T16:00:00Z'))])).toEqual({
+        expect(await rerun([visit(7, new Date('2026-12-13T16:00:00Z'))])).toEqual({
             created: 0,
             departures: [[7, ON_TIME.toISOString(), 5]],
         });
     });
 
-    it('gives only an arrival after the first close a close of its own, at the retry\'s time', async () => {
-        expect(await retry([visit(7, new Date('2026-12-13T16:00:00Z')), visit(8, new Date(ON_TIME.getTime() + 60_000))])).toEqual({
+    it('gives only an arrival after the first close a close of its own, at the second run\'s time', async () => {
+        expect(await rerun([visit(7, new Date('2026-12-13T16:00:00Z')), visit(8, new Date(ON_TIME.getTime() + 60_000))])).toEqual({
             created: 1,
-            departures: [[7, ON_TIME.toISOString(), 5], [8, RETRY_AT.toISOString(), 6]],
+            departures: [[7, ON_TIME.toISOString(), 5], [8, RERUN_AT.toISOString(), 6]],
         });
     });
 });

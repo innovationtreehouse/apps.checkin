@@ -576,7 +576,7 @@ describe('facility close record and departure log (real DB)', () => {
                 await prisma.auditLog.deleteMany({ where: { tableName: 'SYSTEM_NOTIFY', timestamp: { gte: new Date(Date.now() - 60_000) } } });
             });
 
-            it('records no second close when the run is retried the same night', async () => {
+            it('records no second close when the run is run again the same night', async () => {
                 await nightlyGET(cronReq());
                 expect((await nightlyGET(cronReq())).status).toBe(200);
                 await expectOneClose('NIGHTLY_SWEEP', null, []);
@@ -594,7 +594,7 @@ describe('facility close record and departure log (real DB)', () => {
                 await prisma.auditLog.deleteMany({ where: { tableName: 'SYSTEM_NOTIFY', timestamp: { gte: new Date(Date.now() - 60_000) } } });
             });
 
-            it('gives a retry its own close when someone arrived after the first run', async () => {
+            it('gives a second run its own close when someone arrived after the first run', async () => {
                 await nightlyGET(cronReq());
                 await open(member, { arrivedAt: new Date() });
                 await nightlyGET(cronReq());

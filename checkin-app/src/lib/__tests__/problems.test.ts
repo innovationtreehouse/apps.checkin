@@ -942,9 +942,9 @@ describe("sendProblemsDigest", () => {
         expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3\nNightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)");
     });
 
-    describe("on a retry of the same night's run", () => {
+    describe("on a second run the same night", () => {
         beforeEach(() => {
-            findPreviousRun.mockResolvedValue({ startedAt: new Date(NOW.getTime() - 3 * 60_000) });
+            findPreviousRun.mockResolvedValue({ startedAt: hoursAgo(2) });
             currentPostingWarnings.mockResolvedValue([{ lane: "income", cause: "throttled", text: "QuickBooks throttled the income run 3 runs in a row." }]);
         });
 
