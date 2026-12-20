@@ -323,15 +323,17 @@ export const reconciliationService = {
     const why = reason.trim();
     if (!why) throw new ServiceError(400, "A reason is required");
 
+    const refuseHeld = async (client: Pick<typeof db, "payoutReconciliation">) => {
+      const holder = await client.payoutReconciliation.findUnique({ where: { orgId_depositId: { orgId, depositId: qbTxnId } } });
+      if (holder) throw new ServiceError(409, "Deposit backs a payout; reopen that payout first");
+    };
+    await refuseHeld(db);
     const read = await postablePayouts(db, orgId);
     const fits = await fitsPostablePayout(orgId, qbTxnId, read);
     try {
       return await db.$transaction(async (tx) => {
         await lockReconciliation(tx, orgId, true);
-        const holder = await tx.payoutReconciliation.findUnique({
-          where: { orgId_depositId: { orgId, depositId: qbTxnId } },
-        });
-        if (holder) throw new ServiceError(409, "Deposit backs a payout; reopen that payout first");
+        await refuseHeld(tx);
         if (fits) throw new ServiceError(409, "Deposit fits a payout still awaiting its deposit");
         if (versionOf(await postablePayouts(tx, orgId)) !== versionOf(read)) {
           throw new ServiceError(409, "Payouts changed while QuickBooks was read; try again");

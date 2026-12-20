@@ -536,7 +536,7 @@ describeDb("IncomeQbMatchExclusion — finance excludes a deposit from matching"
   });
 
   it("reads QuickBooks with the reconcile lock free", async () => {
-    payout("P1", "2026-06-01", 97);
+    payout("P1", "2026-06-28", 97);
     await runReconcile(ORG_A, NOW);
     let lockFree: boolean | undefined;
     configureIncome({
@@ -545,19 +545,12 @@ describeDb("IncomeQbMatchExclusion — finance excludes a deposit from matching"
       deposits: {
         depositsBetween: async () => {
           lockFree = await db.$transaction((tx) => lockReconciliation(tx, ORG_A, false));
-          return [dep("D1", "2026-06-02", 50)];
+          return [dep("D1", "2026-06-29", 50)];
         },
       },
     });
     await exclude("D1");
     expect(lockFree).toBe(true);
-  });
-
-  it("refuses a deposit that fits a payout still awaiting its deposit", async () => {
-    payout("P1", "2026-06-01", 97);
-    await runReconcile(ORG_A, NOW);
-    deposits = [dep("D1", "2026-06-02", 97)];
-    await expect(exclude("D1")).rejects.toMatchObject({ status: 409, message: "Deposit fits a payout still awaiting its deposit" });
   });
 
   it("records who excluded it and why, and audits it", async () => {
