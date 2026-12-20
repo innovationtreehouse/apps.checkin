@@ -8,6 +8,7 @@ import { isUniqueConstraintError } from "@checkin/pg-kit";
 import { db, type Db, type Tx } from "../db";
 import { isNoticeMessageId, MailMessageGone, type MailboxReader, type MailHistoryRecord, type MailMessage, type MailPart, type MailRefusal, type MailRefusalReason, type ReceiptPrincipal } from "../contract";
 import type { Prisma } from "../generated/prisma/client";
+import { ReceiptMailItemStatus } from "../generated/prisma/enums";
 import type { ReceiptState } from "@checkin/receipt-types";
 import { ACCEPTED_TYPES, checkReceiptFile, MAX_FILE_BYTES } from "../lib/file-type";
 import { deleteStoredFiles, newMailItemFileKey, newRawMailKey, readStoredFile, sha256Hex } from "../lib/fileStorage";
@@ -429,7 +430,7 @@ export { isRefusalNote, REFUSAL_NOTE_KEY };
 const sameRefusal = (a: MailRefusal) => (b: MailRefusal) => a.file === b.file && a.reason === b.reason;
 
 /** The statuses whose items keep their file in the ledger, awaiting finance or a later run. */
-export const STORED_STATUSES = ["held", "deferred"];
+export const STORED_STATUSES: ReceiptMailItemStatus[] = [ReceiptMailItemStatus.held, ReceiptMailItemStatus.deferred];
 
 /** Receipt states that wait on reading or on the sender, never on finance: what a sender's cap counts. */
 const SENDER_WAITING_STATES: ReceiptState[] = ["ocr_queued", "auto_upload", "uploaded", "ocr_failed", "validation_failed", "submitter_review"];
@@ -451,8 +452,8 @@ export async function intakeDeferred(
     item.mimeType,
     async (tx, receiptId) => {
       const claimed = await tx.receiptMailItem.updateMany({
-        where: { id: item.id, status: "deferred" },
-        data: { status: "assigned", receiptId, fileKey: null },
+        where: { id: item.id, status: ReceiptMailItemStatus.deferred },
+        data: { status: ReceiptMailItemStatus.assigned, receiptId, fileKey: null },
       });
       if (claimed.count !== 1) throw new ServiceError(409, "This mail item was already handled. Refresh and retry.");
       await onClaim?.(tx, receiptId);
@@ -648,7 +649,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
   /** The sender's mailed receipts waiting on reading or on them, and their deferred files: never held items, which wait on finance. */
   async function senderWaiting(sender: ReceiptPrincipal, address: string): Promise<number> {
     const [deferred, receipts] = await Promise.all([
-      db.receiptMailItem.count({ where: { orgId, senderAddress: address, status: "deferred" } }),
+      db.receiptMailItem.count({ where: { orgId, senderAddress: address, status: ReceiptMailItemStatus.deferred } }),
       db.receiptDetail.count({ where: { orgId, stage: { in: SENDER_WAITING_STATES }, receipt: { uploadedByUserId: sender.id, intakeSource: "email" } } }),
     ]);
     return deferred + receipts;
@@ -666,18 +667,18 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
     const waiting = await senderWaiting(sender, address);
     if (waiting < cap) return null;
     const lastTaken = await db.receiptMailItem.findFirst({
-      where: { orgId, senderAddress: address, status: { in: ["assigned", "deferred"] } },
+      where: { orgId, senderAddress: address, status: { in: [ReceiptMailItemStatus.assigned, ReceiptMailItemStatus.deferred] } },
       orderBy: { createdAt: "desc" },
       select: { createdAt: true },
     });
     const alerted = await db.receiptMailItem.count({
-      where: { orgId, senderAddress: address, status: "refused", refusal: { path: ["reason"], equals: SENDER_CAP_REASON }, ...(lastTaken && { createdAt: { gt: lastTaken.createdAt } }) },
+      where: { orgId, senderAddress: address, status: ReceiptMailItemStatus.refused, refusal: { path: ["reason"], equals: SENDER_CAP_REASON }, ...(lastTaken && { createdAt: { gt: lastTaken.createdAt } }) },
     });
     if (alerted === 0) {
       await byDeadline(deadlines.read, "the mail sender cap alert", () => ports().alerts.mailSenderCapReached({ orgId, senderAddress: address, waiting, cap }));
     }
     const refusal: MailRefusal = { file, reason: SENDER_CAP_REASON, waiting };
-    await db.receiptMailItem.create({ data: { ...item, status: "refused", refusal: { ...refusal } } });
+    await db.receiptMailItem.create({ data: { ...item, status: ReceiptMailItemStatus.refused, refusal: { ...refusal } } });
     return refusal;
   }
 
@@ -741,7 +742,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
         : refused.filter((r) => HELD_REFUSALS.has(r.reason));
       const noted = (note?.refusal ?? []) as unknown as MailRefusal[];
       const fresh = toNote.filter((r, i) => !noted.some(sameRefusal(r)) && toNote.findIndex(sameRefusal(r)) === i);
-      if (fresh.length === 0 || (note && note.status !== "held")) return;
+      if (fresh.length === 0 || (note && note.status !== ReceiptMailItemStatus.held)) return;
       const refusal = [...noted, ...fresh] as unknown as Prisma.InputJsonValue;
       if (note) {
         await db.receiptMailItem.update({ where: { id: note.id }, data: { refusal } });
@@ -757,7 +758,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
           receivedAt: new Date(Number(msg.internalDate)),
           senderAddress: address ?? "",
           dmarcVerdict: verdict,
-          status: "held",
+          status: ReceiptMailItemStatus.held,
           heldAt: new Date(),
           holdReason: sender ? ("side_copy" satisfies HoldReason) : holdReason,
           refusal,
@@ -807,7 +808,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       try {
         // An ignored file gets a discarded ledger row, so a replay skips it.
         if (!check) {
-          await db.receiptMailItem.create({ data: { ...item, status: "discarded" } });
+          await db.receiptMailItem.create({ data: { ...item, status: ReceiptMailItemStatus.discarded } });
           counts.ignored++;
           continue;
         }
@@ -824,7 +825,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
               bytes,
               check.mimeType,
               async (tx, newId) => {
-                await tx.receiptMailItem.create({ data: { ...item, status: "assigned", receiptId: newId } });
+                await tx.receiptMailItem.create({ data: { ...item, status: ReceiptMailItemStatus.assigned, receiptId: newId } });
                 await oweReply(tx);
               },
               { deadline: deadlines.read },
@@ -841,7 +842,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
           }
           chargeHold(file, bytes);
         }
-        const status = sender ? "deferred" : "held";
+        const status = sender ? ReceiptMailItemStatus.deferred : ReceiptMailItemStatus.held;
         const fileKey = newMailItemFileKey();
         await byDeadline(deadlines.read, "the file store", () => fileStore().put(fileKey, bytes, key.attachmentHash));
         try {
@@ -876,7 +877,7 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
    */
   async function retryDeferred(): Promise<void> {
     const rows = await db.receiptMailItem.findMany({
-      where: { orgId, status: "deferred" },
+      where: { orgId, status: ReceiptMailItemStatus.deferred },
       select: { id: true, senderAddress: true },
       orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
     });
@@ -887,10 +888,10 @@ async function createPass(orgId: string, cap: number, deadlines: { read: number;
       try {
         const sender = await ports().people.submitterByEmail(row.senderAddress);
         if (!sender) {
-          await db.receiptMailItem.updateMany({ where: { id: row.id, status: "deferred" }, data: { status: "held", heldAt: new Date(), holdReason: "not_a_submitter" satisfies HoldReason } });
+          await db.receiptMailItem.updateMany({ where: { id: row.id, status: ReceiptMailItemStatus.deferred }, data: { status: ReceiptMailItemStatus.held, heldAt: new Date(), holdReason: "not_a_submitter" satisfies HoldReason } });
           continue;
         }
-        const item = await db.receiptMailItem.findFirst({ where: { id: row.id, status: "deferred" }, select: { id: true, fileKey: true, mimeType: true } });
+        const item = await db.receiptMailItem.findFirst({ where: { id: row.id, status: ReceiptMailItemStatus.deferred }, select: { id: true, fileKey: true, mimeType: true } });
         if (!item?.mimeType) continue;
         const fileBlob = await readStoredFile(item.fileKey, deadlines.read);
         if (!fileBlob) {
@@ -1097,7 +1098,7 @@ async function readLeased(
       db.receiptMailMessage.findMany({ where: { orgId, gmailMessageId: { in: ids } }, select: { gmailMessageId: true, processedAt: true } }),
     ]);
     const atRisk = open.map((r) => r.gmailMessageId);
-    const unfinished = new Set([...atRisk, ...items.flatMap((r) => (r.status === "deferred" ? [r.gmailMessageId] : []))]);
+    const unfinished = new Set([...atRisk, ...items.flatMap((r) => (r.status === ReceiptMailItemStatus.deferred ? [r.gmailMessageId] : []))]);
     // A captured message still to process counts its skipped files when it is processed.
     const pending = new Set(capturedRows.flatMap((r) => (r.processedAt ? [] : [r.gmailMessageId])));
     const finishedFiles = new Map<string, number>();

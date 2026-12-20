@@ -363,9 +363,8 @@ model ReceiptMailItem {
   /// @sensitivity:pii
   /// @financeMark
   senderAddress  String    @map("sender_address")
-  // held | deferred | assigned | discarded | refused
   /// @sensitivity:internal
-  status         String    @default("held")
+  status         ReceiptMailItemStatus @default(held)
   // Why a held item was held: unverified_sender | not_a_submitter | side_copy. Null on items held before it was recorded.
   /// @sensitivity:internal
   holdReason     String?   @map("hold_reason")
@@ -398,6 +397,14 @@ model ReceiptMailItem {
   @@unique([gmailMessageId, attachmentHash])
   @@index([orgId, status])
   @@map("receipt_mail_items")
+}
+
+enum ReceiptMailItemStatus {
+  held
+  deferred
+  assigned
+  discarded
+  refused
 }
 
 // One acknowledgement owed per mailed message: to its sender, and to the person

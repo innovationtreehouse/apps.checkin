@@ -14,6 +14,7 @@ import { DAY_MS } from "../lib/limits";
 import { MAIL_WARNING_MS } from "../lib/mailWarnings";
 import { ServiceError } from "@checkin/component-kit";
 import { MAIL_MESSAGE } from "../stuckItems";
+import { ReceiptMailItemStatus } from "../generated/prisma/enums";
 
 const ITEM_FIELDS = { id: true, receivedAt: true, senderAddress: true, status: true, holdReason: true, dmarcVerdict: true, mimeType: true, receiptId: true, refusal: true } as const;
 
@@ -93,7 +94,7 @@ export const mailQueueService = {
       select: { ...ITEM_FIELDS, heldAt: true, createdAt: true },
       orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
     });
-    const items = rows.map(({ createdAt, ...i }) => ({ ...i, heldAt: i.status === "held" ? (i.heldAt ?? createdAt) : null }));
+    const items = rows.map(({ createdAt, ...i }) => ({ ...i, heldAt: i.status === ReceiptMailItemStatus.held ? (i.heldAt ?? createdAt) : null }));
     if (items.length > 0) {
       await db.receiptAuditLog.createMany({
         data: items.map((i) => ({
@@ -129,7 +130,7 @@ export const mailQueueService = {
     const input = parse(AssignSchema, rawInput);
     const item = await storedItem(id);
     const release = "release" in input;
-    if (release && item.status !== "deferred") throw new ServiceError(409, "Only a deferred mail item can be released");
+    if (release && item.status !== ReceiptMailItemStatus.deferred) throw new ServiceError(409, "Only a deferred mail item can be released");
     const remember = "remember" in input && input.remember === true;
     const rememberAlias = ports().people.rememberMailAlias;
     if (remember && item.dmarcVerdict !== ("pass" satisfies DmarcVerdict)) throw new ServiceError(409, CANNOT_REMEMBER);
@@ -150,12 +151,12 @@ export const mailQueueService = {
     if (release) {
       const receiptId = await intakeDeferred(item, assignee, { uploadLimits: false, onClaim: auditClaim });
       void readInBackground(receiptId, assignee);
-      return { ...shown, status: "assigned", receiptId };
+      return { ...shown, status: ReceiptMailItemStatus.assigned, receiptId };
     }
     const receiptId = await intakeMailedReceipt(assignee, Buffer.from(item.fileBlob), item.mimeType, async (tx, newId) => {
       const claimed = await tx.receiptMailItem.updateMany({
         where: { id, status: { in: STORED_STATUSES } },
-        data: { status: "assigned", receiptId: newId, fileKey: null },
+        data: { status: ReceiptMailItemStatus.assigned, receiptId: newId, fileKey: null },
       });
       if (claimed.count !== 1) throw new ServiceError(409, "This mail item was already handled. Refresh and retry.");
       await auditClaim(tx, newId);
@@ -167,7 +168,7 @@ export const mailQueueService = {
         : undefined,
     });
     void readInBackground(receiptId, assignee);
-    return { ...shown, status: "assigned", receiptId };
+    return { ...shown, status: ReceiptMailItemStatus.assigned, receiptId };
   },
 
   /**
@@ -179,7 +180,7 @@ export const mailQueueService = {
     await requireActor();
     const orgId = await getOrgId();
     const items = await db.receiptMailItem.findMany({
-      where: { orgId, senderAddress: address, status: "assigned", dmarcVerdict: "pass" satisfies DmarcVerdict, receiptId: { not: null } },
+      where: { orgId, senderAddress: address, status: ReceiptMailItemStatus.assigned, dmarcVerdict: "pass" satisfies DmarcVerdict, receiptId: { not: null } },
       select: { id: true, receiptId: true },
       orderBy: { id: "asc" },
     });
@@ -203,7 +204,7 @@ export const mailQueueService = {
     const { reason, ignoreFile } = parse(DiscardSchema, rawInput);
     const orgId = await getOrgId();
     const { item, fileKeys, messages } = await db.$transaction(async (tx) => {
-      const done = await tx.receiptMailItem.updateMany({ where: { id, orgId, status: { in: STORED_STATUSES } }, data: { status: "discarded" } });
+      const done = await tx.receiptMailItem.updateMany({ where: { id, orgId, status: { in: STORED_STATUSES } }, data: { status: ReceiptMailItemStatus.discarded } });
       if (done.count !== 1) throw new ServiceError(404, "Mail item not found");
       await auditItem(tx, actor, id, "mail_discarded", reason);
       const { attachmentHash, fileKey, gmailMessageId, ...item } = await tx.receiptMailItem.findUniqueOrThrow({
@@ -217,7 +218,7 @@ export const mailQueueService = {
         await addIgnored(tx, actor, attachmentHash, reason, "mail_item", String(id));
         const copies = await tx.receiptMailItem.updateManyAndReturn({
           where: { orgId, attachmentHash, status: { in: STORED_STATUSES } },
-          data: { status: "discarded" },
+          data: { status: ReceiptMailItemStatus.discarded },
           select: { id: true, fileKey: true, gmailMessageId: true },
         });
         fileKeys.push(...copies.map((c) => c.fileKey));
