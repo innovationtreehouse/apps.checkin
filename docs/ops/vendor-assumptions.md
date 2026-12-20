@@ -221,12 +221,17 @@ A Playwright spec, `checkin-app/shopify-live/checkout.shopify-checkout.ts`:
 6. Cancels and deletes the order; the janitor deletes the product.
 
 The spec never solves a bot challenge. If Shopify shows one, the spec stops and
-the job reports "could not run". The checkout is retired if, in its first four
-weekly runs, two or more end red or "could not run" for a cause in the spec or
-in Shopify's checkout pages (a changed selector, a timeout, a bot challenge)
-rather than in a vendor assumption a person confirms. Then one person runs the
-same checkout once by hand, the register records it as
-`manual: <date>, redo yearly`, and SHOP-15 and 16 become unchecked.
+the job reports "could not run". If Pay now does not reach the thank-you page,
+the error names the URL path, whether Pay now is still enabled, the visible alert
+text and the invalid fields, and the job uploads the page's aria snapshot
+(`error-context.md`) as `shopify-checkout-error-context`, kept 14 days.
+
+The checkout is retired if, in its first four weekly runs, two or more end red
+or "could not run" for a cause in the spec or in Shopify's checkout pages (a
+changed selector, a timeout, a bot challenge) rather than in a vendor assumption
+a person confirms. Then one person runs the same checkout once by hand, the
+register records it as `manual: <date>, redo yearly`, and SHOP-15 and 16 become
+unchecked.
 
 Steps 3, 5 and 6 need `write_orders` on the dev store's app; the production app
 does not get it.

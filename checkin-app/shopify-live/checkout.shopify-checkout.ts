@@ -8,7 +8,7 @@
  * report job reads it as "could not run". A refused password or a bot challenge
  * skips every test for the same reason; the spec never tries to solve a challenge.
  */
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, errors, type Locator, type Page } from "@playwright/test";
 import { assertLiveTestStore, CITEST_PREFIX } from "./guard";
 import {
     CHECKOUT_API_VERSION,
@@ -121,8 +121,47 @@ async function payWithBogus(page: Page, variantId: string): Promise<void> {
     for (const [frame, name, value] of card) {
         await page.frameLocator(`iframe[name^="${frame}"]`).locator(`input[name="${name}"]`).fill(value);
     }
-    await page.getByRole("button", { name: /pay now|complete order/i }).click();
-    await page.waitForURL(/thank[-_]you/, { timeout: 120_000 });
+    const pay = page.getByRole("button", { name: /pay now|complete order/i });
+    await pay.click();
+    try {
+        await page.waitForURL(/thank[-_]you/, { timeout: 120_000 });
+    } catch (err) {
+        if (!(err instanceof errors.TimeoutError)) throw err;
+        throw new Error(`Pay now did not reach the thank-you page in 120 s. ${await stallReport(page, pay)}`, { cause: err });
+    }
+}
+
+/** Where the checkout stopped: URL path, Pay now's state, alert text and invalid field names. Never field values. */
+async function stallReport(page: Page, pay: Locator): Promise<string> {
+    const short = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 160);
+    const alerts = (await page.getByRole("alert").filter({ visible: true }).allInnerTexts()).map(short).filter(Boolean);
+    const invalid = (
+        await Promise.all(
+            page.frames().map((frame) =>
+                frame
+                    .locator('[aria-invalid="true"]')
+                    .evaluateAll((els) =>
+                        els.map((el) => {
+                            const said = (el.getAttribute("aria-describedby") ?? "")
+                                .split(/\s+/)
+                                .map((id) => (id && document.getElementById(id)?.textContent) || "")
+                                .join(" ");
+                            return `${el.getAttribute("name") ?? el.id}${said.trim() ? `: ${said}` : ""}`;
+                        }),
+                    )
+                    .catch(() => [] as string[]),
+            ),
+        )
+    )
+        .flat()
+        .map(short);
+    const payState = (await pay.count()) ? ((await pay.first().isEnabled()) ? "enabled" : "disabled") : "gone";
+    return [
+        `Path: ${new URL(page.url()).pathname}.`,
+        `Pay now: ${payState}.`,
+        `Alerts: ${alerts.length ? alerts.slice(0, 5).join(" | ") : "none"}.`,
+        `Invalid fields: ${invalid.length ? invalid.slice(0, 8).join(" | ") : "none"}.`,
+    ].join(" ");
 }
 
 test.describe.configure({ mode: "serial" });
@@ -172,10 +211,10 @@ test.describe("live: Bogus-gateway checkout on the dev store", () => {
             await payWithBogus(page, variantId);
         } catch (err) {
             skipIfChallenged(page);
+            // Left open: Playwright writes the page's aria snapshot to error-context.md once the error is recorded.
             throw err;
-        } finally {
-            await page.close();
         }
+        await page.close();
 
         order = await poll(findOrder, (o) => o !== null);
         if (!order) throw new Error("the checkout finished but no order holds the product");
