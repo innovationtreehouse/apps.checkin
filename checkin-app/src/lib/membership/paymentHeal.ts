@@ -373,33 +373,38 @@ async function healApplication(tx: TxClient, id: number, now: Date): Promise<Pri
 }
 
 /** A payment row as the link of an unlinked pair reads it. */
-export type LinkablePayment = Pick<PaymentRow, "id" | "kind" | "paying" | "planRequestId" | "refundSource">;
+export type LinkablePayment = Pick<PaymentRow, "id" | "kind" | "paying" | "planRequestId" | "refundSource" | "membershipYear">;
+
+/** An approved plan request as the link of an unlinked pair reads it. */
+export type LinkableRequest = { id: number; year: number };
 
 /**
  * The certified payment and approved request to link on one application: its only
  * certified payment with no request, while paying and unrefunded, and its only approved
- * request no payment row names. Null for any other shape.
+ * request no payment row names, when the request is for the year the payment bought.
+ * Null for any other shape.
  */
 export function unlinkedPair(
-    payments: readonly LinkablePayment[], approvedIds: readonly number[], namedIds: ReadonlySet<number>,
+    payments: readonly LinkablePayment[], approved: readonly LinkableRequest[], namedIds: ReadonlySet<number>,
 ): { paymentId: number; requestId: number } | null {
     const certified = payments.filter((p) => p.kind === "PLAN_CERTIFIED" && p.planRequestId === null);
-    const unnamed = approvedIds.filter((id) => !namedIds.has(id));
+    const unnamed = approved.filter((r) => !namedIds.has(r.id));
     if (certified.length !== 1 || unnamed.length !== 1) return null;
     const [row] = certified;
-    if (!row.paying || row.refundSource !== null) return null;
-    return { paymentId: row.id, requestId: unnamed[0] };
+    const [request] = unnamed;
+    if (!row.paying || row.refundSource !== null || row.membershipYear !== request.year) return null;
+    return { paymentId: row.id, requestId: request.id };
 }
 
 /** Links the application's unlinked pair, if it has one, and returns what it wrote. */
 async function linkUnlinkedPair(tx: TxClient, processId: number): Promise<Prisma.InputJsonObject | null> {
     const payments = await tx.membershipPayment.findMany({
         where: { processId },
-        select: { id: true, kind: true, paying: true, planRequestId: true, refundSource: true },
+        select: { id: true, kind: true, paying: true, planRequestId: true, refundSource: true, membershipYear: true },
     });
-    const approvedIds = (await tx.paymentPlanRequest.findMany({ where: { processId, outcome: "APPROVED" }, select: { id: true } })).map((r) => r.id);
-    const named = await tx.membershipPayment.findMany({ where: { planRequestId: { in: approvedIds } }, select: { planRequestId: true } });
-    const pair = unlinkedPair(payments, approvedIds, new Set(named.flatMap((p) => (p.planRequestId === null ? [] : [p.planRequestId]))));
+    const approved = await tx.paymentPlanRequest.findMany({ where: { processId, outcome: "APPROVED" }, select: { id: true, year: true } });
+    const named = await tx.membershipPayment.findMany({ where: { planRequestId: { in: approved.map((r) => r.id) } }, select: { planRequestId: true } });
+    const pair = unlinkedPair(payments, approved, new Set(named.flatMap((p) => (p.planRequestId === null ? [] : [p.planRequestId]))));
     if (pair === null) return null;
     await tx.membershipPayment.update({ where: { id: pair.paymentId }, data: { planRequestId: pair.requestId } });
     return { step: "link-plan-request", payment: pair.paymentId, request: pair.requestId };
