@@ -229,7 +229,7 @@ export const DELETE = withAuth(
             const removed = await prisma.$transaction(async (tx) => {
                 await tx.$executeRaw`SELECT pg_advisory_xact_lock(${existing.personId})`;
 
-                const current = await tx.visit.findUnique({ where: { id: visitId } });
+                const current = await tx.visit.findUnique({ where: { id: visitId }, select: VISIT_EDIT_SELECT });
                 if (!current || current.deletedAt) return null;
                 if (!current.departedAt) return "open" as const;
 
