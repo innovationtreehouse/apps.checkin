@@ -11,7 +11,7 @@ import { HOUSEHOLD_PEER_SELECT, HOUSEHOLD_PEER_WITH_EMAIL_LOCK_SELECT } from "@/
 import { householdLeadship } from "@/lib/household/leads";
 import { isEmailLocked } from "@/lib/person/emailLock";
 import { EMAIL_IN_USE_REFUSAL } from "@/lib/household/emailInUse";
-import { normalizeAdultDob } from "@/lib/person/adultDob";
+import { InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
 import { createPersonInHouseholdSelecting } from "@/lib/person/householdCommands";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { getEmailSenderIdentity } from "@/lib/emailIdentity";
@@ -179,6 +179,7 @@ export const PATCH = handler('PATCH /api/household', async ({ req, auth }) => {
         // error framed around login-time linking — do NOT attach the existing
         // account, and do NOT confirm it exists.
         if (isPrismaError(error, 'P2002')) throw badRequest(EMAIL_IN_USE_REFUSAL);
+        if (error instanceof InvalidDobError) throw badRequest(error.message);
         if (error instanceof ArchivedHouseholdError || error instanceof TreehouseHouseholdError) throw new ApiResponseError(error.status, error.message);
         throw error;
     }
