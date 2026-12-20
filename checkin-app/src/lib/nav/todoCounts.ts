@@ -1,13 +1,13 @@
 import prisma from "@/lib/prisma";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
-import type { OrgMembershipProcessStatus, TrustedAdultReviewStatus } from "@/generated/prisma/client";
+import type { OrgMembershipProcessStatus, Prisma, TrustedAdultReviewStatus } from "@/generated/prisma/client";
 import type { AuthenticatedUser } from "@/types/auth";
 import { countHouseholdsMissingValidContact } from "@/lib/emergencyContacts/service";
 import { canReviewBackgroundChecks, reviewQueueCounts } from "@/lib/membership/review";
 import { awaitingBgReview, openProcess, refundableApplication, SETTLES_ON_SIGNATURE } from "@/lib/membership/lifecycle";
 import { getLeadConflicts } from "@/lib/attendanceConflicts";
 import { pickAddress, validateAddress } from "@/lib/address";
-import { emailAddressChecks, getConfigHealth, openConfigIssues, REQUIRED_EMAIL_SELECT } from "@/lib/configHealth";
+import { emailAddressChecks, emailFromCheck, getConfigHealth, openConfigIssues, REQUIRED_EMAIL_SELECT } from "@/lib/configHealth";
 import { countUnhealthyCronJobs } from "@/lib/cronRuns";
 import { countProblems } from "@/lib/problems";
 import { postingAging } from "@/lib/finance/postingAging";
@@ -44,7 +44,8 @@ import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 // Membership process statuses the household itself must act on. Mirrors
 // IN_FLIGHT_INITIAL_STATUSES minus the reviewer/board states, plus the
-// member-driven PENDING_RENEWAL.
+// member-driven PENDING_RENEWAL. PENDING_REFUND is the board's: it counts in
+// the board's awaiting-refund total.
 const MEMBER_ACTIONABLE_MEMBERSHIP: OrgMembershipProcessStatus[] = ["INTAKE", "PENDING_EXTERNAL_ACTION", "PENDING_PAYMENT", "PENDING_RENEWAL"];
 
 // Membership statuses the board itself can act on. The board's only
@@ -111,8 +112,8 @@ export type TodoCounts = {
     // Status nav badge; the full detail lives at /api/system-status/config-health.
     // `openIssues` = failing system-config checks (e.g. Zoho e-sign unconfigured) —
     // synchronous env presence checks, see lib/configHealth.ts.
-    // `unhealthyCronJobs` = cron sweeps that have stopped running (no completed run
-    // inside CRON_STALE_AFTER_MS) OR whose latest run could not process every row.
+    // `unhealthyCronJobs` = cron sweeps that are late against their CRON_SCHEDULES
+    // entry OR whose latest run could not process every row.
     // Both mean "go look at Scheduled Jobs"; the panel says which. Computed here
     // rather than in getConfigHealth() because it needs a DB read and that function
     // is deliberately synchronous. See lib/cronRuns.ts.
@@ -482,6 +483,28 @@ export async function liveYearVariantUnset(boundary: Date | null | undefined, to
     return row ? 0 : 1;
 }
 
+/**
+ * Open applications past intake still missing a signature, or (for check
+ * reviewers) a cleared check. Leaves out unstarted renewals, BLOCKED rows (in the
+ * board's `membership` count), refund-owed rows (in `applicationsAwaitingRefund`)
+ * and check reviews (in the review queue's own pills).
+ */
+export function applicationsIncompleteWhere(reviewsChecks: boolean): Prisma.OrgMembershipProcessWhereInput {
+    return {
+        AND: [
+            openProcess.where,
+            { status: { notIn: ["INTAKE", "PENDING_RENEWAL", "BLOCKED", "PENDING_REFUND"] } },
+            { NOT: awaitingBgReview.where },
+            {
+                OR: [
+                    { kind: { not: "PERSON_BG" }, contractSignedAt: null },
+                    ...(reviewsChecks ? [{ kind: { notIn: [...SETTLES_ON_SIGNATURE] }, bgClearedAt: null }] : []),
+                ],
+            },
+        ],
+    };
+}
+
 /** Board surface: the board's own queue plus infra health. Callers gate on sysadmin or board. */
 async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoCounts, "admin" | "configHealth">>> {
     const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs, stuckProblems] = await Promise.all([
@@ -492,26 +515,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         prisma.orgMembershipProcess.count({
             where: openProcess.where,
         }),
-        // Open applications past intake still missing a signature, or (for check
-        // reviewers) a cleared check. Leaves out unstarted renewals, BLOCKED rows
-        // (in `membership`) and check reviews (in the review queue's own pills).
-        prisma.orgMembershipProcess.count({
-            where: {
-                AND: [
-                    openProcess.where,
-                    { status: { notIn: ["INTAKE", "PENDING_RENEWAL", "BLOCKED"] } },
-                    { NOT: awaitingBgReview.where },
-                    {
-                        OR: [
-                            { kind: { not: "PERSON_BG" }, contractSignedAt: null },
-                            ...(canReviewBackgroundChecks(user)
-                                ? [{ kind: { notIn: [...SETTLES_ON_SIGNATURE] }, bgClearedAt: null }]
-                                : []),
-                        ],
-                    },
-                ],
-            },
-        }),
+        prisma.orgMembershipProcess.count({ where: applicationsIncompleteWhere(canReviewBackgroundChecks(user)) }),
         // The rows the Applications page offers "Record refund" on, for denied households.
         prisma.orgMembershipProcess.count({
             where: { AND: [refundableApplication.where, { orgMembership: { status: "DENIED" } }] },
@@ -563,10 +567,10 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         (boardSettings?.orgMembershipYearBoundary ? 0 : 1);
     return {
         admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
-        // Env-var/deploy gaps and unset Settings → Email addresses (presence checks), cron sweeps that
+        // Env-var/deploy gaps and unset Settings → Email addresses and From (presence checks), cron sweeps that
         // stopped running or stopped working, and Problems stuck more than a day all fold into the
         // single red System Status pill.
-        configHealth: { openIssues: openConfigIssues([...getConfigHealth(), ...emailAddressChecks(boardSettings)]), unhealthyCronJobs, stuckProblems },
+        configHealth: { openIssues: openConfigIssues([...getConfigHealth(), ...emailAddressChecks(boardSettings), await emailFromCheck()]), unhealthyCronJobs, stuckProblems },
     };
 }
 

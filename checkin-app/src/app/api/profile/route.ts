@@ -6,7 +6,7 @@ import { withAuth } from "@/lib/auth";
 import { handler, notFound, unauthorized } from "@/security/handler";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { isYouth } from "@/lib/time";
-import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown, normalizeAdultDob } from "@/lib/person/adultDob";
+import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, InvalidDobError, leavesAgeUnknown, normalizeAdultDob } from "@/lib/person/adultDob";
 import { setsHouseholdAges } from "@/lib/household/leads";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
 import { NOTIFICATION_SETTINGS_REFUSAL, parseNotificationSettings } from "@/lib/person/notificationSettings";
@@ -114,6 +114,7 @@ export const PATCH = withAuth(
             return NextResponse.json({ profile: updatedProfile }, { status: 200 });
 
         } catch (error) {
+            if (error instanceof InvalidDobError) return apiError(error.message, 400);
             logger.error("Profile PATCH Error:", error);
             return apiError("Internal Server Error", 500);
         }

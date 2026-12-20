@@ -61,3 +61,4 @@ export { WorkflowTransitionError } from "@checkin/workflows";
 export * as routes from "./routes";
 
 export { retryStuckItem, stuckItems } from "./stuckItems";
+export { letterKey, sweepDonorLetters, type LetterState } from "./lib/donor-letters";

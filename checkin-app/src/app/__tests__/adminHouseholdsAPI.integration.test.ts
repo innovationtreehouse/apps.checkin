@@ -17,6 +17,7 @@ import { membershipYearOf } from '@/lib/programYear';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -119,7 +120,7 @@ describe('Admin Households API Integration Tests', () => {
         // Create an existing active membership for household 2
         await fixtureClient.orgMembership.create({
             data: {
-                householdId: testHousehold2Id,
+                memberSince: new Date("2026-01-01"), householdId: testHousehold2Id,
                 status: 'ACTIVE'
             }
         });
@@ -127,7 +128,7 @@ describe('Admin Households API Integration Tests', () => {
         // Enroll the household-2 member in a program so the single-household
         // (?id=) branch has an enrollment to surface for the detail view.
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Households API Test Program') }
+            data: { leadMentorId: testAdminId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Households API Test Program') }
         });
         testProgramId = program.id;
         await fixtureClient.programParticipant.create({
@@ -390,8 +391,8 @@ describe('Admin Households API Integration Tests', () => {
 
         it('refuses a certifying grant from a sysadmin who is not on the Board (403, nothing certified)', async () => {
             const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: testHousehold2Id } });
-            const renewal = await prisma.orgMembershipProcess.create({
-                data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: testMembershipYear(bgBoundary), status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date() },
+            const renewal = await fixtureClient.orgMembershipProcess.create({
+                data: { orgMembershipId: membership.id, kind: 'RENEWAL', membershipYear: testMembershipYear(bgBoundary), ...applicationTracks('RENEWAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgClearedAt: new Date() },
             });
             (getServerSession as jest.Mock).mockResolvedValue({
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }

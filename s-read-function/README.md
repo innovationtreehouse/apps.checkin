@@ -35,8 +35,7 @@ EventBridge (cron)  ─▶  handler  ─┬─ incremental sync (orders + payout
   duplicates. The `store_id` is part of the key because a Shopify GID is unique only
   within a shop, so multi-store is additive (no key migration needed). This upsert keying is
   what makes the pipeline **at-least-once-safe**: a re-invoke after a crash, or a replay,
-  re-projects the same nodes and converges (the only non-idempotent hop in the fleet is the
-  monitoring relay's SNS publish).
+  re-projects the same nodes and converges.
 - Payout ↔ order association is a stored column on each balance transaction
   (`payout_gid` + `order_gid`), not a heuristic. All cents are **signed**, so refunds
   and negative adjustments within a payout need no special handling. The incremental
@@ -70,9 +69,6 @@ Copy `.env.example` to `.env` (git-ignored) and fill it in:
 | `SHOPIFY_API_VERSION` | API version to pin; defaults to `2026-04`. |
 | `STORE_ID` | Seed used **only** by offline `inject` (defaults to `SHOPIFY_SHOP`). Real syncs ignore it and derive `store_id` from the live store's `myshopifyDomain` (recorded in the `store` registry table); a mismatch is logged as a warning. |
 | `CUTOVER_DATE` | ISO date — backfill starts here and moves forward. |
-| `MONITORING_DATABASE_URL` | Optional. Monitoring Postgres the run-freshness heartbeat is pushed to; unset = no push. |
-| `MONITORING_ENV` | **Required when `MONITORING_DATABASE_URL` is set**, no default: the heartbeat's `env`, e.g. `prod`. Must match the watchdog's `MONITORING_ENV`. If it is missing, the sync still runs, but the push is disabled and an error is logged. |
-| `SERVICE_NAME` | Heartbeat `service` (default `shopify-read`). Must match the watchdog registry entry. |
 
 **Required Admin API scopes:**
 - `read_orders` — orders, line items, money, refunds.
@@ -198,10 +194,6 @@ order status transitions (cancellation/refund), and watermark advancement.
 
 ## Operations & monitoring
 
-> Full design (signals, tiered CloudWatch-backstop + DB-enrichment, watchdog/outbox/relay,
-> fleet strategy, pricing): [MONITORING-PRD.md](MONITORING-PRD.md).
-
-
 - **No self-overlap.** The sync must never run concurrently with itself — overlapping
   runs waste API budget and can contend on the same rows. Enforced **in code** by a
   per-store Postgres advisory lock (`withAdvisoryLock` → `ConcurrentRunError`, treated as a
@@ -209,14 +201,14 @@ order status transitions (cancellation/refund), and watermark advancement.
   knob to lean on.
 - **Stale-run reaper (built in).** On startup the handler relabels `sync_run` rows
   stuck in `RUNNING` past the run deadline plus 5 minutes to `ABANDONED` (a process killed by
-  timeout/OOM) and pushes a failure heartbeat for it. It touches no watermark or data;
+  timeout/OOM). It touches no watermark or data;
   the next scheduled run self-heals via the watermark. Nothing is auto-reprojected.
-- **Primary health signal: a freshness heartbeat,** not watermark lag. Alarm on
-  `now − (latest COMPLETED sync_run.finishedAt)` exceeding a couple of cron intervals.
+- **Primary health signal: run freshness,** not watermark lag:
+  `now − (latest COMPLETED sync_run.finishedAt)` against a couple of cron intervals.
   This advances on every successful run, including empty ones, so it does **not**
   false-fire on a quiet store. (Watermark lag — `now − sync_state.lastUpdatedAtProcessed`
   — only moves when real records arrive, so use it only as a secondary per-store signal
-  where there's a known activity cadence. Rationale: [MONITORING-PRD.md](MONITORING-PRD.md) §4.1.)
+  where there's a known activity cadence.)
 
 ## Deployment
 

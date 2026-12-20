@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { QuickBooksClient } from "../client";
+import { QboRequestError, QuickBooksClient } from "../client";
+import { faultTextOf } from "../faultText";
+import { runSandboxSetup } from "../../scripts/sandboxSetupRun";
 import { CREATE_SANDBOX_LIST } from "../internal";
 import { assertSandboxSetupTarget, ensureSandboxLists, type SandboxSetupClient } from "../sandboxSetup";
 import type { QboAccount, QboClass } from "../types";
@@ -89,6 +91,130 @@ describe("ensureSandboxLists", () => {
   });
 });
 
+/** A sandbox that keeps what the setup creates, with QuickBooks' full names, so a second run sees the first run's lists. */
+function statefulClient(classes: QboClass[] = [], accounts: QboAccount[] = []) {
+  let next = 500;
+  const fullName = (rows: { Id: string; FullyQualifiedName: string }[], body: Record<string, unknown>) => {
+    const parentId = (body.ParentRef as { value: string } | undefined)?.value;
+    const parent = rows.find((r) => r.Id === parentId);
+    return parent ? `${parent.FullyQualifiedName}:${body.Name as string}` : (body.Name as string);
+  };
+  const create = vi.fn(async (entity: "Class" | "Account", body: Record<string, unknown>) => {
+    const Id = String(next++);
+    if (entity === "Class") classes.push({ Id, Name: body.Name as string, FullyQualifiedName: fullName(classes, body), Active: true });
+    else accounts.push({ Id, Name: body.Name as string, FullyQualifiedName: fullName(accounts, body), AccountType: body.AccountType as string, Active: true });
+    return { Id };
+  });
+  const query = vi.fn(async (sql: string) => {
+    const start = Number(/STARTPOSITION (\d+)/.exec(sql)?.[1] ?? 1);
+    const max = Number(/MAXRESULTS (\d+)/.exec(sql)?.[1] ?? 100);
+    return accounts.slice(start - 1, start - 1 + max);
+  });
+  const client = { classes: vi.fn(async () => [...classes]), query, [CREATE_SANDBOX_LIST]: create } as unknown as SandboxSetupClient;
+  return { client, create, query };
+}
+
+describe("ensureSandboxLists run twice", () => {
+  it("creates nothing on a second run in a row", async () => {
+    const { client } = statefulClient();
+    const first = await ensureSandboxLists(client, lists);
+    const second = await ensureSandboxLists(client, lists);
+
+    expect(first.created).toHaveLength(6);
+    expect(second.created).toEqual([]);
+    expect(second.problems).toEqual([]);
+  });
+
+  it("matches a record whose name differs in case or spacing, or that QuickBooks renamed on deactivating it", async () => {
+    const { client, create } = statefulClient(
+      [
+        { Id: "1", Name: "sponsored  programs", FullyQualifiedName: "sponsored  programs", Active: true },
+        { Id: "2", Name: "WOODWORKING", FullyQualifiedName: "sponsored  programs:WOODWORKING", Active: true },
+        { Id: "3", Name: "Shop (deleted)", FullyQualifiedName: "Shop (deleted)", Active: false },
+      ],
+      [{ Id: "9", Name: " checking ", FullyQualifiedName: " checking ", AccountType: "Bank", Active: true }],
+    );
+    const report = await ensureSandboxLists(client, { classes: lists.classes, accounts: [lists.accounts[2]] });
+
+    expect(create).not.toHaveBeenCalled();
+    expect(report.problems).toEqual(['Class "Shop" is inactive; make it active in QuickBooks']);
+    expect(report.present).toEqual(['Class "Sponsored Programs"', 'Class "Sponsored Programs:Woodworking"', 'Account "Checking"']);
+  });
+
+  it("reads every page of accounts, so an account past the first thousand is found", async () => {
+    const filler = Array.from({ length: 1000 }, (_, i): QboAccount => ({ Id: `f${i}`, Name: `Filler ${i}`, FullyQualifiedName: `Filler ${i}`, AccountType: "Expense", Active: true }));
+    const { client, create, query } = statefulClient([], [...filler, { Id: "9", Name: "Checking", FullyQualifiedName: "Checking", AccountType: "Bank", Active: true }]);
+    const report = await ensureSandboxLists(client, { classes: [], accounts: [lists.accounts[2]] });
+
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(create).not.toHaveBeenCalled();
+    expect(report.present).toEqual(['Account "Checking"']);
+  });
+
+  it("does not create a child under an inactive parent", async () => {
+    const { client, create } = statefulClient([{ Id: "1", Name: "Sponsored Programs (deleted)", FullyQualifiedName: "Sponsored Programs (deleted)", Active: false }]);
+    const report = await ensureSandboxLists(client, { classes: ["Sponsored Programs:Woodworking"], accounts: [] });
+
+    expect(create).not.toHaveBeenCalled();
+    expect(report.problems).toEqual(['Class "Sponsored Programs:Woodworking" needs its parent "Sponsored Programs"']);
+  });
+});
+
+/** QuickBooks' answer to a create it refuses for the record itself: a 400 with business-validation code 6000. */
+const refusal = () =>
+  new QboRequestError("QBO create Account failed 400 (intuit_tid=t1)", 400, "t1", ["6000"], faultTextOf([{ Message: "A business validation error has occurred", Detail: "Another account is already using this name." }]));
+
+describe("ensureSandboxLists when QuickBooks refuses a create", () => {
+  it("reports the record with Intuit's message, carries on, and creates only what is still missing next run", async () => {
+    const { client, create } = statefulClient();
+    const real = create.getMockImplementation()!;
+    create.mockImplementation(async (entity, body) => {
+      if (body.Name === "Office expenses") throw refusal();
+      return real(entity, body);
+    });
+    const first = await ensureSandboxLists(client, lists);
+
+    expect(first.problems).toEqual([
+      'Account "Office expenses" (Expense) was refused by QuickBooks (400, codes 6000): A business validation error has occurred: Another account is already using this name.',
+      'Account "Office expenses:Merchant account fees" needs its parent "Office expenses"',
+    ]);
+    expect(first.created).toContain('Account "Checking"');
+
+    create.mockImplementation(real);
+    const second = await ensureSandboxLists(client, lists);
+    expect(second.created).toEqual(['Account "Office expenses"', 'Account "Office expenses:Merchant account fees"']);
+    expect(second.problems).toEqual([]);
+  });
+
+  it("stops on a failure that is not about the record, such as an expired login", async () => {
+    const { client, create } = fakeClient([], []);
+    create.mockRejectedValueOnce(new QboRequestError("QBO create Class failed 401 (intuit_tid=t2)", 401, "t2", []));
+
+    await expect(ensureSandboxLists(client, lists)).rejects.toThrow(/401/);
+  });
+});
+
+describe("runSandboxSetup", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("prints every problem and exits non-zero when a create was refused", async () => {
+    const { client, create } = statefulClient();
+    const real = create.getMockImplementation()!;
+    create.mockImplementation(async (entity, body) => {
+      if (body.Name === "Cash") throw refusal();
+      return real(entity, body);
+    });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const code = await runSandboxSetup({ env: "sandbox", realmId: "1" }, { current: async () => "tok" }, client);
+
+    expect(code).toBe(1);
+    const printed = log.mock.calls.map(([line]) => String(line));
+    expect(printed).toContain('PROBLEM  Account "Cash" (Bank) was refused by QuickBooks (400, codes 6000): A business validation error has occurred: Another account is already using this name.');
+    expect(printed).toContain('CREATED  Account "Checking"');
+  });
+});
+
 describe("assertSandboxSetupTarget", () => {
   const realm = { env: "sandbox" as const, realmId: "4620816365" };
   const env = { QBO_SANDBOX_REALM_ALLOWED: "4620816365", QBO_CLIENT_ID: "dev-id", QBO_DEV_CLIENT_ID: "dev-id" };
@@ -105,6 +231,11 @@ describe("assertSandboxSetupTarget", () => {
   });
   it("refuses keys that are not the development keys", () => {
     expect(() => assertSandboxSetupTarget(realm, { ...env, QBO_CLIENT_ID: "prod-id" })).toThrow(/development keys/);
+  });
+  it("checks the keys a refresher token came from in place of QBO_CLIENT_ID", () => {
+    const dev = { ...env, QBO_CLIENT_ID: undefined };
+    expect(() => assertSandboxSetupTarget(realm, dev, "dev-id")).not.toThrow();
+    expect(() => assertSandboxSetupTarget(realm, dev, "prod-id")).toThrow(/development keys/);
   });
   it("refuses CHECKIN_ENV=prod", () => {
     expect(() => assertSandboxSetupTarget(realm, { ...env, CHECKIN_ENV: "prod" })).toThrow(/CHECKIN_ENV=prod/);

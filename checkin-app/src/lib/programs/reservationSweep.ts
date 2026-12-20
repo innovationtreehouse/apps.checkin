@@ -239,8 +239,7 @@ export async function releaseExpiredReservations(today: Date): Promise<SweepStep
                     link: opsLink(run.id),
                 };
                 const ids: number[] = [];
-                const leader = run.leadMentorId === null ? null
-                    : await tx.person.findUnique({ where: { id: run.leadMentorId }, select: { email: true } });
+                const leader = await tx.person.findUnique({ where: { id: run.leadMentorId }, select: { email: true } });
                 if (leader?.email) {
                     ids.push(await enqueueTemplated(tx, "program.reservation.releasedSummary", leader.email, summary, `Released-reservations summary to the leader of ${run.name}`));
                 }
@@ -284,7 +283,7 @@ export async function remindOngoingWithoutNextRun(today: Date, now: Date = new D
                 if (count === 0) return null;
                 const ctx = { programName: run.name, endDate: dateText(run.endAt), link: opsLink(run.id) };
                 const ids = [await enqueueToList(tx, "board", "program.ongoingNoNextRun", ctx)];
-                const leaderEmail = run.leadMentor?.email?.trim();
+                const leaderEmail = run.leadMentor.email?.trim();
                 if (leaderEmail && leaderEmail.toLowerCase() !== (await listAddress("board", tx))?.toLowerCase()) {
                     ids.push(await enqueueTemplated(tx, "program.ongoingNoNextRun", leaderEmail, ctx, `Ongoing-run-without-next-run email to the leader of ${run.name}`));
                 }

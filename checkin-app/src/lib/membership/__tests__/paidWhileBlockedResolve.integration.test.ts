@@ -18,6 +18,7 @@ import type { OrgMembershipProcessStatus } from '@/generated/prisma/client';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/finance/reconcile/liveOrder', () => ({
     recordUnreportedReversal: jest.fn().mockResolvedValue(undefined),
@@ -41,15 +42,15 @@ async function paidWhileBlocked(from: OrgMembershipProcessStatus, leadCleared = 
     const household = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: household.id, isHouseholdLead: true, lastBackgroundCheck: leadCleared ? now : null } });
     const other = await fixtureClient.person.create({ data: { name: `Adult ${n}`, email: `adult-${n}-${TAG}@example.com`, householdId: household.id } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
-    const app = await prisma.orgMembershipProcess.create({
-        data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: from, bgConsentAt: now, contractSignedAt: signed ? now : null },
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'NONE' } });
+    const app = await fixtureClient.orgMembershipProcess.create({
+        data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', from), bgConsentAt: now, contractSignedAt: signed ? now : null },
     });
     if (!leadCleared) {
-        await prisma.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: household.id, status: 'PENDING_BG_REVIEW', bgConsentAt: now } });
+        await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: household.id, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: now } });
     }
-    const otherReview = await prisma.orgMembershipProcess.create({
-        data: { kind: 'PERSON_BG', subjectPersonId: other.id, requestedForHouseholdId: household.id, status: 'BLOCKED', bgConsentAt: now },
+    const otherReview = await fixtureClient.orgMembershipProcess.create({
+        data: { kind: 'PERSON_BG', subjectPersonId: other.id, requestedForHouseholdId: household.id, ...applicationTracks('PERSON_BG', 'BLOCKED'), bgConsentAt: now },
     });
     expect(await settleHouseholdBg(household.id)).toEqual(['blocked']);
 
@@ -67,7 +68,7 @@ type Family = Awaited<ReturnType<typeof paidWhileBlocked>>;
 /** The rejector changes to approve: the other adult's check clears. */
 async function liftBlock(f: Family) {
     const now = new Date();
-    await prisma.orgMembershipProcess.update({ where: { id: f.otherReviewId }, data: { status: 'ACTIVE', bgClearedAt: now } });
+    await fixtureClient.orgMembershipProcess.update({ where: { id: f.otherReviewId }, data: { ...applicationTracks('PERSON_BG', 'ACTIVE'), bgClearedAt: now } });
     await fixtureClient.person.update({ where: { id: f.otherId }, data: { lastBackgroundCheck: now } });
     return settleHouseholdBg(f.householdId);
 }

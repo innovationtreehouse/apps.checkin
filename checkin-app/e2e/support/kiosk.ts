@@ -20,7 +20,7 @@ export interface ScanReply {
   facilityClosed?: boolean;
   closeRefused?: boolean;
   closePrompt?: string;
-  visit?: { facilityCloseId: number | null };
+  visit?: { departedAtClose: boolean };
 }
 
 /** A seeded or minted person, found by email. */

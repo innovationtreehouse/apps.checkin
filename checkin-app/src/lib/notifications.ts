@@ -5,7 +5,6 @@ import { formatTime, formatDate } from "./time";
 import { resolveDisplayTimezone } from "./appSettings";
 import { sourceLine, type VisitSource } from "./email-templates/base";
 import { sendTemplated } from "./email-templates/send";
-import { config } from "./config";
 import { logIntegrationError } from "./logger";
 import {
     ACTIVE_ORG_MEMBER_PERSON_WHERE,
@@ -17,11 +16,7 @@ import {
  * Service to handle sending notifications to users via their defined preferences.
  */
 
-export type NotificationEvent =
-    | 'PROGRAM_ENROLLMENT'
-    | 'PROGRAM_ASSIGNMENT'
-    | 'PROGRAM_LEADER_ASSIGNED'
-    | 'PROGRAM_LEADER_REMOVED';
+export type NotificationEvent = 'PROGRAM_ENROLLMENT';
 
 /**
  * @returns true if delivery succeeded or there was nothing to send (don't retry),
@@ -37,49 +32,14 @@ export async function sendNotification(userId: number, eventType: NotificationEv
         // No user / no address: nothing can ever be sent here — treat as done, not retryable.
         if (!user || !user.email) return true;
 
-        if (eventType === 'PROGRAM_ENROLLMENT') {
-            return await sendTemplated('enrollment.confirm', user.email, {
-                name: user.name ?? '',
-                programName: String(payload.programName),
-            });
-        }
-        if (eventType === 'PROGRAM_LEADER_REMOVED') {
-            return await sendTemplated('program.leaderRemoved', user.email, {
-                name: user.name ?? '',
-                programName: String(payload.programName ?? 'your program'),
-            });
-        }
-        const actionLink = `${config.baseUrl()}/program-ops/programs/${payload.programId}`;
-        if (eventType === 'PROGRAM_LEADER_ASSIGNED') {
-            return await sendTemplated('program.leaderAssigned', user.email, {
-                name: user.name ?? '',
-                programName: String(payload.programName ?? 'your program'),
-                actionLink,
-            });
-        }
-        return await sendTemplated('program.assignment', user.email, {
-            programName: String(payload.programName ?? 'your program'),
-            actionLink,
+        return await sendTemplated('enrollment.confirm', user.email, {
+            name: user.name ?? '',
+            programName: String(payload.programName),
         });
-
     } catch (error) {
         console.error("Failed to sequence notification:", error);
         return false;
     }
-}
-
-/** Tells an existing program's new leader they now lead it, with its link, and its previous leader that they no longer do. */
-export async function notifyLeaderChange(
-    program: { id: number; name: string },
-    previousLeaderId: number | null,
-    newLeaderId: number | null,
-): Promise<void> {
-    if (previousLeaderId === newLeaderId) return;
-    const payload = { programName: program.name, programId: program.id };
-    await Promise.all([
-        newLeaderId !== null && sendNotification(newLeaderId, 'PROGRAM_LEADER_ASSIGNED', payload),
-        previousLeaderId !== null && sendNotification(previousLeaderId, 'PROGRAM_LEADER_REMOVED', payload),
-    ]);
 }
 
 /**

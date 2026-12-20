@@ -15,7 +15,7 @@ import { SELF_GRANT_REFUSAL_MESSAGE, SELF_GRANT_REFUSAL_TABLE } from '@/lib/memb
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { emailAfterAssignment } from '@/lib/membership/positionCheck';
 import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
-import { sendNotification } from '@/lib/notifications';
+import { deliverOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import prisma from '@/lib/prisma';
 import type { NextRequest } from 'next/server';
@@ -23,7 +23,7 @@ import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ ...jest.requireActual('@/lib/notifications'), sendNotification: jest.fn().mockResolvedValue(true) }));
+jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({
     ...jest.requireActual('@/lib/membership/personAgreementTriggers'),
     openPersonAgreementOnEngage: jest.fn().mockResolvedValue(null),
@@ -43,6 +43,7 @@ const ACROSS_BOUNDARY = { startAt: '2099-08-01', endAt: '2099-10-31' };
 let restoreBoardSettings: () => Promise<void>;
 let seq = 0;
 let board: { id: number; householdId: number };
+let runLeader: { id: number };
 
 async function person(fields: { householdId?: number; checked?: boolean } = {}) {
     seq += 1;
@@ -65,7 +66,7 @@ type Staff = { leadMentorId?: number; administrators?: number[]; volunteers?: { 
 async function previousRun(staff: Staff = {}, settings: { orgMemberOnly?: boolean } = {}) {
     seq += 1;
     const run = await prisma.program.create({
-        data: { ...programNameFields(`${TAG} run ${seq}`), appliesToYear: YEAR, ...PREVIOUS, phase: 'FINISHED', leadMentorId: staff.leadMentorId ?? null, ...settings },
+        data: { ...programNameFields(`${TAG} run ${seq}`), appliesToYear: YEAR, ...PREVIOUS, phase: 'FINISHED', leadMentorId: staff.leadMentorId ?? runLeader.id, ...settings },
     });
     for (const personId of staff.administrators ?? []) await prisma.programAdministrator.create({ data: { programId: run.id, personId } });
     for (const v of staff.volunteers ?? []) await prisma.programVolunteer.create({ data: { programId: run.id, ...v } });
@@ -77,6 +78,7 @@ const start = (previousId: number, form: NextRunForm, actor = { id: board.id, is
 const nextRuns = (previousId: number) => prisma.program.findMany({ where: { previousRunId: previousId } });
 
 async function wipe() {
+    await prisma.emailOutbox.deleteMany({ where: { OR: [{ recipient: { contains: TAG } }, { about: { contains: TAG } }] } });
     const people = await prisma.person.findMany({ where: { email: { contains: TAG } }, select: { id: true, householdId: true } });
     const ids = people.map((p) => p.id);
     const programs = (await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } })).map((p) => p.id);
@@ -102,6 +104,7 @@ beforeAll(async () => {
     await wipe();
     board = await person();
     await prisma.person.update({ where: { id: board.id }, data: { isBoardMember: true } });
+    runLeader = await person();
 });
 
 afterAll(async () => {
@@ -115,7 +118,7 @@ beforeEach(() => jest.clearAllMocks());
 describe('starting the next run is refused', () => {
     it('when the run already has a next run', async () => {
         const previous = await previousRun();
-        await prisma.program.create({ data: { ...programNameFields(`${TAG} existing next ${seq}`), appliesToYear: YEAR, startAt: new Date('2099-04-01'), endAt: new Date('2099-06-30'), previousRunId: previous.id } });
+        await prisma.program.create({ data: { ...programNameFields(`${TAG} existing next ${seq}`), appliesToYear: YEAR, startAt: new Date('2099-04-01'), endAt: new Date('2099-06-30'), previousRunId: previous.id, leadMentorId: runLeader.id } });
 
         await expect(start(previous.id, free)).rejects.toMatchObject({ status: 409, message: 'This run already has a next run.' });
         expect(await nextRuns(previous.id)).toHaveLength(1);
@@ -292,8 +295,12 @@ describe('a start', () => {
             .toEqual([{ personId: core.id, isCore: true }, { personId: plain.id, isCore: false }]);
         expect(await prisma.auditLog.count({ where: { action: 'CREATE', tableName: 'Program', affectedEntityId: run.id, actorId: board.id } })).toBe(1);
 
-        expect(sendNotification).toHaveBeenCalledTimes(1);
-        expect(sendNotification).toHaveBeenCalledWith(leader.id, 'PROGRAM_ASSIGNMENT', { programName: name, programId: run.id });
+        const emails = await prisma.emailOutbox.findMany({ where: { about: { contains: name } }, select: { templateKey: true, idempotencyKey: true, status: true }, orderBy: { id: 'asc' } });
+        expect(emails).toEqual([
+            { templateKey: 'program.assignment', idempotencyKey: `program-created:${run.id}`, status: 'PENDING' },
+            { templateKey: 'program.coreVolunteerAdded', idempotencyKey: `core-volunteer-added:${run.id}:${core.id}:copied`, status: 'PENDING' },
+        ]);
+        expect(deliverOutbox).toHaveBeenCalledWith(expect.arrayContaining([expect.any(Number), expect.any(Number)]));
         expect(jest.mocked(openPersonAgreementOnEngage).mock.calls.map(([id]) => id).sort((a, b) => a - b))
             .toEqual([leader.id, administrator.id, core.id, plain.id].sort((a, b) => a - b));
         expect(emailAfterAssignment).not.toHaveBeenCalled();

@@ -192,6 +192,12 @@ describe('Eligible Participants API Integration Tests', () => {
             }
         }
 
+        if (validProgramIds.length > 0) {
+            await prisma.program.deleteMany({
+                where: { id: { in: validProgramIds } }
+            });
+        }
+
         if (existingUserIds.length > 0) {
             await prisma.person.deleteMany({
                 where: { id: { in: existingUserIds } }
@@ -201,12 +207,6 @@ describe('Eligible Participants API Integration Tests', () => {
         if (testHouseholdId) {
             await prisma.household.deleteMany({
                 where: { id: testHouseholdId }
-            });
-        }
-
-        if (validProgramIds.length > 0) {
-            await prisma.program.deleteMany({
-                where: { id: { in: validProgramIds } }
             });
         }
     });

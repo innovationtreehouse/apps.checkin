@@ -8,9 +8,9 @@ import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
 import { apiError } from "@/lib/api-response";
 import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown } from "@/lib/person/adultDob";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
-import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
+import { OWN_HOUSEHOLD_EMAIL_CHANGE_REFUSAL, refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
-import { EMAIL_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
+import { EMAIL_CHANGE_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { readdressUnsentEmails } from "@/lib/emailOutbox";
 import { personActor } from "@/lib/auditActor";
@@ -112,7 +112,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
                 table: "Person",
                 attempted: { email: updateData.email ?? null },
             })) {
-                return apiError(SELF_GRANT_REFUSAL_MESSAGE, 403);
+                return apiError(OWN_HOUSEHOLD_EMAIL_CHANGE_REFUSAL, 403);
             }
             updateData.emailVerified = null;
             updateData.googleId = null;
@@ -188,7 +188,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
     } catch (error) {
         if (error instanceof ArchivedHouseholdError || error instanceof TreehouseSignInError || error instanceof HouseholdLeadEmailError) return apiError(error.message, error.status);
         if (isEmailInUseError(error, requestedEmail)) {
-            return apiError(EMAIL_IN_USE_REFUSAL, 400);
+            return apiError(EMAIL_CHANGE_IN_USE_REFUSAL, 400);
         }
         logger.error("Failed to update participant:", error);
         return apiError("Failed to update participant", 500);

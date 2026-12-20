@@ -18,6 +18,7 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
     let eventDId: number; // 2pm - 4pm
     
     let participantId: number;
+    let leadId: number;
     let householdId: number;
     const baseDateString = '2026-03-09T';
 
@@ -29,7 +30,7 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
         await prisma.programInstance.deleteMany();
         await prisma.program.deleteMany();
         await prisma.person.deleteMany({
-            where: { email: 'auto-assoc-test@example.com' }
+            where: { email: { in: ['auto-assoc-test@example.com', 'auto-assoc-lead@example.com'] } }
         });
 
         // Setup User
@@ -38,13 +39,17 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
         });
         participantId = user.id;
         householdId = user.householdId;
+        const lead = await fixtureClient.person.create({
+            data: { email: 'auto-assoc-lead@example.com', name: 'Auto Assoc Lead', householdId }
+        });
+        leadId = lead.id;
 
         // Setup Programs
-        const progA = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program A') } });
+        const progA = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program A'), leadMentorId: leadId } });
         programAId = progA.id;
-        const progB = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program B') } });
+        const progB = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program B'), leadMentorId: leadId } });
         programBId = progB.id;
-        const progC = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program C') } });
+        const progC = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program C'), leadMentorId: leadId } });
         programCId = progC.id;
         const progD = await prisma.program.create({
             data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Program D'), leadMentorId: participantId }
@@ -113,7 +118,7 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
         await prisma.programInstance.deleteMany();
         await prisma.program.deleteMany();
         await prisma.person.deleteMany({
-            where: { id: participantId }
+            where: { id: { in: [participantId, leadId] } }
         });
         await prisma.household.deleteMany({
             where: { id: householdId }

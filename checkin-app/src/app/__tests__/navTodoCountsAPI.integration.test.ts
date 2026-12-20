@@ -16,11 +16,13 @@ import { GET } from '@/app/api/nav/todo-counts/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
-import { CRON_STALE_AFTER_MS, getCronJobStatuses } from '@/lib/cronRuns';
+import { getCronJobStatuses } from '@/lib/cronRuns';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
@@ -31,6 +33,7 @@ describe('Nav todo-counts API', () => {
     let leadId: number;
     let secondMemberId: number;
     let boardId: number;
+    let programLeaderId: number;
     let householdAId: number;
     let householdBId: number;
     let orgMembershipId: number;
@@ -66,10 +69,10 @@ describe('Nav todo-counts API', () => {
         // Membership with one member-actionable process (PENDING_PAYMENT) and one
         // reviewer-owned process (PENDING_BG_REVIEW).
         const membership = await fixtureClient.orgMembership.create({
-            data: { householdId: householdAId, status: 'ACTIVE' },
+            data: { memberSince: new Date("2026-01-01"), householdId: householdAId, status: 'ACTIVE' },
         });
         orgMembershipId = membership.id;
-        await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date() } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: new Date() } });
         // Reviewer-owned state, kind RENEWAL (not INITIAL) so it doesn't collide with
         // the membership_one_inflight_initial partial unique index above — a
         // membership can hold only one in-flight INITIAL process at a time.
@@ -112,8 +115,9 @@ describe('Nav todo-counts API', () => {
 
         // Two pending program enrollments for household members. One has a payment
         // plan requested (finance's approval queue), one does not.
-        const program1 = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog1 ${TAG}`) } });
-        const program2 = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog2 ${TAG}`) } });
+        programLeaderId = await createFixtureLeader(fixtureClient, `Leader ${TAG}`);
+        const program1 = await prisma.program.create({ data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog1 ${TAG}`) } });
+        const program2 = await prisma.program.create({ data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog2 ${TAG}`) } });
         program1Id = program1.id;
         program2Id = program2.id;
         await fixtureClient.programParticipant.create({ data: { programId: program1Id, personId: leadId, status: 'PENDING' } });
@@ -157,6 +161,7 @@ describe('Nav todo-counts API', () => {
         await deleteMembershipsWithDependents(fixtureClient, { id: orgMembershipId });
         await prisma.person.deleteMany({ where: { id: { in: [leadId, secondMemberId, boardId] } } });
         await prisma.household.deleteMany({ where: { id: { in: [householdAId, householdBId] } } });
+        await deleteFixtureLeader(fixtureClient, programLeaderId);
     });
 
     const callAs = async (user: object | null) => {
@@ -387,7 +392,7 @@ describe('Nav todo-counts API', () => {
         // `orgMembershipId` — that one already holds an in-flight INITIAL and an in-flight
         // RENEWAL process from beforeAll, and membership_one_inflight_initial /
         // membership_one_inflight_renewal each allow only one per membership.
-        const reviewerMembership = await fixtureClient.orgMembership.create({ data: { householdId: householdBId, status: 'ACTIVE' } });
+        const reviewerMembership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: householdBId, status: 'ACTIVE' } });
         const reviewerProcs = await prisma.$transaction([
             prisma.orgMembershipProcess.create({ data: { orgMembershipId: reviewerMembership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_BG_REVIEW', contractSignedAt: new Date() } }),
             prisma.orgMembershipProcess.create({ data: { orgMembershipId: reviewerMembership.id, kind: 'RENEWAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'RENEWAL_PENDING_BG' } }),
@@ -395,7 +400,7 @@ describe('Nav todo-counts API', () => {
         expect(await boardMembershipCount()).toBe(before);
 
         // BLOCKED is the board's one actionable state (override/reset) → +1.
-        const blocked = await prisma.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'BLOCKED' } });
+        const blocked = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'BLOCKED') } });
         expect(await boardMembershipCount()).toBe(before + 1);
 
         await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: [...reviewerProcs.map((p) => p.id), blocked.id] } } });
@@ -453,6 +458,22 @@ describe('Nav todo-counts API', () => {
     // finish its work.
     describe('unhealthy cron jobs', () => {
         const JOB = `nav-badge-${TAG}`;
+        // Due daily at midnight UTC, so a success 49 hours old is late.
+        const LATE_MS = 49 * 60 * 60 * 1000;
+        const prevSchedules = process.env.CRON_SCHEDULES;
+        // Scheduled only once `before` is counted, so the job's never-run lateness stays out of the baseline.
+        const schedule = () => {
+            process.env.CRON_SCHEDULES = JSON.stringify([{ job: JOB, schedule: 'cron(0 0 * * ? *)', timezone: 'UTC' }]);
+        };
+
+        beforeEach(() => {
+            delete process.env.CRON_SCHEDULES;
+        });
+
+        afterAll(() => {
+            if (prevSchedules === undefined) delete process.env.CRON_SCHEDULES;
+            else process.env.CRON_SCHEDULES = prevSchedules;
+        });
 
         const unhealthyCount = async (user: object) => {
             const res = await callAs(user);
@@ -471,6 +492,7 @@ describe('Nav todo-counts API', () => {
 
         it('a recent success does not count', async () => {
             const before = (await unhealthyCount(board()))!;
+            schedule();
             await prisma.cronRunLog.create({
                 data: { job: JOB, startedAt: new Date(), finishedAt: new Date(), success: true },
             });
@@ -482,6 +504,7 @@ describe('Nav todo-counts API', () => {
         // that ran last night read as stopped, and must not go unreported either.
         it('a completed-but-unclean run raises the count without ever going stale', async () => {
             const before = (await unhealthyCount(board()))!;
+            schedule();
             await prisma.cronRunLog.create({
                 data: { job: JOB, startedAt: new Date(), finishedAt: new Date(), success: true, error: '1 item(s) failed' },
             });
@@ -496,7 +519,8 @@ describe('Nav todo-counts API', () => {
 
         it('a job whose last success is older than the threshold raises the count', async () => {
             const before = (await unhealthyCount(board()))!;
-            const long = new Date(Date.now() - (CRON_STALE_AFTER_MS + 60 * 60 * 1000));
+            schedule();
+            const long = new Date(Date.now() - LATE_MS);
             await prisma.cronRunLog.create({
                 data: { job: JOB, startedAt: long, finishedAt: long, success: true },
             });
@@ -506,7 +530,8 @@ describe('Nav todo-counts API', () => {
 
         it('failed runs do not refresh a stale job — only a success clears it', async () => {
             const before = (await unhealthyCount(board()))!;
-            const long = new Date(Date.now() - (CRON_STALE_AFTER_MS + 60 * 60 * 1000));
+            schedule();
+            const long = new Date(Date.now() - LATE_MS);
             await prisma.cronRunLog.createMany({
                 data: [
                     { job: JOB, startedAt: long, finishedAt: long, success: true },
@@ -518,7 +543,8 @@ describe('Nav todo-counts API', () => {
         });
 
         it('a non-board, non-admin caller gets no count at all', async () => {
-            const long = new Date(Date.now() - (CRON_STALE_AFTER_MS + 60 * 60 * 1000));
+            schedule();
+            const long = new Date(Date.now() - LATE_MS);
             await prisma.cronRunLog.create({
                 data: { job: JOB, startedAt: long, finishedAt: long, success: true },
             });

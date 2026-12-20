@@ -117,7 +117,7 @@ describe('POST /api/membership-ops/contacts', () => {
         asSession({ id: boardId, isBoardMember: true });
         const email = `Ada-${CREATED_TAG}@Example.com`;
 
-        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'Ada Lovelace', email }));
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Ada Lovelace', email }));
         expect(res.status).toBe(200);
         const data = await res.json();
         expect(data.success).toBe(true);
@@ -165,7 +165,7 @@ describe('POST /api/membership-ops/contacts', () => {
         const variant = ownerEmail.toUpperCase();
         expect(variant).not.toBe(ownerEmail); // sanity: this really is a differently-cased address
 
-        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'Someone Else', email: variant }));
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Someone Else', email: variant }));
         // A dup check on the raw (un-normalized) key would miss here and 500 on the
         // Person.email @unique constraint instead. This must be 409, not 500.
         expect(res.status).toBe(409);
@@ -178,7 +178,7 @@ describe('POST /api/membership-ops/contacts', () => {
         asSession({ id: boardId, isBoardMember: true });
         const variant = `  ${ownerEmail.toUpperCase()}  `;
 
-        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'Someone Else', email: variant }));
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Someone Else', email: variant }));
         expect(res.status).toBe(409);
         const data = await res.json();
         expect(data.error).toBe('This email already belongs to Jane Doe');
@@ -189,7 +189,7 @@ describe('POST /api/membership-ops/contacts', () => {
         asSession({ id: boardId, isBoardMember: true });
         const padded = `  Whitespace-${CREATED_TAG}@Example.com  `;
 
-        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'Padded Email', email: padded }));
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Padded Email', email: padded }));
         expect(res.status).toBe(200);
         const data = await res.json();
         expect(data.participant.email).toBe(padded.trim().toLowerCase());
@@ -200,7 +200,7 @@ describe('POST /api/membership-ops/contacts', () => {
 
     it('400s a blank name', async () => {
         asSession({ id: boardId, isBoardMember: true });
-        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: '   ', email: `blank-name-${CREATED_TAG}@example.com` }));
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: '   ', email: `blank-name-${CREATED_TAG}@example.com` }));
         expect(res.status).toBe(400);
         const data = await res.json();
         expect(data.error).toBe('Name is required');
@@ -208,17 +208,51 @@ describe('POST /api/membership-ops/contacts', () => {
 
     it('400s a malformed email', async () => {
         asSession({ id: boardId, isBoardMember: true });
-        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'Bad Email', email: 'not-an-email' }));
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Bad Email', email: 'not-an-email' }));
         expect(res.status).toBe(400);
         const data = await res.json();
         expect(data.error).toBe('A valid email is required');
+    });
+
+    it('400s a contact with neither a date of birth nor over 25, creating no one', async () => {
+        asSession({ id: boardId, isBoardMember: true });
+        const email = `no-age-${CREATED_TAG}@example.com`;
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'No Age', email }));
+        expect(res.status).toBe(400);
+        expect((await res.json()).fields).toEqual(['dob']);
+        expect(await prisma.person.findUnique({ where: { email } })).toBeNull();
+    });
+
+    it('stores a given date of birth and leaves it out of the response', async () => {
+        asSession({ id: opsId, isOperations: true });
+        const dob = `${new Date().getUTCFullYear() - 21}-03-04`;
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'Adult Contact', email: `adult-${CREATED_TAG}@example.com`, dob }));
+        expect(res.status).toBe(200);
+        const data = await res.json();
+        expect(data.participant).not.toHaveProperty('dateOfBirth');
+        const created = await prisma.person.findUnique({ where: { id: data.participant.id } });
+        expect(created?.dateOfBirth?.toISOString().slice(0, 10)).toBe(dob);
+    });
+
+    it.each([
+        ['under 18, since a contact leads their own household', `${new Date().getUTCFullYear() - 12}-03-04`, /must be 18 or over/],
+        ['that is not a date', 'not-a-date', /as a date/],
+    ])('400s a date of birth %s, creating no one', async (_case, dob, message) => {
+        asSession({ id: boardId, isBoardMember: true });
+        const email = `bad-dob-${CREATED_TAG}@example.com`;
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'Bad Dob', email, dob }));
+        expect(res.status).toBe(400);
+        const data = await res.json();
+        expect(data.fields).toEqual(['dob']);
+        expect(data.error).toMatch(message);
+        expect(await prisma.person.findUnique({ where: { email } })).toBeNull();
     });
 
     it('creates a household + lead for an operations-only actor (the RBAC rework follow-on)', async () => {
         asSession({ id: opsId, isOperations: true });
         const email = `Grace-${CREATED_TAG}@Example.com`;
 
-        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'Grace Hopper', email }));
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Grace Hopper', email }));
         expect(res.status).toBe(200);
         const data = await res.json();
         expect(data.success).toBe(true);
@@ -237,20 +271,20 @@ describe('POST /api/membership-ops/contacts', () => {
 
     it('403s a sysadmin-only actor — intentional, sysadmin is excluded from board-create (a board-only carve-out), not a bug', async () => {
         asSession({ id: sysadminId, isSysadmin: true });
-        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'Should Not Create', email: `blocked-${CREATED_TAG}@example.com` }));
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Should Not Create', email: `blocked-${CREATED_TAG}@example.com` }));
         expect(res.status).toBe(403);
         expect(await prisma.person.findUnique({ where: { email: `blocked-${CREATED_TAG}@example.com` } })).toBeNull();
     });
 
     it('401s an anonymous caller', async () => {
         asSession(null);
-        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'X', email: `anon-${CREATED_TAG}@example.com` }));
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'X', email: `anon-${CREATED_TAG}@example.com` }));
         expect(res.status).toBe(401);
     });
 
     it('403s a plain authenticated user holding no role', async () => {
         asSession({ id: plainId, householdId: plainHh });
-        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { name: 'X', email: `plainx-${CREATED_TAG}@example.com` }));
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'X', email: `plainx-${CREATED_TAG}@example.com` }));
         expect(res.status).toBe(403);
     });
 });

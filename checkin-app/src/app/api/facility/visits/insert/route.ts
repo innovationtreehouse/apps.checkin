@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import type { Visit } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
@@ -55,6 +56,7 @@ export const POST = handler('POST /api/facility/visits/insert', async ({ req, au
         await lockLiveHouseholdsOf(tx, [subjectId]);
         const overlaps = await findVisitOverlaps(tx, subjectId, { arrivedAt: ar.value, departedAt: dr.value });
         if (overlaps.openSince) return { openSince: overlaps.openSince };
+        const twoDeep = await twoDeepProbe(tx, correctionSpan(null, { arrivedAt: ar.value, departedAt: dr.value }));
         const visit = await tx.visit.create({
             data: {
                 personId: subjectId,
@@ -91,7 +93,7 @@ export const POST = handler('POST /api/facility/visits/insert', async ({ req, au
                 tableName: "Visit",
                 affectedEntityId: visit.id,
                 secondaryAffectedEntity: subjectId,
-                newData: { arrivedAt: ar.value, departedAt: dr.value, type: "staff_entry", ...overlapFlag(overlaps.closedIds, createSignificance()) },
+                newData: { arrivedAt: ar.value, departedAt: dr.value, type: "staff_entry", ...overlapFlag(overlaps.closedIds, createSignificance()), ...(await twoDeep.after()) },
             },
         });
         return { visit };

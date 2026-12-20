@@ -64,6 +64,7 @@ describe('GET /api/events/[id] — roster visit times reach program staff', () =
         leadId = (await person('Lead')).id;
         coreVolId = (await person('CoreVol')).id;
         participantId = (await person('Attendee')).id;
+        const otherLeadId = (await person('OtherLead')).id;
 
         const program = await prisma.program.create({
             data: {
@@ -79,7 +80,7 @@ describe('GET /api/events/[id] — roster visit times reach program staff', () =
         // A program the staff above have nothing to do with — its event is the
         // negative case.
         const otherProgram = await prisma.program.create({
-            data: { appliesToYear: 2026, ...fixtureProgramName(`Other prog ${TAG}`), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31') },
+            data: { appliesToYear: 2026, ...fixtureProgramName(`Other prog ${TAG}`), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: otherLeadId },
         });
 
         const makeEvent = (programId: number, label: string) => prisma.event.create({

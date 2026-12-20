@@ -15,6 +15,7 @@ import prisma from "@/lib/prisma";
 import { GET } from "../route";
 import { POST } from "../[id]/route";
 
+jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/verify-kiosk", () => ({

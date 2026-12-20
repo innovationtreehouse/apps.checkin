@@ -68,6 +68,10 @@ export const POST = withAuth({}, async (req, auth) => {
         const [startHr, startMin] = startTime.split(':').map(Number);
         const [endHr, endMin] = endTime.split(':').map(Number);
 
+        if (isNaN(currentIterDate.getTime()) || [startHr, startMin, endHr, endMin].some((n) => isNaN(n))) {
+            return apiError("Invalid date or time", 400);
+        }
+
         // Each event (single or recurring) spans one day's wall-clock window, so
         // compare time-of-day once here rather than per-iteration. End must be after start.
         if (endHr * 60 + endMin <= startHr * 60 + startMin) {

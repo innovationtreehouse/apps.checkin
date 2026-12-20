@@ -11,6 +11,7 @@ import { kindTitle, shopifyOrderUrl, type OrderPanel, type PaymentException } fr
 export type ProblemActions = {
   onAcknowledge: (id: number) => void;
   onResolve: (row: PaymentException) => void;
+  onDisputeWon: (row: PaymentException) => void;
 };
 
 /** The checkout attributes the panel always lists, present or not. */
@@ -195,6 +196,11 @@ export function PaymentProblemsTable({ rows, busyId, actions }: {
           <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onResolve(row)}>
             Resolve
           </Button>
+          {row.kind === 'CHARGEBACK' && (
+            <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onDisputeWon(row)}>
+              Dispute won
+            </Button>
+          )}
         </Group>
       ),
     });

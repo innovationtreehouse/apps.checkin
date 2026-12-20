@@ -11,7 +11,7 @@ const FINANCE = "finance@example.com";
 const BOARD = "boardmember@example.com";
 const MEMBER = "parent.family@example.com";
 
-const SEED_PAYOUT = "gid://shopify/ShopifyPaymentsPayout/seed-1";
+const SEED_PAYOUT_PREFIX = "gid://shopify/ShopifyPaymentsPayout/s1-";
 
 const READS = [
   "/api/income/payouts",
@@ -96,11 +96,11 @@ describe("income — finance journey", () => {
     expect(run.status).toBe(200);
     expect(run.json).toMatchObject({ status: "unbound", matched: 0, opened: 0, drifted: 0 });
     expect((await api<unknown[]>(f, "/api/income/payouts")).json).toEqual([]);
-    expect((await api(f, `/api/income/payouts/${encodeURIComponent(SEED_PAYOUT)}`)).status).toBe(404);
 
     // The seeded OPEN NO_DEPOSIT row is in the queue and the count.
     const queue = await api<ReconRow[]>(f, "/api/income/reconciliation");
-    const seeded = queue.json.find((r) => r.payoutGid === SEED_PAYOUT)!;
+    const seeded = queue.json.find((r) => r.payoutGid.startsWith(SEED_PAYOUT_PREFIX))!;
+    expect((await api(f, `/api/income/payouts/${encodeURIComponent(seeded.payoutGid)}`)).status).toBe(404);
     expect(seeded).toMatchObject({ status: "OPEN", kind: "NO_DEPOSIT" });
     const before = (await api<{ total: number }>(f, "/api/income/reconciliation/count")).json.total;
     expect(before).toBeGreaterThan(0);

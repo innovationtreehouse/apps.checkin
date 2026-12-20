@@ -12,7 +12,7 @@ import { getExpenseRuntime, getOrgId } from "../runtime";
 import { callerId } from "../lib/caller";
 import { stuckNoticeReason } from "../lib/outcome-notices";
 import { expectedEntryOf } from "../lib/expense-qb-drift";
-import { liveIdOf, withLiveParties, withLiveParty } from "../lib/livePeople";
+import { withLiveParties, withLiveParty } from "../lib/livePeople";
 import { APPROVABLE_STATUSES, CLOSED_STATES, SEATS, type FilledSeat } from "../lib/signoff";
 import {
   approveLine,
@@ -238,15 +238,14 @@ export const signoffs: ExpenseRouteHandler = async ({ params, principal }) => {
 };
 
 /**
- * Whether the caller has any part in signing this line: its submitter, an approver of its
- * bucket, FINANCE or Board. Anyone else gets the same 404 as for a line that does not exist,
- * so the route reveals nothing about an expense to a caller with no part in it.
+ * Whether the caller may hold a seat this route signs: an approver of the line's bucket, FINANCE
+ * or Board. The submitter seat is signed only by confirming the receipt, never here. Anyone else
+ * gets the same 404 as for a line that does not exist, so the route reveals nothing about an
+ * expense to a caller with no part in it.
  */
-async function maySign(principal: ExpensePrincipal, line: { expense: { submitterId: number }; approvals: { budgetOwnerId: number | null }[] }) {
+async function maySign(principal: ExpensePrincipal, line: { approvals: { budgetOwnerId: number | null }[] }) {
   if (principal.isFinance || principal.isBoard) return true;
-  const me = callerId(principal);
-  if ((await liveIdOf(line.expense.submitterId)) === me) return true;
-  const buckets = new Set(await getExpenseRuntime().signoff.bucketsApprovedBy(me));
+  const buckets = new Set(await getExpenseRuntime().signoff.bucketsApprovedBy(callerId(principal)));
   return line.approvals.some((a) => a.budgetOwnerId !== null && buckets.has(a.budgetOwnerId));
 }
 
@@ -256,7 +255,7 @@ export const sign: ExpenseRouteHandler = async ({ req, params, principal }) => {
   const { seat } = await parseBody(req, z.object({ seat: z.enum(SEATS) }));
   const line = await db.expenseLineItem.findFirst({
     where: { id: lineItemId, expenseId: params.id, expense: { orgId: await getOrgId() } },
-    select: { expense: { select: { submitterId: true } }, approvals: { select: { budgetOwnerId: true } } },
+    select: { approvals: { select: { budgetOwnerId: true } } },
   });
   if (!line || !(await maySign(principal, line))) throw httpError(404, "Line item not found");
   await mapServiceErrors(() => signLine(principal, lineItemId, seat));

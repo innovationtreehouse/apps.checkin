@@ -145,6 +145,13 @@ describeDb("approver routes filter to the caller's buckets", () => {
     await expect(call(expenses.sign, "/x", { id: closed, lineItemId: String(closedLine) }, { seat: "SUBMITTER" })).rejects.toMatchObject({ status: 404, message: "Line item not found" });
   });
 
+  it("POST …/line-items/[lineItemId]/signoffs: the submitter holds no seat this route signs, so it is the same 404", async () => {
+    as(1);
+    for (const seat of ["SUBMITTER", "TREASURER"]) {
+      await expect(call(expenses.sign, "/x", ids(), { seat })).rejects.toMatchObject({ status: 404, message: "Line item not found" });
+    }
+  });
+
   it("POST …/line-items/[lineItemId]/signoffs: no program-approver seat to sign", async () => {
     as(APPROVER);
     await expect(call(expenses.sign, "/x", ids(), { seat: "PROGRAM_APPROVER" })).rejects.toMatchObject({ status: 400 });

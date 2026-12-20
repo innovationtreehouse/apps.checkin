@@ -29,7 +29,8 @@ export const QBO_RECONNECT = "QuickBooks needs reconnecting: its login was revok
 const QBO_WRONG_COMPANY = "QuickBooks settings are wrong: the token refresher holds a different QuickBooks company than this instance's QBO_REALM_ID. Finance checks which company the consent was run for.";
 const QBO_MALFORMED = "QuickBooks settings are wrong: the token refresher's answer is not a QuickBooks token, so QBO_REFRESHER_FN may name the wrong function. The infra operator checks it.";
 
-const invokeLambda: InvokeRefresher = (functionName) =>
+/** One `{ action: "current" }` call to the QBO refresher Lambda, its answer unchecked. */
+export const invokeQboRefresher: InvokeRefresher = (functionName) =>
   invokeRefresher({ functionName, service: "QBO token refresher", reconnect: QBO_RECONNECT, malformed: QBO_MALFORMED });
 
 function parseRefresherToken(value: unknown): RefresherToken {
@@ -54,7 +55,7 @@ export function lambdaAccessTokenSource(opts: {
   invoke?: InvokeRefresher;
   now?: () => number;
 }): AccessTokenSource {
-  const invoke = opts.invoke ?? invokeLambda;
+  const invoke = opts.invoke ?? invokeQboRefresher;
   const now = opts.now ?? Date.now;
   let cached: RefresherToken | null = null;
   let inFlight: Promise<RefresherToken> | null = null;

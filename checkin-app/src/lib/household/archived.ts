@@ -33,7 +33,12 @@ export function withArchivedHouseholds<T>(
     fn: (tx: TxClient) => Promise<T>,
 ): Promise<T> {
     return prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SET LOCAL app.include_archived = 'on'`;
+        await includeArchivedHouseholds(tx);
         return fn(tx);
     });
+}
+
+/** Lets the rest of this transaction see archived households, as {@link withArchivedHouseholds} does. */
+export async function includeArchivedHouseholds(tx: TxClient): Promise<void> {
+    await tx.$executeRaw`SET LOCAL app.include_archived = 'on'`;
 }

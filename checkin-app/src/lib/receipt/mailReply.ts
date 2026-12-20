@@ -16,6 +16,7 @@ const REFUSAL_TEXT: Record<MailRefusalReason, string> = {
   sender_cap: "you have too many receipts waiting to be processed. Send more once those are done",
   no_receipt: "We found no receipt file or receipt text in it",
   no_amount: "We found text in it but no amount, so we did not take it as a receipt",
+  lost: "we lost our copy of it before we could read it. Please send it again, or upload it",
 };
 
 /** Fixed text for a message whose stored copy expired with files never read; it asks nothing of the sender. */

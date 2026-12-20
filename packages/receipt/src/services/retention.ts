@@ -12,6 +12,7 @@ import { HELD_MAIL_DISCARD_AFTER_MS, MAIL_WARNING_MS } from "../lib/mailWarnings
 import { CATCH_UP_CAP } from "./catchUp";
 import { auditItem } from "./mailQueueService";
 import { settleMessage } from "./receiptService";
+import { ReceiptMailItemStatus } from "../generated/prisma/enums";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const AUTO_DISCARD_REASON = "Held 90 days with no action";
@@ -54,7 +55,7 @@ export function fileDeleteAfter(
 /** Held items whose hold began before `cutoff`, by COALESCE(held_at, created_at): a hold written by code that predates held_at dates by its row. */
 const heldBefore = async (cutoff: Date): Promise<Prisma.ReceiptMailItemWhereInput> => ({
   orgId: await getOrgId(),
-  status: "held",
+  status: ReceiptMailItemStatus.held,
   OR: [{ heldAt: { lt: cutoff } }, { heldAt: null, createdAt: { lt: cutoff } }],
 });
 
@@ -77,7 +78,7 @@ export async function discardUnclaimedHeldMail(now = new Date()): Promise<{ disc
   for (const { id, gmailMessageId } of stale) {
     try {
       const fileKey = await db.$transaction(async (tx) => {
-        const moved = await tx.receiptMailItem.updateManyAndReturn({ where: { id, status: "held" }, data: { status: "discarded" }, select: { fileKey: true } });
+        const moved = await tx.receiptMailItem.updateManyAndReturn({ where: { id, status: ReceiptMailItemStatus.held }, data: { status: ReceiptMailItemStatus.discarded }, select: { fileKey: true } });
         if (moved.length === 0) return undefined;
         await auditItem(tx, null, id, "mail_discarded", AUTO_DISCARD_REASON);
         return moved[0].fileKey;
@@ -155,7 +156,7 @@ export async function sweepExpiredFiles(now = new Date()): Promise<{ receiptFile
     if (cleared) receiptFiles++;
   }
 
-  const discardedItems = await db.receiptMailItem.findMany({ where: { orgId, status: "discarded", fileKey: { not: null } }, select: { id: true, fileKey: true } });
+  const discardedItems = await db.receiptMailItem.findMany({ where: { orgId, status: ReceiptMailItemStatus.discarded, fileKey: { not: null } }, select: { id: true, fileKey: true } });
   const discards = await db.receiptAuditLog.findMany({
     where: { action: "mail_discarded", fieldChanged: "mail_item", valueBefore: { in: discardedItems.map((i) => String(i.id)) } },
     select: { valueBefore: true, changedAt: true },

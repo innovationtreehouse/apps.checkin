@@ -10,6 +10,7 @@ vi.mock("../../db", () => ({
   db: { inKindPosting: { findFirst: async () => ({ id: 1 }), findMany: async () => [{ source: "manual", giftId: 3, qbFirstFailedAt: FAILED_AT }] } },
 }));
 vi.mock("../../runtime", () => ({ getOrgId: async () => "org-1" }));
+vi.mock("../../lib/donor-letters", () => ({ stuckLetters: async () => [], retryDonorLetter: async () => undefined }));
 vi.mock("../../services/inKindCapitalService", () => ({
   inKindRegistration: {
     stuckRegistrations: async () => [{ source: "receipt", id: 5, failedAt: FAILED_AT }],

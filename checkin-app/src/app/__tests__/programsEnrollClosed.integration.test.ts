@@ -20,12 +20,14 @@ const TAG = 'enroll-closed-test';
 
 describe('Enroll into a CLOSED program is rejected', () => {
     let userId: number;
+    let leaderId: number;
     let closedProgramId: number;
 
     async function cleanup() {
         const progs = await prisma.program.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
         const progIds = progs.map(p => p.id);
         await fixtureClient.programParticipant.deleteMany({ where: { programId: { in: progIds } } });
+        await prisma.program.deleteMany({ where: { id: { in: progIds } } });
         // Households reached via enrolled members + the test user.
         const members = await prisma.person.findMany({ where: { OR: [{ email: { contains: TAG } }, { programParticipants: { some: { programId: { in: progIds } } } }] }, select: { id: true, householdId: true } });
         const hhIds = [...new Set(members.map(m => m.householdId).filter((x): x is number => x != null))];
@@ -33,15 +35,15 @@ describe('Enroll into a CLOSED program is rejected', () => {
         await prisma.emergencyContact.deleteMany({ where: { householdId: { in: hhIds } } });
         await prisma.person.deleteMany({ where: { householdId: { in: hhIds } } });
         await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
-        await prisma.program.deleteMany({ where: { id: { in: progIds } } });
     }
 
     beforeAll(async () => {
         await cleanup();
         const user = await fixtureClient.person.create({ data: { email: `user-${TAG}@example.com`, name: 'Self Enroller', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } } });
         userId = user.id;
+        leaderId = (await fixtureClient.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'Leader', household: { create: { name: "Leader HH" } } } })).id;
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Closed ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'CLOSED', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
+            data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Closed ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'CLOSED', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
         });
         closedProgramId = program.id;
     });
@@ -68,7 +70,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
 
     it('refuses a new claim once the off-sale date has arrived, before the daily sweep closes it', async () => {
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), ...fixtureProgramName(`Sale Ended ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'OPEN', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
+            data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), ...fixtureProgramName(`Sale Ended ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'OPEN', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
         });
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });
         const req = new Request(`http://localhost:4000/api/programs/${program.id}/participants`, {
@@ -83,7 +85,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
 
     it('still sends a claim made in time back to its checkout after the sale ended', async () => {
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), ...fixtureProgramName(`Sale Ended Claim ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'OPEN', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
+            data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), ...fixtureProgramName(`Sale Ended Claim ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'OPEN', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
         });
         await fixtureClient.programParticipant.create({ data: { programId: program.id, personId: userId, status: 'PENDING' } });
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: userId } });

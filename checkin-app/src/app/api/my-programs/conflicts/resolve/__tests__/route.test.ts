@@ -10,6 +10,7 @@ import prisma from "@/lib/prisma";
 import { POST } from "@/app/api/my-programs/conflicts/resolve/route";
 
 let mockUser: Record<string, unknown>;
+jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
 jest.mock("@/lib/auth", () => ({
   withAuth: (_opts: unknown, handler: (req: NextRequest, auth: unknown) => unknown) =>
     (req: NextRequest) => handler(req, { type: "session", user: mockUser }),

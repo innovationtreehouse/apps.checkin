@@ -9,7 +9,7 @@ import { actorOf } from "../lib/caller";
 import { writeAudit } from "../lib/audit";
 import { checkApprovalAutoTransition, deriveSystemApprovals, drainExpense } from "../lib/financial-flow";
 import { SYSTEM_ACTOR } from "../lib/system-actor";
-import { boardApprovalNeeded, clearFrom, isConflicted, filledSeatsByLine, lineHolds, lockBucketLines, lockExpense, signoffFactsByLine, signoffFactsForExpenses, unsignedLines } from "../lib/signoff-facts";
+import { boardApprovalNeeded, clearFrom, householdAtSigning, isConflicted, filledSeatsByLine, lineHolds, lockBucketLines, lockExpense, signoffFactsByLine, signoffFactsForExpenses, unsignedLines } from "../lib/signoff-facts";
 import { APPROVABLE_STATUSES, CLOSED_STATES, approvesAsStandIn, blockedSeats, boardAuthorizationRefusal, missingSeats, reimburseeUnknown, signoffRefusal, type FilledSeat, type Seat, type SignoffFacts } from "../lib/signoff";
 import { approvalWaitsOnBoard, lineActions, mayRecordBoardAuthorization, signatureTab, type LineActionsInput } from "../lib/line-actions";
 import { lookupCatalogInfo, saveCatalogSnapshots } from "../lib/expense-qb-processor";
@@ -100,7 +100,7 @@ async function signLocked(tx: Tx, actor: Actor, expense: Expense, lineItemId: nu
   const refusal = signoffRefusal(facts, filled, seat, actor.userId);
   if (refusal) throw new ServiceError(403, refusal);
   await tx.expenseLineSignoff.create({
-    data: { expenseId: expense.id, lineItemId, seat, signerUserId: actor.userId, signerUsername: actor.username },
+    data: { expenseId: expense.id, lineItemId, seat, signerUserId: actor.userId, signerUsername: actor.username, signerHousehold: await householdAtSigning(actor.userId) },
   });
   await writeAudit(tx, actor, { expenseId: expense.id, action: "signoff", lineItemId, fieldChanged: "seat", valueAfter: seat });
   return { lineItemId, seat, facts, filled };
@@ -309,7 +309,13 @@ export async function recordBoardAuthorization(principal: ExpensePrincipal, expe
     if (refusal) throw new ServiceError(403, refusal);
     await tx.expense.update({
       where: { id: expenseId },
-      data: { boardAuthorization: text, boardAuthorizedByUserId: actor.userId, boardAuthorizedByUsername: actor.username, boardAuthorizedAt: new Date() },
+      data: {
+        boardAuthorization: text,
+        boardAuthorizedByUserId: actor.userId,
+        boardAuthorizedByUsername: actor.username,
+        boardAuthorizedByHousehold: await householdAtSigning(actor.userId),
+        boardAuthorizedAt: new Date(),
+      },
     });
     await writeAudit(tx, actor, { expenseId, action: "board_authorization_recorded", fieldChanged: "boardAuthorization", valueAfter: text });
     return expense.state;

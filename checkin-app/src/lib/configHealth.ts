@@ -1,4 +1,5 @@
 import { config } from "@/lib/config";
+import { getEmailSenderIdentity } from "@/lib/emailIdentity";
 import { receiptMailboxConfig } from "@/lib/receipt/mailboxConfig";
 
 /**
@@ -154,13 +155,14 @@ export function message(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
 }
 
-/** The Settings → Email addresses that must be set, in display order, with a list's bounced mark. */
+/** The Settings → Email values that must be set, in display order, with a list's bounced mark: the addresses, and the org's EIN for donor letters. */
 export const REQUIRED_EMAIL_ADDRESSES = [
     { id: "finance-alert-address", field: "financeAlertEmailAddress", bounced: "financeAlertEmailBouncedAt", label: "Finance alert address" },
     { id: "board-address", field: "boardEmailAddress", bounced: "boardEmailBouncedAt", label: "Board address" },
     { id: "sysadmin-address", field: "sysadminEmailAddress", bounced: "sysadminEmailBouncedAt", label: "Sysadmin list" },
     { id: "bg-reviewer-address", field: "bgReviewerEmailAddress", bounced: "bgReviewerEmailBouncedAt", label: "Background-check reviewer list" },
     { id: "finance-contact-address", field: "financeContactEmail", bounced: null, label: "Finance contact address" },
+    { id: "tax-id-number", field: "taxIdNumber", bounced: null, label: "Org's EIN" },
 ] as const;
 
 export type RequiredEmailField = (typeof REQUIRED_EMAIL_ADDRESSES)[number]["field"];
@@ -190,6 +192,18 @@ export function emailAddressChecks(settings: EmailSettings | null | undefined): 
             href: "/settings/email",
         };
     });
+}
+
+/** The From address outbound mail is sent from, by EMAIL_FROM or Settings → Email; with neither set no email is sent. */
+export async function emailFromCheck(): Promise<ConfigCheck> {
+    const { from } = await getEmailSenderIdentity();
+    return {
+        id: "from-address",
+        label: "From address",
+        ok: !!from,
+        detail: from ? "Set." : "NOT set — set the From address on Settings → Email, or EMAIL_FROM (no email is sent without it).",
+        href: "/settings/email",
+    };
 }
 
 /** Count of failing checks — the red nav-badge number. */

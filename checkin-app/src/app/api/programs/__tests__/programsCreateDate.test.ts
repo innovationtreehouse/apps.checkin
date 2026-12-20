@@ -11,7 +11,7 @@
  */
 
 import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
-import { sendNotification } from '@/lib/notifications';
+import { enqueueNewProgramLeader } from '@/lib/changeNotices';
 import { POST } from '@/app/api/programs/route';
 import { getServerSession } from 'next-auth/next';
 import { formatDateOnly } from '@/lib/time';
@@ -38,9 +38,11 @@ jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
 
-jest.mock('@/lib/notifications', () => ({
-    notifyLeaderChange: jest.fn().mockResolvedValue(undefined),
-    sendNotification: jest.fn().mockResolvedValue(undefined),
+jest.mock('@/lib/changeNotices', () => ({
+    enqueueLeaderChange: jest.fn().mockResolvedValue([]),
+    enqueueNewProgramLeader: jest.fn().mockResolvedValue([]),
+    enqueueRoleChanges: jest.fn().mockResolvedValue([]),
+    enqueueCoreVolunteerChange: jest.fn().mockResolvedValue(0),
 }));
 
 jest.mock('@/lib/shopify/products', () => ({
@@ -145,10 +147,10 @@ describe('POST /api/programs — name', () => {
         expect(openPersonAgreementOnEngage).toHaveBeenCalledWith(7);
     });
 
-    it('sends the named leader the program-created email with its link', async () => {
+    it('writes the named leader\'s program-created email in the create\'s transaction', async () => {
         mockProgramCreate.mockImplementation(({ data }: { data: object }) => Promise.resolve({ id: 45, ...data }));
         expect((await post('Woodshop')).status).toBe(200);
-        expect(sendNotification).toHaveBeenCalledWith(7, 'PROGRAM_ASSIGNMENT', { programName: 'Woodshop', programId: 45 });
+        expect(enqueueNewProgramLeader).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 45, name: 'Woodshop', leadMentorId: 7 }));
     });
 
     it('writes the name key with the name', async () => {
@@ -196,6 +198,29 @@ describe('POST /api/programs — name', () => {
         const { logBackendError } = jest.requireMock('@/lib/logger');
         expect(logBackendError).toHaveBeenCalledWith(expect.any(Error), expect.stringContaining('program 45'));
         expect(JSON.stringify(logBackendError.mock.calls)).not.toMatch(/orphan/i);
+    });
+
+    it('sends the user to Link Status, not Sync to Shopify, when setting stock throws after the Shopify ids saved', async () => {
+        const { createShopifySingleVariantProgram, createClaimantProduct } = jest.requireMock('@/lib/shopify/products');
+        createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
+        createClaimantProduct.mockResolvedValueOnce({ claimantShopifyProductId: 'c1', claimantShopifyVariantId: 'cv1' });
+        (jest.requireMock('@/lib/shopify/stock').adjustProgramInventory as jest.Mock).mockRejectedValueOnce(new Error('store-closed read failed'));
+        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.program).toMatchObject({ id: 45, shopifyVariantId: 'v1' });
+        expect(body.warning).toMatch(/Link Status/);
+        expect(body.warning).not.toMatch(/Sync to Shopify/);
+    });
+
+    it('keeps the Sync to Shopify warning when the reserved-seat product failed and a later step throws', async () => {
+        const { createShopifySingleVariantProgram, createClaimantProduct } = jest.requireMock('@/lib/shopify/products');
+        createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
+        createClaimantProduct.mockResolvedValueOnce(null);
+        (jest.requireMock('@/lib/shopify/stock').adjustProgramInventory as jest.Mock).mockRejectedValueOnce(new Error('connection lost'));
+        const res = await post('Woodshop', { nonOrgMemberPrice: '50' });
+        expect(res.status).toBe(200);
+        expect((await res.json()).warning).toMatch(/Run Sync to Shopify/);
     });
 
     it('answers 500 when the program row fails to save', async () => {
@@ -300,6 +325,22 @@ describe('POST /api/programs — startAt/endAt date preservation', () => {
             expect((data.endAt as Date).toISOString().split('T')[0]).toBe(picked);
         },
     );
+
+    it.each([
+        ['startAt', { startAt: '2026-02-31' }],
+        ['endAt', { endAt: '2026-04-31' }],
+    ])('refuses an impossible %s, creating nothing', async (_field, dates) => {
+        const req = new Request('http://localhost/api/programs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Test Program', leadMentorId: 7, startAt: '2026-01-15', endAt: '2026-05-15', maxParticipants: 50, ...dates }),
+        }) as unknown as import('next/server').NextRequest;
+
+        const res = await POST(req);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe('Invalid start or end date');
+        expect(mockProgramCreate).not.toHaveBeenCalled();
+    });
 
     it('rejects when startAt is omitted', async () => {
         const req = new Request('http://localhost/api/programs', {

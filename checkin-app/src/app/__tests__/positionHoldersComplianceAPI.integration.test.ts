@@ -3,7 +3,7 @@
  */
 /**
  * The compliance page's list of position holders: everyone holding a volunteer,
- * program-leader, bucket or role position, one row per person, judged against the
+ * program-leader, program-administrator, bucket or role position, one row per person, judged against the
  * start of the membership year they serve in. The list is read once through
  * GET /api/membership-audit/compliance; the other cases call the library.
  */
@@ -36,6 +36,7 @@ describe('compliance report: positionHolders', () => {
     const validFrom = checkValidFromForYear(BOUNDARY, RECHECK_MONTHS, liveYear);
     let householdId: number;
     let boardId: number;
+    let programName: string;
     const ids: Record<string, number> = {};
     let restoreBoardSettings: () => Promise<void> = async () => {};
 
@@ -44,6 +45,7 @@ describe('compliance report: positionHolders', () => {
         const people = { person: { household: { name: { contains: TAG } } } };
         await prisma.personRole.deleteMany({ where: people });
         await prisma.programVolunteer.deleteMany({ where: people });
+        await prisma.programAdministrator.deleteMany({ where: people });
         await prisma.programInstance.deleteMany({ where: { program: { name: { contains: TAG } } } });
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.budgetOwnerTreasurer.deleteMany({ where: { budgetOwner: { name: { contains: TAG } } } });
@@ -52,7 +54,7 @@ describe('compliance report: positionHolders', () => {
         await prisma.household.deleteMany({ where: { id: { in: hhs.map((h) => h.id) } } });
     };
 
-    const person = async (slug: string, data: { lastBackgroundCheck?: Date; dateOfBirth?: Date } = {}) => {
+    const person = async (slug: string, data: { lastBackgroundCheck?: Date; dateOfBirth?: Date; isDeclaredAdult?: boolean } = {}) => {
         const p = await fixtureClient.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: `${slug} ${TAG}`, householdId, isDeclaredAdult: !data.dateOfBirth, ...data } });
         ids[slug] = p.id;
         return p.id;
@@ -71,14 +73,19 @@ describe('compliance report: positionHolders', () => {
 
         const startAt = new Date(Date.now() - 30 * DAY);
         const endAt = new Date(Date.now() + 365 * DAY);
-        const program = await prisma.program.create({ data: { ...fixtureProgramName(`This year ${TAG}`), appliesToYear: liveYear, startAt, endAt } });
+        const leadAdmin = await person('leadAdmin');
+        const program = await prisma.program.create({ data: { ...fixtureProgramName(`This year ${TAG}`), appliesToYear: liveYear, startAt, endAt, leadMentorId: leadAdmin } });
+        programName = program.name;
         const nextYear = await prisma.program.create({ data: { ...fixtureProgramName(`Next year ${TAG}`), appliesToYear: liveYear + 1, startAt, endAt, leadMentorId: await person('leader', { lastBackgroundCheck: validFrom }) } });
-        const ended = await prisma.program.create({ data: { ...fixtureProgramName(`Ended ${TAG}`), appliesToYear: liveYear, startAt: new Date(Date.now() - 60 * DAY), endAt: new Date(Date.now() - 2 * DAY) } });
+        const ended = await prisma.program.create({ data: { ...fixtureProgramName(`Ended ${TAG}`), appliesToYear: liveYear, startAt: new Date(Date.now() - 60 * DAY), endAt: new Date(Date.now() - 2 * DAY), leadMentorId: boardId } });
 
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: await person('volunteer') } });
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: await person('core', { lastBackgroundCheck: validFrom }), isCore: true } });
         await prisma.programInstance.create({ data: { programId: nextYear.id, name: 'Run A', leadMentorId: await person('runLeader', { lastBackgroundCheck: validFrom }) } });
         await prisma.programVolunteer.create({ data: { programId: ended.id, personId: await person('endedVolunteer') } });
+        await prisma.programAdministrator.create({ data: { programId: program.id, personId: await person('administrator') } });
+        await prisma.programAdministrator.create({ data: { programId: ended.id, personId: await person('endedAdministrator') } });
+        await prisma.programAdministrator.create({ data: { programId: program.id, personId: leadAdmin } });
         const tenYearsAgo = new Date(Date.UTC(new Date().getUTCFullYear() - 10, 0, 1));
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: await person('minor', { dateOfBirth: tenYearsAgo }) } });
 
@@ -89,6 +96,7 @@ describe('compliance report: positionHolders', () => {
         for (const role of ROLES) await prisma.personRole.create({ data: { personId: multi, role } });
         await prisma.programVolunteer.create({ data: { programId: program.id, personId: multi } });
 
+        await prisma.personRole.create({ data: { personId: await person('noAge', { lastBackgroundCheck: validFrom, isDeclaredAdult: false }), role: 'KEYHOLDER' } });
         await prisma.personRole.create({ data: { personId: await person('dayBefore', { lastBackgroundCheck: new Date(validFrom.getTime() - DAY) }), role: 'KEYHOLDER' } });
     });
 
@@ -115,13 +123,19 @@ describe('compliance report: positionHolders', () => {
 
     it('lists every position kind through the route', async () => {
         const kinds = new Set([...(await routeRows()).values()].flatMap((r) => r.positions.map((p) => p.kind)));
-        expect([...kinds].sort()).toEqual(['VOLUNTEER', 'CORE_VOLUNTEER', 'PROGRAM_LEADER', 'RUN_LEADER', 'BUCKET_OWNER', 'BUCKET_TREASURER', ...ROLES].sort());
+        expect([...kinds].sort()).toEqual(['VOLUNTEER', 'CORE_VOLUNTEER', 'PROGRAM_LEADER', 'PROGRAM_ADMINISTRATOR', 'RUN_LEADER', 'BUCKET_OWNER', 'BUCKET_TREASURER', ...ROLES].sort());
     });
 
     it('gives a person holding several positions one row listing them all', async () => {
         const multi = (await rows()).get(ids.multi)!;
         expect(multi.positions.map((p) => p.kind).sort()).toEqual(['VOLUNTEER', ...ROLES].sort());
         expect(multi.standing).toBe('CURRENT');
+    });
+
+    it("lists a running program's administrator, and one who also leads it on one row with both positions", async () => {
+        const byId = await rows();
+        expect(byId.get(ids.administrator)?.positions).toEqual([{ kind: 'PROGRAM_ADMINISTRATOR', label: `Program administrator: ${programName}`, year: liveYear }]);
+        expect(byId.get(ids.leadAdmin)?.positions.map((p) => p.kind).sort()).toEqual(['PROGRAM_ADMINISTRATOR', 'PROGRAM_LEADER']);
     });
 
     it('judges a check at the start of the year served: on the edge is current, a day before is not', async () => {
@@ -133,15 +147,20 @@ describe('compliance report: positionHolders', () => {
         expect(byId.get(ids.volunteer)?.standing).toBe('NO_CHECK');
     });
 
+    it('lists a holder with no age on file as NO_AGE, never current, whatever the check date', async () => {
+        expect((await rows()).get(ids.noAge)?.standing).toBe('NO_AGE');
+    });
+
     it("judges a next-year program's leaders against next year's start", async () => {
         const byId = await rows();
         expect(byId.get(ids.leader)).toMatchObject({ year: liveYear + 1, standing: 'NOT_CURRENT' });
         expect(byId.get(ids.runLeader)).toMatchObject({ year: liveYear + 1, standing: 'NOT_CURRENT' });
     });
 
-    it('leaves out an ended program and a minor', async () => {
+    it("leaves out an ended program's volunteer and administrator, and a minor", async () => {
         const byId = await rows();
         expect(byId.has(ids.endedVolunteer)).toBe(false);
+        expect(byId.has(ids.endedAdministrator)).toBe(false);
         expect(byId.has(ids.minor)).toBe(false);
     });
 

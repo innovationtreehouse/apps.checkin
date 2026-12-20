@@ -269,8 +269,8 @@ describe("apply", () => {
 describe("create", () => {
     it("creates the row in the machine's create state", async () => {
         const { db, rows, audit } = fakeDb([]);
-        const { id } = await create(db, GATE, { householdId: 3 });
-        expect(rows).toEqual([{ id, householdId: 3, status: "NONE" }]);
+        const { id } = await create(db, GATE, { householdId: 3, memberSince: new Date("2026-01-01") });
+        expect(rows).toEqual([{ id, householdId: 3, memberSince: new Date("2026-01-01"), status: "NONE" }]);
         expect(audit).toHaveLength(0);
     });
 });

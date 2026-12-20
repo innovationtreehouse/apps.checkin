@@ -74,6 +74,7 @@ export const classifications = {
         boardAuthorization: 'internal',
         boardAuthorizedByUserId: 'pii',
         boardAuthorizedByUsername: 'pii',
+        boardAuthorizedByHousehold: 'pii',
         boardAuthorizedAt: 'internal',
         everydayWithinLimits: 'internal',
         everydayTotalLimitCents: 'internal',
@@ -133,6 +134,7 @@ export const classifications = {
         status: 'internal',
         decidedAt: 'internal',
         decidedByUserId: 'pii',
+        decidedByHousehold: 'pii',
         notes: 'personal',
         bucketFinal: 'internal',
     },
@@ -300,6 +302,7 @@ export const classifications = {
         seat: 'internal',
         signerUserId: 'pii',
         signerUsername: 'pii',
+        signerHousehold: 'pii',
         signedAt: 'internal',
     },
     ExpenseFlag: {

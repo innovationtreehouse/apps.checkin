@@ -138,7 +138,7 @@ describe('Program payment-plan routes', () => {
 
         // Household with an ACTIVE org membership, for the point-in-time snapshot tests.
         const member = await fixtureClient.person.create({
-            data: { name: 'PP Member', email: `member-${TAG}@example.com`, household: { create: { name: "Member HH", orgMembership: { create: { status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'PP Member', email: `member-${TAG}@example.com`, household: { create: { name: "Member HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } } },
         });
         memberId = member.id;
         householdIds.push(member.householdId);
@@ -598,7 +598,7 @@ describe('Program payment-plan routes', () => {
 
             beforeAll(async () => {
                 const p = await prisma.program.create({
-                    data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Apply Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-apply-pp' },
+                    data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Apply Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-apply-pp' },
                 });
                 shopifyProgramId = p.id;
             });
@@ -713,7 +713,7 @@ describe('Program payment-plan routes', () => {
         it('denies a pending request: no Shopify op, hold persists, denial stamped', async () => {
             const fetchSpy = jest.spyOn(global, 'fetch');
             const shopifyProgram = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Refuse Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-refuse-pp' },
+                data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Refuse Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-refuse-pp' },
             });
             try {
                 // inventoryHeldAt set, as APPLICATION would have stamped it.
@@ -760,7 +760,7 @@ describe('Program payment-plan routes', () => {
             process.env.CHECKIN_ENV = 'local';
             const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
             const shopifyProgram = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Reapply Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-reapply-pp' },
+                data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Reapply Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-reapply-pp' },
             });
             const reqParams = (id: string | number) => ({ params: Promise.resolve({ id: String(id) }) });
             try {
@@ -822,6 +822,7 @@ describe('Program payment-plan routes', () => {
                     startAt: new Date('2026-01-01'),
                     endAt: new Date('2026-12-31'),
                     ...fixtureProgramName(`PP Scholarship Program ${TAG}`),
+                    leadMentorId: mentorId,
                     enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'),
                     maxParticipants: 1,
                     orgMemberPriceCents: 1000,
@@ -936,7 +937,7 @@ describe('Program payment-plan routes', () => {
             // Default env: shopifyMockActive() is false and no credentials are
             // configured, so the push fails after the -1 is recorded.
             const p = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Rollback Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-rollback-pp' },
+                data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Rollback Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-rollback-pp' },
             });
             try {
                 await fixtureClient.programParticipant.create({
@@ -1174,7 +1175,7 @@ describe('Program payment-plan routes', () => {
         let restoreBoardSettings: () => Promise<void> = async () => {};
         beforeAll(async () => {
             const p = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Email Behavior Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
+                data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Email Behavior Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
             });
             emailProgramId = p.id;
             // The review team is the finance list.
@@ -1343,7 +1344,7 @@ describe('Program payment-plan routes', () => {
                 ],
             });
             const p = await prisma.program.create({
-                data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Ack Rollback Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-ack-rollback-pp' },
+                data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Ack Rollback Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-ack-rollback-pp' },
             });
             // Only a −1 the stock writer could not even record takes the failure branch.
             jest.mocked(shopify.changeProgramStockWith).mockRejectedValueOnce(new shopify.StockNotRecordedError('stock carry could not be written'));

@@ -6,6 +6,7 @@ import { runAccountDetermination, isAllOwnersReady, type AccountDeterminationRes
 import { recordEvent } from '../repositories/audit';
 import { handOverDeposit } from '../lib/deposit-handover';
 import type { DisbursementEvent } from './disbursement.events';
+import { DisbursementHoldStatus } from '../generated/prisma/enums';
 
 /** Who/why context recorded on every workflow event. System actions pass nothing. */
 export interface AuditContext {
@@ -159,7 +160,7 @@ async function persistStateTx(
           transactionId: conflict.txId,
           reason: conflict.reason,
           matchedRows: JSON.stringify(conflict.matchedRows),
-          status: 'PENDING',
+          status: DisbursementHoldStatus.PENDING,
         },
       });
       await recordEvent(tx, { ...auditBase, entityType: 'transaction', entityId: conflict.txId, eventType: 'HOLD_CREATED', payload: { reason: conflict.reason } });
@@ -191,12 +192,12 @@ async function resolvePendingHolds(
   auditBase: { orgId: string; disbursementId: string; actorUserId: number | null; actorUsername: string | null; correlationId: string | null },
 ): Promise<void> {
   const pendingHolds = await tx.disbursementHold.findMany({
-    where: { orgId, disbursementId, status: 'PENDING' },
+    where: { orgId, disbursementId, status: DisbursementHoldStatus.PENDING },
   });
   if (pendingHolds.length > 0) {
     await tx.disbursementHold.updateMany({
-      where: { orgId, disbursementId, status: 'PENDING' },
-      data: { status: 'RESOLVED', resolvedAt: now },
+      where: { orgId, disbursementId, status: DisbursementHoldStatus.PENDING },
+      data: { status: DisbursementHoldStatus.RESOLVED, resolvedAt: now },
     });
   }
   for (const h of pendingHolds) {

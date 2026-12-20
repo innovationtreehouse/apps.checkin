@@ -8,6 +8,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { personActor, systemActor, type AuditActor } from '@/lib/auditActor';
 import type { MembershipPayment, OrgMembershipStatus, PaymentPlanRequest, Prisma } from '@/generated/prisma/client';
 import { deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 /**
  * The migration's backfill of MembershipPayment and PaymentPlanRequest, extracted between
@@ -36,7 +37,7 @@ async function household(status: OrgMembershipStatus = 'NONE') {
     const n = seq++;
     const home = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
     const lead = await fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `lead-${n}-${TAG}@example.com`, householdId: home.id, isHouseholdLead: true } });
-    const membership = await fixtureClient.orgMembership.create({ data: { householdId: home.id, status } });
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: home.id, status } });
     return { membershipId: membership.id, leadId: lead.id };
 }
 
@@ -48,7 +49,7 @@ async function decider() {
 }
 
 const application = (membershipId: number, data: Partial<Prisma.OrgMembershipProcessCreateManyInput>) =>
-    prisma.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'INITIAL', status: 'PENDING_PAYMENT', membershipYear: 2026, ...data } });
+    fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: membershipId, kind: 'INITIAL', ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), membershipYear: 2026, ...data } });
 
 async function audit(processId: number, actor: AuditActor, newData: Prisma.InputJsonObject, oldData: Prisma.InputJsonObject = {}, timestamp?: Date) {
     await prisma.auditLog.create({

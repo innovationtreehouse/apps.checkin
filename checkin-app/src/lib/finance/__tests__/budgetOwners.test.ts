@@ -10,9 +10,12 @@
  * awaited Board seat depends on it, and a restore brings an archived bucket back.
  * Archive is refused while any library still has unfinished work in the bucket.
  * Naming an owner or treasurer runs the background-check gate in the same
- * transaction; a clear, a removal or an unchanged name does not.
+ * transaction; a clear, a removal or an unchanged name does not. An archived
+ * bucket's approvers can't be changed. The pickers offer adults and people of
+ * unknown age in live households, never a youth, and a save refuses anyone
+ * they wouldn't offer.
  */
-import { archiveBudgetOwner, createBudgetOwner, findQuickBooksClass, listQuickBooksClasses, LOCAL_QUICKBOOKS_CLASSES, setBucketOwner, setBucketTreasurer, updateBudgetOwner, OWN_HOUSEHOLD_MESSAGE } from '../budgetOwners';
+import { archiveBudgetOwner, createBudgetOwner, findQuickBooksClass, listApproverOptions, listQuickBooksClasses, LOCAL_QUICKBOOKS_CLASSES, setBucketOwner, setBucketTreasurer, updateBudgetOwner, OWN_HOUSEHOLD_MESSAGE } from '../budgetOwners';
 import { getQuickBooks } from '@/lib/quickbooks/client';
 import { holdBucketLines, unfinishedBucketUses as expenseUses } from '@checkin/expense';
 import { ServiceError } from '@checkin/component-kit';
@@ -20,6 +23,8 @@ import { unfinishedBucketUses as donationUses } from '@checkin/bulk-donation';
 import { unfinishedBucketUses as incomeUses } from '@checkin/income';
 import { emailAfterAssignment, gatePositionCheck } from '@/lib/membership/positionCheck';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
+import { deliverOutbox, enqueueToPerson, type PersonNotice } from '@/lib/emailOutbox';
+import type { TemplateKey } from '@/lib/email-templates/registry';
 
 const households: Record<number, number> = { 1: 10, 2: 10, 3: 20, 4: 30, 5: 40 };
 const buckets: Record<number, { isOrgLevel: boolean; ownerId: number | null; archivedAt?: Date }> = {
@@ -27,9 +32,24 @@ const buckets: Record<number, { isOrgLevel: boolean; ownerId: number | null; arc
     8: { isOrgLevel: true, ownerId: null },
     9: { isOrgLevel: false, ownerId: 2 },
     10: { isOrgLevel: false, ownerId: null, archivedAt: new Date('2026-10-01') },
+    11: { isOrgLevel: false, ownerId: 2, archivedAt: new Date('2026-10-01') },
 };
+// People the approver pickers can see: a live household's adult, youth and unknown age, and an archived household's adult.
+const tenYearsAgo = new Date(Date.UTC(new Date().getUTCFullYear() - 10, 0, 1));
+const people = [
+    { id: 21, name: 'Ada Adult', dateOfBirth: new Date('1980-05-01'), householdArchived: false },
+    { id: 22, name: 'Yuri Youth', dateOfBirth: tenYearsAgo, householdArchived: false },
+    { id: 23, name: 'Una Unknown', dateOfBirth: null, householdArchived: false },
+    { id: 24, name: 'Arch Adult', dateOfBirth: new Date('1980-05-01'), householdArchived: true },
+];
 const tx = {
-    budgetOwner: { create: jest.fn(), update: jest.fn(), findUnique: jest.fn() },
+    person: { findFirst: jest.fn() },
+    budgetOwner: {
+        create: jest.fn(),
+        update: jest.fn(),
+        findUnique: jest.fn(),
+        findUniqueOrThrow: jest.fn(({ where }: { where: { id: number } }) => Promise.resolve({ name: `Bucket ${where.id}`, ownerId: buckets[where.id]?.ownerId ?? null })),
+    },
     budgetOwnerTreasurer: { findUnique: jest.fn(), create: jest.fn(), delete: jest.fn() },
     auditLog: { create: jest.fn() },
     $queryRaw: jest.fn(),
@@ -47,6 +67,8 @@ jest.mock('@checkin/bulk-donation', () => ({ unfinishedBucketUses: jest.fn() }))
 jest.mock('@checkin/income', () => ({ unfinishedBucketUses: jest.fn() }));
 // The gate has its own integration tests; here it passes unless a test says otherwise.
 jest.mock('@/lib/membership/positionCheck', () => ({ gatePositionCheck: jest.fn(), emailAfterAssignment: jest.fn() }));
+jest.mock('@/lib/emailOutbox', () => ({ enqueueToPerson: jest.fn(), deliverOutbox: jest.fn() }));
+const mockTransaction = jest.fn((fn: (t: typeof tx) => Promise<unknown>) => fn(tx));
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
@@ -55,6 +77,12 @@ jest.mock('@/lib/prisma', () => ({
                 Promise.resolve(where.id in households ? { householdId: households[where.id] } : null),
             findFirst: ({ where }: { where: { id: number } }) =>
                 Promise.resolve(where.id in households ? { householdId: households[where.id] } : null),
+            findMany: ({ where }: { where: { household?: { archivedAt: null } } }) =>
+                Promise.resolve(
+                    people
+                        .filter((p) => !(where.household?.archivedAt === null && p.householdArchived))
+                        .map(({ id, name, dateOfBirth }) => ({ id, name, dateOfBirth })),
+                ),
         },
         budgetOwner: {
             findUnique: ({ where, select }: { where: { id: number }; select: Record<string, unknown> }) => {
@@ -65,17 +93,21 @@ jest.mock('@/lib/prisma', () => ({
             },
         },
         quickBooksList: { findUnique: (args: unknown) => savedList(args) },
-        $transaction: (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
+        $transaction: (fn: (t: typeof tx) => Promise<unknown>) => mockTransaction(fn),
     },
 }));
 
 beforeEach(() => {
     jest.clearAllMocks();
     tx.budgetOwnerTreasurer.findUnique.mockResolvedValue(null);
+    tx.person.findFirst.mockResolvedValue({ dateOfBirth: new Date('1980-05-01') });
     tx.$queryRaw.mockResolvedValue([{ isOrgLevel: false }]);
     for (const read of [expenseUses, donationUses, incomeUses]) jest.mocked(read).mockResolvedValue([]);
     savedList.mockResolvedValue({ entries: COPY });
     jest.mocked(gatePositionCheck).mockResolvedValue(null);
+    tx.auditLog.create.mockResolvedValue({ id: 77 });
+    let nextEmail = 100;
+    jest.mocked(enqueueToPerson).mockImplementation(async () => nextEmail++);
 });
 
 // The copy of QuickBooks' Class list: 12 and 13 active, 14 inactive; 99 is not in it.
@@ -217,6 +249,74 @@ describe('the background-check gate', () => {
     });
 });
 
+describe('telling both sides of a hand-over', () => {
+    const notices = () => jest.mocked(enqueueToPerson).mock.calls.map(([db, n]) => {
+        const notice = n as PersonNotice<TemplateKey>;
+        return { inTx: Object.is(db, tx), personId: notice.personId, key: notice.key, change: notice.change, idempotencyKey: notice.idempotencyKey, ctx: notice.ctx('Ada') };
+    });
+    const added = (personId: number, role: string, bucket: number) => ({
+        inTx: true, personId, key: 'finance.bucketApproverAdded', change: `now ${role} of bucket Bucket ${bucket}`,
+        idempotencyKey: `bucket-approver-added:${bucket}:${role === 'the owner' ? 'OWNER' : 'TREASURER'}:${personId}:77`,
+        ctx: { name: 'Ada', role, bucketName: `Bucket ${bucket}`, actionLink: expect.stringMatching(/\/budgets$/) },
+    });
+    const removed = (personId: number, role: string, bucket: number) => ({
+        inTx: true, personId, key: 'finance.bucketApproverRemoved', change: `no longer ${role} of bucket Bucket ${bucket}`,
+        idempotencyKey: `bucket-approver-removed:${bucket}:${role === 'the owner' ? 'OWNER' : 'TREASURER'}:${personId}:77`,
+        ctx: { name: 'Ada', role, bucketName: `Bucket ${bucket}` },
+    });
+
+    test('emails a newly named owner in the transaction, and sends after it commits', async () => {
+        await setBucketOwner(1, 7, 3);
+        expect(notices()).toEqual([added(3, 'the owner', 7)]);
+        expect(deliverOutbox).toHaveBeenCalledWith([100]);
+    });
+
+    test('emails the new owner and the replaced one, one email each', async () => {
+        await setBucketOwner(5, 9, 3);
+        expect(notices()).toEqual([added(3, 'the owner', 9), removed(2, 'the owner', 9)]);
+        expect(deliverOutbox).toHaveBeenCalledWith([100, 101]);
+    });
+
+    test('emails a cleared owner', async () => {
+        await setBucketOwner(5, 9, null);
+        expect(notices()).toEqual([removed(2, 'the owner', 9)]);
+    });
+
+    test('emails an added and a removed treasurer', async () => {
+        await setBucketTreasurer(1, 7, 3, true);
+        tx.budgetOwnerTreasurer.findUnique.mockResolvedValue({ personId: 3 });
+        await setBucketTreasurer(1, 7, 3, false);
+        expect(notices()).toEqual([added(3, 'a treasurer', 7), removed(3, 'a treasurer', 7)]);
+    });
+
+    test('emails nobody for an unchanged owner or treasurer', async () => {
+        await setBucketOwner(5, 9, 2);
+        await setBucketTreasurer(1, 7, 3, false);
+        expect(enqueueToPerson).not.toHaveBeenCalled();
+        expect(jest.mocked(deliverOutbox).mock.calls.flat(2)).toEqual([]);
+    });
+
+    test('emails nobody when the owner became the same person while the save waited for the lock', async () => {
+        tx.budgetOwner.findUniqueOrThrow.mockResolvedValueOnce({ name: 'Bucket 7', ownerId: 3 });
+        await setBucketOwner(1, 7, 3);
+        expect(tx.budgetOwner.update).not.toHaveBeenCalled();
+        expect(enqueueToPerson).not.toHaveBeenCalled();
+    });
+
+    test.each([
+        ['an owner change', () => setBucketOwner(5, 9, 3)],
+        ['a treasurer change', () => setBucketTreasurer(1, 7, 3, true)],
+    ])('sends nothing when %s rolls back after its emails are written', async (_label, save) => {
+        mockTransaction.mockImplementationOnce(async (fn) => {
+            await fn(tx);
+            throw new Error('commit failed');
+        });
+        await expect(save()).rejects.toThrow('commit failed');
+        expect(enqueueToPerson).toHaveBeenCalled();
+        expect(deliverOutbox).not.toHaveBeenCalled();
+    });
+});
+
 describe('approvers and the org-level flag, changed at once', () => {
     beforeEach(() => tx.$queryRaw.mockResolvedValue([{ isOrgLevel: true }]));
     const refused = { status: 409, message: 'An org-level bucket has no owner or treasurers.' };
@@ -229,6 +329,94 @@ describe('approvers and the org-level flag, changed at once', () => {
     test('refuses a treasurer once the locked bucket is org-level, writing nothing', async () => {
         await expect(setBucketTreasurer(5, 7, 3, true)).rejects.toMatchObject(refused);
         nothingWritten();
+    });
+});
+
+describe('approvers on an archived bucket', () => {
+    beforeEach(() => tx.$queryRaw.mockResolvedValue([{ isOrgLevel: false, archivedAt: new Date('2026-10-01') }]));
+    const refused = { status: 409, message: "An archived bucket's owner and treasurers can't be changed." };
+
+    test.each([
+        ['setting an owner', () => setBucketOwner(5, 10, 3)],
+        ['replacing an owner', () => setBucketOwner(5, 11, 3)],
+        ['removing an owner', () => setBucketOwner(5, 11, null)],
+        ['adding a treasurer', () => setBucketTreasurer(5, 10, 3, true)],
+        ['removing a treasurer', () => {
+            tx.budgetOwnerTreasurer.findUnique.mockResolvedValue({ personId: 3 });
+            return setBucketTreasurer(5, 10, 3, false);
+        }],
+    ])('refuses %s, writing nothing', async (_, change) => {
+        await expect(change()).rejects.toMatchObject(refused);
+        nothingWritten();
+    });
+
+    test('refuses as archived, not as own household, when the approver is in the actor\'s household', async () => {
+        await expect(setBucketOwner(1, 11, null)).rejects.toMatchObject(refused);
+        await expect(setBucketTreasurer(1, 10, 2, false)).rejects.toMatchObject(refused);
+        nothingWritten();
+    });
+
+    test.each([
+        ['an owner', () => setBucketOwner(5, 7, 3)],
+        ['a treasurer', () => setBucketTreasurer(5, 7, 3, true)],
+    ])('refuses %s once the locked bucket is archived, writing nothing', async (_, change) => {
+        await expect(change()).rejects.toMatchObject(refused);
+        nothingWritten();
+    });
+
+    test('a live bucket still takes an owner and a treasurer', async () => {
+        tx.$queryRaw.mockResolvedValue([{ isOrgLevel: false, archivedAt: null }]);
+        await setBucketOwner(5, 7, 3);
+        await setBucketTreasurer(5, 7, 3, true);
+        expect(tx.budgetOwner.update).toHaveBeenCalledWith({ where: { id: 7 }, data: { ownerId: 3 } });
+        expect(tx.budgetOwnerTreasurer.create).toHaveBeenCalledWith({ data: { budgetOwnerId: 7, personId: 3 } });
+    });
+});
+
+describe('listApproverOptions', () => {
+    test('offers adults and people of unknown age in live households, never a youth', async () => {
+        expect(await listApproverOptions()).toEqual([
+            { id: 21, name: 'Ada Adult' },
+            { id: 23, name: 'Una Unknown' },
+        ]);
+    });
+});
+
+describe('naming a youth', () => {
+    const refused = { status: 409, message: "A youth can't be a bucket's owner or treasurer." };
+    beforeEach(() => tx.person.findFirst.mockResolvedValue({ dateOfBirth: tenYearsAgo }));
+
+    test('refuses a youth as owner, leaving the owner as it was', async () => {
+        await expect(setBucketOwner(5, 9, 3)).rejects.toMatchObject(refused);
+        expect(gatePositionCheck).not.toHaveBeenCalled();
+        nothingWritten();
+    });
+
+    test('refuses a youth as treasurer, leaving the treasurers as they were', async () => {
+        await expect(setBucketTreasurer(5, 7, 3, true)).rejects.toMatchObject(refused);
+        expect(gatePositionCheck).not.toHaveBeenCalled();
+        nothingWritten();
+    });
+
+    test('reads the person only in a live household', async () => {
+        await expect(setBucketOwner(5, 7, 3)).rejects.toMatchObject(refused);
+        expect(tx.person.findFirst).toHaveBeenCalledWith({ where: { id: 3, household: { archivedAt: null } }, select: { dateOfBirth: true } });
+    });
+
+    test('still removes a youth already named', async () => {
+        await setBucketOwner(5, 9, null);
+        tx.budgetOwnerTreasurer.findUnique.mockResolvedValue({ personId: 3 });
+        await setBucketTreasurer(5, 7, 3, false);
+        expect(tx.budgetOwner.update).toHaveBeenCalledWith({ where: { id: 9 }, data: { ownerId: null } });
+        expect(tx.budgetOwnerTreasurer.delete).toHaveBeenCalled();
+    });
+
+    test('names a person of unknown age', async () => {
+        tx.person.findFirst.mockResolvedValue({ dateOfBirth: null });
+        await setBucketOwner(5, 7, 3);
+        await setBucketTreasurer(5, 7, 3, true);
+        expect(tx.budgetOwner.update).toHaveBeenCalledWith({ where: { id: 7 }, data: { ownerId: 3 } });
+        expect(tx.budgetOwnerTreasurer.create).toHaveBeenCalledWith({ data: { budgetOwnerId: 7, personId: 3 } });
     });
 });
 

@@ -76,8 +76,10 @@ export default function AdminParticipantsIndex() {
   const [addContactOpen, setAddContactOpen] = useState(false);
   const [addContactName, setAddContactName] = useState("");
   const [addContactEmail, setAddContactEmail] = useState("");
+  const [addContactDob, setAddContactDob] = useState("");
+  const [addContactOver25, setAddContactOver25] = useState(false);
   const [addContactSaving, setAddContactSaving] = useState(false);
-  const [addContactFieldErrors, setAddContactFieldErrors] = useState<{ email?: string }>({});
+  const [addContactFieldErrors, setAddContactFieldErrors] = useState<{ email?: string; dob?: string }>({});
 
   const closeAssign = () => {
     setAssignModalOpen(false);
@@ -165,6 +167,8 @@ export default function AdminParticipantsIndex() {
     setAddContactOpen(false);
     setAddContactName("");
     setAddContactEmail("");
+    setAddContactDob("");
+    setAddContactOver25(false);
     setAddContactFieldErrors({});
   };
 
@@ -176,13 +180,14 @@ export default function AdminParticipantsIndex() {
     try {
       const { participant } = await api<{ participant: PersonRow }>('/api/membership-ops/contacts', {
         method: 'POST',
-        body: JSON.stringify({ name: addContactName, email: addContactEmail }),
+        body: JSON.stringify({ name: addContactName, email: addContactEmail, dob: addContactOver25 ? null : addContactDob || null, over25: addContactOver25 }),
       });
       setAdded((a) => [participant, ...a]);
       showSuccess("Contact added.");
       closeAddContact();
     } catch (e) {
       if (e instanceof HttpError && e.fields.includes("email")) setAddContactFieldErrors({ email: e.message });
+      else if (e instanceof HttpError && e.fields.includes("dob")) setAddContactFieldErrors({ dob: e.message });
       else showError(errorMessage(e), { key: "add-contact" });
     } finally {
       setAddContactSaving(false);
@@ -243,6 +248,10 @@ export default function AdminParticipantsIndex() {
         setName={setAddContactName}
         email={addContactEmail}
         setEmail={setAddContactEmail}
+        dob={addContactDob}
+        setDob={setAddContactDob}
+        over25={addContactOver25}
+        setOver25={setAddContactOver25}
         fieldErrors={addContactFieldErrors}
         setFieldErrors={setAddContactFieldErrors}
         saving={addContactSaving}

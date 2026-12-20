@@ -133,7 +133,13 @@ describe('assignParticipantClaims — age step', () => {
         expect(token.ageStepPending).toBe(false);
     });
 
-    it('never asks someone who did not create a household at sign-in', () => {
+    it('asks a household lead with no age on file, whenever they joined', () => {
+        const token = {} as JWT;
+        assignParticipantClaims(token, participant({ isHouseholdLead: true, dateOfBirth: null, isDeclaredAdult: false }), today);
+        expect(token.ageStepPending).toBe(true);
+    });
+
+    it('never asks a non-lead for their own age: their lead sets it', () => {
         const token = {} as JWT;
         assignParticipantClaims(token, participant({ dateOfBirth: null, isDeclaredAdult: false }), today);
         expect(token.ageStepPending).toBe(false);
@@ -143,6 +149,31 @@ describe('assignParticipantClaims — age step', () => {
         const token = {} as JWT;
         assignParticipantClaims(token, participant({ ageStepPending: true, householdJoinPending: true, dateOfBirth: null, isDeclaredAdult: false }), today);
         expect(token.ageStepPending).toBe(false);
+    });
+});
+
+describe('assignParticipantClaims — a missing age in the household', () => {
+    const missing = { orgMembership: { status: 'ACTIVE' as const }, householdMembers: [{ id: 8 }] };
+
+    it('tells a lead whose household has someone with no age on file', () => {
+        const token = {} as JWT;
+        assignParticipantClaims(token, participant({ isHouseholdLead: true, household: missing }), today);
+        expect(token.householdAgeMissing).toBe(true);
+    });
+
+    it('tells no one once every member has an age', () => {
+        const token = {} as JWT;
+        assignParticipantClaims(token, participant({ isHouseholdLead: true, household: { ...missing, householdMembers: [] } }), today);
+        expect(token.householdAgeMissing).toBe(false);
+    });
+
+    it('tells neither a non-lead nor a lead whose household question is open', () => {
+        const nonLead = {} as JWT;
+        assignParticipantClaims(nonLead, participant({ household: missing }), today);
+        expect(nonLead.householdAgeMissing).toBe(false);
+        const pending = {} as JWT;
+        assignParticipantClaims(pending, participant({ isHouseholdLead: true, householdJoinPending: true, household: missing }), today);
+        expect(pending.householdAgeMissing).toBe(false);
     });
 });
 

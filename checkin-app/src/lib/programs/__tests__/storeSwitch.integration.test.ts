@@ -32,6 +32,7 @@ let logSpy: jest.SpyInstance;
 async function mkProgram(name: string, data: { maxParticipants?: number | null; claimant?: boolean; saleEndedAt?: Date } = {}) {
     return prisma.program.create({
         data: {
+            leadMentorId: actorId,
             appliesToYear: 2026,
             ...fixtureProgramName(`${TAG} ${name}`),
             startAt: new Date('2099-01-01'),

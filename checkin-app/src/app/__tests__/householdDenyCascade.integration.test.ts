@@ -93,7 +93,7 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         unrelatedTaId = (await approvedTrustedAdult(unrelatedLead.householdId, unrelatedLeadId, unrelatedAdult.id, 'Unrelated Adult')).id;
 
         const program = await prisma.program.create({
-            data: { ...fixtureProgramName(`${TAG} Robotics`), startAt: new Date('2026-09-01'), endAt: new Date('2027-05-31'), appliesToYear: 2026, phase: 'RUNNING' },
+            data: { ...fixtureProgramName(`${TAG} Robotics`), startAt: new Date('2026-09-01'), endAt: new Date('2027-05-31'), appliesToYear: 2026, phase: 'RUNNING', leadMentorId: boardId },
         });
         programId = program.id;
         await fixtureClient.programParticipant.create({ data: { programId, personId: deniedChildId, status: 'ACTIVE' } });
@@ -172,7 +172,7 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         const lead = await person('Revoked Lead', { isHouseholdLead: true });
         const truster = await person('Revoked Truster', { isHouseholdLead: true });
         personIds.push(lead.id, truster.id);
-        await fixtureClient.orgMembership.create({ data: { householdId: lead.householdId, status: 'ACTIVE' } });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: lead.householdId, status: 'ACTIVE' } });
         const own = await approvedTrustedAdult(lead.householdId, lead.id, null, 'Grandpa');
         const elsewhere = await approvedTrustedAdult(truster.householdId, truster.id, lead.id, 'Revoked Lead');
         await fixtureClient.programParticipant.create({ data: { programId, personId: lead.id, status: 'ACTIVE' } });

@@ -105,7 +105,7 @@ describeDb("stuckItems", () => {
   });
 
   it("a discarded in-kind receipt whose withdrawal failed is listed, and its retry sends the withdrawal", async () => {
-    const r = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptTotal: "1" }), isInKind: true, donor: { firstName: "Dana", lastName: "Donor" } });
+    const r = await uploadRead(textFile(), "text/plain", { details: manualDetails({ receiptTotal: "1" }), isInKind: true, donor: { firstName: "Dana", lastName: "Donor", email: "dana@example.org" } });
     ports.fail.donor = true;
     await receiptService.discard(r.id, "submitter");
     const { firstFailedAt } = await failure(r.id);

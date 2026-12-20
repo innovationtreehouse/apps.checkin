@@ -26,6 +26,7 @@ import type { Prisma } from '@/generated/prisma/client';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email');
 
@@ -107,7 +108,7 @@ describe('program payment plans — Past', () => {
 
     beforeAll(async () => {
         const program = await prisma.program.create({
-            data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), phase: 'UPCOMING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-plan-past' },
+            data: { leadMentorId: (await person('Leader')).id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), phase: 'UPCOMING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-plan-past' },
         });
         programId = program.id;
         const requested = { programId, status: 'PENDING' as const, isPaymentPlanRequested: true, inventoryHeldAt: new Date() };
@@ -211,9 +212,9 @@ describe('membership payment plans — Past', () => {
     async function process(label: string, data: Record<string, unknown>) {
         const hh = await prisma.household.create({ data: { name: `${label} ${seq++} ${TAG}` } });
         await fixtureClient.person.create({ data: { name: `${label} lead`, email: `${label}-lead-${hh.id}-${TAG}@example.com`, isHouseholdLead: true, householdId: hh.id } });
-        const m = await fixtureClient.orgMembership.create({ data: { householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
-        return (await prisma.orgMembershipProcess.create({
-            data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, status: 'PENDING_PAYMENT', contractSignedAt: new Date(), bgClearedAt: new Date(), scholarshipRequestKind: 'SCHOLARSHIP', ...data },
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
+        return (await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgClearedAt: new Date(), scholarshipRequestKind: 'SCHOLARSHIP', ...data },
         })).id;
     }
 

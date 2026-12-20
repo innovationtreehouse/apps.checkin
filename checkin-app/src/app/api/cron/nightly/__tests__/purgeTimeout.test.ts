@@ -28,7 +28,9 @@ jest.mock('@/lib/membership/personAgreementTriggers', () => ({
     runPersonAgreementSweep: jest.fn().mockResolvedValue({ opened: 0, failed: 0 }),
 }));
 jest.mock('@/lib/problems', () => ({ sendProblemsDigest: jest.fn() }));
+jest.mock('@/lib/attendance/boardMonthlyReport', () => ({ sendBoardMonthlyReport: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/membership/agreementFileCheck', () => ({ checkAgreementFiles: jest.fn().mockResolvedValue({ checked: 0, failures: 0 }) }));
+jest.mock('@/lib/membership/signingExpiry', () => ({ unsignedRequestLines: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn() }));
 jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
 
@@ -36,7 +38,7 @@ const EXPLICIT = { maxWait: 5_000, timeout: 15_000 };
 
 function makeTx() {
     return {
-        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) },
+        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(({ data }: { data: { closedAt: Date } }) => Promise.resolve({ id: 1, closedAt: data.closedAt })) },
         visit: { findMany: jest.fn().mockResolvedValue([{ id: 7, personId: 3, departedAt: null, departedVia: null, person: {} }]) },
         $executeRaw: jest.fn(),
         $queryRaw: jest.fn().mockResolvedValue([]),

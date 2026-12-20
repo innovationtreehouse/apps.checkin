@@ -51,6 +51,16 @@ describe('calendar-date helpers', () => {
     }
   });
 
+  it('rejects a day the calendar lacks instead of rolling it over', () => {
+    for (const value of ['2026-02-31', '2026-04-31', '2025-02-29', '2026-2-31', '2026-02-31T12:00:00.000Z', '2026-13-01']) {
+      expect(parseDateOnly(value)!.getTime()).toBeNaN();
+    }
+  });
+
+  it('accepts a real leap day', () => {
+    expect(parseDateOnly('2024-02-29')!.toISOString()).toBe('2024-02-29T00:00:00.000Z');
+  });
+
   it('handles empty input', () => {
     expect(parseDateOnly('')).toBeNull();
     expect(parseDateOnly(null)).toBeNull();

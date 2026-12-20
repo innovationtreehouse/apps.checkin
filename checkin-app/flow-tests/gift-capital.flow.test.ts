@@ -53,7 +53,7 @@ async function readGift(id: number): Promise<Gift> {
 /** Records a gift without a receipt as the recorder, then accepts it as finance at the given line values. */
 async function acceptGift(label: string, lines: Array<{ quantity: number; valueCents: number }>): Promise<number> {
   const recorded = await post<{ id: number }>(recorder, "/api/donations/in-kind/manual", {
-    donor: { firstName: "Flow", lastName: `Donor ${stamp}`, companyName: null },
+    donor: { firstName: "Flow", lastName: `Donor ${stamp}`, companyName: null, email: null, noEmail: true },
     donationDate: today,
     lines: lines.map((l, i) => ({ gtin13, quantity: l.quantity, description: `${label} ${i + 1} ${stamp}` })),
   });

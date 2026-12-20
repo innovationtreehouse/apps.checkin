@@ -1,4 +1,5 @@
 import { withAuth } from "@/lib/auth";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import type { Visit } from "@/generated/prisma/client";
@@ -89,6 +90,7 @@ export const POST = withAuth({}, async (req, auth) => {
             const overlaps = await findVisitOverlaps(tx, subjectId, { arrivedAt: arrivalTime, departedAt: departureTime });
             if (overlaps.openSince) return { openSince: overlaps.openSince };
 
+            const twoDeep = await twoDeepProbe(tx, correctionSpan(null, { arrivedAt: arrivalTime, departedAt: departureTime }));
             const created = await tx.visit.create({
                 data: {
                     personId: subjectId,
@@ -124,7 +126,7 @@ export const POST = withAuth({}, async (req, auth) => {
                     tableName: "Visit",
                     affectedEntityId: created.id,
                     secondaryAffectedEntity: Number(subjectId),
-                    newData: { arrivedAt, departedAt, type: "manual_entry", ...overlapFlag(overlaps.closedIds, createSignificance()) }
+                    newData: { arrivedAt, departedAt, type: "manual_entry", ...overlapFlag(overlaps.closedIds, createSignificance()), ...(await twoDeep.after()) }
                 }
             });
             return { visit: created };

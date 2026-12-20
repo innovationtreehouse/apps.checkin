@@ -770,8 +770,8 @@ describe('saveIntake', () => {
     it('refuses a taken email for new people without confirming anyone holds it; other unique violations stay unexpected', async () => {
         const violation = (target: string[]) => new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: '7.8.0', meta: { target } });
         const input = {
-            secondaryParent: { name: 'New Parent', email: 'parent@example.com' },
-            children: [{ name: 'Kid', email: 'kid@example.com' }, { name: 'Kid Two', email: 'two@example.com' }, { name: 'No Email' }],
+            secondaryParent: { name: 'New Parent', email: 'parent@example.com', over25: true },
+            children: [{ name: 'Kid', email: 'kid@example.com', dob: '2015-01-01' }, { name: 'Kid Two', email: 'two@example.com', dob: '2015-01-01' }, { name: 'No Email', dob: '2015-01-01' }],
         };
 
         prisma.person.create.mockRejectedValueOnce(violation(['email']));
@@ -818,9 +818,9 @@ describe('saveIntake', () => {
         afterEach(() => mockPerson.findMany.mockResolvedValue([]));
 
         it.each([
-            ['name', { name: 'Aunt May' }],
-            ['email', { name: 'Junior', email: 'MAY@example.com' }],
-        ])('flags the contact and warns when the child shares its %s', async (_key, child: { name: string; email?: string }) => {
+            ['name', { name: 'Aunt May', dob: '2015-01-01' }],
+            ['email', { name: 'Junior', email: 'MAY@example.com', dob: '2015-01-01' }],
+        ])('flags the contact and warns when the child shares its %s', async (_key, child: { name: string; email?: string; dob: string }) => {
             txEmergencyContact.findMany.mockResolvedValueOnce([contact]);
             withChild(child);
 
@@ -843,7 +843,7 @@ describe('saveIntake', () => {
             txEmergencyContact.findMany.mockResolvedValueOnce([contact]);
             withChild({ name: 'Junior' });
 
-            const { warning } = await saveIntake(1, { children: [{ name: 'Junior' }] });
+            const { warning } = await saveIntake(1, { children: [{ name: 'Junior', dob: '2015-01-01' }] });
 
             expect(txEmergencyContact.update).not.toHaveBeenCalled();
             expect(warning).toBeNull();
@@ -926,10 +926,10 @@ describe('saveIntake', () => {
     it('secondary parent is new → create + addHouseholdLead', async () => {
         prisma.person.create.mockResolvedValue({ id: 55 });
 
-        await saveIntake(1, { secondaryParent: { name: 'New Parent', email: 'NEW@X.com' } });
+        await saveIntake(1, { secondaryParent: { name: 'New Parent', email: 'NEW@X.com', over25: true } });
 
         expect(prisma.person.create).toHaveBeenCalledWith({
-            data: { id: MINTED_ID, householdId: 7, name: 'New Parent', email: 'new@x.com', allergies: null },
+            data: { id: MINTED_ID, householdId: 7, name: 'New Parent', email: 'new@x.com', isDeclaredAdult: true, allergies: null },
         });
         expect(addHouseholdLead).toHaveBeenCalledWith(tx, 7, 55);
     });
@@ -1018,14 +1018,25 @@ describe('saveIntake', () => {
         expect(result.rejections).toEqual([{ section: 'secondaryParent', code: 'youth', message: expect.stringContaining('under 18') }]);
     });
 
-    it('a second parent with no age is a rejection, kept as a household member', async () => {
-        prisma.person.create.mockResolvedValue({ id: 55 });
-        addHouseholdLead.mockRejectedValue(new HouseholdLeadAgeUnknownError(7, 55));
+    it('an existing second parent with no age is a rejection, kept as a household member', async () => {
+        addHouseholdLead.mockRejectedValue(new HouseholdLeadAgeUnknownError(7, 4));
 
-        const result = await saveIntake(1, { secondaryParent: { name: 'No Age Yet' } });
+        const result = await saveIntake(1, { secondaryParent: { id: 4, name: 'No Age Yet' } });
 
-        expect(prisma.person.create).toHaveBeenCalled();
         expect(result.rejections).toEqual([{ section: 'secondaryParent', code: 'age_unknown', message: expect.stringContaining('date of birth') }]);
+    });
+
+    it.each([
+        ['second parent', { secondaryParent: { name: 'No Age Yet' } }, 'secondaryParent'],
+        ['second parent who is not over 25', { secondaryParent: { name: 'No Age Yet', dob: null, over25: false } }, 'secondaryParent'],
+        ['child', { children: [{ name: 'New Kid' }] }, 'children'],
+    ])('refuses a new %s with no date of birth or over 25, creating nobody', async (_who, input, field) => {
+        await expect(saveIntake(1, input)).rejects.toMatchObject({
+            code: 'age_required',
+            message: 'Enter a date of birth, or tick "over 25" for an adult. Everyone needs an age on file.',
+            fields: [field],
+        });
+        expect(prisma.person.create).not.toHaveBeenCalled();
     });
 
     it('raises a denied promotion only after the transaction commits', async () => {
@@ -1085,7 +1096,7 @@ describe('saveIntake', () => {
         await saveIntake(1, {
             children: [
                 { id: 4, name: 'Existing Kid' },
-                { name: 'New Kid' },
+                { name: 'New Kid', dob: '2015-01-01' },
             ],
         });
 
@@ -1094,7 +1105,7 @@ describe('saveIntake', () => {
             data: { name: 'Existing Kid' },
         });
         expect(prisma.person.create).toHaveBeenCalledWith({
-            data: { id: MINTED_ID, householdId: 7, name: 'New Kid', allergies: null },
+            data: { id: MINTED_ID, householdId: 7, name: 'New Kid', dateOfBirth: new Date('2015-01-01T00:00:00Z'), isDeclaredAdult: false, allergies: null },
         });
     });
 
@@ -1109,9 +1120,9 @@ describe('saveIntake', () => {
     // create write goes through nameWrite like every other write path.
     it('stores a padded new-child name trimmed', async () => {
         prisma.person.create.mockResolvedValue({ id: 56 });
-        await saveIntake(1, { children: [{ name: '  John  ' }] });
+        await saveIntake(1, { children: [{ name: '  John  ', dob: '2015-01-01' }] });
         expect(prisma.person.create).toHaveBeenCalledWith({
-            data: { id: MINTED_ID, householdId: 7, name: 'John', allergies: null },
+            data: { id: MINTED_ID, householdId: 7, name: 'John', dateOfBirth: new Date('2015-01-01T00:00:00Z'), isDeclaredAdult: false, allergies: null },
         });
     });
 

@@ -10,7 +10,7 @@ import { DELETE, POST } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
-import { orderEntitlesEnrollment, type EntitlementOrder } from '@/lib/finance/reconcile/program';
+import { orderEntitlesEnrollment, reconcileForwardProgram, type EntitlementOrder } from '@/lib/finance/reconcile/program';
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
@@ -98,8 +98,10 @@ describe('enroll by hand', () => {
         financeId = (await fixtureClient.person.create({ data: { name: `Finance ${TAG}`, email: `finance-${TAG}@example.com`, householdId: financeHouseholdId } })).id;
         sysadminId = (await fixtureClient.person.create({ data: { name: `Sysadmin ${TAG}`, email: `sysadmin-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isSysadmin: true } })).id;
         boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;
+        const leaderId = (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, email: `leader-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } } } })).id;
         programId = (await prisma.program.create({
             data: {
+                leadMentorId: leaderId,
                 appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`),
                 phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 20,
                 orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 1000, shopifyVariantId: VARIANT,
@@ -227,8 +229,74 @@ describe('enroll by hand', () => {
         as(financeId, { isFinance: true });
         const { status, data } = await post({ personId: b.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid });
         expect(status).toBe(409);
-        expect(data.error).toMatch(/someone besides this person/);
+        expect(data.error).toMatch(/did not name this person/);
         expect((await rowOf(b.id)).status).toBe('PENDING');
+    });
+
+    describe('a checkout for two people refused after one moved household', () => {
+        const TWO = { ...LINE, quantity: 2, currentQuantity: 2 };
+        const checkoutFor = (ids: number[]) => ordersByLegacyIds.mockImplementation(async (oids: string[]) => oids.map((id) => ({
+            ...paidOrder(id),
+            noteAttributes: [{ key: 'Program_ID', value: String(programId) }, { key: 'CheckMeIn_Account_ID', value: ids.join(',') }],
+        })));
+
+        async function refusedPair() {
+            const a = await child();
+            const b = await child(a.householdId);
+            const c = await child(a.householdId);
+            for (const p of [a, b, c]) await claim(p.id);
+            const oid = newOrderId();
+            const sig = signCheckout(programId, [a.id, b.id], a.householdId);
+            const moved = await child();
+            await fixtureClient.person.update({ where: { id: b.id }, data: { householdId: moved.householdId } });
+            orderLines.mockResolvedValue([TWO]);
+            const verdict = await orderEntitlesEnrollment({ ...paidOrder(oid), lines: [TWO], checkoutSig: sig }, programId, [a.id, b.id]);
+            expect(verdict).toMatchObject({ ok: false, kind: 'MIXED_HOUSEHOLDS' });
+            return { a, b, c, oid };
+        }
+
+        it('Finance matches each person it named to the order, once, and the order raises no duplicate', async () => {
+            const { a, b, oid } = await refusedPair();
+            checkoutFor([a.id, b.id]);
+            as(financeId, { isFinance: true });
+
+            for (const p of [a, b]) {
+                const { status, data } = await post({ personId: p.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid });
+                expect(status).toBe(200);
+                expect(data.enrollment).toMatchObject({ status: 'ACTIVE', enrollmentBasis: 'MATCHED_ORDER', shopifyOrderId: oid });
+            }
+            expect((await post({ personId: a.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid })).status).toBe(409);
+
+            for (const p of [a, b]) {
+                const verdict = await orderEntitlesEnrollment({ ...paidOrder(oid), lines: [TWO], checkoutSig: null }, programId, [p.id]);
+                expect(verdict).toEqual({ ok: false, kind: null, personId: undefined, nothingAwaiting: true, why: { cause: 'nothing_awaiting' } });
+            }
+            const order = (await mirror.ordersByLegacyIds([oid]))[0];
+            expect(await reconcileForwardProgram(order)).toBe(true);
+            expect(await prisma.paymentException.count({ where: { shopifyOrderId: oid, kind: { in: ['DUPLICATE_PAYMENT', 'UNCLAIMED_SEATS'] } } })).toBe(0);
+        });
+
+        it('refuses someone the checkout never named', async () => {
+            const { a, b, c, oid } = await refusedPair();
+            checkoutFor([a.id, b.id]);
+            as(financeId, { isFinance: true });
+            const { status, data } = await post({ personId: c.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid });
+            expect(status).toBe(409);
+            expect(data.error).toMatch(/did not name this person/);
+            expect((await rowOf(c.id)).status).toBe('PENDING');
+        });
+
+        it('places no more people than the order paid for', async () => {
+            const { a, b, c, oid } = await refusedPair();
+            checkoutFor([a.id, b.id, c.id]);
+            as(financeId, { isFinance: true });
+            expect((await post({ personId: a.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid })).status).toBe(200);
+            expect((await post({ personId: b.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid })).status).toBe(200);
+            const { status, data } = await post({ personId: c.id, basis: 'MATCHED_ORDER', shopifyOrderId: oid });
+            expect(status).toBe(409);
+            expect(data.error).toMatch(/no seat in this program left/);
+            expect((await rowOf(c.id)).status).toBe('PENDING');
+        });
     });
 
     it('does not let an order re-seat a person it already paid for, who left and came back', async () => {

@@ -14,9 +14,7 @@ const REVIEWED = [
   // Passed to withLiveParties on the next lines.
   "lib/outcome-notices.ts: select: { submitterId: true, reimburseePersonId: true, vendorName: true, receiptDate: true },",
   "routes/expenses.ts: submitterId: true,",
-  "routes/expenses.ts: select: { expense: { select: { submitterId: true } }, approvals: { select: { budgetOwnerId: true } } },",
   // Passed to the resolver on the same line.
-  "routes/expenses.ts: if ((await liveIdOf(line.expense.submitterId)) === me) return true;",
   "services/reimburseeVendorService.ts: const personId = await liveIdOf(expense.reimburseePersonId);",
   "services/reimburseeVendorService.ts: const personId = await liveIdOf(expense.reimburseePersonId);",
   'services/reimburseeVendorService.ts: if (await sameHousehold(await liveIdOf(holder.reimburseePersonId), actor.userId)) await refuse("That QuickBooks Vendor is linked to you or your household");',

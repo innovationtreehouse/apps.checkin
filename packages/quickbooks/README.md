@@ -173,6 +173,15 @@ file and `QBO_ENVIRONMENT=sandbox`. The test deposits go into the bank account n
 sandbox company has both. It creates up to two `[checkin-test]` Deposits per run. Never run it against
 production.
 
+## Weekly live checks
+
+`live/*.qbo-live.ts` check, against the sandbox, the QuickBooks behaviour the register
+`docs/ops/vendor-assumptions.md` lists under `QBO-nn`. Only `vitest.live.config.ts` matches them, and
+only the `quickbooks` job of `.github/workflows/vendor-live.yml` runs it, on `main`: the job takes an
+access token from the dev refresher, and `live/guard.ts` refuses it unless it is for the
+`QBO_SANDBOX_REALM_ALLOWED` realm and from the `QBO_DEV_CLIENT_ID` keys. The register's "How the
+checks run" covers the rest.
+
 ## Sandbox setup for the dev reset
 
 `npm run sandbox-setup -w @checkin/quickbooks` creates, in the dev sandbox, the Classes and accounts
@@ -182,7 +191,12 @@ record, or an account of another type, is reported for a person to fix in QuickB
 again whenever the reset reports a Class or account it cannot find. It refuses unless
 `QBO_ENVIRONMENT=sandbox`, the token file's realm equals `QBO_SANDBOX_REALM_ALLOWED`, and
 `QBO_CLIENT_ID` equals `QBO_DEV_CLIENT_ID`. Classes and accounts carry no test marker, so the client
-creates them only through the sandbox API.
+creates them only through the sandbox API. Names match as QuickBooks matches them: ignoring case,
+repeated spaces and the ` (deleted)` an inactive record is renamed with.
+
+On dev, the **Run a dev setup script** workflow (`.github/workflows/dev-setup.yml`, `sandbox-setup`)
+runs the same setup in the dev app's task as `checkin-app/scripts/dev-sandbox-setup.ts`, with the
+refresher Lambda's token in place of the token file; the guard checks the keys that token came from.
 
 ## Notes
 

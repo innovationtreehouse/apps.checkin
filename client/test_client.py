@@ -1582,6 +1582,25 @@ class TestCloseWait(unittest.TestCase):
         handle_scan(backend, self.state, self.outbox, 9, read_at=read_at + 2.5)
         self._assert_nothing_closed(backend)
 
+    def test_a_tap_read_in_the_countdown_closes_behind_a_later_restart(self):
+        backend = self._slow_online(post_seconds=1.0, roster_seconds=10.0)   # grey 1-3 s, amber from 3 s
+        read_at = self.now
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at)
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at + 2.5)  # held, handled at 11 s
+        self.assertEqual(self.state.local_close_wait_until, read_at + 13, "restarted when handled")
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at + 5)    # tap while amber showed
+        self.assertEqual(backend.post_scan.call_args.kwargs["close"], "confirmed")
+
+    def test_a_read_in_the_restarted_wait_still_restarts(self):
+        backend = self._slow_online(post_seconds=1.0, roster_seconds=10.0)
+        read_at = self.now
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at)
+        handle_scan(backend, self.state, self.outbox, 9, read_at=read_at + 2.5)  # restart at 11 s
+        self.now += 0.5
+        handle_scan(backend, self.state, self.outbox, 9, read_at=self.now)       # grey again
+        self._assert_nothing_closed(backend)
+        self.assertEqual(self.state.local_close_wait_until, self.now + REPEAT_READ_SECONDS)
+
     def test_a_read_after_the_deadline_is_an_ordinary_scan(self):
         handle_scan(self._offline(), self.state, self.outbox, 9)
         read_at = self.now + REPEAT_READ_SECONDS + FORCE_CLOSE_CONFIRM_SECONDS + 0.5

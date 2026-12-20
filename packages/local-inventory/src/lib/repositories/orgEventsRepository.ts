@@ -1,6 +1,4 @@
-import type { Prisma } from "../../generated/prisma/client";
 import type { Db } from "../db/index";
-import type { InventoryReceivedOrgEvent, ReceivedOrgEventStatus } from "../db/schema";
 
 export function createOrgEventsRepository(db: Db) {
   return {
@@ -8,33 +6,6 @@ export function createOrgEventsRepository(db: Db) {
     async idsIn(ids: number[]): Promise<number[]> {
       const rows = await db.inventoryReceivedOrgEvent.findMany({ where: { id: { in: ids } }, select: { id: true } });
       return rows.map((r) => r.id);
-    },
-
-    async findOne(id: number): Promise<InventoryReceivedOrgEvent | null> {
-      return db.inventoryReceivedOrgEvent.findFirst({ where: { id } });
-    },
-
-    async exists(id: number): Promise<boolean> {
-      const row = await db.inventoryReceivedOrgEvent.findFirst({ where: { id } });
-      return row != null;
-    },
-
-    async insert(data: Prisma.InventoryReceivedOrgEventCreateInput): Promise<void> {
-      await db.inventoryReceivedOrgEvent.create({ data });
-    },
-
-    async updateStatus(id: number, status: ReceivedOrgEventStatus, failureReason?: string | null): Promise<void> {
-      await db.inventoryReceivedOrgEvent.update({
-        where: { id },
-        data: { status, failureReason: failureReason ?? null },
-      });
-    },
-
-    async findMany(orgId: string): Promise<InventoryReceivedOrgEvent[]> {
-      return db.inventoryReceivedOrgEvent.findMany({
-        where: { orgId },
-        orderBy: { id: "asc" },
-      });
     },
   };
 }

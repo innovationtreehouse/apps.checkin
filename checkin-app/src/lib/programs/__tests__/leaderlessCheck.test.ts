@@ -1,13 +1,12 @@
 /**
  * @jest-environment node
  */
-import prisma from '@/lib/prisma';
 import { leaderlessProgramsCheck } from '../leaderlessCheck';
 
-const counts = (programs: number, sessions: number) => {
-    prisma.program.count = jest.fn().mockResolvedValue(programs);
-    prisma.programInstance.count = jest.fn().mockResolvedValue(sessions);
-};
+const queryRaw = jest.fn();
+jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $queryRaw: (...a: unknown[]) => queryRaw(...a) } }));
+
+const counts = (programs: number, sessions: number) => queryRaw.mockResolvedValue([{ programs, sessions }]);
 
 describe('leaderlessProgramsCheck', () => {
     it('is ok and reads zero when every program and session has a leader', async () => {
@@ -18,8 +17,7 @@ describe('leaderlessProgramsCheck', () => {
             ok: true,
             detail: '0 programs, 0 sessions',
         });
-        expect(prisma.program.count).toHaveBeenCalledWith({ where: { leadMentorId: null } });
-        expect(prisma.programInstance.count).toHaveBeenCalledWith({ where: { leadMentorId: null } });
+        expect(queryRaw.mock.calls[0][0].join('')).toContain('"leadMentorId" IS NULL');
     });
 
     it('fails with the counts when a program or session has no leader', async () => {
@@ -30,8 +28,7 @@ describe('leaderlessProgramsCheck', () => {
     });
 
     it('fails, naming the error, when the count cannot be read', async () => {
-        prisma.program.count = jest.fn().mockRejectedValue(new Error('db down'));
-        prisma.programInstance.count = jest.fn().mockResolvedValue(0);
+        queryRaw.mockRejectedValue(new Error('db down'));
         const row = await leaderlessProgramsCheck();
         expect(row.ok).toBe(false);
         expect(row.detail).toBe('Could not count them: db down.');

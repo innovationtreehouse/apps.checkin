@@ -90,7 +90,7 @@ describe('GET /api/people/search?roster=active', () => {
                 household: {
                     create: {
                         name: `HH ${slug} ${TAG}`,
-                        orgMembership: { create: { status, ...(process ? { processes: { create: { membershipYear: process.appliesToYear ?? LIVE_YEAR, ...process } } } : {}) } },
+                        orgMembership: { create: { memberSince: new Date("2026-01-01"), status, ...(process ? { processes: { create: { membershipYear: process.appliesToYear ?? LIVE_YEAR, ...process } } } : {}) } },
                     },
                 },
             },

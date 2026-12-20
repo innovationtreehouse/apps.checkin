@@ -8,7 +8,7 @@ import { handler } from "@/security/handler";
 // this response even for a sysadmin caller whose view would grant them.
 export const GET = handler('GET /api/safety/board-contacts', async () => {
     const members = await prisma.person.findMany({
-        where: { isBoardMember: true },
+        where: { roles: { some: { role: "BOARD" } } },
         select: { id: true, name: true, phone: true, email: true },
         orderBy: { name: "asc" },
     });

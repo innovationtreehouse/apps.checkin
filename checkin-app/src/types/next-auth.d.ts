@@ -21,6 +21,8 @@ declare module "next-auth" {
       isKeyVolunteer?: boolean;
       householdJoinPending?: boolean;
       ageStepPending?: boolean;
+      // A lead whose household has someone with no birth date and no over-25.
+      householdAgeMissing?: boolean;
       householdId?: number | null;
       householdLead?: boolean;
       // adult / youth / unknown — the derived band only, never the date
@@ -62,6 +64,8 @@ declare module "next-auth" {
     isKeyVolunteer?: boolean;
     householdJoinPending?: boolean;
     ageStepPending?: boolean;
+    // A lead whose household has someone with no birth date and no over-25.
+    householdAgeMissing?: boolean;
     householdId?: number | null;
     householdLead?: boolean;
     toolStatuses?: { toolId: number; level: string }[];
@@ -94,6 +98,8 @@ declare module "next-auth/jwt" {
     isKeyVolunteer?: boolean;
     householdJoinPending?: boolean;
     ageStepPending?: boolean;
+    // A lead whose household has someone with no birth date and no over-25.
+    householdAgeMissing?: boolean;
     householdId?: number | null;
     householdLead?: boolean;
     // See Session.user.ageBand above — derived band, never the DOB.

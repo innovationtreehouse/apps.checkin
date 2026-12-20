@@ -5,7 +5,7 @@
 // vendor's response or a failure message.
 //
 // Env: NEEDS (toJSON(needs) of the report job), REPORTS_DIR (holding
-// vendor-report-<vendor>/report.json), REGISTER, EVENT_NAME, RUN_ID, RUN_URL, HEAD_SHA,
+// vendor-report-<vendor>/report.json, and for shopify checkout-report.json), REGISTER, EVENT_NAME, RUN_ID, RUN_URL, HEAD_SHA,
 // GH_REPO. Only a scheduled run writes to issues; any other run logs the plan.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -16,24 +16,28 @@ export const LABEL = 'vendor-assumption';
 export const VENDOR_BY_PREFIX = { SHOP: 'shopify', QBO: 'quickbooks', GMAIL: 'gmail', GWS: 'workspace' };
 const TITLE_ID = /^\[([A-Z]+-\d+)\] /;
 const FILE_CHECK = /^`[^`/]+`(, `[^`/]+`)*$/;
+const CHECKOUT_FILE = /\.shopify-checkout\.ts`/;
 
 export const failingTitle = (id) => `Vendor assumption failing: ${id}`;
 export const couldNotRunTitle = (vendor) => `Vendor checks could not run: ${vendor}`;
 export const vendorOf = (id) => VENDOR_BY_PREFIX[id.split('-')[0]];
 
-/** Register rows: id → { assumption, live }, where live means the Check names files. */
+/** Register rows: id → { assumption, live, checkout }: live when the Check names files, checkout when one is the checkout spec. */
 export function parseRegister(markdown) {
     const rows = new Map();
     for (const line of markdown.split('\n')) {
         if (!/^\|\s*[A-Z]+-\d+\s*\|/.test(line)) continue;
         const cells = line.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
-        rows.set(cells[0], { assumption: cells[1], live: FILE_CHECK.test(cells[cells.length - 1]) });
+        const check = cells[cells.length - 1];
+        rows.set(cells[0], { assumption: cells[1], live: FILE_CHECK.test(check), checkout: CHECKOUT_FILE.test(check) });
     }
     return rows;
 }
 
-// ponytail: reads the jest/vitest JSON shape only; the Playwright checkout (vendor PR 3) adds its own.
-/** id → { failed: titles[], passed: titles[] } from a runner's JSON report. */
+/** The issue unit for the Playwright checkout, which runs inside the shopify job. */
+export const CHECKOUT = 'shopify-checkout';
+
+/** id → { failed: titles[], passed: titles[] } from a jest or vitest JSON report. */
 export function resultsById(report) {
     const out = new Map();
     for (const file of report.testResults ?? []) {
@@ -47,9 +51,37 @@ export function resultsById(report) {
     return out;
 }
 
+/** A Playwright JSON report in the jest shape resultsById reads; null when no test passed or failed. */
+export function fromPlaywright(report) {
+    const assertionResults = [];
+    const walk = (suite) => {
+        for (const spec of suite.specs ?? []) {
+            for (const t of spec.tests ?? []) {
+                const status = { expected: 'passed', unexpected: 'failed' }[t.status];
+                if (status) assertionResults.push({ title: spec.title, status });
+            }
+        }
+        for (const child of suite.suites ?? []) walk(child);
+    };
+    for (const suite of report?.suites ?? []) walk(suite);
+    return assertionResults.length ? { testResults: [{ assertionResults }] } : null;
+}
+
+/**
+ * One vendor's report from its runner reports: the checkout's results join the
+ * shopify suite's, and `checkout` is null when the checkout could not run.
+ */
+export function mergeReports(report, checkoutReport) {
+    const checkout = fromPlaywright(checkoutReport);
+    if (!report || !checkout) return { report, checkout };
+    return { report: { testResults: [...(report.testResults ?? []), ...checkout.testResults] }, checkout };
+}
+
 /**
  * The issue actions for one run. `vendors` maps vendor → { result, report,
- * previous: [report|null, report|null] }; `open` maps open issue title → number.
+ * previous: [report|null, report|null], checkoutRan? }; `open` maps open issue
+ * title → number. checkoutRan false holds back No sample for the checkout's IDs,
+ * which its own could-not-run already covers.
  * Each action is { kind: 'comment'|'create'|'close', title, body }.
  */
 export function plan({ register, vendors, open, run }) {
@@ -61,7 +93,7 @@ export function plan({ register, vendors, open, run }) {
         if (open.has(title)) actions.push({ kind: 'close', title, body });
     };
 
-    for (const [vendor, { result, report, previous }] of Object.entries(vendors)) {
+    for (const [vendor, { result, report, previous, checkoutRan = true }] of Object.entries(vendors)) {
         const ownIds = [...register.keys()].filter((id) => vendorOf(id) === vendor);
 
         if (result === 'skipped') {
@@ -74,7 +106,7 @@ export function plan({ register, vendors, open, run }) {
             touch(
                 couldNotRunTitle(vendor),
                 `The ${vendor} checks ended (${result}) before the runner wrote a report: a guard refused, ` +
-                    `credentials failed, or the job broke earlier. See the run's log.\n\n${where}`,
+                    `credentials failed, a checkout met a bot challenge, or the job broke earlier. See the run's log.\n\n${where}`,
             );
             continue;
         }
@@ -83,7 +115,7 @@ export function plan({ register, vendors, open, run }) {
         const now = resultsById(report);
         const before = previous.map((r) => (r ? resultsById(r) : null));
         for (const id of ownIds) {
-            const { assumption, live } = register.get(id);
+            const { assumption, live, checkout } = register.get(id);
             const res = now.get(id);
             const head = `**${id}**: ${assumption}`;
             if (res?.failed.length) {
@@ -91,7 +123,7 @@ export function plan({ register, vendors, open, run }) {
                 touch(failingTitle(id), `${head}\n\nFailing tests:\n${titles}\n\n${where}`);
             } else if (res) {
                 resolve(failingTitle(id), `The ${id} check passes again.\n\n${where}`);
-            } else if (live && before.length === 2 && before.every((b) => b && !b.has(id))) {
+            } else if (live && !(checkout && !checkoutRan) && before.length === 2 && before.every((b) => b && !b.has(id))) {
                 touch(
                     failingTitle(id),
                     `${head}\n\nNo sample: no test carrying ${id} passed or failed in this run or the two before it.\n\n${where}`,
@@ -106,6 +138,16 @@ const gh = (args, opts = {}) => execFileSync('gh', args, { encoding: 'utf8', ...
 
 function readJson(path) {
     return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null;
+}
+
+const readReports = (dir) => mergeReports(readJson(join(dir, 'report.json')), readJson(join(dir, 'checkout-report.json')));
+
+/** A vendor's reports from REPORTS_DIR/vendor-report-<vendor>/; throws on a report outside any vendor folder. */
+export function vendorReports(reportsDir, vendor) {
+    if (existsSync(join(reportsDir, 'report.json'))) {
+        throw new Error(`${reportsDir}/report.json has no vendor folder; each artifact must unpack into ${reportsDir}/<name>/`);
+    }
+    return readReports(join(reportsDir, `vendor-report-${vendor}`));
 }
 
 /** The given vendor's reports from the two scheduled runs before this one. */
@@ -123,7 +165,7 @@ function previousReports(vendor, runId) {
         } catch {
             return null;
         }
-        return readJson(join(dir, 'report.json'));
+        return readReports(dir).report;
     });
 }
 
@@ -132,12 +174,15 @@ function main() {
     const live = env.EVENT_NAME === 'schedule';
     const register = parseRegister(readFileSync(env.REGISTER, 'utf8'));
     const needs = JSON.parse(env.NEEDS);
-    const vendors = Object.fromEntries(
-        Object.entries(needs).map(([vendor, { result }]) => {
-            const report = readJson(join(env.REPORTS_DIR, `vendor-report-${vendor}`, 'report.json'));
-            return [vendor, { result, report, previous: report ? previousReports(vendor, env.RUN_ID) : [] }];
-        }),
-    );
+    const vendors = {};
+    for (const [vendor, { result }] of Object.entries(needs)) {
+        const { report, checkout } = vendorReports(env.REPORTS_DIR, vendor);
+        vendors[vendor] = { result, report, previous: report ? previousReports(vendor, env.RUN_ID) : [], checkoutRan: checkout !== null };
+        // A shopify job that wrote no report already opens its own could-not-run.
+        if (vendor === 'shopify' && (report || result === 'skipped')) {
+            vendors[CHECKOUT] = { result, report: checkout, previous: [] };
+        }
+    }
     const open = new Map(
         JSON.parse(gh(['issue', 'list', '--state', 'open', '--label', LABEL, '--limit', '500', '--json', 'number,title'])).map(
             (i) => [i.title, i.number],

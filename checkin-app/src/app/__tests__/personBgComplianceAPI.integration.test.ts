@@ -140,7 +140,7 @@ describe('compliance report — person BG buckets', () => {
         const lead = async (slug: string) => {
             const p = await makePerson(slug, { dateOfBirth: new Date('1982-01-01') });
             await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
-            await fixtureClient.orgMembership.create({ data: { householdId: p.householdId, status: 'ACTIVE' } });
+            await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: p.householdId, status: 'ACTIVE' } });
             return p.id;
         };
         plainLeadId = await lead('plainlead');

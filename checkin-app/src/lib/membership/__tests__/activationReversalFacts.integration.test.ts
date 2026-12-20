@@ -11,6 +11,7 @@ import prisma from '@/lib/prisma';
 import { config } from '@/lib/config';
 import { systemActor } from '@/lib/auditActor';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { householdYear } from '@/lib/membership/lifecycle';
 import { startIntake, submitIntake } from '@/lib/membership/intake';
@@ -43,7 +44,7 @@ async function setCheckPolicy() {
 async function outsider(label: string, flags: { isBackgroundCheckReviewer?: boolean; isBoardMember?: boolean }) {
     const n = seq++;
     const p = await fixtureClient.person.create({
-        data: { email: `${label}-${n}-${TAG}@example.com`, name: label, ...flags, household: { create: { name: `${label} ${n} ${TAG}` } } },
+        data: { email: `${label}-${n}-${TAG}@example.com`, name: label, ...flags, roles: roleRows(flags), household: { create: { name: `${label} ${n} ${TAG}` } } },
     });
     return p.id;
 }
@@ -59,7 +60,7 @@ async function family() {
     });
     await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     await prisma.emergencyContact.create({ data: { householdId: household.id, name: 'Out Of House', phone: '555-555-1212', phoneDigits: '5555551212', priority: 0 } });
-    await fixtureClient.orgMembership.create({ data: { householdId: household.id, status: 'NONE' } });
+    await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'NONE' } });
     return { householdId: household.id, leadId: lead.id };
 }
 

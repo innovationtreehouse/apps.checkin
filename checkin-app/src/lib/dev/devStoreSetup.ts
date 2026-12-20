@@ -104,9 +104,10 @@ export function devStoreAdmin(storeDomain: string, accessToken: string): DevStor
 
     return {
         async productByHandle(handle) {
+            // Every status: a draft or archived product still holds its handle, and a create would get "<handle>-1".
             const { products } = await call<{ products?: { id: number; variants?: { title: string }[] }[] }>(
                 `find product ${handle}`,
-                `/products.json?handle=${encodeURIComponent(handle)}&fields=id,variants`,
+                `/products.json?handle=${encodeURIComponent(handle)}&status=active,archived,draft&fields=id,variants`,
             );
             const p = products?.[0];
             return p ? { id: String(p.id), variantTitles: (p.variants ?? []).map((v) => v.title) } : null;

@@ -12,6 +12,7 @@ import { POST } from '../route';
 import { invalidateAttendanceCache } from '@/lib/getFullAttendance';
 import { ARCHIVED_HOUSEHOLD_REFUSAL } from '@/lib/household/archiveGuard';
 
+jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 const tx = {

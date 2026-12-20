@@ -11,6 +11,9 @@ import { lockBoardRoles } from "@/lib/roles";
 import { lockAndFindDeniedHousehold, raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { archiveHouseholdTx } from "@/lib/household/archiveAction";
+import { includeArchivedHouseholds } from "@/lib/household/archived";
+import { ServiceError } from "@checkin/component-kit";
 import { TreehouseHouseholdError, isTreehouseHousehold } from "@/lib/household/treehouseAccount";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
@@ -22,7 +25,7 @@ class PersonGoneError extends Error {}
 /** The person changed household between the pre-check and the write. */
 class StaleSourceHouseholdError extends Error {}
 
-/** The person is their household's only lead, and a household keeps one. */
+/** The person is their household's only lead and others live there, and a household keeps a lead. */
 class LastLeadMoveError extends Error {}
 
 /** The destination household has no lead, so nobody may be moved into it. */
@@ -141,13 +144,18 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
                 data: { name: `${participant.name || 'User'}'s Household` },
             })).id;
 
-            // The same locked demote the lead routes use, so a move never leaves the source household without a lead.
+            // The same locked demote the lead routes use, so a move never leaves anyone in the source household without a lead.
+            // A lead alone in it may go: the move empties the household, which is archived below.
             let leadCleared = false;
+            let archiveSource = false;
             if (participant.householdId !== targetHouseholdId) {
                 const demoted = await removeHouseholdLead(tx, participant.householdId, personId);
-                if (!demoted.removed && demoted.reason === "last_lead") throw new LastLeadMoveError();
+                if (!demoted.removed && demoted.reason === "last_lead") {
+                    if (await tx.person.count({ where: { householdId: participant.householdId } }) !== 1) throw new LastLeadMoveError();
+                    archiveSource = true;
+                }
                 if (!demoted.removed && demoted.reason === "last_lead_with_email") throw new HouseholdLeadEmailError();
-                leadCleared = demoted.removed;
+                leadCleared = demoted.removed || archiveSource;
             }
 
             // Conditional on the person still being in the household locked above, so a
@@ -171,6 +179,12 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
                 await reconcileHouseholdConflicts(tx, targetHouseholdId);
                 // A lead whose check carried a household may have just left it.
                 await refreshCheckGates(tx, [participant.householdId, targetHouseholdId]);
+            }
+
+            // The Board's own archive, so a refusal of it refuses the move and writes nothing.
+            if (archiveSource) {
+                await includeArchivedHouseholds(tx);
+                await archiveHouseholdTx(tx, participant.householdId, auth.user.id);
             }
 
             if (!createNew) return { updatedParticipant: updated, targetHouseholdId };
@@ -225,6 +239,7 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
         if (error instanceof HouseholdLeadLimitError) {
             return apiError(error.message, 400);
         }
+        if (error instanceof ServiceError) return apiError(error.message, error.status);
         await logBackendError(error, "POST /api/membership-ops/people/[id]/household");
         return apiError(`Internal server error`, 500);
     }

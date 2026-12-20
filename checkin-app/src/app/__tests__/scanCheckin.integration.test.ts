@@ -15,6 +15,7 @@ import prisma from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('@/lib/auth', () => ({
     authenticateRequest: jest.fn(),
@@ -187,13 +188,13 @@ describe('POST /api/scan — household standing never refuses a badge', () => {
             },
         });
         const membership = await fixtureClient.orgMembership.create({
-            data: { householdId: person.householdId, status: 'ACTIVE' },
+            data: { memberSince: new Date("2026-01-01"), householdId: person.householdId, status: 'ACTIVE' },
         });
         await fixtureClient.orgMembershipProcess.create({
             data: {
                 orgMembershipId: membership.id,
                 kind: 'RENEWAL',
-                status: 'ACTIVE',
+                ...applicationTracks('RENEWAL', 'ACTIVE'),
                 membershipYear: paidYear,
                 appliesToYear: paidYear,
                 paidAt: new Date(Date.UTC(paidYear, 8, 1)),

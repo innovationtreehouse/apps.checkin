@@ -122,3 +122,22 @@ it("still raises DISCOUNT_UNAUTHORIZED for the volunteer code on a non-volunteer
     await reconcileReversals();
     expect(raisedKinds()).toEqual(["DISCOUNT_UNAUTHORIZED"]);
 });
+
+describe("an application owed a refund", () => {
+    beforeEach(() => {
+        findProcesses.mockResolvedValue([{ id: 1, shopifyOrderId: "700", orgMembershipId: 2, status: "PENDING_REFUND" }]);
+    });
+
+    it("has its paid order audited for a dropped membership item", async () => {
+        ordersByLegacyIds.mockResolvedValue([order()]);
+        incomeOrderLines.mockResolvedValue([]);
+        await expect(reconcileReversals()).resolves.toBe(1);
+        expect(raisedKinds()).toEqual(["AMOUNT_MISMATCH"]);
+    });
+
+    it("raises a reversal of its order as critical", async () => {
+        ordersByLegacyIds.mockResolvedValue([order({ cancelledAt: new Date() })]);
+        await reconcileReversals();
+        expect(raisePaymentException).toHaveBeenCalledWith("CANCELLED", expect.objectContaining({ processId: 1, severity: "CRITICAL" }));
+    });
+});

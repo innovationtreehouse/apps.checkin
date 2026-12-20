@@ -31,11 +31,9 @@ vi.mock("../../src/shopify/client.js", () => ({ createShopifyClient: vi.fn(() =>
 vi.mock("../../src/sync/store.js", () => ({ ensureStore: vi.fn() }));
 vi.mock("../../src/sync/incremental.js", () => ({ runIncremental: vi.fn() }));
 vi.mock("../../src/sync/backfill.js", () => ({ runBackfill: vi.fn() }));
-vi.mock("../../src/monitoring.js", () => ({ buildHeartbeatSink: vi.fn(() => undefined) }));
 
 import { handler } from "../../src/handler.js";
 import { prisma, reapStaleRuns, runRetention, loadDbConfig } from "@checkin/s-ingest-core";
-import { buildHeartbeatSink } from "../../src/monitoring.js";
 import { ensureStore } from "../../src/sync/store.js";
 import { runIncremental } from "../../src/sync/incremental.js";
 import { runBackfill } from "../../src/sync/backfill.js";
@@ -104,16 +102,9 @@ it("reaps stale runs before resolving the store, and uses the configured store i
   expect(loadDbConfig).toHaveBeenCalled();
 });
 
-it("hands the reaper the heartbeat sink, so the watchdog hears about killed runs", async () => {
-  const sink = vi.fn();
-  vi.mocked(buildHeartbeatSink).mockReturnValueOnce(sink);
-  await handler({});
-  expect(reapStaleRuns).toHaveBeenCalledWith(prisma, sink);
-});
-
 it("runs on the live store id, not the configured one", async () => {
   await handler({});
-  // runIncremental(prisma, client, storeId, cfg, heartbeat) — storeId is the resolved live value
+  // runIncremental(prisma, client, storeId, cfg) — storeId is the resolved live value
   expect(vi.mocked(runIncremental).mock.calls[0][2]).toBe("live-store");
 });
 

@@ -68,7 +68,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
       orgMemberOnly: Boolean(data.orgMemberOnly),
       publiclyVisible: Boolean(data.publiclyVisible),
       announceOnOpen: Boolean(data.announceOnOpen),
-      leadMentorIdInput: data.leadMentorId !== null ? String(data.leadMentorId) : "",
+      leadMentorIdInput: String(data.leadMentorId),
     };
     setStartAt(form.startAt);
     setEndAt(form.endAt);

@@ -77,6 +77,23 @@ describe("dev-data-check script", () => {
         expect(JSON.parse(logs[0][0] as string).receiptsForInformation).toBe(3);
     });
 
+    it("with --strict, exits 1 when anything is not seeded and 0 when nothing is", async () => {
+        const argv = process.argv;
+        process.argv = [...argv, "--strict"];
+        try {
+            mockReceipts = () => receiptClient("receipt_dev");
+            jest.mocked(runDevDataCheck).mockResolvedValue({ ...report, people: { ...report.people, total: 1, notSeeded: 1 } });
+            const dirty = await runScript();
+            expect(dirty.code).toBe(1);
+            expect(dirty.errors).toEqual([["dev-data-check: dev still holds data that is not seeded"]]);
+
+            jest.mocked(runDevDataCheck).mockResolvedValue(report);
+            expect((await runScript()).code).toBe(0);
+        } finally {
+            process.argv = argv;
+        }
+    });
+
     it("reports receipts unavailable when the receipt client cannot be built", async () => {
         jest.mocked(runDevDataCheck).mockResolvedValue(report);
         mockReceipts = () => {

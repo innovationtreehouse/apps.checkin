@@ -5,7 +5,7 @@ import { LifecycleDriftPanel } from "../LifecycleDriftPanel";
 beforeEach(() => resetRtl());
 
 const ROUTE = "/api/system-status/lifecycle";
-const violation = { model: "ProgramParticipant", key: "program 3 / person 9", status: "PENDING", invariant: "I1", tier: "invariant", title: "I1", acknowledgement: null };
+const violation = { model: "ProgramParticipant", key: "program 3 / person 9", status: "PENDING", invariant: "I1", tier: "invariant", title: "I1", programId: 3, applications: [], acknowledgement: null };
 
 describe("LifecycleDriftPanel", () => {
   it("lists each off-diagram row with the scanned count", async () => {
@@ -35,6 +35,29 @@ describe("LifecycleDriftPanel", () => {
 
     expect(await screen.findByText(/2 off-diagram of 40 scanned, 1 of them holding back/)).toBeInTheDocument();
     expect(screen.getByText("Stored household check disagrees with the people's checks")).toBeInTheDocument();
+  });
+
+  it("gives a finding its class's action and a link to each application it names", async () => {
+    const gate = {
+      ...violation, model: "MembershipPayment", key: "order 55", status: "PAID, PAID", invariant: "payment-order-on-two-rows", tier: "gate",
+      title: "Store order recorded on more than one payment record", programId: null,
+      applications: [{ id: 16, household: "Rivera" }, { id: 17, household: null }],
+    };
+    mockFetchJson({ [ROUTE]: { violations: [gate], scanned: 40 } });
+    renderWithProviders(<LifecycleDriftPanel />);
+
+    expect(await screen.findByText(/Open the order in the store, find which application it paid/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Rivera: application #16" })).toHaveAttribute("href", "/membership-ops/applications#application-16");
+    expect(screen.getByRole("link", { name: "Household not found: application #17" })).toHaveAttribute("href", "/membership-ops/applications#application-17");
+    expect(screen.queryByRole("link", { name: /Roster tab/ })).not.toBeInTheDocument();
+  });
+
+  it("links an enrollment finding to its program's roster, with no action line for a machine invariant", async () => {
+    mockFetchJson({ [ROUTE]: { violations: [violation], scanned: 40 } });
+    renderWithProviders(<LifecycleDriftPanel />);
+
+    expect(await screen.findByRole("link", { name: "Program #3 (Roster tab)" })).toHaveAttribute("href", "/program-ops/programs/3");
+    expect(screen.queryByRole("link", { name: /application #/ })).not.toBeInTheDocument();
   });
 
   it("lists accepted, known and information-only findings under their own headings, outside the count", async () => {

@@ -1,7 +1,7 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { config } from "@/lib/config";
-import { getCronJobStatuses, type CronJobStatus } from "@/lib/cronRuns";
+import { cronScheduleProblems, getCronJobStatuses, unscheduledCronRoutes, type CronJobStatus } from "@/lib/cronRuns";
 import type { TxClient } from "@/lib/db-client";
 import { emailList } from "@/lib/emailRecipients";
 import { dismissOutboxEmail, OUTBOX_LIBRARY, outboxStuckItems, retryOutboxEmail } from "@/lib/emailOutbox";
@@ -18,6 +18,7 @@ import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
 import { outreachNotOwed } from "@/lib/outreach/outbox";
 import { inLapseWarningWindow, nextYearStart, upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
 import { formatDate, formatDateOnly, formatDateTime } from "@/lib/time";
+import { SAME_NIGHT_MS } from "@/lib/visitTimes";
 
 /** The name the Problems list gives the receipt library's items. */
 export const RECEIPT_LIBRARY = "receipt";
@@ -208,17 +209,28 @@ async function emailFailureNotices(window: EmailWindow | null): Promise<Notice[]
     ];
 }
 
-/**
- * The daily email's failed-email span: from the start of the previous nightly run to the start of this one, so
- * consecutive emails cover every moment once. With no earlier nightly run recorded, the day before this one.
- */
-async function sinceLastDigest(runStartedAt: Date): Promise<EmailWindow> {
+/** When the latest nightly run before `before` started, or null if none is recorded. */
+async function previousNightlyStart(before: Date): Promise<Date | null> {
     const previous = await prisma.cronRunLog.findFirst({
-        where: { job: "nightly", startedAt: { lt: runStartedAt } },
+        where: { job: "nightly", startedAt: { lt: before } },
         orderBy: { startedAt: "desc" },
         select: { startedAt: true },
     });
-    return previous ? { from: previous.startedAt, to: runStartedAt, label: "since the last daily email" } : lastDay(runStartedAt);
+    return previous?.startedAt ?? null;
+}
+
+/**
+ * The start of the first run of the night the previous nightly run belongs to. The daily email's failed-email span
+ * runs from it to the start of this run, so consecutive emails cover every moment once, even when a second run that
+ * night sent no email.
+ */
+async function previousNightStart(previous: Date): Promise<Date> {
+    const first = await prisma.cronRunLog.findFirst({
+        where: { job: "nightly", startedAt: { gte: new Date(previous.getTime() - SAME_NIGHT_MS), lte: previous } },
+        orderBy: { startedAt: "asc" },
+        select: { startedAt: true },
+    });
+    return first?.startedAt ?? previous;
 }
 
 /** How long the Shopify store copy may go without a completed scheduled read before it is listed. */
@@ -272,6 +284,7 @@ const COUNT_SOURCES: { library: string; notices: (now: Date, emailWindow: EmailW
     { library: "Shopify reader", notices: shopifyReaderNotices },
     { library: "Shopify payouts", notices: unpaidPayoutNotices },
     { library: "agreement files", notices: async () => (await import("@/lib/membership/agreementFileCheck")).agreementFileNotices() },
+    { library: "scheduled jobs", notices: async () => cronScheduleProblems().map((text) => ({ text, href: null })) },
 ];
 
 /** Where the compliance page lists the checks that lapse before the next membership year. */
@@ -296,6 +309,7 @@ async function upcomingLapseNotices(now: Date): Promise<Notice[]> {
 /** Count lines shown on the Problems page and never in the daily email. */
 const PAGE_ONLY_COUNT_SOURCES: typeof COUNT_SOURCES = [
     { library: "background-check lapses", notices: upcomingLapseNotices },
+    { library: "unscheduled jobs", notices: async () => unscheduledCronRoutes().map((text) => ({ text, href: null })) },
 ];
 
 /**
@@ -380,7 +394,7 @@ export async function withoutDismissed<T extends DismissalKey>(items: T[], since
  * Every stuck item across the receipt flow and membership that no person has dismissed (an alert: acknowledged
  * after `acknowledgedSince`, read from the nightly runs unless given), oldest first, and the
  * count lines (`notices`): the libraries' own, failed email sends (with `forPage`, every one not marked resolved;
- * otherwise those in `emailWindow`, the day before `now` unless given, and those older still not marked resolved), the Shopify reader's, unpaid Shopify payouts, and agreement files failing the nightly check, plus the
+ * otherwise those in `emailWindow`, the day before `now` unless given, and those older still not marked resolved), the Shopify reader's, unpaid Shopify payouts, agreement files failing the nightly check, and faults in the job schedules, plus the
  * page-only lines when `forPage` is set. A source whose read fails is named in `unread`.
  */
 export async function getProblems(
@@ -494,10 +508,19 @@ export type TonightLine = { text: string; board?: boolean };
 export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[] = [], runStartedAt = now): Promise<void> {
     try {
         await checkSignIns();
-        const emailWindow = await sinceLastDigest(runStartedAt).catch((err: unknown) => {
+        const previousStart = await previousNightlyStart(runStartedAt).catch((err: unknown) => {
             logger.error("[problems] could not read the previous nightly run; counting failed emails over the last day:", err);
-            return lastDay(runStartedAt);
+            return null;
         });
+        // A finished run's email already went tonight; a second run that night sends one only for lines of its own.
+        if (previousStart && runStartedAt.getTime() - previousStart.getTime() < SAME_NIGHT_MS && tonight.length === 0) return;
+        const windowStart = previousStart && await previousNightStart(previousStart).catch((err: unknown) => {
+            logger.error("[problems] could not read the previous night's first run; counting failed emails from its last:", err);
+            return previousStart;
+        });
+        const emailWindow: EmailWindow = windowStart
+            ? { from: windowStart, to: runStartedAt, label: "since the last daily email" }
+            : lastDay(runStartedAt);
         const [{ items, unread, notices }, jobs, quickBooks, timeZone] = await Promise.all([
             getProblems(now, { emailWindow, acknowledgedSince: runStartedAt }),
             getCronJobStatuses(),
@@ -507,7 +530,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[
         const age = (at: Date) => now.getTime() - at.getTime();
         const alerts = items.filter((i) => i.alert);
         const stuck = items.filter((i) => !i.alert && age(i.failedAt) > DAY_MS);
-        const stale = jobs.filter((j): j is CronJobStatus & { lastSuccessAt: Date } => j.stale && j.lastSuccessAt !== null);
+        const stale = jobs.filter((j) => j.stale);
         const failing = jobs.filter(failingJob);
         const neverCompleted = await firstRunOfNeverCompleted(jobs);
         if (alerts.length === 0 && stuck.length === 0 && stale.length === 0 && failing.length === 0 && unread.length === 0 && notices.length === 0 && tonight.length === 0 && quickBooks.length === 0) return;
@@ -518,7 +541,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[
             ...quickBooks,
             ...alerts.map((i) => i.detail ?? `${i.library}, ${i.step}: ${i.id}, raised ${when(i.failedAt)}`),
             ...stuck.map((i) => `${i.library}, ${i.step}: ${i.id}, stuck since ${when(i.failedAt)}`),
-            ...stale.map((j) => `Scheduled job ${j.job}: last ran ${when(j.lastSuccessAt)}`),
+            ...stale.map((j) => `Scheduled job ${j.job}: ${j.lastSuccessAt ? `last ran ${when(j.lastSuccessAt)}` : "has never run"}`),
             ...failing.map((j) => `Scheduled job ${j.job}: last run reported failures, ${when(j.lastErrorAt)}`),
             ...unread.map(unreadLine),
             ...notices.map((n) => n.text),
@@ -528,7 +551,7 @@ export async function sendProblemsDigest(now = new Date(), tonight: TonightLine[
         const forBoard =
             tonight.some((t) => t.board) ||
             [...alerts, ...stuck].some((i) => age(i.failedAt) > BOARD_AFTER_MS) ||
-            stale.some((j) => age(j.lastSuccessAt) > BOARD_AFTER_MS) ||
+            stale.some((j) => j.lastSuccessAt && age(j.lastSuccessAt) > BOARD_AFTER_MS) ||
             neverCompleted.some((firstRanAt) => age(firstRanAt) > BOARD_AFTER_MS);
         await emailList("sysadmin", "ops.problemsDigest", ctx);
         if (forBoard) await emailList("board", "ops.problemsDigest", ctx);

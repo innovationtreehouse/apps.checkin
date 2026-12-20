@@ -100,6 +100,17 @@ export interface ExpenseSignoffFacts {
 
 const unique = (ids: number[]) => [...new Set(ids)];
 
+/** Who signed a step, and their household when they signed; one without the signer was not recorded for them. */
+interface Signing {
+  userId: number;
+  household: number[];
+}
+
+/** The signer's household as it stands now, the signer included: what a new signature records. */
+export async function householdAtSigning(signerId: number): Promise<number[]> {
+  return unique([signerId, ...(await getExpenseRuntime().signoff.householdOf([signerId]))]);
+}
+
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
   const out = new Map<string, T[]>();
   for (const r of rows) out.set(key(r), [...(out.get(key(r)) ?? []), r]);
@@ -111,7 +122,8 @@ function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
  * queries and directory calls however many expenses, plus one bucketApprovers call per distinct
  * bucket and one isOrgMember call per distinct reimbursee. Everyone who signs a step is seated:
  * the lines' approvers, the seats' signers and whoever recorded the Board authorization (the Board
- * step); moving a line to a bucket signs none. `readOnly` is for counts, which must not freeze the
+ * step); moving a line to a bucket signs none. A signer's household bars only those in it when they
+ * signed: joining it later bars nobody and leaves the signature standing. `readOnly` is for counts, which must not freeze the
  * Everyday check. Every stored person is read as the live person they name. An expense with a party
  * naming nobody live has no approvers or role holders and no reimbursee to confirm, so nobody acts on it.
  */
@@ -123,10 +135,10 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     db.expenseLineItem.findMany({ where: { expenseId: { in: ids } }, orderBy: { id: "asc" }, select: { id: true, expenseId: true, unitPriceCents: true } }),
     db.lineItemOwnerApproval.findMany({
       where: { expenseId: { in: ids } },
-      select: { expenseId: true, lineItemId: true, budgetOwnerId: true, status: true, decidedByUserId: true, bucketFinal: true },
+      select: { expenseId: true, lineItemId: true, budgetOwnerId: true, status: true, decidedByUserId: true, decidedByHousehold: true, bucketFinal: true },
     }),
-    db.expenseLineSignoff.findMany({ where: { expenseId: { in: ids } }, select: { expenseId: true, lineItemId: true, seat: true, signerUserId: true } }),
-    db.expense.findMany({ where: { id: { in: ids } }, select: { id: true, boardAuthorizedByUserId: true } }),
+    db.expenseLineSignoff.findMany({ where: { expenseId: { in: ids } }, select: { expenseId: true, lineItemId: true, seat: true, signerUserId: true, signerHousehold: true } }),
+    db.expense.findMany({ where: { id: { in: ids } }, select: { id: true, boardAuthorizedByUserId: true, boardAuthorizedByHousehold: true } }),
     db.expenseAuditLog.findMany({
       where: { expenseId: { in: ids }, action: { in: ["reimbursee_set", "bucket_made_final"] } },
       orderBy: { id: "desc" },
@@ -137,9 +149,9 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
   ]);
   const live = await liveIds([
     ...expenses.flatMap(partiesOf),
-    ...storedSeats.map((s) => s.signerUserId),
-    ...storedApprovals.flatMap((a) => a.decidedByUserId ?? []),
-    ...storedRecorders.flatMap((r) => r.boardAuthorizedByUserId ?? []),
+    ...storedSeats.flatMap((s) => [s.signerUserId, ...s.signerHousehold]),
+    ...storedApprovals.flatMap((a) => [...(a.decidedByUserId === null ? [] : [a.decidedByUserId]), ...a.decidedByHousehold]),
+    ...storedRecorders.flatMap((r) => [...(r.boardAuthorizedByUserId === null ? [] : [r.boardAuthorizedByUserId]), ...r.boardAuthorizedByHousehold]),
     ...storedAudits.map((a) => a.userId),
   ]);
   const current = (id: number) => live.get(id) ?? id;
@@ -152,18 +164,26 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
   const unresolved = new Set(expenses.filter((e) => partiesOf(e).some((id) => live.get(id) == null)).map((e) => e.id));
   const reimbursees = unique(liveExpenses.flatMap((e) => (lineKind(e) === "reimbursement" && e.reimburseePersonId !== null ? [e.reimburseePersonId] : [])));
   const isMember = new Map(await Promise.all(reimbursees.map(async (id) => [id, await dir.isOrgMember(id)] as const)));
+  const noAccount = new Set(await dir.withoutAccount(reimbursees));
   const bucketIds = unique(approvals.flatMap((a) => (a.budgetOwnerId === null ? [] : [a.budgetOwnerId])));
   const buckets = new Map(await Promise.all(bucketIds.map(async (id) => [id, await dir.bucketApprovers(id)] as const)));
 
   const signersOf = new Map<string, StepSigner[]>(ids.map((id) => [id, []]));
-  for (const r of recorders) if (r.boardAuthorizedByUserId !== null) signersOf.get(r.id)!.push({ step: "BOARD", userId: r.boardAuthorizedByUserId });
-  for (const s of seats) signersOf.get(s.expenseId)!.push({ step: s.seat as Seat, userId: s.signerUserId });
-  for (const a of approvals) if (a.status === "approved" && a.decidedByUserId !== null) signersOf.get(a.expenseId)!.push({ step: "APPROVAL", userId: a.decidedByUserId });
+  const householdsAtSigning = new Map<string, Signing[]>(ids.map((id) => [id, []]));
+  const signed = (expenseId: string, step: StepSigner["step"], userId: number, household: number[]) => {
+    signersOf.get(expenseId)!.push({ step, userId });
+    householdsAtSigning.get(expenseId)!.push({ userId, household: household.map(current) });
+  };
+  for (const r of recorders) if (r.boardAuthorizedByUserId !== null) signed(r.id, "BOARD", r.boardAuthorizedByUserId, r.boardAuthorizedByHousehold);
+  for (const s of seats) signed(s.expenseId, s.seat as Seat, s.signerUserId, s.signerHousehold);
+  for (const a of approvals) if (a.status === "approved" && a.decidedByUserId !== null) signed(a.expenseId, "APPROVAL", a.decidedByUserId, a.decidedByHousehold);
 
   const owners = [...buckets.values()].flatMap((b) => (b.owner === null ? [] : [b.owner]));
   const people = unique([...liveExpenses.flatMap(partiesOf), ...[...signersOf.values()].flat().map((s) => s.userId), ...owners]);
   const households = await dir.householdsOf(people);
   const householdOf = (id: number) => households.get(id) ?? [];
+  // A signature with no household recorded, or one recorded for someone else, reads the signer's current household.
+  const seatedBy = (s: Signing) => (s.household.includes(s.userId) ? s.household : householdOf(s.userId)).filter((id) => id !== s.userId);
 
   const settingsByOrg = new Map<string, Promise<ExpenseSettings>>();
   const settingsOf = (orgId: string) => () => {
@@ -183,7 +203,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     const signers = signersOf.get(expense.id)!;
     const parties = partiesOf(expense);
     const conflicted = unique([...parties, ...parties.flatMap(householdOf)]);
-    const seated = unique(unique(signers.map((s) => s.userId)).flatMap((s) => householdOf(s).filter((id) => id !== s)));
+    const seated = unique(householdsAtSigning.get(expense.id)!.flatMap(seatedBy));
     const expenseAudits = auditsOf.get(expense.id) ?? [];
     const setter = expenseAudits.find((a) => a.action === "reimbursee_set")?.userId ?? null;
     const finalByConflicted = new Set(expenseAudits.filter((a) => a.action === "bucket_made_final" && conflicted.includes(a.userId)).map((a) => a.lineItemId));
@@ -206,6 +226,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
           approvers: nobodyActs ? [] : (b?.approvers ?? []),
           orgLevel: b?.orgLevel ?? false,
           reimburseeIsMember,
+          reimburseeHasAccount: expense.reimburseePersonId !== null && !noAccount.has(expense.reimburseePersonId),
           reimburseeUnknown: kind === "reimbursement" && expense.reimburseePersonId === null,
           finance: nobodyActs ? [] : finance,
           board: nobodyActs ? [] : board,
@@ -468,7 +489,7 @@ export async function clearFrom(
   await tx.expenseLineSignoff.deleteMany({ where: { id: { in: voided.map((v) => v.id) } } });
   await tx.lineItemOwnerApproval.updateMany({
     where: { id: { in: reopened.map((a) => a.id) } },
-    data: { status: "pending", decidedAt: null, decidedByUserId: null, notes: null },
+    data: { status: "pending", decidedAt: null, decidedByUserId: null, decidedByHousehold: [], notes: null },
   });
   await tx.expenseLineItem.updateMany({
     where: { id: { in: [...new Set([...voided, ...reopened].map((v) => v.lineItemId))] } },

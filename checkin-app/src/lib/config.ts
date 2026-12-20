@@ -384,8 +384,5 @@ export const config = {
     isStaging: (): boolean => isStagingEnv(),
     // True on the deployed cloud dev instance; gates the dev API org gate (isAcceptedSession).
     isDeployedDev: (): boolean => isDeployedDevEnv(),
-    baseUrl: (): string => {
-        if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
-        return process.env.NEXTAUTH_URL || 'http://localhost:4000';
-    },
+    baseUrl: (): string => process.env.NEXTAUTH_URL || 'http://localhost:4000',
 } as const;

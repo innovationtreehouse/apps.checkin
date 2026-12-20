@@ -8,6 +8,7 @@ import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { withArchivedHouseholds } from '@/lib/household/archived';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -59,6 +60,13 @@ describe('Admin Participant Household API Integration Tests', () => {
             where: { name: { contains: 'Household API Test' } }
         });
     });
+
+    function moveRequest(personId: number, body: Record<string, unknown>) {
+        return new Request(`http://localhost:4000/api/membership-ops/people/${personId}/household`, {
+            method: 'POST',
+            body: JSON.stringify(body),
+        }) as unknown as import('next/server').NextRequest;
+    }
 
     /** A second lead in the subject's household, so moving the subject out leaves it a lead. */
     async function addCoLead(): Promise<number> {
@@ -133,7 +141,7 @@ describe('Admin Participant Household API Integration Tests', () => {
         ] as const)('refuses moving someone %s -> 409, unchanged, and raises it to the board', async (_label, deniedSide) => {
             const subject = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId }, select: { householdId: true } });
             const deniedHouseholdId = deniedSide === 'source' ? subject.householdId : testHouseholdId;
-            await fixtureClient.orgMembership.create({ data: { householdId: deniedHouseholdId, status: 'DENIED' } });
+            await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: deniedHouseholdId, status: 'DENIED' } });
             try {
                 const res = await POST(moveReq(testParticipantId, { householdId: testHouseholdId }), { params: Promise.resolve({ id: String(testParticipantId) }) });
                 expect(res.status).toBe(409);
@@ -152,7 +160,7 @@ describe('Admin Participant Household API Integration Tests', () => {
             const spy = jest.spyOn(prisma, '$transaction').mockImplementationOnce((async (fn: unknown) => {
                 // A concurrent move into `denied` commits, then the household is denied.
                 await fixtureClient.person.update({ where: { id: testParticipantId }, data: { householdId: denied.id } });
-                await fixtureClient.orgMembership.upsert({ where: { householdId: denied.id }, create: { householdId: denied.id, status: 'DENIED' }, update: {} });
+                await fixtureClient.orgMembership.upsert({ where: { householdId: denied.id }, create: { memberSince: new Date("2026-01-01"), householdId: denied.id, status: 'DENIED' }, update: {} });
                 return realTransaction(fn);
             }) as unknown as typeof prisma.$transaction);
             try {
@@ -334,21 +342,66 @@ describe('Admin Participant Household API Integration Tests', () => {
         it.each([
             ['to another household', () => ({ householdId: testHouseholdId })],
             ['to a new household', () => ({ createNew: true })],
-        ])('refuses moving a household\'s only lead %s -> 409, unchanged', async (_label, body) => {
+        ])('moves a lead alone in their household %s and archives the emptied household', async (_label, body) => {
             (getServerSession as jest.Mock).mockResolvedValue({
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
             const before = await prisma.person.update({ where: { id: testParticipantId }, data: { isHouseholdLead: true } });
 
-            const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
-                method: 'POST',
-                body: JSON.stringify(body())
+            const res = await POST(moveRequest(testParticipantId, body()), { params: Promise.resolve({ id: String(testParticipantId) }) });
+            expect(res.status).toBe(200);
+
+            const moved = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId } });
+            expect(moved.householdId).not.toBe(before.householdId);
+            const left = await withArchivedHouseholds((tx) => tx.household.findUniqueOrThrow({ where: { id: before.householdId } }));
+            expect(left.archivedAt).not.toBeNull();
+
+            const personLog = await expectAuditRow(prisma, { action: 'EDIT', tableName: 'Person', affectedEntityId: testParticipantId });
+            expect(personLog.actorId).toBe(testAdminId);
+            expect(auditJson(personLog.oldData)).toMatchObject({ householdId: before.householdId, isHouseholdLead: true });
+            const householdLog = await expectAuditRow(prisma, { action: 'EDIT', tableName: 'Household', affectedEntityId: before.householdId });
+            expect(householdLog.actorId).toBe(testAdminId);
+            expect(auditJson(householdLog.newData)).toHaveProperty('archivedAt');
+        });
+
+        it.each([
+            ['to another household', () => ({ householdId: testHouseholdId })],
+            ['to a new household', () => ({ createNew: true })],
+        ])('refuses moving a household\'s only lead who lives with others %s -> 409, unchanged', async (_label, body) => {
+            (getServerSession as jest.Mock).mockResolvedValue({
+                user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
-            const res = await POST(req as unknown as import("next/server").NextRequest, { params: Promise.resolve({ id: String(testParticipantId) }) });
+            const before = await prisma.person.update({ where: { id: testParticipantId }, data: { isHouseholdLead: true } });
+            await fixtureClient.person.create({
+                data: { email: 'member-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, householdId: before.householdId }
+            });
+
+            const res = await POST(moveRequest(testParticipantId, body()), { params: Promise.resolve({ id: String(testParticipantId) }) });
             expect(res.status).toBe(409);
+            expect((await res.json()).error).toMatch(/only lead/);
 
             const unmoved = await prisma.person.findUnique({ where: { id: testParticipantId } });
             expect(unmoved).toMatchObject({ householdId: before.householdId, isHouseholdLead: true });
+            expect((await prisma.household.findUniqueOrThrow({ where: { id: before.householdId } })).archivedAt).toBeNull();
+        });
+
+        it('refuses moving a lead alone in their household when the household cannot be archived, writing nothing', async () => {
+            (getServerSession as jest.Mock).mockResolvedValue({
+                user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
+            });
+            const before = await prisma.person.update({ where: { id: testParticipantId }, data: { isHouseholdLead: true } });
+            await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: before.householdId, status: 'ACTIVE' } });
+            const auditRowsBefore = await prisma.auditLog.count();
+
+            const res = await POST(moveRequest(testParticipantId, { createNew: true }), { params: Promise.resolve({ id: String(testParticipantId) }) });
+            expect(res.status).toBe(409);
+            expect((await res.json()).error).toMatch(/current Treehouse membership/);
+
+            const unmoved = await prisma.person.findUnique({ where: { id: testParticipantId } });
+            expect(unmoved).toMatchObject({ householdId: before.householdId, isHouseholdLead: true });
+            expect((await prisma.household.findUniqueOrThrow({ where: { id: before.householdId } })).archivedAt).toBeNull();
+            expect(await prisma.household.count({ where: { name: "Subject Test's Household" } })).toBe(0);
+            expect(await prisma.auditLog.count()).toBe(auditRowsBefore);
         });
 
         // A youth cannot be a household lead (addHouseholdLead's youth exclusion),

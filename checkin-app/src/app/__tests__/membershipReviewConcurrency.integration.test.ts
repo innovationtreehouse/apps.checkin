@@ -12,7 +12,9 @@ import { attest, ReviewError } from '@/lib/membership/review';
 import { normalizeAuditData } from '@/lib/auditPayload';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
+import { applicationTracks } from '@/test-helpers/applicationTracks';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -28,6 +30,7 @@ async function makeReviewer(label: string): Promise<number> {
             email: `${label}-${TAG}@example.com`,
             name: label,
             isBackgroundCheckReviewer: true,
+            roles: roleRows({ isBackgroundCheckReviewer: true }),
             household: { create: { name: `${label} HH ${TAG}` } },
         },
     });
@@ -38,8 +41,8 @@ async function makeReviewer(label: string): Promise<number> {
 async function makePendingProcess(): Promise<{ processId: number; leadId: number }> {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG}` } });
     const lead = await fixtureClient.person.create({ data: { name: `Applicant Lead ${TAG}`, householdId: hh.id, isHouseholdLead: true } });
-    const proc = await prisma.orgMembershipProcess.create({
-        data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: hh.id, status: 'PENDING_BG_REVIEW', bgConsentAt: new Date() },
+    const proc = await fixtureClient.orgMembershipProcess.create({
+        data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: new Date() },
     });
     return { processId: proc.id, leadId: lead.id };
 }

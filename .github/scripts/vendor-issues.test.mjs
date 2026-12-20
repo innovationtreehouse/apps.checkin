@@ -1,7 +1,10 @@
 // Run: node --test .github/scripts/vendor-issues.test.mjs
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { couldNotRunTitle, failingTitle, parseRegister, plan } from './vendor-issues.mjs';
+import { CHECKOUT, couldNotRunTitle, failingTitle, mergeReports, parseRegister, plan, vendorReports } from './vendor-issues.mjs';
 
 const register = parseRegister(
     [
@@ -10,7 +13,7 @@ const register = parseRegister(
         '| SHOP-01 | Version served as itself. | `client.ts` | `canary.shopify-live.ts` |',
         '| SHOP-03 | Keyed resend applies once. | `stock.ts` | `idempotency.shopify-live.ts` |',
         '| SHOP-04 | Key kept 24 h \\| docs. | `stock.ts` | unchecked: needs a 24-hour wait |',
-        '| QBO-01 | Sandbox only. | `qbo.ts` | `x.qbo-live.ts` |',
+        '| QBO-03 | Sandbox only. | `qbo.ts` | `x.qbo-live.ts` |',
     ].join('\n'),
 );
 const run = { url: 'https://run', sha: 'abc' };
@@ -65,7 +68,7 @@ test('a skipped vendor closes its own issues only', () => {
     const open = new Map([
         [failingTitle('SHOP-01'), 1],
         [couldNotRunTitle('shopify'), 2],
-        [failingTitle('QBO-01'), 3],
+        [failingTitle('QBO-03'), 3],
     ]);
     const actions = plan({ register, run, open, vendors: { shopify: { result: 'skipped', report: null, previous: [] } } });
     assert.deepEqual(kinds(actions), [`close ${failingTitle('SHOP-01')}`, `close ${couldNotRunTitle('shopify')}`]);
@@ -79,4 +82,106 @@ test('no sample opens only after three reports in a row without the ID', () => {
     const thrice = plan({ register, run, open: new Map(), vendors: shopify({ report: only01, previous: [only01, only01] }) });
     assert.deepEqual(kinds(thrice), [`create ${failingTitle('SHOP-03')}`]);
     assert.match(thrice[0].body, /No sample/);
+});
+
+const playwright = (...tests) => ({
+    suites: [{ title: 'checkout.shopify-checkout.ts', specs: [], suites: [{ title: 'live', specs: tests.map(([title, status]) => ({ title, tests: [{ status }] })) }] }],
+});
+
+test('the checkout report joins the suite report', () => {
+    const { report: merged, checkout } = mergeReports(
+        report(['[SHOP-01] a', 'passed']),
+        playwright(['[SHOP-03] c', 'unexpected'], ['[SHOP-03] d', 'expected'], ['[SHOP-03] e', 'skipped']),
+    );
+    assert.ok(checkout);
+    const actions = plan({ register, run, open: new Map(), vendors: shopify({ report: merged }) });
+    assert.deepEqual(kinds(actions), [`create ${failingTitle('SHOP-03')}`]);
+    assert.match(actions[0].body, /- \[SHOP-03\] c\n/);
+    assert.doesNotMatch(actions[0].body, /\[SHOP-03\] [de]/);
+});
+
+test('a checkout with no test run (load error, bot challenge, missing) could not run; the suite still reports', () => {
+    const suite = report(['[SHOP-01] a', 'passed']);
+    for (const pw of [null, { suites: [], errors: [{ message: 'x' }] }, playwright(['[SHOP-03] c', 'skipped'])]) {
+        const { report: merged, checkout } = mergeReports(suite, pw);
+        assert.equal(checkout, null);
+        assert.equal(merged, suite);
+        const actions = plan({
+            register,
+            run,
+            open: new Map(),
+            vendors: { ...shopify({ report: merged }), [CHECKOUT]: { result: 'success', report: checkout, previous: [] } },
+        });
+        assert.deepEqual(kinds(actions), [`create ${couldNotRunTitle(CHECKOUT)}`]);
+    }
+});
+
+test('a checkout that reports closes its could-not-run', () => {
+    const { checkout } = mergeReports(report(), playwright(['[SHOP-03] c', 'expected']));
+    const actions = plan({
+        register,
+        run,
+        open: new Map([[couldNotRunTitle(CHECKOUT), 4]]),
+        vendors: { [CHECKOUT]: { result: 'success', report: checkout, previous: [] } },
+    });
+    assert.deepEqual(kinds(actions), [`close ${couldNotRunTitle(CHECKOUT)}`]);
+});
+
+test('a checkout that ran no test opens no No sample issue for its IDs', () => {
+    const reg = parseRegister(
+        [
+            '| SHOP-01 | Version served as itself. | `client.ts` | `canary.shopify-live.ts` |',
+            '| SHOP-14 | Checkout takes stock. | `route.ts` | `checkout.shopify-checkout.ts` |',
+        ].join('\n'),
+    );
+    const only01 = report(['[SHOP-01] a', 'passed']);
+    const vendors = (checkoutRan) => ({
+        shopify: { result: 'success', report: only01, previous: [only01, only01], checkoutRan },
+        [CHECKOUT]: { result: 'success', report: null, previous: [] },
+    });
+    const held = plan({ register: reg, run, open: new Map(), vendors: vendors(false) });
+    assert.deepEqual(kinds(held), [`create ${couldNotRunTitle(CHECKOUT)}`]);
+    const ran = plan({ register: reg, run, open: new Map(), vendors: vendors(true) });
+    assert.deepEqual(kinds(ran), [`create ${couldNotRunTitle(CHECKOUT)}`, `create ${failingTitle('SHOP-14')}`].sort());
+});
+
+test('a lone vendor artifact is read from its own folder', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reports-'));
+    mkdirSync(join(dir, 'vendor-report-shopify'));
+    writeFileSync(join(dir, 'vendor-report-shopify', 'report.json'), JSON.stringify(report(['[SHOP-01] ok', 'passed'])));
+    assert.notEqual(vendorReports(dir, 'shopify').report, null);
+    assert.equal(vendorReports(dir, 'quickbooks').report, null);
+});
+
+test('a report unpacked outside any vendor folder throws, not could-not-run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reports-'));
+    writeFileSync(join(dir, 'report.json'), JSON.stringify(report(['[SHOP-01] ok', 'passed'])));
+    assert.throws(() => vendorReports(dir, 'shopify'), /no vendor folder/);
+});
+
+test('a gmail report is read from its folder; a skipped message check counts toward No sample', () => {
+    const reg = parseRegister(
+        [
+            '| GMAIL-01 | Readonly token. | `gmailToken.ts` | `mailbox.gmail-live.ts` |',
+            '| GMAIL-02 | Label change refused. | `RECEIPT.md` | `message.gmail-live.ts` |',
+            '| GMAIL-10 | Google writes the topmost header. | `mailIntake.ts` | `message.gmail-live.ts` |',
+            '| GMAIL-11 | A week of history. | `mailIntake.ts` | unchecked: Google\'s docs |',
+        ].join('\n'),
+    );
+    const dir = mkdtempSync(join(tmpdir(), 'reports-'));
+    mkdirSync(join(dir, 'vendor-report-gmail'));
+    const gmail = report(['[GMAIL-01] scopes', 'passed'], ['[GMAIL-02] refused', 'skipped'], ['[GMAIL-10] header', 'failed']);
+    writeFileSync(join(dir, 'vendor-report-gmail', 'report.json'), JSON.stringify(gmail));
+    const { report: read, checkout } = vendorReports(dir, 'gmail');
+    assert.deepEqual(read, gmail);
+    assert.equal(checkout, null);
+
+    const actions = plan({
+        register: reg,
+        run,
+        open: new Map([[failingTitle('GMAIL-01'), 5]]),
+        vendors: { gmail: { result: 'failure', report: read, previous: [gmail, gmail] } },
+    });
+    assert.deepEqual(kinds(actions), [`close ${failingTitle('GMAIL-01')}`, `create ${failingTitle('GMAIL-02')}`, `create ${failingTitle('GMAIL-10')}`]);
+    assert.match(actions.find((a) => a.title === failingTitle('GMAIL-02')).body, /No sample/);
 });

@@ -54,7 +54,7 @@ beforeEach(() => {
         { job: 'nightly', _max: { finishedAt: LAST_SUCCESS } },
     ]);
     prisma.cronRunLog.findMany = jest.fn().mockResolvedValue([]);
-    prisma.boardSettings.findUnique = jest.fn().mockResolvedValue({ financeAlertEmailAddress: null, boardEmailAddress: 'board@example.org' });
+    prisma.boardSettings.findUnique = jest.fn().mockResolvedValue({ financeAlertEmailAddress: null, boardEmailAddress: 'board@example.org', emailFromAddress: 'Org <no-reply@org.test>' });
 });
 
 const req = () => new Request('http://localhost/api/system-status/config-health');
@@ -75,6 +75,7 @@ describe('GET /api/system-status/config-health — auth gate', () => {
         expect(body.checks.some((c: { id: string }) => c.id === 'zoho-esign')).toBe(true);
         expect(body.checks.some((c: { id: string }) => c.id === 'quickbooks-connection')).toBe(true);
         expect(body.checks.some((c: { id: string }) => c.id === 'programs-without-leader')).toBe(true);
+        expect(body.checks.some((c: { id: string }) => c.id === 'households-without-lead')).toBe(true);
         // Never leaks secret values — only booleans + labels + detail.
         for (const c of body.checks) {
             expect(typeof c.ok).toBe('boolean');
@@ -110,15 +111,15 @@ describe('GET /api/system-status/config-health — auth gate', () => {
             { id: 'sysadmin-address', ok: false },
             { id: 'bg-reviewer-address', ok: false },
             { id: 'finance-contact-address', ok: false },
+            { id: 'tax-id-number', ok: false },
+            { id: 'from-address', ok: true },
         ]);
     });
 
     it('carries the cron run ledger alongside the config checks', async () => {
         const res = await call({ type: 'session', user: { isSysadmin: false, isBoardMember: true } });
         const body = await res.json();
-        expect(body.cronJobs).toEqual([
-            { job: 'nightly', lastSuccessAt: LAST_SUCCESS.toISOString(), stale: expect.any(Boolean) },
-        ]);
+        expect(body.cronJobs).toContainEqual({ job: 'nightly', lastSuccessAt: LAST_SUCCESS.toISOString(), stale: null });
     });
 
     it('carries the receipt flow problems, the libraries\' own lines, and any library it could not read', async () => {

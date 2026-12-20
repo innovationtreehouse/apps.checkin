@@ -28,7 +28,8 @@ interface OrderStateBody {
     errors?: { message?: string }[];
 }
 
-async function readLiveReversal(shopifyOrderId: string): Promise<PaymentExceptionKind | null> {
+/** The store's own word on whether this order's money went back: CANCELLED, REFUND, or null. */
+export async function readLiveReversal(shopifyOrderId: string): Promise<PaymentExceptionKind | null> {
     if (config.shopifyMockActive()) {
         const row = await prisma.auditLog.findFirst({
             where: { tableName: DEV_SHOPIFY_REFUND_TABLE, newData: { path: ["shopifyOrderId"], equals: shopifyOrderId } },

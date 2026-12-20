@@ -26,7 +26,7 @@ All three are safe to run repeatedly and are recorded as `sync_run` rows with ki
 Every projection is an **idempotent upsert** keyed on `(store_id, shopify_gid)` (refunds on
 `(store_id, refund_gid)`) over the append-only log — the same at-least-once-safe model as the
 read path ([`s-read-function`](../s-read-function/README.md#how-it-works)). No external egress
-here; the one non-idempotent hop in the fleet is the monitoring relay's SNS publish.
+here.
 
 ## Local
 
@@ -52,7 +52,7 @@ A **separate** deployable from `s-read-function` (its own IAM boundary and failu
 domain). **Invoke-only** — no EventBridge schedule and
 **no public endpoint**; triggered by `aws lambda invoke` under an IAM ops role. Runtime DB
 creds are **DML-only** — it never migrates. See `../s-read-function/FUTUREWORK.md` for the
-full security model and `../s-read-function/MONITORING-PRD.md` for the broader picture.
+full security model.
 
 `actor` and `reason` are REQUIRED in every payload (audit); the event schema is `.strict()`,
 so unknown keys are rejected. A payload with none of its mode's narrowing filters (replay:

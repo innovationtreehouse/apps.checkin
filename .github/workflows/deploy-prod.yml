@@ -96,6 +96,12 @@ jobs:
       - name: Assert the tag's line matches the branch containing it
         run: ./scripts/release-branch-match.sh "${{ github.event.release.tag_name }}"
 
+      # Deploy rule 3: a table or column drop ships only in a vX.Y.0 release.
+      - name: No table or column drop in a patch release
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: node scripts/check-release-drops.mjs --release "$TAG"
+
   # Re-run the FULL CI pipeline (lint, type-check, migration-drift, Jest, the
   # security contract tests, AND the deploy build + boot/smoke) against the exact
   # released tag. A release tag can point at any commit, and whatever check

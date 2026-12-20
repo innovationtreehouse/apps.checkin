@@ -82,6 +82,23 @@ export const REGISTRY = {
             + "Thank you for your commitment to teaching and fostering community with this program,\n\n"
             + "Sincerely,\nInnovation Treehouse",
     },
+    "program.coreVolunteerAdded": {
+        allowedTokens: { name: text, programName: text, actionLink: link("here") },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club", actionLink: SAMPLE_URL },
+        defaultSubject: "You are now a core volunteer for {{programName}}",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are now a core volunteer for the Innovation Treehouse program {{programName}}.\n\n"
+            + "You can see the program {{actionLink}}.\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
+    "program.coreVolunteerRemoved": {
+        allowedTokens: { name: text, programName: text },
+        sampleCtx: { name: "Alex Rivera", programName: "Robotics Club" },
+        defaultSubject: "You are no longer a core volunteer for {{programName}}",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are no longer a core volunteer for the Innovation Treehouse program {{programName}}.\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
     "program.announced": {
         allowedTokens: { name: text, programName: text },
         sampleCtx: { name: "Alex Rivera", programName: "Robotics Club" },
@@ -193,6 +210,20 @@ export const REGISTRY = {
         defaultBody: "Thank you for renewing! Your household membership is active again — we're glad to have your family back at the Innovation Treehouse.\n\n{{actionLink}}",
     },
 
+    // ── roles ───────────────────────────────────────────────────────────────
+    "role.granted": {
+        allowedTokens: { name: text, role: text },
+        sampleCtx: { name: "Alex Rivera", role: "Keyholder" },
+        defaultSubject: "You now hold {{role}}",
+        defaultBody: "Hi {{name}},\n\nYou now hold the {{role}} role at the Innovation Treehouse.\n\nSincerely,\nInnovation Treehouse",
+    },
+    "role.revoked": {
+        allowedTokens: { name: text, role: text },
+        sampleCtx: { name: "Alex Rivera", role: "Keyholder" },
+        defaultSubject: "You no longer hold {{role}}",
+        defaultBody: "Hi {{name}},\n\nYou no longer hold the {{role}} role at the Innovation Treehouse.\n\nSincerely,\nInnovation Treehouse",
+    },
+
     // ── board ───────────────────────────────────────────────────────────────
     "board.paidReject": {
         allowedTokens: { processId: text, actionLink: link("Open applications") },
@@ -253,6 +284,16 @@ export const REGISTRY = {
         defaultBody: "{{personName}}, a lead of {{householdName}}, says the household won't renew for {{year}}. Its membership continues to the end of the paid year, and renewal emails for {{year}} stop. There is nothing to approve; the family can still renew. {{actionLink}}",
     },
 
+    "board.supervisionMonthly": {
+        allowedTokens: { month: text, items: text },
+        sampleCtx: {
+            month: "November 2026",
+            items: "Closed by the nightly run: Alex Rivera, checked in Nov 6, 2026, 4:10 PM\nLeft a youth without two-deep cover: Sam Lee checked out Nov 12, 2026, 7:45 PM",
+        },
+        defaultSubject: "Supervision report for {{month}}",
+        defaultBody: "Supervision report for {{month}}.\n\n{{items}}",
+    },
+
     // ── Problems list (lib/problems.ts) ─────────────────────────────────────
     // Ids, steps and dates only: no error text, amounts, donor or vendor names.
     "ops.problemsDigest": {
@@ -309,6 +350,23 @@ export const REGISTRY = {
         defaultSubject: "Budgets: the bucket {{bucketName}} can't take lines",
         defaultBody: "{{issue}} {{actionLink}}",
     },
+    "finance.bucketApproverAdded": {
+        allowedTokens: { name: text, role: text, bucketName: text, actionLink: link("here") },
+        sampleCtx: { name: "Alex Rivera", role: "the owner", bucketName: "Robotics", actionLink: SAMPLE_URL },
+        defaultSubject: "You are now {{role}} of the {{bucketName}} budget",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are now {{role}} of the Innovation Treehouse budget bucket {{bucketName}}, so you approve its expenses.\n\n"
+            + "You can see it {{actionLink}}.\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
+    "finance.bucketApproverRemoved": {
+        allowedTokens: { name: text, role: text, bucketName: text },
+        sampleCtx: { name: "Alex Rivera", role: "the owner", bucketName: "Robotics" },
+        defaultSubject: "You are no longer {{role}} of the {{bucketName}} budget",
+        defaultBody: "Hi {{name}},\n\n"
+            + "You are no longer {{role}} of the Innovation Treehouse budget bucket {{bucketName}}, so you no longer approve its expenses.\n\n"
+            + "Sincerely,\nInnovation Treehouse",
+    },
     "finance.incomeSweepIncomplete": {
         allowedTokens: { since: text, actionLink: link("Open income reconciliation") },
         sampleCtx: { since: "2026-10-01", actionLink: SAMPLE_URL },
@@ -339,6 +397,15 @@ export const REGISTRY = {
         sampleCtx: { since: "2026-10-01", actionLink: SAMPLE_URL },
         defaultSubject: "Gifts of goods: the daily check for stray QuickBooks journal entries could not see them all",
         defaultBody: "QuickBooks returned more journal entries created since {{since}} than the daily check reads at once, so a journal entry the app created for a gift of goods may sit in QuickBooks unlinked. Check recent journal entries that carry a checkin key in their memo. {{actionLink}}",
+    },
+
+    // ── donation ────────────────────────────────────────────────────────────
+    // A gift of goods' thank-you letter. No token carries a value, a total or a bucket.
+    "donation.inKindThanks": {
+        allowedTokens: { goods: text, dateGiven: text, orgName: text, taxIdNumber: text, donorName: text },
+        sampleCtx: { goods: "2 × drill press, 1 × shop vacuum", dateGiven: "March 7, 2026", orgName: "Example Makerspace", taxIdNumber: "12-3456789", donorName: "Alex Rivera (Rivera Tools)" },
+        defaultSubject: "Thank you for your gift to {{orgName}}",
+        defaultBody: "Thank you for your donation of {{goods}} on {{dateGiven}} to benefit the programs at the {{orgName}}. Your contribution is greatly appreciated! {{orgName}} is a non-profit corporation and is tax-exempt under Section 501(c)(3) of the Internal Revenue Code. Our Employer Identification Number is {{taxIdNumber}}.\n\nWe have not given you any goods or services as a direct result of your contribution to the {{orgName}}.\n\nThank you very much for your support!",
     },
 
     // ── receipt ─────────────────────────────────────────────────────────────

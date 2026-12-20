@@ -65,6 +65,15 @@ year isn't set up yet; contact the Board."), and the renewal sweep does nothing.
   with the household's latest paid year; an adult whose household has paid for
   no year is not asked to re-sign. At year end the nightly pass closes every
   agreement for that year still unsigned.
+- **Signing request expiry**: Zoho expires a signing request 15 days after it
+  is sent (`CONTRACT_EXPIRATION_DAYS`), and Zoho sends its own reminders. On the
+  night an open, unsigned request crosses 15 days, the daily Problems email
+  lists it and copies the Board: the agreement, the addressee's name and person
+  id, and the day it was sent. The send time is the request's `zohoClaimedAt`,
+  so the check calls no Zoho API. Each night covers the time since the last
+  nightly run that completed, or the last 24 hours with none recorded, so a
+  request is listed once, even after a night that crashed. There is no chip or nav badge. The next "sign" click still replaces a
+  dead request with a fresh one, which starts its own 15 days.
 
 Every "settled for this year" query (valid-through, member pricing, households
 list, outreach audience, renewal-sweep skip, badge roster) reads

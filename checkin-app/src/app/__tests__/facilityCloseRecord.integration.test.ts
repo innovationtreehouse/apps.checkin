@@ -267,7 +267,7 @@ describe('facility close record and departure log (real DB)', () => {
 
         it.each(['DENIED', 'REVOKED'] as const)('a keyholder whose household is %s cannot close: the scan is an ordinary checkout', async (status) => {
             asKiosk();
-            const denial = await fixtureClient.orgMembership.create({ data: { householdId: keyholder2.householdId, status } });
+            const denial = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: keyholder2.householdId, status } });
             try {
                 await open(keyholder2);
                 await open(member);
@@ -576,15 +576,27 @@ describe('facility close record and departure log (real DB)', () => {
                 await prisma.auditLog.deleteMany({ where: { tableName: 'SYSTEM_NOTIFY', timestamp: { gte: new Date(Date.now() - 60_000) } } });
             });
 
-            it('records no second close when the run is retried the same night', async () => {
+            it('records no second close when the run is run again the same night', async () => {
                 await nightlyGET(cronReq());
                 expect((await nightlyGET(cronReq())).status).toBe(200);
                 await expectOneClose('NIGHTLY_SWEEP', null, []);
             });
 
-            it('gives a retry its own close when it does find someone inside', async () => {
-                await nightlyGET(cronReq());
+            it('departs a visit an earlier run left open at that run\'s close, recording no second close', async () => {
+                const earlier = await prisma.facilityClose.create({ data: { closedAt: new Date(Date.now() - 3 * 60_000), closedById: null, via: 'NIGHTLY_SWEEP' } });
                 await open(member);
+                expect((await nightlyGET(cronReq())).status).toBe(200);
+
+                expect((await closesSinceFloor()).map(c => c.id)).toEqual([earlier.id]);
+                const visit = await visitOf(member);
+                expect(visit).toMatchObject({ departedVia: 'AUTO_CLOSE', facilityCloseId: earlier.id });
+                expect(visit.departedAt!.getTime()).toBeLessThanOrEqual(earlier.closedAt.getTime());
+                await prisma.auditLog.deleteMany({ where: { tableName: 'SYSTEM_NOTIFY', timestamp: { gte: new Date(Date.now() - 60_000) } } });
+            });
+
+            it('gives a second run its own close when someone arrived after the first run', async () => {
+                await nightlyGET(cronReq());
+                await open(member, { arrivedAt: new Date() });
                 await nightlyGET(cronReq());
 
                 const closes = await closesSinceFloor();

@@ -16,6 +16,7 @@ export const REVIEW_ERROR_STATUS: Record<ReviewError["code"], number> = {
     invalid_subject: 400,
     invalid_input: 400,
     shopify_unavailable: 503,
+    held_step_unknown: 500,
 };
 
 export const PAYMENT_ERROR_STATUS: Record<PaymentError["code"], number> = {
