@@ -154,6 +154,11 @@ const eslintConfig = defineConfig([
     },
   },
   {
+    // dangerouslySetInnerHTML skips React's escaping, so app code never renders raw HTML.
+    files: ["checkin-app/src/**/*.{ts,tsx}"],
+    rules: { "react/no-danger": "error" },
+  },
+  {
     // The kit wraps @mantine/notifications for every package page.
     files: ["packages/*/src/**/*.{ts,tsx}"],
     ignores: ["packages/component-ui/**", "**/__tests__/**", "**/*.test.{ts,tsx}"],

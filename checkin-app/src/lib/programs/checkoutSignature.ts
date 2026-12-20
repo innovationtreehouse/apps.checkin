@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { config } from "@/lib/config";
+import { constantTimeEqual } from "@/lib/signatureCompare";
 
 /**
  * Signature a program checkout link carries in its CheckMeIn_Checkout_Sig cart
@@ -29,7 +30,5 @@ export function signCheckout(programId: number, personIds: number[], householdId
 /** Timing-safe check that `sig` signs exactly these people in this household for this program. */
 export function verifyCheckout(programId: number, personIds: number[], householdId: number, sig: string | null | undefined): boolean {
     if (!sig) return false;
-    const a = crypto.createHash("sha256").update(sig).digest();
-    const b = crypto.createHash("sha256").update(signCheckout(programId, personIds, householdId)).digest();
-    return crypto.timingSafeEqual(a, b);
+    return constantTimeEqual(sig, signCheckout(programId, personIds, householdId));
 }
