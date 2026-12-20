@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { QuickBooksClient } from "../client";
+import { QboRequestError, QuickBooksClient } from "../client";
+import { faultTextOf } from "../faultText";
+import { runSandboxSetup } from "../../scripts/sandboxSetupRun";
 import { CREATE_SANDBOX_LIST } from "../internal";
 import { assertSandboxSetupTarget, ensureSandboxLists, type SandboxSetupClient } from "../sandboxSetup";
 import type { QboAccount, QboClass } from "../types";
@@ -155,6 +157,61 @@ describe("ensureSandboxLists run twice", () => {
 
     expect(create).not.toHaveBeenCalled();
     expect(report.problems).toEqual(['Class "Sponsored Programs:Woodworking" needs its parent "Sponsored Programs"']);
+  });
+});
+
+/** QuickBooks' answer to a create it refuses for the record itself: a 400 with business-validation code 6000. */
+const refusal = () =>
+  new QboRequestError("QBO create Account failed 400 (intuit_tid=t1)", 400, "t1", ["6000"], faultTextOf([{ Message: "A business validation error has occurred", Detail: "Another account is already using this name." }]));
+
+describe("ensureSandboxLists when QuickBooks refuses a create", () => {
+  it("reports the record with Intuit's message, carries on, and creates only what is still missing next run", async () => {
+    const { client, create } = statefulClient();
+    const real = create.getMockImplementation()!;
+    create.mockImplementation(async (entity, body) => {
+      if (body.Name === "Office expenses") throw refusal();
+      return real(entity, body);
+    });
+    const first = await ensureSandboxLists(client, lists);
+
+    expect(first.problems).toEqual([
+      'Account "Office expenses" (Expense) was refused by QuickBooks (400, codes 6000): A business validation error has occurred: Another account is already using this name.',
+      'Account "Office expenses:Merchant account fees" needs its parent "Office expenses"',
+    ]);
+    expect(first.created).toContain('Account "Checking"');
+
+    create.mockImplementation(real);
+    const second = await ensureSandboxLists(client, lists);
+    expect(second.created).toEqual(['Account "Office expenses"', 'Account "Office expenses:Merchant account fees"']);
+    expect(second.problems).toEqual([]);
+  });
+
+  it("stops on a failure that is not about the record, such as an expired login", async () => {
+    const { client, create } = fakeClient([], []);
+    create.mockRejectedValueOnce(new QboRequestError("QBO create Class failed 401 (intuit_tid=t2)", 401, "t2", []));
+
+    await expect(ensureSandboxLists(client, lists)).rejects.toThrow(/401/);
+  });
+});
+
+describe("runSandboxSetup", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("prints every problem and exits non-zero when a create was refused", async () => {
+    const { client, create } = statefulClient();
+    const real = create.getMockImplementation()!;
+    create.mockImplementation(async (entity, body) => {
+      if (body.Name === "Cash") throw refusal();
+      return real(entity, body);
+    });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const code = await runSandboxSetup({ env: "sandbox", realmId: "1" }, { current: async () => "tok" }, client);
+
+    expect(code).toBe(1);
+    const printed = log.mock.calls.map(([line]) => String(line));
+    expect(printed).toContain('PROBLEM  Account "Cash" (Bank) was refused by QuickBooks (400, codes 6000): A business validation error has occurred: Another account is already using this name.');
+    expect(printed).toContain('CREATED  Account "Checking"');
   });
 });
 
