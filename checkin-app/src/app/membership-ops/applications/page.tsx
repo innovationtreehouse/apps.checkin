@@ -14,7 +14,7 @@ import { grantableYears, membershipYearEnded, membershipYearLabel, reopenYearRef
 import { useMembershipYearBoundary, YearBoundaryError } from "@/app/program-ops/ProgramYearField";
 import { useOrgTime } from "@/components/TimezoneProvider";
 import { NOT_RENEWING, processLabel, statusLabel, type ProcessRow } from "./applicationRows";
-import { ApplicationCard, applicationAnchor, type ApplicationActions } from "./ApplicationCard";
+import { ApplicationCard, applicationAnchor, linkedApplicationId, type ApplicationActions } from "./ApplicationCard";
 import { ApplicationsLegend } from "./ApplicationsLegend";
 import { CertifyDialog } from "./CertifyDialog";
 import { RefundDialog } from "./RefundDialog";
@@ -161,6 +161,22 @@ function ApplicationsBoard() {
     card.scrollIntoView({ behavior: "smooth", block: "center" });
     card.focus({ preventScroll: true });
   }, [highlight, active]);
+  // A link from another page names an application in the hash; a closed one is on the closed list.
+  const linked = useRef<number | null | undefined>(undefined);
+  useEffect(() => {
+    if (!data) return;
+    if (linked.current === undefined) linked.current = linkedApplicationId(window.location.hash);
+    const id = linked.current;
+    if (id === null) return;
+    if (rows.some((r) => r.id === id)) {
+      linked.current = null;
+      jump(id);
+    } else if (!showArchived) {
+      setShowArchived(true);
+    } else {
+      linked.current = null;
+    }
+  }, [data, rows, showArchived, jump]);
   useEffect(() => {
     if (!highlight) return;
     const timer = setTimeout(() => setHighlight(null), 2000);
