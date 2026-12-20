@@ -6,7 +6,7 @@
  */
 import { ServiceError } from "@checkin/component-kit";
 import type { Prisma } from "@/generated/prisma/client";
-import { type DbClient, type TxClient, withTx } from "@/lib/db-client";
+import { type DbClient, isRootClient, type TxClient } from "@/lib/db-client";
 import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 import { householdLeadsWhere } from "@/lib/household/leads";
 import { ownedDelegate } from "@/lib/lifecycle/machine";
@@ -56,7 +56,9 @@ export class LeaderlessDeleteError extends ServiceError {
  * members but no lead.
  */
 export async function deletePerson(db: DbClient, personId: number): Promise<void> {
-    await withTx(db, async (tx) => {
+    // Joins the caller's transaction as is, so a caller's rollback covers the delete; a root client gets its own.
+    const run = (fn: (tx: TxClient) => Promise<void>) => isRootClient(db) ? db.$transaction(fn) : fn(db);
+    await run(async (tx) => {
         const person = await tx.person.findUnique({ where: { id: personId }, select: { householdId: true } });
         if (person) await lockHouseholdRows(tx, [person.householdId]);
         const { householdId, isHouseholdLead } = await people(tx).delete({ where: { id: personId }, select: { householdId: true, isHouseholdLead: true } });
