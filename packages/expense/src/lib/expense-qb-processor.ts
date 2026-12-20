@@ -406,31 +406,28 @@ async function processExpenseForQb(orgId: string, expenseId: string, expense: Ex
   const { conflicts, snapshots } = resolution;
 
   if (conflicts.length > 0) {
-    // Under the lock, so a drain that outboxed the expense first is left alone.
-    const held = await db.$transaction(async (tx) => {
+    // Under the lock, so a drain that outboxed the expense first is left alone; the holds, the move
+    // to qb_on_hold and the failure reset commit together or not at all.
+    await db.$transaction(async (tx) => {
       await lockExpense(tx, expenseId);
       const current = await tx.expense.findUniqueOrThrow({ where: { id: expenseId } });
-      if (current.state !== "qb_pending" && current.state !== "qb_on_hold") return false;
-      if (await tx.expenseEvent.findFirst({ where: { orgId, expenseId } })) return false;
+      if (current.state !== "qb_pending" && current.state !== "qb_on_hold") return;
+      if (await tx.expenseEvent.findFirst({ where: { orgId, expenseId } })) return;
       if (resubmittedBy) await recordLiveRead(tx, resubmittedBy, expenseId, lineItems, rules, resolution);
       else await saveCatalogSnapshots(snapshots, tx);
       await persistConflicts(tx, orgId, expenseId, conflicts);
-      return true;
+      if (current.state === "qb_pending") {
+        await advanceWorkflowInTx(tx, {
+          expenseId,
+          orgId,
+          currentState: "qb_pending",
+          event: "holdsCreated",
+          actor: SYSTEM_ACTOR,
+          action: "qb_holds_created",
+        });
+      }
+      await tx.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 } });
     });
-    if (!held) return;
-
-    if (expense.state === "qb_pending") {
-      await advanceWorkflow({
-        db,
-        expenseId,
-        orgId,
-        currentState: "qb_pending",
-        event: "holdsCreated",
-        actor: SYSTEM_ACTOR,
-        action: "qb_holds_created",
-      });
-    }
-    await db.expense.update({ where: { id: expenseId }, data: { qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 } });
     return;
   }
 
