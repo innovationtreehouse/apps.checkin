@@ -8,6 +8,7 @@ import { list as listProvisional } from "../../routes/provisionalItems";
 import { list as listConflicts } from "../../routes/referenceConflicts";
 import { getNavCounts } from "../../services/proposalService";
 import type { CatalogRouteHandler } from "../../contract";
+import { ProvisionalItemStatus } from "../../db/schema";
 
 const GTIN = "0011111111116";
 const OTHER_GTIN = "0022222222223";
@@ -28,7 +29,7 @@ async function seedReference() {
   return prisma.itemReference.create({ data: { gtin13: GTIN, partNumber: "P-1", manufacturer: "Acme" } });
 }
 
-function provisional(org: typeof ORG_ONE, provisionalGtin13: string, status: string) {
+function provisional(org: typeof ORG_ONE, provisionalGtin13: string, status: ProvisionalItemStatus) {
   return prisma.provisionalItem.create({ data: { ...org, provisionalGtin13, proposedName: "Thing", proposedUsageBehavior: "Durable", status } });
 }
 
@@ -38,11 +39,11 @@ describeDb("catalog nav counts", () => {
   it("count only open rows, across every org, matching each list", async () => {
     const reference = await seedReference();
 
-    await provisional(ORG_ONE, "0200000000011", "pending");
-    await provisional(ORG_TWO, "0200000000028", "pending");
-    await provisional(ORG_ONE, "0200000000035", "approved");
-    await provisional(ORG_ONE, "0200000000042", "rejected");
-    await provisional(ORG_ONE, "0200000000059", "mapped_to_existing");
+    await provisional(ORG_ONE, "0200000000011", ProvisionalItemStatus.pending);
+    await provisional(ORG_TWO, "0200000000028", ProvisionalItemStatus.pending);
+    await provisional(ORG_ONE, "0200000000035", ProvisionalItemStatus.approved);
+    await provisional(ORG_ONE, "0200000000042", ProvisionalItemStatus.rejected);
+    await provisional(ORG_ONE, "0200000000059", ProvisionalItemStatus.mapped_to_existing);
 
     await prisma.itemReferenceProposal.create({ data: { ...ORG_ONE, gtin13: GTIN, partNumber: "A", status: "pending" } });
     await prisma.itemReferenceProposal.create({ data: { ...ORG_TWO, gtin13: GTIN, partNumber: "B", status: "pending" } });

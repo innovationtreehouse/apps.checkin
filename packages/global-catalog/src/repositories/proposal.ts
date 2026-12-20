@@ -1,5 +1,6 @@
 import { parseGtinInput } from "@checkin/gtin";
 import type { PrismaClient, Prisma } from "../generated/prisma/client";
+import { ItemReferenceProposalStatus, ProvisionalItemStatus } from "../db/schema";
 
 type Tx = Prisma.TransactionClient;
 
@@ -14,7 +15,7 @@ export function createProposalRepository(db: PrismaClient) {
       db.itemReferenceProposal.create({ data }),
 
     /** Moves the proposal on only if it is still in `fromStatus`; returns the rows changed (0 or 1). */
-    transitionItemReferenceProposal: async (tx: Tx, id: number, fromStatus: string, data: Prisma.ItemReferenceProposalUncheckedUpdateInput) =>
+    transitionItemReferenceProposal: async (tx: Tx, id: number, fromStatus: ItemReferenceProposalStatus, data: Prisma.ItemReferenceProposalUncheckedUpdateInput) =>
       (await tx.itemReferenceProposal.updateMany({ where: { id, status: fromStatus }, data })).count,
 
     updateManyItemReferenceProposals: (tx: Tx, where: Prisma.ItemReferenceProposalWhereInput, data: Prisma.ItemReferenceProposalUncheckedUpdateInput) =>
@@ -27,10 +28,10 @@ export function createProposalRepository(db: PrismaClient) {
       tx.itemReferenceProposal.create({ data }),
 
     countPendingItemReferenceProposals: () =>
-      db.itemReferenceProposal.count({ where: { status: "pending" } }),
+      db.itemReferenceProposal.count({ where: { status: ItemReferenceProposalStatus.pending } }),
 
     async listPendingItemReferenceProposalsPaginated(page: number, limit: number) {
-      const where = { status: "pending" as const };
+      const where = { status: ItemReferenceProposalStatus.pending };
       const [total, rows] = await Promise.all([
         db.itemReferenceProposal.count({ where }),
         db.itemReferenceProposal.findMany({
@@ -60,7 +61,7 @@ export function createProposalRepository(db: PrismaClient) {
       db.provisionalItem.findMany({
         where: {
           orgId,
-          status: { in: ["pending", "rejected"] },
+          status: { in: [ProvisionalItemStatus.pending, ProvisionalItemStatus.rejected] },
           OR: [{ proposedName: { contains: q, mode: "insensitive" } }, { provisionalGtin13: parseGtinInput(q) ?? q }],
         },
         select: { provisionalGtin13: true, proposedName: true, status: true },
@@ -72,11 +73,11 @@ export function createProposalRepository(db: PrismaClient) {
       db.provisionalItem.create({ data }),
 
     /** Moves the provisional on only if it is still in `fromStatus`; returns the rows changed (0 or 1). */
-    transitionProvisionalItem: async (tx: Tx, id: number, fromStatus: string, data: Prisma.ProvisionalItemUncheckedUpdateInput) =>
+    transitionProvisionalItem: async (tx: Tx, id: number, fromStatus: ProvisionalItemStatus, data: Prisma.ProvisionalItemUncheckedUpdateInput) =>
       (await tx.provisionalItem.updateMany({ where: { id, status: fromStatus }, data })).count,
 
     countPendingProvisionalItems: () =>
-      db.provisionalItem.count({ where: { status: "pending" } }),
+      db.provisionalItem.count({ where: { status: ProvisionalItemStatus.pending } }),
 
     async listProvisionalItemsPaginated(page: number, limit: number) {
       const [total, rows] = await Promise.all([

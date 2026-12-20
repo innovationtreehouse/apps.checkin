@@ -1,6 +1,7 @@
 export type GlobalRole = "admin" | "global_manager";
 
 import type { UsageBehavior } from "@checkin/receipt-types";
+import type { ConversionChallengeStatus, ItemReferenceProposalStatus, ProvisionalItemStatus } from "../db/schema";
 
 export { USAGE_BEHAVIORS, type UsageBehavior } from "@checkin/receipt-types";
 
@@ -71,9 +72,6 @@ export interface ReferenceConflict {
   resolvedByUserId: number | null;
 }
 
-export type ItemReferenceProposalStatus = "pending" | "approved" | "rejected" | "superseded";
-export type ProvisionalItemStatus = "pending" | "approved" | "rejected" | "mapped_to_existing";
-
 export interface ItemReferenceProposal {
   id: number;
   partNumber: string | null;
@@ -111,8 +109,6 @@ export interface ProvisionalItem {
   rejectionReason: string | null;
   resultGtin13: string | null;
 }
-
-export type ConversionChallengeStatus = "pending" | "accepted" | "rejected";
 
 export interface ConversionChallenge {
   id: number;
