@@ -27,7 +27,9 @@ function parseDollarsToCents(value: string | number): number {
   if (typeof value === "string" && !PLAIN_DECIMAL.test(value)) return NaN;
   const n = typeof value === "string" ? Number(value) : value;
   if (!Number.isFinite(n)) return NaN;
-  return Math.round(Number((n * 100).toFixed(4)));
+  // Rounds the magnitude, so a half cent goes away from zero for a refund as for a charge.
+  const cents = Math.round(Number((Math.abs(n) * 100).toFixed(4)));
+  return n < 0 ? -cents || 0 : cents;
 }
 
 /** Parse a dollar string/number (e.g. "123.45", 123.45) into integer cents. Throws on blank/NaN/Infinity. */
