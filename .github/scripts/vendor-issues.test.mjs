@@ -1,7 +1,10 @@
 // Run: node --test .github/scripts/vendor-issues.test.mjs
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { CHECKOUT, couldNotRunTitle, failingTitle, mergeReports, parseRegister, plan } from './vendor-issues.mjs';
+import { CHECKOUT, couldNotRunTitle, failingTitle, mergeReports, parseRegister, plan, vendorReports } from './vendor-issues.mjs';
 
 const register = parseRegister(
     [
@@ -140,4 +143,18 @@ test('a checkout that ran no test opens no No sample issue for its IDs', () => {
     assert.deepEqual(kinds(held), [`create ${couldNotRunTitle(CHECKOUT)}`]);
     const ran = plan({ register: reg, run, open: new Map(), vendors: vendors(true) });
     assert.deepEqual(kinds(ran), [`create ${couldNotRunTitle(CHECKOUT)}`, `create ${failingTitle('SHOP-14')}`].sort());
+});
+
+test('a lone vendor artifact is read from its own folder', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reports-'));
+    mkdirSync(join(dir, 'vendor-report-shopify'));
+    writeFileSync(join(dir, 'vendor-report-shopify', 'report.json'), JSON.stringify(report(['[SHOP-01] ok', 'passed'])));
+    assert.notEqual(vendorReports(dir, 'shopify').report, null);
+    assert.equal(vendorReports(dir, 'quickbooks').report, null);
+});
+
+test('a report unpacked outside any vendor folder throws, not could-not-run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reports-'));
+    writeFileSync(join(dir, 'report.json'), JSON.stringify(report(['[SHOP-01] ok', 'passed'])));
+    assert.throws(() => vendorReports(dir, 'shopify'), /no vendor folder/);
 });
