@@ -935,11 +935,11 @@ describe("sendProblemsDigest", () => {
     it("copies the Board the same night when a tonight line is marked for the Board", async () => {
         await sendProblemsDigest(NOW, [
             { text: "Nightly close could not check out visit 7, person 3" },
-            { text: "Nightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)", board: true },
+            { text: "Membership agreement request to the Rivera household sent Nov 1, 2026 has gone 30 days unsigned", board: true },
         ]);
 
         expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
-        expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3\nNightly close found keyholders still checked in, so the facility may have been left open: person 1 (visit 11)");
+        expect(digestCtx().items).toBe("Nightly close could not check out visit 7, person 3\nMembership agreement request to the Rivera household sent Nov 1, 2026 has gone 30 days unsigned");
     });
 
     it("emails the QuickBooks posting warnings in force, whichever run went first", async () => {

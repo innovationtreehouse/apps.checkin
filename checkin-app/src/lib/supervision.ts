@@ -44,11 +44,40 @@ function programMeetingUnderWay(now: Date): Prisma.ProgramWhereInput {
  */
 function clearanceIsValid(
     lastBackgroundCheck: Date | null,
-    settings: { orgMembershipYearBoundary: Date | null; bgRecheckMonths: number },
+    settings: ClearanceSettings,
     today: Date,
 ): boolean {
     const validUntil = bgValidUntilBoundary(lastBackgroundCheck, settings);
     return validUntil !== null && validUntil.getTime() >= today.getTime();
+}
+
+/** What the two-deep test reads of a person, apart from their program meetings. */
+export const SUPERVISION_PERSON_SELECT = {
+    householdId: true,
+    dateOfBirth: true,
+    isDeclaredAdult: true,
+    lastBackgroundCheck: true,
+    household: { select: { orgMembership: { select: { status: true } } } },
+} as const satisfies Prisma.PersonSelect;
+
+export type SupervisionPerson = Prisma.PersonGetPayload<{ select: typeof SUPERVISION_PERSON_SELECT }>;
+
+export type ClearanceSettings = { orgMembershipYearBoundary: Date | null; bgRecheckMonths: number };
+
+export async function clearanceSettings(db: DbClient): Promise<ClearanceSettings> {
+    return (await db.boardSettings.findUnique({
+        where: { id: 1 },
+        select: { orgMembershipYearBoundary: true, bgRecheckMonths: true },
+    })) ?? { orgMembershipYearBoundary: null, bgRecheckMonths: 0 };
+}
+
+/** The supervising-adult test for one person on the org day `today`; `inMeeting`, read only for a cleared adult, is a participant seat on a meeting under way. */
+export function isSupervisingAdult(p: SupervisionPerson, settings: ClearanceSettings, today: Date, inMeeting: () => boolean): boolean {
+    const isAdult = p.isDeclaredAdult || !isYouth(p.dateOfBirth, today, { unknownIs: "youth" });
+    return isAdult
+        && personRecordIsActiveOrgMember(p)
+        && clearanceIsValid(p.lastBackgroundCheck, settings, today)
+        && !inMeeting();
 }
 
 /**
@@ -66,10 +95,7 @@ export async function supervisingAdultVisits(
     today: Date,
     now: Date = new Date(),
 ): Promise<Map<number, number>> {
-    const settings = (await db.boardSettings.findUnique({
-        where: { id: 1 },
-        select: { orgMembershipYearBoundary: true, bgRecheckMonths: true },
-    })) ?? { orgMembershipYearBoundary: null, bgRecheckMonths: 0 };
+    const settings = await clearanceSettings(db);
 
     const openVisits = await db.visit.findMany({
         where: { departedAt: null, deletedAt: null },
@@ -77,11 +103,7 @@ export async function supervisingAdultVisits(
             id: true,
             person: {
                 select: {
-                    householdId: true,
-                    dateOfBirth: true,
-                    isDeclaredAdult: true,
-                    lastBackgroundCheck: true,
-                    household: { select: { orgMembership: { select: { status: true } } } },
+                    ...SUPERVISION_PERSON_SELECT,
                     // Seat on a program meeting now — one row is enough to exclude.
                     programParticipants: {
                         where: { status: "ACTIVE", program: programMeetingUnderWay(now) },
@@ -96,12 +118,7 @@ export async function supervisingAdultVisits(
     const supervising = new Map<number, number>();
     for (const visit of openVisits) {
         const p = visit.person;
-        const isAdult = p.isDeclaredAdult || !isYouth(p.dateOfBirth, today, { unknownIs: "youth" });
-        if (!isAdult) continue;
-        if (!personRecordIsActiveOrgMember(p)) continue;
-        if (!clearanceIsValid(p.lastBackgroundCheck, settings, today)) continue;
-        if (p.programParticipants.length > 0) continue;
-        supervising.set(visit.id, p.householdId);
+        if (isSupervisingAdult(p, settings, today, () => p.programParticipants.length > 0)) supervising.set(visit.id, p.householdId);
     }
     return supervising;
 }

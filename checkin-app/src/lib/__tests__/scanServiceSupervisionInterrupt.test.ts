@@ -13,7 +13,7 @@
 import type { Person } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import { processVisitCheckout } from "@/lib/attendanceTransitions";
-import { processCheckin, processCheckout, type ScanOutcome } from "@/lib/attendance/scan";
+import { SHORT_DEPARTURE_TABLE, processCheckin, processCheckout, type ScanOutcome } from "@/lib/attendance/scan";
 import { toResponse } from "@/app/api/scan/scanResponse";
 
 const today = new Date("2026-10-12T00:00:00.000Z");
@@ -81,12 +81,13 @@ function fakeDb(
                 select.person.select.lastBackgroundCheck
                     ? openVisits(householdIds)
                     : [...openVisits(householdIds), ...youthRows]),
-            findUnique: jest.fn().mockResolvedValue({ supervisionWarnedAt: warnedAt }),
+            findUnique: jest.fn().mockResolvedValue({ supervisionWarnedAt: warnedAt, personId: adult.id }),
             create: jest.fn().mockResolvedValue({ id: 500 }),
             update,
         },
+        auditLog: { create: jest.fn().mockResolvedValue({}) },
     };
-    return { db: db as unknown as DbClient, update };
+    return { db: db as unknown as DbClient, update, auditCreate: db.auditLog.create };
 }
 
 async function checkout(
@@ -95,9 +96,9 @@ async function checkout(
     youthPresent = true,
     youthRows?: ReturnType<typeof youthVisit>[],
 ) {
-    const { db, update } = fakeDb(householdIds, warnedAt, youthPresent, youthRows);
+    const { db, update, auditCreate } = fakeDb(householdIds, warnedAt, youthPresent, youthRows);
     const res = await wire(processCheckout(adult, DEPARTING_VISIT, today, db));
-    return { res, body: await res.json(), update, db };
+    return { res, body: await res.json(), update, db, auditCreate };
 }
 
 describe("rung 1 — the third supervising adult leaves", () => {
@@ -130,11 +131,23 @@ describe("rung 2 — the next supervising adult leaves", () => {
         });
     });
 
-    it("lets the checkout through on a scan that follows a fresh stamp", async () => {
-        const { res, body } = await checkout([10, 20], new Date(Date.now() - 8_000));
+    it("lets the checkout through on a scan that follows a fresh stamp, and records who left the youth short", async () => {
+        const { res, body, auditCreate } = await checkout([10, 20], new Date(Date.now() - 8_000));
 
         expect(res.status).toBe(200);
         expect(body.type).toBe("checkout");
+        expect(auditCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
+            actorId: adult.id,
+            tableName: SHORT_DEPARTURE_TABLE,
+            affectedEntityId: DEPARTING_VISIT,
+            secondaryAffectedEntity: adult.id,
+            newData: { uncoveredYouthVisitIds: [ARRIVING_VISIT], supervisorsRemaining: 1 },
+        }) });
+    });
+
+    it("records nothing for a departure that only warns", async () => {
+        const { auditCreate } = await checkout([10, 20]);
+        expect(auditCreate).not.toHaveBeenCalled();
     });
 
     it("confirms and departs on a second badge just 1s after the warning", async () => {

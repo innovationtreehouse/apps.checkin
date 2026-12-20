@@ -284,6 +284,16 @@ export const REGISTRY = {
         defaultBody: "{{personName}}, a lead of {{householdName}}, says the household won't renew for {{year}}. Its membership continues to the end of the paid year, and renewal emails for {{year}} stop. There is nothing to approve; the family can still renew. {{actionLink}}",
     },
 
+    "board.supervisionMonthly": {
+        allowedTokens: { month: text, items: text },
+        sampleCtx: {
+            month: "November 2026",
+            items: "Closed by the nightly run: Alex Rivera, checked in Nov 6, 2026, 4:10 PM\nLeft a youth without two-deep cover: Sam Lee checked out Nov 12, 2026, 7:45 PM",
+        },
+        defaultSubject: "Supervision report for {{month}}",
+        defaultBody: "Supervision report for {{month}}.\n\n{{items}}",
+    },
+
     // ── Problems list (lib/problems.ts) ─────────────────────────────────────
     // Ids, steps and dates only: no error text, amounts, donor or vendor names.
     "ops.problemsDigest": {

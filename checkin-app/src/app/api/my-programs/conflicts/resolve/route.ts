@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { intervalsOverlap } from "@/lib/attendanceConflicts";
@@ -77,6 +78,7 @@ export const POST = withAuth({}, async (req, auth) => {
     // visit-write path takes. Resolving a conflict is a judgement
     // about which of two overlapping records is real; it must be possible to
     // back that judgement out.
+    const twoDeep = await twoDeepProbe(tx, correctionSpan(current, null));
     await tx.visit.update({
       where: { id: current.id },
       data: { deletedAt: new Date(), deletedById: user.id },
@@ -101,7 +103,7 @@ export const POST = withAuth({}, async (req, auth) => {
         // Scored off the same in-lock `current` snapshot as oldData above, not
         // the pre-lock row: a departure landing between the two reads is exactly
         // what the lock exists to order, and it changes the score.
-        newData: { type: "conflict_resolution", significance: deleteSignificance(current, { byProxy: user.id !== current.personId }) },
+        newData: { type: "conflict_resolution", significance: deleteSignificance(current, { byProxy: user.id !== current.personId }), ...(await twoDeep.after()) },
       },
     });
     return null;

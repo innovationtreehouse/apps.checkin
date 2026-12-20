@@ -10,6 +10,7 @@ import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { POST } from '../route';
 
+jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/attendanceTransitions', () => ({ findAssociatedEventAt: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/household/archiveGuard', () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));

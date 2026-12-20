@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
@@ -154,6 +155,7 @@ export const PATCH = withAuth(
                 // takes that lock before writing any visit row.
                 if (close) await lockFacility(tx);
 
+                const twoDeep = await twoDeepProbe(tx, correctionSpan(current, { arrivedAt: nextArrived, departedAt: nextDeparted }));
                 const visit = await tx.visit.update({
                     where: { id: visitId },
                     select: VISIT_EDIT_SELECT,
@@ -189,6 +191,7 @@ export const PATCH = withAuth(
                                 ...visit,
                                 type: "staff_correction",
                                 ...overlapFlag(overlaps.closedIds, editSignificance(current, visit, { byProxy: auth.user.id !== current.personId })),
+                                ...(await twoDeep.after()),
                             })),
                         },
                     });
@@ -233,6 +236,7 @@ export const DELETE = withAuth(
                 if (!current || current.deletedAt) return null;
                 if (!current.departedAt) return "open" as const;
 
+                const twoDeep = await twoDeepProbe(tx, correctionSpan(current, null));
                 // Tombstone, matching the member's own self-delete: a deleted visit
                 // keeps its row so the deletion stays reviewable and reversible.
                 await tx.visit.update({
@@ -250,7 +254,7 @@ export const DELETE = withAuth(
                             affectedEntityId: visitId,
                             secondaryAffectedEntity: current.personId,
                             oldData: JSON.parse(JSON.stringify(current)),
-                            newData: { type: "staff_removal", significance: deleteSignificance(current, { byProxy: auth.user.id !== current.personId }) },
+                            newData: { type: "staff_removal", significance: deleteSignificance(current, { byProxy: auth.user.id !== current.personId }), ...(await twoDeep.after()) },
                         },
                     });
                 }

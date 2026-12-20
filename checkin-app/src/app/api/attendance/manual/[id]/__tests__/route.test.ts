@@ -26,6 +26,7 @@ import { lockFacility } from "@/lib/facilityLock";
 import { logBackendError } from "@/lib/logger";
 import { PATCH, DELETE } from "@/app/api/attendance/manual/[id]/route";
 
+jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/verify-kiosk", () => ({
