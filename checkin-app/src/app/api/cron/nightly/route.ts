@@ -19,15 +19,13 @@ import { traceOnCommit } from "@/lib/specTrace";
 import { reportTo } from "@/lib/finishRun";
 import { kindOf } from "@checkin/component-kit";
 import { orgToday } from "@/lib/appSettings";
+import { SAME_NIGHT_MS } from "@/lib/visitTimes";
 import {
     releaseExpiredReservations,
     remindOngoingWithoutNextRun,
     sendReservationReminders,
     sendReservationSummaries,
 } from "@/lib/programs/reservationSweep";
-
-/** A nightly run this soon after the last one is a retry of the same night. */
-const SAME_NIGHT_MS = 12 * 60 * 60 * 1000;
 
 /** The reservation steps in order; one that throws is counted and the rest still run. */
 async function runReservationSteps(now: Date) {
@@ -69,12 +67,13 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         // and the close one step against a check-in: an arrival that commits
         // before it is read and swept, and one after it sees this close
         // (fenceReplayedArrival).
-        const { now, close, abandonedVisits } = await prisma.$transaction(async (tx) => {
+        const { now, abandonedVisits, closeOf } = await prisma.$transaction(async (tx) => {
             await lockFacility(tx);
             const now = new Date();
             const sweptTonight = await tx.facilityClose.findFirst({
                 where: { via: "NIGHTLY_SWEEP", closedAt: { gt: new Date(now.getTime() - SAME_NIGHT_MS) } },
-                select: { id: true },
+                orderBy: { closedAt: "desc" },
+                select: { id: true, closedAt: true },
             });
             // A tombstoned open visit is not abandoned — it's deleted; closing it
             // would rewrite a record the member chose to erase.
@@ -87,12 +86,15 @@ export const GET = withCron(() => duringNightlyRun(async () => {
                     person: true
                 }
             });
-            // A retry's departures carry its own time, so they need their own close.
-            const close = sweptTonight && abandonedVisits.length === 0 ? null : await tx.facilityClose.create({
+            // A retry finishes tonight's close for visits from before it; only an
+            // arrival after that close needs a close of the retry's own.
+            const beforeTonight = (visit: { arrivedAt: Date }) => sweptTonight !== null && visit.arrivedAt <= sweptTonight.closedAt;
+            const close = sweptTonight && abandonedVisits.every(beforeTonight) ? sweptTonight : await tx.facilityClose.create({
                 data: { closedAt: now, closedById: null, via: "NIGHTLY_SWEEP" },
-                select: { id: true },
+                select: { id: true, closedAt: true },
             });
-            return { now, close, abandonedVisits };
+            const closeOf = (visit: { arrivedAt: Date }) => sweptTonight && beforeTonight(visit) ? sweptTonight : close;
+            return { now, abandonedVisits, closeOf };
         }, { maxWait: 5_000, timeout: 15_000 });
 
         let failed = 0;
@@ -100,8 +102,7 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         const stillOpen: typeof abandonedVisits = [];
         let abandonedKeyholders = 0;
 
-        if (close && abandonedVisits.length > 0) {
-            const closeId = close.id;
+        if (abandonedVisits.length > 0) {
             const schedule = nightlySchedule();
             // One bad checkout must not abort the rest, so each visit's checkout and
             // its departure logs commit together, alone. Each takes the person lock
@@ -109,13 +110,14 @@ export const GET = withCron(() => duringNightlyRun(async () => {
             // racing departure or close is serialized, not overwritten. Sequential:
             // concurrent transactions would only queue on the facility lock.
             for (const visit of abandonedVisits) {
+                const { id: closeId, closedAt } = closeOf(visit);
                 // AUTO_CLOSE: stamped at the first scheduled close after arrival, or at
-                // the run's time with no schedule, so the member's real leave may be
+                // its close's time with no schedule, so the member's real leave may be
                 // hours earlier. Correcting one of these is expected by construction
                 // and never flags (lib/visit/significance.ts).
                 const departAt = schedule
-                    ? new Date(Math.min(now.getTime(), firstScheduledCloseAfter(visit.arrivedAt, schedule).getTime()))
-                    : now;
+                    ? new Date(Math.min(closedAt.getTime(), firstScheduledCloseAfter(visit.arrivedAt, schedule).getTime()))
+                    : closedAt;
                 try {
                     const segments = await traceOnCommit(() => prisma.$transaction(async (tx) => {
                         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${visit.personId})`;

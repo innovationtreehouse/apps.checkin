@@ -42,7 +42,7 @@ const EMAIL = 'member@example.com';
 
 function makeTx() {
     return {
-        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) },
+        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(({ data }: { data: { closedAt: Date } }) => Promise.resolve({ id: 1, closedAt: data.closedAt })) },
         visit: {
             findMany: jest.fn().mockResolvedValue([
                 { id: 7, personId: 3, departedAt: null, departedVia: null, person: { email: EMAIL, isKeyholder: false } },

@@ -582,9 +582,21 @@ describe('facility close record and departure log (real DB)', () => {
                 await expectOneClose('NIGHTLY_SWEEP', null, []);
             });
 
-            it('gives a retry its own close when it does find someone inside', async () => {
-                await nightlyGET(cronReq());
+            it('departs a visit an earlier run left open at that run\'s close, recording no second close', async () => {
+                const earlier = await prisma.facilityClose.create({ data: { closedAt: new Date(Date.now() - 3 * 60_000), closedById: null, via: 'NIGHTLY_SWEEP' } });
                 await open(member);
+                expect((await nightlyGET(cronReq())).status).toBe(200);
+
+                expect((await closesSinceFloor()).map(c => c.id)).toEqual([earlier.id]);
+                const visit = await visitOf(member);
+                expect(visit).toMatchObject({ departedVia: 'AUTO_CLOSE', facilityCloseId: earlier.id });
+                expect(visit.departedAt!.getTime()).toBeLessThanOrEqual(earlier.closedAt.getTime());
+                await prisma.auditLog.deleteMany({ where: { tableName: 'SYSTEM_NOTIFY', timestamp: { gte: new Date(Date.now() - 60_000) } } });
+            });
+
+            it('gives a retry its own close when someone arrived after the first run', async () => {
+                await nightlyGET(cronReq());
+                await open(member, { arrivedAt: new Date() });
                 await nightlyGET(cronReq());
 
                 const closes = await closesSinceFloor();

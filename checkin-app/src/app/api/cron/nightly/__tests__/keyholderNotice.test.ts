@@ -47,7 +47,7 @@ function personFindMany(args: { where: Prisma.PersonWhereInput }) {
 
 function makeTx() {
     return {
-        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) },
+        facilityClose: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(({ data }: { data: { closedAt: Date } }) => Promise.resolve({ id: 1, closedAt: data.closedAt })) },
         visit: {
             findMany: jest.fn().mockResolvedValue([1, 2, 3].map(id => ({
                 id: 10 + id, personId: id, departedAt: null, departedVia: null,
