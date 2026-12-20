@@ -205,8 +205,8 @@ describe(VISITS, () => {
         expect(visits(lead, [visit(3, 40)])).toEqual([timeless(visit(3, 40))]);
     });
 
-    it('drops the tombstone and force-close fields from everyone', () => {
-        const row = { ...visit(1, 5), deletedAt: null, deletedById: null, forceCloseToken: 'tok', forceCloseActorId: 2, facilityCloseId: 3 };
+    it('drops the tombstone fields from everyone', () => {
+        const row = { ...visit(1, 5), deletedAt: null, deletedById: null, facilityCloseId: 3 };
         expect(visits(lead, [row])).toEqual([visit(1, 5)]);
     });
 });

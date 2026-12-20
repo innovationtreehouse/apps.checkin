@@ -43,7 +43,7 @@ beforeEach(() => {
     jest.mocked(getServerSession).mockResolvedValue({ user: { id: 5, isBoardMember: true } });
     tx.visit.findMany.mockResolvedValue([]);
     tx.visit.create.mockImplementation(async (args: { data: Record<string, unknown> }) => ({
-        id: 31, deletedAt: null, deletedById: null, forceCloseWarnedAt: null, forceCloseToken: null, ...args.data,
+        id: 31, deletedAt: null, deletedById: null, ...args.data,
     }));
     tx.presenceEvent.create.mockResolvedValue({});
     tx.auditLog.create.mockResolvedValue({});
