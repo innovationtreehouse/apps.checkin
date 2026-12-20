@@ -15,7 +15,7 @@ import { PATCH as MEMBER_PATCH } from '@/app/api/household/member/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
-import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
+import { OWN_HOUSEHOLD_EMAIL_CHANGE_REFUSAL, SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { saveIntake } from '@/lib/membership/intake';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 
@@ -98,6 +98,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
             actAs(boardId, { isSysadmin: true, isBoardMember: true });
             const res = await PARTICIPANT_PUT(jsonReq('PUT', { email: `redirect-${TAG}@example.com`, emailChangeReason: 'asked' }), params(spouseId));
             expect(res.status).toBe(403);
+            expect((await res.json()).error).toBe(OWN_HOUSEHOLD_EMAIL_CHANGE_REFUSAL);
             expect((await prisma.person.findUnique({ where: { id: spouseId } }))?.email).toBe(`spouse-${TAG}@example.com`);
             expect(await lastRefusal(boardId)).toEqual(expect.objectContaining({ reason: 'own_household', table: 'Person', attempted: { email: `redirect-${TAG}@example.com` } }));
         });

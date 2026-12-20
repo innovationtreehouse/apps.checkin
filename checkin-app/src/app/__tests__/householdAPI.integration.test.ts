@@ -11,6 +11,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { EMAIL_IN_USE_REFUSAL } from '@/lib/household/emailInUse';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -179,8 +180,7 @@ describe('Household API Integration Tests', () => {
             const res = await PATCH(req as unknown as import("next/server").NextRequest);
             expect(res.status).toBe(400);
             const data = await res.json();
-            // Generic, non-confirming validation error framed around login-time linking.
-            expect(data.error).toMatch(/linked automatically when they first sign in/);
+            expect(data.error).toBe(EMAIL_IN_USE_REFUSAL);
             // The existing account was NOT absorbed into the caller's household.
             const untouched = await prisma.person.findUnique({ where: { id: testOtherHouseUserId } });
             expect(untouched?.householdId).toBe(otherHouseholdId);
