@@ -1,12 +1,14 @@
 "use client";
 
-import { Badge, Card, Center, Group, Loader, Stack, Text, Title } from "@mantine/core";
+import Link from "next/link";
+import { Anchor, Badge, Card, Center, Group, Loader, Stack, Text, Title } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
 import { useOrgTime } from "@/components/TimezoneProvider";
-import { onProblems, type DriftTier } from "@/lib/lifecycleDriftClasses";
+import { driftClass, onProblems, type DriftTier } from "@/lib/lifecycleDriftClasses";
+import { applicationHref } from "@/app/membership-ops/applications/ApplicationCard";
 
-// Mirrors withAcknowledgements in lib/lifecycleDrift.ts (dates arrive JSON-serialized).
+// Mirrors withApplications over withAcknowledgements in lib/lifecycleDrift.ts (dates arrive JSON-serialized).
 type LifecycleViolation = {
   model: "ProgramParticipant" | "OrgMembershipProcess" | "MembershipPayment" | "PaymentPlanRequest";
   key: string;
@@ -14,6 +16,8 @@ type LifecycleViolation = {
   invariant: string;
   tier: DriftTier;
   title: string;
+  programId: number | null;
+  applications: { id: number; household: string | null }[];
   acknowledgement: { by: string; at: string; note: string | null } | null;
 };
 
@@ -27,6 +31,7 @@ const LISTED: { tier: DriftTier; heading: string; meaning: string }[] = [
 function ViolationCard({ v }: { v: LifecycleViolation }) {
   const { formatDateTime } = useOrgTime();
   const color = v.acknowledgement || !onProblems(v.tier) ? "gray" : "red";
+  const action = driftClass(v.invariant)?.action;
   return (
     <Card withBorder radius="md" padding="md" opacity={v.acknowledgement ? 0.6 : 1}>
       <Group gap="xs" wrap="wrap">
@@ -36,6 +41,21 @@ function ViolationCard({ v }: { v: LifecycleViolation }) {
         <Text size="xs" c="dimmed">status {v.status}</Text>
       </Group>
       {v.title !== v.invariant && <Text size="sm" mt={4}>{v.title}</Text>}
+      {action && <Text size="sm" c="dimmed" mt={4}>{action}</Text>}
+      {(v.applications.length > 0 || v.programId !== null) && (
+        <Group gap="md" mt={4} wrap="wrap">
+          {v.applications.map((a) => (
+            <Anchor key={a.id} component={Link} href={applicationHref(a.id)} size="sm">
+              {a.household ?? "Household not found"}: application #{a.id}
+            </Anchor>
+          ))}
+          {v.programId !== null && (
+            <Anchor component={Link} href={`/program-ops/programs/${v.programId}`} size="sm">
+              Program #{v.programId} (Roster tab)
+            </Anchor>
+          )}
+        </Group>
+      )}
       {v.acknowledgement && (
         <Text size="xs" c="dimmed" mt={4}>
           Acknowledged by {v.acknowledgement.by} on {formatDateTime(v.acknowledgement.at, { dateStyle: "medium", timeStyle: "short" })}
