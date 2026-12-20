@@ -4,6 +4,7 @@ import { lockDisbursementTx, runDisbursementCycleTx, type AuditContext } from ".
 import { handOverDeposit } from "../lib/deposit-handover";
 import { ServiceError } from "@checkin/component-kit";
 import type { AccountMap } from "../generated/prisma/client";
+import { DisbursementHoldStatus } from "../generated/prisma/enums";
 import { z } from "zod";
 
 const matchedRowsSchema = z.array(
@@ -30,7 +31,7 @@ export const disbursementService = {
   /** Pending holds as DisbursementHold rows with their transaction; matchedRows parsed from JSON. */
   async listPendingHolds(orgId: string, page?: { skip: number; take: number }) {
     const holds = await db.disbursementHold.findMany({
-      where: { orgId, status: "PENDING" },
+      where: { orgId, status: DisbursementHoldStatus.PENDING },
       include: {
         transaction: {
           select: { companyName: true, corporatePeerCampaign: true, donationMethod: true, donationType: true },
@@ -78,7 +79,7 @@ export const disbursementService = {
     await db.$transaction(async (tx) => {
       await lockDisbursementTx(tx, orgId, disbursementId);
       const hold = await tx.disbursementHold.findFirst({ where: { id: holdId, orgId, disbursementId } });
-      if (hold?.status !== "PENDING" || hold.reason !== "FEES_ONLY") {
+      if (hold?.status !== DisbursementHoldStatus.PENDING || hold.reason !== "FEES_ONLY") {
         throw new ServiceError(409, "Only a pending fees-only hold of this disbursement can be released");
       }
       const now = new Date();
@@ -86,7 +87,7 @@ export const disbursementService = {
         where: { id: hold.transactionId },
         data: { feeReleasedAt: now, feeReleasedByUserId: audit.actorUserId ?? null, feeReleasedByName: audit.actorUsername ?? null },
       });
-      await tx.disbursementHold.update({ where: { id: hold.id }, data: { status: "RELEASED", resolvedAt: now } });
+      await tx.disbursementHold.update({ where: { id: hold.id }, data: { status: DisbursementHoldStatus.RELEASED, resolvedAt: now } });
       await recordEvent(tx, {
         orgId,
         disbursementId,

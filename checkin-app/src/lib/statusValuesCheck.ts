@@ -2,7 +2,6 @@
  * Temporary System Status row: rows whose `status` holds a value outside its column's allowed set.
  * STATUS_COLUMNS is the one list of allowed values; the enum migration that replaces this row uses it.
  */
-import { getPrisma as bulkDonationDb } from "@checkin/bulk-donation";
 import { getPrisma as expenseDb } from "@checkin/expense";
 import { getPrisma as catalogDb } from "@checkin/global-catalog";
 import { getPrisma as incomeDb } from "@checkin/income";
@@ -31,20 +30,6 @@ export const STATUS_COLUMNS: Database[] = [
                 allowed: ["queued", "sending", "sent", "failed", "skipped_denied", "skipped_not_member", "skipped_not_audience"],
                 strays: async (notIn) => {
                     const rows = await prisma.bulkSendItem.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
-                    return rows;
-                },
-            },
-        ],
-    },
-    {
-        name: "bulk-donation",
-        envVar: "BULK_DONATION_DATABASE_URL",
-        columns: [
-            {
-                model: "DisbursementHold",
-                allowed: ["PENDING", "RELEASED", "RESOLVED"],
-                strays: async (notIn) => {
-                    const rows = await bulkDonationDb().disbursementHold.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
                     return rows;
                 },
             },
