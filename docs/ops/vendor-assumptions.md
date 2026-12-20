@@ -82,7 +82,7 @@ Shopify call.
 | QBO-01 | Requests at `minorversion=75` are served at 75. | `packages/quickbooks/src/client.ts` `MINOR_VERSION` | manual: quarterly, Intuit's minor-version page |
 | QBO-02 | Development keys cannot open a production company. | `packages/quickbooks/src/guard.ts` `assertQboClientId` | unchecked: Intuit's docs; the guard's other two layers stand without it |
 | QBO-03 | A create replayed with the same `requestid` inside the dedup window returns the first entity. | `packages/quickbooks/src/write.ts` | `writes.qbo-live.ts` |
-| QBO-04 | A `requestid` of up to 50 characters as sent, percent-encoded, is accepted: a key with one `:` (sent as `%3A`) is accepted up to 48 raw characters. | `packages/quickbooks/src/client.ts` `qbKey` | `writes.qbo-live.ts` |
+| QBO-04 | A 48-character `requestid` is accepted, in the plain form (one `:`) and the hashed form (two `:`). | `packages/quickbooks/src/client.ts` `qbKey` | `writes.qbo-live.ts` |
 | QBO-05 | `PrivateNote` keeps the `[checkin:<key>]` marker verbatim. | `packages/quickbooks/src/client.ts` `appKeyOf` | `writes.qbo-live.ts` |
 | QBO-06 | `Preferences` reads as one row, and `BookCloseDate` reads as the closing date once the books are closed. | `packages/quickbooks/src/client.ts` `bookCloseDate` | `sandbox.qbo-live.ts` |
 | QBO-07 | A create dated in a closed period, closed with "Required password", fails with fault 6210. | `packages/quickbooks/src/write.ts` `CLOSED_PERIOD_FAULT` | `sandbox.qbo-live.ts` |
