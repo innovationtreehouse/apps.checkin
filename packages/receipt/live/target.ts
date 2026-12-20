@@ -1,9 +1,9 @@
 // The Gmail live checks' target: the refresher's answer, admitted by the three guards of
 // docs/ops/vendor-assumptions.md "Guards". The token is never printed or put in an error.
 import { readFileSync } from "node:fs";
-import { createGmailProbe, createGmailReader } from "../src/lib/gmail";
+import { GMAIL_READONLY_SCOPE as READONLY_SCOPE, createGmailProbe, createGmailReader } from "../src/lib/gmail";
 
-export const READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+export { READONLY_SCOPE };
 
 export interface LiveTarget {
   mailbox: string;

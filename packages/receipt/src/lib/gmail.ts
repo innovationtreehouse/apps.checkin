@@ -6,6 +6,8 @@ import { MailMessageGone, type MailboxReader } from "../contract";
 export const GMAIL_API_HOST = "gmail.googleapis.com";
 // Google's token-validation endpoint, read only by the vendor live checks.
 export const GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo";
+// The one scope the receipt mailbox's grant may carry.
+export const GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 
 const ListSchema = z.object({
   messages: z.array(z.object({ id: z.string().min(1) })).optional(),
