@@ -88,6 +88,13 @@ it.each([
     });
 });
 
+it("tells nobody about a finished run's staff, and checks nobody", async () => {
+    db.program.findUnique.mockResolvedValue({ ...program, phase: "FINISHED" });
+    session.mockResolvedValue({ user: { ...ROLES, id: LEAD_ID, householdId: 9 } });
+    expect(await staffChecks()).toEqual([]);
+    expect(lacksCurrentCheck).not.toHaveBeenCalled();
+});
+
 it("tells Finance nothing, though it reads the whole roster", async () => {
     session.mockResolvedValue({ user: { ...ROLES, id: 79, householdId: 9, isFinance: true } });
     expect(await staffChecks()).toEqual([]);

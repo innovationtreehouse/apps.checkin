@@ -275,7 +275,8 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
 
     if (seesWholeProgram) {
         const volunteers = rosterBag.volunteers.map(v => ({ ...v, person: withholdEmail(v.person, emailWithheldFrom) }));
-        const staffChecks = await staffCheckEntries(programId, rosterBag.volunteers, today);
+        // A finished run's staff need no badge, and its old leader keeps no view of their checks.
+        const staffChecks = program.phase === 'FINISHED' ? [] : await staffCheckEntries(programId, rosterBag.volunteers, today);
         return { Program: { ...run, volunteers, participants: roster }, ProgramRosterAge: ages, ProgramReservationSetup: setup, ProgramStaffCheck: staffChecks };
     }
 
