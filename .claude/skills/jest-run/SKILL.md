@@ -7,8 +7,9 @@ description: Safe way to run jest / npm test in the checkin-app repo. Use whenev
 
 **Start with `npm run test:affected` from the repo root.** It runs only the tests your diff
 touches, with no database or Docker; the full suites are CI's. Exit 2 means every step
-passed and a cap skipped related tests other than your diff's own, which still ran: that is
-a pass, not a reason to run jest by hand. See "Local testing for agents" in `AGENTS.md`. The rest of this skill is for when you must run jest by hand.
+passed and a cap skipped related jest tests: your diff's own test files passed, if it has
+any, and CI runs the rest. A checkin-app change with no test file ran no jest test but the
+source scanners. Exit 2 is no reason to run jest by hand. See "Local testing for agents" in `AGENTS.md`. The rest of this skill is for when you must run jest by hand.
 
 Run all commands from `checkin-app/`. A `.claude/hooks/jest-guard.sh` PreToolUse hook
 hard-blocks the three catastrophic shapes (background test, tail/head pipe, hand-rolled

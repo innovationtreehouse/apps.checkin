@@ -94,7 +94,9 @@ or user, and wait for a yes: any Docker-backed or database-backed run needs
 one. Never run `--all` or `--wide` unasked. It exits 0 when everything ran and
 passed, 1 when a step failed, 2 when every step passed but a cap skipped some
 related tests (your diff's own test files still ran; CI runs the rest), and 3
-when it refused to start. Exit 2 is a pass for your change. What each flag
+when it refused to start. Exit 2 means your diff's own test files passed, if it
+has any, and CI runs the related jest tests the cap skipped; a checkin-app
+change with no test file ran no jest test but the source scanners. What each flag
 runs, and how a changed file maps to tests: `docs/ops/per-library-testing.md`.
 
 ## Test classes

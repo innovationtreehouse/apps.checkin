@@ -261,8 +261,13 @@ is itself tested in CI.
 | Gmail | the mailbox is not the `RECEIPT_PROD_MAILBOX_ADDRESS` variable | the mailbox the refresher answers equals the `GMAIL_LIVE_ALLOWED_MAILBOX` variable, which must be set | tokeninfo shows exactly `gmail.readonly`, so even a wrong mailbox cannot be changed |
 | Workspace | the group is neither the members-list nor the newsletter address (variables) | the group equals one entry of the `GWS_LIVE_ALLOWED_GROUPS` variable, a comma-separated list of addresses compared whole and case-insensitively | the group's local part starts with `citest-` |
 
-Collapsing any vendor's guards into one setting is the change to refuse: one
-mistaken value would point a check at a live account.
+Each target is a repo variable, so a mistaken variable is what the guards stop.
+In the `shopify` job the store domain is set from `SHOPIFY_LIVE_ALLOWED_DOMAIN`,
+so the two-key check there compares that variable with itself; only the
+production-domain constant and the `*.myshopify.com` shape can refuse a mistaken
+value. The
+other vendors' second key is what their refresher answers, which no variable
+sets.
 
 **QuickBooks sandbox state.** The sandbox books are closed, with "Required
 password", at whatever date they show (2026-09-30 when the checks were built);
@@ -333,8 +338,9 @@ way the nightly browser-test job does.
   suite's. When the suite reported but the checkout ran no test (its guard or
   password check refused, Chromium failed to install, or a bot challenge skipped
   it), the script opens or updates `Vendor checks could not run: shopify-checkout`,
-  closed by the next run in which the checkout reports. Such a run counts
-  toward No sample for none of the checkout's IDs.
+  closed by the next run in which the checkout reports. That run opens no No
+  sample issue for the checkout's IDs, but its report carries none of them, so
+  the next two runs read it as a run with no sample for each.
 - **No sample.** The script reads the previous two runs' reports (artifacts are
   kept 90 days); an ID with "no sample" in all three opens its issue with that
   reason.
