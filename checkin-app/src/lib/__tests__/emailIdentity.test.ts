@@ -1,7 +1,8 @@
 const mockFindUnique = jest.fn();
 let mockEnvFrom: string | null = 'env-default@example.com';
+let mockEnvReplyTo: string | null = null;
 jest.mock('../prisma', () => ({ __esModule: true, default: { boardSettings: { findUnique: (...a: unknown[]) => mockFindUnique(...a) } } }));
-jest.mock('../config', () => ({ config: { emailFrom: () => mockEnvFrom } }));
+jest.mock('../config', () => ({ config: { emailFrom: () => mockEnvFrom, emailReplyTo: () => mockEnvReplyTo } }));
 
 import { getEmailSenderIdentity } from '../emailIdentity';
 
@@ -9,6 +10,7 @@ describe('getEmailSenderIdentity', () => {
     beforeEach(() => {
         mockFindUnique.mockReset();
         mockEnvFrom = 'env-default@example.com';
+        mockEnvReplyTo = null;
     });
 
     it('falls back to the env From with no Reply-To when nothing is configured', async () => {
@@ -38,7 +40,25 @@ describe('getEmailSenderIdentity', () => {
 
     it('never blocks mail: falls back to the env From if the settings read throws', async () => {
         mockFindUnique.mockRejectedValue(new Error('db down'));
-        expect(await getEmailSenderIdentity()).toEqual({ from: 'env-default@example.com' });
+        expect(await getEmailSenderIdentity()).toEqual({ from: 'env-default@example.com', replyTo: undefined });
+    });
+
+    it('falls back to the env Reply-To when the board has none', async () => {
+        mockEnvReplyTo = 'replies@org.test';
+        mockFindUnique.mockResolvedValue({ emailFromAddress: null, emailReplyToAddress: null });
+        expect(await getEmailSenderIdentity()).toEqual({ from: 'env-default@example.com', replyTo: ['replies@org.test'] });
+    });
+
+    it('lets the board Reply-To win over the env one', async () => {
+        mockEnvReplyTo = 'replies@org.test';
+        mockFindUnique.mockResolvedValue({ emailFromAddress: null, emailReplyToAddress: 'board@org.test' });
+        expect(await getEmailSenderIdentity()).toEqual({ from: 'env-default@example.com', replyTo: ['board@org.test'] });
+    });
+
+    it('keeps the env Reply-To if the settings read throws', async () => {
+        mockEnvReplyTo = 'replies@org.test';
+        mockFindUnique.mockRejectedValue(new Error('db down'));
+        expect(await getEmailSenderIdentity()).toEqual({ from: 'env-default@example.com', replyTo: ['replies@org.test'] });
     });
 
     it('reports a null From when neither the board nor the env configures a sender', async () => {

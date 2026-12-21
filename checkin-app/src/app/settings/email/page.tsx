@@ -258,7 +258,7 @@ export default function EmailSettingsPage() {
             />
             <TextInput
               label="Reply-To address"
-              description="Where replies go. Comma-separated for multiple addresses. Blank = replies go to the From address."
+              description="Where replies go. Comma-separated for multiple addresses. Blank = the environment Reply-To, or the From address if there is none."
               placeholder="info@example.com, ops@example.com"
               w={440}
               value={emailReplyTo}
