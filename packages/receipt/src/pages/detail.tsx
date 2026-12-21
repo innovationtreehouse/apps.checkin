@@ -298,15 +298,22 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
       return false;
     }
     let remaining = draft;
+    let saved = 0;
     for (const op of planSave(r, draft)) {
       try {
         await api(`/${id}${op.path}`, { method: op.method, ...(op.body ? { body: JSON.stringify(op.body) } : {}) });
       } catch (err) {
         setDraft(remaining);
         receipt.reload();
-        failed(errorMessage(err));
+        if (saved > 0) {
+          audit.reload();
+          showError(`Some changes were saved. The ones still on screen were not: ${errorMessage(err)}`, { title: "Receipt only partly saved" });
+        } else {
+          failed(errorMessage(err));
+        }
         return false;
       }
+      saved++;
       if (op.addedKey !== undefined) remaining = { ...remaining, added: remaining.added.filter((a) => a.key !== op.addedKey) };
     }
     setDraft(EMPTY_DRAFT);

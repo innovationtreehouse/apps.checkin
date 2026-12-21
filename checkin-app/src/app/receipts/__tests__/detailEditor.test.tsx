@@ -227,6 +227,42 @@ describe("correcting a receipt whose totals don't add up", () => {
     expect(resubmitted()).toBe(false);
   });
 
+  it("says a save failed with nothing saved when its first write fails", async () => {
+    mockApi.mockRejectedValue(new HttpError("Receipt total must be a number", 409));
+    wrap();
+    type("Receipt total", "26.50");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(shown()).toContainEqual(expect.objectContaining({ title: "Receipt not saved", message: "Receipt total must be a number", color: "red", autoClose: false })),
+    );
+  });
+
+  it("says a save was only partly done when a later write fails, and keeps the unsaved line on screen", async () => {
+    mockApi.mockImplementation(async (path) => {
+      if (path === "/r1/line-items") throw new HttpError("Line description is required", 400);
+      return {};
+    });
+    wrap();
+    type("+ Shipping", "5.50");
+    fireEvent.click(screen.getByRole("button", { name: "+ Add line" }));
+    type("Line 3 description", "Glue");
+    type("Line 3 unit price", "0.50");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(shown()).toContainEqual(
+        expect.objectContaining({
+          title: "Receipt only partly saved",
+          message: "Some changes were saved. The ones still on screen were not: Line description is required",
+          color: "red",
+          autoClose: false,
+        }),
+      ),
+    );
+    expect(mockApi.mock.calls.map((c) => c[0])).toEqual(["/r1", "/r1/line-items"]);
+    expect(screen.getByLabelText("Line 3 description")).toHaveValue("Glue");
+    expect(resubmitted()).toBe(false);
+  });
+
   it("saves part number, manufacturer, quantity and backordered on a line", async () => {
     wrap();
     type("Line 1 part number", "SC-8");
