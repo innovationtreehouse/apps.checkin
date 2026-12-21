@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { Prisma } from "@/generated/prisma/client";
+import { BulkSendItemStatus, Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { withAuth } from "@/lib/auth";
@@ -61,7 +61,7 @@ export const POST = withAuth({ roles: ROLES }, async (req, auth) => {
                         senderId: auth.user.id,
                         // Nothing to drain — a send to zero recipients is trivially complete.
                         completedAt: snapshot.items.length === 0 ? new Date() : null,
-                        items: { createMany: { data: snapshot.items.map((item) => ({ ...item, variant: "renew", status: "queued" })) } },
+                        items: { createMany: { data: snapshot.items.map((item) => ({ ...item, variant: "renew", status: BulkSendItemStatus.queued })) } },
                     },
                 });
             },

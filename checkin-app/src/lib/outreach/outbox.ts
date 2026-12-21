@@ -1,5 +1,5 @@
 import prisma from "@/lib/prisma";
-import type { Prisma } from "@/generated/prisma/client";
+import { BulkSendItemStatus, type Prisma } from "@/generated/prisma/client";
 import { outreachAudienceAt } from "@/lib/outreach/recipients";
 import type { EmailType } from "@/lib/outreach/render";
 
@@ -8,7 +8,7 @@ export const outreachOutboxKey = (itemId: number): string => `outreach-item-${it
 
 const OUTREACH_KEY = /^outreach-item-(\d+)$/;
 
-export type OutreachSkip = "skipped_denied" | "skipped_not_member" | "skipped_not_audience";
+export type OutreachSkip = Extract<BulkSendItemStatus, `skipped_${string}`>;
 
 const NOT_OWED: Record<OutreachSkip, string> = {
     skipped_denied: "The household was denied",
@@ -26,9 +26,9 @@ export async function outreachRecipient(personId: number, audience: Prisma.Perso
         select: { name: true, household: { select: { orgMembership: { select: { status: true } } } } },
     });
     const membershipStatus = person?.household?.orgMembership?.status;
-    if (!person?.household || membershipStatus === "DENIED") return { skip: "skipped_denied" };
-    if (membershipStatus !== "ACTIVE") return { skip: "skipped_not_member" };
-    if ((await prisma.person.count({ where: { AND: [{ id: personId }, audience] } })) === 0) return { skip: "skipped_not_audience" };
+    if (!person?.household || membershipStatus === "DENIED") return { skip: BulkSendItemStatus.skipped_denied };
+    if (membershipStatus !== "ACTIVE") return { skip: BulkSendItemStatus.skipped_not_member };
+    if ((await prisma.person.count({ where: { AND: [{ id: personId }, audience] } })) === 0) return { skip: BulkSendItemStatus.skipped_not_audience };
     return { name: person.name };
 }
 
