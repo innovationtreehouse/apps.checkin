@@ -146,6 +146,7 @@ export const okOcr = (over: Record<string, unknown> = {}): OcrProvider => ({
       shipping: 0,
       tax: 0,
       tip: 0,
+      fee: 0,
       discount: 0,
       receiptTotal: 5,
       lineItems: [{ description: "Nut", quantity: 1, unitPrice: 5, isDelayed: false }],

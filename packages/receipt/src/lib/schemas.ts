@@ -60,6 +60,7 @@ export const ManualDetailsSchema = z.object({
   shipping: dollarString.optional(),
   tax: dollarString.optional(),
   tip: dollarString.optional(),
+  fee: dollarString.optional(),
   discount: dollarString.optional(),
   lineItems: z
     .array(LineItemSchema)
@@ -140,6 +141,7 @@ export const EditReceiptSchema = z
     shipping: DollarsSchema.optional(),
     tax: DollarsSchema.optional(),
     tip: DollarsSchema.optional(),
+    fee: DollarsSchema.optional(),
     discount: DollarsSchema.optional(),
     receiptTotal: DollarsSchema.optional(),
   })

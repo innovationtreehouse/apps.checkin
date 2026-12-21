@@ -102,7 +102,7 @@ function receiptFor(receiptId: string): CompletedReceipt {
         currency: 'USD',
         taxCents: 0,
         shippingCents: 0,
-        tipCents: 0,
+        tipCents: 0, feeCents: 0,
         discountCents: 0,
         receiptTotalCents: 1000,
         receiptDate: null,

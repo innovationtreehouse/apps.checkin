@@ -162,6 +162,7 @@ export const DEV_SEED_ROLE_ACCOUNTS: Record<BooksMapRole, string> = {
     BENEVITY_BANK: "Checking",
     EXPENSE_PAYMENT: "Credit Card",
     EXPENSE_TIP: "Tips & gratuities",
+    EXPENSE_FEES: "Office expenses:Bank fees & service charges",
     INKIND_INCOME: "Contributed income:In-kind donations",
     INKIND_CLEARING: "In-kind Clearing",
 };

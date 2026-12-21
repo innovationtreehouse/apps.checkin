@@ -46,7 +46,7 @@ async function receive(raw: unknown, { replay }: { replay: boolean }): Promise<{
 
   const { differenceCents } = receiptMath(receipt.lineItems, receipt, receipt.receiptTotalCents);
   if (differenceCents !== 0) {
-    throw new ServiceError(422, `Receipt ${receipt.receiptId}'s lines, shipping, tax, tip and discount add up to ${formatCents(receipt.receiptTotalCents + differenceCents)}, not its total ${formatCents(receipt.receiptTotalCents)}`);
+    throw new ServiceError(422, `Receipt ${receipt.receiptId}'s lines, shipping, tax, tip, fee and discount add up to ${formatCents(receipt.receiptTotalCents + differenceCents)}, not its total ${formatCents(receipt.receiptTotalCents)}`);
   }
 
   // Once the expense exists it was built from the stored payload, so a replay must match it.
@@ -179,6 +179,7 @@ async function createExpense(receipt: CompletedReceipt): Promise<void> {
       taxCents: receipt.taxCents,
       shippingCents: receipt.shippingCents,
       tipCents: receipt.tipCents,
+      feeCents: receipt.feeCents,
       discountCents: receipt.discountCents,
       receiptTotalCents: receipt.receiptTotalCents,
       receiptDate: receipt.receiptDate,

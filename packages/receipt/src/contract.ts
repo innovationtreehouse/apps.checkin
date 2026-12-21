@@ -167,6 +167,8 @@ export const OcrDataSchema = z.object({
   tax: DollarsSchema,
   // A stored reading without a tip has none.
   tip: DollarsSchema.default(0),
+  // A stored reading without a fee has none.
+  fee: DollarsSchema.default(0),
   discount: DollarsSchema,
   // Null when the reading found no total; the submitter fills it in.
   receiptTotal: DollarsSchema.nullable(),

@@ -161,6 +161,7 @@ const reading = (over: Partial<OcrData> = {}): OcrData => ({
   currency: "USD",
   shipping: 1,
   tip: 0,
+  fee: 0,
   tax: 0.5,
   discount: 0,
   receiptTotal: 11.5,

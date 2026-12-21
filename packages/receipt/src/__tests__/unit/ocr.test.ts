@@ -272,7 +272,7 @@ describe("pure helpers", () => {
 
   it("mapRawToOcrData defaults omitted fields", () => {
     const d = mapRawToOcrData({ retailer: "A", receiptDate: "2026-05-01", lineItems: [{ description: "x" }] });
-    expect(d).toMatchObject({ currency: "USD", shipping: 0, tax: 0, tip: 0, discount: 0, receiptTotal: null });
+    expect(d).toMatchObject({ currency: "USD", shipping: 0, tax: 0, tip: 0, fee: 0, discount: 0, receiptTotal: null });
     expect(d.lineItems[0]).toMatchObject({ quantity: 1, unitPrice: 0, isDelayed: false });
     expect(d.lineItems[0].totalPrice).toBeUndefined();
   });
@@ -283,6 +283,15 @@ describe("pure helpers", () => {
     createMock.mockResolvedValue(jsonResponse({ ...VALID_INPUT, tip: 3.5, receiptTotal: 26.5 }));
     const res = await ocr.extract(TXT, "text/plain");
     expect(res).toMatchObject({ success: true, data: { tip: 3.5, receiptTotal: 26.5 } });
+    if (res.success) expect(res.data.lineItems).toHaveLength(1);
+  });
+
+  it("asks the model for the fee and reads it into its own field, never a line", async () => {
+    expect(EXTRACT_SCHEMA.required).toContain("fee");
+    expect(EXTRACT_SCHEMA.properties.fee.description).toMatch(/not a tip, and never a line item/);
+    createMock.mockResolvedValue(jsonResponse({ ...VALID_INPUT, fee: 1.25, receiptTotal: 24.25 }));
+    const res = await ocr.extract(TXT, "text/plain");
+    expect(res).toMatchObject({ success: true, data: { fee: 1.25, receiptTotal: 24.25 } });
     if (res.success) expect(res.data.lineItems).toHaveLength(1);
   });
 

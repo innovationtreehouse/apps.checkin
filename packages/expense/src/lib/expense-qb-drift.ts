@@ -122,7 +122,7 @@ async function closeResolvedDrift(expenseId: string, now: Date): Promise<boolean
 
 export type DriftCounts = { checked: number; drifted: number; resolved: number; failed: number };
 
-type ExpectedOf = Pick<Expense, "id" | "qbMatchState" | "qbTxnEntity" | "qbVendorId" | "receiptDate" | "qbMatchBaseline" | "tipCents" | "qbTipAccountId">;
+type ExpectedOf = Pick<Expense, "id" | "qbMatchState" | "qbTxnEntity" | "qbVendorId" | "receiptDate" | "qbMatchBaseline" | "tipCents" | "qbTipAccountId" | "feeCents" | "qbFeeAccountId">;
 
 /**
  * What QuickBooks should hold for an expense: for a CREATED one, what the drain posted from its
@@ -133,10 +133,10 @@ export function expectedEntryOf(expense: ExpectedOf, lines: (LineAmounts & Pick<
   if (expense.qbMatchState !== "CREATED") return null;
   return {
     key: qbKey("expense", expense.id),
-    amountCents: sumCents(...lines.map(lineCents), expense.tipCents),
+    amountCents: sumCents(...lines.map(lineCents), expense.tipCents, expense.feeCents),
     // Lines the app never recorded an account for (an entry finance linked as the app's own) are not compared.
-    accounts: lines.every((l) => l.qbAccountId) && (expense.tipCents === 0 || expense.qbTipAccountId)
-      ? [...lines.map((l) => l.qbAccountId ?? ""), ...(expense.qbTipAccountId ? [expense.qbTipAccountId] : [])]
+    accounts: lines.every((l) => l.qbAccountId) && (expense.tipCents === 0 || expense.qbTipAccountId) && (expense.feeCents === 0 || expense.qbFeeAccountId)
+      ? [...lines.map((l) => l.qbAccountId ?? ""), ...(expense.qbTipAccountId ? [expense.qbTipAccountId] : []), ...(expense.qbFeeAccountId ? [expense.qbFeeAccountId] : [])]
       : undefined,
     vendorId: expense.qbTxnEntity === "Bill" ? expense.qbVendorId : null,
     txnDate: expense.receiptDate ?? undefined,

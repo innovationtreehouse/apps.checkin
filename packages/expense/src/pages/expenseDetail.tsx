@@ -63,6 +63,7 @@ interface Expense {
   taxCents: number;
   shippingCents: number;
   tipCents: number;
+  feeCents: number;
   discountCents: number;
   currency: string;
   submittedAt: string;
@@ -606,6 +607,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
         <Marked on={open("TAX_NOT_REVIEWED")}><Amount label="Tax" value={formatCents(e.taxCents, e.currency)} /></Marked>
         {e.shippingCents !== 0 && <Amount label="Shipping" value={formatCents(e.shippingCents, e.currency)} />}
         {e.tipCents !== 0 && <Amount label="Tip" value={formatCents(e.tipCents, e.currency)} />}
+        {e.feeCents !== 0 && <Amount label="Fee" value={formatCents(e.feeCents, e.currency)} />}
         {e.discountCents !== 0 && <Amount label="Discount" value={`−${formatCents(e.discountCents, e.currency)}`} />}
         <Amount label="Submitted" value={new Date(e.submittedAt).toLocaleString()} />
       </Group>

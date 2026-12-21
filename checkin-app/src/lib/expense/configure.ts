@@ -196,6 +196,11 @@ async function tipAccountId(): Promise<string | null> {
   return (await (await import("@/lib/finance/booksMap")).booksMap.accounts()).EXPENSE_TIP ?? null;
 }
 
+/** The account an expense's fee books to, as finance set it on the books map. */
+async function feeAccountId(): Promise<string | null> {
+  return (await (await import("@/lib/finance/booksMap")).booksMap.accounts()).EXPENSE_FEES ?? null;
+}
+
 /** Finance hears once about each refused account and type: the outbox keeps one row per key, across restarts and processes. */
 async function alertRefusedAccount(accountId: string, accountType: string | undefined): Promise<void> {
   const { postToList } = await import("@/lib/emailOutbox");
@@ -235,7 +240,7 @@ async function resolvePosting(): Promise<PostingResolution> {
     const is = accountType ? `a ${accountType} account` : "not in QuickBooks";
     return { missing: `a Bank or Credit Card account for ${BOOKS_MAP_ROLE_LABELS.EXPENSE_PAYMENT} (the one picked is ${is})`, refused: { accountId, accountType } };
   }
-  return { posting: { client, paymentAccountId: accountId, paymentType, tipAccountId: await tipAccountId(), prod: client.env === "production", sweepIncomplete: alertSweepIncomplete } };
+  return { posting: { client, paymentAccountId: accountId, paymentType, tipAccountId: await tipAccountId(), feeAccountId: await feeAccountId(), prod: client.env === "production", sweepIncomplete: alertSweepIncomplete } };
 }
 
 async function posting(): Promise<ExpensePosting | null> {

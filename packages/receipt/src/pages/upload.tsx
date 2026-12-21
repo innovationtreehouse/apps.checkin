@@ -81,6 +81,7 @@ export default function UploadPage() {
   const [tax, setTax] = useState<number | "">("");
   const [shipping, setShipping] = useState<number | "">("");
   const [tip, setTip] = useState<number | "">("");
+  const [fee, setFee] = useState<number | "">("");
   const [discount, setDiscount] = useState<number | "">("");
   const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [needsReimbursement, setNeedsReimbursement] = useState(false);
@@ -125,6 +126,7 @@ export default function UploadPage() {
               tax: String(tax || 0),
               shipping: String(shipping || 0),
               tip: String(tip || 0),
+              fee: String(fee || 0),
               discount: String(discount || 0),
               lineItems: lines.map((l) => ({
                 description: l.description,
@@ -175,6 +177,7 @@ export default function UploadPage() {
                 <NumberInput label="Tax" prefix="$" decimalScale={2} min={0} value={tax} onChange={(v) => setTax(typeof v === "number" ? v : "")} />
                 <NumberInput label="Shipping" prefix="$" decimalScale={2} min={0} value={shipping} onChange={(v) => setShipping(typeof v === "number" ? v : "")} />
                 <NumberInput label="Tip" prefix="$" decimalScale={2} min={0} value={tip} onChange={(v) => setTip(typeof v === "number" ? v : "")} />
+                <NumberInput label="Fee" description="Card surcharge, convenience or service fee" prefix="$" decimalScale={2} min={0} value={fee} onChange={(v) => setFee(typeof v === "number" ? v : "")} />
                 <NumberInput label="Discount" prefix="$" decimalScale={2} min={0} value={discount} onChange={(v) => setDiscount(typeof v === "number" ? v : "")} />
               </Group>
               <Text fw={500} size="sm">Items</Text>
