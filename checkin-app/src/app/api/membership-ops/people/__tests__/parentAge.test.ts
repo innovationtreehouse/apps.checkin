@@ -12,6 +12,8 @@ import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { POST } from "@/app/api/membership-ops/people/route";
 import { AGE_REQUIRED_REFUSAL } from "@/lib/person/adultDob";
+import { HouseholdLeadYouthError } from "@/lib/household/leads";
+import { logBackendError } from "@/lib/logger";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -77,6 +79,22 @@ describe("POST /api/membership-ops/people — an unreadable date of birth", () =
         expect(res.status).toBe(400);
         expect(prisma.$transaction).not.toHaveBeenCalled();
         expect(createInOwnHousehold).not.toHaveBeenCalled();
+    });
+});
+
+describe("POST /api/membership-ops/people — someone under 18 in a household of their own", () => {
+    it.each([
+        ["a youth with no parent's email and no household", { name: "Kid", email: "kid@example.com", dob: "2015-01-01" }],
+        ["a new parent who is under 18", { ...CHILD, parentDob: "2012-01-01" }],
+    ])("answers 400 to %s, auditing nothing", async (_label, body) => {
+        (createInOwnHousehold as jest.Mock).mockRejectedValueOnce(new HouseholdLeadYouthError(71, 501));
+
+        const res = await post(body);
+
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toMatch(/under 18.*parent or guardian who is 18 or over.*household to join/);
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+        expect(logBackendError).not.toHaveBeenCalled();
     });
 });
 
