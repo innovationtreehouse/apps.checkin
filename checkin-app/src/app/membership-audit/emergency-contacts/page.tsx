@@ -28,15 +28,15 @@ export default function MissingEmergencyContactsPage() {
     <Stack>
       <Card withBorder radius="md" padding="lg">
         <Text c="dimmed">
-          Active or in-intake households with no valid emergency contact. A contact is
-          invalid when it is blank or has become a household member. Open the household
-          to add or fix one.
+          Active households, and households with an application open, that have no valid
+          emergency contact. A contact is invalid when it is missing a name or a phone
+          number, or has become a household member. Open the household to add or fix one.
         </Text>
       </Card>
 
       {households.length === 0 ? (
         <Card withBorder radius="md" padding="xl" ta="center">
-          <Text c="dimmed">Every active household has a valid emergency contact. 🎉</Text>
+          <Text c="dimmed">Every active household and every household with an application open has a valid emergency contact. 🎉</Text>
         </Card>
       ) : (
         <Stack gap="sm">

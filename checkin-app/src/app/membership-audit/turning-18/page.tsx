@@ -86,7 +86,8 @@ export default function TurningEighteenPage() {
               ? "1 household member has no date of birth on file and is"
               : `${unknownDobCount} household members have no date of birth on file and are`}{" "}
             not marked 25 or over, so their age is unknown. They are missing from the table
-            below and could be turning 18 — add a birthdate on their household to place them.
+            below and could be turning 18. The Board can&apos;t add a birthdate: ask a lead of their
+            household to add it, or the person themselves if the household has no lead.
           </Text>
         </Alert>
       )}
@@ -96,10 +97,12 @@ export default function TurningEighteenPage() {
           This roster judges age <b>as of the Membership Year start</b>, because that is the cohort
           the board plans the year around. The individual-agreement lists on{" "}
           <Anchor component={Link} href="/membership-audit/compliance">Compliance</Anchor> judge
-          age <b>as of today</b>, because an agreement is opened the day someone turns 18 — a
-          minor cannot be bound by their own signature. Both are right for their own purpose, so
-          the two will not match: anyone with a birthday between today and the next member-year
-          start appears there but not here.
+          age <b>as of today</b>, because a minor cannot be bound by their own signature. Both are
+          right for their own purpose, so the two will not match: someone who turns 18 between
+          today and the next Membership Year start is listed here now, and can appear there only
+          once they turn 18. Turning 18 does not open an agreement by itself: one opens
+          automatically only for someone who takes part in a program and whose household is an
+          active Treehouse Member.
         </Text>
       </Alert>
 
