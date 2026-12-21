@@ -688,31 +688,38 @@ export async function intakeMailedReceipt(
 /**
  * Discard a mailed body receipt when its reading has the same total and date as a receipt from
  * the same message; a reading missing either keeps it. A system step, audited naming the match.
- * Receipts the body held as a possible duplicate are re-checked once it is gone.
+ * Receipts the body held as a possible duplicate are re-checked once it is gone. The match is
+ * checked again under row locks, so a body or match changed since it was read is kept.
  */
 async function discardBodyCopy(id: string, siblingIds: string[]): Promise<boolean> {
   const orgId = await getOrgId();
   const row = await receiptRepo.find(id, orgId);
-  if (!row || row.receiptTotalCents == null || !row.receiptDate || row.pushedAt || siblingIds.length === 0) return false;
+  if (!row || !isBodyCopyCandidate(row) || siblingIds.length === 0) return false;
   const siblings = await receiptRepo.list({ id: { in: siblingIds }, orgId });
-  const match = siblings.find((s) => s.receiptTotalCents === row.receiptTotalCents && s.receiptDate === row.receiptDate);
+  const match = siblings.find((s) => sameReading(s, row));
   if (!match) return false;
   assertMove(row, "discard");
   const held = await memberIds(orgId, id);
-  // The audit row marks the copy for checkDuplicate, so it commits with the state change.
-  const discarded = await receiptRepo.move(row, "discard", { audit: { action: BODY_COPY_DISCARDED, valueAfter: `same as attachment ${match.id}` } }, null).then(
-    () => true,
-    (err: unknown) => {
-      if (err instanceof ReceiptStateConflictError) return false;
-      throw err;
-    },
-  );
+  const discarded = await db.$transaction(async (tx) => {
+    await lockReceipts(tx, orgId, [id, match.id]);
+    const body = await receiptRepo.find(id, orgId, tx);
+    const sibling = await receiptRepo.find(match.id, orgId, tx);
+    if (!body || !sibling || body.state !== row.state || !isBodyCopyCandidate(body) || !sameReading(sibling, body)) return false;
+    // The audit row marks the copy for checkDuplicate, so it commits with the state change.
+    await receiptRepo.move(body, "discard", { audit: { action: BODY_COPY_DISCARDED, valueAfter: `same as attachment ${match.id}` } }, null, tx);
+    return true;
+  });
   if (discarded) {
     await sendDonorSync(id, null);
     await recheck(orgId, held, null);
   }
   return discarded;
 }
+
+/** A body still undelivered whose reading has both a total and a date. */
+const isBodyCopyCandidate = (r: ReceiptRow) => r.receiptTotalCents != null && !!r.receiptDate && !r.pushedAt;
+
+const sameReading = (a: ReceiptRow, b: ReceiptRow) => a.receiptTotalCents === b.receiptTotalCents && a.receiptDate === b.receiptDate;
 
 /**
  * The person the uploader names as reimbursee: themselves unless they picked a live adult, or
