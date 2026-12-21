@@ -10,7 +10,7 @@ import { watchPage, type PageWatch } from "./support/pageErrors";
 import { BOARD, FINANCE, MEMBER, releaseLibraries, type Undo } from "./support/seedState";
 import { signIn } from "./support/session";
 
-const SEED_PAYOUT_PREFIX = "gid://shopify/ShopifyPaymentsPayout/s1-";
+const SEED_PAYOUT_PREFIX = "gid://shopify/ShopifyPaymentsPayout/s1";
 const REASON_FIELD = "Reason (dismiss, exclude, or match a deposit whose amount differs)";
 
 const undo: Undo[] = [];

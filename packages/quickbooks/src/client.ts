@@ -197,31 +197,31 @@ export type TxnWrite =
 
 export type WriteRequest = TxnWrite | { entity: "Vendor"; fields: VendorFields };
 
-const KEY_PATTERN = /^[A-Za-z0-9._:/-]{1,50}$/;
-const KEY_MARKER = /\[checkin:([A-Za-z0-9._:/-]{1,50})\]/;
+// 48 is the longest `requestid` QBO accepted in the live probe (writes.qbo-live.ts, QBO-04).
+const KEY_PATTERN = /^[A-Za-z0-9._:/-]{1,48}$/;
+const KEY_MARKER = /\[checkin:([A-Za-z0-9._:/-]{1,48})\]/;
 const KEY_MARKERS = new RegExp(KEY_MARKER.source, "g");
 const MAX_PRIVATE_NOTE = 4000;
 
 const LANE_PATTERN = /^[a-z][a-z0-9-]{0,14}$/;
-const HASH_HEX_CHARS = 32; // 128 bits of sha256
+// 128 bits of sha256 where the lane leaves room, else what fits in 48: 120 bits for a 15-char lane.
+const hashHexChars = (lane: string) => Math.min(32, 48 - `${lane}:h:`.length);
 
 /**
- * The only way a lane builds its idempotency key: `<lane>:<sourceId>` when that fits
- * KEY_PATTERN, else `<lane>:h:<128-bit sha256 hex>` of it. Deterministic, so a retry
- * sends the same key. The 50-char cap is QBO's `requestid` limit as documented, not
- * verified live; this is the one place to change it.
+ * The only way a lane builds its idempotency key: `<lane>:<sourceId>` when it fits KEY_PATTERN,
+ * else `<lane>:h:<sha256 hex>` of it. Deterministic, so a retry sends the same key.
  */
 export function qbKey(lane: string, sourceId: string): string {
   if (!LANE_PATTERN.test(lane)) throw new Error(`QBO key lane must match ${LANE_PATTERN}, got "${lane}"`);
   if (!sourceId) throw new Error("QBO key sourceId must not be empty");
   const plain = `${lane}:${sourceId}`;
   if (KEY_PATTERN.test(plain)) return plain;
-  return `${lane}:h:${createHash("sha256").update(plain).digest("hex").slice(0, HASH_HEX_CHARS)}`;
+  return `${lane}:h:${createHash("sha256").update(plain).digest("hex").slice(0, hashHexChars(lane))}`;
 }
 
 /** The caller's idempotency key (from qbKey), sent as QBO `requestid` and written into a created transaction's PrivateNote. */
 export function assertAppKey(key: string): void {
-  if (!KEY_PATTERN.test(key)) throw new Error(`QBO app key must be 1-50 of [A-Za-z0-9._:/-], got "${key}"`);
+  if (!KEY_PATTERN.test(key)) throw new Error(`QBO app key must be 1-48 of [A-Za-z0-9._:/-], got "${key}"`);
 }
 
 /**

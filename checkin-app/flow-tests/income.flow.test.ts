@@ -11,7 +11,7 @@ const FINANCE = "finance@example.com";
 const BOARD = "boardmember@example.com";
 const MEMBER = "parent.family@example.com";
 
-const SEED_PAYOUT_PREFIX = "gid://shopify/ShopifyPaymentsPayout/s1-";
+const SEED_PAYOUT_PREFIX = "gid://shopify/ShopifyPaymentsPayout/s1";
 
 const READS = [
   "/api/income/payouts",

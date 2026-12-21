@@ -646,13 +646,13 @@ describeDb("seedIncomeDev", () => {
       ["OPEN", "NO_DEPOSIT", null, null, null, null],
       ["WAITING", null, null, null, null, null],
       ["OPEN", "TXN_SUM_MISMATCH", null, null, null, null],
-      ["MATCHED", null, expect.stringMatching(/^DEP-s4-[0-9a-z]{4}$/), 12000, "matched", "AUTO"],
-      ["POSTED", null, expect.stringMatching(/^DEP-s5-[0-9a-z]{4}$/), 8650, "created", "AUTO"],
-      ["RESOLVED", null, expect.stringMatching(/^DEP-s6-[0-9a-z]{4}$/), 27000, "matched", "MANUAL"],
+      ["MATCHED", null, expect.stringMatching(/^DEP-s4-[0-9a-z]{3}$/), 12000, "matched", "AUTO"],
+      ["POSTED", null, expect.stringMatching(/^DEP-s5-[0-9a-z]{3}$/), 8650, "created", "AUTO"],
+      ["RESOLVED", null, expect.stringMatching(/^DEP-s6-[0-9a-z]{3}$/), 27000, "matched", "MANUAL"],
     ]);
     expect(rows[5]).toMatchObject({ payoutNetCents: 27500, reason: expect.any(String), resolvedAt: expect.any(Date) });
-    const run = rows[0].payoutGid.slice(-4);
-    expect(rows.map((r) => r.payoutGid)).toEqual([1, 2, 3, 4, 5, 6].map((n) => `gid://shopify/ShopifyPaymentsPayout/s${n}-${run}`));
+    const run = rows[0].payoutGid.slice(-3);
+    expect(rows.map((r) => r.payoutGid)).toEqual([1, 2, 3, 4, 5, 6].map((n) => `gid://shopify/ShopifyPaymentsPayout/s${n}${run}`));
     expect(rows.map((r) => rowKey(r))).toEqual(rows.map((r) => `income:${r.payoutGid}`));
   });
 
