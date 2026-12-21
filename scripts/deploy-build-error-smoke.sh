@@ -89,12 +89,20 @@ for name in $LIB_NAMES; do
   MIGRATE_ENV+=(-e "$var=$OWNER_PG/$name?sslmode=disable")
 done
 
+# Inside a BEGIN/COMMIT migration Prisma reports only "current transaction is
+# aborted"; the statement that failed is in the Postgres log.
+migrate_failed() {
+  echo "::error::a migration failed as a non-superuser database owner; Postgres errors follow"
+  docker logs "$DB" 2>&1 | grep -A3 'ERROR:' | tail -40
+  exit 1
+}
+
 # The deploy workflows' migrate-task command, in the runner image.
 docker run --rm --network "$NET" "${MIGRATE_ENV[@]}" "$RUNNER_IMAGE" sh -ec \
-  'cd checkin-app && ../scripts/each-library.sh exec --no -- prisma migrate deploy && npx --no-install prisma migrate deploy'
+  'cd checkin-app && ../scripts/each-library.sh exec --no -- prisma migrate deploy && npx --no-install prisma migrate deploy' || migrate_failed
 # The Shopify mirror's chain, which is not in libraries.json or the runner image.
 docker run --rm --network "$NET" -e "SHOPIFY_READ_DATABASE_URL=$OWNER_PG/shopify_read?sslmode=disable" \
-  "$BUILDER_IMAGE" npm run db:deploy -w @checkin/s-ingest-core
+  "$BUILDER_IMAGE" npm run db:deploy -w @checkin/s-ingest-core || migrate_failed
 
 # One pending_review receipt whose only line is resolved, so proceed is legal once.
 REPLAY_RECEIPT_ID=$(docker exec -i "$DB" psql -v ON_ERROR_STOP=1 -U prisma -d workflow_mapping -qtA <<SQL
