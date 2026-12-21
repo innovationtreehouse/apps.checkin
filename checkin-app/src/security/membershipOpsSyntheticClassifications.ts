@@ -62,7 +62,7 @@
  *
  * OpsHousehold — a household in either answer: Household's id, name,
  * archivedAt and address at Household's tiers; the primary valid contact's
- * name and phone at EmergencyContact's `personal`; `bgValidUntil`, from lead
+ * name, phone and email at EmergencyContact's `personal`; `bgValidUntil`, from lead
  * check dates, `internal`; `awaitingPayment`, `applicationStep` and
  * `settledForComingYear`, from process status, `internal`; `awaitingPaymentYear`,
  * the year the application awaiting payment was opened for,
@@ -186,6 +186,7 @@ export const classifications = {
     postalCode: "internal",
     emergencyContactName: "personal",
     emergencyContactPhone: "personal",
+    emergencyContactEmail: "personal",
     bgValidUntil: "internal",
     awaitingPayment: "internal",
     awaitingPaymentYear: "public",
