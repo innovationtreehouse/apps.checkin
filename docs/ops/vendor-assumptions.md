@@ -135,9 +135,13 @@ assumptions get rows then.
 | GMAIL-11 | Gmail keeps about a week of history. | `packages/receipt/src/services/mailIntake.ts` (sweep fallback) | unchecked: Google's docs |
 
 **No sample.** GMAIL-02, 09 and 10 need a real inbound message, and read the
-newest one that arrived in the last seven days. The dev mailbox keeps its mail,
-but a quiet week leaves nothing that new to read. Then the check reports "no
-sample" rather than pass or fail; three runs in a row with no sample open an
+newest one that arrived in the last seven days from a sender outside
+`google.com`: Google's own notices to the mailbox are delivered inside Google
+and carry no `Authentication-Results`. The dev mailbox keeps its mail, but a
+quiet week leaves nothing that new to read. GMAIL-05 also needs a sample: Gmail
+refuses only a start id older than the history it keeps, so a mailbox with no
+mail older than 30 days may still accept id 1. With no sample the check reports
+"no sample" rather than pass or fail; three runs in a row with no sample open an
 issue for that ID, since three weeks with no mail most likely means delivery to
 the dev mailbox broke.
 

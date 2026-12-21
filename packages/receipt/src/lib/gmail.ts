@@ -126,6 +126,11 @@ export function createGmailProbe(mailboxAddress: string, accessToken: () => Prom
       const { scope, email } = await read(res, TokenInfoSchema);
       return { scopes: scope.split(" ").filter(Boolean), email };
     },
+    /** Whether the mailbox holds any message older than this many days. */
+    async hasMailOlderThan(days: number): Promise<boolean> {
+      const q = new URLSearchParams({ q: `older_than:${days}d`, maxResults: "1" });
+      return ((await read(await sendWith(accessToken, `${user}/messages?${q}`), ListSchema)).messages ?? []).length > 0;
+    },
     async labelIds(): Promise<string[]> {
       return ((await read(await sendWith(accessToken, `${user}/labels`), LabelsSchema)).labels ?? []).map((l) => l.id);
     },
