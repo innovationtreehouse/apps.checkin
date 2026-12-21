@@ -443,6 +443,20 @@ export const REGISTRY = {
         defaultBody: "We received the receipt you emailed on {{when}}. It is credited to {{creditedName}}, who reviews it.\n\nIf you did not send this email, reply to this message and tell us.",
     },
 
+    // address: an extra receipt address the person added for themself on their household page.
+    "receipt.mailAliasConfirmed": {
+        allowedTokens: { name: text, address: text },
+        sampleCtx: { name: "Alex Rivera", address: "alex.work@example.com" },
+        defaultSubject: "Receipt address confirmed",
+        defaultBody: "Hi {{name}},\n\nFinance has confirmed {{address}} as one of your receipt addresses. Receipts you email from it are now credited to you.",
+    },
+    "receipt.mailAliasRemoved": {
+        allowedTokens: { name: text, address: text },
+        sampleCtx: { name: "Alex Rivera", address: "alex.work@example.com" },
+        defaultSubject: "Receipt address removed",
+        defaultBody: "Hi {{name}},\n\nFinance has removed {{address}} from your receipt addresses, so receipts emailed from it are no longer credited to you. If it is yours, add it again on your household page.",
+    },
+
     // The refused files are listed after this text by the sender, whatever the Board saves here.
     "receipt.mailRefused": {
         allowedTokens: { when: text },

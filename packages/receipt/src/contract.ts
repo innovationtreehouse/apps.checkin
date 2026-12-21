@@ -202,6 +202,14 @@ export interface ReceiptPeople {
    * the alias. Unbound, finance cannot remember an address while assigning.
    */
   rememberMailAlias?<T>(input: { actorId: number; personId: number; address: string; mailItemId: number }, assign: () => Promise<T>): Promise<T>;
+  /** The person who added exactly this address as theirs and waits for finance to approve it, else null. */
+  mailClaimant?(address: string): Promise<{ personId: number; email: string } | null>;
+  /**
+   * Drops the waiting claim on `address` and runs `discard` inside the same host transaction: a
+   * refused drop runs no discard, and a discard that throws keeps the claim. Unbound, finance
+   * cannot say held mail is not its claimant's.
+   */
+  dropMailClaim?<T>(input: { actorId: number; address: string; mailItemId: number }, discard: () => Promise<T>): Promise<T>;
 }
 
 /** The host's names for its people, for finance reading who uploaded a receipt. */

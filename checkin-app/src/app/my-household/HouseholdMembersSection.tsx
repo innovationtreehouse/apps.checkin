@@ -11,6 +11,7 @@ import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { formatPhone } from '@/lib/phone';
 import { lockedEmailHelp } from '@/lib/person/signInEmail';
 import { AGE_LEAD_ONLY_REFUSAL, UNDER_18_DECLARATION_REFUSAL } from '@/lib/person/adultDob';
+import ReceiptAddresses from './ReceiptAddresses';
 import {
   ageBadge, BG_STATUS_BADGE, validateHouseholdMemberFields,
   type ContactWarning, type HouseholdMember, type MemberAnswer, type MemberFieldErrors,
@@ -108,6 +109,7 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
                     )}
                     <TextInput size="xs" type="tel" label="Phone" value={editForm.phone} error={editErrors.phone} onChange={(e) => { setEditForm({ ...editForm, phone: e.currentTarget.value }); setEditErrors({ ...editErrors, phone: undefined }); }} />
                     <TextInput size="xs" label="Allergies (optional)" value={editForm.allergies} onChange={(e) => setEditForm({ ...editForm, allergies: e.currentTarget.value })} />
+                    {p.id === userId && <ReceiptAddresses />}
                     {p.id !== userId && (editForm.over25 || (editForm.dob && calculateAge(editForm.dob, today) >= 18)) && (
                       <Checkbox label="Household Lead" checked={editForm.isLead} onChange={(e) => setEditForm({ ...editForm, isLead: e.currentTarget.checked })} />
                     )}

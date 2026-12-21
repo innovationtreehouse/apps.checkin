@@ -66,6 +66,8 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "expense.reimbursementComplete": "Reimbursement-complete email",
     "donation.inKindThanks": "Donor letter",
     "receipt.mailRefused": "Mailed-receipt refusal email",
+    "receipt.mailAliasConfirmed": "Receipt-address-confirmed email",
+    "receipt.mailAliasRemoved": "Receipt-address-removed email",
     "receipt.mailReplySender": "Mailed-receipt acknowledgement",
     "receipt.mailReplyCredited": "Mailed-receipt acknowledgement",
     "attendance.selfCorrectionFlag": "Attendance-correction flag",
