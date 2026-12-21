@@ -129,14 +129,14 @@ export function qboDate(value: string): string {
   return `'${value}'`;
 }
 
+/** What the sandbox setup creates with no test marker in a PrivateNote. */
+export type SandboxListEntity = "Class" | "Account" | "Customer";
+
 /**
  * The only entities the generic writer may create. A reimbursement is a Bill the app never pays;
  * BillPayment, Payment, JournalEntry and every other entity are refused. An in-kind gift's
  * JournalEntry has its own narrow path, findOrCreateInKindJournal.
  */
-/** What the sandbox setup creates with no test marker in a PrivateNote. */
-export type SandboxListEntity = "Class" | "Account" | "Customer";
-
 export const WRITABLE_ENTITIES = ["Purchase", "Bill", "Deposit", "Vendor"] as const;
 export type WritableEntity = (typeof WRITABLE_ENTITIES)[number];
 

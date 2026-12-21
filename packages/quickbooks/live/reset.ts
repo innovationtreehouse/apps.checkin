@@ -5,9 +5,15 @@ import { VENDORCHECK_CUSTOMER } from "../src/sandboxSetup";
 
 let read: Promise<boolean> | undefined;
 
-/** True while the sandbox still holds VENDORCHECK_CUSTOMER. */
+/** True while the sandbox still holds VENDORCHECK_CUSTOMER. A failed read is not kept, so the next test reads again. */
 export const sandboxIntact = (client: QuickBooksClient): Promise<boolean> =>
-  (read ??= client.customerNamed(VENDORCHECK_CUSTOMER).then((c) => c !== null));
+  (read ??= client.customerNamed(VENDORCHECK_CUSTOMER).then(
+    (c) => c !== null,
+    (e: unknown) => {
+      read = undefined;
+      throw e;
+    },
+  ));
 
 /** Skips each test of the file after a reset, so QBO-19 alone reports it. */
 export function skipAfterReset(client: QuickBooksClient): void {

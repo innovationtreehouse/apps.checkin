@@ -129,7 +129,6 @@ describe("ensureSandboxLists", () => {
   });
 });
 
-/** A sandbox that keeps what the setup creates, with QuickBooks' full names, so a second run sees the first run's lists. */
 /** The fixture reads, over a sandbox with or without the Customer, `deposits` Deposits and a close date. */
 function fixtureMethods(state: { customer: boolean; deposits: number; closeDate: string | null }) {
   return {
@@ -200,6 +199,7 @@ describe("ensureVendorcheckFixtures", () => {
   });
 });
 
+/** A sandbox that keeps what the setup creates, with QuickBooks' full names, so a second run sees the first run's lists. */
 function statefulClient(classes: QboClass[] = [], accounts: QboAccount[] = []) {
   let next = 500;
   const fullName = (rows: { Id: string; FullyQualifiedName: string }[], body: Record<string, unknown>) => {
