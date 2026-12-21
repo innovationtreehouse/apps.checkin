@@ -110,8 +110,7 @@ describe('Program payment-plan routes', () => {
                 name: 'PP Self',
                 email: `self-${TAG}@example.com`,
                 dateOfBirth: new Date(Date.now() - (30 * 31556952000)),
-                isHouseholdLead: true,
-                household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH", ...WITH_EMERGENCY_CONTACT }),
             },
         });
         selfId = self.id;
@@ -124,8 +123,7 @@ describe('Program payment-plan routes', () => {
                 name: 'PP Other',
                 email: `other-${TAG}@example.com`,
                 dateOfBirth: new Date(Date.now() - (30 * 31556952000)),
-                isHouseholdLead: true,
-                household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH", ...WITH_EMERGENCY_CONTACT }),
             },
         });
         otherId = other.id;

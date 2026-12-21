@@ -140,10 +140,22 @@ describe('Individual Program API Integration Tests', () => {
         });
         publicMemberOnlyProgramId = publicMemberOnlyProgram.id;
 
+        // The enrolled kid's parent, the household's lead, so the roster's parent
+        // band has something to deliver.
+        const parent = await fixtureClient.person.create({
+            data: {
+                email: PARENT_EMAIL,
+                name: PARENT_NAME,
+                phone: PARENT_PHONE,
+                isHouseholdLead: true,
+                household: { create: { name: "Test HH" } },
+            }
+        });
+        parentId = parent.id;
         // Enroll a participant with a recognizable name into the public program so
         // the leak tests have a roster identity to look for.
         const enrolled = await fixtureClient.person.create({
-            data: { email: 'enrolled-prog-id-api-test@example.com', name: ENROLLED_NAME, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
+            data: { email: 'enrolled-prog-id-api-test@example.com', name: ENROLLED_NAME, householdId: parent.householdId },
             select: { id: true, householdId: true }
         });
         enrolledId = enrolled.id;
@@ -151,18 +163,6 @@ describe('Individual Program API Integration Tests', () => {
             data: { programId: publicProgramId, personId: enrolledId, status: 'ACTIVE' }
         });
 
-        // The enrolled kid's parent — a lead of the same household, so the roster's
-        // parent band has something to deliver.
-        const parent = await fixtureClient.person.create({
-            data: {
-                email: PARENT_EMAIL,
-                name: PARENT_NAME,
-                phone: PARENT_PHONE,
-                isHouseholdLead: true,
-                householdId: enrolled.householdId,
-            }
-        });
-        parentId = parent.id;
         // A second member of the same household who is NOT a lead — the roster must
         // not list them as a parent.
         const sibling = await fixtureClient.person.create({

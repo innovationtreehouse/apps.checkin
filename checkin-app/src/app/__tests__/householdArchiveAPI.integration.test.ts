@@ -109,7 +109,7 @@ afterAll(async () => {
     await prisma.budgetOwnerTreasurer.deleteMany({ where: { budgetOwner: { name: `Bucket ${TAG}` } } });
     await prisma.budgetOwner.deleteMany({ where: { name: `Bucket ${TAG}` } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
-    await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: personIds } } } } } });
+    await prisma.person.deleteMany({ where: { householdId: { in: householdIds } } });
     await withArchivedHouseholds((tx) => tx.household.deleteMany({ where: { id: { in: householdIds } } }));
 });
 
