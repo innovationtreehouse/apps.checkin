@@ -107,9 +107,9 @@ describeDb("expense status columns written by the previous release's client", ()
 
     const grouped = await db.$queryRawUnsafe<{ status: unknown }[]>(
       `SELECT COUNT(*) AS "_count$_all", ${T}."status" FROM ${T} WHERE ${T}."status" NOT IN ($1) GROUP BY ${T}."status" OFFSET $2`,
-      c.stray, 0,
+      first, 0,
     );
-    expect(grouped.map((r) => r.status)).toEqual([second]);
+    expect(grouped.map((r) => r.status)).toEqual(first === second ? [] : [second]);
 
     expect((await c.read()).status).toBe(second);
   });
