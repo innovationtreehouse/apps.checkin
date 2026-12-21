@@ -41,8 +41,9 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   const [publiclyVisible, setPubliclyVisible] = useState(false);
   const [announceOnOpen, setAnnounceOnOpen] = useState(false);
   const [leadMentorIdInput, setLeadMentorIdInput] = useState("");
-  const [orgMemberPrice, setOrgMemberPrice] = useState("");
-  const [nonOrgMemberPrice, setNonOrgMemberPrice] = useState("");
+  // Read-only here, so they follow the program even while the form has unsaved edits.
+  const orgMemberPrice = program.orgMemberPriceCents !== null ? String(program.orgMemberPriceCents / 100) : "";
+  const nonOrgMemberPrice = program.nonOrgMemberPriceCents !== null ? String(program.nonOrgMemberPriceCents / 100) : "";
 
   // EntityPicker owns the transient query/results/loading; we keep only the selected id + its display label.
   const [mentorSearch, setMentorSearch] = useState("");
@@ -84,8 +85,6 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
     setAnnounceOnOpen(form.announceOnOpen);
     setLeadMentorIdInput(form.leadMentorIdInput);
     setSeededGeneral(form);
-    setOrgMemberPrice(data.orgMemberPriceCents !== null ? String(data.orgMemberPriceCents / 100) : "");
-    setNonOrgMemberPrice(data.nonOrgMemberPriceCents !== null ? String(data.nonOrgMemberPriceCents / 100) : "");
     setMentorSearch(data.leadMentor ? mentorLabel(data.leadMentor.name, data.leadMentor.email) : "");
     setIsEditingMentor(false);
   });

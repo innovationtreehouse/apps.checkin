@@ -133,6 +133,19 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
         expect(errLogsAfter).toBe(errLogsBefore);
     });
 
+    it('fills a members-only program\'s missing full price from its member price, and audits it', async () => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        const program = await makeBrokenProgram();
+        await prisma.program.update({ where: { id: program.id }, data: { orgMemberOnly: true, nonOrgMemberPriceCents: null } });
+
+        expect((await POST(req(), params(program.id))).status).toBe(200);
+        const after = await prisma.program.findUniqueOrThrow({ where: { id: program.id } });
+        expect(after).toMatchObject({ orgMemberPriceCents: 5000, nonOrgMemberPriceCents: 5000, shopifyVariantId: expect.stringMatching(/^dev-mock-variant-/) });
+        const audit = await prisma.auditLog.findFirstOrThrow({ where: { actorId: boardId, tableName: 'Program', affectedEntityId: program.id, action: 'EDIT' } });
+        expect(audit.oldData).toMatchObject({ nonOrgMemberPriceCents: null });
+        expect(audit.newData).toMatchObject({ nonOrgMemberPriceCents: 5000 });
+    });
+
     it('starts the new variant at capacity less the seats already taken, dropping bookkeeping owed to the old one', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
         const program = await makeBrokenProgram();

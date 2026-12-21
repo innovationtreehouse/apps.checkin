@@ -306,11 +306,20 @@ describe('a start', () => {
         expect(emailAfterAssignment).not.toHaveBeenCalled();
     });
 
-    it('needs only the member price for a members-only run', async () => {
+    it('needs only the member price for a members-only run, and saves it as the full price too', async () => {
         const previous = await previousRun({}, { orgMemberOnly: true });
         const { programId, notice } = await start(previous.id, { ...NEXT_DATES, name: `${TAG} members ${seq}`, orgMemberPrice: 10 });
         expect(await prisma.program.findUniqueOrThrow({ where: { id: programId }, select: { orgMemberPriceCents: true, nonOrgMemberPriceCents: true } }))
-            .toEqual({ orgMemberPriceCents: 1000, nonOrgMemberPriceCents: null });
-        expect(notice).toBeNull();
+            .toEqual({ orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 1000 });
+        expect(notice).toBe('Run Sync to Shopify once the run is ready to go on sale.');
+    });
+
+    it.each([
+        ['keeps a full price that was sent', { orgMemberPrice: 10, nonOrgMemberPrice: 20 }, { orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 2000 }],
+        ['stays free when marked free', { free: true }, { orgMemberPriceCents: null, nonOrgMemberPriceCents: null }],
+    ])('on a members-only run %s', async (_label, price, saved) => {
+        const previous = await previousRun({}, { orgMemberOnly: true });
+        const { programId } = await start(previous.id, { ...NEXT_DATES, name: `${TAG} members ${seq}`, ...price });
+        expect(await prisma.program.findUniqueOrThrow({ where: { id: programId }, select: { orgMemberPriceCents: true, nonOrgMemberPriceCents: true } })).toEqual(saved);
     });
 });

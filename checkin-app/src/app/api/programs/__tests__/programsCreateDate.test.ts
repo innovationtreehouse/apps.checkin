@@ -223,6 +223,19 @@ describe('POST /api/programs — name', () => {
         expect((await res.json()).warning).toMatch(/Run Sync to Shopify/);
     });
 
+    it.each([
+        ['members-only with only a member price: the full price matches it', { orgMemberOnly: true, orgMemberPrice: '40' }, 4000, 4000],
+        ['members-only with a full price sent: kept', { orgMemberOnly: true, orgMemberPrice: '40', nonOrgMemberPrice: '50' }, 4000, 5000],
+        ['members-only and free: stays free', { orgMemberOnly: true, orgMemberPrice: null, nonOrgMemberPrice: null }, null, null],
+        ['open to everyone with only a member price: left unset', { orgMemberPrice: '40' }, 4000, null],
+    ])('saves the prices of a program that is %s', async (_label, body, orgMemberPriceCents, nonOrgMemberPriceCents) => {
+        expect((await post('Woodshop', body)).status).toBe(200);
+        expect(mockProgramCreate.mock.calls[0][0].data).toMatchObject({ orgMemberPriceCents, nonOrgMemberPriceCents });
+        const { createShopifySingleVariantProgram } = jest.requireMock('@/lib/shopify/products');
+        if (nonOrgMemberPriceCents === null) expect(createShopifySingleVariantProgram).not.toHaveBeenCalled();
+        else expect(createShopifySingleVariantProgram).toHaveBeenCalledWith('Woodshop', nonOrgMemberPriceCents, 5, expect.any(String), true);
+    });
+
     it('answers 500 when the program row fails to save', async () => {
         mockProgramCreate.mockRejectedValueOnce(new Error('connection lost'));
         const res = await post('Woodshop', { nonOrgMemberPrice: '50' });

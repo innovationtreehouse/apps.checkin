@@ -24,6 +24,7 @@ jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/
 jest.mock('@/lib/membership/positionCheck', () => ({ ...jest.requireActual('@/lib/membership/positionCheck'), emailAfterAssignment: jest.fn() }));
 jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/shopify/products', () => ({ ...jest.requireActual('@/lib/shopify/products'), createShopifySingleVariantProgram: jest.fn().mockResolvedValue(null) }));
 
 const TAG = 'program-copy-test';
 
@@ -151,7 +152,7 @@ describe('copying a program', () => {
             maxAge: 14,
             maxParticipants: 12,
             orgMemberPriceCents: 17500,
-            nonOrgMemberPriceCents: null,
+            nonOrgMemberPriceCents: 17500,
             shopifyProductId: null,
             offSaleAt: null,
         });

@@ -9,6 +9,7 @@ import { useProgramEnrollment } from './useProgramEnrollment';
 import ProgramDetailsCard from './ProgramDetailsCard';
 import EnrollmentPicker from './EnrollmentPicker';
 import { ReservationPanel } from './ReservationPanel';
+import { fullPriceToShow } from '@/lib/programCheckout';
 import { NO_ADULT_LEAD_REFUSAL } from '@/lib/household/adultLead';
 
 export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id: string }> }) {
@@ -133,7 +134,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
           places={reservedPlaces}
           deadline={program.confirmationDeadline ?? null}
           orgMemberPriceCents={program.orgMemberPriceCents}
-          nonOrgMemberPriceCents={program.nonOrgMemberPriceCents}
+          nonOrgMemberPriceCents={fullPriceToShow(program)}
           memberPlaceFree={memberPlaceFree}
           onChanged={programLoad.reload}
         />
