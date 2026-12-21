@@ -26,7 +26,7 @@ import { join } from 'path';
  */
 
 // Route identifier = path under src/app/api with the trailing /route.ts removed,
-// e.g. 'admin/broken-households', 'system-status/links/[id]'.
+// e.g. 'admin/settings/localization', 'system-status/links/[id]'.
 function routeId(file: string): string {
     return file.replace(/.*\/src\/app\/api\//, '').replace(/\/route\.ts$/, '');
 }
