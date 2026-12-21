@@ -2,7 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Alert, Anchor, Badge, Button, Group, Paper, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
-import { BASE, STATE_LABELS } from "./api";
+import { BASE, receiptStateLabel } from "./api";
 import { formatCents } from "@checkin/money";
 import ReceiptFile from "./ReceiptFile";
 import { useRotation } from "./useRotation";
@@ -245,7 +245,7 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
               <Table.Tr>
                 <Table.Th />
                 <Table.Th>
-                  This receipt <Badge size="xs" variant="light">{STATE_LABELS[receipt.state] ?? receipt.state}</Badge>
+                  This receipt <Badge size="xs" variant="light">{receiptStateLabel(receipt, { viewerIsSubmitter: own })}</Badge>
                 </Table.Th>
                 {others.map((m) => (
                   <Table.Th key={m.id} style={m.state === "discarded" ? { opacity: 0.6 } : undefined}>

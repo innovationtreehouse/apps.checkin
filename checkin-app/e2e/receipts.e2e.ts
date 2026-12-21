@@ -181,7 +181,7 @@ test.describe("receipts in the browser", () => {
     await noProblems(watch, "group decided");
 
     await page.goto(`/receipts/${encodeURIComponent(copy.id)}?queue=all`);
-    await expect(page.getByRole("main").getByText("Needs your review", { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("main").getByText("Needs submitter review", { exact: true }).first()).toBeVisible();
     await expect(page.getByText(/^Possible duplicate: in a group of/)).toHaveCount(0);
     await noProblems(watch, "copy released");
     await context.close();

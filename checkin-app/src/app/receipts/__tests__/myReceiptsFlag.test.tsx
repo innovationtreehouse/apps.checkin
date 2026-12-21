@@ -22,6 +22,8 @@ const reimbursed = (id: string, retailer: string, state: string) => ({
 });
 const paysMeBack = [reimbursed("p", "Paint Co", "financial_review"), reimbursed("q", "Quartz", "submitter_review")];
 
+jest.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: 2, ageBand: "adult" } } }) }));
+
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
   useLoad: (path: string) => ({ data: path === "/reimbursements" ? paysMeBack : rows, error: null, reload: jest.fn() }),
@@ -46,6 +48,11 @@ describe("My receipts", () => {
     expect(within(rowOf("Cogs")).getByText("Needs you")).toBeInTheDocument();
     expect(within(rowOf("Bolt Co")).queryByText("Needs you")).not.toBeInTheDocument();
     expect(within(rowOf("Drills")).queryByText("Needs you")).not.toBeInTheDocument();
+  });
+
+  it("tells the uploader their own receipt needs their review", () => {
+    render(<MantineProvider><MyReceiptsPage /></MantineProvider>);
+    expect(within(rowOf("Cogs")).getByText("Needs your review")).toBeInTheDocument();
   });
 
   it("does not flag a reimbursement for someone else, which the person reimbursed confirms", () => {
@@ -76,12 +83,11 @@ describe("My receipts", () => {
     render(<MantineProvider><MyReceiptsPage /></MantineProvider>);
     expect(screen.getByText("Receipts others uploaded that pay you back")).toBeInTheDocument();
     expect(within(rowOf("Paint Co")).getByText("Finance review")).toBeInTheDocument();
-    expect(within(rowOf("Quartz")).getByText("Needs your review")).toBeInTheDocument();
+    expect(within(rowOf("Quartz")).getByText("Needs submitter review")).toBeInTheDocument();
     for (const retailer of ["Paint Co", "Quartz"]) {
       expect(within(rowOf(retailer)).queryByText("Needs you")).not.toBeInTheDocument();
       expect(within(rowOf(retailer)).queryByRole("button")).not.toBeInTheDocument();
       expect(within(rowOf(retailer)).queryByRole("link")).not.toBeInTheDocument();
     }
   });
-
 });

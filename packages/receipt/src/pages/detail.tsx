@@ -10,7 +10,7 @@ import ReceiptFile from "../components/ReceiptFile";
 import { useRotation } from "../components/useRotation";
 import ReceiptEditor from "../components/ReceiptEditor";
 import { CONFIRM_AS_READ, confirmedByReimbursee } from "../components/ConfirmationList";
-import { api, BASE, errorMessage, outcomeSteps, receiptStateLabel, send, showFlowFailed, STATE_LABELS, useLoad, useRoles, type ReceiptListRow } from "../components/api";
+import { api, BASE, errorMessage, outcomeSteps, receiptStateLabel, send, showFlowFailed, useLoad, useRoles, type ReceiptListRow } from "../components/api";
 import { formatCents } from "@checkin/money";
 import { draftBalance, draftMath, draftProblem, EMPTY_DRAFT, hasTypedDetails, isDirty, planSave, type Draft, type ServerLine } from "../components/receiptDraft";
 import { returnQueue, reviewDetailHref, reviewHref } from "../components/reviewQueue";
@@ -346,7 +346,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
     } else if (after.state === "validation_failed") {
       stillOff(`${saved ? "Saved. " : ""}The totals still don't add up; stays in Totals off.`);
     } else {
-      showSuccess(`${saved ? "Saved and resubmitted" : "Resubmitted"}: ${STATE_LABELS[after.state] ?? after.state}`);
+      showSuccess(`${saved ? "Saved and resubmitted" : "Resubmitted"}: ${receiptStateLabel(after, { viewerIsSubmitter: own })}`);
       if (fromReview) {
         router.push(back.href);
         return;
@@ -381,7 +381,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
         <Title order={3}>{r.retailer ?? "Receipt"}</Title>
         <Group gap="xs">
           {r.isInKind && <Badge>Donation</Badge>}
-          <Badge variant="light">{receiptStateLabel(r)}</Badge>
+          <Badge variant="light">{receiptStateLabel(r, { viewerIsSubmitter: own })}</Badge>
         </Group>
       </Group>
       {r.state === "rejected" ? (
