@@ -673,6 +673,9 @@ describe('background check is non-blocking', () => {
         expect(await statusOf(processId)).toBe('PENDING_PAYMENT');
         await activate(processId, { via: 'payment', shopifyOrderId: 'renew-pay' });
         expect(await statusOf(processId)).toBe('ACTIVE');
+        const paid = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, select: { appliesToYear: true, membershipYear: true } });
+        expect(paid?.appliesToYear).toBe(paid?.membershipYear);
+        expect(paid?.appliesToYear).not.toBeNull();
         expect(await membershipStatusOf(orgMembershipId)).toBe('ACTIVE');
     });
 

@@ -305,6 +305,7 @@ async function settle(
         }
         if (opts.shopifyOrderId && (await isOrderReversed(tx, opts.shopifyOrderId))) return { outcome: "refunded" as const };
         const now = new Date();
+        // The year this payment bought: the year it names, else the application's own.
         const paidYear = appliesToYear ?? appliedForYear;
         // DENIED before "already paid": any money reaching a denied household goes to the Board as DENIED activity.
         if (membership.status === "DENIED") {
@@ -339,7 +340,7 @@ async function settle(
         const paymentReversedAt = await orderReversalRecordedAt(tx, opts.shopifyOrderId ?? process.shopifyOrderId);
         const grantAudit = {
             ...(isGrant ? { grantedYear: opts.grantedYear, reason: opts.reason ?? null } : {}),
-            ...(opts.via === "manual" ? { appliesToYear, membershipYear: appliedForYear, ...(yearMismatch ? { acknowledgeYearMismatch: true } : {}) } : {}),
+            ...(opts.via === "manual" ? { appliesToYear: paidYear, membershipYear: appliedForYear, ...(yearMismatch ? { acknowledgeYearMismatch: true } : {}) } : {}),
         };
 
         if (process.status === "BLOCKED") {
@@ -349,11 +350,11 @@ async function settle(
                 await auditNoItem(tx, processId, "BLOCKED", opts.shopifyOrderId);
                 return { outcome: "no_item" as const };
             }
-            await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear });
+            await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear: paidYear });
             // Stays BLOCKED (stageEnteredAt untouched); refund needed.
             const { count } = await tx.orgMembershipProcess.updateMany({
                 where: { id: processId, ...fromWhere("BLOCKED"), paidAt: null },
-                data: { paidAt: now, paymentReversedAt, appliesToYear, ...payMeta },
+                data: { paidAt: now, paymentReversedAt, appliesToYear: paidYear, ...payMeta },
             });
             if (count === 0) return { outcome: "nothing_due" as const };
             await recordPayingRow(tx, { ...payingRow, planRequestId: null });
@@ -382,7 +383,7 @@ async function settle(
             return { outcome: "no_item" as const };
         }
         // The gate is judged against the year this payment records, before the status is written.
-        await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear });
+        await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear: paidYear });
 
         // Every adult's standing is re-read under the locks: a rejection since the check
         // was stamped holds the payment unactivated, and settle then blocks it.
@@ -402,7 +403,7 @@ async function settle(
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("PENDING_PAYMENT"), paidAt: null, ...(closesRequest ? { isPaymentPlanRequested: true } : {}) },
             // Leaving PENDING_PAYMENT ends any payment-plan request, approved or not.
-            data: { paidAt: now, paymentReversedAt, stageEnteredAt: now, appliesToYear, ...payMeta, status: activating ? "ACTIVE" : heldAt, ...(activating ? { activatedAt: now } : {}), isPaymentPlanRequested: false, ...(disputed ? { bgClearedAt: null } : {}) },
+            data: { paidAt: now, paymentReversedAt, stageEnteredAt: now, appliesToYear: paidYear, ...payMeta, status: activating ? "ACTIVE" : heldAt, ...(activating ? { activatedAt: now } : {}), isPaymentPlanRequested: false, ...(disputed ? { bgClearedAt: null } : {}) },
         });
         // Under the row lock the status can't have moved; if it did, roll the household write back.
         if (count === 0) throw new PaymentError("wrong_phase", "This application is not awaiting payment.");
