@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Files and closes the vendor-check issues for one vendor-live.yml run, as
+// Files and closes the vendor-check issues, and opens the quarter's manual-checks
+// issue, for one vendor-live.yml run, as
 // docs/ops/vendor-assumptions.md "Failure path" describes. Issue text is public:
 // it carries IDs, the register's sentence, test titles and links, never a
 // vendor's response or a failure message.
@@ -20,16 +21,26 @@ const CHECKOUT_FILE = /\.shopify-checkout\.ts`/;
 
 export const failingTitle = (id) => `Vendor assumption failing: ${id}`;
 export const couldNotRunTitle = (vendor) => `Vendor checks could not run: ${vendor}`;
+export const manualTitle = (date) => `Manual vendor checks due ${date.getUTCFullYear()}-Q${Math.floor(date.getUTCMonth() / 3) + 1}`;
 export const vendorOf = (id) => VENDOR_BY_PREFIX[id.split('-')[0]];
 
-/** Register rows: id → { assumption, live, checkout }: live when the Check names files, checkout when one is the checkout spec. */
+/**
+ * Register rows: id → { assumption, check, live, checkout, manual }: live when the Check names files,
+ * checkout when one is the checkout spec, manual when it is a `manual:` check.
+ */
 export function parseRegister(markdown) {
     const rows = new Map();
     for (const line of markdown.split('\n')) {
         if (!/^\|\s*[A-Z]+-\d+\s*\|/.test(line)) continue;
         const cells = line.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
         const check = cells[cells.length - 1];
-        rows.set(cells[0], { assumption: cells[1], live: FILE_CHECK.test(check), checkout: CHECKOUT_FILE.test(check) });
+        rows.set(cells[0], {
+            assumption: cells[1],
+            check,
+            live: FILE_CHECK.test(check),
+            checkout: CHECKOUT_FILE.test(check),
+            manual: check.startsWith('manual:'),
+        });
     }
     return rows;
 }
@@ -134,6 +145,18 @@ export function plan({ register, vendors, open, run }) {
     return actions;
 }
 
+/** The quarter's manual-checks issue, listing every `manual:` row; null when the register has none or `exists`. */
+export function manualReminder({ register, date, exists }) {
+    const rows = [...register].filter(([, row]) => row.manual);
+    if (exists || !rows.length) return null;
+    const list = rows.map(([id, { assumption, check }]) => `- [ ] **${id}**: ${assumption} (${check})`).join('\n');
+    return {
+        kind: 'create',
+        title: manualTitle(date),
+        body: `These register rows are checked by hand. Check each, record the result in docs/ops/vendor-assumptions.md, then close this issue.\n\n${list}`,
+    };
+}
+
 const gh = (args, opts = {}) => execFileSync('gh', args, { encoding: 'utf8', ...opts });
 
 function readJson(path) {
@@ -189,6 +212,13 @@ function main() {
         ),
     );
     const actions = plan({ register, vendors, open, run: { url: env.RUN_URL, sha: env.HEAD_SHA } });
+    const date = new Date();
+    // Any state: a quarter's issue closed once its checks are done must not reopen.
+    const exists = JSON.parse(
+        gh(['issue', 'list', '--state', 'all', '--label', LABEL, '--search', `"${manualTitle(date)}" in:title`, '--json', 'title']),
+    ).some((i) => i.title === manualTitle(date));
+    const reminder = manualReminder({ register, date, exists });
+    if (reminder) actions.push(reminder);
 
     if (!live) {
         console.log(`${env.EVENT_NAME} run: issues are left alone. A scheduled run would do:`);

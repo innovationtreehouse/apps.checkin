@@ -338,6 +338,11 @@ way the nightly browser-test job does.
 - **No sample.** The script reads the previous two runs' reports (artifacts are
   kept 90 days); an ID with "no sample" in all three opens its issue with that
   reason.
+- **Manual checks.** The first scheduled run of each quarter opens
+  `Manual vendor checks due <YYYY>-Q<n>` (label `vendor-assumption`), listing
+  every row whose Check is `manual:`, read from this register. A quarter whose
+  issue exists, open or closed, gets no second one. Close it once each row is
+  checked and its result recorded here.
 - **Public text only.** The repository is public, so an issue body carries the
   ID, the assumption's one sentence, the test title, the run link and the
   commit; never a vendor's response body, since a QuickBooks fault or a Gmail

@@ -4,7 +4,17 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CHECKOUT, couldNotRunTitle, failingTitle, mergeReports, parseRegister, plan, vendorReports } from './vendor-issues.mjs';
+import {
+    CHECKOUT,
+    couldNotRunTitle,
+    failingTitle,
+    manualReminder,
+    manualTitle,
+    mergeReports,
+    parseRegister,
+    plan,
+    vendorReports,
+} from './vendor-issues.mjs';
 
 const register = parseRegister(
     [
@@ -184,4 +194,25 @@ test('a gmail report is read from its folder; a skipped message check counts tow
     });
     assert.deepEqual(kinds(actions), [`close ${failingTitle('GMAIL-01')}`, `create ${failingTitle('GMAIL-02')}`, `create ${failingTitle('GMAIL-10')}`]);
     assert.match(actions.find((a) => a.title === failingTitle('GMAIL-02')).body, /No sample/);
+});
+
+test('the quarter opens one manual-checks issue listing every manual: row, none once it exists', () => {
+    const reg = parseRegister(
+        [
+            '| QBO-01 | Minor version served. | `client.ts` | manual: quarterly, Intuit\'s page |',
+            '| QBO-03 | Sandbox only. | `qbo.ts` | `x.qbo-live.ts` |',
+            '| QBO-14 | 500,000 calls a month. | `pacer.ts` | manual: quarterly, dashboard |',
+        ].join('\n'),
+    );
+    const date = new Date('2026-12-21T08:17:00Z');
+    assert.equal(manualTitle(date), 'Manual vendor checks due 2026-Q4');
+    assert.equal(manualTitle(new Date('2027-01-04T08:17:00Z')), 'Manual vendor checks due 2027-Q1');
+    const action = manualReminder({ register: reg, date, exists: false });
+    assert.equal(action.kind, 'create');
+    assert.equal(action.title, 'Manual vendor checks due 2026-Q4');
+    assert.match(action.body, /\*\*QBO-01\*\*: Minor version served\./);
+    assert.match(action.body, /\*\*QBO-14\*\*/);
+    assert.doesNotMatch(action.body, /QBO-03/);
+    assert.equal(manualReminder({ register: reg, date, exists: true }), null);
+    assert.equal(manualReminder({ register, date, exists: false }), null);
 });

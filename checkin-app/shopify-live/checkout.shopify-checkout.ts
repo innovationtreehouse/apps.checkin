@@ -146,7 +146,7 @@ async function payWithBogus(page: Page, variantId: string): Promise<void> {
         await page.waitForURL(/thank[-_]you/, { timeout: 120_000 });
     } catch (err) {
         if (!(err instanceof errors.TimeoutError)) throw err;
-        throw new Error(`Pay now did not reach the thank-you page in 120 s. ${await stallReport(page, pay)}`, { cause: err });
+        throw new Error(`Pay now did not reach the thank-you page in 120 s. ${await stallReport(page, pay).catch(() => "No page state: the page closed or crashed.")}`, { cause: err });
     }
 }
 
