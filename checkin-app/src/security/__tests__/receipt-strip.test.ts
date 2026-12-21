@@ -201,10 +201,15 @@ describe('ReceiptView tiering', () => {
         const receipt = omit(receiptGenerated.classifications.Receipt, 'fileBlob', 'fileKey', 'fileSize', 'donorSyncSeq', 'firstFailedAt', 'donorEmail', 'donorNoEmail');
         // Who confirmed a receipt and the Board's reason stay off the view; the reimbursee's confirmation view covers confirming.
         // The rejection acknowledgement reaches the view as the `rejectionUnacknowledged` flag.
-        // The fee is not on the view yet.
-        const detail = omit(receiptGenerated.classifications.ReceiptDetail, 'id', 'orgId', 'reviewedByUserId', 'reviewedOnBehalfReason', 'rejectionAcknowledgedAt', 'ocrQueuedAt', 'stage', 'feeCents');
+        const detail = omit(receiptGenerated.classifications.ReceiptDetail, 'id', 'orgId', 'reviewedByUserId', 'reviewedOnBehalfReason', 'rejectionAcknowledgedAt', 'ocrQueuedAt', 'stage');
         const view = omit(receiptSynthetic.classifications.ReceiptView, 'copyOfId', 'copyOfLabel', 'financialReviewReasons', 'complete', 'reimbursement', 'lastPushFailedAt', 'purchaseOutcome', 'rejectionUnacknowledged');
         expect(view).toEqual({ ...receipt, ...detail });
+    });
+
+    it.each(['ReceiptView', 'ReceiptConfirmationView'] as const)('%s carries the fee and marks it as finance data', (model) => {
+        const row = { id: 'r-1', tipCents: 250, feeCents: 125 };
+        expect(stripValue(model, row, INTERNAL_ONLY, ctx())).toEqual(row);
+        expect(receiptSynthetic.marks[model]).toContain('feeCents');
     });
 
     it('ReceiptLineView is ReceiptLineItem plus the owner stamps', () => {
