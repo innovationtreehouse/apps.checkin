@@ -596,7 +596,7 @@ describe("Merge Participants API", () => {
         // of what authority it held.
         const PRE_IMAGE_KEYS = [
             "dateOfBirth", "email", "emailVerified", "googleId",
-            "householdId", "id", "image", "isHouseholdLead", "lastBackgroundCheck",
+            "householdId", "id", "image", "isDeclaredAdult", "isHouseholdLead", "lastBackgroundCheck",
             "lastWaiverSign", "name", "phone",
             "isSysadmin", "isBoardMember", "isKeyholder", "isBackgroundCheckReviewer",
         ].sort();
