@@ -131,7 +131,6 @@ checkin-app/src/lib/__tests__/shopify.test.ts admin@test.com # pending: test or 
 checkin-app/src/lib/__tests__/shopify.test.ts test.myshopify.com # pending: test or fixture address; move to example.com / example.org
 checkin-app/src/lib/__tests__/shopifyCheckoutHelpers.test.ts dev.myshopify.com # pending: test or fixture address; move to example.com / example.org
 checkin-app/src/lib/__tests__/shopifyLiveGuard.test.ts other-store.myshopify.com # pending: test or fixture address; move to example.com / example.org
-checkin-app/src/lib/__tests__/shopifyLiveGuard.test.ts treehouse-dev-4folhtgx.myshopify.com # pending: test or fixture address; move to example.com / example.org
 checkin-app/src/lib/__tests__/shopifyOutboundBodies.test.ts test.myshopify.com # pending: test or fixture address; move to example.com / example.org
 checkin-app/src/lib/__tests__/variantSaleState.test.ts test.myshopify.com # pending: test or fixture address; move to example.com / example.org
 checkin-app/src/lib/__tests__/volunteer.test.ts volunteer@gmail.com # pending: test or fixture address; move to example.com / example.org
