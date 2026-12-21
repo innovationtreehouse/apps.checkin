@@ -56,7 +56,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
         }
         Object.assign(data, normalizeAddressInput(body));
 
-        const editsContact = body.emergencyContactName !== undefined || body.emergencyContactPhone !== undefined;
+        const editsContact = body.emergencyContactName !== undefined || body.emergencyContactPhone !== undefined || body.emergencyContactEmail !== undefined;
         const editsHousehold = Object.keys(data).length > 0 || editsContact;
 
         // "Member since" lives on the household's Membership (1:1). Treat the date
@@ -119,9 +119,9 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
                 ? await tx.household.update({ where: { id }, data })
                 : existing;
 
-            // Refuses a half-filled contact, and one who is a member of this household.
+            // Refuses a half-filled contact, a malformed email, and one who is a member of this household.
             const contact = editsContact
-                ? await saveBoardContact(tx, id, { name: body.emergencyContactName, phone: body.emergencyContactPhone })
+                ? await saveBoardContact(tx, id, { name: body.emergencyContactName, phone: body.emergencyContactPhone, email: body.emergencyContactEmail })
                 : null;
 
             if (Object.keys(data).length > 0 || contact) {

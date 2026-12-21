@@ -114,6 +114,15 @@ describe("GET /api/membership-ops/households", () => {
         expect(args.select.orgMembership).toEqual({ select: { id: true, status: true, memberSince: true, isVolunteerFamily: true } });
     });
 
+    it("sends the shown contact's name, phone and email", async () => {
+        signIn({ isBoardMember: true });
+        const contact = { name: "Aunt May", phone: "555-555-2000", email: "may@example.com" };
+        db.household.findUnique.mockResolvedValue({ ...HOUSEHOLD, archivedAt: null, householdMembers: [], orgMembership: null, emergencyContacts: [contact] });
+        const body = await (await GET(request("http://localhost/api/membership-ops/households?id=10"))).json();
+        expect(db.household.findUnique.mock.calls[0][0].select.emergencyContacts.select).toEqual({ name: true, phone: true, email: true });
+        expect(body.household).toMatchObject({ emergencyContactName: "Aunt May", emergencyContactPhone: "555-555-2000", emergencyContactEmail: "may@example.com" });
+    });
+
     it("flags only a disputed member, and sends nothing about the review", async () => {
         signIn({ isBoardMember: true });
         const member = (id: number) => ({ id, name: `P${id}`, email: null, isHouseholdLead: true, lastBackgroundCheck: null, dateOfBirth: null, programParticipants: [] });
@@ -384,6 +393,22 @@ describe("PATCH /api/membership-ops/households/[id] — emergency contact", () =
         const { oldData, newData } = db.tx.auditLog.create.mock.calls[0][0].data;
         expect(oldData).toMatchObject({ emergencyContactName: "Aunt May", emergencyContactPhone: "555-555-2000", emergencyContactEmail: "may@example.com", emergencyContactRelationship: "Aunt" });
         expect(newData).toEqual({ emergencyContactName: "Uncle Ben", emergencyContactPhone: "555-555-3000", emergencyContactEmail: null, emergencyContactRelationship: null });
+    });
+
+    it("saves the email it is sent, and audits it before and after", async () => {
+        db.tx.emergencyContact.update.mockImplementationOnce(async ({ data }) => ({ ...FLAGGED, ...data }));
+        const res = await patch({ emergencyContactName: "Uncle Ben", emergencyContactPhone: "555-555-3000", emergencyContactEmail: "ben@example.com" });
+        expect(res.status).toBe(200);
+        const { oldData, newData } = db.tx.auditLog.create.mock.calls[0][0].data;
+        expect(oldData.emergencyContactEmail).toBe("may@example.com");
+        expect(newData.emergencyContactEmail).toBe("ben@example.com");
+    });
+
+    it("answers 400 to a malformed email", async () => {
+        const res = await patch({ emergencyContactName: "Uncle Ben", emergencyContactPhone: "555-555-3000", emergencyContactEmail: "ben@example" });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("Enter a valid email address.");
+        expect(db.tx.emergencyContact.update).not.toHaveBeenCalled();
     });
 
     it("answers 400 to a half-filled contact", async () => {

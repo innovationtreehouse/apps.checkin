@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import type { EmergencyContact } from "@/generated/prisma/client";
-import { identityKeys, sameIdentity, identityMatchReason, cleanEmail, normalizeName, normalizePhone } from "./identity";
+import { identityKeys, sameIdentity, identityMatchReason, cleanEmail, normalizeName, normalizePhone, isValidEmail, EMAIL_ERROR } from "./identity";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { type DbClient, withTx } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
@@ -238,14 +238,14 @@ export async function upsertPrimaryContact(client: Db, householdId: number, fiel
  * The Board editor's save. Its form shows the household's first valid contact,
  * or blank fields when there is none, so it edits that contact or else writes
  * over the primary one. Unlike {@link upsertPrimaryContact} it refuses a
- * half-filled contact. Blank fields on a household with no valid contact are the
+ * half-filled contact, and a malformed email. Blank fields on a household with no valid contact are the
  * form as it opened, so they write nothing and return null. `before` is the
  * contact as it stood, for the audit row.
  */
 export async function saveBoardContact(
     client: Db,
     householdId: number,
-    fields: Pick<PrimaryFields, "name" | "phone">,
+    fields: PrimaryFields,
 ): Promise<{ before: EmergencyContact | null; saved: EmergencyContact | null } | null> {
     const result = await withTx(client, async (db) => {
         await lockLiveHouseholds(db, [householdId]);
@@ -253,10 +253,12 @@ export async function saveBoardContact(
         const shown = contacts.find(isValidContact);
         const name = fields.name ?? shown?.name ?? "";
         const phone = fields.phone ?? shown?.phone ?? "";
-        if (!shown && !name.trim() && !phone.trim()) return null;
+        const email = fields.email?.trim();
+        if (!shown && !name.trim() && !phone.trim() && !email) return null;
         requireComplete({ name, phone });
+        if (email && !isValidEmail(email)) throw new EmergencyContactError("incomplete", EMAIL_ERROR);
         const before = shown ?? contacts[0] ?? null;
-        return { before, saved: await writeOver(db, householdId, before, { name, phone }) };
+        return { before, saved: await writeOver(db, householdId, before, { name, phone, email }) };
     });
     // The privileged attendance roster carries contacts.
     invalidateAttendanceCache();

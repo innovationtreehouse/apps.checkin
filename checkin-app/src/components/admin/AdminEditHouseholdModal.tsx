@@ -10,6 +10,7 @@ import { modals } from "@mantine/modals";
 import { pickAddress, type StructuredAddress } from "@/lib/address";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
 import { type AgeFacts, isKnownAdult } from "@/lib/programAge";
+import { isValidEmail, EMAIL_ERROR } from "@/lib/emergencyContacts/identity";
 import EmergencyContactNotice from "@/components/ui/EmergencyContactNotice";
 import { householdLabel } from "@/lib/household/label";
 
@@ -24,6 +25,7 @@ export type AdminHousehold = {
   name: string | null;
   emergencyContactName: string | null;
   emergencyContactPhone: string | null;
+  emergencyContactEmail: string | null;
   householdMembers?: Array<{ id: number; name: string | null; email: string | null; dateOfBirth?: string | null; isDeclaredAdult?: boolean; ageToCome?: AgeFacts["ageToCome"] }>;
   householdLeads?: Array<{ personId: number }>;
   orgMembership?: { memberSince: string | null; isVolunteerFamily?: boolean } | null;
@@ -38,11 +40,12 @@ type FormState = {
   postalCode: string;
   emergencyContactName: string;
   emergencyContactPhone: string;
+  emergencyContactEmail: string;
   memberSince: string;
   isVolunteerFamily: boolean;
 };
 
-const EMPTY: FormState = { name: "", line1: "", line2: "", city: "", state: "", postalCode: "", emergencyContactName: "", emergencyContactPhone: "", memberSince: "", isVolunteerFamily: false };
+const EMPTY: FormState = { name: "", line1: "", line2: "", city: "", state: "", postalCode: "", emergencyContactName: "", emergencyContactPhone: "", emergencyContactEmail: "", memberSince: "", isVolunteerFamily: false };
 
 function toForm(h: AdminHousehold): FormState {
   const a = pickAddress(h);
@@ -51,6 +54,7 @@ function toForm(h: AdminHousehold): FormState {
     line1: a.line1 ?? "", line2: a.line2 ?? "", city: a.city ?? "", state: a.state ?? "", postalCode: a.postalCode ?? "",
     emergencyContactName: h.emergencyContactName || "",
     emergencyContactPhone: h.emergencyContactPhone || "",
+    emergencyContactEmail: h.emergencyContactEmail || "",
     // date-only slice of the membership's join date (ISO → YYYY-MM-DD)
     memberSince: h.orgMembership?.memberSince ? h.orgMembership.memberSince.slice(0, 10) : "",
     isVolunteerFamily: !!h.orgMembership?.isVolunteerFamily,
@@ -155,11 +159,12 @@ export function AdminEditHouseholdModal({
     });
   };
 
-  // Both contact fields may stay blank, so only a non-empty malformed phone is an error here; the server refuses a half-filled contact.
+  // The contact fields may stay blank, so only a non-empty malformed phone or email is an error here; the server refuses a half-filled contact.
   const phoneInvalid = form.emergencyContactPhone.trim() !== "" && !isValidPhone(form.emergencyContactPhone);
+  const emailInvalid = form.emergencyContactEmail.trim() !== "" && !isValidEmail(form.emergencyContactEmail);
 
   const handleSave = async () => {
-    if (householdId == null || phoneInvalid) return;
+    if (householdId == null || phoneInvalid || emailInvalid) return;
     setFieldErrors({});
     // Client-side date checks so a bad member-since highlights the field before
     // the server round-trip (server still re-checks as defense-in-depth).
@@ -253,6 +258,14 @@ export function AdminEditHouseholdModal({
                 placeholder="(555) 555-5555"
                 error={phoneInvalid ? PHONE_ERROR : undefined}
               />
+              <TextInput
+                type="email"
+                label="Emergency Contact Email (optional)"
+                value={form.emergencyContactEmail}
+                onChange={(e) => update({ emergencyContactEmail: e.currentTarget.value })}
+                placeholder="name@example.com"
+                error={emailInvalid ? EMAIL_ERROR : undefined}
+              />
             </SimpleGrid>
             {hasMembership ? (
               <>
@@ -340,7 +353,7 @@ export function AdminEditHouseholdModal({
               <Button variant="default" onClick={requestClose} disabled={saving}>
                 Cancel
               </Button>
-              <Button color="orange" onClick={handleSave} loading={saving} disabled={phoneInvalid}>
+              <Button color="orange" onClick={handleSave} loading={saving} disabled={phoneInvalid || emailInvalid}>
                 Save Changes — As Admin
               </Button>
             </Group>
