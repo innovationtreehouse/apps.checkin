@@ -2,7 +2,7 @@ import type { JWT } from "next-auth/jwt";
 import type { OrgMembershipStatus, PersonRoleKind } from "@/generated/prisma/client";
 import { orgMembershipStatusBlocksLogin, personRecordIsActiveOrgMember } from "@/lib/orgMembership";
 import { ageBand } from "@/lib/programAge";
-import { ROLE_FLAGS, rolesToFlags } from "@/lib/roles";
+import { ROLE_FLAGS, rolesToFlags, type RoleFlag } from "@/lib/roles";
 import { KEYHOLDER_VOID_STATUSES } from "@/lib/visit/filters";
 
 /** The participant fields the JWT carries, plus the household membership the login gate reads. */
@@ -36,8 +36,17 @@ export type ClaimSourceParticipant = {
     canAccessStaging: boolean;
 };
 
+/** The claims {@link participantClaims} derives: every field it sets on the token. */
+export type ParticipantClaims = Pick<
+    JWT,
+    | "id" | "denied" | "householdJoinPending" | "name" | RoleFlag | "householdId" | "householdLead" | "ageBand"
+    | "ageStepPending" | "householdAgeMissing" | "toolStatuses" | "programsLed" | "canAccessStaging"
+    | "isProgramVolunteer" | "isVolunteerFamily" | "isActiveOrgMember"
+>;
+
 /**
- * Stamp a participant's authority claims onto the JWT, applying the household login gate.
+ * A participant's authority claims, applying the household login gate. Reads its inputs and
+ * changes none of them; `currentName` is the name the token already carries, kept when set.
  *
  * Single source of truth shared by both jwt-callback branches (fresh sign-in and per-request
  * refresh). When the household membership is DENIED the account is locked out: the id is kept
@@ -45,37 +54,46 @@ export type ClaimSourceParticipant = {
  * authority flag is forced false and tool statuses are cleared, so nothing downstream honors it.
  * A REVOKED household keeps app access but its keyholders lose keyholder authority (LIVE_KEYHOLDER).
  */
-export function assignParticipantClaims(token: JWT, p: ClaimSourceParticipant, today: Date): void {
+export function participantClaims(p: ClaimSourceParticipant, today: Date, currentName?: string | null): ParticipantClaims {
     const status = p.household?.orgMembership?.status;
     const denied = orgMembershipStatusBlocksLogin(status);
     const pending = p.householdJoinPending === true;
     const f = rolesToFlags(p.roles);
     if (status && KEYHOLDER_VOID_STATUSES.includes(status)) f.isKeyholder = false;
-
-    token.id = p.id;
-    token.denied = denied;
-    token.householdJoinPending = pending;
     // Nothing from the record reaches someone who has not said it is theirs.
     const locked = denied || pending;
-    if (pending) token.name = null;
-    else token.name ??= p.name;
-    for (const flag of ROLE_FLAGS) {
-        token[flag] = locked ? false : f[flag];
-    }
-    token.householdId = pending ? null : p.householdId;
-    token.householdLead = locked ? false : p.isHouseholdLead;
+    const flags = Object.fromEntries(ROLE_FLAGS.map((flag) => [flag, locked ? false : f[flag]])) as Record<RoleFlag, boolean>;
     // Derived band, never the DOB itself. Not a role, so DENIED doesn't clear
     // it — age is a fact about the person, not an authority grant.
-    token.ageBand = pending ? "unknown" : ageBand(p, today);
-    // Only a lead may set ages, so a non-lead is never asked for their own; their lead's notice covers them.
-    token.ageStepPending = !pending && token.ageBand === "unknown" && (p.ageStepPending === true || p.isHouseholdLead);
-    token.householdAgeMissing = !locked && p.isHouseholdLead && (p.household?.householdMembers?.length ?? 0) > 0;
-    token.toolStatuses = locked ? [] : p.toolStatuses;
-    token.programsLed = locked ? [] : (p.programsLed?.map((prog) => prog.id) ?? []);
-    // ops-stg access gate escape hatch — forced false on DENIED, same as every role flag.
-    token.canAccessStaging = locked ? false : p.canAccessStaging;
-    // Treehouse Volunteer inputs (lib/volunteer.ts), forced false on DENIED.
-    token.isProgramVolunteer = !locked && (p.programVolunteers?.length ?? 0) > 0;
-    token.isVolunteerFamily = !locked && p.household?.orgMembership?.isVolunteerFamily === true;
-    token.isActiveOrgMember = !locked && personRecordIsActiveOrgMember(p);
+    const band = pending ? "unknown" : ageBand(p, today);
+    return {
+        id: p.id,
+        denied,
+        householdJoinPending: pending,
+        name: pending ? null : (currentName ?? p.name),
+        ...flags,
+        householdId: pending ? null : p.householdId,
+        householdLead: locked ? false : p.isHouseholdLead,
+        ageBand: band,
+        // Only a lead may set ages, so a non-lead is never asked for their own; their lead's notice covers them.
+        ageStepPending: !pending && band === "unknown" && (p.ageStepPending === true || p.isHouseholdLead),
+        householdAgeMissing: !locked && p.isHouseholdLead && (p.household?.householdMembers?.length ?? 0) > 0,
+        // A copy, so the token never shares the participant's array.
+        toolStatuses: locked ? [] : [...p.toolStatuses],
+        programsLed: locked ? [] : (p.programsLed?.map((prog) => prog.id) ?? []),
+        // ops-stg access gate escape hatch — forced false on DENIED, same as every role flag.
+        canAccessStaging: locked ? false : p.canAccessStaging,
+        // Treehouse Volunteer inputs (lib/volunteer.ts), forced false on DENIED.
+        isProgramVolunteer: !locked && (p.programVolunteers?.length ?? 0) > 0,
+        isVolunteerFamily: !locked && p.household?.orgMembership?.isVolunteerFamily === true,
+        isActiveOrgMember: !locked && personRecordIsActiveOrgMember(p),
+    };
+}
+
+/**
+ * Stamp a participant's authority claims onto the JWT the jwt callback owns and returns.
+ * The one write is here; the claims themselves come from {@link participantClaims}.
+ */
+export function assignParticipantClaims(token: JWT, p: ClaimSourceParticipant, today: Date): void {
+    Object.assign(token, participantClaims(p, today, token.name));
 }

@@ -1,5 +1,5 @@
 import type { JWT } from 'next-auth/jwt';
-import { assignParticipantClaims, type ClaimSourceParticipant } from '@/lib/authClaims';
+import { assignParticipantClaims, participantClaims, type ClaimSourceParticipant } from '@/lib/authClaims';
 import { calendarDayIn } from '@/lib/time';
 
 const today = new Date('2026-10-12T00:00:00.000Z');
@@ -296,5 +296,25 @@ describe('assignParticipantClaims — Treehouse Volunteer inputs', () => {
         expect(token.isProgramVolunteer).toBe(false);
         expect(token.isVolunteerFamily).toBe(false);
         expect(token.isActiveOrgMember).toBe(false);
+    });
+});
+
+describe('participantClaims — changes nothing it was handed', () => {
+    it('leaves the participant as it was and shares no array with it', () => {
+        const build = () => participant({ household: { orgMembership: { status: 'REVOKED' } }, programsLed: [{ id: 4 }] });
+        const p = build();
+        const claims = participantClaims(p, today);
+
+        expect(p).toEqual(build());
+        expect(claims.toolStatuses).toEqual(p.toolStatuses);
+        expect(claims.toolStatuses).not.toBe(p.toolStatuses);
+    });
+
+    it('is what assignParticipantClaims stamps, and the stamp writes only those fields', () => {
+        const p = participant({ name: 'Ana' });
+        const token = { name: 'Name Google gave', email: 'a@example.com', signedInAt: 5 } as JWT;
+        assignParticipantClaims(token, p, today);
+
+        expect(token).toEqual({ email: 'a@example.com', signedInAt: 5, ...participantClaims(p, today, 'Name Google gave') });
     });
 });
