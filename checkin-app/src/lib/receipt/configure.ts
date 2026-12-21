@@ -236,7 +236,7 @@ const replies: ReceiptReplies = {
   contactOf,
   async post(ack, idempotencyKey) {
     const { postMailReply } = await import("@/lib/receipt/mailReply");
-    return postMailReply(ack, process.env.RECEIPT_MAILBOX_ADDRESS, idempotencyKey);
+    return postMailReply(ack, process.env.RECEIPT_MAILBOX_ADDRESS?.trim(), idempotencyKey);
   },
 };
 
