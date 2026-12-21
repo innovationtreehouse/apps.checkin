@@ -3,7 +3,7 @@ import { orgToday } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { logBackendError } from "@/lib/logger";
-import { HouseholdLeadLimitError, householdLeadsWhere } from "@/lib/household/leads";
+import { HouseholdLeadLimitError, HouseholdLeadYouthError, householdLeadsWhere } from "@/lib/household/leads";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { type EmergencyContactWarning, reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
@@ -227,6 +227,10 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         }
         if (error instanceof LeaderlessHouseholdAddError) {
             return apiError("That household has no lead, so no one can be added to it. Choose a household that has a lead, or add this person in a household of their own.", 409);
+        }
+        // Either the person or a new parent is under 18, and each would lead a household of their own.
+        if (error instanceof HouseholdLeadYouthError) {
+            return apiError("Someone under 18 can't have a household of their own. Enter the email of a parent or guardian who is 18 or over, or choose a household to join.", 400);
         }
         if (error instanceof HouseholdLeadLimitError) {
             return apiError(error.message, 400);
