@@ -13,7 +13,7 @@ mkdir -p "$T/bin"; printf '#!/bin/sh\necho "npx ran: $*"; exit ${NPX_EXIT:-1}\n'
 
 # setup <libraries.json body>
 setup() {
-  rm -rf "$T/repo"; mkdir -p "$T/repo/scripts" "$T/repo/checkin-app/src/lib/catalog" "$T/repo/packages/catalog"
+  rm -rf "$T/repo"; mkdir -p "$T/node_modules" "$T/repo/scripts" "$T/repo/checkin-app/src/lib/catalog" "$T/repo/packages/catalog"
   cd "$T/repo" || fail "cd $T/repo"
   cp "$SCRIPT" scripts/test-affected.mjs
   cp "$(dirname "$SCRIPT")/check-env-literals.mjs" scripts/
@@ -82,5 +82,25 @@ grep -qF '83 related jest unit files exceed the local cap of 80; skipped 81, ran
 NPX_EXIT=0 expect 2 "every step passes past the cap: exit 2"
 grep -qF 'SKIPPED' <<<"$out" || fail "summary says SKIPPED: $out"
 expect 1 "a failing step past the cap: exit 1, not 2"
+
+# Prisma: a missing client, then a client newer than its schema.
+setup "$CATALOG"
+mkdir -p packages/catalog/prisma
+printf 'generator client {\n  provider = "prisma-client"\n  output = "../src/generated/prisma"\n}\ngenerator security {\n  provider = "node x.js"\n}\n' \
+  > packages/catalog/prisma/schema.prisma
+expect 0 "a package with a schema and no client plans its prisma generate" --dry-run
+grep -qF 'npx prisma generate --generator client)' <<<"$out" || fail "plan generates the client generator only: $out"
+mkdir -p packages/catalog/src/generated/prisma; touch packages/catalog/src/generated/prisma/client.ts
+expect 0 "a client newer than its schema plans no prisma generate" --dry-run
+grep -qF 'prisma generate' <<<"$out" && fail "planned a generate for a fresh client: $out"
+
+# A checkout with no install of its own links its workspaces into its own node_modules.
+setup "$CATALOG"
+NPX_EXIT=0 expect 0 "a run links the workspaces"
+[ "$(readlink node_modules/@x/catalog)" = "../../packages/catalog" ] || fail "@x/catalog links to this checkout's package: $(ls -l node_modules/@x)"
+grep -qF "$(basename "$T")/node_modules." <<<"$out" || fail "run names where third-party packages come from: $out"
+rm -rf "$T/node_modules"
+expect 3 "no node_modules here or above is refused" --base main
+grep -qF 'no node_modules here or above' <<<"$out" || fail "message names the missing install: $out"
 
 echo "test-affected checks passed"

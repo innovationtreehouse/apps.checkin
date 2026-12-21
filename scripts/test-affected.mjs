@@ -10,8 +10,8 @@
 // Usage: node scripts/test-affected.mjs [--base <ref>] [--db] [--flow] [--wide] [--dry-run]
 //        node scripts/test-affected.mjs --all --yes
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
 const app = join(root, 'checkin-app');
@@ -225,8 +225,19 @@ const scanners = scannerList();
 // Repo-wide and instant, so it runs for any diff (docs/conventions.md, environment values).
 add('environment literals', 'node', ['scripts/check-env-literals.mjs'], root);
 
-// A fresh worktree has no checkin Prisma client (CI generates it before tsc).
-if ((appReached || scanners.length) && !existsSync(join(app, 'src/generated/prisma'))) add('prisma generate checkin-app', 'npx', ['prisma', 'generate'], app);
+// Regenerates each workspace's Prisma clients when missing or older than the schema (CI generates them before tsc).
+// Only the client generators run, so the committed security maps are never rewritten.
+if (reached.size || scanners.length) {
+  for (const w of workspaces) {
+    const schema = join(root, w.dir, 'prisma/schema.prisma');
+    if (!existsSync(schema)) continue;
+    const clients = [...readFileSync(schema, 'utf8').matchAll(/generator\s+(\w+)\s*\{([^}]*)\}/g)]
+      .filter(([, , body]) => /provider\s*=\s*"prisma-client(-js)?"/.test(body))
+      .map(([, name, body]) => ({ name, out: join(root, w.dir, 'prisma', body.match(/output\s*=\s*"([^"]+)"/)?.[1] ?? '') }));
+    const stale = clients.some(({ out }) => !existsSync(join(out, 'client.ts')) || statSync(join(out, 'client.ts')).mtimeMs < statSync(schema).mtimeMs);
+    if (stale) add(`prisma generate ${w.dir}`, 'npx', ['prisma', 'generate', ...clients.flatMap((c) => ['--generator', c.name])], join(root, w.dir));
+  }
+}
 for (const dir of [...reached].sort()) {
   const w = byDir.get(dir);
   // Type-check only what CI type-checks: checkin and the workspaces with a typecheck script.
@@ -298,6 +309,25 @@ if (unit.length) console.log(`\njest unit files (* = source scanner):\n  ${unit.
 const skipped = skippedNotes.join(' ');
 if (skipped) console.log(`\nSkipped: ${skipped}`);
 if (opts.dry) process.exit(skipped ? 2 : 0);
+
+// A worktree with no install of its own resolves packages from a node_modules above it, whose
+// workspace links point at another checkout's source. Links this checkout's workspaces, as npm install does.
+if (!existsSync(join(root, 'node_modules/.package-lock.json'))) {
+  let up = dirname(root);
+  while (!existsSync(join(up, 'node_modules')) && up !== dirname(up)) up = dirname(up);
+  if (!existsSync(join(up, 'node_modules'))) die(`no node_modules here or above ${root}. Run \`npm ci\` at the repo root.`);
+  for (const w of workspaces) {
+    const link = join(root, 'node_modules', w.name);
+    if (lstatSync(link, { throwIfNoEntry: false })) continue;
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(relative(dirname(link), join(root, w.dir)), link);
+  }
+  const lock = (d) => (existsSync(join(d, 'package-lock.json')) ? readFileSync(join(d, 'package-lock.json'), 'utf8') : '');
+  console.log(`\nWorkspace packages: linked to this checkout. Third-party packages: ${join(up, 'node_modules')}.`);
+  if (lock(up) !== lock(root)) {
+    console.log('  Its package-lock.json differs from this checkout\'s, so a dependency error may be an install mismatch: `npm ci` at the repo root gives this checkout its own.');
+  }
+}
 
 const results = [];
 const t0 = Date.now();

@@ -99,7 +99,9 @@ The other workspaces are **shared packages** (`money`, `gtin`, `receipt-types`,
 
 ## Light tier (default)
 
-1. `prisma generate` for checkin, if the worktree has no generated client yet.
+1. `prisma generate`, client generators only, for checkin and each package with
+   its own schema whose generated client is missing or older than the schema.
+   When nothing changed this step is not planned.
 2. `tsc --noEmit` for checkin and each affected workspace with a `typecheck`
    script, which covers the `packages/*` and `*-function` workspaces that CI
    type-checks.
@@ -135,9 +137,19 @@ A scanner is found only by those calls in the test file itself. Write a new
 scanner so the test file calls `readFileSync` or `readdirSync`, not a shared
 helper or the async `fs` API, or `test:affected` won't find it.
 
+A worktree with no install of its own (no `node_modules/.package-lock.json`)
+takes its packages from the `node_modules` above it, usually the main
+checkout's, whose `@checkin/*` links point at that checkout's older source.
+Before running, the command links each workspace into the worktree's own
+`node_modules`, as `npm install` would, so tsc and jest read this checkout's
+packages. Third-party packages still come from above; the run says where, and
+warns when that install's `package-lock.json` differs from this checkout's.
+Then `npm ci` at the worktree root gives it an install of its own. With no
+`node_modules` anywhere above, it refuses (exit 3).
+
 Typical warm times: a library-package change about 8 s, a library-wiring change
 about 6 s, a shared-package change about 20 s. A fresh worktree adds about 6 s
-for `prisma generate` and about 13 s for a cold checkin tsc.
+for `prisma generate` of every schema and about 13 s for a cold checkin tsc.
 
 ## `--db`
 
