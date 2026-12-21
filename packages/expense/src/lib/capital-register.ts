@@ -1,7 +1,7 @@
 import { CapitalAssetStatus } from "../generated/prisma/enums";
 import type { Db, Tx } from "../db";
-// Capital asset register — this app is the system of record for ITFANN fixed-asset numbers
-// (Innovation Treehouse Fixed Asset, e.g. "ITFA23"; 2-digit zero-pad, no space/dash). ONE ROW PER
+// Capital asset register — this app is the system of record for ITFANNN fixed-asset numbers
+// (Innovation Treehouse Fixed Asset, e.g. "ITFA023"; zero-padded to 3 digits, no space/dash). ONE ROW PER
 // PHYSICAL ASSET. Assets are only ever added: `registerAssets` mints them, and historical numbers
 // hand-typed in QuickBooks are loaded via the seed endpoint (seeded=true).
 import type { CapitalAsset, Prisma } from "../generated/prisma/client";
@@ -11,9 +11,9 @@ import { allocateCents } from "@checkin/money";
 import { ServiceError } from "@checkin/component-kit";
 
 const PREFIX = "ITFA";
-const PAD = 2;
+const PAD = 3;
 
-/** Canonical form: `ITFA` + zero-padded (min 2) sequence, no space/dash. e.g. 23 -> "ITFA23". */
+/** Canonical form: `ITFA` + zero-padded (min 3) sequence, no space/dash. e.g. 23 -> "ITFA023". */
 export function formatItfa(seq: number): string {
   return PREFIX + String(seq).padStart(PAD, "0");
 }

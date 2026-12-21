@@ -779,7 +779,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
                 <NumberInput w={140} placeholder="Years" min={1} value={value.years} onChange={(v) => setCapital({ ...capital, [line.id]: { ...value, years: typeof v === "number" ? v : "" } })} />
                 {e.state === "set_depreciation_cycle" && e.backfill && (
                   <TextInput
-                    w={240} placeholder="ITFA05, ITFA06" aria-label={`Seeded asset numbers for ${line.description}`}
+                    w={240} placeholder="ITFA005, ITFA006" aria-label={`Seeded asset numbers for ${line.description}`}
                     description={`One per unit (${Math.max(1, Math.round(line.quantity))}), seeded first`}
                     value={value.seeded ?? ""} onChange={(ev) => setCapital({ ...capital, [line.id]: { ...value, seeded: ev.currentTarget.value } })}
                   />

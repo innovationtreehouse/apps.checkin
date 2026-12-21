@@ -411,6 +411,9 @@ ever added:
 - The next number comes from `CapitalAssetSequence`, one row per org holding the
   highest number ever issued, locked for the transaction, so concurrent mints
   serialise and a number is never issued twice.
+- A number is `ITFA` and at least three digits (`ITFA007`, `ITFA100`, `ITFA1000`).
+  `formatItfa` writes it, and a trigger on `capital_assets` pads a shorter one, so
+  one number can't be stored at two widths.
 - An expense registers inside its period step's transaction. A gift's period step
   commits on the gift's side; the in-kind drain then calls
   `registerGiftLineAssets` and stamps the gift line, and the gift does not book
