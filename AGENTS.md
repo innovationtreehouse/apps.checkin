@@ -65,8 +65,9 @@ vars, the app's settings. Tests, seeds and docs use `example.com`,
 `example.org` or `example.net`. A committed value can't change without a code
 change, and it leaks the org's real accounts.
 
-`scripts/check-env-literals.mjs` enforces this in CI (the `Detect changes` job)
-and in `npm run test:affected`. A legitimate hit goes in
+`scripts/check-env-literals.mjs` catches email addresses, Shopify store domains
+and the org's domain, in CI (the `Detect changes` job) and in
+`npm run test:affected`; the other values are for review to catch. A legitimate hit goes in
 `scripts/env-literals-allowlist.txt` with its reason; its pending section lists
 violations that predate the check, and only shrinks.
 

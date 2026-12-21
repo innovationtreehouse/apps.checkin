@@ -14,6 +14,11 @@ checkin-app/src/lib/emailNormalize.ts foobar@gmail.com # Gmail dot/plus folding 
 checkin-app/src/lib/emailNormalize.ts foobar@outlook.com # Gmail dot/plus folding is provider-specific; the example needs the provider domain
 docs/in-design/MEMBERSHIP_SYNC.md a.b+x@gmail.com # Gmail dot/plus folding is provider-specific; the example needs the provider domain
 docs/in-design/MEMBERSHIP_SYNC.md ab@gmail.com # Gmail dot/plus folding is provider-specific; the example needs the provider domain
+scripts/test-check-env-literals.mjs ops@x.org # self-test input: a literal the check must report
+scripts/test-check-env-literals.mjs real-store.myshopify.com # self-test input: a literal the check must report
+scripts/test-check-env-literals.mjs ops.innovationtreehouse.org # self-test input: a literal the check must report
+scripts/test-check-env-literals.mjs dev@innovationtreehouse.org # self-test input: a literal the check must report
+scripts/test-check-env-literals.mjs innovationtreehouse.org # self-test input: a literal the check must report
 
 # Pending fix: violations committed before the check; this section only shrinks.
 .github/workflows/deploy-dev.yml ops-dev.innovationtreehouse.org # pending: APP_URL belongs in a repo variable
@@ -151,7 +156,6 @@ checkin-app/src/lib/household/__tests__/leadWithEmail.test.ts b@x.org # pending:
 checkin-app/src/lib/household/__tests__/leadWithEmail.test.ts new@x.org # pending: test or fixture address; move to example.com / example.org
 checkin-app/src/lib/household/__tests__/treehouseAccount.test.ts desk@innovationtreehouse.org # pending: test or fixture address; move to example.com / example.org
 checkin-app/src/lib/household/__tests__/treehouseAccount.test.ts front-desk@innovationtreehouse.org # pending: test or fixture address; move to example.com / example.org
-checkin-app/src/lib/household/__tests__/treehouseAccount.test.ts innovationtreehouse.org # pending: test or fixture address; move to example.com / example.org
 checkin-app/src/lib/household/__tests__/treehouseAccount.test.ts someone@notinnovationtreehouse.org # pending: test or fixture address; move to example.com / example.org
 checkin-app/src/lib/household/__tests__/treehouseAccount.test.ts staff@innovationtreehouse.org # pending: test or fixture address; move to example.com / example.org
 checkin-app/src/lib/membership/__tests__/intake.test.ts a@x.com # pending: test or fixture address; move to example.com / example.org
@@ -235,3 +239,4 @@ s-replay-function/test/integration/reingest-bulk.test.ts reingest-test.myshopify
 s-replay-function/test/integration/replay.test.ts replay-test.myshopify.com # pending: test or fixture address; move to example.com / example.org
 s-replay-function/test/unit/handler.test.ts config-default.myshopify.com # pending: test or fixture address; move to example.com / example.org
 s-replay-function/test/unit/handler.test.ts explicit.myshopify.com # pending: test or fixture address; move to example.com / example.org
+checkin-app/src/app/__tests__/treehouseHousehold.integration.test.ts innovationtreehouse.org # pending: test or fixture address; move to example.com / example.org

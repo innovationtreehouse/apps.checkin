@@ -9,4 +9,7 @@ assert.deepEqual(findLiterals('MAILBOX: ops@x.org'), ['ops@x.org']);
 assert.deepEqual(findLiterals('STORE: real-store.myshopify.com'), ['real-store.myshopify.com']);
 assert.deepEqual(findLiterals('https://ops.innovationtreehouse.org/x'), ['ops.innovationtreehouse.org']);
 assert.deepEqual(findLiterals('to: dev@innovationtreehouse.org'), ['dev@innovationtreehouse.org']);
+assert.deepEqual(findLiterals('`${user}@innovationtreehouse.org`'), ['innovationtreehouse.org']);
+assert.deepEqual(findLiterals('endsWith("@innovationtreehouse.org")'), ['innovationtreehouse.org']);
+assert.deepEqual(findLiterals('host: notinnovationtreehouse.org'), []);
 console.log('test-check-env-literals: ok');
