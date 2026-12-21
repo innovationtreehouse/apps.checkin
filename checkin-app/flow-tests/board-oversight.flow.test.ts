@@ -24,7 +24,6 @@ type Application = {
 
 const OVERSIGHT_VIEWS = [
     "/api/membership-audit/compliance",
-    "/api/admin/broken-households",
     "/api/system-status/lifecycle",
     "/api/membership-ops/applications",
     "/api/membership-ops/applications?archived=1",
@@ -66,10 +65,6 @@ describe("flow: Board oversight", () => {
             reasons: expect.arrayContaining(["STALE_BG"]),
             leads: [expect.objectContaining({ name: "Tool Certifier" })],
         }));
-
-        const broken = await api<{ households: unknown[] }>(board, "/api/admin/broken-households");
-        expect(broken.status).toBe(200);
-        expect(Array.isArray(broken.json.households)).toBe(true);
 
         const drift = await api<{ violations: unknown[]; scanned: number }>(board, "/api/system-status/lifecycle");
         expect(drift.status).toBe(200);

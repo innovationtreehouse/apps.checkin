@@ -14,7 +14,7 @@ import { postingAging } from "@/lib/finance/postingAging";
 import { WAIT_WARNING_DAYS } from "@checkin/quickbooks";
 import { programCheckoutBrokenWhere } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
-import { BROKEN_HOUSEHOLD_WHERE, UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
+import { UNCLAIMED_HOUSEHOLD_WHERE } from "@/lib/household/filters";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { seesHouseholdPaymentStatus } from "@/lib/programs/paymentVisibility";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
@@ -92,7 +92,6 @@ export type TodoCounts = {
     // `brokenEmails` = people whose email Resend has reported as undeliverable
     // (bounce/complaint) and no later delivery has cleared — see webhooks/resend.
     // Red pill on the Membership Ops nav item + the Manage Memberships (households) tab.
-    // `brokenHouseholds` = households with no lead at all (red — blocking board action).
     // `settingsMisconfig` = how many required membership settings are still unset: the
     // volunteer discount code, the re-check interval, the boundary, the live year's
     // variant row, and each membership fee. Red pill on the Settings nav + Membership Settings tab.
@@ -101,7 +100,7 @@ export type TodoCounts = {
     // `openPaymentExceptions` = reconciler-detected payment problems (OPEN or
     // ACKNOWLEDGED) awaiting board action — green pill on the Finance Ops Payment
     // problems tab; 0 for anyone off the Board.
-    admin?: { membership: number; applicationsTotal: number; applicationsIncomplete: number; applicationsAwaitingRefund: number; trustedAdults: number; householdsMissingContact: number; unclaimedHouseholds: number; brokenHouseholds: number; brokenEmails: number; settingsMisconfig: number; programsMisconfig: number; openPaymentExceptions: number };
+    admin?: { membership: number; applicationsTotal: number; applicationsIncomplete: number; applicationsAwaitingRefund: number; trustedAdults: number; householdsMissingContact: number; unclaimedHouseholds: number; brokenEmails: number; settingsMisconfig: number; programsMisconfig: number; openPaymentExceptions: number };
     // Finance holders' queue: open scholarship / payment-plan requests they decide,
     // `paymentPlanPending` on a program place and `membershipPaymentPlanPending` on
     // membership. Green pills on the Revenue Ops nav and its two payment-plan tabs.
@@ -515,7 +514,7 @@ export function applicationsIncompleteWhere(reviewsChecks: boolean): Prisma.OrgM
 
 /** Board surface: the board's own queue plus infra health. Callers gate on sysadmin or board. */
 async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoCounts, "admin" | "configHealth">>> {
-    const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs, stuckProblems] = await Promise.all([
+    const [membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenEmails, programsMisconfig, openPaymentExceptions, boardSettings, unhealthyCronJobs, stuckProblems] = await Promise.all([
         prisma.orgMembershipProcess.count({
             where: { status: { in: BOARD_ACTIONABLE_MEMBERSHIP } },
         }),
@@ -532,17 +531,11 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
             where: { status: "PENDING_BOARD_REVIEW", trustedAdult: { household: { archivedAt: null } } },
         }),
         countHouseholdsMissingValidContact(),
-        // Households nobody has claimed via Google sign-in yet: either a lead has an
-        // email to chase but no lead has signed in, OR the household has no lead at
-        // all (broken). Shared predicate with /api/membership-audit/unclaimed-households
+        // Households nobody has claimed via Google sign-in yet: a lead has an
+        // email to chase but no lead has signed in. Shared predicate with /api/membership-audit/unclaimed-households
         // so the badge count and the list can't diverge.
         prisma.household.count({
-            where: UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE,
-        }),
-        // "Broken" households: members, none of them a lead. Mirrors
-        // /api/admin/broken-households.
-        prisma.household.count({
-            where: BROKEN_HOUSEHOLD_WHERE,
+            where: UNCLAIMED_HOUSEHOLD_WHERE,
         }),
         // People Resend has reported as undeliverable (bounce/complaint), not since
         // cleared by a later delivery. See Person.emailUndeliverableAt / webhooks/resend.
@@ -575,7 +568,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         (boardSettings?.orgMembershipYearBoundary ? 0 : 1) +
         membershipFeesUnset(boardSettings);
     return {
-        admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
+        admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
         // Env-var/deploy gaps and unset Settings → Email addresses and From (presence checks), cron sweeps that
         // stopped running or stopped working, and Problems stuck more than a day all fold into the
         // single red System Status pill.

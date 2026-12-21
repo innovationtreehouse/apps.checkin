@@ -179,7 +179,6 @@ export const PAGES: PageEntry[] = [
   { href: '/membership-audit', label: 'Membership Audit', section: 'Membership Audit', visible: MEMBERSHIP_AUDIT.visible },
   { href: '/membership-audit/emergency-contacts', label: 'Missing Emergency Contacts', section: 'Membership Audit', visible: MEMBERSHIP_AUDIT.visible },
   { href: '/membership-audit/unclaimed', label: 'Unclaimed Accounts', section: 'Membership Audit', visible: MEMBERSHIP_AUDIT.visible },
-  { href: '/membership-audit/broken', label: 'Broken Households', section: 'Membership Audit', keywords: 'lead leadless no lead unclaimed', visible: MEMBERSHIP_AUDIT.visible },
   { href: '/membership-audit/compliance', label: 'Membership Compliance', section: 'Membership Audit', keywords: 'violations background check revoked denied stale follow-up', visible: MEMBERSHIP_AUDIT.visible },
   { href: '/membership-audit/bg-attestations', label: 'BG Attestations', section: 'Membership Audit', keywords: 'background check attestation reviewer signed off who approved', visible: MEMBERSHIP_AUDIT.visible },
   { href: '/membership-audit/turning-18', label: 'Students 18+', section: 'Membership Audit', keywords: 'age 18 adult turning eighteen agreement member year sept 1 september', visible: MEMBERSHIP_AUDIT.visible },

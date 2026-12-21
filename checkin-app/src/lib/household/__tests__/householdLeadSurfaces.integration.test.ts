@@ -2,12 +2,10 @@
  * @jest-environment node
  */
 /**
- * The "needs a lead" surfaces share lib/household/filters.ts: the broken-households
- * list, the membership-audit unclaimed list, and their nav badges. A household with
- * no members has nobody to promote, so it is not broken; the safety contact sheet
- * skips it too. Each list is asserted against its own badge count so they can't diverge.
+ * The unclaimed surfaces share lib/household/filters.ts: the membership-audit
+ * unclaimed list and its nav badge. A household with no members is skipped by the
+ * safety contact sheet. Each list is asserted against its own badge count so they can't diverge.
  */
-import { GET as BROKEN_GET } from '@/app/api/admin/broken-households/route';
 import { GET as UNCLAIMED_GET } from '@/app/api/membership-audit/unclaimed-households/route';
 import { GET as CONTACTS_GET } from '@/app/api/safety/emergency-contacts/route';
 import { GET as TODO_GET } from '@/app/api/nav/todo-counts/route';
@@ -76,28 +74,12 @@ describe('household lead surfaces', () => {
 
     afterAll(cleanup);
 
-    it('GET /api/admin/broken-households lists the broken household, not the empty one', async () => {
-        const { households } = await json(await BROKEN_GET(req()));
-        const ids = households.map((h: { id: number }) => h.id);
-        expect(ids).toContain(brokenHh);
-        expect(ids).not.toContain(emptyHh);
-        expect(ids).not.toContain(keeperHh);
-
-        const broken = households.find((h: { id: number }) => h.id === brokenHh);
-        expect(broken.members.map((m: { name: string }) => m.name)).toEqual([`Live ${TAG}`]);
-    });
-
-    it('GET /api/membership-audit/unclaimed-households lists the broken household, not the empty one', async () => {
+    it('GET /api/membership-audit/unclaimed-households skips the leadless and the empty household', async () => {
         const { households } = await json(await UNCLAIMED_GET(req()));
         const ids = households.map((h: { id: number }) => h.id);
-        expect(ids).toContain(brokenHh);
+        expect(ids).not.toContain(brokenHh);
         expect(ids).not.toContain(emptyHh);
         expect(ids).not.toContain(keeperHh);
-
-        const broken = households.find((h: { id: number }) => h.id === brokenHh);
-        expect(broken.members).toEqual([
-            { id: expect.any(Number), name: `Live ${TAG}`, email: `live-${TAG}@example.com` },
-        ]);
     });
 
     it('GET /api/safety/emergency-contacts skips the empty household', async () => {
@@ -113,10 +95,8 @@ describe('household lead surfaces', () => {
 
     it('nav badges match their lists (shared predicate, no drift)', async () => {
         const { admin } = await json(await TODO_GET(req()));
-        const broken = await json(await BROKEN_GET(req()));
         const unclaimed = await json(await UNCLAIMED_GET(req()));
 
-        expect(admin.brokenHouseholds).toBe(broken.households.length);
         expect(admin.unclaimedHouseholds).toBe(unclaimed.households.length);
     });
 });

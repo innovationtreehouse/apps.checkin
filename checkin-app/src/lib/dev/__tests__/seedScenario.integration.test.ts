@@ -3,7 +3,7 @@ import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { seedBaseline } from "@/lib/dev/seed-helpers";
 import { seedScenario } from "@/lib/dev/seedScenario";
 import { seedStates } from "@/lib/dev/seedStates";
-import { BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
+import { LEADLESS_HOUSEHOLD_WHERE } from "@/lib/household/brokenCheck";
 
 /**
  * The dashboard reset's scenario and states seeds against Postgres: each runs through the app's own
@@ -49,7 +49,7 @@ describe("dev scenario and states seeds (integration)", () => {
     });
 
     it("leaves no household with members but no lead", async () => {
-        expect(await prisma.household.count({ where: BROKEN_HOUSEHOLD_WHERE })).toBe(0);
+        expect(await prisma.household.count({ where: LEADLESS_HOUSEHOLD_WHERE })).toBe(0);
     });
 
     it("a second run adds nothing", async () => {
