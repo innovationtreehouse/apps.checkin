@@ -37,6 +37,9 @@ const OwnAddSchema = z.object({ address: z.string() });
 
 export const NO_CLAIM = "Nobody is waiting for this address to be confirmed as theirs.";
 
+/** The most addresses a person's own adds may have waiting for finance at once. */
+export const MAX_WAITING_OWN = 5;
+
 const ADD_REFUSALS = {
   mailbox: "That is the receipt mailbox's own address.",
   sign_in: "That address is already a sign-in address.",
@@ -116,6 +119,9 @@ export async function addOwnMailAlias(personId: number, input: unknown) {
   if (!isValidEmail(address)) throw badRequest("Invalid email format");
   const person = await prisma.person.findUnique({ where: { id: personId }, select: { id: true, email: true } });
   if (!person) throw notFound("Person not found");
+  // ponytail: counted before the insert's lock, so two concurrent adds can pass a full count by one.
+  const waiting = await prisma.personMailAlias.count({ where: { personId, addedById: personId, approvedAt: null } });
+  if (waiting >= MAX_WAITING_OWN) throw new ApiResponseError(409, `You already have ${MAX_WAITING_OWN} addresses waiting for finance. Remove one, or wait until finance confirms one.`);
   const id = await insertAlias(personId, person, address);
   return prisma.personMailAlias.findUniqueOrThrow({ where: { id }, select: OWN_FIELDS });
 }
@@ -152,7 +158,7 @@ async function addRefusal(
   const mailbox = process.env.RECEIPT_MAILBOX_ADDRESS;
   if (mailbox && canonicalizeEmail(mailbox) === canonicalKey) return "mailbox";
   if (person.email?.toLowerCase() === address) return "sign_in";
-  // ponytail: scans every email, as canonical keys are not stored on Person; a rare finance action.
+  // ponytail: scans every email, as canonical keys are not stored on Person; adds are rare, and a person's own are capped at MAX_WAITING_OWN waiting.
   const people = await tx.person.findMany({ where: { email: { not: null }, id: { not: person.id } }, select: { email: true } });
   if (people.some((p) => p.email && canonicalizeEmail(p.email) === canonicalKey)) return "sign_in";
   const aliases = await tx.personMailAlias.findMany({ where: { canonicalKey }, select: { personId: true, address: true } });

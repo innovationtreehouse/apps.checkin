@@ -186,7 +186,11 @@ describeDb("finance mail queue", () => {
     const CLAIMED = "pat.work@elsewhere.test";
     const claimant: NonNullable<ReceiptPeople["mailClaimant"]> = async (address) => (address === CLAIMED ? { personId: ALICE.id, email: "alice@example.org" } : null);
     const bind = (extra: Partial<ReceiptPeople>) => {
-      configure({ ocr: okOcr(), people: { ...people, mailClaimant: claimant, ...extra } });
+      configure({
+        ocr: okOcr(),
+        people: { ...people, mailClaimant: claimant, ...extra },
+        households: { householdOf: async (ids) => (ids.includes(FINANCE.id) ? [FINANCE.id, BOB.id] : []) },
+      });
       actAs(FINANCE);
     };
 

@@ -8,7 +8,7 @@ import { SELF_GRANT_REFUSAL_TABLE } from "@/lib/membership/selfGrantGuard";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 import { configureRuntime } from "../configure";
-import { MAIL_ALIAS_REFUSAL_TABLE, NO_CLAIM, addMailAlias, addOwnMailAlias, approveMailAlias, dropMailClaim, listMailClaims, listOwnMailAliases, mailClaimant, rememberMailAlias, removeMailAlias, removeOwnMailAlias } from "../mailAliases";
+import { MAIL_ALIAS_REFUSAL_TABLE, MAX_WAITING_OWN, NO_CLAIM, addMailAlias, addOwnMailAlias, approveMailAlias, dropMailClaim, listMailClaims, listOwnMailAliases, mailClaimant, rememberMailAlias, removeMailAlias, removeOwnMailAlias } from "../mailAliases";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("@aws-sdk/client-lambda", () => ({ LambdaClient: jest.fn(), InvokeCommand: jest.fn() }));
@@ -212,6 +212,14 @@ describe("mail aliases", () => {
             await add("taken@example.com", other.email ?? "");
             await expect(addOwnMailAlias(pat.id, { address: "taken@example.com" })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("alias") });
             await expect(addOwnMailAlias(pat.id, { address: "not an email" })).rejects.toMatchObject({ status: 400 });
+        });
+
+        it("refuses an add past the cap on waiting addresses, and allows one once a waiting one goes", async () => {
+            const own = [];
+            for (let i = 0; i < MAX_WAITING_OWN; i++) own.push(await addOwnMailAlias(pat.id, { address: `pat.cap${i}@example.com` }));
+            await expect(addOwnMailAlias(pat.id, { address: "pat.over@example.com" })).rejects.toMatchObject({ status: 409 });
+            await removeOwnMailAlias(pat.id, own[0].id);
+            await expect(addOwnMailAlias(pat.id, { address: "pat.over@example.com" })).resolves.toMatchObject({ address: "pat.over@example.com" });
         });
 
         it("does not count an address finance added as a claim", async () => {
