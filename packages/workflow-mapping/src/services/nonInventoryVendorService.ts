@@ -19,7 +19,7 @@ export interface NonInventoryVendorRow {
 export async function isNonInventoryVendor(orgId: string, vendorName: string | null): Promise<boolean> {
   const vendorKey = vendorName ? vendorKeyOf(vendorName) : "";
   if (!vendorKey) return false;
-  return (await db.workflowNonInventoryVendor.count({ where: { orgId, vendorKey } })) > 0;
+  return (await db.nonInventoryVendor.count({ where: { orgId, vendorKey } })) > 0;
 }
 
 /** Marks every line of one editable receipt non-inventory, then sends the receipt on. */
@@ -52,7 +52,7 @@ async function markReceiptLines(receipt: { id: number; orgId: string; state: str
 export const nonInventoryVendorService = {
   async list(): Promise<NonInventoryVendorRow[]> {
     await requireActor();
-    return db.workflowNonInventoryVendor.findMany({
+    return db.nonInventoryVendor.findMany({
       where: { orgId: await getOrgId() },
       select: { id: true, vendorName: true, addedByName: true, createdAt: true },
       orderBy: { vendorName: "asc" },
@@ -76,7 +76,7 @@ export const nonInventoryVendorService = {
 
     try {
       await db.$transaction(async (tx) => {
-        await tx.workflowNonInventoryVendor.create({
+        await tx.nonInventoryVendor.create({
           data: { orgId: received.orgId, vendorName, vendorKey, addedByUserId: actor.id, addedByName: actor.name },
         });
         await insertAuditEvent(tx, {
@@ -104,10 +104,10 @@ export const nonInventoryVendorService = {
   async remove(id: number): Promise<void> {
     const actor = await requireActor();
     const orgId = await getOrgId();
-    const row = await db.workflowNonInventoryVendor.findUnique({ where: { id } });
+    const row = await db.nonInventoryVendor.findUnique({ where: { id } });
     if (!row || row.orgId !== orgId) throw httpError(404, "Not found");
     await db.$transaction(async (tx) => {
-      await tx.workflowNonInventoryVendor.delete({ where: { id } });
+      await tx.nonInventoryVendor.delete({ where: { id } });
       await insertAuditEvent(tx, {
         orgId,
         actorUserId: actor.id,

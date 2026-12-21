@@ -58,7 +58,7 @@ export const classifications = {
         details: 'internal',
         createdAt: 'public',
     },
-    WorkflowNonInventoryVendor: {
+    NonInventoryVendor: {
         id: 'public',
         orgId: 'internal',
         vendorName: 'internal',
@@ -82,7 +82,7 @@ export const relations = {
     },
     WorkflowAuditLog: {
     },
-    WorkflowNonInventoryVendor: {
+    NonInventoryVendor: {
     },
 } as const;
 

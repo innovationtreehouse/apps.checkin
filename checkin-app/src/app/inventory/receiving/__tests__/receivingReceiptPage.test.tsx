@@ -41,7 +41,8 @@ let mockCatalogLists: Record<string, { data: unknown[] | null; error: string | n
 jest.mock("@checkin/workflow-mapping/components/api", () => ({
   ...jest.requireActual("@checkin/workflow-mapping/components/api"),
   api: (...args: unknown[]) => mockApi(...args),
-  useLoad: (path: string) => mockCatalogLists[path]
+  useLoad: (path: string | null) => path === null ? { data: null, error: null, reload: jest.fn() }
+    : mockCatalogLists[path]
     ? { ...mockCatalogLists[path], reload: jest.fn() }
     : { data: path === "/receipts/7" ? detail : path.startsWith("/audit-log") ? auditRows : [], error: null, reload: jest.fn() },
 }));
@@ -819,6 +820,16 @@ describe("This vendor is non-inventory", () => {
     expect(mockApi).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "List vendor" }));
     await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/receipts/7/non-inventory-vendor", { method: "POST" }));
+  });
+
+  it("says how many other waiting receipts from the vendor it changes, matching on the reduced name", () => {
+    mockCatalogLists["/receipts?state=pending_review"] = {
+      data: [{ id: 7, vendorName: "Acme Supply" }, { id: 8, vendorName: "ACME SUPPLY, INC." }, { id: 9, vendorName: "Acme Supply Co" }, { id: 10, vendorName: "Other Store" }],
+      error: null,
+    };
+    wrap();
+    fireEvent.click(button()!);
+    expect(screen.getByText(/Every line on this receipt and 2 other waiting receipts from this vendor is marked non-inventory, replacing any part match/)).toBeInTheDocument();
   });
 
   it("Cancel sends nothing", () => {

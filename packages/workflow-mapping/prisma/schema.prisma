@@ -160,7 +160,7 @@ model WorkflowAuditLog {
 
 // A vendor whose receipts are never inventory: every line arrives marked non-inventory and the
 // receipt skips receiving. vendorKey is vendorKeyOf(vendorName), the form receipts match on.
-model WorkflowNonInventoryVendor {
+model NonInventoryVendor {
   /// @sensitivity:public
   id            Int      @id @default(autoincrement())
   /// @sensitivity:internal

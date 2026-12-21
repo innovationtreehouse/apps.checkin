@@ -32,7 +32,7 @@ describeDb("listing a vendor from a receipt", () => {
 
     await nonInventoryVendorService.markFromReceipt(r.id);
 
-    const rows = await db.workflowNonInventoryVendor.findMany();
+    const rows = await db.nonInventoryVendor.findMany();
     expect(rows).toEqual([expect.objectContaining({ orgId: TEST_ORG_ID, vendorName: "Duke Energy, Inc.", vendorKey: "duke energy", addedByUserId: MANAGER.id, addedByName: MANAGER.name })]);
     for (const id of [r.id, sameVendor.id]) {
       expect(await statuses(id)).toEqual(["non_inventory", "non_inventory"]);
@@ -63,7 +63,7 @@ describeDb("listing a vendor from a receipt", () => {
     const second = await waiting("Duke Energy, Inc.");
     await db.receivedReceiptLineStatus.updateMany({ where: { receivedReceiptId: second.id }, data: { recognitionStatus: "unrecognized" } });
     await nonInventoryVendorService.markFromReceipt(second.id);
-    expect(await db.workflowNonInventoryVendor.findMany()).toEqual([expect.objectContaining({ vendorName: "Duke Energy", addedByUserId: MANAGER.id })]);
+    expect(await db.nonInventoryVendor.findMany()).toEqual([expect.objectContaining({ vendorName: "Duke Energy", addedByUserId: MANAGER.id })]);
     expect(await statuses(second.id)).toEqual(["non_inventory", "non_inventory"]);
   });
 
@@ -72,7 +72,7 @@ describeDb("listing a vendor from a receipt", () => {
     await expect(nonInventoryVendorService.markFromReceipt(nameless.id)).rejects.toMatchObject({ status: 422 });
     const resolved = await makeReceipt({ state: "resolved", vendorName: "Duke Energy" });
     await expect(nonInventoryVendorService.markFromReceipt(resolved.id)).rejects.toMatchObject({ status: 409 });
-    expect(await db.workflowNonInventoryVendor.count()).toBe(0);
+    expect(await db.nonInventoryVendor.count()).toBe(0);
   });
 
   it("never touches another org's receipts", async () => {
@@ -119,7 +119,7 @@ describeDb("a listed vendor's receipt arriving", () => {
   });
 
   it("another org's listing does not apply", async () => {
-    await db.workflowNonInventoryVendor.create({ data: { orgId: OTHER_ORG_ID, vendorName: "Duke Energy", vendorKey: "duke energy", addedByUserId: 1 } });
+    await db.nonInventoryVendor.create({ data: { orgId: OTHER_ORG_ID, vendorName: "Duke Energy", vendorKey: "duke energy", addedByUserId: 1 } });
     const res = await ingestReceipt(buildReceiptPayload({ vendorName: "Duke Energy" }));
     expect(res.state).toBe("pending_review");
   });
@@ -127,7 +127,7 @@ describeDb("a listed vendor's receipt arriving", () => {
 
 describeDb("the vendor list", () => {
   it("lists the org's vendors by name, without the key or org", async () => {
-    await db.workflowNonInventoryVendor.createMany({
+    await db.nonInventoryVendor.createMany({
       data: [
         { orgId: TEST_ORG_ID, vendorName: "Water Co", vendorKey: "water", addedByUserId: 1, addedByName: "Pat" },
         { orgId: TEST_ORG_ID, vendorName: "Duke Energy", vendorKey: "duke energy", addedByUserId: 1, addedByName: "Pat" },
@@ -140,8 +140,8 @@ describeDb("the vendor list", () => {
   });
 
   it("removing another org's vendor is a 404 and leaves it listed", async () => {
-    const theirs = await db.workflowNonInventoryVendor.create({ data: { orgId: OTHER_ORG_ID, vendorName: "Gas Co", vendorKey: "gas", addedByUserId: 1 } });
+    const theirs = await db.nonInventoryVendor.create({ data: { orgId: OTHER_ORG_ID, vendorName: "Gas Co", vendorKey: "gas", addedByUserId: 1 } });
     await expect(nonInventoryVendorService.remove(theirs.id)).rejects.toMatchObject({ status: 404 });
-    expect(await db.workflowNonInventoryVendor.count()).toBe(1);
+    expect(await db.nonInventoryVendor.count()).toBe(1);
   });
 });

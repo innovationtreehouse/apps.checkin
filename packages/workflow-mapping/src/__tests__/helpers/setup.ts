@@ -60,7 +60,7 @@ export async function clearAll(): Promise<void> {
   await db.receivedReceipt.deleteMany({});
   await db.workflowFailedOrgEvent.deleteMany({});
   await db.workflowAppliedOrgEvent.deleteMany({});
-  await db.workflowNonInventoryVendor.deleteMany({});
+  await db.nonInventoryVendor.deleteMany({});
 }
 
 let seq = 0;
