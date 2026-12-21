@@ -273,6 +273,77 @@ describe("ToolManagementPanel", () => {
     );
   });
 
+  describe("a level holder whose household is not active", () => {
+    const optionLabels = () => screen.queryAllByRole("option", { hidden: true }).map(o => o.textContent);
+
+    async function openTableSaw(level: string, orgMembers: object | null = { orgMembers: MEMBERS }) {
+      setSession({ id: 1, isBoardMember: true });
+      const fetchMock = mockFetchJson({
+        "/api/shop/certifications?toolId=1": [
+          { personId: 10, toolId: 1, level: "BASIC", person: { id: 10, name: "Alice" } },
+          { personId: 20, toolId: 1, level, person: { id: 20, name: "Carol" } },
+        ],
+        "/api/shop/certifications": { success: true },
+        "/api/shop/tools": [TABLE_SAW],
+        ...(orgMembers && { "/api/shop/org-members": orgMembers }),
+      });
+      renderWithProviders(<ToolManagementPanel />);
+      fireEvent.click(await screen.findByText("Table Saw"));
+      return { fetchMock, personInput: await screen.findByPlaceholderText("-- Person --") };
+    }
+
+    it("is listed, marked, and can be lowered; the confirmation names the level", async () => {
+      const { fetchMock, personInput } = await openTableSaw("MAY_CERTIFY_OTHERS");
+      pickOption(personInput, "Carol (household not active)");
+      pickOption(screen.getByLabelText("Level", { selector: "input" }), "DoF");
+      fireEvent.click(screen.getByRole("button", { name: "Grant" }));
+
+      expect(await screen.findByText("DoF", { selector: "strong" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith("/api/shop/certifications", expect.objectContaining({
+          method: "POST", body: JSON.stringify({ toolId: 1, personId: 20, level: "DOF" }),
+        })),
+      );
+    });
+
+    it("is offered only lower levels", async () => {
+      const { personInput } = await openTableSaw("DOF");
+      pickOption(personInput, "Carol (household not active)");
+      expect(optionLabels()).toEqual(expect.arrayContaining(["Basic", "Certified"]));
+      expect(optionLabels()).not.toEqual(expect.arrayContaining(["DoF"]));
+      expect(optionLabels()).not.toEqual(expect.arrayContaining(["Instructor"]));
+      expect(optionLabels()).not.toEqual(expect.arrayContaining(["Certifier"]));
+    });
+
+    it("needs a level picked when the default level is not lower than the one held", async () => {
+      const { personInput } = await openTableSaw("CERTIFIED");
+      pickOption(personInput, "Carol (household not active)");
+      expect(screen.getByRole("button", { name: "Grant" })).toBeDisabled();
+      pickOption(screen.getByLabelText("Level", { selector: "input" }), "Basic");
+      expect(screen.getByRole("button", { name: "Grant" })).toBeEnabled();
+    });
+
+    it("has nothing to grant at the lowest level", async () => {
+      const { personInput } = await openTableSaw("BASIC");
+      pickOption(personInput, "Carol (household not active)");
+      expect(screen.getByPlaceholderText("No lower level")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Grant" })).toBeDisabled();
+    });
+
+    it("is the only addition: active members are unmarked and nobody without a level is added", async () => {
+      const { personInput } = await openTableSaw("DOF");
+      fireEvent.click(personInput);
+      expect(optionLabels().filter(l => /Alice|Bob|Carol|household/.test(l ?? ""))).toEqual(["Alice", "Bob", "Carol (household not active)"]);
+    });
+
+    it("marks nobody when the active-member list failed to load", async () => {
+      const { personInput } = await openTableSaw("DOF", null);
+      fireEvent.click(personInput);
+      expect(optionLabels().filter(l => l?.includes("household"))).toEqual([]);
+    });
+  });
+
   it("GrantForm: Cancel in the confirm modal closes it without submitting", async () => {
     setSession({ id: 1, isSysadmin: true });
     const fetchMock = mockFetchJson({
