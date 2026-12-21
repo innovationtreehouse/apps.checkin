@@ -23,7 +23,7 @@ let acting: Actor | null = null;
 async function actAs(prisma: Db, email: string): Promise<Actor> {
     const p = await prisma.person.findUniqueOrThrow({
         where: { email },
-        select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, isBoardMember: true, roles: { select: { role: true } } },
+        select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, isBoardMember: true, roles: { select: { role: true } } },
     });
     const { given, surname } = parsePersonName(p.name);
     const roles = new Set(p.roles.map((r) => r.role));

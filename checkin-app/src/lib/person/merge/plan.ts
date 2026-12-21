@@ -20,11 +20,11 @@ export const IDENTITY_CHOICE_KEY = 'identity';
 const VALID_CHOICE_KEYS: readonly string[] = [...CONFLICT_FIELDS, IDENTITY_CHOICE_KEY];
 
 /** The Person fields the keeper-update decisions read. */
-export type MergeFields = Pick<Person, "name" | "phone" | "dateOfBirth" | "isDeclaredAdult" | "image" | "email" | "googleId" | "emailVerified" | "lastBackgroundCheck" | "lastWaiverSign">
+export type MergeFields = Pick<Person, "name" | "phone" | "dateOfBirth" | "isDeclaredAdult" | "ageToCome" | "image" | "email" | "googleId" | "emailVerified" | "lastBackgroundCheck" | "lastWaiverSign">
     & Partial<Pick<Person, "emailUndeliverableAt">>;
 export type FieldChoices = Partial<Record<string, 'keep' | 'merge'>>;
 /** The keeper's columns a merge writes. */
-export type KeeperUpdate = Partial<Pick<Person, "name" | "phone" | "dateOfBirth" | "isDeclaredAdult" | "image" | "email" | "googleId" | "emailVerified" | "emailUndeliverableAt" | "lastBackgroundCheck" | "lastWaiverSign">>;
+export type KeeperUpdate = Partial<Pick<Person, "name" | "phone" | "dateOfBirth" | "isDeclaredAdult" | "ageToCome" | "image" | "email" | "googleId" | "emailVerified" | "emailUndeliverableAt" | "lastBackgroundCheck" | "lastWaiverSign">>;
 export type Collision = { type: string; message: string };
 export type MergeRefusal = { status: 400 | 403 | 404 | 409; error: string; code?: string; collisions?: Collision[] };
 
@@ -95,6 +95,7 @@ export function personPreImage(p: Person) {
         name: p.name,
         dateOfBirth: p.dateOfBirth,
         isDeclaredAdult: p.isDeclaredAdult,
+        ageToCome: p.ageToCome,
         image: p.image,
         lastWaiverSign: p.lastWaiverSign,
         lastBackgroundCheck: p.lastBackgroundCheck,
@@ -142,7 +143,7 @@ export function roleMirrors(held: Set<PersonRoleKind>): Record<string, boolean> 
 
 /**
  * Build the keeper's `person.update` data from: single-sided auto-backfill,
- * radio-resolved true conflicts (name/phone/dateOfBirth), the over-25 mark that
+ * radio-resolved true conflicts (name/phone/dateOfBirth), the over-25 mark or age to come that
  * stands in for a missing date of birth, the login identity
  * resolved as ONE unit (email + googleId + emailVerified), and the newer-date
  * auto-pick for the two compliance dates (never a radio).
@@ -169,6 +170,9 @@ export function resolveKeeperUpdate(keep: MergeFields, merge: MergeFields, choic
     const hasDob = !isEmpty(data.dateOfBirth ?? keep.dateOfBirth);
     const over25 = !hasDob && (keep.isDeclaredAdult || merge.isDeclaredAdult);
     if (over25 !== keep.isDeclaredAdult) data.isDeclaredAdult = over25;
+    // An age on file is the age that was owed; with none, the recorded age group carries over.
+    const ageToCome = hasDob || over25 ? null : (keep.ageToCome ?? merge.ageToCome);
+    if (ageToCome !== keep.ageToCome) data.ageToCome = ageToCome;
 
     // Login identity — email/googleId/emailVerified are minted together at
     // sign-in, so they move together or not at all. A record holds only one of

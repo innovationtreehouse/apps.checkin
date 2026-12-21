@@ -400,7 +400,7 @@ describe('naming a youth', () => {
 
     test('reads the person only in a live household', async () => {
         await expect(setBucketOwner(5, 7, 3)).rejects.toMatchObject(refused);
-        expect(tx.person.findFirst).toHaveBeenCalledWith({ where: { id: 3, household: { archivedAt: null } }, select: { dateOfBirth: true } });
+        expect(tx.person.findFirst).toHaveBeenCalledWith({ where: { id: 3, household: { archivedAt: null } }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     });
 
     test('still removes a youth already named', async () => {

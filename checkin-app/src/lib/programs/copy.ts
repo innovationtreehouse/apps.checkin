@@ -50,7 +50,7 @@ export async function loadCopySource(programId: number): Promise<CopySource | nu
             id: true,
             announceOnOpen: true,
             volunteers: {
-                select: { personId: true, isCore: true, person: { select: { householdId: true, dateOfBirth: true, isDeclaredAdult: true } } },
+                select: { personId: true, isCore: true, person: { select: { householdId: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } } },
                 orderBy: { personId: "asc" },
             },
         },

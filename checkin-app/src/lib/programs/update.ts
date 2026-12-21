@@ -676,7 +676,7 @@ async function flagEnrollmentsNoLongerFitting(tx: TxClient, before: Program, aft
     const rule = (p: Program) => ({ minAge: p.minAge, maxAge: p.maxAge, asOf: p.startAt });
     const enrolled = await tx.programParticipant.findMany({
         where: { programId: after.id, ...ENROLLED_PARTICIPANT },
-        select: { status: true, person: { select: { name: true, dateOfBirth: true, isDeclaredAdult: true } } },
+        select: { status: true, person: { select: { name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } } },
     });
     const misfits = enrolled.flatMap(({ status, person }) => {
         const now = checkProgramAge(person, rule(after));

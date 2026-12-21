@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useDisclosure } from '@mantine/hooks';
 import { errorMessage, HttpError, invalidateLoads, showError, showSuccess } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
-import { checkProgramAge } from '@/lib/programAge';
+import { type AgeFacts, checkProgramAge } from '@/lib/programAge';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { aggregateEnrollOutcomes, buildShopifyCheckoutUrl, findRepeatPayments, type EnrollOutcome, type RepeatPayment } from './enroll';
 import { checkoutVariantId } from '@/lib/programs/variants';
@@ -54,7 +54,7 @@ export type ProgramDetail = {
   viewerAdministers?: boolean;
 };
 
-type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean; isHouseholdLead?: boolean };
+type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean; ageToCome?: AgeFacts['ageToCome']; isHouseholdLead?: boolean };
 type HouseholdAnswer = { household: { householdMembers?: HouseholdMember[] } | null };
 type CheckoutPlan = { enrolledIds: number[]; variantId: string; storeDomain: string | undefined; mockPay: boolean };
 /** Who was refused and why, and the checkout for the rest (null when nobody was accepted). */
@@ -130,7 +130,7 @@ export function useProgramEnrollment(id: string) {
     if (member.id !== viewer?.id && !viewerIsLead) return { reason: 'lead', label: 'A household lead must enroll them' };
     // Same eligibility rule as the enroll route: a declared over-25 adult clears
     // a youth minimum like "16 and up" without a DOB on file.
-    const check = checkProgramAge(member, { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt ?? today() });
+    const check = checkProgramAge({ ...member, ageToCome: member.ageToCome }, { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt ?? today() });
     if (!check.ok) return { reason: check.reason, label: check.label };
     // An unverifiable age keeps the 'dob' reason so the row still routes into the
     // intake panel, where a DOB or "over 25" can be set.

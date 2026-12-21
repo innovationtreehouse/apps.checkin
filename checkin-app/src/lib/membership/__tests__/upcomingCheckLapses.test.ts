@@ -8,7 +8,7 @@ import { checkLapseDay, inLapseWarningWindow, nextYearStart, upcomingCheckLapses
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const BOUNDARY = day("2000-09-01");
 const SETTINGS = { orgMembershipYearBoundary: BOUNDARY, bgRecheckMonths: 24 };
-const adult = (lastBackgroundCheck: Date | null) => ({ dateOfBirth: day("1980-01-01"), isDeclaredAdult: false, lastBackgroundCheck });
+const adult = (lastBackgroundCheck: Date | null) => ({ dateOfBirth: day("1980-01-01"), isDeclaredAdult: false, ageToCome: null, lastBackgroundCheck });
 const findPeople = jest.fn();
 const db = { person: { findMany: findPeople } } as unknown as DbClient;
 
@@ -65,8 +65,8 @@ describe("checkLapseDay", () => {
 
     it("is null for someone with no check, a minor, or an unknown age", () => {
         expect(checkLapseDay(adult(null), today, next, 24)).toBeNull();
-        expect(checkLapseDay({ dateOfBirth: day("2015-01-01"), isDeclaredAdult: false, lastBackgroundCheck: day("2025-07-10") }, today, next, 24)).toBeNull();
-        expect(checkLapseDay({ dateOfBirth: null, isDeclaredAdult: false, lastBackgroundCheck: day("2025-07-10") }, today, next, 24)).toBeNull();
+        expect(checkLapseDay({ dateOfBirth: day("2015-01-01"), isDeclaredAdult: false, ageToCome: null, lastBackgroundCheck: day("2025-07-10") }, today, next, 24)).toBeNull();
+        expect(checkLapseDay({ dateOfBirth: null, isDeclaredAdult: false, ageToCome: null, lastBackgroundCheck: day("2025-07-10") }, today, next, 24)).toBeNull();
     });
 });
 

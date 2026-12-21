@@ -22,7 +22,7 @@ import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
 import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positionCheck";
 import { personActor } from "@/lib/auditActor";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
@@ -74,6 +74,8 @@ export const GET = handler('GET /api/roles', async () => {
             email: true,
             name: true,
             dateOfBirth: true,
+            isDeclaredAdult: true,
+            ageToCome: true,
             roles: { select: { role: true } },
             // NOT one of the ROLE_FLAGS — a plain column exposed alongside them
             // (sysadmin-only settable; see the PATCH handler below).
@@ -85,10 +87,10 @@ export const GET = handler('GET /api/roles', async () => {
     const today = await orgToday();
     // Don't leak dob (PII); expose only a youth flag for filtering. isOperations has
     // no column, so every flag is derived through the one `roles` relation.
-    const people = rows.map(({ dateOfBirth, roles, ...p }) => ({
+    const people = rows.map(({ dateOfBirth, isDeclaredAdult, ageToCome, roles, ...p }) => ({
         ...p,
         ...rolesToFlags(roles),
-        isYouth: isYouth(dateOfBirth, today),
+        isYouth: isYouthPerson({ dateOfBirth, isDeclaredAdult, ageToCome }, today),
         ...(kva.get(p.id) ?? { kvaSignedCurrent: false, kvaSignedAt: null, kvaOpenProcessId: null }),
     }));
     return { RoleHolder: people };

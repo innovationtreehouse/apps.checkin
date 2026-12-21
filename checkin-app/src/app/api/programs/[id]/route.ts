@@ -201,6 +201,7 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
                                       phone: true,
                                       dateOfBirth: true,
                                       isDeclaredAdult: true,
+                                      ageToCome: true,
                                       householdId: true,
                                       household: {
                                           select: {

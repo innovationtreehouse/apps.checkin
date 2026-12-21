@@ -146,7 +146,7 @@ describe('Per-adult background-check subjects', () => {
 
         const boundary = new Date(Date.now() + 86_400_000);
         const threshold = bgFreshThreshold(boundary, 12);
-        const [alex, sam] = await prisma.person.findMany({ where: { id: { in: [hh.alex, hh.sam] } }, orderBy: { id: 'asc' }, select: { dateOfBirth: true, isDeclaredAdult: true, lastBackgroundCheck: true } });
+        const [alex, sam] = await prisma.person.findMany({ where: { id: { in: [hh.alex, hh.sam] } }, orderBy: { id: 'asc' }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, lastBackgroundCheck: true } });
         expect(personBgVerdict(alex, boundary, threshold)).toBe('FRESH');
         // Naming Alex stamps Alex alone: Sam's own check is still missing.
         expect(personBgVerdict(sam, boundary, threshold)).toBe('NEEDED');

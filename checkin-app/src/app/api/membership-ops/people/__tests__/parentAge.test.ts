@@ -151,3 +151,59 @@ describe("POST /api/membership-ops/people — the audit row", () => {
         ]);
     });
 });
+
+describe("POST /api/membership-ops/people — an age to come", () => {
+    const board = { user: { id: 3, isBoardMember: true } };
+    const signIn = (session: unknown) => (getServerSession as jest.Mock).mockResolvedValue(session);
+    const joining = { name: "Kid", email: "kid@example.com", householdId: 70 };
+
+    beforeEach(() => {
+        tx.person.create.mockResolvedValue({ id: 500, householdId: 70, email: "kid@example.com", name: "Kid" });
+        (createInOwnHousehold as jest.Mock).mockResolvedValue({ id: 502, householdId: 72, email: "new.parent@example.com", name: "New Parent" });
+    });
+
+    it.each(["ADULT", "CHILD"])("lets a Board member record %s with no age", async (ageToCome) => {
+        signIn(board);
+        expect((await post({ ...joining, ageToCome })).status).toBe(200);
+        const { data } = tx.person.create.mock.calls[0][0];
+        expect(data).toMatchObject({ ageToCome });
+        expect(data.dateOfBirth ?? null).toBeNull();
+        expect(data.isDeclaredAdult ?? false).toBe(false);
+    });
+
+    it("records a new parent as an adult, and refuses them as a child", async () => {
+        signIn(board);
+        const refused = await post({ ...CHILD, parentAgeToCome: "CHILD" });
+        expect(refused.status).toBe(400);
+        expect((await refused.json()).fields).toEqual(["parentDob"]);
+        expect(createInOwnHousehold).not.toHaveBeenCalled();
+
+        expect((await post({ ...CHILD, parentAgeToCome: "ADULT" })).status).toBe(200);
+        expect(createInOwnHousehold).toHaveBeenCalledWith(tx, expect.objectContaining({ ageToCome: "ADULT" }));
+    });
+
+    it.each([
+        ["the person", { ...joining, ageToCome: "ADULT" }],
+        ["a new parent", { ...CHILD, parentAgeToCome: "ADULT" }],
+    ])("refuses it for %s from a sysadmin off the Board, creating nothing", async (_label, body) => {
+        const res = await post(body);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe(AGE_REQUIRED_REFUSAL);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("answers 400 to a child with neither a parent nor a household, auditing nothing", async () => {
+        signIn(board);
+        (createInOwnHousehold as jest.Mock).mockRejectedValueOnce(new HouseholdLeadYouthError(71, 501));
+        const res = await post({ name: "Kid", email: "kid@example.com", ageToCome: "CHILD" });
+        expect(res.status).toBe(400);
+        expect(createInOwnHousehold).toHaveBeenCalledWith(tx, expect.objectContaining({ ageToCome: "CHILD" }));
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it("lets an age given beside it win", async () => {
+        signIn(board);
+        expect((await post({ ...joining, dob: "2015-01-01", ageToCome: "ADULT" })).status).toBe(200);
+        expect(tx.person.create.mock.calls[0][0].data).toMatchObject({ dateOfBirth: new Date("2015-01-01"), ageToCome: null });
+    });
+});

@@ -35,6 +35,7 @@ function subject(id: number, overrides: Record<string, unknown> = {}) {
         image: null,
         dateOfBirth: null,
         isDeclaredAdult: false,
+        ageToCome: null,
         lastBackgroundCheck: null,
         lastWaiverSign: null,
         householdId: HOUSEHOLD_ID,

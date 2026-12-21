@@ -10,6 +10,7 @@ import { errorMessage, LoadError, showError, showSuccess } from '@checkin/compon
 import { useSeedForm } from '@/hooks/useSeedForm';
 import { api, useLoad } from '@/lib/api';
 import { isYouth } from '@/lib/time';
+import { type AgeFacts, isYouthPerson } from '@/lib/programAge';
 import { AGE_LEAD_ONLY_REFUSAL, mayDeclareAges } from '@/lib/person/adultDob';
 import { signInEmailHelp } from '@/lib/person/signInEmail';
 
@@ -22,6 +23,7 @@ interface Profile {
   phone: string | null;
   dateOfBirth: string | null;
   isDeclaredAdult: boolean | null;
+  ageToCome?: AgeFacts['ageToCome'];
 }
 
 export default function ProfilePage() {
@@ -99,7 +101,7 @@ export default function ProfilePage() {
 
   if (!data) return <PageLoader />;
 
-  const readOnly = isYouth(form.dob, today);
+  const readOnly = form.dob ? isYouth(form.dob, today) : isYouthPerson({ ...data.profile, ageToCome: data.profile.ageToCome }, today);
 
   return (
     <PageContainer>

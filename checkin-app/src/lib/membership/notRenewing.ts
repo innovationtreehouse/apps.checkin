@@ -5,7 +5,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { config } from "@/lib/config";
 import { personActor, type AuditActor } from "@/lib/auditActor";
 import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
-import { isYouth } from "@/lib/time";
+import { type AgeFacts, isYouthPerson } from "@/lib/programAge";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { RENEWAL_UNDERWAY, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import { liveMembershipYear, membershipYearLabel, renewalWindow } from "@/lib/programYear";
@@ -41,10 +41,10 @@ export function isNotRenewingRenewal(row: { kind: string; membershipYear: number
     return row.kind === "RENEWAL" && notRenewingYear !== null && row.membershipYear === notRenewingYear;
 }
 
-const LEAD_SELECT = { name: true, householdId: true, isHouseholdLead: true, dateOfBirth: true } as const;
+const LEAD_SELECT = { name: true, householdId: true, isHouseholdLead: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } as const;
 
-function refuseNonLead(person: { isHouseholdLead: boolean; dateOfBirth: Date | null } | null, today: Date): asserts person {
-    if (!person?.isHouseholdLead || isYouth(person.dateOfBirth, today)) {
+function refuseNonLead(person: ({ isHouseholdLead: boolean } & AgeFacts) | null, today: Date): asserts person {
+    if (!person?.isHouseholdLead || isYouthPerson(person, today)) {
         throw new NotRenewingError(403, "Only an adult household lead can say whether the household will renew.", "not_lead");
     }
 }

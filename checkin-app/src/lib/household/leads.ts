@@ -1,12 +1,11 @@
 import { type DbClient, type TxClient, withTx } from "@/lib/db-client";
 import { orgToday } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
-import { isYouth } from "@/lib/time";
 import { mayDeclareAges } from "@/lib/person/adultDob";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { closePersonAgreementOnLead } from "@/lib/membership/personAgreementTriggers";
-import { hasKnownAge } from "@/lib/programAge";
+import { isKnownAdult, isYouthPerson } from "@/lib/programAge";
 import { hasAdultLead } from "@/lib/household/adultLead";
 
 /**
@@ -60,7 +59,7 @@ export const leadMembersWhere = () => ({ isHouseholdLead: true }) as const;
 export const householdLeadsWhere = (householdId: number) =>
     ({ householdId, ...leadMembersWhere() }) as const;
 
-const LEAD_AGE_SELECT = { dateOfBirth: true, isDeclaredAdult: true } as const;
+const LEAD_AGE_SELECT = { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } as const;
 
 /** Whether this household has a lead known to be 18 or over ({@link hasAdultLead}). */
 export async function householdHasAdultLead(db: DbClient, householdId: number, today: Date): Promise<boolean> {
@@ -116,7 +115,7 @@ export class HouseholdLeadYouthError extends Error {
     }
 }
 
-/** Thrown by {@link addHouseholdLead} when the promotion target has no date of birth and no over-25 declaration. */
+/** Thrown by {@link addHouseholdLead} when nothing on file says the promotion target is an adult or a youth. */
 export class HouseholdLeadAgeUnknownError extends Error {
     constructor(public readonly householdId: number, public readonly personId: number) {
         super("Add this person's date of birth, or confirm they are over 25, before making them a household lead.");
@@ -163,7 +162,7 @@ async function addHouseholdLeadTx(
 
     const person = await tx.person.findUnique({
         where: { id: personId },
-        select: { isHouseholdLead: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true },
+        select: { isHouseholdLead: true, householdId: true, ...LEAD_AGE_SELECT },
     });
     // Invariant: isHouseholdLead means "lead of their OWN household". Flagging a
     // person whose householdId != the counted/locked household would silently
@@ -176,10 +175,11 @@ async function addHouseholdLeadTx(
     // Checked after the already-lead return: re-saving an existing lead promotes nobody.
     if (denied) throw new HouseholdLeadDeniedError(householdId, personId);
     // Youth exclusion (server-side; UI also filters).
-    if (person && isYouth(person.dateOfBirth, await orgToday(new Date(), tx))) {
+    const today = await orgToday(new Date(), tx);
+    if (person && isYouthPerson(person, today)) {
         throw new HouseholdLeadYouthError(householdId, personId);
     }
-    if (person && !founding && !hasKnownAge(person)) {
+    if (person && !founding && !isKnownAdult(person, today)) {
         throw new HouseholdLeadAgeUnknownError(householdId, personId);
     }
 
@@ -199,7 +199,7 @@ async function addHouseholdLeadTx(
  * Idempotent: if the participant is already a lead of the household this is a
  * no-op and does NOT count against the cap. Throws {@link HouseholdLeadLimitError}
  * when the household already has {@link MAX_HOUSEHOLD_LEADS} distinct leads, and
- * {@link HouseholdLeadAgeUnknownError} when the participant has no age on file.
+ * {@link HouseholdLeadAgeUnknownError} when the participant's age group is unknown.
  *
  * Pass the prisma singleton and the call runs in its own atomic transaction;
  * pass a transaction client (inside an existing `$transaction`) and the lock +

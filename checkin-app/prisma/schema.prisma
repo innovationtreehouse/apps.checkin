@@ -116,6 +116,12 @@ enum ScholarshipRequestKind {
   UNSURE
 }
 
+/// A person's age group while their exact age is owed.
+enum AgeToCome {
+  ADULT
+  CHILD
+}
+
 model Person {
   /// @sensitivity:public
   id            Int       @id @default(autoincrement())
@@ -149,6 +155,11 @@ model Person {
   /// Set when a lead marks a member as 25+ without recording a DoB, so the
   /// member shows as "Adult" instead of "Age Unavailable". @sensitivity:internal
   isDeclaredAdult      Boolean   @default(false)
+  /// What the Board or Operations recorded for a person whose age is still owed: 18 or over, or
+  /// under 18. A lead of the household gives the age at sign-in, which clears it. Read it only
+  /// through lib/programAge.ts; an age on file outranks it.
+  /// @sensitivity:personal
+  ageToCome            AgeToCome?
   /// @sensitivity:internal
   lastWaiverSign       DateTime?
   /// @sensitivity:internal

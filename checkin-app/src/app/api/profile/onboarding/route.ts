@@ -6,7 +6,7 @@ import { withAuth } from "@/lib/auth";
 import { upsertPrimaryContact, reconcileHouseholdConflicts, EmergencyContactError } from "@/lib/emergencyContacts/service";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { apiError } from "@/lib/api-response";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { ArchivedHouseholdError, lockHouseholdRows } from "@/lib/household/archiveGuard";
 
 // The inputs an emergency-contact refusal concerns: a bad phone flags the phone; a missing name or phone flags both.
@@ -29,14 +29,14 @@ export const POST = withAuth(
 
             const user = await prisma.person.findUnique({
                 where: { id: userId },
-                select: { householdId: true, isHouseholdLead: true, dateOfBirth: true }
+                select: { householdId: true, isHouseholdLead: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }
             });
 
             if (!user) {
                 return apiError("User not found", 404);
             }
             if (phone !== undefined) {
-                if (isYouth(user.dateOfBirth, await orgToday())) {
+                if (isYouthPerson(user, await orgToday())) {
                     return apiError("Youth profiles are read-only.", 403);
                 }
                 if (phone !== "" && !isValidPhone(phone)) {

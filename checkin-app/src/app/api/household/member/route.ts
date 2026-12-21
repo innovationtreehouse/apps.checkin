@@ -8,9 +8,9 @@ import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { HOUSEHOLD_PEER_SELECT } from "@/lib/household/participantProjection";
 import { householdLeadship, setsHouseholdAges } from "@/lib/household/leads";
-import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, InvalidDobError, leavesAgeUnknown, normalizeAdultDob, replacesUnder18Date, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
+import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, InvalidDobError, leavesAgeUnknown, normalizeAdultDob, over25Refusal } from "@/lib/person/adultDob";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { apiError } from "@/lib/api-response";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { getEmailSenderIdentity } from "@/lib/emailIdentity";
@@ -83,13 +83,12 @@ export const PATCH = withAuth(
             }
 
             const today = await orgToday();
-            if (personId === userId && isYouth(targetHouseholdMember.dateOfBirth, today)) {
+            if (personId === userId && isYouthPerson(targetHouseholdMember, today)) {
                 return apiError("Youth profiles are read-only.", 403);
             }
 
-            if (replacesUnder18Date(dob, over25, targetHouseholdMember.dateOfBirth, today)) {
-                return apiError(UNDER_18_DECLARATION_REFUSAL, 400);
-            }
+            const declarationRefusal = over25Refusal(dob, over25, targetHouseholdMember, today);
+            if (declarationRefusal) return apiError(declarationRefusal, 400);
 
             const age = normalizeAdultDob(dob, today, over25, targetHouseholdMember.dateOfBirth);
             if (changesAge(age, targetHouseholdMember) && leavesAgeUnknown(age, targetHouseholdMember)) {

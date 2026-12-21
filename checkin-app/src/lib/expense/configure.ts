@@ -92,7 +92,7 @@ export const signoff: SignoffDirectory = {
 
   async isAdult(personId) {
     const [{ isKnownAdult }, { orgToday }] = await Promise.all([import("@/lib/programAge"), import("@/lib/appSettings")]);
-    const person = await (await db()).person.findFirst({ where: { id: personId }, select: { dateOfBirth: true, isDeclaredAdult: true } });
+    const person = await (await db()).person.findFirst({ where: { id: personId }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     return person !== null && isKnownAdult(person, await orgToday());
   },
 
@@ -100,7 +100,7 @@ export const signoff: SignoffDirectory = {
     const [{ isKnownAdult }, { orgToday }] = await Promise.all([import("@/lib/programAge"), import("@/lib/appSettings")]);
     const matches = await (await db()).person.findMany({
       where: { name: { contains: query, mode: "insensitive" }, household: { archivedAt: null } },
-      select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true },
+      select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
       orderBy: [{ name: "asc" }, { id: "asc" }],
     });
     const today = await orgToday();

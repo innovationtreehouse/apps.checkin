@@ -78,6 +78,7 @@ export default function AdminParticipantsIndex() {
   const [addContactEmail, setAddContactEmail] = useState("");
   const [addContactDob, setAddContactDob] = useState("");
   const [addContactOver25, setAddContactOver25] = useState(false);
+  const [addContactAdultToCome, setAddContactAdultToCome] = useState(false);
   const [addContactSaving, setAddContactSaving] = useState(false);
   const [addContactFieldErrors, setAddContactFieldErrors] = useState<{ email?: string; dob?: string }>({});
 
@@ -169,6 +170,7 @@ export default function AdminParticipantsIndex() {
     setAddContactEmail("");
     setAddContactDob("");
     setAddContactOver25(false);
+    setAddContactAdultToCome(false);
     setAddContactFieldErrors({});
   };
 
@@ -180,7 +182,7 @@ export default function AdminParticipantsIndex() {
     try {
       const { participant } = await api<{ participant: PersonRow }>('/api/membership-ops/contacts', {
         method: 'POST',
-        body: JSON.stringify({ name: addContactName, email: addContactEmail, dob: addContactOver25 ? null : addContactDob || null, over25: addContactOver25 }),
+        body: JSON.stringify({ name: addContactName, email: addContactEmail, dob: addContactOver25 ? null : addContactDob || null, over25: addContactOver25, ...(addContactAdultToCome && { ageToCome: "ADULT" }) }),
       });
       setAdded((a) => [participant, ...a]);
       showSuccess("Contact added.");
@@ -252,6 +254,8 @@ export default function AdminParticipantsIndex() {
         setDob={setAddContactDob}
         over25={addContactOver25}
         setOver25={setAddContactOver25}
+        adultToCome={addContactAdultToCome}
+        setAdultToCome={setAddContactAdultToCome}
         fieldErrors={addContactFieldErrors}
         setFieldErrors={setAddContactFieldErrors}
         saving={addContactSaving}

@@ -18,6 +18,8 @@ const PEOPLE = [
     { id: 3, dateOfBirth: ADULT, lastBackgroundCheck: null },
     { id: 4, dateOfBirth: new Date("2012-01-01T00:00:00Z"), lastBackgroundCheck: null },
     { id: 5, dateOfBirth: null, lastBackgroundCheck: null },
+    { id: 6, dateOfBirth: null, ageToCome: "CHILD", lastBackgroundCheck: null },
+    { id: 7, dateOfBirth: null, ageToCome: "ADULT", lastBackgroundCheck: null },
 ];
 const MISSING = 99;
 
@@ -34,10 +36,10 @@ beforeEach(() => {
     (checkValidFor as jest.Mock).mockResolvedValue(new Date("2025-01-01T00:00:00Z"));
 });
 
-it("names lapsed, never-checked and unknown-age people, not a youth, a current or a missing person", async () => {
+it("names lapsed, never-checked and unknown-age people, not a youth, a recorded child, a current or a missing person", async () => {
     const ids = [...PEOPLE.map(p => p.id), MISSING];
     const lacking = await peopleLackingCurrentCheck(db, ids, TODAY);
-    expect([...lacking].sort()).toEqual([2, 3, 5]);
+    expect([...lacking].sort()).toEqual([2, 3, 5, 7]);
     for (const id of ids) expect(await lacksCurrentCheck(db, id, TODAY)).toBe(lacking.has(id));
 });
 
