@@ -103,6 +103,8 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "finance.bucketClassUnusable": "Budget bucket Class alert",
     "role.granted": "Role-granted email",
     "role.revoked": "Role-removed email",
+    "tool.certifierAdded": "Tool-certifier email",
+    "tool.certifierRemoved": "Tool-certifier-removed email",
     "program.assignment": "Program-created email",
     "program.leaderAssigned": "Program-leader email",
     "program.leaderRemoved": "Program-leader-removed email",

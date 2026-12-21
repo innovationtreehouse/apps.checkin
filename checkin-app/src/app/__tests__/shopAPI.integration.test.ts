@@ -115,6 +115,7 @@ describe('Shop API Integration Tests', () => {
             });
             const householdIds = participants.map(p => p.householdId).filter((id): id is number => id !== null);
 
+            await prisma.emailOutbox.deleteMany({ where: { recipientPersonId: { in: existingUserIds } } });
             await prisma.auditLog.deleteMany({
                 where: { actorId: { in: existingUserIds } }
             });
@@ -330,6 +331,9 @@ describe('Shop API Integration Tests', () => {
              expect(auditRows[0].action).toBe('EDIT');
              expect(auditRows[0].oldData).not.toBeNull();
              expect((normalizeAuditData(auditRows[0].oldData) as Record<string, unknown>).level).toBe('BASIC');
+
+             const emails = await prisma.emailOutbox.findMany({ where: { recipientPersonId: commonId }, select: { templateKey: true, idempotencyKey: true } });
+             expect(emails).toEqual([{ templateKey: 'tool.certifierAdded', idempotencyKey: `certifier-change:${auditRows[0].id}` }]);
         });
 
         it('blocks a non-member certifier from granting a certification', async () => {
@@ -505,6 +509,7 @@ describe('Shop API Integration Tests', () => {
             const people = [certA, certB, child, outsider, boardMember].filter(Boolean);
             const ids = people.map(p => p.id);
             const hhIds = [...new Set(people.map(p => p.householdId))];
+            await prisma.emailOutbox.deleteMany({ where: { recipientPersonId: { in: ids } } });
             await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
             await prisma.toolStatus.deleteMany({ where: { toolId: tool.id } });
             await prisma.tool.deleteMany({ where: { id: tool.id } });
@@ -536,6 +541,8 @@ describe('Shop API Integration Tests', () => {
             const res = await post({ id: boardMember.id, isBoardMember: true }, certB.id, 'CERTIFIED');
             expect(res.status).toBe(200);
             expect(await levelOf(certB.id)).toBe('CERTIFIED');
+            const emails = await prisma.emailOutbox.findMany({ where: { recipientPersonId: certB.id }, select: { templateKey: true } });
+            expect(emails).toEqual([{ templateKey: 'tool.certifierRemoved' }]);
         });
 
         it('refuses a certifier certifying themself (403, audited)', async () => {
