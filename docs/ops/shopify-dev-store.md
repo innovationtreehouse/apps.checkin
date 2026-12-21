@@ -53,7 +53,7 @@ name and writes their ids (O4), so the variant check passes.
 **One shared team dev store, owned by cloud-dev** — not per-developer. A store
 has one `orders/paid` URL, so two devs tunnelling at once clobber each other;
 locals default to the mock (§6 above) and never contend, so the single
-subscription belongs to cloud-dev's stable URL, `ops-dev.innovationtreehouse.org`.
+subscription belongs to cloud-dev's stable URL (`APP_URL` in `deploy-dev.yml`).
 Per-dev stores only for someone
 who genuinely needs isolated real-checkout testing — rare.
 
@@ -74,7 +74,7 @@ products/orders/inventory/discounts. Wire the four values
 **AWS Secrets Manager → ECS task-def `secrets:`** (Terraform lives in the
 external infra repo; this app repo needs no change — the getters already read
 `process.env`). Register the `orders/paid` subscription once, against
-`https://ops-dev.innovationtreehouse.org/api/webhooks/shopify` (store-admin path,
+`<cloud-dev APP_URL>/api/webhooks/shopify` (store-admin path,
 mirroring prod — see secret-pairing above). The dev-store setup script creates
 the `dev-seed-membership` product and one product per seeded program; the
 dashboard reset links their ids (O4). The dev-store setup script (`npm run dev-store-setup`, from `checkin-app/`)
@@ -94,7 +94,7 @@ IDs are stable; a resolved question keeps its number. Only O5 remains, and it is
 out of scope.
 
 - **O1.** Decided: a dev store exists, so no Partner-org work blocks this.
-- **O2.** Decided: cloud-dev's address, `ops-dev.innovationtreehouse.org`, is
+- **O2.** Decided: cloud-dev's address is
   stable across redeploys, so there is no re-register on deploy.
 - **O4.** Decided: the dashboard reset
   links the dev store's per-year membership variants (`MembershipYearVariant`)

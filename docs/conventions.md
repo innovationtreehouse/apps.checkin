@@ -35,6 +35,12 @@ the endpoint behind it answers anyone who asks.
 A domain choice is invisible in review. A plausible-looking name is registrable
 by anyone, and the mistake is only visible to whoever owns it.
 
+- **No environment target value is committed** — no real address, org or store
+  domain, realm or client id, in code, seeds, migrations, tests or workflows.
+  It comes from a setting; tests and seeds use `example.com`/`example.org`. A
+  committed value changes only with a code change and leaks the org's real
+  accounts. `scripts/check-env-literals.mjs` enforces it.
+
 ---
 
 ## An invariant everyone must remember is not an invariant

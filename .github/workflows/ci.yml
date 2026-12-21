@@ -102,6 +102,13 @@ jobs:
       - name: Check image sources (no anonymous Docker Hub pulls)
         run: bash scripts/check-image-sources.sh
 
+      # Environment target values (real addresses, store and org domains) come
+      # from settings, never from tracked files: docs/conventions.md.
+      - name: Check for committed environment values
+        run: |
+          node scripts/test-check-env-literals.mjs
+          node scripts/check-env-literals.mjs
+
       # Under pipefail, piping into `grep -q` fails when grep exits early and the
       # producer takes SIGPIPE, so a match reads as no match. Use a here-string.
       - name: Check for piped grep -q

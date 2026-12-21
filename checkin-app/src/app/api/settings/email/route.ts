@@ -65,7 +65,7 @@ export const GET = handler('GET /api/settings/email', async () => {
  * scholarshipAckProgramBody. emailFromAddress is a single address shape (bare or
  * `Name <addr@domain>`). emailReplyToAddress may be a
  * comma-separated list of one or more addresses, each in that same shape (e.g.
- * "info@x.org, ops@x.org") — replies can fan out to more than one inbox.
+ * "info@example.org, ops@example.org") — replies can fan out to more than one inbox.
  * The five group and contact addresses are each one bare address. taxIdNumber is the org's EIN,
  * nine digits stored as `NN-NNNNNNN`; no donor letter is sent while it is unset. The ACK
  * subject/bodies are plain text (HTML-escaped when sent, not interpreted as markup) capped at
