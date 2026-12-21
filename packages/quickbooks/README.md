@@ -48,7 +48,7 @@ No SDK dependency — OAuth2 is three `fetch` calls (authorize, code→token, re
   creates and the `vendorNamed` / `customerNamed` lookups go out on `quickbooks.vendor` (`public`), which carries
   the vendor display name only.
   `key` comes from `qbKey(lane, sourceId)` (lanes never build keys themselves): `<lane>:<sourceId>`
-  when it fits 48 chars of `[A-Za-z0-9._:/-]`, else `<lane>:h:<120-bit sha256 hex>`. 48 is the longest
+  when it fits 48 chars of `[A-Za-z0-9._:/-]`, else `<lane>:h:<sha256 hex>` (128 bits, or what fits in 48 chars: 120 for a 15-char lane). 48 is the longest
   `requestid` QBO accepted in the live QBO-04 probe; `qbKey` is the one place to change it. The key
   is sent as QBO `requestid` and, on Purchase/Bill/Deposit, written
   into `PrivateNote` as `[checkin:<key>]`; `appKeyOf(entry)` reads back a well-formed marker anywhere

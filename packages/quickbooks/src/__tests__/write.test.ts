@@ -303,14 +303,14 @@ describe("qbKey", () => {
   it("hashes a key that would pass the limit, deterministically", () => {
     const long = "org_cm1x2y3z4a5b6c7d8e9f0g1h2:disb_cm9z8y7x6w5v4u3t2s1r0q9p8";
     const key = qbKey("bulk-donation", long);
-    expect(key).toMatch(/^bulk-donation:h:[0-9a-f]{30}$/);
+    expect(key).toMatch(/^bulk-donation:h:[0-9a-f]{32}$/);
     expect(qbKey("bulk-donation", long)).toBe(key);
     expect(qbKey("bulk-donation", `${long}x`)).not.toBe(key);
     expect(() => assertAppKey(key)).not.toThrow();
   });
 
   it("hashes a source id outside the key charset", () => {
-    expect(qbKey("expense", "line 7")).toMatch(/^expense:h:[0-9a-f]{30}$/);
+    expect(qbKey("expense", "line 7")).toMatch(/^expense:h:[0-9a-f]{32}$/);
   });
 
   it("rejects a bad lane or empty source id", () => {

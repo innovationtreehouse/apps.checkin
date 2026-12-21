@@ -204,18 +204,19 @@ const KEY_MARKERS = new RegExp(KEY_MARKER.source, "g");
 const MAX_PRIVATE_NOTE = 4000;
 
 const LANE_PATTERN = /^[a-z][a-z0-9-]{0,14}$/;
-const HASH_HEX_CHARS = 30; // 120 bits of sha256: a 15-char lane + ":h:" + 30 = 48
+// 128 bits of sha256 where the lane leaves room, else what fits in 48: 120 bits for a 15-char lane.
+const hashHexChars = (lane: string) => Math.min(32, 48 - `${lane}:h:`.length);
 
 /**
  * The only way a lane builds its idempotency key: `<lane>:<sourceId>` when it fits KEY_PATTERN,
- * else `<lane>:h:<120-bit sha256 hex>` of it. Deterministic, so a retry sends the same key.
+ * else `<lane>:h:<sha256 hex>` of it. Deterministic, so a retry sends the same key.
  */
 export function qbKey(lane: string, sourceId: string): string {
   if (!LANE_PATTERN.test(lane)) throw new Error(`QBO key lane must match ${LANE_PATTERN}, got "${lane}"`);
   if (!sourceId) throw new Error("QBO key sourceId must not be empty");
   const plain = `${lane}:${sourceId}`;
   if (KEY_PATTERN.test(plain)) return plain;
-  return `${lane}:h:${createHash("sha256").update(plain).digest("hex").slice(0, HASH_HEX_CHARS)}`;
+  return `${lane}:h:${createHash("sha256").update(plain).digest("hex").slice(0, hashHexChars(lane))}`;
 }
 
 /** The caller's idempotency key (from qbKey), sent as QBO `requestid` and written into a created transaction's PrivateNote. */

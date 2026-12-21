@@ -32,13 +32,13 @@ const PAYOUTS: SeedPayout[] = [
 ];
 
 const GID_PREFIX = "gid://shopify/ShopifyPaymentsPayout/";
-const FIRST = `${GID_PREFIX}${PAYOUTS[0].id}-`;
+const FIRST = `${GID_PREFIX}${PAYOUTS[0].id}`;
 
 /**
  * A seeded payout's gid: its stem plus a suffix fresh after each reset, because the gid is its QuickBooks key
  * and the sandbox keeps the entries an earlier reset's payouts posted. Short enough that the key stays plain.
  */
-const seedPayoutGid = (stem: string, run: string) => `${GID_PREFIX}${stem}-${run}`;
+const seedPayoutGid = (stem: string, run: string) => `${GID_PREFIX}${stem}${run}`;
 
 /** The suffix the org's seeded payouts already carry, else a new one. */
 async function runSuffix(orgId: string): Promise<string> {
@@ -46,7 +46,7 @@ async function runSuffix(orgId: string): Promise<string> {
     where: { orgId, source: DEPOSIT_SOURCE.SHOPIFY, payoutGid: { startsWith: FIRST } },
     select: { payoutGid: true },
   });
-  return seeded?.payoutGid.slice(FIRST.length) ?? randomInt(36 ** 4).toString(36).padStart(4, "0");
+  return seeded?.payoutGid.slice(FIRST.length) ?? randomInt(36 ** 3).toString(36).padStart(3, "0");
 }
 
 /**
