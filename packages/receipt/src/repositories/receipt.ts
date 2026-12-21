@@ -112,8 +112,11 @@ export const receiptRepo = {
     return r ? (await withLivePeople([flatten(r)]))[0] : undefined;
   },
 
-  async list(where: Prisma.ReceiptWhereInput): Promise<ReceiptRow[]> {
-    const rows = await db.receipt.findMany({ where, ...listShape, orderBy: { uploadedAt: "asc" } });
+  /** Oldest upload first; with `paging`, that one page, newest upload first. */
+  async list(where: Prisma.ReceiptWhereInput, paging?: { skip: number; take: number }): Promise<ReceiptRow[]> {
+    const rows = paging
+      ? await db.receipt.findMany({ where, ...listShape, orderBy: [{ uploadedAt: "desc" }, { id: "desc" }], ...paging })
+      : await db.receipt.findMany({ where, ...listShape, orderBy: { uploadedAt: "asc" } });
     return withLivePeople(rows.map(flatten));
   },
 

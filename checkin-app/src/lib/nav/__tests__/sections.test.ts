@@ -149,6 +149,7 @@ const TABS: Record<string, string[][]> = {
     ["/budgets"],
     ["/books-map"],
     ["/receipts/mail"],
+    ["/receipts/all"],
     ["/receipts/settings"],
     ["/finance/mail-aliases"],
   ],
@@ -234,10 +235,10 @@ describe("the Receipts split", () => {
     expect(list?.badge?.(counts)).toBeNull();
   });
 
-  it("Finance holds the queue, flow status, mail and receipt settings for FINANCE or BOARD; mail for FINANCE alone", () => {
+  it("Finance holds the queue, flow status, mail, all receipts and receipt settings for FINANCE or BOARD; mail for FINANCE alone", () => {
     const hrefs = (user: NavUser) => visibleLinks(FINANCE, user, counts).map((l) => l.href);
-    expect(hrefs(PERSONAS.finance)).toEqual(expect.arrayContaining(["/finance/review", "/receipt-flow", "/receipts/mail", "/receipts/settings"]));
-    expect(hrefs(PERSONAS.board)).toEqual(expect.arrayContaining(["/finance/review", "/receipt-flow", "/receipts/settings"]));
+    expect(hrefs(PERSONAS.finance)).toEqual(expect.arrayContaining(["/finance/review", "/receipt-flow", "/receipts/mail", "/receipts/all", "/receipts/settings"]));
+    expect(hrefs(PERSONAS.board)).toEqual(expect.arrayContaining(["/finance/review", "/receipt-flow", "/receipts/all", "/receipts/settings"]));
     expect(hrefs(PERSONAS.board)).not.toContain("/receipts/mail");
     expect(linkGate(FINANCE, "/receipts/settings")(PERSONAS.board, counts)).toBe(true);
     for (const name of ["member", "sysadmin", "operations"]) {

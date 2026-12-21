@@ -1708,7 +1708,7 @@ export const receiptService = {
   async list(filter: ReceiptListFilter) {
     await requireActor();
     const orgId = await getOrgId();
-    const rows = await receiptRepo.list(listFilterWhere(orgId, filter));
+    const rows = await receiptRepo.list(listFilterWhere(orgId, filter), filter.paging);
     const undelivered = rows.filter((r) => r.state === "receipt_finalized" && !r.pushedAt).map((r) => r.id);
     const [failed, copies] = await Promise.all([firstFailures(undelivered), copiesOf(orgId, rows)]);
     return rows.map((r) => ({ ...r, ...failed.get(r.id), ...copies.get(r.id) }));
