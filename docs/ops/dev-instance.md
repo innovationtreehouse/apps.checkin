@@ -285,7 +285,8 @@ scripts create those objects once, and the resets never delete them:
   accounts the books-map roles name in the QuickBooks sandbox. It refuses
   anything but the allowlisted sandbox realm through the sandbox API with
   development keys. An inactive record, or an account of the wrong type, is
-  reported for a person to fix in QuickBooks.
+  reported for a person to fix in QuickBooks. It also creates the vendor live
+  checks' sandbox fixtures (`docs/ops/vendor-assumptions.md`, "Sandbox reset").
 - **`dev-store-setup`** creates the `dev-seed-membership` product with a variant
   per membership year, each seeded program's products, all tagged `dev-seed`,
   and the volunteer discount code. It refuses any store but the one the

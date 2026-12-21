@@ -87,7 +87,7 @@ Shopify call.
 | QBO-06 | `Preferences` reads as one row, and `BookCloseDate` reads as the closing date once the books are closed. | `packages/quickbooks/src/client.ts` `bookCloseDate` | `sandbox.qbo-live.ts` |
 | QBO-07 | A create dated in a closed period, closed with "Required password", fails with fault 6210. | `packages/quickbooks/src/write.ts` `CLOSED_PERIOD_FAULT` | `sandbox.qbo-live.ts` |
 | QBO-08 | `MetaData.CreateTime` can be filtered and ordered on `Deposit`, `Purchase`, `Bill` and `JournalEntry`, oldest first. | `packages/quickbooks/src/client.ts` `createdSince` | `sandbox.qbo-live.ts` |
-| QBO-09 | A query returns 100 rows unless `MAXRESULTS` says otherwise, and at most 1,000. | `packages/quickbooks/src/client.ts` `PAGE_SIZE`, id lookup | manual: `sandbox-checks.ts` checks the 100 default by hand once the sandbox holds more than 100 Deposits (on 2026-12-19 it held 9, so the default was not exercised); the 1,000 ceiling is unchecked |
+| QBO-09 | A query returns 100 rows unless `MAXRESULTS` says otherwise, and at most 1,000. | `packages/quickbooks/src/client.ts` `PAGE_SIZE`, id lookup | `sandbox.qbo-live.ts` |
 | QBO-10 | The writer's bodies are accepted for each writable entity: non-Check `Purchase`, `Bill`, `Deposit`, `Vendor`, and a balanced in-kind `JournalEntry`. | `packages/quickbooks/src/write.ts`, `findOrCreateInKindJournal` | `writes.qbo-live.ts` |
 | QBO-11 | A vendor name a Customer already holds is refused, so `createVendor` adds " (Vendor)". | `packages/quickbooks/src/write.ts` `createVendor` | `writes.qbo-live.ts` |
 | QBO-12 | `FullyQualifiedName` finds a nested class or account as `Parent:Child`. | `packages/quickbooks/src/client.ts` `classNamed`, `accountNamed` | `sandbox.qbo-live.ts` |
@@ -97,6 +97,7 @@ Shopify call.
 | QBO-16 | The sandbox company stays alive and keeps its sample data. | the checks themselves | covered: "could not run" |
 | QBO-17 | QuickBooks may shift an entry's date by a day or two. | `packages/quickbooks/src/match.ts` (date grace) | unchecked: no way to provoke it |
 | QBO-18 | With the books never closed, `BookCloseDate` is absent. | `packages/quickbooks/src/client.ts` `bookCloseDate` | unchecked: the sandbox books are closed, and a closed sandbox never reads `BookCloseDate` as absent again |
+| QBO-19 | The sandbox keeps the records the checks set up until Intuit resets it, and a reset removes the Customer `TEST-Vendorcheck Customer` with them. | the checks themselves | `reset.qbo-live.ts` |
 
 **Evidence by hand.** On 2026-12-19 the owner ran `sandbox-checks.ts` against
 the sandbox, whose books were already closed at 2026-09-30 with a password.
@@ -104,7 +105,9 @@ QBO-06 passed (`Preferences` read as one row, `BookCloseDate` read as the date),
 QBO-07 passed (a create dated 2026-09-30 was refused with 6210), and QBO-08
 passed (created-since on `Deposit`, `Purchase`, `Bill` and `JournalEntry`,
 oldest first). QBO-09's default page size was not exercised: the sandbox held
-9 Deposits.
+9 Deposits. `sandbox-setup` tops the sandbox up to 101 Deposits, and the
+weekly QBO-09 check reads them with no `MAXRESULTS` and expects 100. The
+1,000-row ceiling is not checked live.
 
 QBO-12's checks look up the first nested Class and the first nested account the
 sandbox lists. With none, the check reports "no sample".
@@ -272,8 +275,25 @@ sets.
 **QuickBooks sandbox state.** The sandbox books are closed, with "Required
 password", at whatever date they show (2026-09-30 when the checks were built);
 no person closes them for the checks. The sandbox holds one Customer named
-`TEST-Vendorcheck Customer` for QBO-11. On the sandbox `createVendor` adds
-`TEST-` before it looks, so a sample customer's name would match nothing.
+`TEST-Vendorcheck Customer` for QBO-11, and at least 101 Deposits for QBO-09.
+On the sandbox `createVendor` adds `TEST-` before it looks, so a sample
+customer's name would match nothing.
+
+**Sandbox reset.** Intuit can reset the sandbox at any time, which removes the
+Customer, the Deposits and the closed books. The Customer is the sign of a
+reset: every run's QBO-19 test looks it up, and when it is missing that test
+fails with "QuickBooks sandbox was reset" and every other QuickBooks test is
+skipped, so the run opens the one QBO-19 issue rather than one per check, and
+the skipped checks open no "No sample" issue while QBO-19 fails. To recover,
+run `npm run sandbox-setup -w @checkin/quickbooks`, or on dev the **Run a dev
+setup script** workflow's `sandbox-setup`. It recreates the Customer, tops the
+Deposits up to 101 (marked `TEST-Vendorcheck`, keyed under the `vendorcheck`
+lane), and, while the books are open, reports the one step left for a person:
+close the books in QuickBooks with "Required password" at a date before today.
+The closing password is a QuickBooks setting the setup cannot make. If the
+token is for another company (a new sandbox), the guard step refuses the run,
+the run opens "could not run", and the log says to re-consent the dev
+refresher, set `QBO_SANDBOX_REALM_ALLOWED`, and run `sandbox-setup`.
 
 Every weekly run checks the closed path (it reads `BookCloseDate`, expects a
 date before today, QBO-06, and expects a create dated on that date to fail with
@@ -306,8 +326,8 @@ before the role trusts it.
 | `checkin-ci-vendor-live-dev` role | infra | infra repo, applied by the infra operator |
 | `vendor-live` environment, limited to `main` | repo setting | repo admin |
 | `QBO_LIVE_ENABLED`, `QBO_SANDBOX_REALM_ALLOWED`, `QBO_DEV_CLIENT_ID`, `QBO_LIVE_REFRESHER_FN` | variable | repo admin, values from the dev task definition |
-| Sandbox books closed, with "Required password", at a date before today | QuickBooks setting | Finance or the owner, once (done: 2026-09-30) |
-| Customer `TEST-Vendorcheck Customer` | QuickBooks record | the owner, once (done) |
+| Sandbox books closed, with "Required password", at a date before today | QuickBooks setting | Finance or the owner, once and after each sandbox reset (done: 2026-09-30) |
+| Customer `TEST-Vendorcheck Customer`, and at least 101 Deposits | QuickBooks records | `sandbox-setup`, once and after each sandbox reset |
 | `GMAIL_LIVE_ENABLED`, `GMAIL_LIVE_ALLOWED_MAILBOX` (the dev receipt mailbox), `RECEIPT_PROD_MAILBOX_ADDRESS`, `GMAIL_LIVE_REFRESHER_FN` | variable | repo admin |
 | `GWS_LIVE_ENABLED`, `GWS_LIVE_ALLOWED_GROUPS`, the two list addresses, `GWS_LIVE_REFRESHER_FN` | variable | repo admin, after group sync merges |
 | `citest-sync-1`, `citest-sync-2` groups | Workspace | a Workspace admin, once |

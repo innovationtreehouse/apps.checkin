@@ -6,12 +6,13 @@ import { QboRequestError, appKeyOf, type TxnWrite } from "../src/client";
 import { TEST_NOTE_MARKER } from "../src/guard";
 import { CREATE, CREATE_JOURNAL } from "../src/internal";
 import { createVendor } from "../src/write";
-import { sandboxAccounts, type SandboxAccounts } from "./accounts";
+import { VENDORCHECK_CUSTOMER as CUSTOMER, sandboxAccounts, type SandboxAccounts } from "../src/sandboxSetup";
+import { skipAfterReset } from "./reset";
 import { RUN, liveClient, vendorcheckKey } from "./target";
 
 const client = liveClient();
+skipAfterReset(client);
 const today = new Date().toISOString().slice(0, 10);
-const CUSTOMER = "TEST-Vendorcheck Customer";
 // Read inside each test, not in a beforeAll: a failed hook marks every test skipped, which files no issue.
 let accountsRead: Promise<SandboxAccounts> | undefined;
 const accounts = () => (accountsRead ??= sandboxAccounts(client));
