@@ -59,6 +59,19 @@ export const REGISTRY = {
         defaultBody: "Hi {{name}}, your place in {{programName}} is confirmed.\n\n"
             + "The Board or finance recorded it as {{basis}}.",
     },
+    "enrollment.confirmHousehold": {
+        allowedTokens: { name: text, participantName: text, programName: text },
+        sampleCtx: { name: "Alex Rivera", participantName: "Sam Rivera", programName: "Robotics Club" },
+        defaultSubject: "Confirmed: {{participantName}} is enrolled in {{programName}}",
+        defaultBody: "Hi {{name}}, {{participantName}} has been successfully enrolled in {{programName}}.",
+    },
+    "enrollment.byHandHousehold": {
+        allowedTokens: { name: text, participantName: text, programName: text, basis: text },
+        sampleCtx: { name: "Alex Rivera", participantName: "Sam Rivera", programName: "Robotics Club", basis: "paid outside the store, by check or cash" },
+        defaultSubject: "Confirmed: {{participantName}} is enrolled in {{programName}}",
+        defaultBody: "Hi {{name}}, {{participantName}}'s place in {{programName}} is confirmed.\n\n"
+            + "The Board or finance recorded it as {{basis}}.",
+    },
     "program.assignment": {
         allowedTokens: { programName: text, actionLink: link("here") },
         sampleCtx: { programName: "Robotics Club", actionLink: SAMPLE_URL },

@@ -1,9 +1,10 @@
 import prisma from "./prisma";
-import type { EnrollmentBasis } from "@/generated/prisma/client";
+import type { EnrollmentBasis, Prisma } from "@/generated/prisma/client";
 import { householdLeadsWhere } from "./household/leads";
 import { runPaced } from "./email";
 import { formatTime, formatDate } from "./time";
-import { resolveDisplayTimezone } from "./appSettings";
+import { orgToday, resolveDisplayTimezone } from "./appSettings";
+import { isKnownAdult } from "./programAge";
 import { sourceLine, type VisitSource } from "./email-templates/base";
 import { sendTemplated } from "./email-templates/send";
 import { logIntegrationError } from "./logger";
@@ -19,24 +20,49 @@ import {
 
 export type NotificationEvent = 'PROGRAM_ENROLLMENT';
 
+type Recipient = { email: string; name: string; notificationSettings: Prisma.JsonValue };
+
+/** Who an enrollment email goes to, and the enrolled person's name for a copy sent to their leads. */
+type EnrollmentRecipients = { participantName: string; toLeads: boolean; recipients: Recipient[] };
+
 /**
- * @returns true if delivery succeeded or there was nothing to send (don't retry),
- *          false if the send failed (caller should retry).
+ * An adult's enrollment email goes to them. Anyone not known to be an adult is emailed only
+ * through their household's leads, never directly.
+ */
+async function enrollmentRecipients(personId: number): Promise<EnrollmentRecipients | null> {
+    const person = await prisma.person.findUnique({
+        where: { id: personId },
+        select: { email: true, name: true, notificationSettings: true, dateOfBirth: true, isDeclaredAdult: true, householdId: true },
+    });
+    if (!person) return null;
+    const participantName = person.name ?? "";
+    if (isKnownAdult(person, await orgToday())) {
+        const recipients = person.email ? [{ email: person.email, name: participantName, notificationSettings: person.notificationSettings }] : [];
+        return { participantName, toLeads: false, recipients };
+    }
+    if (!person.householdId) return { participantName, toLeads: true, recipients: [] };
+    const leads = await prisma.person.findMany({
+        where: { ...householdLeadsWhere(person.householdId), id: { not: personId }, email: { not: null } },
+        select: { email: true, name: true, notificationSettings: true },
+    });
+    const recipients = leads.flatMap((l) => (l.email ? [{ email: l.email, name: l.name ?? "", notificationSettings: l.notificationSettings }] : []));
+    return { participantName, toLeads: true, recipients };
+}
+
+/**
+ * Confirm an enrollment: to an adult themselves, or for anyone else to their household's leads.
+ * @returns true if every send succeeded or there was nothing to send (don't retry),
+ *          false if a send failed (caller should retry).
  */
 export async function sendNotification(userId: number, eventType: NotificationEvent, payload: Record<string, unknown>): Promise<boolean> {
     try {
-        const user = await prisma.person.findUnique({
-            where: { id: userId },
-            select: { email: true, name: true }
-        });
-
-        // No user / no address: nothing can ever be sent here — treat as done, not retryable.
-        if (!user || !user.email) return true;
-
-        return await sendTemplated('enrollment.confirm', user.email, {
-            name: user.name ?? '',
-            programName: String(payload.programName),
-        });
+        const to = await enrollmentRecipients(userId);
+        if (!to) return true;
+        const programName = String(payload.programName);
+        const sent = await Promise.all(to.recipients.map((r) => to.toLeads
+            ? sendTemplated('enrollment.confirmHousehold', r.email, { name: r.name, participantName: to.participantName, programName })
+            : sendTemplated('enrollment.confirm', r.email, { name: r.name, programName })));
+        return sent.every(Boolean);
     } catch (error) {
         console.error("Failed to sequence notification:", error);
         return false;
@@ -45,28 +71,25 @@ export async function sendNotification(userId: number, eventType: NotificationEv
 
 const BASIS_WORDING: Record<EnrollmentBasis, string> = {
     OUTSIDE_PAYMENT: "paid outside the store, by check or cash",
-    MATCHED_ORDER: "paid by your store order",
+    MATCHED_ORDER: "paid by a store order",
     COMP: "a free place",
 };
 
+function wantsHandEnrollments(settings: Prisma.JsonValue): boolean {
+    return !(typeof settings === "object" && settings !== null && !Array.isArray(settings) && settings.emailHandEnrollments === false);
+}
+
 /**
- * Confirm to the enrolled person that the Board or finance enrolled their claimed place by hand,
- * unless they turned off emailHandEnrollments (default on). Best-effort: a failure is logged.
+ * Confirm that the Board or finance enrolled a claimed place by hand, to each recipient who
+ * has not turned off emailHandEnrollments (default on). Best-effort: a failure is logged.
  */
 export async function sendHandEnrollmentConfirmation(personId: number, programName: string, basis: EnrollmentBasis): Promise<void> {
     try {
-        const person = await prisma.person.findUnique({
-            where: { id: personId },
-            select: { email: true, name: true, notificationSettings: true },
-        });
-        if (!person?.email) return;
-        const settings = person.notificationSettings;
-        if (typeof settings === "object" && settings !== null && !Array.isArray(settings) && settings.emailHandEnrollments === false) return;
-        await sendTemplated("enrollment.byHand", person.email, {
-            name: person.name ?? "",
-            programName,
-            basis: BASIS_WORDING[basis],
-        });
+        const to = await enrollmentRecipients(personId);
+        if (!to) return;
+        await Promise.all(to.recipients.filter((r) => wantsHandEnrollments(r.notificationSettings)).map((r) => to.toLeads
+            ? sendTemplated("enrollment.byHandHousehold", r.email, { name: r.name, participantName: to.participantName, programName, basis: BASIS_WORDING[basis] })
+            : sendTemplated("enrollment.byHand", r.email, { name: r.name, programName, basis: BASIS_WORDING[basis] })));
     } catch (error) {
         console.error("Failed to send hand-enrollment confirmation:", error);
     }
