@@ -186,7 +186,9 @@ checkin's baseline, the scenario (`seedScenario.ts`: households in each
 membership state, enrollments, attendance, trusted adults), the states it does
 not reach (`seedStates.ts`), then the catalog, local-inventory, income and
 bulk-donation seeds (`seedLibraries.ts`). The baseline sends contract signing
-to the in-app mock (`devSigningTarget` = `debug`), and the capital-review
+to the in-app mock (`devSigningTarget` = `debug`) and sets the membership fees
+($500, $50 for volunteer families) and a placeholder tax id (`00-1234567`; no
+EIN starts with 00), and the capital-review
 thresholds are set before the library seeds, so neither waits on QuickBooks;
 each is left alone once someone has set it. Each table list is read from the catalog at runtime, so a
 new model is picked up automatically and nobody maintains a list. A library or

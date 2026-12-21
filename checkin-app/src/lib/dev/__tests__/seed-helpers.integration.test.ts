@@ -162,6 +162,16 @@ describe("dev seed-helpers (integration)", () => {
             expect(settings.devSigningTarget).toBe("debug");
         });
 
+        it("membership fees are $500, and $50 for volunteer families", async () => {
+            const settings = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } });
+            expect([settings.standardMembershipFeeCents, settings.volunteerMembershipFeeCents]).toEqual([50000, 5000]);
+        });
+
+        it("the tax id is a placeholder no real EIN can be", async () => {
+            const settings = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } });
+            expect(settings.taxIdNumber).toBe("00-1234567");
+        });
+
         it("members-only and age-range programs carry their limits", async () => {
             expect((await byName("AI CoP")).orgMemberOnly).toBe(true);
             const ages = await byName("FLL");
