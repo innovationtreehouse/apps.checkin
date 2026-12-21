@@ -54,6 +54,9 @@ const upcomingBoundaryLabel = (iso: string, today: Date) =>
 // Plain digits with an optional decimal point; Number() would also take "0x10" and "1e3".
 const PLAIN_DOLLARS = /^\s*\d*(\.\d*)?\s*$/;
 const typedDollarsToCents = (typed: string) => (PLAIN_DOLLARS.test(typed) ? dollarsToCentsOrNull(typed) : null);
+// A fee of 0 is unset: families would be shown a $0.00 fee.
+const feeUnset = (typed: string) => typedDollarsToCents(typed) === 0;
+const FEE_UNSET = "Not set — families see a $0.00 fee.";
 
 export default function MembershipSettingsPage() {
   const [standardFee, setStandardFee] = useState("0");
@@ -215,7 +218,7 @@ export default function MembershipSettingsPage() {
                 leftSection="$"
                 inputMode="decimal"
                 w={160}
-                error={fieldErrors.standardFee}
+                error={fieldErrors.standardFee ?? (feeUnset(standardFee) ? FEE_UNSET : undefined)}
                 value={standardFee}
                 onChange={(e) => { setStandardFee(e.currentTarget.value); setFieldErrors((f) => ({ ...f, standardFee: undefined })); }}
               />
@@ -224,7 +227,7 @@ export default function MembershipSettingsPage() {
                 leftSection="$"
                 inputMode="decimal"
                 w={160}
-                error={fieldErrors.volunteerFee}
+                error={fieldErrors.volunteerFee ?? (feeUnset(volunteerFee) ? FEE_UNSET : undefined)}
                 value={volunteerFee}
                 onChange={(e) => { setVolunteerFee(e.currentTarget.value); setFieldErrors((f) => ({ ...f, volunteerFee: undefined })); }}
               />
