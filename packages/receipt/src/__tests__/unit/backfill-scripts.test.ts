@@ -160,6 +160,7 @@ const reading = (over: Partial<OcrData> = {}): OcrData => ({
   receiptDate: "2023-05-01",
   currency: "USD",
   shipping: 1,
+  tip: 0,
   tax: 0.5,
   discount: 0,
   receiptTotal: 11.5,

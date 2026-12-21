@@ -44,9 +44,9 @@ async function receive(raw: unknown, { replay }: { replay: boolean }): Promise<{
   const existingPayload = await db.receivedExpensePayload.findFirst({ where: { receiptId }, select: { status: true, payloadJson: true } });
   if (existingPayload?.status === "applied") return { receiptId, status: "already_applied" };
 
-  const { differenceCents } = receiptMath(receipt.lineItems, receipt.shippingCents, receipt.taxCents, receipt.discountCents, receipt.receiptTotalCents);
+  const { differenceCents } = receiptMath(receipt.lineItems, receipt, receipt.receiptTotalCents);
   if (differenceCents !== 0) {
-    throw new ServiceError(422, `Receipt ${receipt.receiptId}'s lines, shipping, tax and discount add up to ${formatCents(receipt.receiptTotalCents + differenceCents)}, not its total ${formatCents(receipt.receiptTotalCents)}`);
+    throw new ServiceError(422, `Receipt ${receipt.receiptId}'s lines, shipping, tax, tip and discount add up to ${formatCents(receipt.receiptTotalCents + differenceCents)}, not its total ${formatCents(receipt.receiptTotalCents)}`);
   }
 
   // Once the expense exists it was built from the stored payload, so a replay must match it.
@@ -178,6 +178,7 @@ async function createExpense(receipt: CompletedReceipt): Promise<void> {
       currency: receipt.currency,
       taxCents: receipt.taxCents,
       shippingCents: receipt.shippingCents,
+      tipCents: receipt.tipCents,
       discountCents: receipt.discountCents,
       receiptTotalCents: receipt.receiptTotalCents,
       receiptDate: receipt.receiptDate,

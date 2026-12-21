@@ -22,7 +22,7 @@ const line = (id: number, quantity: number, unitPriceCents: number) => ({
 
 const receipt: ServerReceipt = {
   retailer: "Acme", receiptDate: "2026-10-01", receiptTotalCents: 2650,
-  taxCents: 150, shippingCents: 500, discountCents: 0,
+  taxCents: 150, shippingCents: 500, tipCents: 0, discountCents: 0,
   lineItems: [line(1, 2, 500), line(2, 1, 1000)],
 };
 
@@ -50,6 +50,12 @@ describe("draftBalance", () => {
   it("is line totals + shipping + tax − discount, as the server stores the lines", () => {
     const draft: Draft = { ...EMPTY_DRAFT, header: { discount: "1.00", receiptTotal: "25.50" } };
     expect(draftBalance(receipt, draft)).toMatchObject({ lineTotalsCents: [1000, 1000], subtotalCents: 2000, calculatedCents: 2550, differenceCents: 0 });
+  });
+
+  it("adds the tip", () => {
+    const draft: Draft = { ...EMPTY_DRAFT, header: { tip: "4.00", receiptTotal: "30.50" } };
+    expect(draftBalance(receipt, draft)).toMatchObject({ calculatedCents: 3050, differenceCents: 0, math: { balanced: true } });
+    expect(draftProblem(receipt, { ...EMPTY_DRAFT, header: { tip: "lots" } })).toBe("Shipping, tax, tip, discount and total must be dollar amounts.");
   });
 
   it("counts edits, removals and added lines", () => {
@@ -118,9 +124,9 @@ describe("draftMath", () => {
     const recalculated: Draft = { ...EMPTY_DRAFT, lines: { 2: { quantity: "3", unitPrice: "3.30" } } };
     const lines = (unit: number, total: number) => [{ quantity: 2, unitPriceCents: 500, totalPriceCents: 1000 }, { quantity: 3, unitPriceCents: unit, totalPriceCents: total }];
     expect(draftMath(receipt, kept)?.balanced).toBe(true);
-    expect(validateLineItemMath(lines(333, 1000), 500, 150, 0, 2650)).toBe(true);
+    expect(validateLineItemMath(lines(333, 1000), { shippingCents: 500, taxCents: 150, tipCents: 0, discountCents: 0 }, 2650)).toBe(true);
     expect(draftMath(receipt, recalculated)?.balanced).toBe(false);
-    expect(validateLineItemMath(lines(330, 990), 500, 150, 0, 2650)).toBe(false);
+    expect(validateLineItemMath(lines(330, 990), { shippingCents: 500, taxCents: 150, tipCents: 0, discountCents: 0 }, 2650)).toBe(false);
   });
 
   it("is null while an amount is unreadable", () => {
@@ -215,14 +221,14 @@ describe("draftProblem", () => {
 });
 
 describe("hasTypedDetails", () => {
-  const blank: ServerReceipt = { retailer: null, receiptDate: null, receiptTotalCents: null, taxCents: 0, shippingCents: 0, discountCents: 0, lineItems: [] };
+  const blank: ServerReceipt = { retailer: null, receiptDate: null, receiptTotalCents: null, taxCents: 0, shippingCents: 0, tipCents: 0, discountCents: 0, lineItems: [] };
 
   it("is false for a receipt holding nothing but its defaults", () => {
     expect(hasTypedDetails(blank)).toBe(false);
   });
 
   it("is true for any one detail, a typed $0 total and a single line included", () => {
-    for (const typed of [{ retailer: "Acme" }, { receiptDate: "2026-10-01" }, { receiptTotalCents: 0 }, { taxCents: 1 }, { shippingCents: 1 }, { discountCents: 1 }, { lineItems: [line(1, 1, 100)] }]) {
+    for (const typed of [{ retailer: "Acme" }, { receiptDate: "2026-10-01" }, { receiptTotalCents: 0 }, { taxCents: 1 }, { shippingCents: 1 }, { tipCents: 1 }, { discountCents: 1 }, { lineItems: [line(1, 1, 100)] }]) {
       expect(hasTypedDetails({ ...blank, ...typed })).toBe(true);
     }
   });

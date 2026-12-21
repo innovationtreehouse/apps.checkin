@@ -203,6 +203,7 @@ async function acceptedGift(opts: { totalCents?: number; date?: string; freeValu
     currency: "USD",
     taxCents: 300,
     shippingCents: 0,
+    tipCents: 0,
     discountCents: 0,
     receiptTotalCents: opts.totalCents ?? 3300,
     receiptDate: opts.date ?? "2026-10-20",

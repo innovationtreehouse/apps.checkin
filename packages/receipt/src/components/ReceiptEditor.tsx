@@ -147,6 +147,7 @@ export default function ReceiptEditor({ receipt, draft, onChange, taxNote, disab
             <Text size="sm">Lines subtotal: <Text span ff="monospace">{shown(balance.subtotalCents)}</Text></Text>
             {amount("+ Shipping", "shipping")}
             {amount("+ Tax", "tax")}
+            {amount("+ Tip", "tip")}
             {amount("− Discount", "discount")}
             <Text size="sm" fw={600}>Calculated: <Text span ff="monospace">{shown(balance.calculatedCents)}</Text></Text>
             {amount("Receipt total", "receiptTotal")}

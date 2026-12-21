@@ -150,6 +150,9 @@ model Expense {
   shippingCents      Int       @default(0) @map("shipping_cents")
   /// @sensitivity:internal
   /// @financeMark
+  tipCents           Int       @default(0) @map("tip_cents")
+  /// @sensitivity:internal
+  /// @financeMark
   discountCents      Int       @default(0) @map("discount_cents")
   /// @sensitivity:internal
   /// @financeMark
@@ -195,6 +198,9 @@ model Expense {
   qbTxnId            String?   @map("qb_txn_id")
   /// @sensitivity:internal
   qbTxnEntity        String?   @map("qb_txn_entity")
+  /// The account the posted entry booked the tip to; null when it booked none.
+  /// @sensitivity:internal
+  qbTipAccountId     String?   @map("qb_tip_account_id")
   /// @sensitivity:internal
   qbVendorId         String?   @map("qb_vendor_id")
   // When the expense first failed to prepare for QuickBooks (qb_error) or to post; set while null,

@@ -95,6 +95,7 @@ export function buildReceiptPayload(
     currency: "USD",
     taxCents: 0,
     shippingCents: 0,
+    tipCents: 0,
     discountCents: 0,
     receiptTotalCents: 10 * lineCount,
     receiptDate: "2026-01-15",

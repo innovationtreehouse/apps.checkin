@@ -274,6 +274,7 @@ type Claimed = {
   claim: Claim;
   write: TxnWrite;
   lineAccounts: Map<number, string>;
+  tipAccountId: string | null;
   gate: PostGate;
   /** The first create attempt as it stood before this claim; null when none may have landed. */
   attemptedAt: Date | null;
@@ -366,6 +367,7 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
       claim: { before: current, at },
       write: built.write,
       lineAccounts: built.lineAccounts,
+      tipAccountId: built.tipAccountId,
       gate,
       attemptedAt: current.qbCreateAttemptedAt,
       afterSwitchOn: inputs.onAt !== null && current.submittedAt > inputs.onAt,
@@ -383,7 +385,7 @@ type PostResult = FindOrCreateResult | { kind: "lookup"; own: Exclude<OwnEntry, 
  * creating a second one.
  */
 async function callAndSettle(orgId: string, expenseId: string, posting: ExpensePosting, claimed: Claimed, close: CloseRead, windowDays: number, drain: boolean): Promise<PostOutcome> {
-  const { claim, write, lineAccounts, gate, attemptedAt, afterSwitchOn } = claimed;
+  const { claim, write, lineAccounts, tipAccountId, gate, attemptedAt, afterSwitchOn } = claimed;
   const { before } = claim;
   const entity: QbMatchEntity = write.entity === "Bill" ? "Bill" : "Purchase";
   const date = write.fields.txnDate;
@@ -417,6 +419,7 @@ async function callAndSettle(orgId: string, expenseId: string, posting: ExpenseP
     for (const [lineId, accountId] of lineAccounts) {
       await tx.expenseLineItem.update({ where: { id: lineId }, data: { qbAccountId: accountId } });
     }
+    await tx.expense.update({ where: { id: expenseId }, data: { qbTipAccountId: tipAccountId } });
     return settle(tx, before, "posted", { qbMatchState: "CREATED", qbTxnId: id, qbTxnEntity: entity, qbVendorId }, notes);
   };
 

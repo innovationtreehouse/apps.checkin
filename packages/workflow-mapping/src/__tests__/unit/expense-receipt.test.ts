@@ -27,6 +27,18 @@ describe("lineResolution", () => {
 });
 
 describe("buildExpenseReceipt", () => {
+  it("carries a tip on the receipt, never as a line to map", () => {
+    const receipt = CompletedReceiptSchema.parse({ ...buildReceiptPayload({ lineCount: 2 }), tipCents: 300, receiptTotalCents: 320 });
+    const built = CompletedReceiptSchema.parse(buildExpenseReceipt(receipt, () => undefined));
+    expect(built.tipCents).toBe(300);
+    expect(built.lineItems.map((li) => li.receiptLineItemId)).toEqual(receipt.lineItems.map((li) => li.receiptLineItemId));
+  });
+
+  it("reads a payload without a tip as no tip", () => {
+    const { tipCents: _omitted, ...payload } = buildReceiptPayload();
+    expect(CompletedReceiptSchema.parse(payload).tipCents).toBe(0);
+  });
+
   it("sends nonInventory on a non-inventory line and leaves other lines unmarked", () => {
     const receipt = CompletedReceiptSchema.parse(buildReceiptPayload({ lineCount: 2 }));
     const [first] = receipt.lineItems;

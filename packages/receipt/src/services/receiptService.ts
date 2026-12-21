@@ -275,7 +275,7 @@ async function writeAccess(row: ReceiptRow, access: Access, actor: ReceiptPrinci
 }
 
 /** Receipt fields that hold what a reimbursement's submitter claimed or is paid. */
-const CLAIM_FIELDS: ReadonlySet<string> = new Set(["receiptDate", "currency", "shippingCents", "taxCents", "discountCents", "receiptTotalCents"]);
+const CLAIM_FIELDS: ReadonlySet<string> = new Set(["receiptDate", "currency", "shippingCents", "taxCents", "tipCents", "discountCents", "receiptTotalCents"]);
 
 /**
  * Clears the submitter's confirmation of a reimbursement when anyone but the person whose
@@ -340,6 +340,7 @@ function ocrDetail(data: OcrData) {
     currency: data.currency,
     shippingCents: toCents(data.shipping),
     taxCents: toCents(data.tax),
+    tipCents: toCents(data.tip),
     discountCents: toCents(data.discount),
     receiptTotalCents: data.receiptTotal === null ? null : toCents(data.receiptTotal),
   };
@@ -753,6 +754,7 @@ async function confirmationView(row: ReceiptRow & { reimburseePersonId: number }
     currency: row.currency,
     shippingCents: row.shippingCents,
     taxCents: row.taxCents,
+    tipCents: row.tipCents,
     discountCents: row.discountCents,
     receiptTotalCents: row.receiptTotalCents,
     onBehalf,
@@ -1076,6 +1078,7 @@ export const receiptService = {
             currency: d.currency || DEFAULT_CURRENCY,
             shippingCents: toCents(d.shipping),
             taxCents: toCents(d.tax),
+            tipCents: toCents(d.tip),
             discountCents: toCents(d.discount),
             receiptTotalCents: toCents(d.receiptTotal),
             state: "uploaded",
@@ -1115,6 +1118,7 @@ export const receiptService = {
       currency: updates.currency,
       shippingCents: updates.shipping === undefined ? undefined : toCents(updates.shipping),
       taxCents: updates.tax === undefined ? undefined : toCents(updates.tax),
+      tipCents: updates.tip === undefined ? undefined : toCents(updates.tip),
       discountCents: updates.discount === undefined ? undefined : toCents(updates.discount),
       receiptTotalCents: updates.receiptTotal === undefined ? undefined : toCents(updates.receiptTotal),
     };

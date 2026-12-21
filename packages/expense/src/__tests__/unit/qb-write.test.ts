@@ -2,12 +2,12 @@
 import { describe, it, expect } from "vitest";
 import { composeWrite } from "../../qb-write";
 
-const POSTING = { paymentType: "CreditCard" as const, paymentAccountId: "41" };
+const POSTING = { paymentType: "CreditCard" as const, paymentAccountId: "41", tipAccountId: null };
 
 /** A two-line card charge as the gateway passes it. */
 function bag(expense: Record<string, unknown> = {}) {
   return {
-    Expense: { id: "e1", receiptDate: "2026-09-10", needsReimbursement: false, vendorName: "Acme", ...expense },
+    Expense: { id: "e1", receiptDate: "2026-09-10", needsReimbursement: false, vendorName: "Acme", tipCents: 0, ...expense },
     ExpenseLineItem: [
       { id: 1, description: "Plywood", resolvedQbAccount: "60", totalPriceCents: 700, allocatedTaxCents: 50, allocatedShippingCents: 20, allocatedDiscountCents: 10 },
       { id: 2, description: "Screws", resolvedQbAccount: "61", totalPriceCents: 300, allocatedTaxCents: null, allocatedShippingCents: null, allocatedDiscountCents: null },
@@ -35,7 +35,27 @@ describe("composeWrite", () => {
         },
       },
       lineAccounts: new Map([[1, "60"], [2, "61"]]),
+      tipAccountId: null,
     });
+  });
+
+  it("posts a tip as its own line on the books map's tip account, in the Class of the line that books the most", () => {
+    const built = composeWrite(bag({ tipCents: 250 }), { ...POSTING, tipAccountId: "88" });
+    expect(built).toMatchObject({ write: { fields: { lines: [
+      { amountCents: 760, accountId: "60" },
+      { amountCents: 300, accountId: "61" },
+      { amountCents: 250, accountId: "88", classId: "97", description: "Tip" },
+    ] } } });
+    expect(built).toMatchObject({ lineAccounts: new Map([[1, "60"], [2, "61"]]), tipAccountId: "88" });
+  });
+
+  it("a tip with no tips account on the books map waits on finance", () => {
+    expect(composeWrite(bag({ tipCents: 250 }), POSTING)).toEqual({ unpostable: "the expense has a tip and the books map has no tips account" });
+  });
+
+  it("a tip the gateway stripped fails the post", () => {
+    const { tipCents: _stripped, ...expense } = bag().Expense;
+    expect(composeWrite({ ...bag(), Expense: expense }, POSTING)).toEqual({ error: "the expense's tip did not pass the outbound gateway" });
   });
 
   it("a reimbursement is a Bill to the reimbursee's Vendor", () => {

@@ -5,7 +5,7 @@
  */
 import { formatCents, lineRoundingAgrees, type MathLine, type StoredLine } from "@checkin/money";
 
-export { receiptMath, type MathLine, type ReceiptMath, type StoredLine } from "@checkin/money";
+export { receiptMath, type MathLine, type ReceiptCharges, type ReceiptMath, type StoredLine } from "@checkin/money";
 
 /** Why a line's total does not add up, e.g. "Line 2: total $10.00 is not 3 × $3.30 ($9.90)". */
 export function disagreementText(line: StoredLine, position: number): string {
