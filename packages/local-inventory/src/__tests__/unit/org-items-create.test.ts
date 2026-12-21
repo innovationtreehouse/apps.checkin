@@ -3,6 +3,7 @@ import { beforeEach, expect, it } from "vitest";
 import { buildProvisionalGtin13 } from "@checkin/gtin";
 import { describeDb } from "../helpers/db";
 import { db } from "../../lib/db/index";
+import { InventoryProvisionalItemStatus } from "../../lib/db/schema";
 import { create } from "../../routes/orgItems";
 import { configureLocalInventory } from "../../runtime";
 import { setupIntegrationDb } from "../helpers/setup";
@@ -20,7 +21,7 @@ const foreignNotWired = (port: string) =>
 const post = (gtin13: string) =>
   create({ req: new Request("http://test/api/inventory/org-items", { method: "POST", body: JSON.stringify({ gtin13 }) }), params: {} });
 
-function provisional(gtin13: string, status: string, { orgId = TEST_ORG_ID, resolvedToGtin13 = null as string | null } = {}) {
+function provisional(gtin13: string, status: InventoryProvisionalItemStatus, { orgId = TEST_ORG_ID, resolvedToGtin13 = null as string | null } = {}) {
   return db.inventoryProvisionalItem.create({ data: { orgId, provisionalGtin13: gtin13, name: "Widget", usageBehavior: "consumable", status, resolvedToGtin13 } });
 }
 
@@ -38,22 +39,22 @@ describeDb("POST org-items", () => {
   });
 
   it("adds a pending provisional part of the org", async () => {
-    await provisional(PROVISIONAL, "pending");
+    await provisional(PROVISIONAL, InventoryProvisionalItemStatus.pending);
     expect(await post(PROVISIONAL)).toMatchObject({ OrgItem: { gtin13: PROVISIONAL } });
   });
 
-  it.each(["approved", "mapped_to_existing"])("refuses a %s provisional part, naming the real part it became", async (status) => {
+  it.each([InventoryProvisionalItemStatus.approved, InventoryProvisionalItemStatus.mapped_to_existing])("refuses a %s provisional part, naming the real part it became", async (status) => {
     await provisional(PROVISIONAL, status, { resolvedToGtin13: CATALOG_GTIN });
     await expect(post(PROVISIONAL)).rejects.toMatchObject({ status: 400, message: `P000123 is now ${CATALOG_GTIN}; pick that part instead` });
   });
 
   it("adds a catalog-rejected provisional part as a local-only part", async () => {
-    await provisional(PROVISIONAL, "rejected");
+    await provisional(PROVISIONAL, InventoryProvisionalItemStatus.rejected);
     expect(await post(PROVISIONAL)).toMatchObject({ OrgItem: { gtin13: PROVISIONAL } });
   });
 
   it("refuses another org's provisional part", async () => {
-    await provisional(PROVISIONAL, "pending", { orgId: TEST_ORG_ID_2 });
+    await provisional(PROVISIONAL, InventoryProvisionalItemStatus.pending, { orgId: TEST_ORG_ID_2 });
     await expect(post(PROVISIONAL)).rejects.toMatchObject({ status: 400, message: "No active catalog item or pending provisional part has Part ID P000123" });
   });
 

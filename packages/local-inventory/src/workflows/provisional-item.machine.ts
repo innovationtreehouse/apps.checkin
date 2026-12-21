@@ -13,7 +13,7 @@
  */
 
 import { setup, createActor } from "xstate";
-import type { ProvisionalItemStatus } from "../lib/db/schema";
+import type { InventoryProvisionalItemStatus } from "../lib/db/schema";
 import type { ProvisionalItemEvent, ProvisionalItemEventType } from "./provisional-item.events";
 import { WorkflowTransitionError } from '@checkin/workflows';
 
@@ -44,9 +44,9 @@ export const provisionalItemMachine = setup({
  * Throws WorkflowTransitionError if the transition is illegal.
  */
 export function assertProvisionalTransition(
-  currentStatus: ProvisionalItemStatus,
+  currentStatus: InventoryProvisionalItemStatus,
   event: ProvisionalItemEventType,
-): ProvisionalItemStatus {
+): InventoryProvisionalItemStatus {
   const snapshot = provisionalItemMachine.resolveState({ value: currentStatus });
   const actor = createActor(provisionalItemMachine, { snapshot });
   actor.start();
@@ -58,5 +58,5 @@ export function assertProvisionalTransition(
     throw new WorkflowTransitionError(currentStatus, event, "provisionalItem");
   }
 
-  return next.value as ProvisionalItemStatus;
+  return next.value as InventoryProvisionalItemStatus;
 }

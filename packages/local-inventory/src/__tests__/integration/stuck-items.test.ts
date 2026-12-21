@@ -3,6 +3,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { inertCatalogEventSource, type OrgEventRecord } from "../../contract";
 import { db } from "../../lib/db/index";
+import { ReceivedInventoryDeltaStatus } from "../../lib/db/schema";
 import { FAILED_AGAIN } from "../../lib/retry";
 import { catchUpOrgEvents, orgEventConsumer } from "../../lib/services/orgEventConsumer";
 import { configureLocalInventory, getServices } from "../../runtime";
@@ -50,13 +51,13 @@ describeDb("stuckItems", () => {
   it("lists failed deltas, with the receipt's page when it has one, and failed catalog events, timed by their first failure", async () => {
     const at = new Date("2026-11-01T10:00:00Z");
     const first = new Date("2026-11-02T10:00:00Z");
-    const delta = (orgId: string, sourceKey: string, status: string, receiptId: string | null, firstFailedAt: Date | null = first) =>
+    const delta = (orgId: string, sourceKey: string, status: ReceivedInventoryDeltaStatus, receiptId: string | null, firstFailedAt: Date | null = first) =>
       db.receivedInventoryDelta.create({ data: { orgId, sourceKey, receiptId, deltaJson: "{}", status, failureReason: "boom", receivedAt: at, firstFailedAt } });
-    await delta(TEST_ORG_ID, "receipt:r1", "failed", "r1");
-    await delta(TEST_ORG_ID, "donation:11", "failed", null);
-    await delta(TEST_ORG_ID, "receipt:r4", "failed", "r4", null);
-    await delta(TEST_ORG_ID, "receipt:r2", "applied", "r2", null);
-    await delta(TEST_ORG_ID_2, "receipt:r3", "failed", "r3");
+    await delta(TEST_ORG_ID, "receipt:r1", ReceivedInventoryDeltaStatus.failed, "r1");
+    await delta(TEST_ORG_ID, "donation:11", ReceivedInventoryDeltaStatus.failed, null);
+    await delta(TEST_ORG_ID, "receipt:r4", ReceivedInventoryDeltaStatus.failed, "r4", null);
+    await delta(TEST_ORG_ID, "receipt:r2", ReceivedInventoryDeltaStatus.applied, "r2", null);
+    await delta(TEST_ORG_ID_2, "receipt:r3", ReceivedInventoryDeltaStatus.failed, "r3");
     const event = await db.inventoryReceivedOrgEvent.create({ data: { orgId: TEST_ORG_ID, eventType: "item_reviewed", payload: "{}", receivedAt: at, status: "failed", failureReason: "boom", firstFailedAt: first } });
     await db.inventoryReceivedOrgEvent.create({ data: { orgId: TEST_ORG_ID, eventType: "item_reviewed", payload: "{}", receivedAt: at, status: "processed" } });
 

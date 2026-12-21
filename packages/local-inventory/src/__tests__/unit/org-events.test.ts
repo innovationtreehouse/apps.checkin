@@ -7,6 +7,7 @@ import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { beforeEach, expect, it, vi } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../lib/db/index";
+import { InventoryProvisionalItemStatus } from "../../lib/db/schema";
 import type { CatalogEventSource, OrgEventRecord } from "../../contract";
 import { configureLocalInventory, getServices } from "../../runtime";
 import { catchUpOrgEvents, orgEventConsumer } from "../../lib/services/orgEventConsumer";
@@ -162,15 +163,15 @@ describeDb("S5 catch-up: first run over an empty ledger", () => {
   });
 
   it("changes no stock and no status", async () => {
-    const reviewed = (provisionalGtin13: string, status: string, resolvedToGtin13: string | null) => ({
+    const reviewed = (provisionalGtin13: string, status: InventoryProvisionalItemStatus, resolvedToGtin13: string | null) => ({
       provisionalGtin13, name: "Widget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status, resolvedToGtin13,
     });
     await db.inventoryProvisionalItem.createMany({
       data: [
-        reviewed(P_APPROVED, "approved", REAL),
-        reviewed(P_MAPPED_RESOLVED, "mapped_to_existing", REAL_2),
-        reviewed(P_MAPPED_OPEN, "mapped_to_existing", REAL_3),
-        reviewed(P_REJECTED, "rejected", null),
+        reviewed(P_APPROVED, InventoryProvisionalItemStatus.approved, REAL),
+        reviewed(P_MAPPED_RESOLVED, InventoryProvisionalItemStatus.mapped_to_existing, REAL_2),
+        reviewed(P_MAPPED_OPEN, InventoryProvisionalItemStatus.mapped_to_existing, REAL_3),
+        reviewed(P_REJECTED, InventoryProvisionalItemStatus.rejected, null),
       ],
     });
     await db.orgItem.createMany({
