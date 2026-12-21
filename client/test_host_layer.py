@@ -511,6 +511,28 @@ class InstallTest(HostLayerCase):
         self.assertIn("install systemd-timesyncd, then run: timedatectl set-ntp true", result.stderr)
         self.assertIn("Installed.", result.stdout)
 
+    def test_install_with_a_health_command_does_not_warn(self):
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("KIOSK_HEALTH_CMD", result.stderr)
+
+    def test_install_keeping_a_conf_without_a_health_command_warns_and_finishes(self):
+        self.write_conf(health="")
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"KIOSK_HEALTH_CMD is not set in {self.conf}", result.stderr)
+        self.assertIn("check-release, check-urgent, deploy and back refuse to run", result.stderr)
+        self.assertIn('KIOSK_HEALTH_CMD="python /app/healthcheck.py"', result.stderr)
+        self.assertIn("Installed.", result.stdout)
+
+    def test_install_keeping_a_conf_that_lacks_the_health_line_warns(self):
+        with open(self.conf) as f:
+            kept = [line for line in f if not line.startswith("KIOSK_HEALTH_CMD=")]
+        self.write(self.fake, "host.conf", "".join(kept))
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"KIOSK_HEALTH_CMD is not set in {self.conf}", result.stderr)
+
 
 class GenerateKeysTest(unittest.TestCase):
     def run_generate(self, cwd):
