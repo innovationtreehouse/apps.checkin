@@ -60,7 +60,7 @@ export async function sendNotification(userId: number, eventType: NotificationEv
         if (!to) return true;
         const programName = String(payload.programName);
         const sent = await Promise.all(to.recipients.map((r) => to.toLeads
-            ? sendTemplated('enrollment.confirmHousehold', r.email, { name: r.name, participantName: to.participantName, programName })
+            ? sendTemplated('enrollment.leadConfirm', r.email, { name: r.name, participantName: to.participantName, programName })
             : sendTemplated('enrollment.confirm', r.email, { name: r.name, programName })));
         return sent.every(Boolean);
     } catch (error) {
@@ -88,7 +88,7 @@ export async function sendHandEnrollmentConfirmation(personId: number, programNa
         const to = await enrollmentRecipients(personId);
         if (!to) return;
         await Promise.all(to.recipients.filter((r) => wantsHandEnrollments(r.notificationSettings)).map((r) => to.toLeads
-            ? sendTemplated("enrollment.byHandHousehold", r.email, { name: r.name, participantName: to.participantName, programName, basis: BASIS_WORDING[basis] })
+            ? sendTemplated("enrollment.leadByHand", r.email, { name: r.name, participantName: to.participantName, programName, basis: BASIS_WORDING[basis] })
             : sendTemplated("enrollment.byHand", r.email, { name: r.name, programName, basis: BASIS_WORDING[basis] })));
     } catch (error) {
         console.error("Failed to send hand-enrollment confirmation:", error);

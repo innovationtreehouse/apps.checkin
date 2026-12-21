@@ -59,13 +59,13 @@ export const REGISTRY = {
         defaultBody: "Hi {{name}}, your place in {{programName}} is confirmed.\n\n"
             + "The Board or finance recorded it as {{basis}}.",
     },
-    "enrollment.confirmHousehold": {
+    "enrollment.leadConfirm": {
         allowedTokens: { name: text, participantName: text, programName: text },
         sampleCtx: { name: "Alex Rivera", participantName: "Sam Rivera", programName: "Robotics Club" },
         defaultSubject: "Confirmed: {{participantName}} is enrolled in {{programName}}",
         defaultBody: "Hi {{name}}, {{participantName}} has been successfully enrolled in {{programName}}.",
     },
-    "enrollment.byHandHousehold": {
+    "enrollment.leadByHand": {
         allowedTokens: { name: text, participantName: text, programName: text, basis: text },
         sampleCtx: { name: "Alex Rivera", participantName: "Sam Rivera", programName: "Robotics Club", basis: "paid outside the store, by check or cash" },
         defaultSubject: "Confirmed: {{participantName}} is enrolled in {{programName}}",
