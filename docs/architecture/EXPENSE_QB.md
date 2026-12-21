@@ -94,6 +94,11 @@ line carries its price plus its allocated tax and shipping, less its allocated
 discount, plus its own account and its bucket's Class. A reimbursement with no
 linked Vendor goes to `AMBIGUOUS`. A line whose bucket has no Class leaves the state
 unchanged and is retried on each run; the queue shows it as `QB_NO_CLASS`.
+A receipt's tip and its fee (a card surcharge, convenience or service fee) are not
+spread: each posts as one more line, to the `EXPENSE_TIP` or `EXPENSE_FEES` account,
+under the Class of the expense's largest line. An expense with one waits on finance
+(`NEEDS_FINANCE`) while its role has no account; the account posted is kept as
+`qbTipAccountId` or `qbFeeAccountId` for the drift check.
 
 The poster passes the rows through the outbound gateway (surface
 `quickbooks.create`) first, so `composeWrite` sees only the tiers that surface

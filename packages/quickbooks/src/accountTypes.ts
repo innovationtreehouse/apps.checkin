@@ -28,6 +28,7 @@ export const BOOKS_MAP_ROLE_ACCOUNT_TYPES: Record<BooksMapRole, readonly string[
   BENEVITY_BANK: ["Bank"],
   EXPENSE_PAYMENT: ["Bank", "Credit Card"],
   EXPENSE_TIP: EXPENSE,
+  EXPENSE_FEES: EXPENSE,
   INKIND_INCOME: INCOME,
   INKIND_CLEARING: ["Bank", "Other Current Asset", "Other Current Liability"],
 };

@@ -15,6 +15,7 @@ export const BOOKS_MAP_ROLES = [
   "BENEVITY_BANK",
   "EXPENSE_PAYMENT",
   "EXPENSE_TIP",
+  "EXPENSE_FEES",
   "INKIND_INCOME",
   "INKIND_CLEARING",
 ] as const;

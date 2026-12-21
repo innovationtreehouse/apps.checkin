@@ -101,7 +101,7 @@ let sweepAlerts: { orgId: string; since: Date }[];
 const posting = (prod = false) => ({
   client: new QuickBooksClient({ current: async () => "tok" }, { env: "sandbox", realmId: "123" }, new Pacer({ perSecond: 1e6, maxInFlight: 1e6 })),
   paymentAccountId: PAYMENT_ACCOUNT,
-  tipAccountId: null,
+  tipAccountId: null, feeAccountId: null,
   paymentType: "CreditCard" as const,
   prod,
   sweepIncomplete: async (event: { orgId: string; since: Date }) => void sweepAlerts.push(event),

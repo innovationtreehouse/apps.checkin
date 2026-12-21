@@ -133,7 +133,7 @@ export interface StoredLine extends MathLine {
 }
 
 export interface ReceiptMath {
-  /** Line totals + shipping + tax + tip − discount, minus the receipt total, in cents. */
+  /** Line totals + shipping + tax + tip + fee − discount, minus the receipt total, in cents. */
   differenceCents: number;
   /** Positions of lines whose total no rounding of quantity × unit price explains. */
   disagreeing: number[];
@@ -146,6 +146,8 @@ export interface ReceiptCharges {
   shippingCents: number;
   taxCents: number;
   tipCents: number;
+  /** A card surcharge, convenience or service fee. */
+  feeCents: number;
   discountCents: number;
 }
 
@@ -153,7 +155,7 @@ export interface ReceiptCharges {
 export function receiptMath(lines: StoredLine[], charges: ReceiptCharges, receiptTotalCents: number): ReceiptMath {
   const disagreeing = lines.flatMap((l, i) => (lineRoundingAgrees(l.totalPriceCents, l.quantity, l.unitPriceCents) ? [] : [i]));
   const lineSum = lines.reduce((sum, l) => sum + l.totalPriceCents, 0);
-  const differenceCents = lineSum + charges.shippingCents + charges.taxCents + charges.tipCents - charges.discountCents - receiptTotalCents;
+  const differenceCents = lineSum + charges.shippingCents + charges.taxCents + charges.tipCents + charges.feeCents - charges.discountCents - receiptTotalCents;
   return { differenceCents, disagreeing, balanced: disagreeing.length === 0 && differenceCents === 0 };
 }
 

@@ -151,6 +151,10 @@ model Expense {
   /// @sensitivity:internal
   /// @financeMark
   tipCents           Int       @default(0) @map("tip_cents")
+  /// A card surcharge, convenience or service fee; posts as its own line to the EXPENSE_FEES account.
+  /// @sensitivity:internal
+  /// @financeMark
+  feeCents           Int       @default(0) @map("fee_cents")
   /// @sensitivity:internal
   /// @financeMark
   discountCents      Int       @default(0) @map("discount_cents")
@@ -201,6 +205,9 @@ model Expense {
   /// The account the posted entry booked the tip to; null when it booked none.
   /// @sensitivity:internal
   qbTipAccountId     String?   @map("qb_tip_account_id")
+  /// The account the posted entry booked the fee to; null when it booked none.
+  /// @sensitivity:internal
+  qbFeeAccountId     String?   @map("qb_fee_account_id")
   /// @sensitivity:internal
   qbVendorId         String?   @map("qb_vendor_id")
   // When the expense first failed to prepare for QuickBooks (qb_error) or to post; set while null,

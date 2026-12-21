@@ -88,7 +88,7 @@ describe("observedOf", () => {
 });
 
 describe("expectedEntryOf", () => {
-  const expense = { id: "e1", qbMatchState: "CREATED", qbTxnEntity: "Bill", qbVendorId: "77", receiptDate: "2026-09-10", qbMatchBaseline: null, tipCents: 0, qbTipAccountId: null };
+  const expense = { id: "e1", qbMatchState: "CREATED", qbTxnEntity: "Bill", qbVendorId: "77", receiptDate: "2026-09-10", qbMatchBaseline: null, tipCents: 0, feeCents: 0, qbTipAccountId: null, qbFeeAccountId: null };
   const lineOf = (totalPriceCents: number, qbAccountId: string | null) =>
     ({ totalPriceCents, allocatedTaxCents: null, allocatedShippingCents: null, allocatedDiscountCents: null, qbAccountId });
 
@@ -100,6 +100,12 @@ describe("expectedEntryOf", () => {
     const withTip = { ...expense, tipCents: 250, qbTipAccountId: "88" };
     expect(expectedEntryOf(withTip, [lineOf(300, "61"), lineOf(700, "60")])).toMatchObject({ amountCents: 1250, accounts: ["61", "60", "88"] });
     expect(expectedEntryOf({ ...withTip, qbTipAccountId: null }, [lineOf(1000, "60")])?.accounts).toBeUndefined();
+  });
+
+  it("expects a fee in the amount and its posted account among the accounts", () => {
+    const withFee = { ...expense, feeCents: 125, qbFeeAccountId: "89" };
+    expect(expectedEntryOf(withFee, [lineOf(300, "61"), lineOf(700, "60")])).toMatchObject({ amountCents: 1125, accounts: ["61", "60", "89"] });
+    expect(expectedEntryOf({ ...withFee, qbFeeAccountId: null }, [lineOf(1000, "60")])?.accounts).toBeUndefined();
   });
 
   it("skips the accounts when a line has none, and expects nothing of an expense not in QuickBooks", () => {

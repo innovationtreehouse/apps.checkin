@@ -204,6 +204,7 @@ async function deliver(tx: Tx, receiptId: string, orgId: string, actor: Actor | 
     taxCents: row.taxCents,
     shippingCents: row.shippingCents,
     tipCents: row.tipCents,
+    feeCents: row.feeCents,
     discountCents: row.discountCents,
     receiptTotalCents: row.receiptTotalCents,
     receiptDate: row.receiptDate ?? null,

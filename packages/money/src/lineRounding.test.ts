@@ -43,7 +43,7 @@ describe("lineRoundingAgrees", () => {
 });
 
 describe("receiptMath", () => {
-  const none = { shippingCents: 0, taxCents: 0, tipCents: 0, discountCents: 0 };
+  const none = { shippingCents: 0, taxCents: 0, tipCents: 0, feeCents: 0, discountCents: 0 };
 
   it("balances lines + shipping + tax − discount against the total, and names a line no rounding explains", () => {
     const lines = [{ quantity: 3, unitPriceCents: 333, totalPriceCents: 1000 }, { quantity: 1, unitPriceCents: 500, totalPriceCents: 600 }];
@@ -55,5 +55,11 @@ describe("receiptMath", () => {
     const lines = [{ quantity: 1, unitPriceCents: 1000, totalPriceCents: 1000 }];
     expect(receiptMath(lines, { ...none, tipCents: 300 }, 1300).balanced).toBe(true);
     expect(receiptMath(lines, { ...none, tipCents: 300 }, 1000).differenceCents).toBe(300);
+  });
+
+  it("counts the fee toward the total", () => {
+    const lines = [{ quantity: 1, unitPriceCents: 1000, totalPriceCents: 1000 }];
+    expect(receiptMath(lines, { ...none, feeCents: 125 }, 1125).balanced).toBe(true);
+    expect(receiptMath(lines, { ...none, feeCents: 125 }, 1000).differenceCents).toBe(125);
   });
 });

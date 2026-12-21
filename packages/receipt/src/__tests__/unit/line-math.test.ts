@@ -9,7 +9,7 @@ const calculated = { quantity: 3, unitPriceCents: 333, totalPriceCents: 999 };
 // Printed 3 × $3.30 = $10.00: 3 × $3.30 is $9.90, so a figure was misread or misprinted.
 const misread = { quantity: 3, unitPriceCents: 330, totalPriceCents: 1000 };
 
-const none = { shippingCents: 0, taxCents: 0, tipCents: 0, discountCents: 0 };
+const none = { shippingCents: 0, taxCents: 0, tipCents: 0, feeCents: 0, discountCents: 0 };
 
 describe("receipt math", () => {
   it("passes a printed line total that rounding explains", () => {
@@ -34,6 +34,11 @@ describe("receipt math", () => {
   it("adds the tip", () => {
     expect(receiptMath([printed], { ...none, tipCents: 250 }, 1250).balanced).toBe(true);
     expect(validateLineItemMath([printed], { ...none, tipCents: 250 }, 1000)).toBe(false);
+  });
+
+  it("adds the fee", () => {
+    expect(receiptMath([printed], { ...none, feeCents: 125 }, 1125).balanced).toBe(true);
+    expect(validateLineItemMath([printed], { ...none, feeCents: 125 }, 1000)).toBe(false);
   });
 
   it("is the check the server's intake flow runs", () => {

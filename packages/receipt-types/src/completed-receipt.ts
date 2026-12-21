@@ -79,6 +79,8 @@ export const CompletedReceiptSchema = z.object({
   shippingCents: cents,
   // A payload without a tip has none.
   tipCents: cents.default(0),
+  // A payload without a fee has none.
+  feeCents: cents.default(0),
   discountCents: cents,
   receiptTotalCents: cents,
   receiptDate: z.string().nullable(),

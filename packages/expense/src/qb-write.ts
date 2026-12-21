@@ -52,7 +52,7 @@ export function bookedLineCents(expense: Pick<Expense, "taxCents" | "shippingCen
  * field did not pass the gateway, which a retry may clear.
  */
 export type Built =
-  | { write: TxnWrite; lineAccounts: Map<number, string>; tipAccountId: string | null }
+  | { write: TxnWrite; lineAccounts: Map<number, string>; tipAccountId: string | null; feeAccountId: string | null }
   | { queue: string }
   | { noClass: string }
   | { unpostable: string }
@@ -118,17 +118,23 @@ function lineClasses(stripped: OutboundBag, lines: WriteLineRow[]): Map<number, 
 
 type WriteLine = { amountCents: number; accountId: string; classId: string; description: string };
 
+/** An amount that books as its own line: the expense's field, its name, and the books map's account for it. */
+type OwnLine = { field: "tipCents" | "feeCents"; name: string; account: string; description: string };
+
+const TIP: OwnLine = { field: "tipCents", name: "tip", account: "tips", description: "Tip" };
+const FEE: OwnLine = { field: "feeCents", name: "fee", account: "fees", description: "Fee" };
+
 /**
- * The expense's tip as a line of its own on the books map's tip account, in the Class of the line
- * that books the most; null when there is no tip.
+ * The expense's tip or fee as a line of its own on the books map's account for it, in the Class of
+ * the line that books the most; null when the amount is zero.
  */
-function tipLine(expense: Row, lines: WriteLineRow[], classes: Map<number, string>, tipAccountId: string | null): WriteLine | { unpostable: string } | { error: string } | null {
-  if (!("tipCents" in expense)) return notPassed("the expense's tip");
-  const tipCents = int(expense, "tipCents") ?? 0;
-  if (tipCents === 0) return null;
-  if (!tipAccountId) return { unpostable: "the expense has a tip and the books map has no tips account" };
+function ownLine(kind: OwnLine, expense: Row, lines: WriteLineRow[], classes: Map<number, string>, accountId: string | null): WriteLine | { unpostable: string } | { error: string } | null {
+  if (!(kind.field in expense)) return notPassed(`the expense's ${kind.name}`);
+  const cents = int(expense, kind.field) ?? 0;
+  if (cents === 0) return null;
+  if (!accountId) return { unpostable: `the expense has a ${kind.name} and the books map has no ${kind.account} account` };
   const largest = lines.reduce((a, b) => (b.amountCents > a.amountCents ? b : a));
-  return { amountCents: tipCents, accountId: tipAccountId, classId: classes.get(largest.id)!, description: "Tip" };
+  return { amountCents: cents, accountId, classId: classes.get(largest.id)!, description: kind.description };
 }
 
 /**
@@ -136,7 +142,7 @@ function tipLine(expense: Row, lines: WriteLineRow[], classes: Map<number, strin
  * and its bucket's Class. A field the write needs that did not pass fails the post; one that passed
  * empty makes the expense unpostable.
  */
-export function composeWrite(stripped: OutboundBag, posting: Pick<ExpensePosting, "paymentType" | "paymentAccountId" | "tipAccountId">): Built {
+export function composeWrite(stripped: OutboundBag, posting: Pick<ExpensePosting, "paymentType" | "paymentAccountId" | "tipAccountId" | "feeAccountId">): Built {
   const [expense] = rowsOf(stripped.Expense);
   if (!expense || !("receiptDate" in expense)) return notPassed("the expense's receipt date");
   const txnDate = text(expense, "receiptDate");
@@ -166,15 +172,18 @@ export function composeWrite(stripped: OutboundBag, posting: Pick<ExpensePosting
     classId: classes.get(l.id)!,
     description: l.description,
   }));
-  const tip = tipLine(expense, lines, classes, posting.tipAccountId);
+  const tip = ownLine(TIP, expense, lines, classes, posting.tipAccountId);
   if (tip && !("amountCents" in tip)) return tip;
   if (tip) writeLines.push(tip);
+  const fee = ownLine(FEE, expense, lines, classes, posting.feeAccountId);
+  if (fee && !("amountCents" in fee)) return fee;
+  if (fee) writeLines.push(fee);
   const memo = text(expense, "vendorName") ?? undefined;
 
   if (needsReimbursement) {
     const vendorId = text(rowsOf(stripped.ExpenseReimburseeVendor)[0], "qbVendorId");
     if (!vendorId) return { queue: "the reimbursee has no QuickBooks Vendor" };
-    return { write: { entity: "Bill", fields: { txnDate, vendorId, lines: writeLines, memo } }, lineAccounts: accounts, tipAccountId: tip?.accountId ?? null };
+    return { write: { entity: "Bill", fields: { txnDate, vendorId, lines: writeLines, memo } }, lineAccounts: accounts, tipAccountId: tip?.accountId ?? null, feeAccountId: fee?.accountId ?? null };
   }
   return {
     write: {
@@ -183,5 +192,6 @@ export function composeWrite(stripped: OutboundBag, posting: Pick<ExpensePosting
     },
     lineAccounts: accounts,
     tipAccountId: tip?.accountId ?? null,
+    feeAccountId: fee?.accountId ?? null,
   };
 }

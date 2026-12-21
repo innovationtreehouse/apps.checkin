@@ -168,6 +168,10 @@ model ReceiptDetail {
   /// @sensitivity:internal
   /// @financeMark
   tipCents                   Int       @default(0) @map("tip_cents")
+  /// A card surcharge, convenience or service fee; never a line.
+  /// @sensitivity:internal
+  /// @financeMark
+  feeCents                   Int       @default(0) @map("fee_cents")
   /// @sensitivity:internal
   /// @financeMark
   discountCents              Int       @default(0) @map("discount_cents")

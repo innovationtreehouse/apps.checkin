@@ -70,7 +70,7 @@ function receipt(): CompletedReceipt {
     currency: "USD",
     taxCents: 0,
     shippingCents: 0,
-    tipCents: 0,
+    tipCents: 0, feeCents: 0,
     discountCents: 0,
     receiptTotalCents: 2500,
     receiptDate: "2026-09-01",

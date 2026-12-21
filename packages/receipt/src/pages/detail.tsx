@@ -42,6 +42,7 @@ interface Receipt extends ReceiptListRow {
   taxCents: number | null;
   shippingCents: number | null;
   tipCents: number | null;
+  feeCents?: number | null;
   discountCents: number | null;
   reimbursementFor?: string | null;
   fileHash?: string;
@@ -450,6 +451,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
           <Text>
             Total: {formatCents(r.receiptTotalCents)} (<Flagged on={taxFlagged}>tax {formatCents(r.taxCents)}</Flagged>{correctionNote(correctionOf("tax"))}, shipping {formatCents(r.shippingCents)}
             {r.tipCents ? `, tip ${formatCents(r.tipCents)}` : ""}
+            {r.feeCents ? `, fee ${formatCents(r.feeCents)}` : ""}
             {r.discountCents ? `, discount ${formatCents(r.discountCents)}` : ""})
           </Text>
           {r.needsReimbursement && <Text>Reimbursement owed{r.reimbursementFor ? ` to ${r.reimbursementFor}` : ""}</Text>}
