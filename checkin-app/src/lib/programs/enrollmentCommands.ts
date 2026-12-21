@@ -19,7 +19,7 @@ type Columns = Prisma.ProgramParticipantUpdateManyMutationInput;
 export type RequestKindData = Pick<Columns, "scholarshipRequestKind">;
 
 /** What a place taken without a store payment records beside the move. */
-export type ByHandColumns = Pick<Columns, "pendingSince" | "enrollmentBasis" | "shopifyOrderId" | "seatTakenWithoutSaleAt">;
+export type ByHandColumns = Partial<Pick<ProgramParticipant, "pendingSince" | "enrollmentBasis" | "shopifyOrderId" | "seatTakenWithoutSaleAt">>;
 
 /** Who an exit is audited as, and the audit row it writes for the row as the exit left it. */
 export type EnrollmentAudit = { actor: AuditActor; record: (row: ProgramParticipant) => AuditShape };
