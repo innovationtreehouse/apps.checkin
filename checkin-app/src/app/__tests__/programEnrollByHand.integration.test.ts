@@ -17,7 +17,7 @@ import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import type { MirrorOrder } from '@/lib/shopifyRead/client';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(), sendHandEnrollmentConfirmation: jest.fn() }));
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
