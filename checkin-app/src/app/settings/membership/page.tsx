@@ -108,9 +108,9 @@ export default function MembershipSettingsPage() {
     setFieldErrors({});
     const fe: { standardFee?: string; volunteerFee?: string } = {};
     const standardCents = typedDollarsToCents(standardFee);
-    if (standardCents === null || standardCents < 0) fe.standardFee = "Enter a dollar amount of 0 or more.";
+    if (standardCents === null || standardCents < 0) fe.standardFee = "Enter a dollar amount.";
     const volunteerCents = typedDollarsToCents(volunteerFee);
-    if (volunteerCents === null || volunteerCents < 0) fe.volunteerFee = "Enter a dollar amount of 0 or more.";
+    if (volunteerCents === null || volunteerCents < 0) fe.volunteerFee = "Enter a dollar amount.";
     const slotFe: Record<number, string> = {};
     slots.forEach((slot, i) => {
       const id = slot.variantId.trim();
