@@ -94,8 +94,8 @@ export type TodoCounts = {
     // Red pill on the Membership Ops nav item + the Manage Memberships (households) tab.
     // `brokenHouseholds` = households with no lead at all (red — blocking board action).
     // `settingsMisconfig` = how many required membership settings are still unset: the
-    // volunteer discount code, the re-check interval, the boundary, and the live year's
-    // variant row. Red pill on the Settings nav + Membership Settings tab.
+    // volunteer discount code, the re-check interval, the boundary, the live year's
+    // variant row, and each membership fee. Red pill on the Settings nav + Membership Settings tab.
     // `programsMisconfig` = how many programs have a price but no matching Shopify variant
     // (paid enrollment silently can't check out). Red pill on the Program Ops Programs tab.
     // `openPaymentExceptions` = reconciler-detected payment problems (OPEN or
@@ -472,6 +472,14 @@ async function leadCounts(userId: number): Promise<TodoCounts["lead"]> {
 }
 
 /**
+ * How many of the two membership fees are unset. A fee of 0 is unset: every
+ * membership is paid through the store, so no family's fee is $0.
+ */
+export function membershipFeesUnset(settings: { standardMembershipFeeCents: number; volunteerMembershipFeeCents: number } | null | undefined): number {
+    return (settings?.standardMembershipFeeCents ? 0 : 1) + (settings?.volunteerMembershipFeeCents ? 0 : 1);
+}
+
+/**
  * 1 when the live year on `today`, an org calendar day, has no variant row, else 0.
  * The coming year becomes live when its renewal window opens, so its missing variant
  * counts from then. With no boundary there is no year to ask about.
@@ -552,7 +560,7 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         // a null orgMembershipYearBoundary means the renewal cycle has no anchor date.
         prisma.boardSettings.findUnique({
             where: { id: 1 },
-            select: { volunteerFamilyDiscountCode: true, bgRecheckMonths: true, orgMembershipYearBoundary: true, ...REQUIRED_EMAIL_SELECT },
+            select: { volunteerFamilyDiscountCode: true, bgRecheckMonths: true, orgMembershipYearBoundary: true, standardMembershipFeeCents: true, volunteerMembershipFeeCents: true, ...REQUIRED_EMAIL_SELECT },
         }),
         // Cron sweeps that stopped running, plus ones running but failing rows. The
         // schedule lives in a separate infra repo, so this is the app's only way to
@@ -564,7 +572,8 @@ async function boardCounts(user: AuthenticatedUser): Promise<Required<Pick<TodoC
         (await liveYearVariantUnset(boardSettings?.orgMembershipYearBoundary, await orgToday())) +
         (boardSettings?.volunteerFamilyDiscountCode ? 0 : 1) +
         (isRecheckPolicySet(boardSettings?.bgRecheckMonths) ? 0 : 1) +
-        (boardSettings?.orgMembershipYearBoundary ? 0 : 1);
+        (boardSettings?.orgMembershipYearBoundary ? 0 : 1) +
+        membershipFeesUnset(boardSettings);
     return {
         admin: { membership, applicationsTotal, applicationsIncomplete, applicationsAwaitingRefund, trustedAdults, householdsMissingContact, unclaimedHouseholds, brokenHouseholds, brokenEmails, settingsMisconfig, programsMisconfig, openPaymentExceptions },
         // Env-var/deploy gaps and unset Settings → Email addresses and From (presence checks), cron sweeps that

@@ -493,4 +493,38 @@ describe("MembershipSettingsPage", () => {
       expect(await screen.findByDisplayValue("150.00")).toBeInTheDocument();
     });
   });
+
+  describe("membership fees", () => {
+    const UNSET = "Not set — families see a $0.00 fee.";
+    const open = async (overrides = {}) => {
+      setSession({ id: 1, isSysadmin: true });
+      mockFetchJson({ "/api/settings/membership": body(overrides) });
+      renderWithProviders(<MembershipSettingsPage />);
+      await screen.findByDisplayValue("VOLUNTEER");
+    };
+    const feeError = (label: string) => screen.getByLabelText(label).getAttribute("aria-invalid");
+
+    it("marks both fees not set when both are 0", async () => {
+      await open({ standardMembershipFeeCents: 0, volunteerMembershipFeeCents: 0 });
+      expect(screen.getAllByText(UNSET)).toHaveLength(2);
+    });
+
+    it("marks neither fee when both are set", async () => {
+      await open();
+      expect(screen.queryByText(UNSET)).not.toBeInTheDocument();
+    });
+
+    it("marks only the volunteer fee when the standard fee is set", async () => {
+      await open({ volunteerMembershipFeeCents: 0 });
+      expect(screen.getAllByText(UNSET)).toHaveLength(1);
+      expect(feeError("Volunteer annual membership fee")).toBe("true");
+      expect(feeError("Standard annual membership fee")).toBe("false");
+    });
+
+    it("clears the mark once a fee is typed", async () => {
+      await open({ standardMembershipFeeCents: 0 });
+      fireEvent.change(screen.getByLabelText("Standard annual membership fee"), { target: { value: "120.00" } });
+      expect(screen.queryByText(UNSET)).not.toBeInTheDocument();
+    });
+  });
 });
