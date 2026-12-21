@@ -38,7 +38,7 @@ const OwnAddSchema = z.object({ address: z.string() });
 export const NO_CLAIM = "Nobody is waiting for this address to be confirmed as theirs.";
 
 /** The most addresses a person's own adds may have waiting for finance at once. */
-export const MAX_WAITING_OWN = 5;
+export const MAX_WAITING_OWN = 2;
 
 const ADD_REFUSALS = {
   mailbox: "That is the receipt mailbox's own address.",
