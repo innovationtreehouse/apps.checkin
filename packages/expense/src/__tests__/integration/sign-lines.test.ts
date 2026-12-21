@@ -9,12 +9,13 @@ import { db } from "../../db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem } from "../helpers/seed";
 import { ServiceError } from "@checkin/component-kit";
 import { signLine, signLines, signaturesWaiting } from "../../services/signoffService";
+import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 
 // submitter 1 · approver 2 (bucket 100) · FINANCE 3 and 4 · Board 5 · 8 in the submitter's household
 const FINANCE = principal(3, { isFinance: true });
 const BOARD = principal(5, { isBoard: true });
 
-async function expenseWith(approvals: Array<{ status: string; decidedByUserId?: number }>, opts: Parameters<typeof seedExpense>[0] = {}) {
+async function expenseWith(approvals: Array<{ status: LineItemOwnerApprovalStatus; decidedByUserId?: number }>, opts: Parameters<typeof seedExpense>[0] = {}) {
   const id = await seedExpense({ state: "qb_pending", submitterId: 1, ...opts });
   const lines: number[] = [];
   for (const [i, a] of approvals.entries()) {

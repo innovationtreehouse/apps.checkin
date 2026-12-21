@@ -1,4 +1,5 @@
 // Receipt callee: what happened to each receipt's expense, for its uploader and reimbursee.
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import { z } from "zod";
 import type { ExpenseOutcomeStatus, ExpenseOutcomes } from "../contract";
 import { db } from "../db";
@@ -18,7 +19,7 @@ interface OutcomeFacts {
 
 export function expenseOutcomeOf(e: OutcomeFacts): { status: ExpenseOutcomeStatus; notes: string[] } {
   if (e.state === "rejected") {
-    const notes = e.approvals.filter((a) => a.status === "rejected" && a.notes?.trim()).map((a) => a.notes!.trim());
+    const notes = e.approvals.filter((a) => a.status === LineItemOwnerApprovalStatus.rejected && a.notes?.trim()).map((a) => a.notes!.trim());
     return { status: "line_rejected", notes };
   }
   const status: ExpenseOutcomeStatus =
@@ -28,7 +29,7 @@ export function expenseOutcomeOf(e: OutcomeFacts): { status: ExpenseOutcomeStatu
         ? "backfill"
         : e.needsReimbursement && !e.backfill && e.unconfirmedLines > 0
           ? "awaiting_confirmation"
-          : e.approvals.some((a) => a.status === "exception_raised")
+          : e.approvals.some((a) => a.status === LineItemOwnerApprovalStatus.exception_raised)
             ? "exception"
             : WITH_FINANCE.has(e.state)
               ? "with_finance"

@@ -1,6 +1,7 @@
 // Sign-off seats on reimbursement and card-charge lines (Financial Policy Arts. IX and XII), signed in order around the
 // line's approval. The signer is always the principal; a line with an unfilled seat holds its
 // expense out of the QB outbox.
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import type { Expense, Prisma } from "../generated/prisma/client";
 import { db, isUniqueConstraintError, type Db, type Tx } from "../db";
 import type { ExpensePrincipal, SetReimbursee } from "../contract";
@@ -400,7 +401,7 @@ export async function signaturesWaiting(principal: ExpensePrincipal): Promise<Si
     backfill: false,
     state: { notIn: [...CLOSED_STATES] },
     NOT: { needsReimbursement: true, reimburseePersonId: null },
-    approvals: { some: { status: "approved", OR: [unsigned("TREASURER"), unsigned("BOARD")] } },
+    approvals: { some: { status: LineItemOwnerApprovalStatus.approved, OR: [unsigned("TREASURER"), unsigned("BOARD")] } },
   };
   const out: SignaturesWaiting[] = [];
   let after: Prisma.ExpenseWhereInput = {};

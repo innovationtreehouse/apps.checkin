@@ -1,3 +1,4 @@
+import { CapitalAssetStatus } from "../generated/prisma/enums";
 import type { Db, Tx } from "../db";
 // Capital asset register — this app is the system of record for ITFANN fixed-asset numbers
 // (Innovation Treehouse Fixed Asset, e.g. "ITFA23"; 2-digit zero-pad, no space/dash). ONE ROW PER
@@ -140,7 +141,7 @@ export async function registerAssets(
         costCents: unit.costCents,
         depreciationYears: unit.depreciationYears,
         fullyDepreciatedDate: fullyDepreciatedDate(unit.acquisitionDate, unit.depreciationYears),
-        status: "tracked",
+        status: CapitalAssetStatus.tracked,
         ...columns,
         unitIndex,
         seeded: false,

@@ -1,3 +1,4 @@
+import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import { catalogSettingsMessage, isNotWired, kindOf, ServiceError } from "@checkin/component-kit";
 import { db, isUniqueConstraintError, type Db } from "../db";
 import type { AccountMapping, ExpenseLineItem } from "../db/schema";
@@ -227,7 +228,7 @@ async function persistConflicts(
   conflicts: ConflictItem[],
 ): Promise<void> {
   const existing = await client.expenseHold.findMany({
-    where: { orgId, expenseId, status: "PENDING" },
+    where: { orgId, expenseId, status: ExpenseHoldStatus.PENDING },
     select: { lineItemId: true, id: true },
   });
 
@@ -249,7 +250,7 @@ async function persistConflicts(
           lineItemId: c.lineItem.id,
           reason: c.reason,
           matchedRows: matchedRowsJson,
-          status: "PENDING",
+          status: ExpenseHoldStatus.PENDING,
         },
       });
     }
@@ -283,10 +284,10 @@ async function commitQbProcessing(orgId: string, expenseId: string, resubmittedB
         where: {
           orgId,
           expenseId,
-          status: "PENDING",
+          status: ExpenseHoldStatus.PENDING,
           lineItemId: { in: resolvedLineItemIds },
         },
-        data: { status: "RESOLVED", resolvedAt: new Date() },
+        data: { status: ExpenseHoldStatus.RESOLVED, resolvedAt: new Date() },
       });
     }
 

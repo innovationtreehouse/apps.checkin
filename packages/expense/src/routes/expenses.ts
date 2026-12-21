@@ -3,6 +3,7 @@
  * per-expense actions. Approver reads are filtered here to the caller's buckets (viewerScope);
  * an expense outside that scope answers 404.
  */
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import { httpError, mapServiceErrors, pageArgs, parseBody, parseId, query } from "@checkin/component-kit";
 import { z } from "zod";
 import type { Prisma } from "../generated/prisma/client";
@@ -65,10 +66,10 @@ function viewWhere(view: StateView, scope: ViewerScope): Prisma.ExpenseWhereInpu
       return { state: "assign_ownership", approvals: { some: { budgetOwnerId: null } } };
     case "owner_approval":
       return scope.all
-        ? { state: "owner_approval", approvals: { none: { status: "exception_raised" } } }
+        ? { state: "owner_approval", approvals: { none: { status: LineItemOwnerApprovalStatus.exception_raised } } }
         : { state: "owner_approval", approvals: { some: { status: { in: [...APPROVABLE_STATUSES] }, ...scopedApprovals(scope) } } };
     case "owner_exception":
-      return { approvals: { some: { status: "exception_raised" } } };
+      return { approvals: { some: { status: LineItemOwnerApprovalStatus.exception_raised } } };
     default:
       return { state: view };
   }

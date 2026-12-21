@@ -1,4 +1,5 @@
 "use client";
+import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import { useState } from "react";
 import { Badge, Button, Group, Paper, Select, Table, Text } from "@mantine/core";
 import { formatCents } from "@checkin/money";
@@ -97,7 +98,7 @@ export default function AccountHoldsPanel({ expenseId, holds, lines, currency, i
   onChanged: () => void;
   onRefused: () => void;
 }) {
-  const pending = holds.filter((h) => h.status === "PENDING");
+  const pending = holds.filter((h) => h.status === ExpenseHoldStatus.PENDING);
   const accounts = useLoad<QbAccount[]>(pending.length > 0 ? "/qb-accounts" : null);
   const live = useLoad<LiveAccount[]>(isFinance && pending.length > 0 ? "/api/books-map/quickbooks-accounts" : null);
   const [picked, setPicked] = useState<Record<number, string | null>>({});

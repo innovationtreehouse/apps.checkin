@@ -11,13 +11,14 @@ import { db } from "../../db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedOrgSettings, ORG, seedSubmitterSeat } from "../helpers/seed";
 import { setReimbursee, signLine, signoffStatus } from "../../services/signoffService";
 import { approveLine, approveLines, assignOwner, financeAssign, raiseException, rejectException } from "../../services/approvalService";
+import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 
 const LEADER = principal(2);
 const FINANCE = principal(3, { isFinance: true });
 const BOARD = principal(5, { isBoard: true });
 const STRANGER = principal(9);
 
-async function lineInApproval(budgetOwnerId: number | null = 100, status = "pending") {
+async function lineInApproval(budgetOwnerId: number | null = 100, status: LineItemOwnerApprovalStatus = "pending") {
   const id = await seedExpense({ state: budgetOwnerId === null ? "assign_ownership" : "owner_approval" });
   const li = await seedLineItem(id, { gtin13: "0000000000017" });
   return { id, li, approvalId: await seedApproval(id, li, { budgetOwnerId, status }) };

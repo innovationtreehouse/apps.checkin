@@ -3,6 +3,7 @@
  * ledgers, settings, flags, the capital seed and QuickBooks matching. The registry gates each
  * route; every service that changes data checks FINANCE again.
  */
+import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import { catalogSettingsMessage, httpError, isNotWired, kindOf, mapServiceErrors, pageArgs, parseBody, parseId, query } from "@checkin/component-kit";
 import { formatGtinDisplay, isValidGtin13 } from "@checkin/gtin";
 import { isQuickBooksId } from "@checkin/quickbooks";
@@ -39,7 +40,7 @@ const qbAccountId = z.string().trim().refine(isQuickBooksId, "qbAccount must be 
 
 export const holds: ExpenseRouteHandler = async ({ req }) => {
   const rows = await db.expenseHold.findMany({
-    where: { orgId: await getOrgId(), status: "PENDING" },
+    where: { orgId: await getOrgId(), status: ExpenseHoldStatus.PENDING },
     orderBy: [{ expenseId: "asc" }, { id: "asc" }],
     ...pageArgs(query(req)),
     include: { lineItem: true, expense: true },

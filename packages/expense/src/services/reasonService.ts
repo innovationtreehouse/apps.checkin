@@ -1,4 +1,5 @@
 // The open queue reasons on one expense, with whether the viewer can act on each.
+import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import type { Prisma } from "../generated/prisma/client";
 import { db } from "../db";
 import type { ExpensePrincipal } from "../contract";
@@ -55,7 +56,7 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
       receiptReview: { select: { taxReviewRequired: true, reasons: true, approvedTaxCents: true } },
       taxApproval: { select: { taxCents: true } },
       approvals: { select: { status: true, budgetOwnerId: true } },
-      holds: { where: { status: "PENDING" }, select: { lineItemId: true } },
+      holds: { where: { status: ExpenseHoldStatus.PENDING }, select: { lineItemId: true } },
       flags: { where: OPEN_REVIEWS_WHERE, select: { kind: true, detail: true } },
     },
   });

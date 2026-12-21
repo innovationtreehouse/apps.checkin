@@ -1,4 +1,5 @@
 // Capital review, depreciation cycle and the ITFA capital register (FE4). FINANCE only.
+import { CapitalAssetStatus } from "../generated/prisma/enums";
 import { z } from "zod";
 import type { ExpenseLineItem } from "../generated/prisma/client";
 import { db, type Tx } from "../db";
@@ -181,7 +182,7 @@ export async function seedCapitalAssets(
           assetNumber,
           ...columns,
           fullyDepreciatedDate: fullyDepreciatedDate(r.acquisitionDate, r.depreciationYears),
-          status: "tracked",
+          status: CapitalAssetStatus.tracked,
           seeded: true,
         },
       });
