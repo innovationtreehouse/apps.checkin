@@ -678,6 +678,8 @@ export const classifications = {
         processId: 'internal',
         programId: 'internal',
         personId: 'internal',
+        claimedById: 'internal',
+        claimedAt: 'internal',
         resolvedById: 'internal',
         resolvedAt: 'internal',
         resolutionNote: 'personal',

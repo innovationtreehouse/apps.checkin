@@ -608,9 +608,9 @@ describe("finance-ops/payments — load failure", () => {
         ]);
         renderWithProviders(<PaymentProblemsPage />);
 
-        const acknowledge = await screen.findByRole("button", { name: "Acknowledge" });
+        const claim = await screen.findByRole("button", { name: "Claim" });
         await act(async () => {
-            fireEvent.click(acknowledge);
+            fireEvent.click(claim);
         });
         await waitFor(() => expect(loadFailedChips()).toHaveLength(1));
         expect(screen.getByText("Couldn't load the payment problems")).toBeInTheDocument();

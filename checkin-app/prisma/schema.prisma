@@ -2602,6 +2602,11 @@ model PaymentException {
   programId            Int?
   /// @sensitivity:internal
   personId             Int?
+  /// The board member handling this problem outside the app; null on a claimed row whose claimer wasn't recorded.
+  /// @sensitivity:internal
+  claimedById          Int?
+  /// @sensitivity:internal
+  claimedAt            DateTime?
   /// @sensitivity:internal
   resolvedById         Int?
   /// @sensitivity:internal
