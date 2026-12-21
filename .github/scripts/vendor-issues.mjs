@@ -14,6 +14,8 @@ import { pathToFileURL } from 'node:url';
 
 export const LABEL = 'vendor-assumption';
 export const VENDOR_BY_PREFIX = { SHOP: 'shopify', QBO: 'quickbooks', GMAIL: 'gmail', GWS: 'workspace' };
+// A failing reset check skips the vendor's other tests, so it holds back their No sample issues.
+export const RESET_CHECK = { quickbooks: 'QBO-19' };
 const TITLE_ID = /^\[([A-Z]+-\d+)\] /;
 const FILE_CHECK = /^`[^`/]+`(, `[^`/]+`)*$/;
 const CHECKOUT_FILE = /\.shopify-checkout\.ts`/;
@@ -113,6 +115,7 @@ export function plan({ register, vendors, open, run }) {
         resolve(couldNotRunTitle(vendor), `The ${vendor} checks report again.\n\n${where}`);
 
         const now = resultsById(report);
+        const reset = Boolean(now.get(RESET_CHECK[vendor])?.failed.length);
         const before = previous.map((r) => (r ? resultsById(r) : null));
         for (const id of ownIds) {
             const { assumption, live, checkout } = register.get(id);
@@ -123,7 +126,7 @@ export function plan({ register, vendors, open, run }) {
                 touch(failingTitle(id), `${head}\n\nFailing tests:\n${titles}\n\n${where}`);
             } else if (res) {
                 resolve(failingTitle(id), `The ${id} check passes again.\n\n${where}`);
-            } else if (live && !(checkout && !checkoutRan) && before.length === 2 && before.every((b) => b && !b.has(id))) {
+            } else if (live && !reset && !(checkout && !checkoutRan) && before.length === 2 && before.every((b) => b && !b.has(id))) {
                 touch(
                     failingTitle(id),
                     `${head}\n\nNo sample: no test carrying ${id} passed or failed in this run or the two before it.\n\n${where}`,

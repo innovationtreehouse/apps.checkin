@@ -188,7 +188,12 @@ checks run" covers the rest.
 the dev reset links by name (`checkin-app/src/lib/dev/linkNames.ts`, the only list of them). It creates
 only what is missing, parents before children, and never changes or deletes a record; an inactive
 record, or an account of another type, is reported for a person to fix in QuickBooks. Run it once, and
-again whenever the reset reports a Class or account it cannot find. It refuses unless
+again whenever the reset reports a Class or account it cannot find. It also creates the weekly live
+checks' fixtures where missing: the Customer `TEST-Vendorcheck Customer`, and `TEST-Vendorcheck`
+Deposits until the sandbox holds 101 (QBO-09 needs more than QuickBooks' default page of 100). With the
+books open it reports the one step it cannot do: close them in QuickBooks with "Required password" at a
+date before today. After Intuit resets the sandbox, the live checks' QBO-19 fails with "QuickBooks
+sandbox was reset"; run this setup, then close the books if it says so. It refuses unless
 `QBO_ENVIRONMENT=sandbox`, the token file's realm equals `QBO_SANDBOX_REALM_ALLOWED`, and
 `QBO_CLIENT_ID` equals `QBO_DEV_CLIENT_ID`. Classes and accounts carry no test marker, so the client
 creates them only through the sandbox API. Names match as QuickBooks matches them: ignoring case,

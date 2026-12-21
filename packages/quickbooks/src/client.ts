@@ -134,6 +134,9 @@ export function qboDate(value: string): string {
  * BillPayment, Payment, JournalEntry and every other entity are refused. An in-kind gift's
  * JournalEntry has its own narrow path, findOrCreateInKindJournal.
  */
+/** What the sandbox setup creates with no test marker in a PrivateNote. */
+export type SandboxListEntity = "Class" | "Account" | "Customer";
+
 export const WRITABLE_ENTITIES = ["Purchase", "Bill", "Deposit", "Vendor"] as const;
 export type WritableEntity = (typeof WRITABLE_ENTITIES)[number];
 
@@ -598,8 +601,8 @@ export class QuickBooksClient {
     return { Id: created.Id };
   }
 
-  /** Creates one Class or Account in the sandbox; only ensureSandboxLists calls it. */
-  async [CREATE_SANDBOX_LIST](entity: "Class" | "Account", body: Record<string, unknown>): Promise<{ Id: string }> {
+  /** Creates one Class, Account or Customer in the sandbox; only the sandbox setup calls it. */
+  async [CREATE_SANDBOX_LIST](entity: SandboxListEntity, body: Record<string, unknown>): Promise<{ Id: string }> {
     assertRealmAllowed(this.realm);
     assertSandboxListWrite(this.realm.env, body);
     return this.sendCreate(entity, body, "");

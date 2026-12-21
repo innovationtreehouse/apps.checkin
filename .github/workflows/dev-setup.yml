@@ -2,7 +2,7 @@
 # own credentials (docs/ops/dev-instance.md, "Setup scripts"):
 #   - dev-store-setup: the Shopify dev store's dev-seed catalog and volunteer code
 #     (checkin-app/scripts/dev-store-setup.ts);
-#   - sandbox-setup: the QuickBooks sandbox's Classes and accounts, with the
+#   - sandbox-setup: the QuickBooks sandbox's Classes, accounts and live-check fixtures, with the
 #     refresher Lambda's token (checkin-app/scripts/dev-sandbox-setup.ts).
 # Each creates only what is missing, so a second run changes nothing. A second
 # dispatch waits for the first (the concurrency group below never cancels).

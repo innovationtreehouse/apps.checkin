@@ -84,6 +84,20 @@ test('no sample opens only after three reports in a row without the ID', () => {
     assert.match(thrice[0].body, /No sample/);
 });
 
+test('a failing reset check opens its own issue and holds back No sample for the tests it skipped', () => {
+    const reset = parseRegister(
+        ['| QBO-03 | Sandbox only. | `qbo.ts` | `x.qbo-live.ts` |', '| QBO-19 | Not reset. | `qbo.ts` | `reset.qbo-live.ts` |'].join('\n'),
+    );
+    const skipped = report(['[QBO-19] intact', 'failed'], ['[QBO-03] a', 'pending']);
+    const actions = plan({
+        register: reset,
+        run,
+        open: new Map(),
+        vendors: { quickbooks: { result: 'failure', report: skipped, previous: [skipped, skipped] } },
+    });
+    assert.deepEqual(kinds(actions), [`create ${failingTitle('QBO-19')}`]);
+});
+
 const playwright = (...tests) => ({
     suites: [{ title: 'checkout.shopify-checkout.ts', specs: [], suites: [{ title: 'live', specs: tests.map(([title, status]) => ({ title, tests: [{ status }] })) }] }],
 });

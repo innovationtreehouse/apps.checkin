@@ -4,7 +4,7 @@
 import { QuickBooksClient } from "../src/client";
 import { BOOKS_MAP_ROLES } from "../src/booksMap";
 import { BOOKS_MAP_ROLE_ACCOUNT_TYPES } from "../src/accountTypes";
-import { ensureSandboxLists, type SandboxSetupClient } from "../src/sandboxSetup";
+import { ensureSandboxLists, ensureVendorcheckFixtures, type SandboxSetupClient } from "../src/sandboxSetup";
 import type { AccessTokenSource, QboRealm } from "../src/types";
 import {
   DEV_SEED_ACCOUNTS,
@@ -26,10 +26,16 @@ export async function runSandboxSetup(
       throw new Error(`linkNames.ts: ${role}'s account "${name}" must be in DEV_SEED_ACCOUNTS as ${BOOKS_MAP_ROLE_ACCOUNT_TYPES[role].join(" or ")}`);
     }
   }
-  const report = await ensureSandboxLists(client, {
+  const lists = await ensureSandboxLists(client, {
     classes: [...new Set([...DEV_SEED_CLASSES, ...Object.values(DEV_SEED_BUCKET_CLASSES)])],
     accounts: DEV_SEED_ACCOUNTS,
   });
+  const fixtures = await ensureVendorcheckFixtures(client);
+  const report = {
+    created: [...lists.created, ...fixtures.created],
+    present: [...lists.present, ...fixtures.present],
+    problems: [...lists.problems, ...fixtures.problems],
+  };
   for (const what of report.created) console.log(`CREATED  ${what}`);
   console.log(`${report.present.length} already present`);
   for (const what of report.problems) console.log(`PROBLEM  ${what}`);
