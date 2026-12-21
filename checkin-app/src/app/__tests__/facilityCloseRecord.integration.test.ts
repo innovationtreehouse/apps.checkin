@@ -476,8 +476,14 @@ describe('facility close record and departure log (real DB)', () => {
     describe('overnight sweep', () => {
         const cronReq = () => req('/api/cron/nightly', 'GET', undefined, { authorization: 'Bearer test-secret' });
 
-        it('writes one NIGHTLY_SWEEP close with no person, logging every departure it sets', async () => {
+        // Rows left by other suites would read as tonight's sweep or as a fence.
+        beforeEach(async () => {
             process.env.CRON_SECRET = 'test-secret';
+            await prisma.visit.updateMany({ where: { facilityCloseId: { not: null } }, data: { facilityCloseId: null } });
+            await prisma.facilityClose.deleteMany();
+        });
+
+        it('writes one NIGHTLY_SWEEP close with no person, logging every departure it sets', async () => {
             await open(keyholder);
             await open(member);
             await open(member2);
@@ -497,7 +503,6 @@ describe('facility close record and departure log (real DB)', () => {
         });
 
         it('logs every segment of a visit the checkout splits across an event', async () => {
-            process.env.CRON_SECRET = 'test-secret';
             const program = await prisma.program.create({
                 data: { appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG}`), startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), leadMentorId: member.id },
             });
@@ -527,13 +532,6 @@ describe('facility close record and departure log (real DB)', () => {
 
         describe('with nobody inside', () => {
             const closesSinceFloor = () => prisma.facilityClose.findMany({ where: { id: { gt: closeIdFloor } } });
-
-            // Rows left by other suites would read as tonight's sweep or as a fence.
-            beforeEach(async () => {
-                process.env.CRON_SECRET = 'test-secret';
-                await prisma.visit.updateMany({ where: { facilityCloseId: { not: null } }, data: { facilityCloseId: null } });
-                await prisma.facilityClose.deleteMany();
-            });
 
             it('still records the close, logging no departures', async () => {
                 expect((await nightlyGET(cronReq())).status).toBe(200);
