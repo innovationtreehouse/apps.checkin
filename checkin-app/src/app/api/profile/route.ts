@@ -15,6 +15,8 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
+import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 
 export const GET = handler('GET /api/profile', async ({ auth }) => {
     if (auth.type !== 'session') throw unauthorized();
@@ -81,6 +83,7 @@ export const PATCH = withAuth(
 
             const emails: number[] = [];
             const updatedProfile = await prisma.$transaction(async (tx) => {
+                if (me) await lockHouseholdRows(tx, [me.householdId]);
                 const updatedProfile = await tx.person.update({
                     where: { id: userId },
                     data: {
@@ -105,6 +108,8 @@ export const PATCH = withAuth(
                     affectedEntityId: userId,
                     newData: updatedProfile,
                 });
+                // The new name or phone may match an emergency contact, or stop matching one.
+                if (me) await reconcileHouseholdConflicts(tx, me.householdId);
                 if (dob !== undefined) emails.push(...await notifyBoardOfYouthLeads(tx, [{ id: userId, dateOfBirth: me?.dateOfBirth ?? null }]));
                 return updatedProfile;
             });

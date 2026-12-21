@@ -157,7 +157,7 @@ export function AdminEditHouseholdModal({
     });
   };
 
-  // Phone is optional here, so only a non-empty malformed value is an error.
+  // Both contact fields may stay blank, so only a non-empty malformed phone is an error here; the server refuses a half-filled contact.
   const phoneInvalid = form.emergencyContactPhone.trim() !== "" && !isValidPhone(form.emergencyContactPhone);
 
   const handleSave = async () => {
