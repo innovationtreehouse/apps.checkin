@@ -60,6 +60,7 @@ export async function clearAll(): Promise<void> {
   await db.receivedReceipt.deleteMany({});
   await db.workflowFailedOrgEvent.deleteMany({});
   await db.workflowAppliedOrgEvent.deleteMany({});
+  await db.workflowNonInventoryVendor.deleteMany({});
 }
 
 let seq = 0;
@@ -82,14 +83,14 @@ function buildLineItem(receiptLineItemId: number) {
 }
 
 export function buildReceiptPayload(
-  opts: { orgId?: string; receiptId?: string; lineCount?: number; isInKind?: boolean } = {},
+  opts: { orgId?: string; receiptId?: string; lineCount?: number; isInKind?: boolean; vendorName?: string | null } = {},
 ): CompletedReceipt {
   const lineCount = opts.lineCount ?? 1;
   return {
     receiptId: opts.receiptId ?? uid(),
     orgId: opts.orgId ?? TEST_ORG_ID,
     submitterId: 4242,
-    vendorName: "Acme Hardware",
+    vendorName: opts.vendorName === undefined ? "Acme Hardware" : opts.vendorName,
     receiptNumber: "R-1",
     orderNumber: null,
     currency: "USD",
@@ -109,7 +110,7 @@ export function buildReceiptPayload(
 }
 
 export async function makeReceipt(
-  opts: { orgId?: string; state?: ReceivedReceiptState; lineCount?: number; isInKind?: boolean } = {},
+  opts: { orgId?: string; state?: ReceivedReceiptState; lineCount?: number; isInKind?: boolean; vendorName?: string | null } = {},
 ) {
   const orgId = opts.orgId ?? TEST_ORG_ID;
   return db.receivedReceipt.create({
@@ -117,7 +118,7 @@ export async function makeReceipt(
       orgId,
       receiptId: uid(),
       state: opts.state ?? "pending_review",
-      receiptJson: JSON.stringify(buildReceiptPayload({ orgId, lineCount: opts.lineCount, isInKind: opts.isInKind })),
+      receiptJson: JSON.stringify(buildReceiptPayload({ orgId, lineCount: opts.lineCount, isInKind: opts.isInKind, vendorName: opts.vendorName })),
     },
   });
 }

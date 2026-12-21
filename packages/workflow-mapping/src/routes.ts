@@ -1,5 +1,5 @@
 /**
- * Route factories for the 13 registered /api/workflow-mapping/* endpoints. The host mounts each
+ * Route factories for the 16 registered /api/workflow-mapping/* endpoints. The host mounts each
  * under its handler(), which admits the caller and strips the returned model bag; bag keys are
  * the registry's `returns` model names.
  */
@@ -10,6 +10,7 @@ import { assertEditable, loadReceipt } from "./services/receiptLookup";
 import { receiptService } from "./services/receiptService";
 import { CloseOutBodySchema } from "./lib/legs";
 import { AssociateBodySchema, ProposeBodySchema, lineItemService } from "./services/lineItemService";
+import { nonInventoryVendorService } from "./services/nonInventoryVendorService";
 
 export interface WorkflowRouteCtx {
   req: Request;
@@ -121,5 +122,23 @@ export const propose: WorkflowRouteHandler = async ({ req, params }) => {
 
 export const nonInventory: WorkflowRouteHandler = async ({ params }) => {
   await lineItemService.markNonInventory(receiptId(params), lineId(params));
+  return {};
+};
+
+/** Bag key is the registry's response model; the matching key stays server-side. */
+export const nonInventoryVendors: WorkflowRouteHandler = async () => ({
+  WorkflowNonInventoryVendor: await nonInventoryVendorService.list(),
+});
+
+/** Lists the receipt's vendor and marks its waiting receipts; answers this receipt's state after. */
+export const markNonInventoryVendor: WorkflowRouteHandler = async ({ params }) => {
+  const id = receiptId(params);
+  await nonInventoryVendorService.markFromReceipt(id);
+  const { state } = await loadReceipt(id);
+  return { ReceivedReceipt: { id, state } };
+};
+
+export const removeNonInventoryVendor: WorkflowRouteHandler = async ({ params }) => {
+  await nonInventoryVendorService.remove(parseId(params.id, "vendor id"));
   return {};
 };

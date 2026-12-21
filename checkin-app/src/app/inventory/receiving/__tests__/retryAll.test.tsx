@@ -22,7 +22,9 @@ let mockFailed = [row(1), row(2), row(3)];
 jest.mock("@checkin/workflow-mapping/components/api", () => ({
   ...jest.requireActual("@checkin/workflow-mapping/components/api"),
   useLoad: (path: string) => ({
-    data: path === "/receipts/counts" ? { pending_review: 0, apply_failed: mockFailed.length, applying: 0 } : mockFailed,
+    data: path === "/receipts/counts" ? { pending_review: 0, apply_failed: mockFailed.length, applying: 0 }
+      : path === "/non-inventory-vendors" ? []
+      : mockFailed,
     error: null,
     reload: mockReload,
   }),

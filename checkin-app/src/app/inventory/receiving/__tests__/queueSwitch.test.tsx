@@ -16,6 +16,7 @@ it("offers no Retry on the previous queue's rows while Apply failed loads", asyn
   global.fetch = jest.fn(async (url: string) => {
     if (url.endsWith("/counts")) return ok({ pending_review: 1, apply_failed: 0, applying: 0 });
     if (url.includes("state=apply_failed")) return new Promise(() => {});
+    if (url.endsWith("/non-inventory-vendors")) return ok([]);
     return ok([{ id: 7, state: "pending_review", vendorName: "Mapping Hardware", receiptTotalCents: 1000, currency: "USD", lineItemCount: 1, validationNotes: null, createdAt: "2026-10-01T00:00:00Z" }]);
   }) as unknown as typeof fetch;
 

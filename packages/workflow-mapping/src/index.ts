@@ -10,6 +10,8 @@ export * from "./workflows";
 export { ingestReceipt, type IngestResult } from "./services/receiptIntakeService";
 export * from "./services/receiptService";
 export * from "./services/lineItemService";
+export { nonInventoryVendorService, type NonInventoryVendorRow } from "./services/nonInventoryVendorService";
+export { vendorKeyOf } from "./lib/vendor-key";
 export { receivingOutcomes, type ReceivingOutcome } from "./services/receivingOutcomes";
 export { receivingStateCounts, type ReceivingStateCount } from "./services/stateCounts";
 export { orgEventConsumer, catchUpOrgEvents } from "./services/orgEventConsumer";
