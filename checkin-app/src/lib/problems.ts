@@ -319,7 +319,11 @@ const PAGE_ONLY_COUNT_SOURCES: typeof COUNT_SOURCES = [
 export async function retryProblem({ library, step, id }: { library: string; step: string; id: string }, by: ProblemRetrier): Promise<void> {
     const source = SOURCES.find((s) => s.library === library && isWired(s));
     if (!source) throw new ServiceError(404, "No such library on the Problems list");
-    await source.retry({ id, step }, by);
+    try {
+        await source.retry({ id, step }, by);
+    } finally {
+        cachedCount = null;
+    }
 }
 
 /** The person who pressed Dismiss. */
@@ -356,6 +360,7 @@ export async function dismissProblem({ library, step, id }: { library: string; s
         // Last, so a library writing to its own database does so only after every write that can still roll back.
         await source.dismiss?.(tx, { step, id, failedAt: item.failedAt });
     });
+    cachedCount = null;
 }
 
 /** What a dismissal is keyed by: the item's library, step and id, and the `failedAt` it was listed with. */
@@ -395,18 +400,24 @@ export async function withoutDismissed<T extends DismissalKey>(items: T[], since
  * after `acknowledgedSince`, read from the nightly runs unless given), oldest first, and the
  * count lines (`notices`): the libraries' own, failed email sends (with `forPage`, every one not marked resolved;
  * otherwise those in `emailWindow`, the day before `now` unless given, and those older still not marked resolved), the Shopify reader's, unpaid Shopify payouts, agreement files failing the nightly check, and faults in the job schedules, plus the
- * page-only lines when `forPage` is set. A source whose read fails is named in `unread`.
+ * page-only lines when `forPage` is set. With `withNotices: false` only the items are read, and `notices` is empty.
+ * A source whose read fails is named in `unread`.
  */
 export async function getProblems(
     now = new Date(),
-    { forPage = false, emailWindow = lastDay(now), acknowledgedSince: since }: { forPage?: boolean; emailWindow?: EmailWindow; acknowledgedSince?: Date } = {},
+    {
+        forPage = false,
+        emailWindow = lastDay(now),
+        acknowledgedSince: since,
+        withNotices = true,
+    }: { forPage?: boolean; emailWindow?: EmailWindow; acknowledgedSince?: Date; withNotices?: boolean } = {},
 ): Promise<{ items: Problem[]; unread: string[]; notices: Notice[] }> {
     const sources = SOURCES.filter(isWired);
-    const countSources = forPage ? [...COUNT_SOURCES, ...PAGE_ONLY_COUNT_SOURCES] : COUNT_SOURCES;
+    const countSources = !withNotices ? [] : forPage ? [...COUNT_SOURCES, ...PAGE_ONLY_COUNT_SOURCES] : COUNT_SOURCES;
     const results = await Promise.allSettled([
         ...sources.map(async (s) => ({
             items: await s.read(),
-            notices: s.notices ? await s.notices() : [],
+            notices: withNotices && s.notices ? await s.notices() : [],
         })),
         ...countSources.map(async (c) => ({ items: [], notices: await c.notices(now, forPage ? null : emailWindow) })),
     ]);
@@ -433,16 +444,19 @@ export const PROBLEMS_COUNT_TTL_MS = 60 * 1000;
 let cachedCount: { at: number; count: Promise<number> } | null = null;
 
 /**
- * The listed items stuck more than a day, alerts included once a day old, for the nav's System Status pill. Dismissed
- * items are already off the list; count lines are not items, so they never count.
- * Shared across viewers for `PROBLEMS_COUNT_TTL_MS`; a failed read is not kept.
+ * The listed items stuck more than a day, alerts included once a day old, plus one for each library whose items could
+ * not be read, for the nav's System Status pill. Dismissed items are already off the list; count lines are not items, so
+ * they are neither read nor counted. Shared across viewers for `PROBLEMS_COUNT_TTL_MS`, and dropped by a retry or
+ * dismissal; a failed read is not kept.
  */
 export function countProblems(now = new Date()): Promise<number> {
     const age = cachedCount ? now.getTime() - cachedCount.at : -1;
     if (cachedCount && age >= 0 && age < PROBLEMS_COUNT_TTL_MS) return cachedCount.count;
     const entry = {
         at: now.getTime(),
-        count: getProblems(now).then(({ items }) => items.filter((i) => now.getTime() - i.failedAt.getTime() > DAY_MS).length),
+        count: getProblems(now, { withNotices: false }).then(
+            ({ items, unread }) => items.filter((i) => now.getTime() - i.failedAt.getTime() > DAY_MS).length + unread.length,
+        ),
     };
     entry.count.catch(() => {
         if (cachedCount === entry) cachedCount = null;

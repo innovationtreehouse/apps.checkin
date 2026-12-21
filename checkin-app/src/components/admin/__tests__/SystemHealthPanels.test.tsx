@@ -1,9 +1,10 @@
 type Rtl = typeof import("@/test-helpers/rtl");
 jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl").authMock());
 
-import { act, screen, fireEvent } from "@testing-library/react";
+import { act, screen, fireEvent, waitFor } from "@testing-library/react";
 import { notifications, notificationsStore } from "@mantine/notifications";
 import { invalidateLoads } from "@checkin/component-ui";
+import { NAV_COUNTS_EVENT } from "@/lib/nav-refresh";
 import { renderWithProviders, mockFetchJson, resetRtl, setSession } from "@/test-helpers/rtl";
 import { SystemVersionBox, BadgeScanChart, SReadDiagnosticsBox, CronRunsBox, KioskHeartbeatBox, ProblemsBox } from "../SystemHealthPanels";
 
@@ -448,6 +449,50 @@ describe("ProblemsBox", () => {
       .filter(([url]) => String(url).includes("/problems/dismiss"))
       .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
   const expiredMail = { library: "receipt", id: "12", step: "mail message", href: "/receipts/mail", failedAt: "2026-10-01T12:00:00.000Z", expired: true };
+
+  describe("the nav counts", () => {
+    const refreshed = jest.fn();
+    beforeEach(() => {
+      refreshed.mockClear();
+      window.addEventListener(NAV_COUNTS_EVENT, refreshed);
+    });
+    afterEach(() => window.removeEventListener(NAV_COUNTS_EVENT, refreshed));
+
+    it("refresh once after Retry all, when every item has been tried", async () => {
+      setSession({ id: 1, isBoardMember: true });
+      const fetchFn = mockFetchJson({
+        "/api/system-status/config-health": { problems: { items: stuck, unread: [], notices: [] }, cronJobs: [] },
+        "/api/system-status/problems/retry": { results: [{ ok: true }] },
+      });
+      renderWithProviders(<ProblemsBox />);
+      const retryAll = await screen.findByRole("button", { name: "Retry all" });
+      expect(refreshed).not.toHaveBeenCalled();
+      let retriedBefore = 0;
+      refreshed.mockImplementationOnce(() => { retriedBefore = retryBodies(fetchFn).length; });
+
+      fireEvent.click(retryAll);
+
+      expect(await screen.findByText("3 of 3 retried; 0 still stuck.")).toBeInTheDocument();
+      await waitFor(() => expect(refreshed).toHaveBeenCalledTimes(1));
+      expect(retriedBefore).toBe(3);
+    });
+
+    it("refresh after a dismissal", async () => {
+      setSession({ id: 1, isBoardMember: true });
+      mockFetchJson({
+        "/api/system-status/config-health": { problems: { items: [stuck[2]], unread: [], notices: [] }, cronJobs: [] },
+        "/api/system-status/problems/dismiss": { results: [{ step: "flow", id: "r9", ok: true }] },
+      });
+      renderWithProviders(<ProblemsBox />);
+
+      fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Dismiss note" }), { target: { value: "Re-sent by hand" } });
+      expect(refreshed).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
+
+      await waitFor(() => expect(refreshed).toHaveBeenCalledTimes(1));
+    });
+  });
 
   it("Dismiss takes one item off the list, then refreshes it", async () => {
     setSession({ id: 1, isBoardMember: true });
