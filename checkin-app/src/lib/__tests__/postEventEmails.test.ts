@@ -1,4 +1,4 @@
-import { processPostEventEmails } from "../postEventEmails";
+import { POST_EVENT_EMAIL_ENDED, processPostEventEmails } from "../postEventEmails";
 import prisma from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
 
@@ -219,7 +219,7 @@ describe("processPostEventEmails", () => {
 
         expect(sendEmail).not.toHaveBeenCalled();
         expect(prisma.event.updateMany).toHaveBeenLastCalledWith({
-            where: { id: 14, postEventEmailClaimedAt: expect.any(Date), postEventEmailAttempts: { lt: 4 } },
+            where: { id: 14, postEventEmailClaimedAt: expect.any(Date), postEventEmailAttempts: { lt: 1 } },
             data: { postEventEmailClaimedAt: null, postEventEmailAttempts: { increment: 1 } },
         });
         expect(result.emailsSent).toBe(0);
@@ -244,7 +244,7 @@ describe("processPostEventEmails", () => {
         expect(sendEmail).toHaveBeenCalled();
         expect(prisma.event.update).not.toHaveBeenCalled();
         expect(prisma.event.updateMany).toHaveBeenLastCalledWith({
-            where: { id: 13, postEventEmailClaimedAt: expect.any(Date), postEventEmailAttempts: { lt: 4 } },
+            where: { id: 13, postEventEmailClaimedAt: expect.any(Date), postEventEmailAttempts: { lt: 1 } },
             data: { postEventEmailClaimedAt: null, postEventEmailAttempts: { increment: 1 } },
         });
         expect(prisma.integrationErrorLog.create).not.toHaveBeenCalled();
@@ -274,10 +274,10 @@ describe("processPostEventEmails", () => {
 
         expect(prisma.event.updateMany).toHaveBeenLastCalledWith({
             where: { id: 16, postEventEmailClaimedAt: expect.any(Date) },
-            data: { postEventEmailAttempts: { increment: 1 }, postEventEmailClaimedAt: null },
+            data: { postEventEmailAttempts: POST_EVENT_EMAIL_ENDED, postEventEmailClaimedAt: null },
         });
         expect(prisma.integrationErrorLog.create).toHaveBeenCalledWith({
-            data: { source: "post-event-email", message: expect.stringContaining("event 16) failed 5 times"), context: { eventId: 16 } },
+            data: { source: "post-event-email", message: expect.stringContaining("event 16) failed 2 times"), context: { eventId: 16 } },
         });
     });
 
@@ -285,7 +285,7 @@ describe("processPostEventEmails", () => {
         const claimedAt = new Date(mockNow.getTime() - 60 * 60 * 1000);
         (prisma.event.findMany as jest.Mock)
             .mockResolvedValueOnce([]) // no events to send
-            .mockResolvedValueOnce([{ id: 17, name: "Stranded Event", postEventEmailClaimedAt: claimedAt }]);
+            .mockResolvedValueOnce([{ id: 17, name: "Stranded Event", postEventEmailClaimedAt: claimedAt, postEventEmailAttempts: 1 }]);
 
         await processPostEventEmails();
 
@@ -293,12 +293,15 @@ describe("processPostEventEmails", () => {
             where: {
                 postEventEmailSent: false,
                 attendanceConfirmedAt: null,
-                postEventEmailClaimedAt: { lt: new Date(mockNow.getTime() - 15 * 60_000) },
+                OR: [
+                    { postEventEmailClaimedAt: { lt: new Date(mockNow.getTime() - 15 * 60_000) } },
+                    { postEventEmailClaimedAt: null, postEventEmailAttempts: { gte: 2, lt: POST_EVENT_EMAIL_ENDED } },
+                ],
             },
         }));
         expect(prisma.event.updateMany).toHaveBeenCalledWith({
-            where: { id: 17, postEventEmailClaimedAt: claimedAt },
-            data: { postEventEmailAttempts: 5, postEventEmailClaimedAt: null },
+            where: { id: 17, postEventEmailClaimedAt: claimedAt, postEventEmailAttempts: 1 },
+            data: { postEventEmailAttempts: POST_EVENT_EMAIL_ENDED, postEventEmailClaimedAt: null },
         });
         expect(prisma.integrationErrorLog.create).toHaveBeenCalledWith({
             data: {
@@ -312,7 +315,7 @@ describe("processPostEventEmails", () => {
     it("clears the stranded claim and writes the note in one transaction", async () => {
         (prisma.event.findMany as jest.Mock)
             .mockResolvedValueOnce([])
-            .mockResolvedValueOnce([{ id: 19, name: "Stranded Event", postEventEmailClaimedAt: new Date(0) }]);
+            .mockResolvedValueOnce([{ id: 19, name: "Stranded Event", postEventEmailClaimedAt: new Date(0), postEventEmailAttempts: 1 }]);
         const tx = {
             event: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
             integrationErrorLog: { create: jest.fn() },
@@ -322,8 +325,8 @@ describe("processPostEventEmails", () => {
         await processPostEventEmails();
 
         expect(tx.event.updateMany).toHaveBeenCalledWith({
-            where: { id: 19, postEventEmailClaimedAt: new Date(0) },
-            data: { postEventEmailAttempts: 5, postEventEmailClaimedAt: null },
+            where: { id: 19, postEventEmailClaimedAt: new Date(0), postEventEmailAttempts: 1 },
+            data: { postEventEmailAttempts: POST_EVENT_EMAIL_ENDED, postEventEmailClaimedAt: null },
         });
         expect(tx.integrationErrorLog.create).toHaveBeenCalledTimes(1);
         expect(prisma.event.updateMany).not.toHaveBeenCalled();
@@ -333,7 +336,7 @@ describe("processPostEventEmails", () => {
     it("writes no note when another run cleared the stranded claim first", async () => {
         (prisma.event.findMany as jest.Mock)
             .mockResolvedValueOnce([])
-            .mockResolvedValueOnce([{ id: 18, name: "Stranded Event", postEventEmailClaimedAt: new Date(0) }]);
+            .mockResolvedValueOnce([{ id: 18, name: "Stranded Event", postEventEmailClaimedAt: new Date(0), postEventEmailAttempts: 1 }]);
         (prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 0 });
 
         await processPostEventEmails();

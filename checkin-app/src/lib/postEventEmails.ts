@@ -4,8 +4,11 @@ import { config } from "@/lib/config";
 import { sendTemplated } from "@/lib/email-templates/send";
 import { logIntegrationError } from "@/lib/logger";
 
-/** Failed sends of one event's email before the runs give up and tell the Board. */
-export const POST_EVENT_EMAIL_MAX_ATTEMPTS = 5;
+/** Sends of one event's email, a first try and one automatic retry as for every email, before the runs give up and list it on Problems. */
+export const POST_EVENT_EMAIL_MAX_ATTEMPTS = 2;
+
+/** The attempts value of an event whose tries ended with a note. From the cap up to here, an unclaimed event still needs its note. */
+export const POST_EVENT_EMAIL_ENDED = 5;
 
 /** A claim this old belongs to a run that died mid-send; its tries end with a note, never a resend, since the email may have gone. */
 const CLAIM_STALE_AFTER_MS = 15 * 60_000;
@@ -27,17 +30,19 @@ interface ProcessPostEventEmailsOptions {
 
 /**
  * Ends the tries of an event's email and notes it on Link Status in one transaction, where
- * `where` still matches. A claim still set means no note yet, so only the run whose write lands
- * writes one.
+ * `where` still matches. `where` must stop matching once the tries have ended, so only the run
+ * whose write lands writes a note.
  */
 async function giveUp(
     event: { id: number; name: string },
     where: Prisma.EventWhereInput,
     why: string,
-    data: Prisma.EventUpdateManyMutationInput,
 ) {
     await prisma.$transaction(async (tx) => {
-        const cleared = await tx.event.updateMany({ where, data: { ...data, postEventEmailClaimedAt: null } });
+        const cleared = await tx.event.updateMany({
+            where,
+            data: { postEventEmailAttempts: POST_EVENT_EMAIL_ENDED, postEventEmailClaimedAt: null },
+        });
         if (cleared.count !== 1) return;
         await tx.integrationErrorLog.create({
             data: {
@@ -176,15 +181,14 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
                 continue;
             }
 
-            const counted = { postEventEmailAttempts: { increment: 1 } };
             const mine = { id: event.id, postEventEmailClaimedAt: claimedAt };
             // Below the cap: release the claim so the next run retries.
             const released = await prisma.event.updateMany({
                 where: { ...mine, postEventEmailAttempts: { lt: POST_EVENT_EMAIL_MAX_ATTEMPTS - 1 } },
-                data: { postEventEmailClaimedAt: null, ...counted },
+                data: { postEventEmailClaimedAt: null, postEventEmailAttempts: { increment: 1 } },
             });
             // At the cap the give-up note is the failure's Problems item, so only a release below it counts.
-            if (released.count === 0) await giveUp(event, mine, `failed ${POST_EVENT_EMAIL_MAX_ATTEMPTS} times`, counted);
+            if (released.count === 0) await giveUp(event, mine, `failed ${POST_EVENT_EMAIL_MAX_ATTEMPTS} times`);
             else failed++;
         }
 
@@ -192,21 +196,29 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
         cursorId = finishedEvents[finishedEvents.length - 1].id;
     }
 
-    // A stale claim is a try that died mid-send: it has no Board note yet, and is never resent.
+    // Neither gets another send, and neither has a note yet: a stale claim, which is a try that died
+    // mid-send, and an unclaimed event at the cap, released by a server with a higher cap.
     const stranded = await prisma.event.findMany({
         where: {
             postEventEmailSent: false,
             attendanceConfirmedAt: null,
-            postEventEmailClaimedAt: { lt: new Date(now.getTime() - CLAIM_STALE_AFTER_MS) },
+            OR: [
+                { postEventEmailClaimedAt: { lt: new Date(now.getTime() - CLAIM_STALE_AFTER_MS) } },
+                {
+                    postEventEmailClaimedAt: null,
+                    postEventEmailAttempts: { gte: POST_EVENT_EMAIL_MAX_ATTEMPTS, lt: POST_EVENT_EMAIL_ENDED },
+                },
+            ],
         },
-        select: { id: true, name: true, postEventEmailClaimedAt: true },
+        select: { id: true, name: true, postEventEmailClaimedAt: true, postEventEmailAttempts: true },
     });
     for (const event of stranded) {
         await giveUp(
             event,
-            { id: event.id, postEventEmailClaimedAt: event.postEventEmailClaimedAt },
-            "had a try that did not finish and may have sent",
-            { postEventEmailAttempts: POST_EVENT_EMAIL_MAX_ATTEMPTS },
+            { id: event.id, postEventEmailClaimedAt: event.postEventEmailClaimedAt, postEventEmailAttempts: event.postEventEmailAttempts },
+            event.postEventEmailClaimedAt
+                ? "had a try that did not finish and may have sent"
+                : `failed ${event.postEventEmailAttempts} times`,
         );
     }
 
