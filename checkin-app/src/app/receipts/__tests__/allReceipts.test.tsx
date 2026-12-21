@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import AllReceiptsPage from "@checkin/receipt/pages/all";
 
@@ -50,6 +50,19 @@ describe("All receipts", () => {
     expect(link.getAttribute("href")).toBe("/receipts/r1?queue=all");
     expect(screen.getByText("Made-up Hardware")).toBeTruthy();
     expect(fetchMock.mock.calls[0][0]).toBe("/api/receipts?page=1&limit=50");
+  });
+
+  it("tells finance a receipt back with its submitter needs submitter review, and the submitter it needs theirs", async () => {
+    const waiting = { ...row, state: "submitter_review" };
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify([
+      { ...waiting, id: "theirs", retailer: "Their Hardware" },
+      { ...waiting, id: "mine", retailer: "My Hardware", uploadedByUserId: 2 },
+    ]), { status: 200 }));
+    renderAs({ isFinance: true });
+    const theirs = (await screen.findByText("Their Hardware")).closest("tr") as HTMLElement;
+    const mine = screen.getByText("My Hardware").closest("tr") as HTMLElement;
+    expect(within(theirs).getByText("Needs submitter review")).toBeTruthy();
+    expect(within(mine).getByText("Needs your review")).toBeTruthy();
   });
 
   it("loads nothing for anyone else", () => {
