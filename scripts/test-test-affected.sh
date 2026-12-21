@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runnable check for test-affected.mjs's refusals, source-scanner selection, the caps and the exit codes: builds a throwaway repo with a
+# Runnable check for test-affected.mjs's refusals, source-scanner and .github/scripts test selection, the caps and the exit codes: builds a throwaway repo with a
 # fake checkin-app and library, then asserts the exit code and message per case.
 #
 #   scripts/test-test-affected.sh
@@ -82,6 +82,25 @@ grep -qF '83 related jest unit files exceed the local cap of 80; skipped 81, ran
 NPX_EXIT=0 expect 2 "every step passes past the cap: exit 2"
 grep -qF 'SKIPPED' <<<"$out" || fail "summary says SKIPPED: $out"
 expect 1 "a failing step past the cap: exit 1, not 2"
+
+# A .github/scripts script runs its own node test; one with no test file runs none.
+setup "$CATALOG"
+rm checkin-app/src/lib/catalog/a.ts; mkdir -p .github/scripts
+echo 'export const one = 1;' > .github/scripts/foo.mjs
+printf "import { test } from 'node:test';\nimport { one } from './foo.mjs';\ntest('one', () => { if (one !== 1) throw new Error('not one'); });\n" \
+  > .github/scripts/foo.test.mjs
+echo 'export const two = 2;' > .github/scripts/bar.mjs
+git add -A && git -c user.name=t -c user.email=t@t commit -qm scripts
+echo 'export const one = 1; // edited' > .github/scripts/foo.mjs; echo '// edited' >> .github/scripts/bar.mjs
+expect 0 "a changed .github/scripts script plans its test" --dry-run
+grep -qF 'node --test .github/scripts/foo.test.mjs' <<<"$out" || fail "plan runs the script's test: $out"
+grep -qF 'bar.test.mjs' <<<"$out" && fail "planned a test that does not exist: $out"
+grep -qF 'Not mapped to a test (docs, CI, deploy, scripts): 1 file(s)' <<<"$out" || fail "only the untested script is unmapped: $out"
+git checkout -q .github/scripts; echo "// edited" >> .github/scripts/foo.test.mjs
+expect 0 "a changed .github/scripts test runs, and passes"
+grep -qF 'PASS' <<<"$out" && grep -qF 'node --test .github/scripts/foo.test.mjs' <<<"$out" || fail "the test ran: $out"
+echo 'export const one = 2;' > .github/scripts/foo.mjs
+expect 1 "a failing .github/scripts test: exit 1"
 
 # Prisma: a missing client, then a client newer than its schema.
 setup "$CATALOG"

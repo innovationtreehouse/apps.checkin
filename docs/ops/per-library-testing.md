@@ -77,6 +77,7 @@ The other workspaces are **shared packages** (`money`, `gtin`, `receipt-types`,
 | security or boundary files (`src/security/`, `src/middleware.ts`, `prisma/schema.prisma`, `tests/security/`) | everything the area needs, plus the whole security unit tier |
 | checkin core | tsc for checkin; eslint on the changed files; app unit tests related to the changed files, found by jest's related-tests search |
 | anything under `checkin-app/` or `packages/` | also every source scanner (below), outside the caps |
+| `.github/scripts/<name>.mjs` or `<name>.test.mjs`, when `<name>.test.mjs` exists | `node --test .github/scripts/<name>.test.mjs` |
 | docs, CI, deploy, root scripts | nothing |
 
 - **Fan-out follows runtime dependencies only.** A change to package A tests
@@ -99,6 +100,8 @@ The other workspaces are **shared packages** (`money`, `gtin`, `receipt-types`,
 
 ## Light tier (default)
 
+The environment-literals check runs for every diff. Then:
+
 1. `prisma generate`, client generators only, for checkin and each package with
    its own schema whose generated client is missing or older than the schema.
    When nothing changed this step is not planned.
@@ -115,6 +118,13 @@ The other workspaces are **shared packages** (`money`, `gtin`, `receipt-types`,
 6. Jest unit tests as an explicit file list, built with `--listTests` so jest's
    own ignore list still applies. The list is the area's tests, plus the
    source scanners below.
+
+Before these, each changed `.github/scripts/<name>.mjs` or `<name>.test.mjs`
+that has a `<name>.test.mjs` beside it runs that test with `node --test`. A new
+script with a test file beside it is picked up with no edit to the script. A
+script with no test file runs nothing and counts as not mapped. CI runs these
+tests in the `ci.yml` scripts job, one named step per test file, so a new test
+file needs its own step there too.
 
 ### Source scanners
 

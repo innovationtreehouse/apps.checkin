@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Local per-area test runner (docs/ops/per-library-testing.md).
 // Maps the files changed against a base ref to areas and runs only the light
-// tiers for those areas, serially: the environment-literals check, tsc, eslint (checkin and packages), vitest unit (no DB container),
+// tiers for those areas, serially: the environment-literals check, the .github/scripts node tests, tsc, eslint (checkin and packages), vitest unit (no DB container),
 // the related checkin jest unit tests, and the jest tests that read source from disk. Heavier tiers are opt-in and scoped
 // to the area. CI still runs every suite; this never replaces it.
 //
@@ -162,6 +162,14 @@ for (const file of changed) {
   for (const c of consumers) fanOut.add(c);
   if (consumers.has('checkin-app')) for (const d of [ws.dir, ...consumers]) reachesApp.add(d);
 }
+// A .github/scripts/<name>.mjs script with a <name>.test.mjs beside it: either file's change runs that test.
+const GH_SCRIPT = /^\.github\/scripts\/([^/]+?)(\.test)?\.mjs$/;
+const ghScriptTest = (f) => {
+  const name = f.match(GH_SCRIPT)?.[1];
+  return name && existsSync(join(root, `.github/scripts/${name}.test.mjs`)) ? `.github/scripts/${name}.test.mjs` : null;
+};
+const ghScriptTests = [...new Set(other.map(ghScriptTest).filter(Boolean))].sort();
+const unmapped = other.filter((f) => !ghScriptTest(f));
 const libs = LIBRARIES.filter((l) => areas.has(l.key));
 const reached = new Set([...touched, ...fanOut]);
 const appReached = reached.has('checkin-app');
@@ -224,6 +232,7 @@ const scanners = scannerList();
 
 // Repo-wide and instant, so it runs for any diff (docs/conventions.md, environment values).
 add('environment literals', 'node', ['scripts/check-env-literals.mjs'], root);
+for (const t of ghScriptTests) add(`node --test ${t}`, 'node', ['--test', t], root);
 
 // Regenerates each workspace's Prisma clients when missing or older than the schema (CI generates them before tsc).
 // Only the client generators run, so the committed security maps are never rewritten.
@@ -297,7 +306,7 @@ console.log(`Library areas: ${libs.map((l) => l.key).join(', ') || '(none)'}`);
 console.log(`Workspaces changed: ${[...touched].sort().join(', ') || '(none)'}`);
 console.log(`Fan-out consumers: ${[...fanOut].filter((d) => !touched.has(d)).sort().join(', ') || '(none)'}`);
 console.log(`Security tier: ${security ? 'yes' : 'no'}`);
-if (other.length) console.log(`Not mapped to a test (docs, CI, deploy, scripts): ${other.length} file(s)`);
+if (unmapped.length) console.log(`Not mapped to a test (docs, CI, deploy, scripts): ${unmapped.length} file(s)`);
 if (opts.flow && !libs.some((l) => l.flows.length)) console.log('--flow: no flow test is mapped to these areas; CI runs the flow suite.');
 console.log('\nPlan:');
 steps.forEach((s, i) => {
