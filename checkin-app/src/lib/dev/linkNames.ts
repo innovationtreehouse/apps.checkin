@@ -55,7 +55,7 @@ export const DEV_SEED_ACCOUNTS: readonly { name: string; accountType: string; ac
     { name: "Prepaid expenses", accountType: "Other Current Asset" },
     { name: "Restricted Funds", accountType: "Other Current Asset" },
     { name: "Uncategorized Asset", accountType: "Other Current Asset" },
-    { name: "Accumulated depreciation", accountType: "Fixed Asset", accountSubType: "AccumulatedDepreciation" },
+    { name: "Accumulated depreciation", accountType: "Fixed Asset", accountSubType: "OtherFixedAssets" },
     { name: "Fixed Asset Tools Equipment", accountType: "Fixed Asset", accountSubType: "MachineryAndEquipment" },
     { name: "Furniture & fixtures", accountType: "Fixed Asset", accountSubType: "FurnitureAndFixtures" },
     { name: "Improvements", accountType: "Fixed Asset", accountSubType: "LeaseholdImprovements" },
