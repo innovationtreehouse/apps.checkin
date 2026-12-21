@@ -13,9 +13,8 @@ export interface LiveTarget {
 const norm = (address: string | undefined) => address?.trim().toLowerCase() || undefined;
 
 /**
- * Admits the refresher's `{ action: "current" }` answer only when its mailbox is the one the
- * workflow pins (GMAIL_LIVE_MAILBOX), which must equal GMAIL_LIVE_ALLOWED_MAILBOX, and is not
- * RECEIPT_PROD_MAILBOX_ADDRESS, which must be set.
+ * Admits the refresher's `{ action: "current" }` answer only when its mailbox is
+ * GMAIL_LIVE_ALLOWED_MAILBOX and is not RECEIPT_PROD_MAILBOX_ADDRESS; both must be set.
  */
 export function liveTarget(answer: unknown, env: Record<string, string | undefined>): LiveTarget {
   const v = (typeof answer === "object" && answer !== null ? answer : {}) as Record<string, unknown>;
@@ -24,10 +23,9 @@ export function liveTarget(answer: unknown, env: Record<string, string | undefin
     throw new Error("The refresher's answer is not a Gmail token");
   }
   const prod = norm(env.RECEIPT_PROD_MAILBOX_ADDRESS);
-  const pinned = norm(env.GMAIL_LIVE_MAILBOX);
   const allowed = norm(env.GMAIL_LIVE_ALLOWED_MAILBOX);
   if (!prod) throw new Error("RECEIPT_PROD_MAILBOX_ADDRESS must be set, so the production mailbox can be refused");
-  if (!pinned || !allowed || pinned !== allowed) throw new Error("GMAIL_LIVE_MAILBOX must equal GMAIL_LIVE_ALLOWED_MAILBOX");
+  if (!allowed) throw new Error("GMAIL_LIVE_ALLOWED_MAILBOX must be set");
   if (norm(mailbox) !== allowed) throw new Error("The refresher holds a mailbox other than GMAIL_LIVE_ALLOWED_MAILBOX");
   if (allowed === prod) throw new Error("The allowed mailbox is the production receipt mailbox");
   return { mailbox: allowed, accessToken };
