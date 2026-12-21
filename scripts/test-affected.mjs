@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Local per-area test runner (docs/ops/per-library-testing.md).
 // Maps the files changed against a base ref to areas and runs only the light
-// tiers for those areas, serially: tsc, eslint (checkin and packages), vitest unit (no DB container),
+// tiers for those areas, serially: the environment-literals check, tsc, eslint (checkin and packages), vitest unit (no DB container),
 // the related checkin jest unit tests, and the jest tests that read source from disk. Heavier tiers are opt-in and scoped
 // to the area. CI still runs every suite; this never replaces it.
 //
@@ -221,6 +221,9 @@ const strippedDbEnv = () => {
 };
 
 const scanners = scannerList();
+
+// Repo-wide and instant, so it runs for any diff (docs/conventions.md, environment values).
+add('environment literals', 'node', ['scripts/check-env-literals.mjs'], root);
 
 // A fresh worktree has no checkin Prisma client (CI generates it before tsc).
 if ((appReached || scanners.length) && !existsSync(join(app, 'src/generated/prisma'))) add('prisma generate checkin-app', 'npx', ['prisma', 'generate'], app);

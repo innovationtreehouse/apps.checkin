@@ -5,7 +5,7 @@ import { Prisma } from '@/generated/prisma/client'
  *
  * Person.email is `@unique`. Lowercasing at the individual-route level is
  * drift-prone: any future write path that forgets it can store a case-variant
- * ("Foo@x.com" vs "foo@x.com") — two distinct rows on the unique column (a
+ * ("Foo@example.com" vs "foo@example.com") — two distinct rows on the unique column (a
  * duplicate account) and case-mismatched lookups that miss. This extension is
  * the single choke point: every top-level `person` write is lowercased here so
  * no route can drift. Enforcement only — it does NOT migrate existing rows.

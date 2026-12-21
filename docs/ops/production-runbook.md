@@ -2,7 +2,7 @@
 
 A production release is a published GitHub release on a `rel/<major>.<minor>`
 branch, approved by one reviewer. [`deploy-prod.yml`](../../.github/workflows/deploy-prod.yml)
-does the rest: it migrates, rolls out and smoke-tests ops.innovationtreehouse.org.
+does the rest: it migrates, rolls out and smoke-tests the production app.
 To back out a bad release, point the service at the previous task definition and
 leave the database alone (see [Roll back](#roll-back)).
 
@@ -49,7 +49,7 @@ before revalidation and approval.
 Any push to `rel/**` runs [`deploy-staging.yml`](../../.github/workflows/deploy-staging.yml),
 after approval on the `staging` environment. It rebuilds a scrubbed copy of
 production's data, applies the release's migrations to it, and deploys to
-ops-stg.innovationtreehouse.org. A migration that fails on real data shape fails
+the staging app. A migration that fails on real data shape fails
 here first, so wait for this run before cutting the release.
 
 To redeploy a line with no new commit, run the workflow by hand from that branch.

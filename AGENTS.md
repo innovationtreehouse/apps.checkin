@@ -56,6 +56,20 @@ pointing at, not the fact that it is pointing.
 - **Address the root cause** — the logic, the missing type, the interface that
   wasn't imported — rather than the message.
 
+## No environment values in the repo
+
+No real email address, org domain, store domain, realm or client id, or other
+environment target value goes in code, seeds, migrations, tests, workflows, or
+their comments. Environment values come from settings: repo variables, env
+vars, the app's settings. Tests, seeds and docs use `example.com`,
+`example.org` or `example.net`. A committed value can't change without a code
+change, and it leaks the org's real accounts.
+
+`scripts/check-env-literals.mjs` enforces this in CI (the `Detect changes` job)
+and in `npm run test:affected`. A legitimate hit goes in
+`scripts/env-literals-allowlist.txt` with its reason; its pending section lists
+violations that predate the check, and only shrinks.
+
 ## Test runners: Jest for the app, Vitest for everything else
 
 Two runners, split by workspace type — no file ever runs under both (issue #228):

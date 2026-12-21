@@ -16,6 +16,8 @@ setup() {
   rm -rf "$T/repo"; mkdir -p "$T/repo/scripts" "$T/repo/checkin-app/src/lib/catalog" "$T/repo/packages/catalog"
   cd "$T/repo" || fail "cd $T/repo"
   cp "$SCRIPT" scripts/test-affected.mjs
+  cp "$(dirname "$SCRIPT")/check-env-literals.mjs" scripts/
+  touch scripts/env-literals-allowlist.txt
   echo '{"name":"root","workspaces":["checkin-app","packages/*"]}' > package.json
   # The fake jest scripts answer --listTests with every catalog test file, and pass when run.
   echo "const d = 'src/lib/catalog/'; for (const f of require('fs').readdirSync(d)) if (f.endsWith('.test.ts')) console.log(process.cwd() + '/' + d + f)" \
