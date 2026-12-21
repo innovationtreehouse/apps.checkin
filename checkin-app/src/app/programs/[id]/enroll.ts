@@ -9,6 +9,8 @@ export type EnrollOutcome = {
     ok: boolean;
     status: number;
     error?: string;
+    /** The place is already active, so nothing is owed on it. */
+    active?: boolean;
 };
 
 export type EnrollRefusal = { personId: number; error: string };
@@ -18,24 +20,28 @@ export type EnrollRefusal = { personId: number; error: string };
  *
  * 409 = already enrolled = the desired end state (a re-run after an earlier
  * pass or a resumed checkout), so it counts as enrolled — NOT a refusal. Any
- * other non-ok status is a refusal carrying the server's message.
+ * other non-ok status is a refusal carrying the server's message. `owedIds` are
+ * the enrolled people whose place is not known to be active, so still to pay for.
  */
 export function aggregateEnrollOutcomes(outcomes: EnrollOutcome[]): {
     enrolledIds: number[];
+    owedIds: number[];
     refused: EnrollRefusal[];
 } {
     const enrolledIds: number[] = [];
+    const owedIds: number[] = [];
     const refused: EnrollRefusal[] = [];
 
     for (const o of outcomes) {
         if (o.ok || o.status === 409) {
             enrolledIds.push(o.personId);
+            if (!o.active) owedIds.push(o.personId);
             continue;
         }
         refused.push({ personId: o.personId, error: o.error || "Failed to enroll in program." });
     }
 
-    return { enrolledIds, refused };
+    return { enrolledIds, owedIds, refused };
 }
 
 /**

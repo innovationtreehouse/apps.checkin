@@ -9,6 +9,7 @@ import { checkProgramAge } from '@/lib/programAge';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { aggregateEnrollOutcomes, buildShopifyCheckoutUrl, findRepeatPayments, type EnrollOutcome, type RepeatPayment } from './enroll';
 import { checkoutVariantId } from '@/lib/programs/variants';
+import { isFreeAtMemberPrice } from '@/lib/programs/freePlace';
 import type { EnrollmentClosedBy } from '@/lib/programs/saleState';
 import { useIsLocalInstance, useShopifyStoreDomain } from '@/components/EnvProvider';
 
@@ -61,10 +62,9 @@ export type RefusedPause = { refusals: { name: string; reason: string }[]; accep
 type IntakeAnswer = { hasEmergencyContact?: boolean };
 
 /** A write's refusal as an outcome, so one member's refusal doesn't stop the rest. Anything else still throws. */
-async function attempt(write: Promise<unknown>): Promise<{ status: number; error?: string }> {
+async function attempt<T>(write: Promise<T>): Promise<{ status: number; data?: T; error?: string }> {
   try {
-    await write;
-    return { status: 200 };
+    return { status: 200, data: await write };
   } catch (e) {
     if (e instanceof HttpError) return { status: e.status, error: e.message };
     throw e;
@@ -83,6 +83,8 @@ export function useProgramEnrollment(id: string) {
 
   const programLoad = useLoad<ProgramDetail>(`/api/programs/${id}`);
   const program = programLoad.data;
+  // The member price is $0 and the server says this household gets it, so its places cost nothing.
+  const memberPlaceFree = !!program && isFreeAtMemberPrice(program) && program.viewerMemberPricingEligible === true;
   const [enrolling, setEnrolling] = useState(false);
   // A second click lands before React re-renders the disabled button, so the in-flight check is a ref.
   const writing = useRef(false);
@@ -325,6 +327,7 @@ export function useProgramEnrollment(id: string) {
       // Variant is always required — local synthesizes dev-mock-variant ids, so a null
       // one is a real config gap in every env.
       let mockPay = false;
+      let noCheckout: string | null = null;
       if (isPayingOnShopify && program) {
         // Every app checkout follows a claim, so it sells the claimant variant when
         // the program has one; the discount code (below) does the member pricing.
@@ -332,15 +335,19 @@ export function useProgramEnrollment(id: string) {
         storeDomain = shopifyStoreDomain ?? undefined;
         mockPay = isLocalInstance;
         if (!variantId || (!mockPay && !storeDomain)) {
-          showError(variantId
+          noCheckout = variantId
             ? "Cannot enroll: Shopify store domain not configured. Contact an admin."
-            : "Cannot enroll: no pricing variant set for this program — set one in program-ops.");
-          return; // no enrollment created — payment path is broken
+            : "Cannot enroll: no pricing variant set for this program — set one in program-ops.";
+          if (!memberPlaceFree) {
+            showError(noCheckout);
+            return; // no enrollment created — payment path is broken
+          }
         }
       }
 
       // Re-read the roster first: a child may have been paid since this page
       // loaded, and the participants POST answers that with a 409 like any re-run.
+      let alreadyActive: number[] = [];
       if (isPayingOnShopify && !confirmedRepeat) {
         // The warning is advisory: a failed re-read checks the page's roster instead.
         const fresh = await api<ProgramDetail>(`/api/programs/${id}`).catch((err: unknown) => {
@@ -352,7 +359,9 @@ export function useProgramEnrollment(id: string) {
           (fresh ?? program)?.participants ?? [],
           (personId) => householdMembers.find((m) => m.id === personId)?.name,
         );
-        if (repeats.length > 0) {
+        alreadyActive = repeats.map((r) => r.personId);
+        // A place that costs nothing is never paid for again.
+        if (repeats.length > 0 && !memberPlaceFree) {
           setRepeatPayments(repeats);
           return; // the warning modal re-enters with confirmedRepeat
         }
@@ -361,34 +370,38 @@ export function useProgramEnrollment(id: string) {
       const outcomes: EnrollOutcome[] = [];
       wrote = true;
       for (const personId of selectedParticipantIds) {
-        const res = await attempt(api(`/api/programs/${id}/participants`, {
+        const res = await attempt(api<{ enrollment?: { status?: string } }>(`/api/programs/${id}/participants`, {
           method: 'POST',
           body: JSON.stringify({ personId }),
           invalidate: false,
         }));
         // ok and 409 (already enrolled) are both treated as enrolled downstream.
-        outcomes.push({ personId, ok: res.status === 200, status: res.status, error: res.error });
+        outcomes.push({ personId, ok: res.status === 200, status: res.status, error: res.error, active: res.data?.enrollment?.status === 'ACTIVE' || alreadyActive.includes(personId) });
       }
 
-      const { enrolledIds, refused } = aggregateEnrollOutcomes(outcomes);
+      const { enrolledIds, owedIds, refused } = aggregateEnrollOutcomes(outcomes);
       const named = refused.map((r) => ({ name: memberName(r.personId), reason: r.error }));
 
       if (enrolledIds.length > 0) notifyNavRefresh();
 
-      if (isPayingOnShopify && variantId) {
-        const plan: CheckoutPlan = { enrolledIds, variantId, storeDomain, mockPay };
+      // The server decides which places are owed; an active one never goes to checkout.
+      const settled = enrolledIds.length - (isPayingOnShopify ? owedIds.length : 0);
+      if (settled > 0) {
+        showSuccess(settled > 1 ? `Successfully enrolled ${settled} household members!` : "Successfully enrolled!");
+      }
+
+      if (isPayingOnShopify && variantId && !noCheckout && (owedIds.length > 0 || settled === 0)) {
+        const plan: CheckoutPlan = { enrolledIds: owedIds, variantId, storeDomain, mockPay };
         // A refusal pauses before checkout so the family sees who was left out; the accepted claims stay held.
         if (refused.length > 0) {
-          setRefusedPause({ refusals: named, accepted: enrolledIds.map(memberName), plan: enrolledIds.length > 0 ? plan : null });
+          setRefusedPause({ refusals: named, accepted: owedIds.map(memberName), plan: owedIds.length > 0 ? plan : null });
           return;
         }
         navigating = await goToCheckout(plan);
         return;
       }
 
-      if (enrolledIds.length > 0) {
-        showSuccess(enrolledIds.length > 1 ? `Successfully enrolled ${enrolledIds.length} household members!` : "Successfully enrolled!");
-      }
+      if (noCheckout && owedIds.length > 0) showError(noCheckout);
       named.forEach((r) => showError(`${r.name}: ${r.reason}`));
     } catch (e) {
       showError(errorMessage(e));
@@ -422,7 +435,7 @@ export function useProgramEnrollment(id: string) {
   };
 
   return {
-    session, status, program, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown,
+    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown,
     picker: {
       showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, needsSetup,
       selectedParticipantIds, setSelectedParticipantIds, enrolling, handleEnroll, repeatPayments, setRepeatPayments,
