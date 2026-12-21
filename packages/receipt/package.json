@@ -29,7 +29,7 @@
     "postinstall": "prisma generate",
     "db:generate": "prisma generate",
     "db:deploy": "node --env-file=.env node_modules/.bin/prisma migrate deploy",
-    "db:seed": "node -e \"console.log('receipt: no seed rows; it starts empty')\"",
+    "db:seed": "tsx prisma/seed.ts",
     "test": "vitest run",
     "test:ci": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
