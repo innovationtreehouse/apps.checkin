@@ -3,7 +3,7 @@ import type { ConversionChallengeStatus } from "../db/schema";
 import type { ConversionChallengeEvent, ConversionChallengeEventType } from "./conversion-challenge.events";
 import { makeWorkflowInvariants } from '@checkin/workflows';
 
-// States mirror conversionChallengeStatusEnum from db/schema.
+// States mirror the ConversionChallengeStatus enum.
 // If the enum gains a new value and this machine is not updated, tsc will surface
 // unreachable states and missing coverage in machines.unit.test.ts.
 

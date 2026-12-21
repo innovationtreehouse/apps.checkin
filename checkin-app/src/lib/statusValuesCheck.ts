@@ -3,7 +3,6 @@
  * STATUS_COLUMNS is the one list of allowed values; the enum migration that replaces this row uses it.
  */
 import { getPrisma as expenseDb } from "@checkin/expense";
-import { getPrisma as catalogDb } from "@checkin/global-catalog";
 import { getPrisma as inventoryDb } from "@checkin/local-inventory";
 import prisma from "@/lib/prisma";
 import { message, withTimeout, type ConfigCheck } from "@/lib/configHealth";
@@ -82,36 +81,6 @@ export const STATUS_COLUMNS: Database[] = [
                 allowed: ["tracked"],
                 strays: async (notIn) => {
                     const rows = await expenseDb().capitalAsset.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
-                    return rows;
-                },
-            },
-        ],
-    },
-    {
-        name: "global-catalog",
-        envVar: "CATALOG_DATABASE_URL",
-        columns: [
-            {
-                model: "ItemReferenceProposal",
-                allowed: ["pending", "approved", "rejected", "superseded"],
-                strays: async (notIn) => {
-                    const rows = await catalogDb().itemReferenceProposal.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
-                    return rows;
-                },
-            },
-            {
-                model: "ConversionChallenge",
-                allowed: ["pending", "accepted", "rejected"],
-                strays: async (notIn) => {
-                    const rows = await catalogDb().conversionChallenge.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
-                    return rows;
-                },
-            },
-            {
-                model: "ProvisionalItem",
-                allowed: PROPOSAL,
-                strays: async (notIn) => {
-                    const rows = await catalogDb().provisionalItem.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
                     return rows;
                 },
             },

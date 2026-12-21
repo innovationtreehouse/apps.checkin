@@ -7,7 +7,6 @@ const mockGroupBy = jest.fn();
 const mockClient = new Proxy({}, { get: () => ({ groupBy: mockGroupBy }) });
 
 jest.mock("@checkin/expense", () => ({ getPrisma: () => mockClient }));
-jest.mock("@checkin/global-catalog", () => ({ getPrisma: () => mockClient }));
 jest.mock("@checkin/local-inventory", () => ({ getPrisma: () => mockClient }));
 
 import { STATUS_COLUMNS, statusValuesCheck } from "../statusValuesCheck";
@@ -25,8 +24,8 @@ afterAll(() => {
 });
 
 describe("STATUS_COLUMNS", () => {
-    it("covers the 14 status columns", () => {
-        expect(STATUS_COLUMNS.flatMap((d) => d.columns.map((c) => c.model))).toHaveLength(14);
+    it("covers the 11 status columns", () => {
+        expect(STATUS_COLUMNS.flatMap((d) => d.columns.map((c) => c.model))).toHaveLength(11);
     });
 });
 
@@ -36,9 +35,9 @@ describe("Status values outside the allowed set", () => {
             id: "status-values-outside-allowed",
             label: "Status values outside the allowed set",
             ok: true,
-            detail: "0 in all 14 columns.",
+            detail: "0 in all 11 columns.",
         });
-        expect(mockGroupBy).toHaveBeenCalledTimes(14);
+        expect(mockGroupBy).toHaveBeenCalledTimes(11);
         expect(mockGroupBy).toHaveBeenCalledWith({
             by: ["status"],
             where: { status: { notIn: ["PENDING", "RESOLVED"] } },
