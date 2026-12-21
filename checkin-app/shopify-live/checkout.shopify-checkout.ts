@@ -30,6 +30,12 @@ const ADMIN = `https://${DOMAIN}/admin/api/${CHECKOUT_API_VERSION}`;
 
 let token: string | null = null;
 
+class AdminError extends Error {
+    constructor(message: string, readonly status: number) {
+        super(message);
+    }
+}
+
 async function admin<T>(method: string, path: string, body?: unknown): Promise<T> {
     if (!token) {
         const res = await fetch(`https://${DOMAIN}/admin/oauth/access_token`, {
@@ -52,7 +58,7 @@ async function admin<T>(method: string, path: string, body?: unknown): Promise<T
         signal: AbortSignal.timeout(20_000),
     });
     if (method === "DELETE" && res.status === 404) return undefined as T;
-    if (!res.ok) throw new Error(`${method} ${path} -> ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    if (!res.ok) throw new AdminError(`${method} ${path} -> ${res.status}: ${(await res.text()).slice(0, 300)}`, res.status);
     const text = await res.text();
     return (text ? JSON.parse(text) : undefined) as T;
 }
@@ -75,6 +81,18 @@ async function poll<T>(read: () => Promise<T>, done: (v: T) => boolean, ms = 60_
         value = await read();
     }
     return value;
+}
+
+/** Retries a 409, which Shopify answers while a just-placed order is not yet in the state the request needs. */
+async function retryConflict<T>(send: () => Promise<T>, tries = 5): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await send();
+        } catch (err) {
+            if (!(err instanceof AdminError) || err.status !== 409 || attempt >= tries) throw err;
+            await new Promise((r) => setTimeout(r, 2_000 * attempt));
+        }
+    }
 }
 
 function skipIfChallenged(page: Page): void {
@@ -259,10 +277,12 @@ test.describe("live: Bogus-gateway checkout on the dev store", () => {
         const line = o.line_items.find((l) => String(l.product_id) === productId)!;
         const { locationId } = await inventoryLevel(inventoryItemId);
         const restockType = restockTypeFor(line);
-        const { refund } = await admin<{ refund: { refund_line_items: { restock_type: string; location_id: number | null }[] } }>(
-            "POST",
-            `orders/${o.id}/refunds.json`,
-            { refund: { notify: false, refund_line_items: [{ line_item_id: line.id, quantity: 1, restock_type: restockType, location_id: locationId }] } },
+        const { refund } = await retryConflict(() =>
+            admin<{ refund: { refund_line_items: { restock_type: string; location_id: number | null }[] } }>(
+                "POST",
+                `orders/${o.id}/refunds.json`,
+                { refund: { notify: false, refund_line_items: [{ line_item_id: line.id, quantity: 1, restock_type: restockType, location_id: locationId }] } },
+            ),
         );
         const after = await poll(async () => (await inventoryLevel(inventoryItemId)).available, (n) => n === before);
         expect(after, `refund line items: ${JSON.stringify(refund.refund_line_items)}`).toBe(before);
