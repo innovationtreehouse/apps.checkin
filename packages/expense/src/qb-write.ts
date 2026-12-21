@@ -52,7 +52,7 @@ export function bookedLineCents(expense: Pick<Expense, "taxCents" | "shippingCen
  * field did not pass the gateway, which a retry may clear.
  */
 export type Built =
-  | { write: TxnWrite; lineAccounts: Map<number, string> }
+  | { write: TxnWrite; lineAccounts: Map<number, string>; tipAccountId: string | null }
   | { queue: string }
   | { noClass: string }
   | { unpostable: string }
@@ -116,12 +116,12 @@ function lineClasses(stripped: OutboundBag, lines: WriteLineRow[]): Map<number, 
   return classes;
 }
 
+type WriteLine = { amountCents: number; accountId: string; classId: string; description: string };
+
 /**
  * The expense's tip as a line of its own on the books map's tip account, in the Class of the line
  * that books the most; null when there is no tip.
  */
-type WriteLine = { amountCents: number; accountId: string; classId: string; description: string };
-
 function tipLine(expense: Row, lines: WriteLineRow[], classes: Map<number, string>, tipAccountId: string | null): WriteLine | { unpostable: string } | { error: string } | null {
   if (!("tipCents" in expense)) return notPassed("the expense's tip");
   const tipCents = int(expense, "tipCents") ?? 0;
@@ -174,7 +174,7 @@ export function composeWrite(stripped: OutboundBag, posting: Pick<ExpensePosting
   if (needsReimbursement) {
     const vendorId = text(rowsOf(stripped.ExpenseReimburseeVendor)[0], "qbVendorId");
     if (!vendorId) return { queue: "the reimbursee has no QuickBooks Vendor" };
-    return { write: { entity: "Bill", fields: { txnDate, vendorId, lines: writeLines, memo } }, lineAccounts: accounts };
+    return { write: { entity: "Bill", fields: { txnDate, vendorId, lines: writeLines, memo } }, lineAccounts: accounts, tipAccountId: tip?.accountId ?? null };
   }
   return {
     write: {
@@ -182,5 +182,6 @@ export function composeWrite(stripped: OutboundBag, posting: Pick<ExpensePosting
       fields: { txnDate, paymentType: posting.paymentType, accountId: posting.paymentAccountId, lines: writeLines, memo },
     },
     lineAccounts: accounts,
+    tipAccountId: tip?.accountId ?? null,
   };
 }

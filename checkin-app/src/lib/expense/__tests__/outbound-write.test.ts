@@ -53,6 +53,7 @@ describe("expense QuickBooks write through quickbooks.create", () => {
         },
       },
       lineAccounts: new Map([[1, "60"], [2, "61"]]),
+      tipAccountId: null,
     });
   });
 

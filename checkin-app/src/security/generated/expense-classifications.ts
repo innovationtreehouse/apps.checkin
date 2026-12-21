@@ -63,6 +63,7 @@ export const classifications = {
         qbMatchState: 'internal',
         qbTxnId: 'internal',
         qbTxnEntity: 'internal',
+        qbTipAccountId: 'internal',
         qbVendorId: 'internal',
         qbFirstFailedAt: 'internal',
         qbLastError: 'personal',

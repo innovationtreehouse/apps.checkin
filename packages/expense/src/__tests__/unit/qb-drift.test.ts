@@ -88,12 +88,18 @@ describe("observedOf", () => {
 });
 
 describe("expectedEntryOf", () => {
-  const expense = { id: "e1", qbMatchState: "CREATED", qbTxnEntity: "Bill", qbVendorId: "77", receiptDate: "2026-09-10", qbMatchBaseline: null };
+  const expense = { id: "e1", qbMatchState: "CREATED", qbTxnEntity: "Bill", qbVendorId: "77", receiptDate: "2026-09-10", qbMatchBaseline: null, tipCents: 0, qbTipAccountId: null };
   const lineOf = (totalPriceCents: number, qbAccountId: string | null) =>
     ({ totalPriceCents, allocatedTaxCents: null, allocatedShippingCents: null, allocatedDiscountCents: null, qbAccountId });
 
   it("a created expense expects what the drain posted, its date included", () => {
     expect(expectedEntryOf(expense, [lineOf(300, "61"), lineOf(700, "60")])).toEqual({ ...posted, accounts: ["61", "60"], txnDate: "2026-09-10" });
+  });
+
+  it("expects a tip in the amount and its posted account among the accounts", () => {
+    const withTip = { ...expense, tipCents: 250, qbTipAccountId: "88" };
+    expect(expectedEntryOf(withTip, [lineOf(300, "61"), lineOf(700, "60")])).toMatchObject({ amountCents: 1250, accounts: ["61", "60", "88"] });
+    expect(expectedEntryOf({ ...withTip, qbTipAccountId: null }, [lineOf(1000, "60")])?.accounts).toBeUndefined();
   });
 
   it("skips the accounts when a line has none, and expects nothing of an expense not in QuickBooks", () => {

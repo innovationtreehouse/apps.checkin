@@ -35,6 +35,7 @@ describe("composeWrite", () => {
         },
       },
       lineAccounts: new Map([[1, "60"], [2, "61"]]),
+      tipAccountId: null,
     });
   });
 
@@ -45,7 +46,7 @@ describe("composeWrite", () => {
       { amountCents: 300, accountId: "61" },
       { amountCents: 250, accountId: "88", classId: "97", description: "Tip" },
     ] } } });
-    expect("lineAccounts" in built && built.lineAccounts).toEqual(new Map([[1, "60"], [2, "61"]]));
+    expect(built).toMatchObject({ lineAccounts: new Map([[1, "60"], [2, "61"]]), tipAccountId: "88" });
   });
 
   it("a tip with no tips account on the books map waits on finance", () => {
