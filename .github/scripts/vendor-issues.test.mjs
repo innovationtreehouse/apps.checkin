@@ -6,13 +6,16 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
     CHECKOUT,
+    applyActions,
     couldNotRunTitle,
     failingTitle,
     manualReminder,
     manualTitle,
     mergeReports,
+    openIssues,
     parseRegister,
     plan,
+    previousReports,
     vendorReports,
 } from './vendor-issues.mjs';
 
@@ -215,4 +218,67 @@ test('the quarter opens one manual-checks issue listing every manual: row, none 
     assert.doesNotMatch(action.body, /QBO-03/);
     assert.equal(manualReminder({ register: reg, date, exists: true }), null);
     assert.equal(manualReminder({ register, date, exists: false }), null);
+});
+
+test('open issues are read from every page, leaving out pull requests', () => {
+    const calls = [];
+    const pages = Array.from({ length: 6 }, (_, p) =>
+        Array.from({ length: 100 }, (_, i) => ({ number: p * 100 + i, title: `Issue ${p * 100 + i}` })),
+    );
+    pages[5].push({ number: 9999, title: 'A pull request', pull_request: {} });
+    const open = openIssues((args) => {
+        calls.push(args);
+        return JSON.stringify(pages);
+    });
+    assert.equal(open.size, 600);
+    assert.equal(open.get('Issue 599'), 599);
+    assert.equal(open.has('A pull request'), false);
+    assert.ok(calls[0].includes('--paginate') && calls[0].includes('--slurp'));
+});
+
+test('a failed action does not stop the ones after it, and is returned', () => {
+    const ran = [];
+    const actions = [
+        { kind: 'create', title: 'A', body: 'a' },
+        { kind: 'comment', title: 'B', body: 'b' },
+        { kind: 'close', title: 'C', body: 'c' },
+    ];
+    const failed = applyActions(actions, new Map([['B', 2], ['C', 3]]), (args) => {
+        ran.push(args.slice(0, 2).join(' '));
+        if (args[1] === 'comment') throw new Error('HTTP 502');
+    });
+    assert.deepEqual(ran, ['label create', 'issue create', 'issue comment', 'issue close']);
+    assert.deepEqual(failed, [actions[1]]);
+});
+
+test('a failed label create is returned and the issues are still attempted', () => {
+    const ran = [];
+    const failed = applyActions([{ kind: 'create', title: 'A', body: 'a' }], new Map(), (args) => {
+        ran.push(args[0]);
+        if (args[0] === 'label') throw new Error('HTTP 403');
+    });
+    assert.deepEqual(ran, ['label', 'issue']);
+    assert.deepEqual(failed, [{ kind: 'label', title: 'vendor-assumption' }]);
+});
+
+test('earlier reports: a run with no report gives null; a failed download is named', () => {
+    const fake = (artifacts, downloadFails) => (args) => {
+        if (args[0] === 'api' && args[1].includes('/workflows/')) {
+            return JSON.stringify({ workflow_runs: [{ id: 30 }, { id: 20 }, { id: 10 }] });
+        }
+        if (args[0] === 'api') return JSON.stringify({ total_count: artifacts[args[1].split('/')[5]] });
+        if (downloadFails.includes(args[2])) throw new Error('HTTP 500');
+        const dir = args[args.indexOf('-D') + 1];
+        writeFileSync(join(dir, 'report.json'), JSON.stringify(report(['[SHOP-01] a', 'passed'])));
+        return '';
+    };
+    const ok = previousReports('shopify', 30, fake({ 20: 1, 10: 0 }, []));
+    assert.equal(ok.reports.length, 2);
+    assert.ok(ok.reports[0].testResults);
+    assert.equal(ok.reports[1], null);
+    assert.deepEqual(ok.failed, []);
+
+    const broken = previousReports('shopify', 30, fake({ 20: 1, 10: 1 }, ['10']));
+    assert.equal(broken.reports[1], null);
+    assert.deepEqual(broken.failed, ['10']);
 });
