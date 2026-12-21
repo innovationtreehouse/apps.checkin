@@ -218,13 +218,13 @@ describe("bulk-donation wiring", () => {
 
   it("tests a gift against the expense library's capital thresholds and registers its lines there", async () => {
     giftCapitalReviewNeeded.mockResolvedValue(true);
-    registerGiftLineAssets.mockResolvedValue(["ITFA07"]);
+    registerGiftLineAssets.mockResolvedValue(["ITFA007"]);
     const { capital } = await config();
     const gift = { totalCents: 270_000, lines: [{ costCents: 270_000, quantity: 6 }] };
     await expect(capital!.reviewNeeded(ORG.id, gift)).resolves.toBe(true);
     expect(giftCapitalReviewNeeded).toHaveBeenCalledWith(ORG.id, gift);
     const line = { giftSource: "receipt" as const, giftId: 9, giftLineId: 3, description: "Lathe", costCents: 113_000, quantity: 1, acquisitionDate: "2026-11-01", depreciationYears: 7 };
-    await expect(capital!.register(ORG.id, line)).resolves.toEqual(["ITFA07"]);
+    await expect(capital!.register(ORG.id, line)).resolves.toEqual(["ITFA007"]);
     expect(registerGiftLineAssets).toHaveBeenCalledWith(ORG.id, line);
   });
 });

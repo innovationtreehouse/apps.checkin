@@ -716,8 +716,9 @@ enum ExpenseReceivedOrgEventStatus {
   failed
 }
 
-// Capital asset register — this app is the system of record for fixed-asset numbers (ITFANN =
-// Innovation Treehouse Fixed Asset, e.g. "ITFA23"; 2-digit zero-pad, no space/dash). ONE ROW PER
+// Capital asset register — this app is the system of record for fixed-asset numbers (ITFANNN =
+// Innovation Treehouse Fixed Asset, e.g. "ITFA023"; zero-padded to 3 digits by the app and by a
+// trigger on this table, no space/dash). ONE ROW PER
 // PHYSICAL ASSET: a qty-N capital line expands to N rows, and a historical range/list is expanded to
 // individual numbers. Seeded rows carry the number hand-typed in QB (seeded=true); new assets are
 // minted here (max+1). `fullyDepreciatedDate` = acquisitionDate + depreciationYears; past it the
