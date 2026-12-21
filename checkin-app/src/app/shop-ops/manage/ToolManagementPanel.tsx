@@ -32,8 +32,12 @@ type Certification = {
 // only admins/board receive it. Treat as optional everywhere it's read.
 type Member = { id: number; name: string | null; email?: string };
 
+// Someone who holds a level on the tool while their household isn't an active member.
+type InactiveHolder = { id: number; name: string | null; level: Certification["level"] };
+
 type Tab = 'tools' | 'person' | 'all';
 
+// Lowest level first, the same rank order the certifications route enforces.
 const LEVEL_OPTIONS = [
   { value: 'BASIC', label: 'Basic' },
   { value: 'CERTIFIED', label: 'Certified' },
@@ -42,11 +46,14 @@ const LEVEL_OPTIONS = [
   { value: 'MAY_CERTIFY_OTHERS', label: 'Certifier' },
 ];
 
+const personLabel = (p: Member) => p.name ?? p.email ?? `#${p.id}`;
+
 function GrantForm({
-  tools, members, prefillToolId, prefillMemberId, saving, setSaving, canGrantCertifier,
+  tools, members, inactiveHolders = [], prefillToolId, prefillMemberId, saving, setSaving, canGrantCertifier,
 }: {
   tools: Tool[];
   members: Member[];
+  inactiveHolders?: InactiveHolder[];
   prefillToolId?: number;
   prefillMemberId?: number;
   saving: boolean;
@@ -56,7 +63,7 @@ function GrantForm({
 }) {
   // Tool certifiers can grant up to (but not including) Certifier; the backend
   // enforces this too — this just keeps the option out of their dropdown.
-  const levelOptions = canGrantCertifier
+  const grantableLevels = canGrantCertifier
     ? LEVEL_OPTIONS
     : LEVEL_OPTIONS.filter(o => o.value !== 'MAY_CERTIFY_OTHERS');
   const [toolId, setToolId] = useState(prefillToolId?.toString() ?? "");
@@ -65,16 +72,23 @@ function GrantForm({
   const [confirm, setConfirm] = useState<null | { toolName: string; userName: string; newLevel: string; payload: object }>(null);
 
   const selectedTool = tools.find(t => t.id === parseInt(toolId));
-  const selectedMember = members.find(m => m.id === parseInt(memberId));
+  const inactiveHolder = inactiveHolders.find(h => h.id === parseInt(memberId));
+  const selectedMember = inactiveHolder ?? members.find(m => m.id === parseInt(memberId));
+
+  // Outside an active member household a level can only go down.
+  const levelOptions = inactiveHolder
+    ? grantableLevels.slice(0, LEVEL_OPTIONS.findIndex(o => o.value === inactiveHolder.level))
+    : grantableLevels;
+  const selectedLevel = levelOptions.find(o => o.value === level);
 
   const initiate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!toolId || !memberId || !level) return;
+    if (!toolId || !memberId || !selectedLevel) return;
     setConfirm({
       toolName: selectedTool?.name ?? '?',
-      userName: selectedMember?.name ?? selectedMember?.email ?? '?',
-      newLevel: level,
-      payload: { toolId: parseInt(toolId), personId: parseInt(memberId), level },
+      userName: selectedMember ? personLabel(selectedMember) : '?',
+      newLevel: selectedLevel.label,
+      payload: { toolId: parseInt(toolId), personId: parseInt(memberId), level: selectedLevel.value },
     });
   };
 
@@ -111,11 +125,19 @@ function GrantForm({
               label="Person" required style={{ flex: '1 1 180px' }} searchable
               placeholder="-- Person --"
               value={memberId} onChange={(v) => setMemberId(v ?? "")}
-              data={members.map(m => ({ value: String(m.id), label: m.name ?? m.email ?? `#${m.id}` }))}
+              data={[
+                ...members.map(m => ({ value: String(m.id), label: personLabel(m) })),
+                ...inactiveHolders.map(h => ({ value: String(h.id), label: `${personLabel(h)} (household not active)` })),
+              ]}
             />
           )}
-          <Select label="Level" w={140} value={level} onChange={(v) => setLevel(v ?? "CERTIFIED")} allowDeselect={false} data={levelOptions} />
-          <Button type="submit" disabled={saving}>Grant</Button>
+          <Select
+            label="Level" w={150} allowDeselect={false}
+            placeholder={levelOptions.length ? "-- Level --" : "No lower level"}
+            value={selectedLevel?.value ?? null} onChange={(v) => setLevel(v ?? "CERTIFIED")}
+            data={levelOptions}
+          />
+          <Button type="submit" disabled={saving || !selectedLevel}>Grant</Button>
         </Group>
       </form>
 
@@ -136,13 +158,19 @@ function GrantForm({
 
 function ToolsTab({ tools, members, isSysAdminOrBoard, mayCertify }: {
   tools: Tool[];
-  members: Member[];
+  // Null until the active-member list loads.
+  members: Member[] | null;
   isSysAdminOrBoard: boolean;
   mayCertify: boolean;
 }) {
   const [expanded, setExpanded] = useState<number | null>(null);
   const { data: certsAnswer, error: certsError, reload: reloadCerts } = useLoad<Certification[]>(expanded === null ? null : `/api/shop/certifications?toolId=${expanded}`);
   const certs = certsAnswer ?? [];
+  // Without the active-member list, nobody can be told apart as inactive.
+  const activeIds = members && new Set(members.map(m => m.id));
+  const inactiveHolders = activeIds
+    ? certs.filter(c => !activeIds.has(c.personId)).map(c => ({ id: c.personId, name: c.person?.name ?? null, level: c.level }))
+    : [];
   const [editingGuide, setEditingGuide] = useState<{ id: number; value: string } | null>(null);
   const [savingGuide, setSavingGuide] = useState(false);
   const [renaming, setRenaming] = useState<{ id: number; current: string; value: string } | null>(null);
@@ -241,7 +269,7 @@ function ToolsTab({ tools, members, isSysAdminOrBoard, mayCertify }: {
                       )}
                       {mayCertify && (
                         <>
-                          <GrantForm tools={tools} members={members} prefillToolId={tool.id}
+                          <GrantForm tools={tools} members={members ?? []} inactiveHolders={inactiveHolders} prefillToolId={tool.id}
                             canGrantCertifier={isSysAdminOrBoard}
                             saving={grantSaving} setSaving={setGrantSaving} />
                         </>
@@ -514,7 +542,7 @@ export function ToolManagementPanel() {
       </ScrollableTabsList>
 
       <Tabs.Panel value="tools">
-        {toolsAnswer !== null && <ToolsTab tools={tools} members={members} isSysAdminOrBoard={isSysAdminOrBoard} mayCertify={mayCertify} />}
+        {toolsAnswer !== null && <ToolsTab tools={tools} members={membersAnswer && members} isSysAdminOrBoard={isSysAdminOrBoard} mayCertify={mayCertify} />}
       </Tabs.Panel>
       <Tabs.Panel value="person">
         {membersAnswer !== null && <PersonTab members={members} tools={tools} mayCertify={mayCertify} isSysAdminOrBoard={isSysAdminOrBoard} />}
