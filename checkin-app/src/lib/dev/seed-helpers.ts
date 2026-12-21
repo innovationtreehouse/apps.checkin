@@ -393,18 +393,26 @@ export async function seedBaseline(prisma: Db): Promise<void> {
         data: { orgMembershipYearBoundary: DEV_SEED_YEAR_BOUNDARY },
     });
 
-    // Placeholder group and contact addresses for local and dev, each unless one is set.
+    // Placeholder group and contact addresses and tax id for local and dev, each unless one is set.
     // Prod's are set by a person.
-    const placeholderAddresses = {
+    const placeholders = {
         financeAlertEmailAddress: "alerts@example.com",
         boardEmailAddress: "board@example.com",
         sysadminEmailAddress: "sysadmins@example.com",
         bgReviewerEmailAddress: "bg-reviewers@example.com",
         financeContactEmail: "finance@example.com",
+        // No EIN starts with 00, so this one is never real.
+        taxIdNumber: "00-1234567",
     } as const;
-    for (const [field, address] of Object.entries(placeholderAddresses)) {
-        await prisma.boardSettings.updateMany({ where: { id: 1, [field]: null }, data: { [field]: address } });
+    for (const [field, value] of Object.entries(placeholders)) {
+        await prisma.boardSettings.updateMany({ where: { id: 1, [field]: null }, data: { [field]: value } });
     }
+    // Contract signing goes to the in-app mock, never live Zoho, unless someone picks Zoho on the settings page.
+    // Only CHECKIN_ENV=dev reads it.
+    await prisma.boardSettings.updateMany({ where: { id: 1, devSigningTarget: null }, data: { devSigningTarget: "debug" } });
+    // Membership fees for local and dev, each unless set.
+    await prisma.boardSettings.updateMany({ where: { id: 1, standardMembershipFeeCents: 0 }, data: { standardMembershipFeeCents: 50000 } });
+    await prisma.boardSettings.updateMany({ where: { id: 1, volunteerMembershipFeeCents: 0 }, data: { volunteerMembershipFeeCents: 5000 } });
 
     // 6. Sample programs: Woodworking 101, which the flow tests use, then one per sale state.
     const woodworking: SeedProgram["name"] = "Woodworking 101";

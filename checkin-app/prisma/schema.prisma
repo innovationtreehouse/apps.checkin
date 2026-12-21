@@ -1172,9 +1172,10 @@ model BoardSettings {
   /// EMAIL_FROM; with that unset too, sendEmail refuses to send.
   /// @sensitivity:public
   emailFromAddress           String?
-  /// Reply-To header set on every outbound email when set (the From address is a
-  /// no-reply, so this routes replies to a real inbox). Null = no Reply-To (replies
-  /// go to From). Need not be on the sending domain.
+  /// Overrides the EMAIL_REPLY_TO env value as the Reply-To on every outbound email
+  /// when set (the From address is a no-reply, so this routes replies to a real inbox).
+  /// Null = fall back to EMAIL_REPLY_TO; with that unset too, no Reply-To (replies go
+  /// to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
   /// The org's Employer Identification Number, stated in the donor letter for a gift of goods.
