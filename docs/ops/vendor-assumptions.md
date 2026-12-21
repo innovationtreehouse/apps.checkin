@@ -373,6 +373,10 @@ way the nightly browser-test job does.
   ID, the assumption's one sentence, the test title, the run link and the
   commit; never a vendor's response body, since a QuickBooks fault or a Gmail
   message could carry names.
+- **Errors.** The script reads every page of open issues. A `gh` call that
+  fails for one issue does not stop the others; the run ends red, naming each
+  action that failed. An earlier report that exists but fails to download
+  leaves No sample unjudged for that vendor, and the run ends red saying so.
 
 Only scheduled runs file issues; a `workflow_dispatch` run reports in its own
 log, so checking a branch by hand never closes an issue `main` still fails.
