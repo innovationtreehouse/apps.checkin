@@ -92,7 +92,7 @@ describe("MembershipSettingsPage", () => {
     fireEvent.change(await screen.findByDisplayValue("150.00"), { target: { value: typed } });
     fireEvent.change(screen.getByDisplayValue("50.00"), { target: { value: typed } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    expect(await screen.findAllByText("Enter a dollar amount of 0 or more.")).toHaveLength(2);
+    expect(await screen.findAllByText("Enter a dollar amount.")).toHaveLength(2);
     expect(fetchMock).not.toHaveBeenCalledWith("/api/settings/membership", expect.objectContaining({ method: "PUT" }));
   });
 
