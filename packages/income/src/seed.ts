@@ -36,7 +36,7 @@ const FIRST = `${GID_PREFIX}${PAYOUTS[0].id}`;
 
 /**
  * A seeded payout's gid: its stem plus a suffix fresh after each reset, because the gid is its QuickBooks key
- * and the sandbox keeps the entries an earlier reset's payouts posted. Short enough that the key stays plain.
+ * and the sandbox keeps the entries an earlier reset's payouts posted.
  */
 const seedPayoutGid = (stem: string, run: string) => `${GID_PREFIX}${stem}${run}`;
 
