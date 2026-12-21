@@ -5,23 +5,21 @@ import { describe, expect, it } from "vitest";
 import { READONLY_SCOPE, assertReadonly, liveTarget, loadLiveTarget } from "./target";
 
 const env = {
-  GMAIL_LIVE_MAILBOX: "dev-box@example.org",
   GMAIL_LIVE_ALLOWED_MAILBOX: "Dev-Box@example.org",
   RECEIPT_PROD_MAILBOX_ADDRESS: "prod-box@example.org",
 };
 const answer = { accessToken: "secret-token", expiresAt: 1, mailbox: "dev-box@example.org" };
 
 describe("liveTarget", () => {
-  it("admits the allowlisted mailbox the workflow pins, case aside", () => {
+  it("admits the allowlisted mailbox, case aside", () => {
     expect(liveTarget(answer, env)).toEqual({ mailbox: "dev-box@example.org", accessToken: "secret-token" });
   });
 
   it.each([
     ["another mailbox from the refresher", { ...answer, mailbox: "other@example.org" }, env],
-    ["the production mailbox", { ...answer, mailbox: "prod-box@example.org" }, { GMAIL_LIVE_MAILBOX: "prod-box@example.org", GMAIL_LIVE_ALLOWED_MAILBOX: "prod-box@example.org", RECEIPT_PROD_MAILBOX_ADDRESS: "PROD-box@example.org" }],
-    ["a pin unlike the allowlist", answer, { ...env, GMAIL_LIVE_MAILBOX: "other@example.org" }],
-    ["no pin", answer, { ...env, GMAIL_LIVE_MAILBOX: undefined }],
+    ["the production mailbox", { ...answer, mailbox: "prod-box@example.org" }, { GMAIL_LIVE_ALLOWED_MAILBOX: "prod-box@example.org", RECEIPT_PROD_MAILBOX_ADDRESS: "PROD-box@example.org" }],
     ["no allowlisted mailbox", answer, { ...env, GMAIL_LIVE_ALLOWED_MAILBOX: undefined }],
+    ["a blank allowlisted mailbox", answer, { ...env, GMAIL_LIVE_ALLOWED_MAILBOX: " " }],
     ["no production mailbox to refuse", answer, { ...env, RECEIPT_PROD_MAILBOX_ADDRESS: " " }],
     ["an answer that is no token", { errorType: "ReconsentRequired" }, env],
   ])("refuses %s, never naming the token", (_, a, e) => {

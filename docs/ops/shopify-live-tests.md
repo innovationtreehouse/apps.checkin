@@ -31,7 +31,8 @@ with it. Three classes only a live store answers:
 - **By hand:** `npm run test:shopify-live` from `checkin-app/`, with dev-store
   credentials in the environment.
 - **Credentials a run needs:** `SHOPIFY_STORE_DOMAIN` and
-  `SHOPIFY_LIVE_ALLOWED_DOMAIN` (both the dev store), plus `SHOPIFY_CLIENT_ID` /
+  `SHOPIFY_LIVE_ALLOWED_DOMAIN` (both the dev store; the workflow sets both from
+  the `SHOPIFY_LIVE_ALLOWED_DOMAIN` repo variable), plus `SHOPIFY_CLIENT_ID` /
   `SHOPIFY_CLIENT_SECRET` for the dev store app. Scopes: `write_products`,
   `write_inventory`, `write_discounts`, `read_locations`, and `write_orders`
   for the checkout.
@@ -75,13 +76,15 @@ production store has to be impossible by construction, not by convention.
 
 1. the domain is not the production store — refused outright, whatever else is
    configured;
-2. `SHOPIFY_STORE_DOMAIN` equals `SHOPIFY_LIVE_ALLOWED_DOMAIN`, which a human
-   provisions separately from the workflow that pins the domain, so retargeting
-   the suite takes two deliberate edits in two places;
+2. `SHOPIFY_STORE_DOMAIN` equals `SHOPIFY_LIVE_ALLOWED_DOMAIN`. The vendor-live
+   workflow sets the domain from that repo variable, and names no store itself.
+   The dev-setup and dev-rebuild workflows take the domain from the deployed dev
+   app, so there a store the variable does not name is refused;
 3. the domain is a `*.myshopify.com` storefront.
 
-Collapsing these into one setting is the change to refuse. Any single-variable
-version means one mistaken value points a destructive suite at the live store.
+An unset variable leaves the domain empty, and the guard refuses to run. The
+production check is a code constant, so no variable value can lift it; removing
+it is the change to refuse.
 
 The guard is a pure module with no jest or app imports, covered by the normal
 unit run (`src/lib/__tests__/shopifyLiveGuard.test.ts`) — so the thing standing

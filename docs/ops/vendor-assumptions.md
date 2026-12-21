@@ -256,9 +256,9 @@ is itself tested in CI.
 
 | Vendor | 1. Never production | 2. Two keys | 3. Shape |
 |---|---|---|---|
-| Shopify | the production domain, a code constant, is refused | `SHOPIFY_STORE_DOMAIN` (pinned in the workflow) equals the `SHOPIFY_LIVE_ALLOWED_DOMAIN` variable | `*.myshopify.com` |
+| Shopify | the production domain, a code constant, is refused | `SHOPIFY_STORE_DOMAIN` equals the `SHOPIFY_LIVE_ALLOWED_DOMAIN` variable; the `shopify` job sets the domain from that variable, so the check bites where the domain comes from the deployed dev app (dev setup, dev rebuild) | `*.myshopify.com` |
 | QuickBooks | `assertQboTarget` with `CHECKIN_ENV=dev`: only the sandbox API host | the realm the refresher answers equals the `QBO_SANDBOX_REALM_ALLOWED` variable | `assertQboClientId`: the token is from development keys; `assertPayloadMarked` on every write |
-| Gmail | the mailbox is not the `RECEIPT_PROD_MAILBOX_ADDRESS` variable | the mailbox the refresher answers equals the `GMAIL_LIVE_ALLOWED_MAILBOX` variable, which equals the one the workflow pins | tokeninfo shows exactly `gmail.readonly`, so even a wrong mailbox cannot be changed |
+| Gmail | the mailbox is not the `RECEIPT_PROD_MAILBOX_ADDRESS` variable | the mailbox the refresher answers equals the `GMAIL_LIVE_ALLOWED_MAILBOX` variable, which must be set | tokeninfo shows exactly `gmail.readonly`, so even a wrong mailbox cannot be changed |
 | Workspace | the group is neither the members-list nor the newsletter address (variables) | the group equals one entry of the `GWS_LIVE_ALLOWED_GROUPS` variable, a comma-separated list of addresses compared whole and case-insensitively | the group's local part starts with `citest-` |
 
 Collapsing any vendor's guards into one setting is the change to refuse: one
@@ -295,7 +295,7 @@ before the role trusts it.
 | What | Kind | Who sets it |
 |---|---|---|
 | `SHOPIFY_LIVE_CLIENT_ID`, `SHOPIFY_LIVE_CLIENT_SECRET` | secret | repo admin |
-| `SHOPIFY_LIVE_ALLOWED_DOMAIN`, `SHOPIFY_LIVE_ENABLED` | variable | repo admin |
+| `SHOPIFY_LIVE_ALLOWED_DOMAIN` (the dev store's domain, which the `shopify` job targets), `SHOPIFY_LIVE_ENABLED` | variable | repo admin |
 | `SHOPIFY_LIVE_STOREFRONT_PASSWORD` | secret | repo admin |
 | `write_orders` on the dev store app; Bogus gateway on | store setting | dev-store admin |
 | `checkin-ci-vendor-live-dev` role | infra | infra repo, applied by the infra operator |
@@ -303,13 +303,12 @@ before the role trusts it.
 | `QBO_LIVE_ENABLED`, `QBO_SANDBOX_REALM_ALLOWED`, `QBO_DEV_CLIENT_ID`, `QBO_LIVE_REFRESHER_FN` | variable | repo admin, values from the dev task definition |
 | Sandbox books closed, with "Required password", at a date before today | QuickBooks setting | Finance or the owner, once (done: 2026-09-30) |
 | Customer `TEST-Vendorcheck Customer` | QuickBooks record | the owner, once (done) |
-| `GMAIL_LIVE_ENABLED`, `GMAIL_LIVE_ALLOWED_MAILBOX`, `RECEIPT_PROD_MAILBOX_ADDRESS`, `GMAIL_LIVE_REFRESHER_FN` | variable | repo admin |
+| `GMAIL_LIVE_ENABLED`, `GMAIL_LIVE_ALLOWED_MAILBOX` (the dev receipt mailbox), `RECEIPT_PROD_MAILBOX_ADDRESS`, `GMAIL_LIVE_REFRESHER_FN` | variable | repo admin |
 | `GWS_LIVE_ENABLED`, `GWS_LIVE_ALLOWED_GROUPS`, the two list addresses, `GWS_LIVE_REFRESHER_FN` | variable | repo admin, after group sync merges |
 | `citest-sync-1`, `citest-sync-2` groups | Workspace | a Workspace admin, once |
 
-Mailbox and group addresses are variables, never code constants, apart from
-the dev mailbox the `gmail` job pins as its second key; no production address
-is committed.
+Every target (store domain, realm, client id, mailbox and group address) is a
+repo variable; the workflow names variables only, and no address is committed.
 
 A run costs about 15 runner-minutes, free because the repository is public; one
 Bogus-gateway checkout on the free dev store; about 100 QuickBooks sandbox calls;
