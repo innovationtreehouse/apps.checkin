@@ -11,7 +11,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { fixtureProgramName } from '@/test-helpers/programName';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -50,7 +50,7 @@ describe('Event RSVP API Integration Tests', () => {
         testUserId = user.id;
 
         const unenrolledUser = await fixtureClient.person.create({
-            data: { email: 'unenrolled-user-rsvp-test@example.com', name: 'Unenrolled RSVP Test', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'unenrolled-user-rsvp-test@example.com', name: 'Unenrolled RSVP Test', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testUnenrolledUserId = unenrolledUser.id;
 
@@ -79,7 +79,7 @@ describe('Event RSVP API Integration Tests', () => {
         // A lead of an UNRELATED program — the cross-tenant attacker. Privileged in
         // their own program but not enrolled/volunteering in testEvent's program.
         const foreignLead = await fixtureClient.person.create({
-            data: { email: 'foreignlead-rsvp-test@example.com', name: 'Foreign Lead RSVP Test', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'foreignlead-rsvp-test@example.com', name: 'Foreign Lead RSVP Test', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         foreignLeadId = foreignLead.id;
         const foreignProgram = await prisma.program.create({

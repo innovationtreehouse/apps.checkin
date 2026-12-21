@@ -14,7 +14,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -46,7 +46,7 @@ describe('Admin Unclaimed Households API Integration Tests', () => {
         testAdminId = admin.id;
 
         const user = await fixtureClient.person.create({
-            data: { email: 'user-unclaimed-api-test@example.com', name: 'User Unclaimed Test', isSysadmin: false, household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'user-unclaimed-api-test@example.com', name: 'User Unclaimed Test', isSysadmin: false, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testUserId = user.id;
 

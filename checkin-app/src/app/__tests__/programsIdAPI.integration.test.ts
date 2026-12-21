@@ -17,7 +17,7 @@ import { ORG_DOMAIN } from '@/lib/config';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
 
@@ -85,19 +85,19 @@ describe('Individual Program API Integration Tests', () => {
 
         // Create Admin
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-prog-id-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'admin-prog-id-api-test@example.com', name: 'Admin', isSysadmin: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         adminId = admin.id;
 
         // Create Lead
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-prog-id-api-test@example.com', name: 'Lead', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'lead-prog-id-api-test@example.com', name: 'Lead', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         leadId = lead.id;
 
         // Create Common User (no membership)
         const commonUser = await fixtureClient.person.create({
-            data: { email: 'common-prog-id-api-test@example.com', name: 'Common', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'common-prog-id-api-test@example.com', name: 'Common', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         commonId = commonUser.id;
 

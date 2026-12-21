@@ -16,7 +16,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { toolNameFields } from '@/lib/shop/toolName';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -82,7 +82,7 @@ describe('Shop API Integration Tests', () => {
                 email: 'common-shop-api-test@example.com',
                 name: 'Common',
                 // Volunteer member: the household holds an ACTIVE, isVolunteerFamily membership.
-                household: { create: { name: 'Test HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: true } }, ...WITH_LEAD } }
+                householdId: await householdWithLead(fixtureClient, { name: 'Test HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: true } } })
             }
         });
         commonId = commonUser.id;
@@ -97,7 +97,7 @@ describe('Shop API Integration Tests', () => {
             data: {
                 email: 'certifier-shop-api-test@example.com',
                 name: 'Certifier',
-                household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } }, ...WITH_LEAD } },
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } }),
                 toolStatuses: {
                     create: { toolId: mockToolId, level: 'MAY_CERTIFY_OTHERS' }
                 }
@@ -343,7 +343,7 @@ describe('Shop API Integration Tests', () => {
                 data: {
                     email: 'nonmember-certifier-shop-api-test@example.com',
                     name: 'Non-Member Certifier',
-                    household: { create: { name: "Test HH", ...WITH_LEAD } },
+                    householdId: await householdWithLead(fixtureClient, { name: "Test HH" }),
                     toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } },
                 },
             });
@@ -492,7 +492,7 @@ describe('Shop API Integration Tests', () => {
             tool = await prisma.tool.create({ data: toolNameFields('Shop Test Tool Guards') });
             const member = { orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' as const } } };
             certA = await fixtureClient.person.create({
-                data: { email: 'guard-cert-a-shop-api-test@example.com', name: 'Cert A', household: { create: { name: 'Test HH', ...member, ...WITH_LEAD } }, toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } } },
+                data: { email: 'guard-cert-a-shop-api-test@example.com', name: 'Cert A', householdId: await householdWithLead(fixtureClient, { name: 'Test HH', ...member }), toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } } },
             });
             certB = await fixtureClient.person.create({
                 data: { email: 'guard-cert-b-shop-api-test@example.com', name: 'Cert B', isHouseholdLead: true, household: { create: { name: 'Test HH', ...member } }, toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } } },
@@ -504,7 +504,7 @@ describe('Shop API Integration Tests', () => {
                 data: { email: 'guard-outsider-shop-api-test@example.com', name: 'Outsider', isHouseholdLead: true, household: { create: { name: 'Test HH', ...member } } },
             });
             boardMember = await fixtureClient.person.create({
-                data: { email: 'guard-board-shop-api-test@example.com', name: 'Guard Board', isBoardMember: true, household: { create: { name: 'Test HH', ...member, ...WITH_LEAD } } },
+                data: { email: 'guard-board-shop-api-test@example.com', name: 'Guard Board', isBoardMember: true, householdId: await householdWithLead(fixtureClient, { name: 'Test HH', ...member }) },
             });
         });
 

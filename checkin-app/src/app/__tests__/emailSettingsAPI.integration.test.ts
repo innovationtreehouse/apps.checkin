@@ -11,7 +11,7 @@ import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -57,7 +57,7 @@ describe('Email sender-identity settings API', () => {
     beforeAll(async () => {
         await wipe();
         boardId = (await fixtureClient.person.create({ data: { name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board HH ${TAG}` } } } })).id;
-        plainId = (await fixtureClient.person.create({ data: { name: 'Plain', household: { create: { name: `Plain HH ${TAG}`, ...WITH_LEAD } } } })).id;
+        plainId = (await fixtureClient.person.create({ data: { name: 'Plain', householdId: await householdWithLead(fixtureClient, { name: `Plain HH ${TAG}` }) } })).id;
         restoreBoardSettings = await snapshotBoardSettings();
     });
 

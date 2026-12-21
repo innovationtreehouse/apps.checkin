@@ -9,7 +9,7 @@ import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { withArchivedHouseholds } from '@/lib/household/archived';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -23,7 +23,7 @@ describe('Admin Participant Household API Integration Tests', () => {
     let testAdminHouseholdId: number;
     let housemateLeadId: number;
     // Named like the subject so the per-test cleanup removes them too.
-    const OTHER_LEAD = { name: 'Subject Test', isDeclaredAdult: true, isHouseholdLead: true };
+    const OTHER_LEAD = { name: 'Subject Test', email: 'housemate-household-api-test@example.com' };
 
     beforeAll(async () => {
         // Clean up any leaked state
@@ -36,13 +36,13 @@ describe('Admin Participant Household API Integration Tests', () => {
         });
 
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-household-api-test@example.com', name: 'Admin Test', isSysadmin: true, household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'admin-household-api-test@example.com', name: 'Admin Test', isSysadmin: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testAdminId = admin.id;
         testAdminHouseholdId = admin.householdId;
 
         const user = await fixtureClient.person.create({
-            data: { email: 'user-household-api-test@example.com', name: 'User Test', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'user-household-api-test@example.com', name: 'User Test', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testUserId = user.id;
 
@@ -86,7 +86,7 @@ describe('Admin Participant Household API Integration Tests', () => {
 
     beforeEach(async () => {
         const participant = await fixtureClient.person.create({
-            data: { email: 'subject-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, household: { create: { name: "Test HH", householdMembers: { create: OTHER_LEAD } } } }
+            data: { email: 'subject-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }, OTHER_LEAD) }
         });
         testParticipantId = participant.id;
         const housemate = await prisma.person.findFirstOrThrow({ where: { householdId: participant.householdId, isHouseholdLead: true } });
@@ -163,13 +163,13 @@ describe('Admin Participant Household API Integration Tests', () => {
         });
 
         it('refuses a move whose source changed and was denied after the pre-check -> 409, unchanged', async () => {
-            const denied = await fixtureClient.household.create({ data: { name: 'Household API Test Later Denied', householdMembers: { create: OTHER_LEAD } } });
+            const deniedId = await householdWithLead(fixtureClient, { name: 'Household API Test Later Denied' }, { name: 'Subject Test' });
             const realTransaction = prisma.$transaction.bind(prisma) as (fn: unknown) => Promise<unknown>;
             // Once: the route's own nested calls (the lead demote's savepoint) pass through.
             const spy = jest.spyOn(prisma, '$transaction').mockImplementationOnce((async (fn: unknown) => {
                 // A concurrent move into `denied` commits, then the household is denied.
-                await fixtureClient.person.update({ where: { id: testParticipantId }, data: { householdId: denied.id } });
-                await fixtureClient.orgMembership.upsert({ where: { householdId: denied.id }, create: { memberSince: new Date("2026-01-01"), householdId: denied.id, status: 'DENIED' }, update: {} });
+                await fixtureClient.person.update({ where: { id: testParticipantId }, data: { householdId: deniedId } });
+                await fixtureClient.orgMembership.upsert({ where: { householdId: deniedId }, create: { memberSince: new Date("2026-01-01"), householdId: deniedId, status: 'DENIED' }, update: {} });
                 return realTransaction(fn);
             }) as unknown as typeof prisma.$transaction);
             try {
@@ -180,7 +180,7 @@ describe('Admin Participant Household API Integration Tests', () => {
                 spy.mockRestore();
             }
             const after = await prisma.person.findUnique({ where: { id: testParticipantId }, select: { householdId: true } });
-            expect(after?.householdId).toBe(denied.id);
+            expect(after?.householdId).toBe(deniedId);
         });
 
         it('refuses moving yourself -> 403', async () => {

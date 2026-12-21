@@ -12,7 +12,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -80,7 +80,7 @@ describe('Eligible Participants API Integration Tests', () => {
 
         // Create Common User
         const commonUser = await fixtureClient.person.create({
-            data: { email: 'common-elig-api-test@example.com', name: 'Common', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'common-elig-api-test@example.com', name: 'Common', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         commonId = commonUser.id;
 
@@ -133,7 +133,7 @@ describe('Eligible Participants API Integration Tests', () => {
             data: {
                 email: 'non-member-elig-api-test@example.com',
                 name: 'Non Member Candidate',
-                household: { create: { name: "Test HH", ...WITH_LEAD } }
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH" })
             }
         });
         nonMemberId = nonMember.id;
@@ -154,7 +154,7 @@ describe('Eligible Participants API Integration Tests', () => {
             data: {
                 email: 'enrolled-elig-api-test@example.com',
                 name: 'Already Enrolled Candidate',
-                household: { create: { name: "Test HH", ...WITH_LEAD } },
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH" }),
                 programParticipants: {
                     create: {
                         programId: publicProgramId

@@ -14,7 +14,7 @@ import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -46,10 +46,10 @@ describe('Key Volunteer Agreement service', () => {
 
     beforeAll(async () => {
         versionBefore = await currentKvaVersion(prisma);
-        const person = (name: string, roles: ('BOARD' | 'SYSADMIN' | 'KEY_VOLUNTEER')[] = []) => fixtureClient.person.create({
+        const person = async (name: string, roles: ('BOARD' | 'SYSADMIN' | 'KEY_VOLUNTEER')[] = []) => fixtureClient.person.create({
             data: {
                 email: `${name}-${TAG}@example.com`, name, isBoardMember: roles.includes('BOARD'), isSysadmin: roles.includes('SYSADMIN'),
-                household: { create: { name: `${TAG} ${name}`, ...WITH_LEAD } },
+                householdId: await householdWithLead(fixtureClient, { name: `${TAG} ${name}` }),
                 roles: { create: roles.map((role) => ({ role })) },
             },
         });

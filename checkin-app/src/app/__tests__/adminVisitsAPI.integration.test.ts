@@ -13,7 +13,7 @@ import { getFullAttendance } from '@/lib/getFullAttendance';
 import { getServerSession } from 'next-auth/next';
 import { OPEN_VISIT_REFUSAL } from '@/lib/visitTimes';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -55,7 +55,7 @@ describe('Admin Visits API Integration Tests', () => {
         console.log("Check Admin:", checkAdmin);
 
         const user = await fixtureClient.person.create({
-            data: { email: 'user-visits-api-test@example.com', name: 'User Visits Test', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'user-visits-api-test@example.com', name: 'User Visits Test', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testUserId = user.id;
 

@@ -22,7 +22,7 @@ import { orgToday } from '@/lib/appSettings';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 /** A scan service's outcome as the kiosk receives it. */
 const wire = async (outcome: Promise<ScanOutcome>) => toResponse(await outcome, { signedRequest: true });
@@ -107,7 +107,7 @@ describe('supervising adults (integration)', () => {
                 name: 'fay',
                 email: `fay-${TAG}@example.com`,
                 dateOfBirth: new Date('2015-01-01'),
-                household: { create: { name: `fay HH ${TAG}`, ...WITH_LEAD } },
+                householdId: await householdWithLead(fixtureClient, { name: `fay HH ${TAG}` }),
             },
         });
         householdIds.push(people.fay.householdId);

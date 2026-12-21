@@ -14,7 +14,7 @@ import { variantSlotYears } from '@/lib/programYear';
 import { orgToday } from '@/lib/appSettings';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -51,7 +51,7 @@ describe('Membership settings + volunteer designations API', () => {
         await wipe();
 
         boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board HH ${TAG}` } } } })).id;
-        plainId = (await fixtureClient.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', household: { create: { name: `Plain HH ${TAG}`, ...WITH_LEAD } } } })).id;
+        plainId = (await fixtureClient.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', householdId: await householdWithLead(fixtureClient, { name: `Plain HH ${TAG}` }) } })).id;
 
         // A full-price active member who has signed in, for the designation confirm flow.
         const fullMember = await fixtureClient.person.create({

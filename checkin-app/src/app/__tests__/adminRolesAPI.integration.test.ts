@@ -26,7 +26,7 @@ import { currentKvaVersion } from '@/lib/membership/keyVolunteerProcess';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 /** Does this person hold OPERATIONS in the table? isOperations has no Person column. */
 async function hasOperationsRow(personId: number): Promise<boolean> {
@@ -81,12 +81,12 @@ describe('Admin Roles API Integration Tests', () => {
         await wipeTagged();
 
         const sysadmin = await fixtureClient.person.create({
-            data: { email: `sysadmin-${TAG}@example.com`, name: 'Admin Roles Test', isSysadmin: true, household: { create: { name: "Test HH", ...WITH_LEAD } } },
+            data: { email: `sysadmin-${TAG}@example.com`, name: 'Admin Roles Test', isSysadmin: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         testSysAdminId = sysadmin.id;
 
         const user = await fixtureClient.person.create({
-            data: { email: `user-${TAG}@example.com`, name: 'User Roles Test', household: { create: { name: "Test HH", ...WITH_LEAD } } },
+            data: { email: `user-${TAG}@example.com`, name: 'User Roles Test', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         testUserId = user.id;
 
@@ -98,7 +98,7 @@ describe('Admin Roles API Integration Tests', () => {
         const now = new Date();
         const tenYearsAgo = new Date(now.getFullYear() - 10, now.getMonth(), now.getDate());
         const student = await fixtureClient.person.create({
-            data: { email: `student-${TAG}@example.com`, name: 'Student Roles Test', dateOfBirth: tenYearsAgo, household: { create: { name: "Test HH", ...WITH_LEAD } } },
+            data: { email: `student-${TAG}@example.com`, name: 'Student Roles Test', dateOfBirth: tenYearsAgo, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         testStudentId = student.id;
     });
@@ -574,7 +574,7 @@ describe('Admin Roles API Integration Tests', () => {
             const boardActor = await fixtureClient.person.create({
                 data: {
                     email: `staging-board-actor-${TAG}@example.com`, name: 'Staging Board Actor', isBoardMember: true,
-                    household: { create: { name: "Test HH", ...WITH_LEAD } },
+                    householdId: await householdWithLead(fixtureClient, { name: "Test HH" }),
                     roles: { create: [{ role: 'BOARD' }] },
                 },
             });
@@ -694,7 +694,7 @@ describe('Admin Roles API Integration Tests', () => {
             sysadminSelfId = (await fixtureClient.person.create({
                 data: {
                     email: `own-sysadmin-${TAG}@example.com`, name: 'Own Sysadmin', isSysadmin: true,
-                    household: { create: { name: "Test HH", ...WITH_LEAD } }, roles: { create: [{ role: 'SYSADMIN' }] },
+                    householdId: await householdWithLead(fixtureClient, { name: "Test HH" }), roles: { create: [{ role: 'SYSADMIN' }] },
                 },
             })).id;
             spouseId = (await fixtureClient.person.create({

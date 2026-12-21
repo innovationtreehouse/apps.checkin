@@ -23,7 +23,7 @@ import { getServerSession } from 'next-auth/next';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -91,7 +91,7 @@ describe('membership compliance report', () => {
         });
 
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, household: { create: { name: `${TAG} board`, ...WITH_LEAD } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, householdId: await householdWithLead(fixtureClient, { name: `${TAG} board` }) },
         });
         boardId = board.id;
 

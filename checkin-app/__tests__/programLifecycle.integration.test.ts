@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { fixtureProgramName } from '@/test-helpers/programName';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
 
@@ -60,7 +60,7 @@ describe('Program Lifecycle Integration Tests', () => {
                 email: "mentor@test.com",
                 googleId: "test-auth-mentor",
                 dateOfBirth: new Date('1985-01-01'),
-                household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT, ...WITH_LEAD } }
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH", ...WITH_EMERGENCY_CONTACT })
             }
         });
         leadMentorId = mentorUser.id;

@@ -34,7 +34,7 @@ import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -108,7 +108,7 @@ describe('Membership application archive API', () => {
         await wipe();
         restoreBoardSettings = await setMembershipYearBoundary();
         boardId = (await fixtureClient.person.create({ data: { name: 'board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `board HH ${TAG}` } } } })).id;
-        plainId = (await fixtureClient.person.create({ data: { name: 'plain', email: `plain-${TAG}@example.com`, household: { create: { name: `plain HH ${TAG}`, ...WITH_LEAD } } } })).id;
+        plainId = (await fixtureClient.person.create({ data: { name: 'plain', email: `plain-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `plain HH ${TAG}` }) } })).id;
     });
 
     afterAll(async () => {

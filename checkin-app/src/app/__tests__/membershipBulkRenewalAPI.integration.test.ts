@@ -18,7 +18,7 @@ import { liveMembershipYear, membershipYearCycle } from '@/lib/membership/renewa
 import { membershipYearLabel } from '@/lib/programYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -90,7 +90,7 @@ describe('Bulk renewal migration', () => {
         await wipe();
         sysId = (await fixtureClient.person.create({ data: { email: `sys-${TAG}@example.com`, name: 'Sys', isSysadmin: true, isHouseholdLead: true, household: { create: { name: `Sys HH ${TAG}` } } } })).id;
         boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board HH ${TAG}` } } } })).id;
-        plainId = (await fixtureClient.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', household: { create: { name: `Plain HH ${TAG}`, ...WITH_LEAD } } } })).id;
+        plainId = (await fixtureClient.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', householdId: await householdWithLead(fixtureClient, { name: `Plain HH ${TAG}` }) } })).id;
         mA = await makeActive('A');
         mB = await makeActive('B');
         // Already renewed for the coming year inside this window: must not be billed again.

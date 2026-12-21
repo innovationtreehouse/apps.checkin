@@ -10,7 +10,7 @@ import { GET } from '@/app/api/system-status/audit-log/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -48,7 +48,7 @@ describe('Admin Audit API Integration Tests', () => {
 
         // Create Common User
         const commonUser = await fixtureClient.person.create({
-            data: { email: 'common-audit-api-test@example.com', name: 'Common', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'common-audit-api-test@example.com', name: 'Common', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         commonId = commonUser.id;
 

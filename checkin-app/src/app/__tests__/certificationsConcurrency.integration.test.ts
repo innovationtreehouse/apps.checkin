@@ -20,7 +20,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { toolNameFields } from '@/lib/shop/toolName';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -51,7 +51,7 @@ describe('certification level change racing a certifier grant (real DB)', () => 
         const certifier = await fixtureClient.person.create({
             data: {
                 email: `certifier-${TAG}@example.com`, name: 'Race Certifier',
-                household: { create: { name: 'Test HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } }, ...WITH_LEAD } },
+                householdId: await householdWithLead(fixtureClient, { name: 'Test HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } }),
                 toolStatuses: { create: { toolId, level: 'MAY_CERTIFY_OTHERS' } },
             },
         });

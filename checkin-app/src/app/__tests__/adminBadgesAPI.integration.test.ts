@@ -10,7 +10,7 @@ import { GET } from '@/app/api/facility/badges/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -40,7 +40,7 @@ describe('Admin Badges API Integration Tests', () => {
         testAdminId = admin.id;
 
         const user = await fixtureClient.person.create({
-            data: { email: 'user-badges-api-test@example.com', name: 'User Badges Test', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'user-badges-api-test@example.com', name: 'User Badges Test', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testUserId = user.id;
 

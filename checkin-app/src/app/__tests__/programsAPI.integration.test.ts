@@ -18,7 +18,7 @@ import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 // Mock NextAuth
@@ -68,7 +68,7 @@ describe('Programs API Integration Tests', () => {
 
         // Create Admin
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-programs-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'admin-programs-api-test@example.com', name: 'Admin', isSysadmin: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         adminId = admin.id;
 
@@ -80,7 +80,7 @@ describe('Programs API Integration Tests', () => {
 
         // Create Common User
         const commonUser = await fixtureClient.person.create({
-            data: { email: 'common-programs-api-test@example.com', name: 'Common', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'common-programs-api-test@example.com', name: 'Common', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         commonId = commonUser.id;
 

@@ -11,7 +11,7 @@ import { GET } from '@/app/api/profile/onboarding-status/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -48,7 +48,7 @@ describe('Onboarding Status API Integration Tests', () => {
                 email: 'adult-onboarding-status-test@example.com',
                 name: 'Adult No Phone',
                 dateOfBirth: new Date('1990-01-01'),
-                household: { create: { name: "Test HH", ...WITH_LEAD } }
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH" })
             }
         });
         adultId = adult.id;
@@ -59,7 +59,7 @@ describe('Onboarding Status API Integration Tests', () => {
                 email: 'youth-onboarding-status-test@example.com',
                 name: 'Youth No Phone',
                 dateOfBirth: youthDob(),
-                household: { create: { name: "Test HH", ...WITH_LEAD } }
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH" })
             }
         });
         youthId = youth.id;
@@ -69,7 +69,7 @@ describe('Onboarding Status API Integration Tests', () => {
             data: {
                 email: 'nodob-onboarding-status-test@example.com',
                 name: 'No DOB No Phone',
-                household: { create: { name: "Test HH", ...WITH_LEAD } }
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH" })
             }
         });
         noDobId = noDob.id;

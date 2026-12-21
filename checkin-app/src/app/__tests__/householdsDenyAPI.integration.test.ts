@@ -20,7 +20,7 @@ import { PrismaClient } from '@/generated/prisma/client';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -61,7 +61,7 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
 
         // A plain household to deny.
         const member = await fixtureClient.person.create({
-            data: { email: `member-${TAG}@example.com`, name: 'Plain Member', household: { create: { name: "Test HH", ...WITH_LEAD } } },
+            data: { email: `member-${TAG}@example.com`, name: 'Plain Member', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         plainMemberId = member.id;
         plainHouseholdId = member.householdId;

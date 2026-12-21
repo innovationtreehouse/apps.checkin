@@ -14,7 +14,7 @@ import prisma from '@/lib/prisma';
 import type { Prisma } from '@/generated/prisma/client';
 import { SYSTEM_ACTOR } from '@/lib/auditActor';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/auth-options', () => ({ authOptions: {} }));
@@ -48,7 +48,7 @@ describe('GET /api/facility/corrections', () => {
         personIds.push(boardId);
 
         const self = await fixtureClient.person.create({
-            data: { name: 'Corr Self', email: `self-${TAG}@example.com`, household: { create: { name: 'Test HH', ...WITH_LEAD } } },
+            data: { name: 'Corr Self', email: `self-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: 'Test HH' }) },
         });
         selfId = self.id;
         householdIds.push(self.householdId);

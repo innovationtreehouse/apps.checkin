@@ -24,7 +24,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { fixtureProgramName } from '@/test-helpers/programName';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -59,7 +59,7 @@ describe('POST /api/programs/[id]/sync-shopify', () => {
         });
         boardId = board.id;
         const common = await fixtureClient.person.create({
-            data: { email: `common-${TAG}@example.com`, name: 'Common', household: { create: { name: "Test HH", ...WITH_LEAD } } },
+            data: { email: `common-${TAG}@example.com`, name: 'Common', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         commonId = common.id;
     });

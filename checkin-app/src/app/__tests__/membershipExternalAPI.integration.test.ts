@@ -19,7 +19,7 @@ import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // Advancing to PENDING_BG_REVIEW pings reviewers; don't hit Resend in tests.
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -100,7 +100,7 @@ describe('Membership EXTERNAL phase API', () => {
 
         const board = await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), isHouseholdLead: true, household: { create: { name: "Test HH" } } } });
         boardId = board.id;
-        const user = await fixtureClient.person.create({ data: { email: `user-${TAG}@example.com`, name: 'User', household: { create: { name: "Test HH", ...WITH_LEAD } } } });
+        const user = await fixtureClient.person.create({ data: { email: `user-${TAG}@example.com`, name: 'User', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) } });
         plainUserId = user.id;
 
         const a = await makeProcess(`A ${TAG}`, 'zoho-A');

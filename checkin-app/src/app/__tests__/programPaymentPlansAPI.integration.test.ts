@@ -33,7 +33,7 @@ import { REGISTRY } from '@/lib/email-templates/registry';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -72,7 +72,7 @@ describe('Program payment-plan routes', () => {
 
     beforeAll(async () => {
         const mentor = await fixtureClient.person.create({
-            data: { name: 'PP Mentor', email: `mentor-${TAG}@example.com`, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT, ...WITH_LEAD } } },
+            data: { name: 'PP Mentor', email: `mentor-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: "Test HH", ...WITH_EMERGENCY_CONTACT }) },
         });
         mentorId = mentor.id;
         householdIds.push(mentor.householdId);

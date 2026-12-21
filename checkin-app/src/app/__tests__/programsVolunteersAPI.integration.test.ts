@@ -12,7 +12,7 @@ import { getServerSession } from 'next-auth/next';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -61,7 +61,7 @@ describe('Program Volunteers API Integration Tests', () => {
         adminId = admin.id;
 
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-volun-api-test@example.com', name: 'Lead', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'lead-volun-api-test@example.com', name: 'Lead', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         leadId = lead.id;
 
@@ -71,7 +71,7 @@ describe('Program Volunteers API Integration Tests', () => {
         leadSpouseId = leadSpouse.id;
 
         const commonUser = await fixtureClient.person.create({
-            data: { email: 'common-volun-api-test@example.com', name: 'Common', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'common-volun-api-test@example.com', name: 'Common', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         commonId = commonUser.id;
 
@@ -86,7 +86,7 @@ describe('Program Volunteers API Integration Tests', () => {
         existingVolunteerId = existingVol.id;
 
         const youthVol = await fixtureClient.person.create({
-            data: { email: 'youth-volun-api-test@example.com', name: 'Youth Volunteer', dateOfBirth: new Date('2014-01-01'), household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'youth-volun-api-test@example.com', name: 'Youth Volunteer', dateOfBirth: new Date('2014-01-01'), householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         youthVolunteerId = youthVol.id;
 

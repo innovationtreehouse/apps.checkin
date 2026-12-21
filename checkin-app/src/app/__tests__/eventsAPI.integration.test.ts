@@ -13,7 +13,7 @@ import { getServerSession } from 'next-auth/next';
 import { formatInTimeZone } from 'date-fns-tz';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -56,7 +56,7 @@ describe('Events API Integration Tests', () => {
         testAdminId = admin.id;
 
         const user = await fixtureClient.person.create({
-            data: { email: 'user-events-api-test@example.com', name: 'User Events Test', household: { create: { name: "Test HH", ...WITH_LEAD } } }
+            data: { email: 'user-events-api-test@example.com', name: 'User Events Test', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testUserId = user.id;
 

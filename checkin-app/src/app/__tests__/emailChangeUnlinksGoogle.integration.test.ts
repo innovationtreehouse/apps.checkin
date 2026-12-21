@@ -29,7 +29,7 @@ jest.mock('@/lib/config', () => {
 
 import { authOptions } from '@/lib/auth-options';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 const adapter = authOptions.adapter as unknown as {
     getUserByEmail: (email: string) => Promise<{ id: string } | null>;
@@ -64,7 +64,7 @@ describe('board email change unlinks Google sign-ins', () => {
     beforeAll(async () => {
         await wipe();
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: 'Board HH', ...WITH_LEAD } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, householdId: await householdWithLead(fixtureClient, { name: 'Board HH' }) },
         });
         boardId = board.id;
     });

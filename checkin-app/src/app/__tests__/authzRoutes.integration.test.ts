@@ -15,7 +15,7 @@ import { GET as CertsGet } from '@/app/api/kioskdisplay/certifications/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -43,7 +43,7 @@ describe('Sensitive route authorization', () => {
 
     beforeAll(async () => {
         const plain = await fixtureClient.person.create({
-            data: { name: 'Authz Plain', email: `plain-${TAG}@example.com`, household: { create: { name: "Test HH", ...WITH_LEAD } } },
+            data: { name: 'Authz Plain', email: `plain-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         plainId = plain.id;
         householdIds.push(plain.householdId);
@@ -88,13 +88,13 @@ describe('Sensitive route authorization', () => {
 
         // 20 years old — an adult (18+) but below the leader floor (23).
         const youngAdult = await fixtureClient.person.create({
-            data: { name: `ZZYoungAdult ${TAG}`, email: `youngadult-${TAG}@example.com`, dateOfBirth: yearsAgo(20), household: { create: { name: "Test HH", ...WITH_LEAD } } },
+            data: { name: `ZZYoungAdult ${TAG}`, email: `youngadult-${TAG}@example.com`, dateOfBirth: yearsAgo(20), householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         youngAdultId = youngAdult.id;
         householdIds.push(youngAdult.householdId);
 
         const minor = await fixtureClient.person.create({
-            data: { name: `ZZMinor ${TAG}`, email: `minor-${TAG}@example.com`, dateOfBirth: yearsAgo(10), household: { create: { name: "Test HH", ...WITH_LEAD } } },
+            data: { name: `ZZMinor ${TAG}`, email: `minor-${TAG}@example.com`, dateOfBirth: yearsAgo(10), householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         minorId = minor.id;
         householdIds.push(minor.householdId);

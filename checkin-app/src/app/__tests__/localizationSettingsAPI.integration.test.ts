@@ -12,7 +12,7 @@ import { normalizeAuditData } from '@/lib/auditPayload';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import { WITH_LEAD } from '@/test-helpers/householdLead';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -41,7 +41,7 @@ describe('Localization settings API', () => {
             data: { email: 'admin-loc-test@example.com', name: 'Loc Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         })).id;
         plainId = (await fixtureClient.person.create({
-            data: { email: 'plain-loc-test@example.com', name: 'Loc Plain', household: { create: { name: "Test HH", ...WITH_LEAD } } },
+            data: { email: 'plain-loc-test@example.com', name: 'Loc Plain', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         })).id;
     });
 
