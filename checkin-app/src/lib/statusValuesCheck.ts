@@ -3,7 +3,6 @@
  * STATUS_COLUMNS is the one list of allowed values; the enum migration that replaces this row uses it.
  */
 import { getPrisma as expenseDb } from "@checkin/expense";
-import { getPrisma as inventoryDb } from "@checkin/local-inventory";
 import prisma from "@/lib/prisma";
 import { message, withTimeout, type ConfigCheck } from "@/lib/configHealth";
 
@@ -81,44 +80,6 @@ export const STATUS_COLUMNS: Database[] = [
                 allowed: ["tracked"],
                 strays: async (notIn) => {
                     const rows = await expenseDb().capitalAsset.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
-                    return rows;
-                },
-            },
-        ],
-    },
-    {
-        name: "local-inventory",
-        envVar: "LOCAL_INVENTORY_DATABASE_URL",
-        columns: [
-            {
-                model: "InventoryProvisionalItem",
-                allowed: PROPOSAL,
-                strays: async (notIn) => {
-                    const rows = await inventoryDb().inventoryProvisionalItem.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
-                    return rows;
-                },
-            },
-            {
-                model: "InventoryMergeConflict",
-                allowed: ["pending", "resolved"],
-                strays: async (notIn) => {
-                    const rows = await inventoryDb().inventoryMergeConflict.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
-                    return rows;
-                },
-            },
-            {
-                model: "InventoryReceivedOrgEvent",
-                allowed: ORG_EVENT,
-                strays: async (notIn) => {
-                    const rows = await inventoryDb().inventoryReceivedOrgEvent.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
-                    return rows;
-                },
-            },
-            {
-                model: "ReceivedInventoryDelta",
-                allowed: ["applied", "failed"],
-                strays: async (notIn) => {
-                    const rows = await inventoryDb().receivedInventoryDelta.groupBy({ by: ["status"], where: { status: { notIn } }, _count: { _all: true } });
                     return rows;
                 },
             },
