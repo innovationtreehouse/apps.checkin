@@ -5,6 +5,7 @@ import { runSandboxSetup } from "../../scripts/sandboxSetupRun";
 import { CREATE_SANDBOX_LIST } from "../internal";
 import { assertSandboxSetupTarget, ensureSandboxLists, type SandboxSetupClient } from "../sandboxSetup";
 import type { QboAccount, QboClass } from "../types";
+import { DEV_SEED_ACCOUNTS } from "../../../../checkin-app/src/lib/dev/linkNames";
 
 function fakeClient(classes: QboClass[], accounts: QboAccount[]) {
   let next = 500;
@@ -242,6 +243,20 @@ describe("runSandboxSetup", () => {
     const printed = log.mock.calls.map(([line]) => String(line));
     expect(printed).toContain('PROBLEM  Account "Cash" (Bank) was refused by QuickBooks (400, codes 6000): A business validation error has occurred: Another account is already using this name.');
     expect(printed).toContain('CREATED  Account "Checking"');
+  });
+});
+
+describe("DEV_SEED_ACCOUNTS", () => {
+  // QuickBooks refuses these detail types on an account that could be a parent, which every top-level account is.
+  const NO_PARENT_SUBTYPES = ["AccumulatedAmortization", "AccumulatedDepletion", "AccumulatedDepreciation"];
+
+  it("gives no top-level account a detail type QuickBooks refuses on a parent", () => {
+    const refused = DEV_SEED_ACCOUNTS.filter((a) => !a.name.includes(":") && NO_PARENT_SUBTYPES.includes(a.accountSubType ?? ""));
+    expect(refused).toEqual([]);
+  });
+
+  it("keeps Accumulated depreciation by name as a top-level Fixed Asset of detail type OtherFixedAssets", () => {
+    expect(DEV_SEED_ACCOUNTS).toContainEqual({ name: "Accumulated depreciation", accountType: "Fixed Asset", accountSubType: "OtherFixedAssets" });
   });
 });
 
