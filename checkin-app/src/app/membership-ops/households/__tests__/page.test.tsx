@@ -119,11 +119,35 @@ describe("membership-ops/households page", () => {
     expect(screen.getByText("The Joneses")).toBeInTheDocument();
   });
 
+  const answerRevoke = (message: string) => {
+    const fetchMock = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+      new Response(JSON.stringify(init?.method === "POST" ? { success: true, message } : households)),
+    );
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  };
+
+  const revokeSmiths = async () => {
+    renderWithProviders(<AdminHouseholdsPage />);
+    await screen.findByText("The Smiths");
+    fireEvent.click(screen.getByRole("button", { name: "Revoke Membership" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(/^Reason/), { target: { value: "Moved away" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke Membership" }));
+    await waitFor(() => expect(notificationsStore.getState().notifications).toHaveLength(1));
+    return notificationsStore.getState().notifications[0];
+  };
+
+  it("says no change was needed when the route revoked nothing", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    answerRevoke("No change needed");
+    const shown = await revokeSmiths();
+    expect(shown).toMatchObject({ message: "No change needed: this household is no longer active.", color: "yellow" });
+  });
+
   it("revokes an active membership", async () => {
     setSession({ id: 1, isSysadmin: true });
-    const fetchMock = mockFetchJson({
-      "/api/membership-ops/households": households,
-    });
+    const fetchMock = answerRevoke("Membership deactivated");
     renderWithProviders(<AdminHouseholdsPage />);
     await screen.findByText("The Smiths");
 

@@ -154,6 +154,26 @@ describe("facility-ops/visits page", () => {
     await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: "Visit updated successfully." })));
   });
 
+  it("the delete dialog says a removed visit can be restored, and confirming sends the DELETE", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    const fetchMock = mockFetchJson({ "/api/facility/visits": { visits } });
+    renderWithProviders(<AdminVisitsPage />);
+    await screen.findByText("Val Volunteer");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Visit Record" });
+    expect(dialog).toHaveTextContent(/can restore it from Visit History/);
+    expect(dialog).not.toHaveTextContent(/permanently deleting/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/facility/visits",
+        expect.objectContaining({ method: "DELETE", body: JSON.stringify({ visitId: 1 }) }),
+      ),
+    );
+  });
+
   it("flags a departure before arrival on the edited row's input and does not save", async () => {
     setSession({ id: 1, isSysadmin: true });
     const fetchMock = mockFetchJson({ "/api/facility/visits": { visits } });
