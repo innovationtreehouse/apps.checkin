@@ -190,6 +190,8 @@ export const SCOPE_BINDINGS = {
     // The /api/programs/mine enrollments: a lead's own household's rows.
     MyProgramEnrollment: { led_households: { field: 'personId', inCtx: 'ledHouseholdMemberIds' } },
     ToolStatus: { their_own: { field: 'personId', eqCtx: 'selfId' } },
+    // A receipt submitter's own extra receipt addresses, on the household page.
+    PersonMailAlias: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     Account: { their_own: { field: 'userId', eqCtx: 'selfId' } },
     Session: { their_own: { field: 'userId', eqCtx: 'selfId' } },
     // Bound for coverage; admin-only by tier-grant control (no route grants
@@ -221,7 +223,6 @@ export const SCOPE_BINDINGS = {
     // reads the binding either.
     BudgetOwnerApprover: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     BudgetOwnerTreasurer: { their_own: { field: 'personId', eqCtx: 'selfId' } },
-    PersonMailAlias: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     ExpenseReimburseeView: { their_own: { field: 'personId', eqCtx: 'selfId' } },
     UnconfirmedStockRow: {
         their_program_participants: { field: 'programId', inCtx: ['programsLed', 'programsCoreVolIn'] },

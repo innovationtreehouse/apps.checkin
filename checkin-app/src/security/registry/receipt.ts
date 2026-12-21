@@ -119,8 +119,7 @@ defineRoute({ endpoint: 'GET /api/receipts/mail-messages', authorize: 'finance',
 
 // Mail aliases: the extra addresses a person's
 // receipt mail may come from. FINANCE and the BOARD list, add, remove and
-// approve them, and nobody else reads them, so no `their_own` view. The address
-// is `pii`, like Person.email.
+// approve anyone's. The address is `pii`, like Person.email.
 const ALIAS_VIEW: readonly OrderedViewEntry[] = [
     ['isFinance', ['everyones:pii', 'everyones:internal', 'public']],
     ['isBoardMember', ['everyones:pii', 'everyones:internal', 'public']],
@@ -129,6 +128,19 @@ defineRoute({ endpoint: 'GET /api/finance/mail-aliases', authorize: 'finance-or-
 defineRoute({ endpoint: 'POST /api/finance/mail-aliases', authorize: 'finance-or-board', envelope: null, returns: ['PersonMailAlias'], orderedView: ALIAS_VIEW });
 defineRoute({ endpoint: 'DELETE /api/finance/mail-aliases/[id]', authorize: 'finance-or-board', envelope: null, returns: ['PersonMailAlias'], orderedView: ALIAS_VIEW });
 defineRoute({ endpoint: 'POST /api/finance/mail-aliases/[id]/approve', authorize: 'finance-or-board', envelope: null, returns: ['PersonMailAlias'], orderedView: ALIAS_VIEW });
+
+// A receipt submitter lists, adds and removes their own extra addresses, waiting
+// or approved, from the household page. `their_own` on PersonMailAlias.personId:
+// nobody reads another person's addresses here, household leads included.
+const OWN_ALIAS_VIEW: readonly OrderedViewEntry[] = [['authenticated', ['their_own:pii', 'their_own:internal', 'public']]];
+defineRoute({ endpoint: 'GET /api/household/mail-aliases', authorize: 'receipt-submitter', envelope: null, returns: ['PersonMailAlias'], orderedView: OWN_ALIAS_VIEW });
+defineRoute({ endpoint: 'POST /api/household/mail-aliases', authorize: 'receipt-submitter', envelope: null, returns: ['PersonMailAlias'], orderedView: OWN_ALIAS_VIEW });
+defineRoute({ endpoint: 'DELETE /api/household/mail-aliases/[id]', authorize: 'receipt-submitter', envelope: null, returns: ['PersonMailAlias'], orderedView: OWN_ALIAS_VIEW });
+
+// The addresses people added for themselves and finance has not yet approved, each
+// with the person's name, so the mail queue names who claimed a held item's sender.
+// FINANCE only, like the queue.
+defineRoute({ endpoint: 'GET /api/receipts/mail-items/claims', authorize: 'finance', envelope: null, returns: ['PersonMailAlias'], orderedView: [['isFinance', ['everyones:pii', 'everyones:internal', 'public']]] });
 
 // Mailbox ignore list: FINANCE only, kept beside the mail queue. A held mail
 // item joins it through the discard route above (`ignoreFile: true`).
