@@ -95,8 +95,8 @@ SQL
 
 PERSON_ID=$(psql <<'SQL'
 WITH h AS (INSERT INTO "Household" (name) VALUES ('Smoke') RETURNING id),
-     p AS (INSERT INTO "Person" (name, email, "householdId")
-           SELECT 'Smoke Probe', 'smoke-probe@example.com', id FROM h RETURNING id),
+     p AS (INSERT INTO "Person" (name, email, "householdId", "isHouseholdLead")
+           SELECT 'Smoke Probe', 'smoke-probe@example.com', id, true FROM h RETURNING id),
      r AS (INSERT INTO "PersonRole" ("personId", role)
            SELECT p.id, k::"PersonRoleKind" FROM p, unnest(ARRAY['FINANCE', 'BOARD', 'INVENTORY_MANAGER']) k)
 SELECT id FROM p;
