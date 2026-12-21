@@ -60,6 +60,19 @@ export async function lacksCurrentCheck(db: DbClient, personId: number, today: D
     return checkStanding(person.lastBackgroundCheck, reviews.get(personId) ?? [], threshold) !== "CLEARED";
 }
 
+/** Those of `personIds` for whom `lacksCurrentCheck` holds, in a fixed number of queries however many are asked about. */
+export async function peopleLackingCurrentCheck(db: DbClient, personIds: readonly number[], today: Date): Promise<Set<number>> {
+    if (!personIds.length) return new Set();
+    const [people, threshold, reviews] = await Promise.all([
+        db.person.findMany({ where: { id: { in: [...personIds] } }, select: { id: true, dateOfBirth: true, lastBackgroundCheck: true } }),
+        positionCheckThreshold(db, today),
+        loadCheckReviews(db, personIds),
+    ]);
+    return new Set(people
+        .filter((p) => !isYouth(p.dateOfBirth, today) && checkStanding(p.lastBackgroundCheck, reviews.get(p.id) ?? [], threshold) !== "CLEARED")
+        .map((p) => p.id));
+}
+
 /**
  * The shared gate every assignment path runs inside its transaction, judged on `today`,
  * the org calendar day its caller resolves before the transaction. A person with a

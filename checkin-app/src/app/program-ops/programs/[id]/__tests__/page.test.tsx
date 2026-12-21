@@ -1233,3 +1233,59 @@ describe("the reservations tab", () => {
     expect(screen.queryByText("Board settings")).not.toBeInTheDocument();
   });
 });
+
+describe("the check-lapsed badge", () => {
+  const staff = {
+    ...programData,
+    volunteers: [
+      { personId: 201, isCore: true, person: { name: "Vera Volunteer", email: "vera@example.com" } },
+      { personId: 202, isCore: false, person: { name: "Cal Current", email: "cal@example.com" } },
+    ],
+    staffChecks: [
+      { personId: 201, bgCheckLapsed: true },
+      { personId: 202, bgCheckLapsed: false },
+      { personId: 401, bgCheckLapsed: true },
+      { personId: 402, bgCheckLapsed: false },
+    ],
+  };
+  const row = (name: string) => screen.getByText(name, { exact: false }).closest(".mantine-Group-root") as HTMLElement;
+
+  it("marks only the lapsed volunteers on the roster", async () => {
+    setSession({ id: 5 });
+    mockFetchJson({ "/api/programs/1": staff });
+    renderPage();
+    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+    fireEvent.click(screen.getByRole("tab", { name: "Roster" }));
+    await screen.findByText(/Vera Volunteer/);
+
+    expect(within(row("Vera Volunteer")).getByText("Check lapsed")).toBeInTheDocument();
+    expect(within(row("Cal Current")).queryByText("Check lapsed")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Check lapsed")).toHaveLength(1);
+  });
+
+  it("marks only the lapsed administrators on the reservations tab", async () => {
+    setSession({ id: 5 });
+    routedFetch([
+      { url: "/api/programs/1/administrators", result: { ok: true, body: { administrators: [
+        { personId: 401, person: { name: "Lapsed Admin" } },
+        { personId: 402, person: { name: "Current Admin" } },
+      ] } } },
+      { url: "/api/programs/1", method: "GET", result: { ok: true, body: staff } },
+    ]);
+    renderPage();
+    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+    fireEvent.click(screen.getByRole("tab", { name: "Reservations" }));
+    await screen.findByText("Lapsed Admin");
+
+    expect(within(row("Lapsed Admin")).getByText("Check lapsed")).toBeInTheDocument();
+    expect(within(row("Current Admin")).queryByText("Check lapsed")).not.toBeInTheDocument();
+  });
+
+  it("shows no badge when the response carries no checks", async () => {
+    setSession({ id: 1, isFinance: true });
+    mockFetchJson({ "/api/programs/1": { ...staff, staffChecks: [] } });
+    renderPage();
+    await screen.findByText(/Vera Volunteer/);
+    expect(screen.queryByText("Check lapsed")).not.toBeInTheDocument();
+  });
+});

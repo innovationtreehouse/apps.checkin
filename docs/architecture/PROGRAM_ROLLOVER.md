@@ -50,7 +50,9 @@ The copy reports what it left out or changed to whoever ran it.
 check removes nobody from the copy. The Board's compliance dashboard lists every
 check-obligated adult without a fresh check (program administrators included,
 through `bgObligatedWhere`), with every program they staff and their role on it.
-Only the Board sees it.
+That list is the Board's. A run's program leader sees a "check lapsed" badge
+beside each of that run's volunteers and administrators whose check has lapsed,
+and nothing more: no dates, no result.
 
 ## 3. Reservation settings
 
