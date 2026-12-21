@@ -8,7 +8,7 @@ import { SELF_GRANT_REFUSAL_TABLE } from "@/lib/membership/selfGrantGuard";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 import { configureRuntime } from "../configure";
-import { MAIL_ALIAS_REFUSAL_TABLE, MAX_WAITING_OWN, NO_CLAIM, addMailAlias, addOwnMailAlias, approveMailAlias, dropMailClaim, listMailClaims, listOwnMailAliases, mailClaimant, rememberMailAlias, removeMailAlias, removeOwnMailAlias } from "../mailAliases";
+import { MAIL_ALIAS_REFUSAL_TABLE, MAX_OWN_ALIASES, NO_CLAIM, addMailAlias, addOwnMailAlias, approveMailAlias, dropMailClaim, listMailClaims, listOwnMailAliases, mailClaimant, rememberMailAlias, removeMailAlias, removeOwnMailAlias } from "../mailAliases";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 
 jest.mock("@aws-sdk/client-lambda", () => ({ LambdaClient: jest.fn(), InvokeCommand: jest.fn() }));
@@ -214,11 +214,14 @@ describe("mail aliases", () => {
             await expect(addOwnMailAlias(pat.id, { address: "not an email" })).rejects.toMatchObject({ status: 400 });
         });
 
-        it("refuses an add past the cap on waiting addresses, and allows one once a waiting one goes", async () => {
-            const own = [];
-            for (let i = 0; i < MAX_WAITING_OWN; i++) own.push(await addOwnMailAlias(pat.id, { address: `pat.cap${i}@example.com` }));
+        it("refuses an add past the cap, counting approved and finance-added addresses, and allows one once one goes", async () => {
+            expect(MAX_OWN_ALIASES).toBe(2);
+            const own = await addOwnMailAlias(pat.id, { address: "pat.cap0@example.com" });
+            const added = await add("pat.cap1@example.com");
+            passingItem.mockResolvedValue({ id: 5 });
+            await approveMailAlias(actor.id, added.id);
             await expect(addOwnMailAlias(pat.id, { address: "pat.over@example.com" })).rejects.toMatchObject({ status: 409 });
-            await removeOwnMailAlias(pat.id, own[0].id);
+            await removeOwnMailAlias(pat.id, own.id);
             await expect(addOwnMailAlias(pat.id, { address: "pat.over@example.com" })).resolves.toMatchObject({ address: "pat.over@example.com" });
         });
 
