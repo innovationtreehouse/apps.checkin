@@ -27,10 +27,6 @@ jest.mock('@/lib/membership/agreementFileCheck', () => ({
     ],
 }));
 
-jest.mock('@/lib/statusValuesCheck', () => ({
-    statusValuesCheck: async () => ({ id: 'status-values-outside-allowed', label: 'Status values outside the allowed set', ok: true, detail: '0 in all 17 columns.' }),
-}));
-
 jest.mock('@/lib/problems', () => ({
     getProblems: jest.fn(async () => ({
         items: [{ library: 'expense', id: 'e1', step: 'intake', href: '/receipts/e1', failedAt: new Date('2026-11-01T12:00:00.000Z') }],
