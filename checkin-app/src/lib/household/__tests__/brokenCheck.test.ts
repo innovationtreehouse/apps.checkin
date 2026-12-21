@@ -2,8 +2,8 @@
  * @jest-environment node
  */
 import prisma from '@/lib/prisma';
-import { brokenHouseholdsCheck } from '../brokenCheck';
-import { BROKEN_HOUSEHOLD_WHERE } from '../filters';
+import { brokenHouseholdsCheck, LEADLESS_HOUSEHOLD_WHERE } from '../brokenCheck';
+
 
 describe('brokenHouseholdsCheck', () => {
     it('is ok and reads zero when every household with members has a lead', async () => {
@@ -14,14 +14,14 @@ describe('brokenHouseholdsCheck', () => {
             ok: true,
             detail: '0 households',
         });
-        expect(prisma.household.count).toHaveBeenCalledWith({ where: BROKEN_HOUSEHOLD_WHERE });
+        expect(prisma.household.count).toHaveBeenCalledWith({ where: LEADLESS_HOUSEHOLD_WHERE });
     });
 
-    it('fails and names the repair page when a household has members but no lead', async () => {
+    it('fails when a household has members but no lead', async () => {
         prisma.household.count = jest.fn().mockResolvedValue(1);
         const row = await brokenHouseholdsCheck();
         expect(row.ok).toBe(false);
-        expect(row.detail).toBe('1 household. Give each a lead on Membership Audit › Broken Households.');
+        expect(row.detail).toBe('1 household');
     });
 
     it('fails, naming the error, when the count cannot be read', async () => {

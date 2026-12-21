@@ -119,7 +119,6 @@ const TABS: Record<string, string[][]> = {
   "membership-audit": [
     ["/membership-audit/emergency-contacts"],
     ["/membership-audit/unclaimed"],
-    ["/membership-audit/broken"],
     ["/membership-audit/compliance"],
     ["/membership-audit/bg-attestations"],
     ["/membership-audit/turning-18"],
@@ -297,7 +296,7 @@ describe("tab badge sources", () => {
     activePrograms: 0,
     admin: {
       membership: 1, applicationsTotal: 1, applicationsIncomplete: 0, applicationsAwaitingRefund: 1, trustedAdults: 1, householdsMissingContact: 1,
-      unclaimedHouseholds: 1, brokenHouseholds: 1, brokenEmails: 1, settingsMisconfig: 1, programsMisconfig: 1, openPaymentExceptions: 1,
+      unclaimedHouseholds: 1, brokenEmails: 1, settingsMisconfig: 1, programsMisconfig: 1, openPaymentExceptions: 1,
     },
     finance: { paymentPlanPending: 1, membershipPaymentPlanPending: 1, qbPostingAged: 1, qbWaitWarningDays: 7 },
   };

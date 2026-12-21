@@ -15,7 +15,6 @@
 #
 # Frozen 2026-07-19 from the live route tree (161 method keys).
 # Comment lines and blank lines are ignored.
-GET /api/admin/broken-households
 PUT /api/admin/settings/localization
 POST /api/attendance/manual
 GET /api/attendance

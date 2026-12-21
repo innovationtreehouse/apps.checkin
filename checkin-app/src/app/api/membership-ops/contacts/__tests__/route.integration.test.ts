@@ -17,7 +17,7 @@ import { POST } from '@/app/api/membership-ops/contacts/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow } from '@/test-helpers/expectAuditRow';
-import { UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from '@/lib/household/filters';
+import { UNCLAIMED_HOUSEHOLD_WHERE } from '@/lib/household/filters';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -147,7 +147,7 @@ describe('POST /api/membership-ops/contacts', () => {
         // share this predicate — a shell with an emailed, unclaimed lead must match
         // it with zero new wiring.
         const matches = await prisma.household.findFirst({
-            where: { id: household!.id, ...UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE },
+            where: { id: household!.id, ...UNCLAIMED_HOUSEHOLD_WHERE },
         });
         expect(matches).not.toBeNull();
 

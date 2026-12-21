@@ -248,15 +248,10 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
       ];
     }
     case '/membership-audit': {
-      // Red: leadless households the board must fix (assign a lead) — blocking, so
-      // it's an alert not a routine action. Gray: gaps the household must close —
-      // missing emergency contacts plus accounts created at registration but never
-      // claimed.
-      const red = (n: number, label: string): NavBadge[] =>
-        n > 0 ? [{ count: n, color: 'red', label }] : [];
+      // Gray: gaps the household must close — missing emergency contacts plus
+      // accounts created at registration but never claimed.
       const grayTotal = counts.admin ? counts.admin.householdsMissingContact + counts.admin.unclaimedHouseholds : 0;
       return [
-        ...red(counts.admin ? counts.admin.brokenHouseholds : 0, 'Leadless households needing a lead assigned'),
         ...gray(grayTotal, 'Households missing an emergency contact or with an unclaimed account'),
       ];
     }
@@ -356,14 +351,9 @@ export function tabBadgeFor(href: string, counts: TodoCounts | null): NavBadge |
       return admin.brokenEmails > 0
         ? { count: admin.brokenEmails, color: 'red', label: `${admin.brokenEmails} ${plural(admin.brokenEmails, 'person', 'people')} with an undeliverable email` }
         : null;
-    // Membership Audit — mirrors the /membership-audit section badge: broken is
-    // red (board must assign a lead — blocking), the other two gray (household's own gaps).
+    // Membership Audit — mirrors the /membership-audit section badge: both gray (household's own gaps).
     case '/membership-audit/emergency-contacts':
       return gray(admin.householdsMissingContact, `${admin.householdsMissingContact} household${plural(admin.householdsMissingContact, '', 's')} missing an emergency contact`);
-    case '/membership-audit/broken':
-      return admin.brokenHouseholds > 0
-        ? { count: admin.brokenHouseholds, color: 'red', label: `${admin.brokenHouseholds} household${plural(admin.brokenHouseholds, '', 's')} without a lead` }
-        : null;
     case '/membership-audit/unclaimed':
       return gray(admin.unclaimedHouseholds, `${admin.unclaimedHouseholds} unclaimed account household${plural(admin.unclaimedHouseholds, '', 's')}`);
     case '/finance-ops/payments':

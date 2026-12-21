@@ -114,7 +114,7 @@ _Extraction adds (2026-07-22):_
 ### A9. Board / admin (oversight)  [bucket M/RB/PL]  — validated V7
 1. ✅ Review applications + reset — board/sysadmin queue (PII field-stripped per role); `review-override` → `boardResetReview()`
 2. ✅ Manage roles (`RB17`, #161/#1150) — `GET/PATCH /api/roles` dual-writes PersonRole + legacy mirror. Not a security hole (PersonRole un-bound, no row-leak)
-3. ✅ Board settings (fees/BG months/membership) — gated at layer + stricter per-page. ⚠️ feeds `RB7`: `/api/admin/localization` is sysadmin-ONLY while `/api/admin/broken-households` is sysadmin|board — same prefix, two "admin" defs
+3. ✅ Board settings (fees/BG months/membership) — gated at layer + stricter per-page. ⚠️ feeds `RB7`: `/api/admin/localization` is sysadmin-ONLY while other `/api/admin/*` routes are sysadmin|board — same prefix, two "admin" defs
 4. ✅ Admin edit household (remediation) — `PATCH households/[id]`, audit row per change
 5. ✅ Board contact directory — keyholders get `keyholders:pii` (name/email/phone), deliberate owner-confirmed grant; dob/googleId never enter
 6. ✅ "Who hasn't paid" — the Board revokes a household for "payment lapsed" at `membership-ops/households`; `M1` (DECISION: lapse is the Board's revoke)

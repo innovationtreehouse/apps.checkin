@@ -12,7 +12,7 @@ import { toolNameKey } from "@/lib/shop/toolName";
 import { classify, effectiveOffSaleAt, enrollmentClosedBy } from "@/lib/programs/saleState";
 import { membershipYearOf, nextBoundary } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
-import { BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
+import { LEADLESS_HOUSEHOLD_WHERE } from "@/lib/household/brokenCheck";
 
 /**
  * Integration coverage for the dev seed/macro helpers + the reset truncate-and-reseed flow
@@ -60,7 +60,7 @@ describe("dev seed-helpers (integration)", () => {
     });
 
     it("leaves no household with members but no lead", async () => {
-        expect(await prisma.household.count({ where: BROKEN_HOUSEHOLD_WHERE })).toBe(0);
+        expect(await prisma.household.count({ where: LEADLESS_HOUSEHOLD_WHERE })).toBe(0);
     });
 
     it("keys every seeded tool by its name", async () => {
