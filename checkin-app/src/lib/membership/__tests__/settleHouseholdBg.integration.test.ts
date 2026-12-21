@@ -17,6 +17,7 @@ import { notifyBoardPaidReject, notifyBoardSettleStuck } from '@/lib/membership/
 import { recordUnreportedReversalOnProcess } from '@/lib/finance/reconcile/liveOrder';
 import { notRenewingTargetYear } from '@/lib/membership/notRenewing';
 import { computeRecipientSnapshot } from '@/lib/outreach/recipients';
+import { orgToday } from '@/lib/appSettings';
 import { Client } from 'pg';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
@@ -188,6 +189,32 @@ describe('settleHouseholdBg — clearing', () => {
         expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
         expect((await row(id)).status).toBe('ACTIVE');
         expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: f.orgMembershipId } })).status).toBe('ACTIVE');
+    });
+
+    it("stamps a joining household's member-since with the day its application opened, with an audit row", async () => {
+        const f = await family();
+        const id = await application(f.orgMembershipId, 'PENDING_BG_CLEARANCE', { paidAt: new Date() });
+        const { createdAt } = await row(id);
+
+        expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
+
+        expect((await row(id)).status).toBe('ACTIVE');
+        const joined = await orgToday(createdAt);
+        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: f.orgMembershipId } })).memberSince).toEqual(joined);
+        const stamps = (await prisma.auditLog.findMany({ where: { tableName: 'OrgMembership', affectedEntityId: f.orgMembershipId } }))
+            .filter((r) => typeof r.newData === 'object' && r.newData !== null && 'memberSince' in r.newData);
+        expect(stamps).toHaveLength(1);
+        expect(stamps[0].newData).toEqual({ memberSince: joined.toISOString(), reason: `joining application #${id} activated` });
+        expect(stamps[0].actorSystem).toBe('system:membership-bg-settle');
+    });
+
+    it("leaves an active household's member-since alone when its renewal activates", async () => {
+        const f = await family({ membership: 'ACTIVE' });
+        await application(f.orgMembershipId, 'PENDING_BG_CLEARANCE', { paidAt: new Date(), kind: 'RENEWAL' });
+
+        expect(await settleHouseholdBg(f.householdId)).toEqual(['cleared']);
+
+        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: f.orgMembershipId } })).memberSince).toEqual(new Date('2026-01-01'));
     });
 
     it('moves an unpaid application held in review on to payment', async () => {
