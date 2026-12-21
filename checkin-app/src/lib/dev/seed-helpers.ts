@@ -405,6 +405,9 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     for (const [field, address] of Object.entries(placeholderAddresses)) {
         await prisma.boardSettings.updateMany({ where: { id: 1, [field]: null }, data: { [field]: address } });
     }
+    // Contract signing goes to the in-app mock, never live Zoho, unless someone picks Zoho on the settings page.
+    // Only CHECKIN_ENV=dev reads it.
+    await prisma.boardSettings.updateMany({ where: { id: 1, devSigningTarget: null }, data: { devSigningTarget: "debug" } });
 
     // 6. Sample programs: Woodworking 101, which the flow tests use, then one per sale state.
     const woodworking: SeedProgram["name"] = "Woodworking 101";

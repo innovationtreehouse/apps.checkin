@@ -1,7 +1,7 @@
 import type { FixtureClient } from "@/lib/dev/fixtureClient";
 import { receiptRuntime, configureReceipt, fixtureOcr, readsInFlight, receiptService, orgSettingsService, db as receiptDb, type ReceiptPrincipal } from "@checkin/receipt";
 import { workflowRuntime, configureWorkflowMapping, lineItemService, db as wmDb } from "@checkin/workflow-mapping";
-import { db as expenseDb, expenseRuntime, configureExpense, checkAndProcessExpense, signLines, assignOwner, approveLine, raiseException, submitCapitalReview, updateExpenseSettings, type ExpensePrincipal } from "@checkin/expense";
+import { db as expenseDb, expenseRuntime, configureExpense, checkAndProcessExpense, signLines, assignOwner, approveLine, raiseException, submitCapitalReview, getExpenseSettings, updateExpenseSettings, type ExpensePrincipal } from "@checkin/expense";
 import { bulkDonationRuntime, configureBulkDonation, inKindAcceptService, db as bulkDonationDb } from "@checkin/bulk-donation";
 import { db as catalogDb } from "@checkin/global-catalog";
 import { getOrg } from "@/lib/components/host";
@@ -281,18 +281,29 @@ async function resolveMappingLines(prisma: Db, ids: Map<string, string>): Promis
     }
 }
 
+/**
+ * The capital-review thresholds, unless set, so expenses on dev and local route as they would with the Board's
+ * values in place. Needs only the expense database: it runs before the library seeds, which stop on QuickBooks.
+ */
+export async function seedExpenseThresholds(prisma: Db): Promise<void> {
+    if (!process.env.EXPENSE_DATABASE_URL) return;
+    const { id: orgId } = await getOrg();
+    const current = await getExpenseSettings(orgId);
+    if (current.capitalTotalThresholdCents !== null || current.capitalLineItemThresholdCents !== null) return;
+    await updateExpenseSettings(orgId, { capitalReviewEnabled: true, capitalTotalThresholdCents: 200000, capitalLineItemThresholdCents: 50000 }, await expensePrincipal(prisma, "boardmember@example.com"));
+}
+
 async function expensePrincipal(prisma: Db, email: string): Promise<ExpensePrincipal> {
     const p = await prisma.person.findUniqueOrThrow({ where: { email }, select: { id: true, name: true, isBoardMember: true, roles: { select: { role: true } } } });
     return { id: p.id, name: p.name, isFinance: p.roles.some((r) => r.role === "FINANCE"), isBoard: p.isBoardMember };
 }
 
 // Finance places each expense in a bucket and the bucket's owner decides, leaving one expense in
-// each state the queues show. A line over the capital threshold goes to capital review.
+// each state the queues show. A line over the capital threshold (seedExpenseThresholds) goes to capital review.
 async function moveExpenses(prisma: Db, orgId: string, ids: Map<string, string>): Promise<void> {
     const finance = await expensePrincipal(prisma, "finance@example.com");
     await seedExpenseAccounts(orgId);
     const owner = await expensePrincipal(prisma, "program.lead@example.com");
-    await updateExpenseSettings(orgId, { capitalReviewEnabled: true, capitalTotalThresholdCents: 200000, capitalLineItemThresholdCents: 50000 }, await expensePrincipal(prisma, "boardmember@example.com"));
     const bucket = async (name: string) => (await prisma.budgetOwner.findFirstOrThrow({ where: { name } })).id;
     const approvals = async (key: string) => expenseDb.lineItemOwnerApproval.findMany({ where: { expenseId: ids.get(key)! }, orderBy: { id: "asc" } });
     const assign = async (key: string, bucketName: string) => {

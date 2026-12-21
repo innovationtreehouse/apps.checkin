@@ -185,7 +185,10 @@ Truncates every table in checkin, then in each library database listed in
 checkin's baseline, the scenario (`seedScenario.ts`: households in each
 membership state, enrollments, attendance, trusted adults), the states it does
 not reach (`seedStates.ts`), then the catalog, local-inventory, income and
-bulk-donation seeds (`seedLibraries.ts`). Each table list is read from the catalog at runtime, so a
+bulk-donation seeds (`seedLibraries.ts`). The baseline sends contract signing
+to the in-app mock (`devSigningTarget` = `debug`), and the capital-review
+thresholds are set before the library seeds, so neither waits on QuickBooks;
+each is left alone once someone has set it. Each table list is read from the catalog at runtime, so a
 new model is picked up automatically and nobody maintains a list. A library or
 mirror with no connection configured is skipped and named in the ledger row,
 and a reset that fails records its error there.

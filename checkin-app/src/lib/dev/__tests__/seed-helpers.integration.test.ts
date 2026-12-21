@@ -157,6 +157,11 @@ describe("dev seed-helpers (integration)", () => {
             expect(program.startAt.getTime()).toBeGreaterThanOrEqual(nextBoundary(boundary, today).getTime());
         });
 
+        it("contract signing goes to the in-app mock", async () => {
+            const settings = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } });
+            expect(settings.devSigningTarget).toBe("debug");
+        });
+
         it("members-only and age-range programs carry their limits", async () => {
             expect((await byName("AI CoP")).orgMemberOnly).toBe(true);
             const ages = await byName("FLL");
