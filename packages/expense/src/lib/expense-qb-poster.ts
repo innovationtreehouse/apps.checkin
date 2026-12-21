@@ -1,5 +1,6 @@
 // QB-2 write path: drains the ExpenseEvent outbox into QuickBooks, one entry per expense
 // (a Bill to the reimbursee's Vendor, else a Purchase from the payment account), match before create.
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import { ServiceError } from "@checkin/component-kit";
 import { sumCents } from "@checkin/money";
 import {
@@ -295,7 +296,7 @@ async function postingHold(tx: Db, e: Expense): Promise<string | null> {
   const approval = holds.delete("BOARD_APPROVAL");
   const reasons = [...(holds.size > 0 ? ["a line is missing a sign-off seat"] : []), ...(approval ? ["the Board's approval of a purchase at or over the Board-review total is not recorded"] : [])];
   if (reasons.length > 0) return reasons.join(", and ");
-  const unapproved = await tx.lineItemOwnerApproval.count({ where: { expenseId: e.id, status: { not: "approved" } } });
+  const unapproved = await tx.lineItemOwnerApproval.count({ where: { expenseId: e.id, status: { not: LineItemOwnerApprovalStatus.approved } } });
   return unapproved > 0 ? "a line is not approved: it is pending, under exception, waiting for its new bucket's approver, or rejected" : null;
 }
 

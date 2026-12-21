@@ -1,3 +1,4 @@
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import { db, type Tx } from "../db";
 import { createPartOwnerRepository } from "../repositories/partOwner";
 import { getExpenseRuntime } from "../runtime";
@@ -44,9 +45,9 @@ export async function deriveSystemApprovals(tx: Tx, actor: Actor, expenseId: str
   for (const a of approvals) {
     const org = await orgLevel(a.budgetOwnerId!);
     if (org && APPROVABLE_STATUSES.has(a.status)) {
-      await tx.lineItemOwnerApproval.update({ where: { id: a.id }, data: { status: "approved", decidedAt: new Date(), decidedByUserId: null, notes: null } });
-      await writeAudit(tx, actor, { expenseId, action: "line_item_approved_org_level", lineItemId: a.lineItemId, valueBefore: a.status, valueAfter: "approved" });
-    } else if (!org && a.status === "approved" && a.decidedByUserId === null) {
+      await tx.lineItemOwnerApproval.update({ where: { id: a.id }, data: { status: LineItemOwnerApprovalStatus.approved, decidedAt: new Date(), decidedByUserId: null, notes: null } });
+      await writeAudit(tx, actor, { expenseId, action: "line_item_approved_org_level", lineItemId: a.lineItemId, valueBefore: a.status, valueAfter: LineItemOwnerApprovalStatus.approved });
+    } else if (!org && a.status === LineItemOwnerApprovalStatus.approved && a.decidedByUserId === null) {
       reopen.push(a.lineItemId);
     }
   }
@@ -89,7 +90,7 @@ export async function initFinancialFlow(expenseId: string, orgId: string, backfi
           expenseId,
           lineItemId: li.id,
           budgetOwnerId: resolvedOwners.get(li.id) ?? null,
-          status: backfill ? "approved" : "pending",
+          status: backfill ? LineItemOwnerApprovalStatus.approved : LineItemOwnerApprovalStatus.pending,
           decidedAt: backfill ? now : null,
           notes: backfill ? "backfill: already booked in QuickBooks" : null,
         },

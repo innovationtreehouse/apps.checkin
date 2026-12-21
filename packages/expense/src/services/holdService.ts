@@ -1,6 +1,7 @@
 // Account-mapping holds (NO_MATCH / MULTIPLE_MATCHES / NO_PART_NUMBER / NON_INVENTORY): FINANCE sets a held
 // line's account by hand, or fixes a rule, and resubmits. The same resubmit retries a failed QuickBooks post,
 // and books an UNBOOKED one (finance's "book it").
+import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import { db } from "../db";
 import type { ExpensePrincipal } from "../contract";
 import { getOrgId } from "../runtime";
@@ -36,7 +37,7 @@ export async function setHeldLineAccount(
     const { qbMatchState } = await tx.expense.findUniqueOrThrow({ where: { id: expenseId }, select: { qbMatchState: true } });
     if (IN_QUICKBOOKS.has(qbMatchState)) throw new ServiceError(409, "already posted to QuickBooks; correct it there");
     // An account set by hand wins over every rule, so it goes only on a held line or an expense finance must fix.
-    if (!WAITING_ON_FINANCE.has(qbMatchState) && !(await tx.expenseHold.findFirst({ where: { expenseId, lineItemId, status: "PENDING" }, select: { id: true } }))) {
+    if (!WAITING_ON_FINANCE.has(qbMatchState) && !(await tx.expenseHold.findFirst({ where: { expenseId, lineItemId, status: ExpenseHoldStatus.PENDING }, select: { id: true } }))) {
       throw new ServiceError(409, "This line isn't held for an account; fix the account rule instead");
     }
     const { resolvedQbAccount } = await tx.expenseLineItem.findUniqueOrThrow({ where: { id: lineItemId }, select: { resolvedQbAccount: true } });

@@ -1015,7 +1015,7 @@ describeDb("QB-2 posting — checks at post time", () => {
     expect(await db.expenseFlag.count({ where: { expenseId: id } })).toBe(0);
   });
 
-  it.each(["rejected", "exception_raised", "pending", "finance_assigned"])("a line approval that turns %s after the outbox holds the post", async (status) => {
+  it.each(["rejected", "exception_raised", "pending", "finance_assigned"] as const)("a line approval that turns %s after the outbox holds the post", async (status) => {
     const { id, lines } = await outboxed("2026-09-10", { buckets: [null, null] });
     await seedApproval(id, lines[0], { budgetOwnerId: 7, status: "approved" });
     const late = await seedApproval(id, lines[1], { budgetOwnerId: 100, status: "approved" });

@@ -1,6 +1,7 @@
 // The finance queue's expense tabs: every reason is read from the record's own state when
 // the queue is read, so doing the thing a reason asks for is what takes it out of the queue. The
 // reasons are the expense page's (reasonService), so the queue and the page always agree.
+import { ExpenseHoldStatus, LineItemOwnerApprovalStatus, ReceivedExpensePayloadStatus } from "../generated/prisma/enums";
 import { CURRENCY_CODE, DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { db } from "../db";
 import type { ExpensePrincipal } from "../contract";
@@ -86,9 +87,9 @@ async function candidateIds(orgId: string): Promise<string[]> {
         ...open,
         OR: [
           { state: { in: ["assign_ownership", "owner_approval", "capital_review", "set_depreciation_cycle", "qb_pending", "qb_error"] } },
-          { approvals: { some: { status: "exception_raised" } } },
+          { approvals: { some: { status: LineItemOwnerApprovalStatus.exception_raised } } },
           { needsReimbursement: true, backfill: false, reimburseePersonId: null },
-          { holds: { some: { status: "PENDING" } } },
+          { holds: { some: { status: ExpenseHoldStatus.PENDING } } },
         ],
       },
       select: id,
@@ -138,7 +139,7 @@ export async function financeQueueItems(principal: ExpensePrincipal, stopAbove =
   const ids = await withContext("finding the expenses that may wait on finance", () => candidateIds(orgId));
   const rows = new Map((await db.expense.findMany({ where: { id: { in: ids } }, select: ROW_FIELDS })).map((e) => [e.id, e]));
   const holdsSince = new Map(
-    (await db.expenseHold.groupBy({ by: ["expenseId"], where: { expenseId: { in: ids }, status: "PENDING" }, _min: { createdAt: true } })).map((h) => [h.expenseId, h._min.createdAt]),
+    (await db.expenseHold.groupBy({ by: ["expenseId"], where: { expenseId: { in: ids }, status: ExpenseHoldStatus.PENDING }, _min: { createdAt: true } })).map((h) => [h.expenseId, h._min.createdAt]),
   );
   const reviewsSince = new Map(
     (await db.expenseFlag.findMany({ where: { expenseId: { in: ids }, checkedOffAt: null, kind: { in: [...FLAG_KINDS] } }, select: { expenseId: true, kind: true, raisedAt: true } })).map((f) => [
@@ -156,7 +157,7 @@ export async function financeQueueItems(principal: ExpensePrincipal, stopAbove =
   }
   if (full()) return items;
 
-  const payloads = await db.receivedExpensePayload.findMany({ where: { orgId, status: "failed" }, select: { receiptId: true, payloadJson: true, receivedAt: true, failureReason: true } });
+  const payloads = await db.receivedExpensePayload.findMany({ where: { orgId, status: ReceivedExpensePayloadStatus.failed }, select: { receiptId: true, payloadJson: true, receivedAt: true, failureReason: true } });
   for (const p of payloads) {
     push({
       tab: "expenses",

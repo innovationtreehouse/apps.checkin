@@ -1,5 +1,6 @@
 // What the caller may do on each expense line, and what the line waits on otherwise. Pure: the
 // page draws only these acts, so every eligibility rule an act depends on lives here.
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import { APPROVABLE_STATUSES as APPROVABLE, CLOSED_STATES, SEATS, approvalRefusal, approvesAsStandIn, availableSigners, blockedSeats, boardAuthorizationRefusal, signoffRefusal, systemApproved, systemApproves, takesBoardSeat, type FilledSeat, type Seat, type SignoffFacts } from "./signoff";
 import type { LineHold } from "./signoff-facts";
 
@@ -34,7 +35,7 @@ export interface LineActionsInput {
   caller: LineActionsCaller;
   expense: LineActionsExpense;
   /** The line's bucket approval row; null when the line has none. */
-  approval: { status: string; budgetOwnerId: number | null; bucketFinal?: boolean } | null;
+  approval: { status: LineItemOwnerApprovalStatus; budgetOwnerId: number | null; bucketFinal?: boolean } | null;
   facts: SignoffFacts;
   filled: FilledSeat[];
   /** The line's unfilled seats, then the Board's approval when the expense needs it. */
@@ -88,7 +89,7 @@ function callerActs(input: LineActionsInput): LineAction[] {
     // Choosing a bucket is open to a conflicted FINANCE holder; raising or rejecting an exception is not.
     const excepts = !systemApproves(facts.kind, facts.orgLevel) && !approval.bucketFinal && (approver || caller.isFinance);
     if (!conflicted && deciding && !expense.reimburseeUnknown && APPROVABLE.has(approval.status) && excepts) add("raise-exception", { noteRequired: true });
-    if (caller.isFinance && deciding && approval.status === "exception_raised") {
+    if (caller.isFinance && deciding && approval.status === LineItemOwnerApprovalStatus.exception_raised) {
       add("assign-bucket");
       if (!conflicted) add("reject-exception", { noteRequired: true });
     }
@@ -116,7 +117,7 @@ function callerActs(input: LineActionsInput): LineAction[] {
  */
 function markPrimary(input: LineActionsInput, acts: LineAction[]): void {
   const assign = acts.find((a) => a.act === "assign-bucket");
-  if (input.approval?.status === "exception_raised" && assign) {
+  if (input.approval?.status === LineItemOwnerApprovalStatus.exception_raised && assign) {
     assign.primary = true;
     return;
   }

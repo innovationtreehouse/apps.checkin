@@ -1,5 +1,6 @@
 // Per-line budget-owner approval, the program approver's sign-off: the approvers of the line's
 // bucket, or a Board member in their place, approve; FINANCE assigns buckets and settles exceptions.
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import type { Prisma } from "../generated/prisma/client";
 import { db, type Tx } from "../db";
 import type { ExpensePrincipal } from "../contract";
@@ -45,7 +46,7 @@ async function loadApproval(expenseId: string, approvalId: number, expectedState
   return { expense, approval };
 }
 
-function requireStatus(approval: { status: string }, status: string): void {
+function requireStatus(approval: { status: LineItemOwnerApprovalStatus }, status: LineItemOwnerApprovalStatus): void {
   if (approval.status !== status) throw new ServiceError(400, `Item is not in ${status} status`);
 }
 
@@ -56,7 +57,7 @@ async function refuseConflicted(principal: ExpensePrincipal, expense: { submitte
   }
 }
 
-type ApprovalRead = { id: number; status: string; budgetOwnerId: number | null };
+type ApprovalRead = { id: number; status: LineItemOwnerApprovalStatus; budgetOwnerId: number | null };
 
 /**
  * Writes the approval only if its status and bucket are still what the caller read, so of two
@@ -106,7 +107,7 @@ async function approveLocked(
     throw new ServiceError(400, "A Board member approving in place of the bucket's approvers gives the reason");
   }
   const notes = standIn ? text : null;
-  await transition(tx, approval, { status: "approved", decidedAt: new Date(), decidedByUserId: actor.userId, decidedByHousehold: await householdAtSigning(actor.userId), notes });
+  await transition(tx, approval, { status: LineItemOwnerApprovalStatus.approved, decidedAt: new Date(), decidedByUserId: actor.userId, decidedByHousehold: await householdAtSigning(actor.userId), notes });
   await writeAudit(tx, actor, {
     expenseId: expense.id,
     action: standIn ? "line_item_approved_board_stand_in" : "line_item_approved",
@@ -175,7 +176,7 @@ export async function approveLines(principal: ExpensePrincipal, expenseId: strin
       orderBy: { lineItem: { lineNumber: "asc" } },
     });
     if (approvals.length !== ids.length) throw new ServiceError(404, "Approval record not found");
-    const todo = approvals.filter((a) => a.status !== "approved" || a.decidedByUserId !== actor.userId);
+    const todo = approvals.filter((a) => a.status !== LineItemOwnerApprovalStatus.approved || a.decidedByUserId !== actor.userId);
     if (todo.length === 0) return;
     const expense = inOwnerApproval(locked);
     for (const approval of todo) {
@@ -211,7 +212,7 @@ export async function raiseException(
 
   await db.$transaction(async (tx) => {
     await refuseConflicted(principal, await lockedInOwnerApproval(tx, expenseId));
-    await transition(tx, approval, { status: "exception_raised", notes, decidedAt: new Date(), decidedByUserId: actor.userId });
+    await transition(tx, approval, { status: LineItemOwnerApprovalStatus.exception_raised, notes, decidedAt: new Date(), decidedByUserId: actor.userId });
     await writeAudit(tx, actor, { expenseId, action: "exception_raised", lineItemId: approval.lineItemId, valueAfter: notes });
   });
 }
@@ -225,11 +226,11 @@ export async function rejectException(
   requireFinance(principal);
   const actor = actorOf(principal);
   const { approval } = await loadApproval(expenseId, approvalId, "owner_approval");
-  requireStatus(approval, "exception_raised");
+  requireStatus(approval, LineItemOwnerApprovalStatus.exception_raised);
 
   await db.$transaction(async (tx) => {
     await refuseConflicted(principal, await lockedExpense(tx, expenseId));
-    await transition(tx, approval, { status: "rejected", notes, decidedAt: new Date(), decidedByUserId: actor.userId });
+    await transition(tx, approval, { status: LineItemOwnerApprovalStatus.rejected, notes, decidedAt: new Date(), decidedByUserId: actor.userId });
     await writeAudit(tx, actor, {
       expenseId,
       action: "finance_rejected_exception",
@@ -264,10 +265,10 @@ export async function financeAssign(
   if (final && !finalNote) throw new ServiceError(400, "Say why finance makes this bucket final");
   await requireLiveBuckets([budgetOwnerId]);
   const { expense, approval } = await loadApproval(expenseId, approvalId);
-  const moving = approval.status === "approved" && approval.decidedByUserId === null && (await systemApprovesLine(expense, approval.budgetOwnerId));
+  const moving = approval.status === LineItemOwnerApprovalStatus.approved && approval.decidedByUserId === null && (await systemApprovesLine(expense, approval.budgetOwnerId));
   if (!moving) {
     if (expense.state !== "owner_approval") throw new ServiceError(400, "Expense is not in owner_approval state");
-    requireStatus(approval, "exception_raised");
+    requireStatus(approval, LineItemOwnerApprovalStatus.exception_raised);
   }
 
   await db.$transaction(async (tx) => {
@@ -280,15 +281,15 @@ export async function financeAssign(
       if ((await tx.expenseLineSignoff.count({ where: { lineItemId: approval.lineItemId, seat: "TREASURER" } })) > 0) {
         throw new ServiceError(409, "The Treasurer has signed this line; its bucket no longer moves");
       }
-      if ((await tx.lineItemOwnerApproval.count({ where: { id: approval.id, status: "approved", decidedByUserId: null, budgetOwnerId: approval.budgetOwnerId } })) === 0) {
+      if ((await tx.lineItemOwnerApproval.count({ where: { id: approval.id, status: LineItemOwnerApprovalStatus.approved, decidedByUserId: null, budgetOwnerId: approval.budgetOwnerId } })) === 0) {
         throw new ServiceError(409, "This line changed; reload");
       }
       await clearFrom(tx, actor, expenseId, [approval.lineItemId], "APPROVAL", "FINANCE moved the line to another bucket");
-      read = { ...approval, status: "pending" };
+      read = { ...approval, status: LineItemOwnerApprovalStatus.pending };
     }
     await transition(tx, read, {
       budgetOwnerId,
-      status: "finance_assigned",
+      status: LineItemOwnerApprovalStatus.finance_assigned,
       decidedAt: new Date(),
       decidedByUserId: actor.userId,
       ...(final ? { bucketFinal: true, notes: finalNote } : {}),
@@ -325,7 +326,7 @@ export async function assignOwner(
   await requireLiveBuckets([budgetOwnerId]);
   const { expense, approval } = await loadApproval(expenseId, approvalId, "assign_ownership");
   if (approval.budgetOwnerId !== null) throw new ServiceError(400, "This item already has an owner assigned");
-  if (approval.status !== "pending") {
+  if (approval.status !== LineItemOwnerApprovalStatus.pending) {
     throw new ServiceError(400, `This item is ${approval.status}; only a pending item takes an owner`);
   }
 
@@ -337,7 +338,7 @@ export async function assignOwner(
         expenseRepo.listSiblingApprovals(expense.orgId, gtin13, expenseId),
       ])
     : [[], []];
-  const assigned = { budgetOwnerId, status: "pending", decidedAt: new Date(), decidedByUserId: actor.userId };
+  const assigned = { budgetOwnerId, status: LineItemOwnerApprovalStatus.pending, decidedAt: new Date(), decidedByUserId: actor.userId };
 
   await db.$transaction(async (tx) => {
     // Sorted, so two assignments touching the same expenses lock them in the same order.
@@ -354,7 +355,7 @@ export async function assignOwner(
 
     for (const s of [...sameExpense.map((a) => ({ ...a, expenseId })), ...siblings]) {
       // A line assigned or decided since it was listed keeps that outcome.
-      const { count } = await tx.lineItemOwnerApproval.updateMany({ where: { id: s.approvalId, budgetOwnerId: null, status: "pending" }, data: assigned });
+      const { count } = await tx.lineItemOwnerApproval.updateMany({ where: { id: s.approvalId, budgetOwnerId: null, status: LineItemOwnerApprovalStatus.pending }, data: assigned });
       if (count === 0) continue;
       await writeAudit(tx, actor, {
         expenseId: s.expenseId,

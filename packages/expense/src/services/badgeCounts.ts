@@ -1,6 +1,7 @@
 // Counts for the host's nav pills: each expense list view's items the caller can act on, and the
 // lines waiting on the caller's approval. The finance queue counts itself (financeQueueService).
 // Each reads only the caller's own scope.
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import { db } from "../db";
 import type { ExpensePrincipal } from "../contract";
 import { getExpenseRuntime, getOrgId } from "../runtime";
@@ -100,7 +101,7 @@ export async function expenseActionCounts(principal: ExpensePrincipal, awaiting 
     assign_ownership: async () => (finance ? count({ state: "assign_ownership", approvals: { some: { budgetOwnerId: null } } }) : 0),
     owner_approval: async () => (await awaiting()).length,
     // An exception is not terminal, so it holds its expense in owner_approval, where FINANCE settles it.
-    owner_exception: async () => (finance ? count({ approvals: { some: { status: "exception_raised" } } }) : 0),
+    owner_exception: async () => (finance ? count({ approvals: { some: { status: LineItemOwnerApprovalStatus.exception_raised } } }) : 0),
     capital_review: async () => (finance ? count({ state: "capital_review" }) : 0),
     set_depreciation_cycle: async () => (finance ? count({ state: "set_depreciation_cycle" }) : 0),
     qb_pending: async () => (finance || principal.isBoard ? qbPendingActionCount(principal) : 0),

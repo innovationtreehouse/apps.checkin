@@ -1,4 +1,5 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
+import { ExpenseReceivedOrgEventStatus, ReceivedExpensePayloadStatus } from "./generated/prisma/enums";
 import { db } from "./db";
 import { getOrgId } from "./runtime";
 import { checkAndProcessExpense, retryQbPost } from "./lib/expense-qb-processor";
@@ -26,8 +27,8 @@ const FAILED_POST = { state: { notIn: ["qb_error", "rejected"] }, qbMatchState: 
 export async function stuckItems(): Promise<StuckItem[]> {
   const orgId = await getOrgId();
   const [payloads, events, expenses, notices] = await Promise.all([
-    db.receivedExpensePayload.findMany({ where: { orgId, status: "failed" }, select: { receiptId: true, receivedAt: true, firstFailedAt: true } }),
-    db.expenseReceivedOrgEvent.findMany({ where: { orgId, status: "failed" }, select: { id: true, receivedAt: true, firstFailedAt: true } }),
+    db.receivedExpensePayload.findMany({ where: { orgId, status: ReceivedExpensePayloadStatus.failed }, select: { receiptId: true, receivedAt: true, firstFailedAt: true } }),
+    db.expenseReceivedOrgEvent.findMany({ where: { orgId, status: ExpenseReceivedOrgEventStatus.failed }, select: { id: true, receivedAt: true, firstFailedAt: true } }),
     db.expense.findMany({
       where: { orgId, OR: [{ state: "qb_error" }, FAILED_POST] },
       select: { id: true, state: true, qbFirstFailedAt: true, submittedAt: true },

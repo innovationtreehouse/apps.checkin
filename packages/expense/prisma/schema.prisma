@@ -396,7 +396,7 @@ model LineItemOwnerApproval {
   /// @sensitivity:internal
   budgetOwnerId     Int?      @map("owner_id")
   /// @sensitivity:internal
-  status            String    @default("pending")
+  status            LineItemOwnerApprovalStatus @default(pending)
   /// @sensitivity:internal
   decidedAt         DateTime? @map("decided_at")
   /// @sensitivity:pii
@@ -415,6 +415,14 @@ model LineItemOwnerApproval {
 
   @@index([expenseId, status])
   @@map("line_item_owner_approvals")
+}
+
+enum LineItemOwnerApprovalStatus {
+  pending
+  approved
+  exception_raised
+  finance_assigned
+  rejected
 }
 
 model AccountMapping {
@@ -452,7 +460,7 @@ model ExpenseHold {
   /// @sensitivity:internal
   matchedRows String    @map("matched_rows")
   /// @sensitivity:internal
-  status      String    @default("PENDING")
+  status      ExpenseHoldStatus @default(PENDING)
   /// @sensitivity:internal
   createdAt   DateTime  @default(now()) @map("created_at")
   /// @sensitivity:internal
@@ -462,6 +470,11 @@ model ExpenseHold {
   lineItem    ExpenseLineItem @relation(fields: [lineItemId], references: [id])
 
   @@map("expense_holds")
+}
+
+enum ExpenseHoldStatus {
+  PENDING
+  RESOLVED
 }
 
 model ExpenseEvent {
@@ -589,7 +602,7 @@ model ProvisionalItemMap {
   /// @sensitivity:internal
   orgId             String    @map("org_id")
   /// @sensitivity:internal
-  status            String    @default("pending")
+  status            ProvisionalItemMapStatus @default(pending)
   /// @sensitivity:internal
   proposedAt        DateTime  @default(now()) @map("proposed_at")
   /// @sensitivity:internal
@@ -601,6 +614,13 @@ model ProvisionalItemMap {
 
   @@unique([orgId, provisionalGtin13], name: "provisional_part_map_org_gtin_unique")
   @@map("provisional_item_maps")
+}
+
+enum ProvisionalItemMapStatus {
+  pending
+  approved
+  rejected
+  mapped_to_existing
 }
 
 model ExpenseProvisionalResolution {
@@ -636,7 +656,7 @@ model ReceivedExpensePayload {
   /// @financeMark
   payloadJson   String   @map("payload_json")
   /// @sensitivity:internal
-  status        String
+  status        ReceivedExpensePayloadStatus
   /// @sensitivity:personal
   failureReason String?  @map("failure_reason")
   /// @sensitivity:internal
@@ -646,6 +666,12 @@ model ReceivedExpensePayload {
   firstFailedAt  DateTime? @map("first_failed_at")
 
   @@map("received_expense_payloads")
+}
+
+enum ReceivedExpensePayloadStatus {
+  received
+  applied
+  failed
 }
 
 // Audit record of every catalog org event received; catch-up consumes any event not in it.
@@ -661,7 +687,7 @@ model ExpenseReceivedOrgEvent {
   /// @sensitivity:internal
   receivedAt    DateTime @map("received_at")
   /// @sensitivity:internal
-  status        String   @default("pending")
+  status        ExpenseReceivedOrgEventStatus @default(pending)
   /// @sensitivity:personal
   failureReason String?  @map("failure_reason")
   // When the event first failed to apply; set while null, cleared when it applies.
@@ -669,6 +695,12 @@ model ExpenseReceivedOrgEvent {
   firstFailedAt DateTime? @map("first_failed_at")
 
   @@map("received_org_events")
+}
+
+enum ExpenseReceivedOrgEventStatus {
+  pending
+  processed
+  failed
 }
 
 // Capital asset register — this app is the system of record for fixed-asset numbers (ITFANN =
@@ -698,7 +730,7 @@ model CapitalAsset {
   /// @sensitivity:internal
   fullyDepreciatedDate String?  @map("fully_depreciated_date")
   /// @sensitivity:internal
-  status               String   @default("tracked")
+  status               CapitalAssetStatus @default(tracked)
   /// @sensitivity:internal
   sourceExpenseId      String?  @map("source_expense_id")
   /// @sensitivity:internal
@@ -732,6 +764,10 @@ model CapitalAsset {
   @@unique([orgId, sourceLineItemId, unitIndex], map: "capital_assets_org_expense_line_unit_key")
   @@unique([orgId, sourceGiftSource, sourceGiftLineId, unitIndex], map: "capital_assets_org_gift_line_unit_key")
   @@map("capital_assets")
+}
+
+enum CapitalAssetStatus {
+  tracked
 }
 
 // The highest asset number ever issued per org. A mint takes the next number and raises it in one

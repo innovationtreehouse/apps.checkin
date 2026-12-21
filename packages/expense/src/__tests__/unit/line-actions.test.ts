@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import { approvalWaitsOnBoard, lineActions, mayRecordBoardAuthorization, signatureTab, type LineActionsInput } from "../../lib/line-actions";
 import { lineHolds } from "../../lib/signoff-facts";
 import type { FilledSeat, SignoffFacts } from "../../lib/signoff";
+import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 
 // 1 submitter, reimbursed · 2 bucket owner · 3 FINANCE · 5,6 Board · 8 submitter's spouse.
 // A reimbursement's lines start with the reimbursee's confirmation signed, unless a case says otherwise.
@@ -36,16 +37,16 @@ interface Case {
   state?: string;
   backfill?: boolean;
   reimburseeUnknown?: boolean;
-  approval?: { status: string; budgetOwnerId: number | null; bucketFinal?: boolean } | null;
+  approval?: { status: LineItemOwnerApprovalStatus; budgetOwnerId: number | null; bucketFinal?: boolean } | null;
   /** Who approved the line when its approval is `approved`; the bucket owner unless given. */
   approver?: number;
   boardApproval?: boolean;
 }
 
-const APPROVED = { state: "qb_pending", approval: { status: "approved", budgetOwnerId: 7 } };
+const APPROVED = { state: "qb_pending", approval: { status: "approved" as const, budgetOwnerId: 7 } };
 
 function run(c: Case) {
-  const approval = c.approval === undefined ? { status: "pending", budgetOwnerId: 7 } : c.approval;
+  const approval = c.approval === undefined ? { status: "pending" as const, budgetOwnerId: 7 } : c.approval;
   const approved = approval?.status === "approved";
   const facts = { ...base, approved, approver: approved ? (c.approver ?? 2) : null, reimburseeUnknown: c.reimburseeUnknown ?? false, ...c.facts };
   // A reimbursement's submitter has signed unless a case says otherwise, so its approval may follow.
@@ -90,7 +91,7 @@ describe("acts per role", () => {
   });
 
   it("on a line whose bucket finance made final, the approver's only act is Approve", () => {
-    const approval = { status: "finance_assigned", budgetOwnerId: 7, bucketFinal: true };
+    const approval = { status: "finance_assigned" as const, budgetOwnerId: 7, bucketFinal: true };
     expect(acts({ caller: 2, approval })).toEqual(["*approve"]);
     expect(acts({ caller: 3, approval })).toEqual([]);
     expect(run({ caller: 2, approval }).awaiting).toContain("Finance made this bucket final");
@@ -266,7 +267,7 @@ describe("holds", () => {
   });
 
   it("a line whose bucket conflicted FINANCE made final waits for a Board signature after its approval", () => {
-    const final = { approval: { status: "finance_assigned", budgetOwnerId: 7, bucketFinal: true }, facts: { conflictedFinal: true } };
+    const final = { approval: { status: "finance_assigned" as const, budgetOwnerId: 7, bucketFinal: true }, facts: { conflictedFinal: true } };
     expect(run({ caller: 3, ...final }).awaiting).toContain("Board approval after the line is approved");
     expect(acts({ caller: 5, ...APPROVED, facts: { conflictedFinal: true }, filled: seats(["SUBMITTER", 1], ["TREASURER", 3]) })).toEqual(["*sign:BOARD"]);
   });
@@ -342,7 +343,7 @@ describe("signatureTab", () => {
 });
 
 describe("approvalWaitsOnBoard", () => {
-  const input = (c: { facts?: Partial<SignoffFacts>; filled?: FilledSeat[]; state?: string; approval?: { status: string; budgetOwnerId: number | null } }): LineActionsInput => {
+  const input = (c: { facts?: Partial<SignoffFacts>; filled?: FilledSeat[]; state?: string; approval?: { status: LineItemOwnerApprovalStatus; budgetOwnerId: number | null } }): LineActionsInput => {
     const facts = { ...base, ...c.facts };
     const filled = c.filled ?? CONFIRMED;
     return {

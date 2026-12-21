@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../../db";
 import { stateColumns, unsealed } from "./db";
+import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 import { configureExpense } from "../../runtime";
 import { inertSignoffDirectory, type ExpensePrincipal, type Outbound, type OwnerDirectory, type SignoffDirectory } from "../../contract";
 
@@ -111,7 +112,7 @@ export async function seedLineItem(
 export async function seedApproval(
   expenseId: string,
   lineItemId: number,
-  opts?: { budgetOwnerId?: number | null; status?: string; decidedByUserId?: number },
+  opts?: { budgetOwnerId?: number | null; status?: LineItemOwnerApprovalStatus; decidedByUserId?: number },
 ): Promise<number> {
   const row = await db.lineItemOwnerApproval.create({
     data: {

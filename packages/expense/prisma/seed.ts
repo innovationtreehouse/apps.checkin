@@ -9,6 +9,7 @@
  */
 import * as dotenv from "dotenv";
 import { getPrisma } from "../src/db";
+import type { LineItemOwnerApprovalStatus } from "../src/generated/prisma/enums";
 
 dotenv.config();
 
@@ -23,7 +24,7 @@ interface SeedExpense {
   vendorName: string;
   totalCents: number;
   needsReimbursement?: boolean;
-  approval: { budgetOwnerId: number | null; status: string };
+  approval: { budgetOwnerId: number | null; status: LineItemOwnerApprovalStatus };
   hold?: string;
   taxCents?: number;
 }

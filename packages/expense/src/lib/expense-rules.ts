@@ -1,18 +1,16 @@
 import type { ExpenseSettings } from "../contract";
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 
 // ── Approval terminal states ──────────────────────────────────────────────────
 
 // A finance-assigned line waits for its new bucket's approver, so it is not terminal.
-export const TERMINAL_APPROVAL_STATUSES = new Set(["approved", "rejected"] as const);
-export type TerminalApprovalStatus = "approved" | "rejected";
-
-export function isTerminalApproval(status: string): status is TerminalApprovalStatus {
-  return TERMINAL_APPROVAL_STATUSES.has(status as TerminalApprovalStatus);
+export function isTerminalApproval(status: LineItemOwnerApprovalStatus): boolean {
+  return status === LineItemOwnerApprovalStatus.approved || status === LineItemOwnerApprovalStatus.rejected;
 }
 
 /** True when any approval is the terminal, non-proceeding `rejected` status. One rejected line refuses the whole expense. */
-export function anyRejected(approvals: { status: string }[]): boolean {
-  return approvals.some((a) => a.status === "rejected");
+export function anyRejected(approvals: { status: LineItemOwnerApprovalStatus }[]): boolean {
+  return approvals.some((a) => a.status === LineItemOwnerApprovalStatus.rejected);
 }
 
 // ── Capital classification ────────────────────────────────────────────────────
