@@ -18,6 +18,7 @@ import { isYouth } from "@/lib/time";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { HouseholdLeadEmailError, refuseLeavingNoLeadWithEmail } from "@/lib/household/leads";
 import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { leaderEmailClearRefusal } from "@/lib/programs/leaderEligibility";
 
 export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
@@ -140,6 +141,8 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
                 }
             });
             if (emailChanged) await readdressUnsentEmails(tx, prior.email, updated.email);
+            // The new name, phone or email may match an emergency contact, or stop matching one.
+            await reconcileHouseholdConflicts(tx, updated.householdId);
             await tx.auditLog.create({
                 data: {
                     actorId: auth.user.id,

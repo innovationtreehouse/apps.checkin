@@ -16,7 +16,6 @@ import {
     reconcileAndWarn,
     householdHasValidContact,
     listValidContacts,
-    getPrimaryValidContact,
     countHouseholdsMissingValidContact,
     findHouseholdsMissingValidContact,
     EmergencyContactError,
@@ -183,23 +182,6 @@ describe("upsertPrimaryContact — a partial save can't degrade a stored contact
         const second = await upsertPrimaryContact(prisma, hh, { phone: "555-555-2000" });
         expect(second).toMatchObject({ id: first!.id, name: "Aunt May", phone: "555-555-2000" });
         expect(await householdHasValidContact(prisma, hh)).toBe(true);
-    });
-});
-
-describe("getPrimaryValidContact", () => {
-    it("returns the valid contact, skipping a flagged one, ordered by priority", async () => {
-        const hh = await makeHousehold("primary-valid");
-        await createContact(prisma, hh, { name: "Aunt May", phone: "555-555-2000" });
-        await addMember(hh, { name: "Aunt May", phone: "555-555-2000" }); // flags May via reconcile below
-        await reconcileHouseholdConflicts(prisma, hh);
-        const good = await createContact(prisma, hh, { name: "Neighbor Bob", phone: "555-555-4000" });
-        const primary = await getPrimaryValidContact(prisma, hh);
-        expect(primary?.id).toBe(good.id);
-    });
-
-    it("returns null when the household has no valid contact", async () => {
-        const hh = await makeHousehold("primary-none");
-        expect(await getPrimaryValidContact(prisma, hh)).toBeNull();
     });
 });
 

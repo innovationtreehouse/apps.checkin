@@ -13,6 +13,7 @@ import { PATCH } from "@/app/api/profile/route";
 import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL } from "@/lib/person/adultDob";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
@@ -20,7 +21,9 @@ jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() } }));
 jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
 jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([]) }));
 jest.mock("@/lib/emailOutbox", () => ({ deliverOutbox: jest.fn() }));
+jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileHouseholdConflicts: jest.fn() }));
 const tx = {
+    $queryRaw: jest.fn(),
     person: { update: jest.fn() },
     auditLog: { create: jest.fn() },
 };
@@ -87,6 +90,14 @@ describe("PATCH /api/profile — own age", () => {
         findMe.mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: false, householdId: null });
         expect((await patch({ dob: "1990-01-01", over25: false })).status).toBe(200);
         expect(findLeads).not.toHaveBeenCalled();
+    });
+});
+
+describe("PATCH /api/profile — emergency contacts", () => {
+    it("re-checks the household's contacts after storing the new phone", async () => {
+        expect((await patch({ phone: "555-555-2000" })).status).toBe(200);
+        expect(reconcileHouseholdConflicts).toHaveBeenCalledWith(tx, 10);
+        expect(update.mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(reconcileHouseholdConflicts).mock.invocationCallOrder[0]);
     });
 });
 

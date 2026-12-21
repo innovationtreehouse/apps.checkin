@@ -40,10 +40,6 @@ jest.mock("@/lib/membership/householdStatus", () => ({
     ...jest.requireActual("@/lib/membership/householdStatus"),
     lockAndFindDeniedHousehold: jest.fn().mockResolvedValue(null),
 }));
-jest.mock("@/lib/emergencyContacts/service", () => ({
-    ...jest.requireActual("@/lib/emergencyContacts/service"),
-    getPrimaryValidContact: jest.fn().mockResolvedValue(null),
-}));
 jest.mock("@/lib/membership/checkStanding", () => ({
     ...jest.requireActual("@/lib/membership/checkStanding"),
     householdCheckStandings: jest.fn().mockResolvedValue({ members: [], awaitingNaming: false }),
@@ -90,7 +86,7 @@ const db = prisma as unknown as {
     boardSettings: { findUnique: jest.Mock };
     orgMembershipProcess: { findMany: jest.Mock; groupBy: jest.Mock };
     auditLog: { findMany: jest.Mock };
-    tx: { $queryRaw: jest.Mock; person: { update: jest.Mock; updateMany: jest.Mock; findUnique: jest.Mock; findUniqueOrThrow: jest.Mock; count: jest.Mock } };
+    tx: { auditLog: { create: jest.Mock }; emergencyContact: { findMany: jest.Mock; update: jest.Mock }; $queryRaw: jest.Mock; person: { update: jest.Mock; updateMany: jest.Mock; findUnique: jest.Mock; findUniqueOrThrow: jest.Mock; findMany: jest.Mock; count: jest.Mock } };
 };
 
 function signIn(user: Record<string, unknown>) {
@@ -368,6 +364,53 @@ describe("admin routes returning a Household row", () => {
         expect((await res.json()).error).toMatch(/no lead.*new household of their own/);
         expect(db.tx.person.count).toHaveBeenCalledWith({ where: { householdId: 10, isHouseholdLead: true } });
         expect(db.tx.person.updateMany).not.toHaveBeenCalled();
+    });
+});
+
+describe("PATCH /api/membership-ops/households/[id] — emergency contact", () => {
+    const FLAGGED = { id: 1, householdId: 10, name: "Aunt May", phone: "555-555-2000", email: "may@example.com", relationship: "Aunt", priority: 0, conflictParticipantId: 5 };
+    const patch = (body: unknown) => {
+        signIn({ isBoardMember: true });
+        db.household.findUnique.mockResolvedValue(HOUSEHOLD);
+        db.household.update.mockResolvedValue(HOUSEHOLD);
+        db.tx.emergencyContact.findMany.mockResolvedValueOnce([FLAGGED]);
+        return householdPATCH(request("http://localhost/api/membership-ops/households/10", "PATCH", body), { params: Promise.resolve({ id: "10" }) });
+    };
+
+    it("records the contact it wrote over, though that one didn't count", async () => {
+        db.tx.emergencyContact.update.mockImplementationOnce(async ({ data }) => ({ ...FLAGGED, ...data }));
+        const res = await patch({ emergencyContactName: "Uncle Ben", emergencyContactPhone: "555-555-3000" });
+        expect(res.status).toBe(200);
+        const { oldData, newData } = db.tx.auditLog.create.mock.calls[0][0].data;
+        expect(oldData).toMatchObject({ emergencyContactName: "Aunt May", emergencyContactPhone: "555-555-2000", emergencyContactEmail: "may@example.com", emergencyContactRelationship: "Aunt" });
+        expect(newData).toEqual({ emergencyContactName: "Uncle Ben", emergencyContactPhone: "555-555-3000", emergencyContactEmail: null, emergencyContactRelationship: null });
+    });
+
+    it("answers 400 to a half-filled contact", async () => {
+        const res = await patch({ name: "Test Household", emergencyContactName: "Uncle Ben", emergencyContactPhone: "" });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("An emergency contact needs both a name and a phone number.");
+        expect(db.tx.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it("saves the other fields when the contact fields stay blank", async () => {
+        const res = await patch({ name: "Renamed", emergencyContactName: "", emergencyContactPhone: "" });
+        expect(res.status).toBe(200);
+        expect(db.tx.emergencyContact.update).not.toHaveBeenCalled();
+        expect(db.tx.auditLog.create.mock.calls[0][0].data.newData).toEqual({ name: "Renamed" });
+    });
+});
+
+describe("PUT /api/membership-ops/people/[id] — emergency contacts", () => {
+    it("flags the household's contact the edited person now matches", async () => {
+        signIn(SYSADMIN_ONLY);
+        db.person.findUnique.mockResolvedValue({ name: "Old", nickname: null, email: null, phone: null, dateOfBirth: null, isDeclaredAdult: true, householdId: 10 });
+        db.tx.person.update.mockResolvedValue({ id: 5, name: "Old", phone: "555-555-2000", householdId: 10, household: HOUSEHOLD });
+        db.tx.person.findMany.mockResolvedValueOnce([{ id: 5, name: "Old", phone: "555-555-2000", email: null }]);
+        db.tx.emergencyContact.findMany.mockResolvedValueOnce([{ id: 1, name: "Aunt May", phone: "555-555-2000", email: null, conflictParticipantId: null }]);
+        const res = await participantPUT(request("http://localhost/api/membership-ops/people/5", "PUT", { phone: "555-555-2000" }), { params: Promise.resolve({ id: "5" }) });
+        expect(res.status).toBe(200);
+        expect(db.tx.emergencyContact.update).toHaveBeenCalledWith({ where: { id: 1 }, data: expect.objectContaining({ conflictParticipantId: 5 }) });
     });
 });
 
