@@ -154,8 +154,8 @@ const eslintConfig = defineConfig([
     },
   },
   {
-    // dangerouslySetInnerHTML skips React's escaping, so app code never renders raw HTML.
-    files: ["checkin-app/src/**/*.{ts,tsx}"],
+    // dangerouslySetInnerHTML skips React's escaping, so app and package code never render raw HTML.
+    files: ["checkin-app/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
     rules: { "react/no-danger": "error" },
   },
   {
