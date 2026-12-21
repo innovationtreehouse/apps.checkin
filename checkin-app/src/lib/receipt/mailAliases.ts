@@ -37,13 +37,14 @@ const OwnAddSchema = z.object({ address: z.string() });
 
 export const NO_CLAIM = "Nobody is waiting for this address to be confirmed as theirs.";
 
-/** The most extra addresses, waiting or approved, a person may hold once they add one themself. */
-export const MAX_OWN_ALIASES = 2;
+/** The most extra addresses, waiting or approved, a person may hold, whoever adds them. */
+export const MAX_ALIASES_PER_PERSON = 2;
 
 const ADD_REFUSALS = {
   mailbox: "That is the receipt mailbox's own address.",
   sign_in: "That address is already a sign-in address.",
   alias: "That address is already an alias.",
+  limit: `That person already has ${MAX_ALIASES_PER_PERSON} extra receipt addresses. Remove one to add another.`,
 } as const;
 
 /** An address the person added for themself, not one finance or the Board added for them. */
@@ -119,9 +120,6 @@ export async function addOwnMailAlias(personId: number, input: unknown) {
   if (!isValidEmail(address)) throw badRequest("Invalid email format");
   const person = await prisma.person.findUnique({ where: { id: personId }, select: { id: true, email: true } });
   if (!person) throw notFound("Person not found");
-  // ponytail: counted before the insert's lock, so two concurrent adds can pass a full count by one.
-  const held = await prisma.personMailAlias.count({ where: { personId } });
-  if (held >= MAX_OWN_ALIASES) throw new ApiResponseError(409, `You already have ${MAX_OWN_ALIASES} other receipt addresses. Remove one to add another.`);
   const id = await insertAlias(personId, person, address);
   return prisma.personMailAlias.findUniqueOrThrow({ where: { id }, select: OWN_FIELDS });
 }
@@ -158,7 +156,9 @@ async function addRefusal(
   const mailbox = process.env.RECEIPT_MAILBOX_ADDRESS;
   if (mailbox && canonicalizeEmail(mailbox) === canonicalKey) return "mailbox";
   if (person.email?.toLowerCase() === address) return "sign_in";
-  // ponytail: scans every email, as canonical keys are not stored on Person; adds are rare, and a person's own are capped at MAX_OWN_ALIASES.
+  // ponytail: the lock is per address, not per person, so two concurrent adds of different addresses can pass a full count by one.
+  if ((await tx.personMailAlias.count({ where: { personId: person.id } })) >= MAX_ALIASES_PER_PERSON) return "limit";
+  // ponytail: scans every email, as canonical keys are not stored on Person; adds are rare, at most MAX_ALIASES_PER_PERSON each.
   const people = await tx.person.findMany({ where: { email: { not: null }, id: { not: person.id } }, select: { email: true } });
   if (people.some((p) => p.email && canonicalizeEmail(p.email) === canonicalKey)) return "sign_in";
   const aliases = await tx.personMailAlias.findMany({ where: { canonicalKey }, select: { personId: true, address: true } });
