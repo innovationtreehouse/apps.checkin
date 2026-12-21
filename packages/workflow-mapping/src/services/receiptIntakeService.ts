@@ -8,10 +8,12 @@ import { insertAuditEvent } from "../lib/audit";
 import { catalogLookupResultSchema, type CatalogLookupResult } from "../contract";
 import { assertOrg, getOrgId, ports } from "../runtime";
 import { initialReceiptState } from "../workflows/workflow-mapping.machine";
+import { isNonInventoryVendor } from "./nonInventoryVendorService";
 
 export type Recognized = Map<number, { gtin13: string; conversionFactor: number; conversionVersion: number }>;
 
 const CATALOG_NOT_CONNECTED = "catalog not connected";
+const NON_INVENTORY_VENDOR = "vendor listed as non-inventory";
 
 /** What one matching attempt did: it ran (an unbound catalog says so in `note`), or it couldn't run and why. */
 export type Matching =
@@ -79,10 +81,14 @@ export async function ingestReceipt(input: z.input<typeof CompletedReceiptSchema
   const existing = await db.receivedReceipt.findUnique({ where: { receiptId: receipt.receiptId } });
   if (existing) return { id: existing.id, state: existing.state as ReceivedReceiptState, created: false };
 
-  const matching = await matchLines(receipt.lineItems, receipt.vendorName);
+  // A listed vendor's receipt is never inventory: no catalog lookup, every line non-inventory.
+  const nonInventory = await isNonInventoryVendor(orgId, receipt.vendorName);
+  const matching: Matching = nonInventory
+    ? { ran: true, recognized: new Map(), note: NON_INVENTORY_VENDOR }
+    : await matchLines(receipt.lineItems, receipt.vendorName);
   if (!matching.ran) console.warn(`[workflow-mapping/intake] catalog lookup failed (${matching.reason}):`, matching.err);
   const newlyRecognized: Recognized = matching.ran ? matching.recognized : new Map();
-  const hasUnrecognized = receipt.lineItems.some((li) => !newlyRecognized.has(li.receiptLineItemId));
+  const hasUnrecognized = !nonInventory && receipt.lineItems.some((li) => !newlyRecognized.has(li.receiptLineItemId));
   const initialState = initialReceiptState(hasUnrecognized);
 
   let inserted: ReceivedReceipt;
@@ -105,7 +111,7 @@ export async function ingestReceipt(input: z.input<typeof CompletedReceiptSchema
           return {
             receivedReceiptId: row.id,
             receiptLineItemId: li.receiptLineItemId,
-            recognitionStatus: resolved ? "recognized" : "unrecognized",
+            recognitionStatus: nonInventory ? "non_inventory" : resolved ? "recognized" : "unrecognized",
             assignedGtin13: resolved?.gtin13 ?? null,
             conversionFactor: resolved?.conversionFactor ?? 1,
             conversionVersion: resolved?.conversionVersion ?? 1,
