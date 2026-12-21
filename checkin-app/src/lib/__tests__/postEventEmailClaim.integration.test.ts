@@ -1,7 +1,7 @@
 import { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
-import { processPostEventEmails, POST_EVENT_EMAIL_MAX_ATTEMPTS } from "@/lib/postEventEmails";
+import { processPostEventEmails, POST_EVENT_EMAIL_ENDED, POST_EVENT_EMAIL_MAX_ATTEMPTS } from "@/lib/postEventEmails";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { fixtureProgramName } from '@/test-helpers/programName';
 
@@ -94,7 +94,7 @@ describe("processPostEventEmails claims each event before sending", () => {
         const row = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
         expect(row.postEventEmailSent).toBe(false);
         expect(row.postEventEmailClaimedAt).toBeNull();
-        expect(row.postEventEmailAttempts).toBe(POST_EVENT_EMAIL_MAX_ATTEMPTS);
+        expect(row.postEventEmailAttempts).toBe(POST_EVENT_EMAIL_ENDED);
         const notes = await prisma.integrationErrorLog.findMany({ where: { source: "post-event-email", message: { contains: TAG } } });
         expect(notes).toHaveLength(1);
         expect(notes[0].message).toContain("did not finish and may have sent; no more attempts");
@@ -135,6 +135,21 @@ describe("processPostEventEmails claims each event before sending", () => {
         expect(sendsToLead()).toBe(0);
     });
 
+    it("notes an unclaimed event past the cap once and never sends it", async () => {
+        (sendEmail as jest.Mock).mockResolvedValue(true);
+        const event = await createEndedEvent({ postEventEmailAttempts: POST_EVENT_EMAIL_MAX_ATTEMPTS + 1 });
+
+        await processPostEventEmails({ forceImmediate: true });
+        await processPostEventEmails({ forceImmediate: true });
+
+        expect(sendsToLead()).toBe(0);
+        const row = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+        expect(row.postEventEmailAttempts).toBe(POST_EVENT_EMAIL_ENDED);
+        const notes = await prisma.integrationErrorLog.findMany({ where: { source: "post-event-email", message: { contains: TAG } } });
+        expect(notes).toHaveLength(1);
+        expect(notes[0].message).toContain("failed 3 times; no more attempts");
+    });
+
     it("stops after the attempt cap and leaves the Board a note", async () => {
         (sendEmail as jest.Mock).mockResolvedValue(false);
         const event = await createEndedEvent();
@@ -146,7 +161,7 @@ describe("processPostEventEmails claims each event before sending", () => {
         expect(sendsToLead()).toBe(POST_EVENT_EMAIL_MAX_ATTEMPTS);
         const row = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
         expect(row.postEventEmailSent).toBe(false);
-        expect(row.postEventEmailAttempts).toBe(POST_EVENT_EMAIL_MAX_ATTEMPTS);
+        expect(row.postEventEmailAttempts).toBe(POST_EVENT_EMAIL_ENDED);
         const notes = await prisma.integrationErrorLog.findMany({ where: { source: "post-event-email", message: { contains: TAG } } });
         expect(notes).toHaveLength(1);
     });
