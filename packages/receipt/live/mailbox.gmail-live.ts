@@ -5,6 +5,8 @@ import { createGmailReader } from "../src/lib/gmail";
 import { READONLY_SCOPE, live } from "./target";
 
 const { mailbox, token, reader, probe } = live();
+// Well past Gmail's week of history: a mailbox with mail this old no longer keeps id 1.
+const OLD_MAILBOX_DAYS = 30;
 
 describe("the token", () => {
   it("[GMAIL-01] carries exactly gmail.readonly and names no other mailbox", async () => {
@@ -29,8 +31,11 @@ describe("history", () => {
     expect(BigInt(id) < 2n ** 64n).toBe(true);
   });
 
-  it("[GMAIL-05] history from start id 1 answers as expired", async () => {
-    expect(await reader.history("1")).toEqual({ status: "expired" });
+  it("[GMAIL-05] history from start id 1 answers as expired", async (ctx) => {
+    const answer = await reader.history("1");
+    // Gmail refuses only ids it no longer keeps, so a mailbox younger than its history still accepts id 1.
+    if (answer.status === "page" && !(await probe.hasMailOlderThan(OLD_MAILBOX_DAYS))) ctx.skip();
+    expect(answer).toEqual({ status: "expired" });
   });
 
   it("[GMAIL-06] a history page holds at most 500 records, oldest first", async () => {
