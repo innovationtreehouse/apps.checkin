@@ -2092,6 +2092,8 @@ model AuditLog {
   // Neither actor index serves that; without this it is a full scan of every
   // audit row the org has ever written.
   @@index([tableName, timestamp])
+  // The nightly membership reconcile finds one entity's audit rows by table and id.
+  @@index([tableName, affectedEntityId])
 }
 
 /// One view of finance records other than the viewer's own.
