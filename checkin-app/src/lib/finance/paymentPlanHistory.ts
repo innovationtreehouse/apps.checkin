@@ -27,13 +27,18 @@ export function membershipAuditOutcome(newData: Prisma.JsonValue | null): Paymen
     return null;
 }
 
-/** Newest first; a decision known only from a stamp without a date sorts last. */
+/**
+ * Newest first; a decision known only from a stamp without a date sorts last. Ties break on
+ * the id, so each page request sees the same order whatever order the database returned.
+ */
 function newestFirst(a: Decision, b: Decision): number {
-    return (b.decidedAt?.getTime() ?? -Infinity) - (a.decidedAt?.getTime() ?? -Infinity);
+    const at = (d: Decision) => d.decidedAt?.getTime() ?? -Infinity;
+    return at(b) - at(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-function pageOf<T extends Decision>(rows: T[], page: number): T[] {
-    return rows.sort(newestFirst).slice(page * PAST_PAGE_SIZE, (page + 1) * PAST_PAGE_SIZE);
+/** One page, sorted on a copy so the caller's array keeps its order. */
+function pageOf<T extends Decision>(rows: readonly T[], page: number): T[] {
+    return [...rows].sort(newestFirst).slice(page * PAST_PAGE_SIZE, (page + 1) * PAST_PAGE_SIZE);
 }
 
 async function personNames(ids: Iterable<number>) {
