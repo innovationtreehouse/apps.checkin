@@ -37,6 +37,7 @@ describe('tool writes commit with their audit row', () => {
             name: who,
             isSysadmin: true,
             isBoardMember: true,
+            isHouseholdLead: true,
             household: { create: { name: 'Test HH' } },
         },
     });

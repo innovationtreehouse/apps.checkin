@@ -14,6 +14,7 @@ import { variantSlotYears } from '@/lib/programYear';
 import { orgToday } from '@/lib/appSettings';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -42,24 +43,24 @@ describe('Membership settings + volunteer designations API', () => {
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
-        await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG } } } } } });
     }
 
     beforeAll(async () => {
         restoreBoardSettings = await snapshotBoardSettings();
         await wipe();
 
-        boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } } })).id;
-        plainId = (await fixtureClient.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', household: { create: { name: `Plain HH ${TAG}` } } } })).id;
+        boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board HH ${TAG}` } } } })).id;
+        plainId = (await fixtureClient.person.create({ data: { email: `plain-${TAG}@example.com`, name: 'Plain', household: { create: { name: `Plain HH ${TAG}`, ...WITH_LEAD } } } })).id;
 
         // A full-price active member who has signed in, for the designation confirm flow.
         const fullMember = await fixtureClient.person.create({
-            data: { email: `fullmember-${TAG}@example.com`, name: 'Full', household: { create: { name: `Full HH ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } } } },
+            data: { email: `fullmember-${TAG}@example.com`, name: 'Full', isHouseholdLead: true, household: { create: { name: `Full HH ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } } } },
         });
         await prisma.account.create({ data: { userId: fullMember.id, type: 'oauth', provider: 'google', providerAccountId: `${TAG}-${fullMember.id}` } });
         // A member of another household who has never signed in, holding an address before the Board designates it.
         await fixtureClient.person.create({
-            data: { email: `preclaimed-${TAG}@example.com`, name: 'Preclaim', household: { create: { name: `Preclaim HH ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } } } },
+            data: { email: `preclaimed-${TAG}@example.com`, name: 'Preclaim', isHouseholdLead: true, household: { create: { name: `Preclaim HH ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } } } },
         });
     });
 

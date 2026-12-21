@@ -14,6 +14,7 @@ import prisma from '@/lib/prisma';
 import type { Prisma } from '@/generated/prisma/client';
 import { SYSTEM_ACTOR } from '@/lib/auditActor';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/auth-options', () => ({ authOptions: {} }));
@@ -40,21 +41,21 @@ describe('GET /api/facility/corrections', () => {
 
     beforeAll(async () => {
         const board = await fixtureClient.person.create({
-            data: { name: 'Corr Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Corr Board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         boardId = board.id;
         householdIds.push(board.householdId);
         personIds.push(boardId);
 
         const self = await fixtureClient.person.create({
-            data: { name: 'Corr Self', email: `self-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Corr Self', email: `self-${TAG}@example.com`, household: { create: { name: 'Test HH', ...WITH_LEAD } } },
         });
         selfId = self.id;
         householdIds.push(self.householdId);
         personIds.push(selfId);
 
         const lead = await fixtureClient.person.create({
-            data: { name: 'Corr Lead', email: `lead-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Corr Lead', email: `lead-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         leadId = lead.id;
         householdIds.push(lead.householdId);
@@ -69,7 +70,7 @@ describe('GET /api/facility/corrections', () => {
     afterAll(async () => {
         await prisma.auditLog.deleteMany({ where: { id: { in: auditIds } } });
         await prisma.personMerge.deleteMany({ where: { id: { in: mergeIds } } });
-        await prisma.person.deleteMany({ where: { id: { in: personIds } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: personIds } } } } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
     });
 
@@ -81,7 +82,7 @@ describe('GET /api/facility/corrections', () => {
 
     async function createPerson(name: string) {
         const p = await fixtureClient.person.create({
-            data: { name, email: `${name.replace(/\s+/g, '-').toLowerCase()}-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
+            data: { name, email: `${name.replace(/\s+/g, '-').toLowerCase()}-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         householdIds.push(p.householdId);
         personIds.push(p.id);

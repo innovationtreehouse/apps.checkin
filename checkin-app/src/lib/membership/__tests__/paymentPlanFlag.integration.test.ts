@@ -84,11 +84,11 @@ describe('payment-plan request ends when the application moves on', () => {
     beforeAll(async () => {
         await wipe();
         const board = await fixtureClient.person.create({
-            data: { name: 'Flag Board', email: `board-${TAG}@example.com`, isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: `Board ${TAG}` } } },
+            data: { name: 'Flag Board', email: `board-${TAG}@example.com`, isBoardMember: true, roles: roleRows({ isBoardMember: true }), isHouseholdLead: true, household: { create: { name: `Board ${TAG}` } } },
         });
         boardId = board.id;
         const secondBoard = await fixtureClient.person.create({
-            data: { name: 'Flag Board Two', email: `board2-${TAG}@example.com`, isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: `Board Two ${TAG}` } } },
+            data: { name: 'Flag Board Two', email: `board2-${TAG}@example.com`, isBoardMember: true, roles: roleRows({ isBoardMember: true }), isHouseholdLead: true, household: { create: { name: `Board Two ${TAG}` } } },
         });
         secondBoardId = secondBoard.id;
     });

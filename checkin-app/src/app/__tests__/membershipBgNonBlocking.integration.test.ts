@@ -59,6 +59,7 @@ async function makeReviewer(label: string): Promise<number> {
             name: label,
             isBackgroundCheckReviewer: true,
             roles: roleRows({ isBackgroundCheckReviewer: true }),
+            isHouseholdLead: true,
             household: { create: { name: `${label} HH ${TAG}` } },
         },
     });
@@ -68,7 +69,7 @@ async function makeReviewer(label: string): Promise<number> {
 /** A board member (notifyBoardPaidReject's recipient) in their own household. */
 async function makeBoardMember(): Promise<number> {
     const r = await fixtureClient.person.create({
-        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: `Board HH ${TAG}` } } },
+        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), isHouseholdLead: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
     return r.id;
 }
@@ -482,7 +483,7 @@ describe('background check is non-blocking', () => {
         await markLeadCheckStarted(processId);
         const moved = await makeReviewer('RevMoved');
         await attest(moved, await reviewOf(processId), { result: 'APPROVE', subjectPersonIds: [leadId] });
-        await fixtureClient.person.update({ where: { id: moved }, data: { householdId } });
+        await fixtureClient.person.update({ where: { id: moved }, data: { householdId, isHouseholdLead: false } });
 
         await expect(attest(revB, await reviewOf(processId), { result: 'APPROVE', subjectPersonIds: [leadId] })).rejects.toMatchObject({ code: 'same_household_reviewer' });
         const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: processId } });

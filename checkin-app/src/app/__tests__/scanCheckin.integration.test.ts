@@ -55,6 +55,7 @@ describe('POST /api/scan — real check-in/out logic', () => {
                 name: 'Keyholder Scan',
                 email: `isKeyholder-${TAG}@example.com`,
                 isKeyholder: true,
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH" } },
             },
         });
@@ -65,6 +66,7 @@ describe('POST /api/scan — real check-in/out logic', () => {
             data: {
                 name: 'Normal Scan',
                 email: `normal-${TAG}@example.com`,
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH" } },
             },
         });

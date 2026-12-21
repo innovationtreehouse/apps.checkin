@@ -12,6 +12,7 @@ import { getServerSession } from 'next-auth/next';
 import * as verifyKiosk from '@/lib/verify-kiosk';
 import { ORG_DOMAIN } from '@/lib/config';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 
 // Mock Kiosk util
 jest.mock('@/lib/verify-kiosk', () => ({
@@ -52,7 +53,7 @@ describe('General Attendance API Integration Tests', () => {
         })).map(p => p.householdId);
 
         await prisma.person.deleteMany({
-            where: { id: { in: existingUserIds } }
+            where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
         });
 
         await prisma.household.deleteMany({
@@ -61,13 +62,13 @@ describe('General Attendance API Integration Tests', () => {
 
         // Create Admin
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-attend-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-attend-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH", ...WITH_LEAD } } }
         });
         adminId = admin.id;
 
         // Create Common User
         const commonUser = await fixtureClient.person.create({
-            data: { email: 'common-attend-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
+            data: { email: 'common-attend-api-test@example.com', name: 'Common', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         commonId = commonUser.id;
 
@@ -110,7 +111,7 @@ describe('General Attendance API Integration Tests', () => {
             })).map(p => p.householdId);
 
             await prisma.person.deleteMany({
-                where: { id: { in: existingUserIds } }
+                where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
             });
             await prisma.household.deleteMany({
                 where: { id: { in: existingHouseholdIds } }

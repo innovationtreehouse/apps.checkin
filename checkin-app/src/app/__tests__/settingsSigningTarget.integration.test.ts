@@ -29,7 +29,7 @@ describe('PUT /api/settings/membership — devSigningTarget', () => {
 
     beforeAll(async () => {
         const board = await fixtureClient.person.create({
-            data: { name: 'Signing Board', email: `board-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Signing Board', email: `board-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         boardId = board.id;
         householdId = board.householdId;

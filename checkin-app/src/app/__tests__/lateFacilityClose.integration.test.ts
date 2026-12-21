@@ -47,7 +47,7 @@ describe('Late facility close (real DB)', () => {
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
         const mk = (name: string, isKeyholder: boolean) => fixtureClient.person.create({
-            data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, isKeyholder, household: { create: { name: 'Test HH' } } },
+            data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, isKeyholder, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         keyholder = await mk('Key', true);
         member = await mk('Member', false);

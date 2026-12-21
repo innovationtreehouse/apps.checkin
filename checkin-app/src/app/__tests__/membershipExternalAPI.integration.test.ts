@@ -19,6 +19,7 @@ import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // Advancing to PENDING_BG_REVIEW pings reviewers; don't hit Resend in tests.
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -90,16 +91,16 @@ describe('Membership EXTERNAL phase API', () => {
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
-        await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG } } } } } });
     }
 
     beforeAll(async () => {
         process.env.ZOHO_WEBHOOK_SECRET = SECRET;
         await wipe();
 
-        const board = await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: "Test HH" } } } });
+        const board = await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), isHouseholdLead: true, household: { create: { name: "Test HH" } } } });
         boardId = board.id;
-        const user = await fixtureClient.person.create({ data: { email: `user-${TAG}@example.com`, name: 'User', household: { create: { name: "Test HH" } } } });
+        const user = await fixtureClient.person.create({ data: { email: `user-${TAG}@example.com`, name: 'User', household: { create: { name: "Test HH", ...WITH_LEAD } } } });
         plainUserId = user.id;
 
         const a = await makeProcess(`A ${TAG}`, 'zoho-A');
@@ -114,7 +115,7 @@ describe('Membership EXTERNAL phase API', () => {
     afterAll(async () => {
         await wipe();
         // boardId/userId households
-        await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG } } } } } });
         if (prevSecret === undefined) delete process.env.ZOHO_WEBHOOK_SECRET;
         else process.env.ZOHO_WEBHOOK_SECRET = prevSecret;
         await prisma.$disconnect();
@@ -328,7 +329,7 @@ describe('Membership EXTERNAL phase — background-check step', () => {
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
-        await prisma.person.deleteMany({ where: { email: { contains: TAG2 } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG2 } } } } } });
     }
 
     beforeAll(async () => {
@@ -336,7 +337,7 @@ describe('Membership EXTERNAL phase — background-check step', () => {
         process.env.AVERITY_CONSENT_URL = AVERITY_URL;
         await wipe2();
 
-        const board = await fixtureClient.person.create({ data: { email: `board-${TAG2}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: "Test HH" } } } });
+        const board = await fixtureClient.person.create({ data: { email: `board-${TAG2}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), isHouseholdLead: true, household: { create: { name: "Test HH" } } } });
         boardId2 = board.id;
 
         // Applicant household with an in-flight process already past the contract:
@@ -354,7 +355,7 @@ describe('Membership EXTERNAL phase — background-check step', () => {
 
     afterAll(async () => {
         await wipe2();
-        await prisma.person.deleteMany({ where: { email: { contains: TAG2 } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG2 } } } } } });
         if (prevAverity === undefined) delete process.env.AVERITY_CONSENT_URL;
         else process.env.AVERITY_CONSENT_URL = prevAverity;
     });

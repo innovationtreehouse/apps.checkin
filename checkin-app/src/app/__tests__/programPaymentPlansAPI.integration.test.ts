@@ -33,6 +33,7 @@ import { REGISTRY } from '@/lib/email-templates/registry';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -71,7 +72,7 @@ describe('Program payment-plan routes', () => {
 
     beforeAll(async () => {
         const mentor = await fixtureClient.person.create({
-            data: { name: 'PP Mentor', email: `mentor-${TAG}@example.com`, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'PP Mentor', email: `mentor-${TAG}@example.com`, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT, ...WITH_LEAD } } },
         });
         mentorId = mentor.id;
         householdIds.push(mentor.householdId);
@@ -82,7 +83,7 @@ describe('Program payment-plan routes', () => {
         programId = program.id;
 
         const board = await fixtureClient.person.create({
-            data: { name: 'PP Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'PP Board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
         });
         boardId = board.id;
         householdIds.push(board.householdId);
@@ -91,7 +92,7 @@ describe('Program payment-plan routes', () => {
         // approver, and (since finance-ops excludes sysadmins) the
         // remedy when the first board member has a household conflict.
         const board2 = await fixtureClient.person.create({
-            data: { name: 'PP Board Two', email: `board2-${TAG}@example.com`, isBoardMember: true, household: { create: { name: "Test HH2", ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'PP Board Two', email: `board2-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: "Test HH2", ...WITH_EMERGENCY_CONTACT } } },
         });
         board2Id = board2.id;
         householdIds.push(board2.householdId);
@@ -131,14 +132,14 @@ describe('Program payment-plan routes', () => {
         householdIds.push(other.householdId);
 
         const noise = await fixtureClient.person.create({
-            data: { name: 'PP Noise', email: `noise-${TAG}@example.com`, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'PP Noise', email: `noise-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
         });
         noiseId = noise.id;
         householdIds.push(noise.householdId);
 
         // Household with an ACTIVE org membership, for the point-in-time snapshot tests.
         const member = await fixtureClient.person.create({
-            data: { name: 'PP Member', email: `member-${TAG}@example.com`, household: { create: { name: "Member HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'PP Member', email: `member-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Member HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } }, ...WITH_EMERGENCY_CONTACT } } },
         });
         memberId = member.id;
         householdIds.push(member.householdId);
@@ -154,7 +155,7 @@ describe('Program payment-plan routes', () => {
         await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await prisma.program.delete({ where: { id: programId } });
         await prisma.person.deleteMany({
-            where: { id: { in: [mentorId, boardId, board2Id, boardKinId, selfId, otherId, noiseId, memberId] } },
+            where: { household: { householdMembers: { some: { id: { in: [mentorId, boardId, board2Id, boardKinId, selfId, otherId, noiseId, memberId] } } } } },
         });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });

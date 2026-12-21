@@ -24,6 +24,7 @@ import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
 }));
@@ -56,11 +57,10 @@ describe('Nav todo-counts API', () => {
         // Household A: a lead with a full slate of *member-actionable* todos, plus
         // one reviewer-owned membership state that must NOT count for the member.
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: 'Lead A', dateOfBirth: new Date('1985-01-01'), phone: '555-0001', household: { create: { name: "Test HH" } } },
+            data: { email: `lead-${TAG}@example.com`, name: 'Lead A', dateOfBirth: new Date('1985-01-01'), phone: '555-0001', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         leadId = lead.id;
         householdAId = lead.householdId;
-        await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
 
         const second = await fixtureClient.person.create({
             data: { email: `member2-${TAG}@example.com`, name: 'Member A2', dateOfBirth: new Date('1987-01-01'), householdId: householdAId },
@@ -146,7 +146,7 @@ describe('Nav todo-counts API', () => {
 
         // Household B: a board member with no household todos of their own.
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board B', dateOfBirth: new Date('1980-01-01'), phone: '555-0000', isBoardMember: true, household: { create: { name: "Test HH" } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board B', dateOfBirth: new Date('1980-01-01'), phone: '555-0000', isBoardMember: true, household: { create: { name: "Test HH", ...WITH_LEAD } } },
         });
         boardId = board.id;
         householdBId = board.householdId;
@@ -160,7 +160,7 @@ describe('Nav todo-counts API', () => {
         await prisma.program.deleteMany({ where: { id: { in: [program1Id, program2Id, ledProgramId] } } });
         await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId } });
         await deleteMembershipsWithDependents(fixtureClient, { id: orgMembershipId });
-        await prisma.person.deleteMany({ where: { id: { in: [leadId, secondMemberId, boardId] } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: [leadId, secondMemberId, boardId] } } } } } });
         await prisma.household.deleteMany({ where: { id: { in: [householdAId, householdBId] } } });
         await deleteFixtureLeader(fixtureClient, programLeaderId);
     });

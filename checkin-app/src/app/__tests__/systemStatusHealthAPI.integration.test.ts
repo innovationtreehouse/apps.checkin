@@ -32,7 +32,7 @@ describe('System status health API', () => {
 
     beforeAll(async () => {
         const keyholder = await fixtureClient.person.create({
-            data: { email: `keyholder-${TAG}@example.com`, name: 'Keyholder', isKeyholder: true, household: { create: { name: "Test HH" } } },
+            data: { email: `keyholder-${TAG}@example.com`, name: 'Keyholder', isKeyholder: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         keyholderId = keyholder.id;
         householdId = keyholder.householdId;

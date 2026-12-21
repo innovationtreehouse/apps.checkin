@@ -13,6 +13,7 @@ import { getFullAttendance } from '@/lib/getFullAttendance';
 import { getServerSession } from 'next-auth/next';
 import { OPEN_VISIT_REFUSAL } from '@/lib/visitTimes';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -42,19 +43,19 @@ describe('Admin Visits API Integration Tests', () => {
         });
         
         await prisma.person.deleteMany({
-            where: { email: { contains: 'visits-api-test' } }
+            where: { household: { householdMembers: { some: { email: { contains: 'visits-api-test' } } } } }
         });
 
         // Setup mock database records
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-visits-api-test@example.com', name: 'Admin Visits Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-visits-api-test@example.com', name: 'Admin Visits Test', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
         const checkAdmin = await prisma.person.findUnique({ where: { id: testAdminId } });
         console.log("Check Admin:", checkAdmin);
 
         const user = await fixtureClient.person.create({
-            data: { email: 'user-visits-api-test@example.com', name: 'User Visits Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'user-visits-api-test@example.com', name: 'User Visits Test', household: { create: { name: "Test HH", ...WITH_LEAD } } }
         });
         testUserId = user.id;
 
@@ -77,7 +78,7 @@ describe('Admin Visits API Integration Tests', () => {
             where: { actorId: { in: [testAdminId, testUserId] } }
         });
         await prisma.person.deleteMany({
-            where: { id: { in: [testAdminId, testUserId] } }
+            where: { household: { householdMembers: { some: { id: { in: [testAdminId, testUserId] } } } } }
         });
     });
 
@@ -556,10 +557,10 @@ describe('Admin Visits API Integration Tests', () => {
         it('refreshes the live roster: a keyholder visit covering an arrival clears its no-keyholder mark', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testAdminId, isSysadmin: true } });
             const kh = await fixtureClient.person.create({
-                data: { email: 'kh-visits-api-test@example.com', name: 'KH Visits Test', isKeyholder: true, household: { create: { name: 'Test HH' } } },
+                data: { email: 'kh-visits-api-test@example.com', name: 'KH Visits Test', isKeyholder: true, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
             });
             const walkIn = await fixtureClient.person.create({
-                data: { email: 'walkin-visits-api-test@example.com', name: 'Walkin Visits Test', household: { create: { name: 'Test HH' } } },
+                data: { email: 'walkin-visits-api-test@example.com', name: 'Walkin Visits Test', isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
             });
             const arrivedAt = new Date(Date.now() - 3600000);
             await prisma.visit.create({ data: { personId: walkIn.id, arrivedAt } });

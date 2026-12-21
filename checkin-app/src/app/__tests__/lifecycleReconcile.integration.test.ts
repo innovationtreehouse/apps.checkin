@@ -73,7 +73,7 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         restoreBoardSettings = await snapshotBoardSettings();
         await prisma.boardSettings.upsert({ where: { id: 1 }, update: { sysadminEmailAddress: ADMIN_EMAIL }, create: { id: 1, sysadminEmailAddress: ADMIN_EMAIL } });
         const self = await fixtureClient.person.create({
-            data: { name: 'LCR Self', email: ADMIN_EMAIL, isSysadmin: true, household: { create: { name: 'HH' } } },
+            data: { name: 'LCR Self', email: ADMIN_EMAIL, isSysadmin: true, isHouseholdLead: true, household: { create: { name: 'HH' } } },
         });
         selfId = self.id;
         const program = await prisma.program.create({

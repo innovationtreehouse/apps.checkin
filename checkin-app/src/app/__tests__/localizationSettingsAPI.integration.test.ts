@@ -12,6 +12,7 @@ import { normalizeAuditData } from '@/lib/auditPayload';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -37,10 +38,10 @@ describe('Localization settings API', () => {
         prevSettings = existing ? { timezone: existing.timezone, locale: existing.locale } : null;
 
         adminId = (await fixtureClient.person.create({
-            data: { email: 'admin-loc-test@example.com', name: 'Loc Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
+            data: { email: 'admin-loc-test@example.com', name: 'Loc Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         })).id;
         plainId = (await fixtureClient.person.create({
-            data: { email: 'plain-loc-test@example.com', name: 'Loc Plain', household: { create: { name: "Test HH" } } },
+            data: { email: 'plain-loc-test@example.com', name: 'Loc Plain', household: { create: { name: "Test HH", ...WITH_LEAD } } },
         })).id;
     });
 
@@ -49,7 +50,7 @@ describe('Localization settings API', () => {
         const hhIds = (await prisma.person.findMany({
             where: { id: { in: [adminId, plainId] } }, select: { householdId: true },
         })).map((p) => p.householdId);
-        await prisma.person.deleteMany({ where: { id: { in: [adminId, plainId] } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: [adminId, plainId] } } } } } });
         await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
         // Restore the singleton so other suites see the original values. When NO
         // row existed before this suite (every fresh per-worker CI database),

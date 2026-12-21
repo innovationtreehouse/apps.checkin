@@ -71,7 +71,7 @@ async function setCheckPolicy() {
 async function board(): Promise<number> {
     const n = seq++;
     const p = await fixtureClient.person.create({
-        data: { email: `board-${n}-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board ${n} ${TAG}` } }, roles: { create: [{ role: 'BOARD' }] } },
+        data: { email: `board-${n}-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board ${n} ${TAG}` } }, roles: { create: [{ role: 'BOARD' }] } },
     });
     return p.id;
 }

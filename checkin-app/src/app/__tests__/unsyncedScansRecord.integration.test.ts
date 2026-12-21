@@ -34,12 +34,12 @@ describe('unsynced-scans record resolution (real DB)', () => {
 
     beforeAll(async () => {
         const keyholder = await fixtureClient.person.create({
-            data: { name: 'Record Key', email: `key-${TAG}@example.com`, isKeyholder: true, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Record Key', email: `key-${TAG}@example.com`, isKeyholder: true, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         keyholderId = keyholder.id;
         householdIds.push(keyholder.householdId);
         const member = await fixtureClient.person.create({
-            data: { name: 'Record Member', email: `member-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Record Member', email: `member-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         memberId = member.id;
         householdIds.push(member.householdId);

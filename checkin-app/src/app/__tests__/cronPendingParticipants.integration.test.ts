@@ -83,7 +83,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             // extension (src/lib/prismaEmailNormalize.ts), so every seed/assertion in
             // this file uses lowercase email strings throughout.
             const p = await fixtureClient.person.create({
-                data: { email: `${key.toLowerCase()}-pending-cron-test@example.com`, name: `${key} Pending Cron`, household: { create: { name: "Test HH" } } }
+                data: { email: `${key.toLowerCase()}-pending-cron-test@example.com`, name: `${key} Pending Cron`, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
             });
             ids[key] = p.id;
             return p.id;
@@ -186,7 +186,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             programId = program.id;
 
             const person = await fixtureClient.person.create({
-                data: { email: 'nodigest-pending-cron-nodigest-test@example.com', name: 'NoDigest Person', household: { create: { name: 'NoDigest HH' } } }
+                data: { email: 'nodigest-pending-cron-nodigest-test@example.com', name: 'NoDigest Person', isHouseholdLead: true, household: { create: { name: 'NoDigest HH' } } }
             });
             personId = person.id;
 

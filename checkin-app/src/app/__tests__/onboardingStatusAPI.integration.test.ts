@@ -11,6 +11,7 @@ import { GET } from '@/app/api/profile/onboarding-status/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -39,7 +40,7 @@ describe('Onboarding Status API Integration Tests', () => {
         const existingHouseholdIds = existingUsers.map(u => u.householdId).filter((id): id is number => id !== null);
 
         // RESTRICT: delete participants before their households
-        await prisma.person.deleteMany({ where: { id: { in: existingUserIds } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } } });
         await prisma.household.deleteMany({ where: { id: { in: existingHouseholdIds } } });
 
         const adult = await fixtureClient.person.create({
@@ -47,7 +48,7 @@ describe('Onboarding Status API Integration Tests', () => {
                 email: 'adult-onboarding-status-test@example.com',
                 name: 'Adult No Phone',
                 dateOfBirth: new Date('1990-01-01'),
-                household: { create: { name: "Test HH" } }
+                household: { create: { name: "Test HH", ...WITH_LEAD } }
             }
         });
         adultId = adult.id;
@@ -58,7 +59,7 @@ describe('Onboarding Status API Integration Tests', () => {
                 email: 'youth-onboarding-status-test@example.com',
                 name: 'Youth No Phone',
                 dateOfBirth: youthDob(),
-                household: { create: { name: "Test HH" } }
+                household: { create: { name: "Test HH", ...WITH_LEAD } }
             }
         });
         youthId = youth.id;
@@ -68,7 +69,7 @@ describe('Onboarding Status API Integration Tests', () => {
             data: {
                 email: 'nodob-onboarding-status-test@example.com',
                 name: 'No DOB No Phone',
-                household: { create: { name: "Test HH" } }
+                household: { create: { name: "Test HH", ...WITH_LEAD } }
             }
         });
         noDobId = noDob.id;
@@ -78,7 +79,7 @@ describe('Onboarding Status API Integration Tests', () => {
     afterAll(async () => {
         // RESTRICT: delete participants before their households
         await prisma.person.deleteMany({
-            where: { id: { in: [adultId, youthId, noDobId] } }
+            where: { household: { householdMembers: { some: { id: { in: [adultId, youthId, noDobId] } } } } }
         });
         await prisma.household.deleteMany({
             where: { id: { in: householdIds } }

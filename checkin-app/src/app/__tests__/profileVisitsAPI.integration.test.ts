@@ -44,7 +44,7 @@ describe('Profile Visits API Integration Tests', () => {
 
         // Setup mock database records
         const user = await fixtureClient.person.create({
-            data: { email: 'user-profile-visits-test@example.com', name: 'Profile Visits Tester', household: { create: { name: "Test HH" } } }
+            data: { email: 'user-profile-visits-test@example.com', name: 'Profile Visits Tester', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
         testHouseholdId = user.householdId;

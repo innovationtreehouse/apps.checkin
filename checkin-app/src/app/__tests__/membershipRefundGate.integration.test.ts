@@ -40,7 +40,7 @@ const orderId = (label: string) => `${TAG}-${label}-${Math.random().toString(36)
 
 async function makePerson(label: string, extra: { isBackgroundCheckReviewer?: boolean; isBoardMember?: boolean }) {
     const p = await fixtureClient.person.create({
-        data: { email: `${label}-${TAG}@example.com`, name: label, ...extra, roles: roleRows(extra), household: { create: { name: `${label} HH ${TAG}` } } },
+        data: { email: `${label}-${TAG}@example.com`, name: label, ...extra, roles: roleRows(extra), isHouseholdLead: true, household: { create: { name: `${label} HH ${TAG}` } } },
     });
     return p.id;
 }

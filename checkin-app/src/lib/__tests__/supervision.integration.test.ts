@@ -22,6 +22,7 @@ import { orgToday } from '@/lib/appSettings';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 
 /** A scan service's outcome as the kiosk receives it. */
 const wire = async (outcome: Promise<ScanOutcome>) => toResponse(await outcome, { signedRequest: true });
@@ -55,6 +56,7 @@ describe('supervising adults (integration)', () => {
                 isDeclaredAdult: true,
                 isKeyholder: opts.isKeyholder ?? false,
                 lastBackgroundCheck: opts.cleared === false ? null : CLEARED,
+                isHouseholdLead: true,
                 household: { create: { name: `${key} HH ${TAG}` } },
             },
         });
@@ -105,7 +107,7 @@ describe('supervising adults (integration)', () => {
                 name: 'fay',
                 email: `fay-${TAG}@example.com`,
                 dateOfBirth: new Date('2015-01-01'),
-                household: { create: { name: `fay HH ${TAG}` } },
+                household: { create: { name: `fay HH ${TAG}`, ...WITH_LEAD } },
             },
         });
         householdIds.push(people.fay.householdId);
@@ -160,7 +162,7 @@ describe('supervising adults (integration)', () => {
         await prisma.event.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.program.deleteMany({ where: { id: { in: programIds } } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
-        await prisma.person.deleteMany({ where: { id: { in: ids } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: ids } } } } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
         // A row this suite created must go, or its policy leaks into suites that expect none.
         if (savedSettings) {

@@ -18,6 +18,7 @@ import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -68,7 +69,7 @@ describe('Admin Households API Integration Tests', () => {
         });
         await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
-            where: { email: { contains: 'households-api-test' } }
+            where: { household: { householdMembers: { some: { email: { contains: 'households-api-test' } } } } }
         });
         await prisma.household.deleteMany({
             where: { name: { contains: 'Households API Test' } }
@@ -94,7 +95,7 @@ describe('Admin Households API Integration Tests', () => {
 
         // Setup mock database records
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-households-api-test@example.com', name: 'Admin Households Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-households-api-test@example.com', name: 'Admin Households Test', isSysadmin: true, household: { create: { name: "Test HH", ...WITH_LEAD } } }
         });
         testAdminId = admin.id;
 
@@ -149,7 +150,7 @@ describe('Admin Households API Integration Tests', () => {
         });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: [testHousehold1Id, testHousehold2Id] } });
         await prisma.person.deleteMany({
-            where: { id: { in: [testAdminId, testUserId, testLead1Id] } }
+            where: { household: { householdMembers: { some: { id: { in: [testAdminId, testUserId, testLead1Id] } } } } }
         });
         await prisma.household.deleteMany({
             where: { id: { in: [testHousehold1Id, testHousehold2Id] } }

@@ -14,6 +14,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -29,7 +30,7 @@ describe('Admin Unclaimed Households API Integration Tests', () => {
     const cleanup = async () => {
         await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
-            where: { email: { contains: 'unclaimed-api-test' } }
+            where: { household: { householdMembers: { some: { email: { contains: 'unclaimed-api-test' } } } } }
         });
         await prisma.household.deleteMany({
             where: { name: { contains: 'Unclaimed API Test' } }
@@ -40,12 +41,12 @@ describe('Admin Unclaimed Households API Integration Tests', () => {
         await cleanup();
 
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-unclaimed-api-test@example.com', name: 'Admin Unclaimed Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-unclaimed-api-test@example.com', name: 'Admin Unclaimed Test', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
 
         const user = await fixtureClient.person.create({
-            data: { email: 'user-unclaimed-api-test@example.com', name: 'User Unclaimed Test', isSysadmin: false, household: { create: { name: "Test HH" } } }
+            data: { email: 'user-unclaimed-api-test@example.com', name: 'User Unclaimed Test', isSysadmin: false, household: { create: { name: "Test HH", ...WITH_LEAD } } }
         });
         testUserId = user.id;
 

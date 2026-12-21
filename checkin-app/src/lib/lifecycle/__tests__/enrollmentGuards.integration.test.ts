@@ -55,7 +55,7 @@ describe('enrollment machine on real rows', () => {
 
     beforeAll(async () => {
         const person = await fixtureClient.person.create({
-            data: { name: 'Guard Row', email: `${TAG}@example.com`, household: { create: { name: TAG } } },
+            data: { name: 'Guard Row', email: `${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         personId = person.id;
         householdId = person.householdId;

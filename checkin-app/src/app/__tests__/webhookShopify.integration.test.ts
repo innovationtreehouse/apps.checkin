@@ -87,7 +87,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         programId = program.id;
 
         const a = await fixtureClient.person.create({
-            data: { name: 'Hook P1', email: `p1-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: 'Hook P1', email: `p1-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         p1 = a.id;
         h1 = a.householdId;
@@ -411,7 +411,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
 
         it('activates nobody and raises MIXED_HOUSEHOLDS when the order names children of two households', async () => {
             const other = await fixtureClient.person.create({
-                data: { name: 'Other HH Child', email: `other-hh-${TAG}@example.com`, household: { create: { name: 'Other HH' } } },
+                data: { name: 'Other HH Child', email: `other-hh-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Other HH' } } },
             });
             try {
                 await setPending(p1);
@@ -501,7 +501,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         // to the board before any discount is judged.
         await setPending(p1);
         const outsider = await fixtureClient.person.create({
-            data: { name: 'Settled Outsider', email: `outsider-${TAG}@example.com`, household: { create: { name: 'Settled HH' } } },
+            data: { name: 'Settled Outsider', email: `outsider-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Settled HH' } } },
         });
         try {
             await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: outsider.householdId, status: 'ACTIVE' } });
@@ -813,7 +813,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
             singlePoolProgramId = program.id;
 
             const a = await fixtureClient.person.create({
-                data: { name: 'Single Pool P1', email: `sgp1-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+                data: { name: 'Single Pool P1', email: `sgp1-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             sgp1 = a.id;
             sgh1 = a.householdId;

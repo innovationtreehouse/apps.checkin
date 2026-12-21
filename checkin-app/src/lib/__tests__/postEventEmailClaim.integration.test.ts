@@ -17,7 +17,7 @@ const sendsToLead = () => (sendEmail as jest.Mock).mock.calls.filter(([to]) => t
 
 async function createEndedEvent(data: { postEventEmailClaimedAt?: Date; postEventEmailAttempts?: number } = {}) {
     const lead = await fixtureClient.person.create({
-        data: { email: leadEmail, name: `${TAG} Lead`, household: { create: { name: `${TAG} HH` } } },
+        data: { email: leadEmail, name: `${TAG} Lead`, isHouseholdLead: true, household: { create: { name: `${TAG} HH` } } },
     });
     const program = await prisma.program.create({
         data: { appliesToYear: 2026, startAt: new Date("2026-01-01"), endAt: new Date("2026-12-31"), ...fixtureProgramName(`${TAG} Program`), leadMentorId: lead.id },

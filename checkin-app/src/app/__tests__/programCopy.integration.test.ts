@@ -42,7 +42,7 @@ describe('copying a program', () => {
 
     const adult = async (label: string, extra: { isBoardMember?: boolean; isDeclaredAdult?: boolean; dateOfBirth?: Date } = {}) => {
         const p = await fixtureClient.person.create({
-            data: { email: `${label}-${TAG}@example.com`, name: label, isDeclaredAdult: true, ...extra, household: { create: { name: `${TAG} ${label}` } } },
+            data: { email: `${label}-${TAG}@example.com`, name: label, isDeclaredAdult: true, ...extra, isHouseholdLead: true, household: { create: { name: `${TAG} ${label}` } } },
         });
         householdIds.push(p.householdId);
         return p.id;

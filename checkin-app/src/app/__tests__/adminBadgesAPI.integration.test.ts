@@ -10,6 +10,7 @@ import { GET } from '@/app/api/facility/badges/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { WITH_LEAD } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -29,17 +30,17 @@ describe('Admin Badges API Integration Tests', () => {
             }
         });
         await prisma.person.deleteMany({
-            where: { email: { contains: 'badges-api-test' } }
+            where: { household: { householdMembers: { some: { email: { contains: 'badges-api-test' } } } } }
         });
 
         // Setup mock database records
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-badges-api-test@example.com', name: 'Admin Badges Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-badges-api-test@example.com', name: 'Admin Badges Test', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
 
         const user = await fixtureClient.person.create({
-            data: { email: 'user-badges-api-test@example.com', name: 'User Badges Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'user-badges-api-test@example.com', name: 'User Badges Test', household: { create: { name: "Test HH", ...WITH_LEAD } } }
         });
         testUserId = user.id;
 
@@ -58,7 +59,7 @@ describe('Admin Badges API Integration Tests', () => {
             where: { id: testBadgeEventId }
         });
         await prisma.person.deleteMany({
-            where: { id: { in: [testAdminId, testUserId] } }
+            where: { household: { householdMembers: { some: { id: { in: [testAdminId, testUserId] } } } } }
         });
     });
 
