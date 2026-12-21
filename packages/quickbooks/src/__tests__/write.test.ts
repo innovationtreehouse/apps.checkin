@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { KindedError, kindOf } from "@checkin/component-kit";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QboRequestError, QboThrottledError, QuickBooksClient, WRITABLE_ENTITIES, appKeyOf, assertAppKey, isThrottled, qbKey, type TxnWrite, type WriteRequest } from "../client";
+import { MAX_KEY_SENT, QboRequestError, QboThrottledError, QuickBooksClient, WRITABLE_ENTITIES, appKeyOf, assertAppKey, isThrottled, qbKey, sentLength, type TxnWrite, type WriteRequest } from "../client";
 import { FaultText } from "../faultText";
 import { TRANSIENT_RETRIES, createVendor, faultTextColumn, findOrCreate, findOrCreateInKindJournal, postFailure, postFailureError, retryNextRun, type FindOrCreateRequest, type InKindJournalRequest } from "../write";
 import type { AccessTokenSource, QboDeposit } from "../types";
@@ -285,25 +285,53 @@ describe("qbKey", () => {
   // A 15-char lane: the longest LANE_PATTERN allows.
   const LANE = "abcdefghijklmno";
 
-  it("keeps a plain key up to 48 chars, and hashes one char past it", () => {
+  it("keeps a plain key up to the cap as sent, and hashes one char past it", () => {
     const longest = qbKey(LANE, "x".repeat(32));
     expect(longest).toBe(`${LANE}:${"x".repeat(32)}`);
-    expect(longest).toHaveLength(48);
-    expect(qbKey(LANE, "x".repeat(33))).toMatch(new RegExp(`^${LANE}:h:[0-9a-f]{30}$`));
+    expect(sentLength(longest)).toBe(MAX_KEY_SENT);
+    expect(qbKey(LANE, "x".repeat(33))).toMatch(new RegExp(`^${LANE}:h:[0-9a-f]{28}$`));
     expect(() => assertAppKey(longest)).not.toThrow();
-    expect(() => assertAppKey(`${longest}x`)).toThrow(/1-48 of/);
+    expect(() => assertAppKey(`${longest}x`)).toThrow(/at most 50 chars URL-encoded/);
   });
 
-  it("builds the longest hashed key at 48 chars", () => {
-    const key = qbKey(LANE, "line 7");
-    expect(key).toHaveLength(48);
-    expect(() => assertAppKey(key)).not.toThrow();
+  it("counts a colon or slash as the three chars it is sent as", () => {
+    const fits = `in-kind:${"x".repeat(MAX_KEY_SENT - 10)}`;
+    expect(sentLength(fits)).toBe(MAX_KEY_SENT);
+    expect(() => assertAppKey(fits)).not.toThrow();
+    expect(() => assertAppKey(`${fits.slice(0, -1)}/`)).toThrow(/URL-encoded/);
+    expect(() => assertAppKey("x".repeat(MAX_KEY_SENT))).not.toThrow();
+    expect(qbKey("in-kind", `receipt:${"x".repeat(MAX_KEY_SENT - 20)}`)).toMatch(/^in-kind:receipt:x+$/);
+    expect(qbKey("in-kind", `receipt:${"x".repeat(MAX_KEY_SENT - 19)}`)).toMatch(/^in-kind:h:[0-9a-f]{32}$/);
+  });
+
+  it("keeps every lane's longest key within the cap as sent", () => {
+    for (const lane of ["expense", "reimbursee", "income", "in-kind", "sandbox", "vendorcheck", "bulk-donation", LANE]) {
+      const lengths = Array.from({ length: 60 }, (_, n) => n + 1);
+      const sourceIds = ["line 7", ...lengths.flatMap((n) => ["x".repeat(n), `gid://shopify/${"9".repeat(n)}`, `receipt:${"9".repeat(n)}`])];
+      for (const sourceId of sourceIds) {
+        const key = qbKey(lane, sourceId);
+        expect(sentLength(key)).toBeLessThanOrEqual(MAX_KEY_SENT);
+        expect(() => assertAppKey(key)).not.toThrow();
+        expect(appKeyOf({ PrivateNote: `[checkin:${key}]` })).toBe(key);
+      }
+    }
+  });
+
+  it("builds the longest hashed key at the cap as sent", () => {
+    const key = qbKey("vendorcheck", "line 7");
+    expect(key).toMatch(/^vendorcheck:h:[0-9a-f]{32}$/);
+    expect(sentLength(key)).toBe(MAX_KEY_SENT);
+  });
+
+  it("still reads a 48-char key built before the cap counted encoded chars", () => {
+    const old = `bulk-donation:h:${"a".repeat(32)}`;
+    expect(appKeyOf({ PrivateNote: `memo\n[checkin:${old}]` })).toBe(old);
   });
 
   it("hashes a key that would pass the limit, deterministically", () => {
     const long = "org_cm1x2y3z4a5b6c7d8e9f0g1h2:disb_cm9z8y7x6w5v4u3t2s1r0q9p8";
     const key = qbKey("bulk-donation", long);
-    expect(key).toMatch(/^bulk-donation:h:[0-9a-f]{32}$/);
+    expect(key).toMatch(/^bulk-donation:h:[0-9a-f]{30}$/);
     expect(qbKey("bulk-donation", long)).toBe(key);
     expect(qbKey("bulk-donation", `${long}x`)).not.toBe(key);
     expect(() => assertAppKey(key)).not.toThrow();
@@ -343,7 +371,7 @@ describe("appKeyOf", () => {
     expect(appKeyOf({ PrivateNote: "[checkin:k 1]" })).toBeUndefined();
     expect(appKeyOf({ PrivateNote: "[checkin:]" })).toBeUndefined();
     expect(appKeyOf({ PrivateNote: "[ checkin:k-1]" })).toBeUndefined();
-    expect(appKeyOf({ PrivateNote: `[checkin:${"k".repeat(49)}]` })).toBeUndefined();
+    expect(appKeyOf({ PrivateNote: `[checkin:${"k".repeat(MAX_KEY_SENT + 1)}]` })).toBeUndefined();
   });
 
   it("returns two different markers space-joined, so they equal no key", () => {

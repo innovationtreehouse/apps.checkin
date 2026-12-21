@@ -1,8 +1,7 @@
 // QBO-03, 04, 05, 10 and 11: what the create-only writer relies on. Every entry is keyed
 // vendorcheck:<run>-<case>, carries [checkin-test], and stays in the sandbox: there is no delete path.
-import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { QboRequestError, appKeyOf, type TxnWrite } from "../src/client";
+import { MAX_KEY_SENT, QboRequestError, appKeyOf, sentLength, type TxnWrite } from "../src/client";
 import { TEST_NOTE_MARKER } from "../src/guard";
 import { CREATE, CREATE_JOURNAL } from "../src/internal";
 import { createVendor } from "../src/write";
@@ -32,26 +31,32 @@ describe("idempotency key", () => {
     created.push({ entity: "Deposit", id: first.Id, key });
   });
 
-  // A refused requestid creates nothing, so walking down from 48 (the longest key qbKey builds) adds one Deposit at most.
-  it("[QBO-04] the longest accepted requestid is 48 characters", async () => {
-    let longest: number | undefined;
-    for (let length = 48; length > "vendorcheck:".length + RUN.length + "-max-".length && longest === undefined; length--) {
-      const key = vendorcheckKey(RUN, "max-".padEnd(length - "vendorcheck:".length - RUN.length - 1, "x"));
-      expect(key).toHaveLength(length);
-      try {
-        const { Id } = await client[CREATE](await deposit(), key);
-        created.push({ entity: "Deposit", id: Id, key });
-        longest = length;
-      } catch (err) {
-        if (!(err instanceof QboRequestError && err.status === 400 && err.codes.includes("6000"))) throw err;
+  // A refused requestid creates nothing, so each walk down from the cap adds one Deposit at most.
+  // CREATE refuses a key past MAX_KEY_SENT, so a limit above the cap reads as the cap.
+  it("[QBO-04] a requestid of MAX_KEY_SENT URL-encoded chars is accepted with 0, 1 and 2 colons", async () => {
+    const found: string[] = [];
+    for (const prefix of [`vendorcheck-${RUN}-c0-`, `vendorcheck:${RUN}-c1-`, `vendorcheck:h:${RUN}-c2-`]) {
+      let longest: string | undefined;
+      for (let sent = MAX_KEY_SENT; sent > sentLength(prefix) && longest === undefined; sent--) {
+        const key = prefix.padEnd(prefix.length + sent - sentLength(prefix), "x");
+        try {
+          const { Id } = await client[CREATE](await deposit(), key);
+          created.push({ entity: "Deposit", id: Id, key });
+          longest = key;
+        } catch (err) {
+          if (!(err instanceof QboRequestError && err.status === 400 && err.codes.includes("6000"))) throw err;
+        }
       }
+      const colons = prefix.split(":").length - 1;
+      found.push(`${colons} colons: ${longest ? `${longest.length} raw / ${sentLength(longest)} sent` : "none"}`);
     }
-    expect(longest, `longest accepted requestid: ${longest ?? "none"} characters`).toBe(48);
+    const expected = [0, 1, 2].map((c) => `${c} colons: ${MAX_KEY_SENT - 2 * c} raw / ${MAX_KEY_SENT} sent`);
+    expect(found, `longest accepted requestid: ${found.join("; ")}`).toEqual(expected);
   });
 
-  it("[QBO-04] a 48-character hashed-form requestid, with two colons, is accepted", async () => {
-    const hex = createHash("sha256").update(`${RUN}-hashed48`).digest("hex");
-    const key = `vendorcheck:h:${hex}`.slice(0, 48);
+  it("[QBO-04] the longest key qbKey builds is accepted", async () => {
+    const key = vendorcheckKey(RUN, "hashed-".padEnd(64, "x"));
+    expect(sentLength(key)).toBe(MAX_KEY_SENT);
     const { Id } = await client[CREATE](await deposit(), key);
     expect(Id).toMatch(/^\d+$/);
     created.push({ entity: "Deposit", id: Id, key });
