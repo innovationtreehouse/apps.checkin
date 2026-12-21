@@ -4,8 +4,8 @@ import { config } from "@/lib/config";
 import { sendTemplated } from "@/lib/email-templates/send";
 import { logIntegrationError } from "@/lib/logger";
 
-/** Failed sends of one event's email before the runs give up and tell the Board. */
-export const POST_EVENT_EMAIL_MAX_ATTEMPTS = 5;
+/** Sends of one event's email, a first try and one automatic retry as for every email, before the runs give up and list it on Problems. */
+export const POST_EVENT_EMAIL_MAX_ATTEMPTS = 2;
 
 /** A claim this old belongs to a run that died mid-send; its tries end with a note, never a resend, since the email may have gone. */
 const CLAIM_STALE_AFTER_MS = 15 * 60_000;

@@ -219,7 +219,7 @@ describe("processPostEventEmails", () => {
 
         expect(sendEmail).not.toHaveBeenCalled();
         expect(prisma.event.updateMany).toHaveBeenLastCalledWith({
-            where: { id: 14, postEventEmailClaimedAt: expect.any(Date), postEventEmailAttempts: { lt: 4 } },
+            where: { id: 14, postEventEmailClaimedAt: expect.any(Date), postEventEmailAttempts: { lt: 1 } },
             data: { postEventEmailClaimedAt: null, postEventEmailAttempts: { increment: 1 } },
         });
         expect(result.emailsSent).toBe(0);
@@ -244,7 +244,7 @@ describe("processPostEventEmails", () => {
         expect(sendEmail).toHaveBeenCalled();
         expect(prisma.event.update).not.toHaveBeenCalled();
         expect(prisma.event.updateMany).toHaveBeenLastCalledWith({
-            where: { id: 13, postEventEmailClaimedAt: expect.any(Date), postEventEmailAttempts: { lt: 4 } },
+            where: { id: 13, postEventEmailClaimedAt: expect.any(Date), postEventEmailAttempts: { lt: 1 } },
             data: { postEventEmailClaimedAt: null, postEventEmailAttempts: { increment: 1 } },
         });
         expect(prisma.integrationErrorLog.create).not.toHaveBeenCalled();
@@ -277,7 +277,7 @@ describe("processPostEventEmails", () => {
             data: { postEventEmailAttempts: { increment: 1 }, postEventEmailClaimedAt: null },
         });
         expect(prisma.integrationErrorLog.create).toHaveBeenCalledWith({
-            data: { source: "post-event-email", message: expect.stringContaining("event 16) failed 5 times"), context: { eventId: 16 } },
+            data: { source: "post-event-email", message: expect.stringContaining("event 16) failed 2 times"), context: { eventId: 16 } },
         });
     });
 
@@ -298,7 +298,7 @@ describe("processPostEventEmails", () => {
         }));
         expect(prisma.event.updateMany).toHaveBeenCalledWith({
             where: { id: 17, postEventEmailClaimedAt: claimedAt },
-            data: { postEventEmailAttempts: 5, postEventEmailClaimedAt: null },
+            data: { postEventEmailAttempts: 2, postEventEmailClaimedAt: null },
         });
         expect(prisma.integrationErrorLog.create).toHaveBeenCalledWith({
             data: {
@@ -323,7 +323,7 @@ describe("processPostEventEmails", () => {
 
         expect(tx.event.updateMany).toHaveBeenCalledWith({
             where: { id: 19, postEventEmailClaimedAt: new Date(0) },
-            data: { postEventEmailAttempts: 5, postEventEmailClaimedAt: null },
+            data: { postEventEmailAttempts: 2, postEventEmailClaimedAt: null },
         });
         expect(tx.integrationErrorLog.create).toHaveBeenCalledTimes(1);
         expect(prisma.event.updateMany).not.toHaveBeenCalled();

@@ -85,7 +85,7 @@ describe("processPostEventEmails claims each event before sending", () => {
 
     it("notes a stale claim below the cap once and never resends it", async () => {
         (sendEmail as jest.Mock).mockResolvedValue(true);
-        const event = await createEndedEvent({ postEventEmailClaimedAt: new Date(Date.now() - 60 * 60 * 1000), postEventEmailAttempts: 2 });
+        const event = await createEndedEvent({ postEventEmailClaimedAt: new Date(Date.now() - 60 * 60 * 1000), postEventEmailAttempts: 1 });
 
         await processPostEventEmails({ forceImmediate: true });
         await processPostEventEmails({ forceImmediate: true });
