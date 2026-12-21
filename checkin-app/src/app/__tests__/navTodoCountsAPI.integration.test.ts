@@ -17,6 +17,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { getCronJobStatuses } from '@/lib/cronRuns';
+import { PROBLEMS_COUNT_TTL_MS } from '@/lib/problems';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
@@ -362,12 +363,20 @@ describe('Nav todo-counts API', () => {
     });
 
     it('zeroes the payment-problems count for a finance sysadmin who is not on the Board', async () => {
-        const res = await callAs({ id: leadId, householdId: householdAId, isSysadmin: true, isFinance: true });
-        expect(res.status).toBe(200);
-        const data = await res.json();
-        expect(data.admin).toBeDefined();
-        expect(data.admin.openPaymentExceptions).toBe(0);
-        expect(data.finance).toBeDefined(); // finance still gets its own queue
+        const problem = await prisma.paymentException.create({ data: { kind: 'ACTIVE_WITHOUT_PAYMENT', evidence: TAG } });
+        try {
+            const board = await (await callAs({ id: boardId, householdId: householdBId, isBoardMember: true })).json();
+            expect(board.admin.openPaymentExceptions).toBeGreaterThanOrEqual(1);
+
+            const res = await callAs({ id: leadId, householdId: householdAId, isSysadmin: true, isFinance: true });
+            expect(res.status).toBe(200);
+            const data = await res.json();
+            expect(data.admin).toBeDefined();
+            expect(data.admin.openPaymentExceptions).toBe(0);
+            expect(data.finance).toBeDefined(); // finance still gets its own queue
+        } finally {
+            await prisma.paymentException.delete({ where: { id: problem.id } });
+        }
     });
 
     it('gives the payment-plan queue to finance, not to a Board member who is not finance', async () => {
@@ -449,6 +458,48 @@ describe('Nav todo-counts API', () => {
 
             await prisma.boardSettings.update({ where: { id: 1 }, data: UNSET });
             expect(await openIssues()).toBe(allSet + 5);
+        });
+    });
+
+    describe('stuck Problems items', () => {
+        const DAY_MS = 24 * 60 * 60 * 1000;
+        // Date faked only (timers real) so Prisma's pg pool keeps working; the clock moves past the shared count's reuse window.
+        const DATE_ONLY: Parameters<typeof jest.useFakeTimers>[0] = {
+            doNotFake: [
+                'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+                'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask',
+                'requestAnimationFrame', 'cancelAnimationFrame', 'hrtime', 'performance',
+            ],
+        };
+        const flagged: number[] = [];
+
+        afterEach(async () => {
+            jest.useRealTimers();
+            await prisma.person.deleteMany({ where: { id: { in: flagged.splice(0) } } });
+        });
+
+        const stuckProblems = async (user: object) => {
+            jest.setSystemTime(Date.now() + PROBLEMS_COUNT_TTL_MS);
+            const data = await (await callAs(user)).json();
+            return data.configHealth?.stuckProblems as number | undefined;
+        };
+
+        it('counts an item stuck more than a day for the board, not one stuck an hour, and gives a non-admin no count', async () => {
+            jest.useFakeTimers({ ...DATE_ONLY, now: new Date() });
+            const board = { id: boardId, householdId: householdBId, isBoardMember: true };
+            const before = (await stuckProblems(board))!;
+
+            const flag = async (name: string, ageMs: number) => {
+                const p = await fixtureClient.person.create({
+                    data: { email: `${name}-${TAG}@example.com`, name, householdId: householdBId, emailUndeliverableAt: new Date(Date.now() - ageMs) },
+                });
+                flagged.push(p.id);
+            };
+            await flag('stuck-day', 2 * DAY_MS);
+            await flag('stuck-hour', 60 * 60 * 1000);
+
+            expect(await stuckProblems(board)).toBe(before + 1);
+            expect(await stuckProblems({ id: leadId, householdId: householdAId })).toBeUndefined();
         });
     });
 
