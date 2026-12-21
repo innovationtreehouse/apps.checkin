@@ -4,7 +4,7 @@ import OrgEventsPage from "@checkin/local-inventory/pages/orgEvents";
 import ProvisionalItemsPage from "@checkin/local-inventory/pages/provisionalItems";
 
 const NOTE =
-  "These steps failed. Each one is on the Problems list in System Status, where a sysadmin will retry or fix it.";
+  "These steps failed. Each one goes to the Problems list in System Status, where a sysadmin will retry, fix or dismiss it.";
 let data: Record<string, unknown> = {};
 
 jest.mock("@checkin/local-inventory/components/api", () => ({
