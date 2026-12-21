@@ -2,27 +2,33 @@
  * The finance mail queue behind /receipts/mail: who may list held mail and assign, release or
  * discard an item, how each action refuses, and the journeys on the held mail the receipt seed
  * puts in the queue (packages/receipt/prisma/seed.ts), found by sender. Real HTTP against the
- * running dev server. Each journey acts on its own seeded item, so their order does not matter.
+ * running dev server. Each journey acts on its own seeded item, and every refusal that reads an
+ * item uses one no journey changes, so the tests' order does not matter.
  */
-import { api, BASE, loginAs, type Session } from "./helpers";
+import { api, BASE, loginAs, readReceipt, type Session } from "./helpers";
 
 const FINANCE = "finance@example.com";
 const BOARD = "boardmember@example.com";
 const SUBMITTER = "inventory.manager@example.com";
 const MEMBER = "child.family@example.com";
+// The local seed's submitter with a verified sign-in: finance assigns mail only to such a person.
+const MAIL_SUBMITTER = "receipt.mail.submitter@example.com";
 
 const TO_ASSIGN = "seed-mail-assign@example.org";
 const TO_DISCARD = "seed-mail-discard@example.org";
-const TO_RELEASE = "seed-mail-release@example.org";
+// Deferred mail from the verified submitter, so a release makes it theirs.
+const TO_RELEASE = MAIL_SUBMITTER;
 // Never acted on, so a refusal checked against it does not depend on the journeys' order.
 const STAYS_HELD = "seed-mail-unverified@example.org";
 
 // An id no seeded or flow-made mail item reaches.
 const MISSING = 2_000_000_000;
 
-const ASSIGN_TO = { email: SUBMITTER };
+const ASSIGN_TO = { email: MAIL_SUBMITTER };
 const RELEASE = { release: true };
 const DISCARD = { reason: "Not a receipt" };
+
+interface Receipt { id: string; uploadedByUserId: number }
 
 interface MailItem {
   id: number;
@@ -48,8 +54,19 @@ const item = (sender: string): MailItem => {
   return found;
 };
 
+let mailSubmitter: Session;
+
+/** The receipt is the mail submitter's: they read it as its uploader, and it is in their own list. */
+async function expectTheirReceipt(receiptId: string) {
+  const read = await readReceipt<Receipt>(mailSubmitter, receiptId);
+  expect(read.status).toBe(200);
+  expect(read.json.uploadedByUserId).toBe(mailSubmitter.personaId);
+  expect((await api<Receipt[]>(mailSubmitter, "/api/receipts/mine")).json.map((r) => r.id)).toContain(receiptId);
+}
+
 beforeAll(async () => {
   finance = await loginAs(FINANCE);
+  mailSubmitter = await loginAs(MAIL_SUBMITTER);
   seeded = new Map((await held(finance)).map((i) => [i.senderAddress, i]));
 });
 
@@ -120,7 +137,16 @@ describe("assign", () => {
     expect((await assign(finance, item(STAYS_HELD).id, { email: SUBMITTER, remember: true })).status).toBe(409);
   });
 
-  it.todo("assigns a held item to a submitter, who then has its receipt, and the item leaves the queue");
+  it("assigns a held item to a submitter, who then has its receipt, and the item leaves the queue", async () => {
+    const { id } = item(TO_ASSIGN);
+    const res = await assign<MailItem>(finance, id, ASSIGN_TO);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ id, status: "assigned" });
+    expect(res.json.receiptId).toEqual(expect.any(String));
+    await expectTheirReceipt(res.json.receiptId!);
+    expect((await held(finance)).some((i) => i.id === id)).toBe(false);
+    expect((await assign(finance, id, ASSIGN_TO)).status).toBe(404);
+  });
 });
 
 describe("release", () => {
@@ -140,7 +166,16 @@ describe("release", () => {
     expect((await held(finance)).find((i) => i.id === item(STAYS_HELD).id)).toMatchObject({ status: "held" });
   });
 
-  it.todo("releases a deferred item as its sender's receipt, and the item leaves the queue");
+  it("releases a deferred item as its sender's receipt, and the item leaves the queue", async () => {
+    const { id } = item(TO_RELEASE);
+    const res = await assign<MailItem>(finance, id, RELEASE);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ id, status: "assigned" });
+    expect(res.json.receiptId).toEqual(expect.any(String));
+    await expectTheirReceipt(res.json.receiptId!);
+    expect((await held(finance)).some((i) => i.id === id)).toBe(false);
+    expect((await assign(finance, id, RELEASE)).status).toBe(404);
+  });
 });
 
 describe("discard", () => {

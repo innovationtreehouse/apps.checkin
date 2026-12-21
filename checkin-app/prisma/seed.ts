@@ -2,7 +2,7 @@ import { PrismaClient } from '../src/generated/prisma/client'
 import { Pool } from 'pg'
 import { PrismaPg } from '@prisma/adapter-pg'
 import * as dotenv from 'dotenv'
-import { seedBaseline } from '../src/lib/dev/seed-helpers'
+import { seedBaseline, seedReceiptMailSubmitter } from '../src/lib/dev/seed-helpers'
 import { registerRootClient } from '../src/lib/db-client'
 import { asFixtureClient } from '../src/lib/dev/fixtureClient'
 import { seedLibraries } from '../src/lib/dev/seedLibraries'
@@ -22,6 +22,7 @@ async function main() {
     await seedBaseline(prisma)
     // The library seeds write fixture rows, so only a local instance seeds them from here.
     if (process.env.CHECKIN_ENV !== 'local') return
+    await seedReceiptMailSubmitter(prisma)
     bindLibraryRuntimes()
     await seedExpenseThresholds(prisma)
     const missing = await seedLibraries(prisma)

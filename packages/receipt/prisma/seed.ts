@@ -1,6 +1,6 @@
 /**
- * Receipt dev/flow seed: mail items in finance's queue, for the mail page and its flow test.
- * Each item is found by its sender address. Idempotent, so a re-run is safe.
+ * Receipt dev/flow seed: mail items in finance's queue, for the mail page and its flow test
+ * (checkin-app/flow-tests/receipt-mail.flow.test.ts), which finds each by its sender address. Idempotent, so a re-run is safe.
  *
  * Each item's file goes where checkin's local file store reads it: the temp-dir store in
  * checkin-app/src/lib/receipt/fileStore.ts, which keeps an object at <tmpdir>/checkin-receipt-files/<key>.
@@ -35,8 +35,9 @@ const SEED_MAIL_ITEMS: SeedMailItem[] = [
   { sender: "seed-mail-discard@example.org", status: ReceiptMailItemStatus.held, holdReason: "not_a_submitter", dmarcVerdict: "pass" },
   // Held from a sender who failed the sender check; no journey acts on it, so it stays held.
   { sender: "seed-mail-unverified@example.org", status: ReceiptMailItemStatus.held, holdReason: "unverified_sender", dmarcVerdict: "fail" },
-  // Put off by its sender's daily limit: finance releases it as theirs.
-  { sender: "seed-mail-release@example.org", status: ReceiptMailItemStatus.deferred, holdReason: "not_a_submitter", dmarcVerdict: "pass" },
+  // Put off by its sender's daily limit: finance releases it as theirs. The sender is checkin's
+  // local seed persona with a verified sign-in (seedReceiptMailSubmitter in its seed-helpers.ts).
+  { sender: "receipt.mail.submitter@example.com", status: ReceiptMailItemStatus.deferred, holdReason: "not_a_submitter", dmarcVerdict: "pass" },
 ];
 
 async function main(): Promise<void> {
@@ -50,7 +51,7 @@ async function main(): Promise<void> {
   const now = new Date();
 
   for (const item of SEED_MAIL_ITEMS) {
-    const name = item.sender.split("@")[0];
+    const name = item.sender.split("@")[0].replaceAll(".", "-");
     const bytes = Buffer.from(`TEST-Seed Hardware\nReceipt for ${name}\nWidget 1 x 10.00\nTotal 10.00\n`);
     const attachmentHash = createHash("sha256").update(bytes).digest("hex");
     const gmailMessageId = `seed-${name}`;
