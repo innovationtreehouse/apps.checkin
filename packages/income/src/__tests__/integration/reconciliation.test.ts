@@ -653,7 +653,9 @@ describeDb("seedIncomeDev", () => {
     expect(rows[5]).toMatchObject({ payoutNetCents: 27500, reason: expect.any(String), resolvedAt: expect.any(Date) });
     const run = rows[0].payoutGid.slice(-3);
     expect(rows.map((r) => r.payoutGid)).toEqual([1, 2, 3, 4, 5, 6].map((n) => `gid://shopify/ShopifyPaymentsPayout/s${n}${run}`));
-    expect(rows.map((r) => rowKey(r))).toEqual(rows.map((r) => `income:${r.payoutGid}`));
+    const keys = rows.map((r) => rowKey(r));
+    for (const key of keys) expect(key).toMatch(/^income:h:[0-9a-f]{32}$/);
+    expect(new Set(keys).size).toBe(rows.length);
   });
 
   it("gives the payouts a new suffix once the old rows are gone", async () => {

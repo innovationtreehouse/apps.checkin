@@ -200,31 +200,37 @@ export type TxnWrite =
 
 export type WriteRequest = TxnWrite | { entity: "Vendor"; fields: VendorFields };
 
-// 48 is the longest `requestid` QBO accepted in the live probe (writes.qbo-live.ts, QBO-04).
-const KEY_PATTERN = /^[A-Za-z0-9._:/-]{1,48}$/;
-const KEY_MARKER = /\[checkin:([A-Za-z0-9._:/-]{1,48})\]/;
+// The longest `requestid`, counted as sent: URL-encoded, so `:` and `/` count 3 each. Hypothesis
+// (QBO-04): QBO limits the encoded value. 50 sent is the longest accepted so far (48 raw, one `:`);
+// 52 sent (48 raw, two `:`) was refused. The live probe measures each form up to this cap.
+export const MAX_KEY_SENT = 50;
+export const sentLength = (key: string) => encodeURIComponent(key).length;
+const KEY_CHARS = "[A-Za-z0-9._:/-]";
+const KEY_PATTERN = new RegExp(`^${KEY_CHARS}+$`);
+const isAppKey = (key: string) => KEY_PATTERN.test(key) && sentLength(key) <= MAX_KEY_SENT;
+const KEY_MARKER = new RegExp(`\\[checkin:(${KEY_CHARS}{1,${MAX_KEY_SENT}})\\]`);
 const KEY_MARKERS = new RegExp(KEY_MARKER.source, "g");
 const MAX_PRIVATE_NOTE = 4000;
 
 const LANE_PATTERN = /^[a-z][a-z0-9-]{0,14}$/;
-// 128 bits of sha256 where the lane leaves room, else what fits in 48: 120 bits for a 15-char lane.
-const hashHexChars = (lane: string) => Math.min(32, 48 - `${lane}:h:`.length);
+// 128 bits of sha256 where the lane leaves room, else what fits the cap: 112 bits for a 15-char lane.
+const hashHexChars = (lane: string) => Math.min(32, MAX_KEY_SENT - sentLength(`${lane}:h:`));
 
 /**
- * The only way a lane builds its idempotency key: `<lane>:<sourceId>` when it fits KEY_PATTERN,
+ * The only way a lane builds its idempotency key: `<lane>:<sourceId>` when it is an app key,
  * else `<lane>:h:<sha256 hex>` of it. Deterministic, so a retry sends the same key.
  */
 export function qbKey(lane: string, sourceId: string): string {
   if (!LANE_PATTERN.test(lane)) throw new Error(`QBO key lane must match ${LANE_PATTERN}, got "${lane}"`);
   if (!sourceId) throw new Error("QBO key sourceId must not be empty");
   const plain = `${lane}:${sourceId}`;
-  if (KEY_PATTERN.test(plain)) return plain;
+  if (isAppKey(plain)) return plain;
   return `${lane}:h:${createHash("sha256").update(plain).digest("hex").slice(0, hashHexChars(lane))}`;
 }
 
 /** The caller's idempotency key (from qbKey), sent as QBO `requestid` and written into a created transaction's PrivateNote. */
 export function assertAppKey(key: string): void {
-  if (!KEY_PATTERN.test(key)) throw new Error(`QBO app key must be 1-48 of [A-Za-z0-9._:/-], got "${key}"`);
+  if (!isAppKey(key)) throw new Error(`QBO app key must be ${KEY_CHARS}, at most ${MAX_KEY_SENT} chars URL-encoded, got "${key}"`);
 }
 
 /**
