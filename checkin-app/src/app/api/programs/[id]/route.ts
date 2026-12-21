@@ -16,7 +16,7 @@ import { DEADLINE_ACKNOWLEDGEMENT_CODE } from "@/lib/programs/reservationRules";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
 import { calculateAge } from "@/lib/time";
-import { lacksCurrentCheck } from "@/lib/membership/positionCheck";
+import { peopleLackingCurrentCheck } from "@/lib/membership/positionCheck";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 // ORDER MATTERS: this export sits ABOVE getProgram so the routeAuthDrift
@@ -308,7 +308,8 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
 async function staffCheckEntries(programId: number, volunteers: readonly { personId: number }[], today: Date): Promise<StaffCheck[]> {
     const administrators = await prisma.programAdministrator.findMany({ where: { programId }, select: { personId: true } });
     const staff = [...new Set([...volunteers, ...administrators].map(s => s.personId))];
-    return Promise.all(staff.map(async personId => ({ personId, programId, bgCheckLapsed: await lacksCurrentCheck(prisma, personId, today) })));
+    const lapsed = await peopleLackingCurrentCheck(prisma, staff, today);
+    return staff.map(personId => ({ personId, programId, bgCheckLapsed: lapsed.has(personId) }));
 }
 
 // The lead mentor, a sysadmin or a board member edits the program; lib/programs/update.ts gates each field.

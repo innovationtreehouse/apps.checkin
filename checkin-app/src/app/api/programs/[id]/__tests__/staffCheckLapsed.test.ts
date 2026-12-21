@@ -6,17 +6,18 @@
  */
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
-import { lacksCurrentCheck } from "@/lib/membership/positionCheck";
+import { peopleLackingCurrentCheck } from "@/lib/membership/positionCheck";
 import { GET } from "@/app/api/programs/[id]/route";
 
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
-        program: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
+        program: { findUnique: jest.fn(), findMany: jest.fn() },
         programVolunteer: { findMany: jest.fn().mockResolvedValue([]) },
         programAdministrator: { findMany: jest.fn() },
         programParticipant: { findMany: jest.fn().mockResolvedValue([]) },
         person: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn(), findUnique: jest.fn() },
+        event: { findMany: jest.fn().mockResolvedValue([]) },
     },
 }));
 jest.mock("@/lib/orgMembership", () => ({
@@ -25,7 +26,7 @@ jest.mock("@/lib/orgMembership", () => ({
     isMembershipFeeSettledThrough: jest.fn(async () => false),
     programCoverageDate: jest.fn(async () => new Date("2026-12-31T00:00:00Z")),
 }));
-jest.mock("@/lib/membership/positionCheck", () => ({ lacksCurrentCheck: jest.fn() }));
+jest.mock("@/lib/membership/positionCheck", () => ({ peopleLackingCurrentCheck: jest.fn() }));
 
 const PROGRAM_ID = 100;
 const LEAD_ID = 10;
@@ -55,15 +56,17 @@ const program = {
 
 const ROLES = { isSysadmin: false, isBoardMember: false, isKeyholder: false, isFinance: false };
 const session = getServerSession as jest.Mock;
-const db = prisma as unknown as { program: { findUnique: jest.Mock }; programAdministrator: { findMany: jest.Mock } };
+const db = prisma as unknown as { program: { findUnique: jest.Mock; findMany: jest.Mock }; programAdministrator: { findMany: jest.Mock } };
 
 beforeEach(() => {
     jest.clearAllMocks();
     db.program.findUnique.mockResolvedValue(program);
+    db.program.findMany.mockImplementation(async ({ where }: { where: { leadMentorId: number } }) =>
+        where.leadMentorId === LEAD_ID ? [{ id: PROGRAM_ID, participants: [] }] : []);
     // The run's administrators; asked about the caller alone, the caller administers nothing.
     db.programAdministrator.findMany.mockImplementation(async ({ where }: { where: { personId?: number } }) =>
         where.personId === undefined ? [{ personId: LAPSED_ADMINISTRATOR }] : []);
-    (lacksCurrentCheck as jest.Mock).mockImplementation(async (_db: unknown, personId: number) => LAPSED.has(personId));
+    (peopleLackingCurrentCheck as jest.Mock).mockImplementation(async (_db: unknown, ids: number[]) => new Set(ids.filter(id => LAPSED.has(id))));
 });
 
 async function staffChecks(): Promise<{ personId: number; bgCheckLapsed: boolean }[]> {
@@ -92,7 +95,7 @@ it("tells nobody about a finished run's staff, and checks nobody", async () => {
     db.program.findUnique.mockResolvedValue({ ...program, phase: "FINISHED" });
     session.mockResolvedValue({ user: { ...ROLES, id: LEAD_ID, householdId: 9 } });
     expect(await staffChecks()).toEqual([]);
-    expect(lacksCurrentCheck).not.toHaveBeenCalled();
+    expect(peopleLackingCurrentCheck).not.toHaveBeenCalled();
 });
 
 it("tells Finance nothing, though it reads the whole roster", async () => {
@@ -103,5 +106,5 @@ it("tells Finance nothing, though it reads the whole roster", async () => {
 it("tells an anonymous caller nothing and checks nobody", async () => {
     session.mockResolvedValue(null);
     expect(await staffChecks()).toEqual([]);
-    expect(lacksCurrentCheck).not.toHaveBeenCalled();
+    expect(peopleLackingCurrentCheck).not.toHaveBeenCalled();
 });
