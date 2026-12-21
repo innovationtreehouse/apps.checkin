@@ -283,8 +283,9 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
       // Red alert: things broken about the deployment itself — failing system-config
       // checks (env-var/deploy gaps, e.g. Zoho e-sign unconfigured), cron sweeps
       // that stopped running OR stopped working, and Problems list items stuck more
-      // than a day (the live integration rows on System Status do not count). Distinct from the
-      // green/gray queue badges — this is "infra broken," not "you have a task."
+      // than a day or in a library that could not be read (the live integration rows
+      // on System Status do not count). Distinct from the green/gray queue badges —
+      // this is "infra broken," not "you have a task."
       // Admins + board only (the counts are absent from the payload for everyone else).
       //
       // ONE pill, not several: each part means "go look at System Status", they land on
@@ -302,7 +303,7 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
       const parts = [
         ...(config > 0 ? [`${config} config ${config === 1 ? 'issue' : 'issues'}`] : []),
         ...(cron > 0 ? [`${cron} cron job${plural(cron, '', 's')} unhealthy`] : []),
-        ...(problems > 0 ? [`${problems} problem${plural(problems, '', 's')} stuck over a day`] : []),
+        ...(problems > 0 ? [`${problems} problem${plural(problems, '', 's')} stuck over a day or unread`] : []),
       ];
       return [{ count: n, color: 'red', label: parts.join(', ') }];
     }

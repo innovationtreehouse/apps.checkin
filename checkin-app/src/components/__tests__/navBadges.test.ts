@@ -423,11 +423,11 @@ describe('system-status infra-health badge', () => {
     expect(badges).toEqual([{ count: 5, color: 'red', label: '2 config issues, 3 cron jobs unhealthy' }]);
   });
 
-  it('adds Problems stuck over a day to the same pill, itemized', () => {
+  it('adds Problems stuck over a day or unread to the same pill, itemized', () => {
     expect(navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 0, unhealthyCronJobs: 0, stuckProblems: 1 } }))
-      .toEqual([{ count: 1, color: 'red', label: '1 problem stuck over a day' }]);
+      .toEqual([{ count: 1, color: 'red', label: '1 problem stuck over a day or unread' }]);
     expect(navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 1, unhealthyCronJobs: 2, stuckProblems: 4 } }))
-      .toEqual([{ count: 7, color: 'red', label: '1 config issue, 2 cron jobs unhealthy, 4 problems stuck over a day' }]);
+      .toEqual([{ count: 7, color: 'red', label: '1 config issue, 2 cron jobs unhealthy, 4 problems stuck over a day or unread' }]);
   });
 });
 

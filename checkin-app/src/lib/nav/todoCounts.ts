@@ -117,8 +117,8 @@ export type TodoCounts = {
     // Both mean "go look at Scheduled Jobs"; the panel says which. Computed here
     // rather than in getConfigHealth() because it needs a DB read and that function
     // is deliberately synchronous. See lib/cronRuns.ts.
-    // `stuckProblems` = Problems list items stuck more than a day, undismissed
-    // (countProblems in lib/problems.ts).
+    // `stuckProblems` = Problems list items stuck more than a day, undismissed, plus
+    // one per library whose items could not be read (countProblems in lib/problems.ts).
     configHealth?: { openIssues: number; unhealthyCronJobs: number; stuckProblems: number };
     // Background-check reviewer surface (reviewers + board, per-viewer). `canActOn`
     // = applications this reviewer may attest now (green). `approvedAwaitingSecond`

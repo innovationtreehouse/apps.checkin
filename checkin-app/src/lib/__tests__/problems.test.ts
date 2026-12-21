@@ -722,6 +722,66 @@ describe("countProblems", () => {
         at += PROBLEMS_COUNT_TTL_MS;
     });
 
+    it("counts one for each library whose items cannot be read", async () => {
+        const now = later();
+        jest.spyOn(console, "error").mockImplementation(() => {});
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt: ago(now, 48) }]);
+        gifts.stuckItems.mockRejectedValue(new Error("db down"));
+        income.stuckItems.mockRejectedValue(new Error("db down"));
+
+        expect(await countProblems(now)).toBe(3);
+    });
+
+    it("reads no count lines", async () => {
+        const now = later();
+
+        expect(await countProblems(now)).toBe(0);
+        expect(receipt.stuckItems).toHaveBeenCalled();
+        expect(receipt.problemNotices).not.toHaveBeenCalled();
+        expect(mapping.problemNotices).not.toHaveBeenCalled();
+        expect(countEmailFailures).not.toHaveBeenCalled();
+        expect(scheduledReadState).not.toHaveBeenCalled();
+        expect(cronScheduleProblems).not.toHaveBeenCalled();
+    });
+
+    it("reads again after a retry inside the cache window", async () => {
+        const now = later();
+        const failedAt = ago(now, 48);
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt }]);
+        expect(await countProblems(now)).toBe(1);
+
+        expense.retryStuckItem.mockImplementationOnce(async () => expense.stuckItems.mockResolvedValue([]));
+        await retryProblem({ library: "expense", step: "QuickBooks posting", id: "e1" }, { userId: 5, username: "admin" });
+
+        expect(await countProblems(new Date(now.getTime() + 1))).toBe(0);
+        at += PROBLEMS_COUNT_TTL_MS;
+    });
+
+    it("reads again after a failed retry inside the cache window", async () => {
+        const now = later();
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt: ago(now, 48) }]);
+        expect(await countProblems(now)).toBe(1);
+
+        expense.retryStuckItem.mockRejectedValueOnce(new Error("still failing"));
+        await expect(retryProblem({ library: "expense", step: "QuickBooks posting", id: "e1" }, { userId: 5, username: "admin" })).rejects.toThrow("still failing");
+
+        expect(await countProblems(new Date(now.getTime() + 1))).toBe(1);
+        expect(expense.stuckItems).toHaveBeenCalledTimes(2);
+        at += PROBLEMS_COUNT_TTL_MS;
+    });
+
+    it("reads again after a dismissal inside the cache window", async () => {
+        const now = later();
+        const failedAt = ago(now, 48);
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt }]);
+        expect(await countProblems(now)).toBe(1);
+
+        await dismissProblem({ library: "expense", step: "QuickBooks posting", id: "e1" }, { userId: 5 }, "posted by hand");
+
+        expect(await countProblems(new Date(now.getTime() + 1))).toBe(0);
+        at += PROBLEMS_COUNT_TTL_MS;
+    });
+
     it("does not keep a failed read", async () => {
         const now = later();
         findDismissals.mockRejectedValueOnce(new Error("db down"));
