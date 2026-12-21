@@ -7,6 +7,7 @@
  * The integration template runs with the trigger off for fixtures; this suite turns it on.
  */
 import { Client } from 'pg';
+import { waitersBehind } from '@checkin/pg-test-harness/lockGate';
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import prisma from '@/lib/prisma';
@@ -171,6 +172,28 @@ describe('the database refuses, at commit, a household with members but no lead'
         const err = await commitRaw(`INSERT INTO "Person" (name, "householdId") VALUES ('Orphan ${TAG}', ${id})`);
         expect(err?.code).toBe('23514');
         expect(await prisma.person.count({ where: { householdId: id } })).toBe(0);
+    });
+
+    it('two commits that each demote one of two leads take the household lock in turn, and the second fails', async () => {
+        const { id, people: [a, b] } = await household([{ lead: true }, { lead: true }, { lead: false }]);
+        const holder = new Client({ connectionString: process.env.DATABASE_URL });
+        await holder.connect();
+        try {
+            await holder.query('BEGIN');
+            await holder.query(`SELECT id FROM "Household" WHERE id = ${id} FOR UPDATE`);
+            const { rows: [{ pid }] } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+            const commits = Promise.all([
+                commitRaw(`UPDATE "Person" SET "isHouseholdLead" = false WHERE id = ${a.id}`),
+                commitRaw(`UPDATE "Person" SET "isHouseholdLead" = false WHERE id = ${b.id}`),
+            ]);
+            await waitersBehind(prisma, pid, 2);
+            await holder.query('ROLLBACK');
+            const errors = await commits;
+            expect(errors.map((e) => e?.code ?? null).sort()).toEqual(['23514', null]);
+        } finally {
+            await holder.end();
+        }
+        expect(await leadIds(id)).toHaveLength(1);
     });
 
     it('demoting a lead and naming the next one in the same transaction commits', async () => {
