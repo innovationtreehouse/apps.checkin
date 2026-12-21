@@ -6,6 +6,7 @@ import { Anchor, Badge, Button, Card, Center, Code, Group, List, Loader, Stack, 
 import type { ConfigCheck } from "@/lib/configHealth";
 import { LoadError, showError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
+import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { dismissLabels, DISMISS_NOTE_MAX, unreadLine } from "@/lib/problemsLines";
 import { mayRetry } from "@/lib/problemsRetryRoles";
 
@@ -201,6 +202,7 @@ export function ProblemsBox() {
     setRetried({ summary: `${ok} of ${items.length} retried;${dismissedPart} ${stillStuck} still stuck.`, dismissed });
     setRetrying(null);
     await load();
+    notifyNavRefresh();
   };
 
   const dismiss = async (i: StuckItem, note: string) => {
@@ -217,6 +219,7 @@ export function ProblemsBox() {
     setDismissing(null);
     setNoting(null);
     await load();
+    notifyNavRefresh();
   };
 
   const busy = retrying !== null || dismissing !== null;
