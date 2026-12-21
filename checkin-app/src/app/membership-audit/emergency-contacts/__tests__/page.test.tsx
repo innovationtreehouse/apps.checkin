@@ -9,7 +9,7 @@ describe("membership-audit/emergency-contacts page", () => {
     mockFetchJson({ "/api/membership-audit/households-missing-contact": { households: [] } });
     renderWithProviders(<MissingEmergencyContactsPage />);
 
-    expect(await screen.findByText(/Every active household has a valid emergency contact/)).toBeInTheDocument();
+    expect(await screen.findByText(/Every active household and every household with an application open has a valid emergency contact/)).toBeInTheDocument();
   });
 
   it("shows the failure, not the all-clear, when the load fails", async () => {

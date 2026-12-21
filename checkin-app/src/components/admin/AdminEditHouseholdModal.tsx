@@ -66,9 +66,7 @@ export function isFormDirty(a: FormState, b: FormState): boolean {
  * Admin/board editor for a household's own info. Denser than the member-facing
  * `/my-household` editor and reachable from any admin surface that has a household id.
  *
- * Saving is intentionally two-step: the form gates behind an "are you using admin
- * powers" confirmation dialog — not a data-confirmation, but an acknowledgement
- * that you're editing a household you don't belong to (the edit is also audited).
+ * An alert above the save button says the edit uses admin privileges and is audited.
  */
 export function AdminEditHouseholdModal({
   householdId,
@@ -335,8 +333,8 @@ export function AdminEditHouseholdModal({
             </Stack>
 
             <Alert color="orange" mt="md">
-              You&apos;re editing <strong>{displayName}</strong>, a household you&apos;re not in. This
-              uses your administrative privileges and is recorded in the audit log.
+              You&apos;re editing <strong>{displayName}</strong> as an admin. This uses your
+              administrative privileges and is recorded in the audit log.
             </Alert>
             <Group justify="flex-end">
               <Button variant="default" onClick={requestClose} disabled={saving}>
