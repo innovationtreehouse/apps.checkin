@@ -71,7 +71,7 @@ describe("People page: No age on file", () => {
         expect(screen.queryByText("Ann A")).not.toBeInTheDocument();
 
         fireEvent.click(within(row("Bob B")).getByRole("button", { name: "Details" }));
-        fireEvent.click(await screen.findByLabelText("Adult (25 or older)"));
+        fireEvent.click(await screen.findByRole("switch", { name: /Adult \(25 or older\)/ }));
         fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
 
         await waitFor(() => expect(screen.queryByText("Bob B")).not.toBeInTheDocument());
