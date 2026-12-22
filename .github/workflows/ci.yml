@@ -189,9 +189,9 @@ jobs:
             echo "No packages/** or *-function/** change — skipping the Vitest tier."
             echo "packages=false" >> "$GITHUB_OUTPUT"
           fi
-          # The scripts' checks (dump-task-logs.sh, smoke-live-app.sh, test-affected.mjs,
-          # check-release-drops.mjs) run when a script, its test, or this workflow changes.
-          if grep -qE '^(scripts/(test-)?(dump-task-logs|smoke-live-app)\.sh|scripts/test-affected\.mjs|scripts/test-test-affected\.sh|scripts/check-release-drops\.mjs|scripts/test-check-release-drops\.sh|\.github/workflows/ci\.yml)$' <<<"$changed"; then
+          # The scripts' checks (dump-task-logs.sh, smoke-live-app.sh, run-ecs-task.sh,
+          # test-affected.mjs, check-release-drops.mjs) run when a script, its test, or this workflow changes.
+          if grep -qE '^(scripts/(test-)?(dump-task-logs|smoke-live-app|run-ecs-task)\.sh|scripts/test-affected\.mjs|scripts/test-test-affected\.sh|scripts/check-release-drops\.mjs|scripts/test-check-release-drops\.sh|\.github/workflows/ci\.yml)$' <<<"$changed"; then
             echo "A deploy script (or this workflow) changed — running the script checks."
             echo "scripts=true" >> "$GITHUB_OUTPUT"
           else
@@ -945,6 +945,12 @@ jobs:
       - name: Run dump-task-logs check
         if: needs.changes.outputs.scripts == 'true'
         run: bash scripts/test-dump-task-logs.sh
+
+      - name: Run run-ecs-task check
+        if: needs.changes.outputs.scripts == 'true'
+        run: |
+          shellcheck scripts/run-ecs-task.sh scripts/test-run-ecs-task.sh
+          bash scripts/test-run-ecs-task.sh
 
       - name: Run smoke-live-app check
         if: needs.changes.outputs.scripts == 'true'

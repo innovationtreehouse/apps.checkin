@@ -258,6 +258,23 @@ jobs:
           docker push "$IMAGE"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
 
+      # The deployed commit can be older than this workflow file, so the ECS task
+      # script comes from the workflow's own commit. It is moved out of the
+      # workspace to keep the deployed checkout clean.
+      - name: Checkout this workflow's scripts
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow-scripts
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Move the scripts out of the workspace
+        run: |
+          set -euo pipefail
+          mv .workflow-scripts/scripts "$RUNNER_TEMP/workflow-scripts"
+          rm -rf .workflow-scripts
+
       - name: Run staging DB copy
         id: copy
         env:
@@ -275,12 +292,6 @@ jobs:
           CLASSIFICATIONS_SOURCE: https://raw.githubusercontent.com/innovationtreehouse/apps.checkin/${{ needs.vars.outputs.sha }}/checkin-app/src/security/generated/classifications.ts
         run: |
           set -euo pipefail
-          # Reuse the app service's own network config (subnets / SG / public
-          # IP), same as the migrate steps in deploy-dev.yml.
-          NETWORK_CONFIG=$(aws ecs describe-services \
-            --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
-            --query 'services[0].networkConfiguration' --output json)
-
           cat > "$RUNNER_TEMP/copy-overrides.json" <<EOF
           {
             "containerOverrides": [{
@@ -300,36 +311,21 @@ jobs:
           # entrypoint belongs to the infra repo, so — unlike the migrate
           # step, whose command this workflow owns and can retry internally —
           # the retry has to wrap the whole run-task/wait/check-exit sequence.
-          EXIT_CODE=1
           for attempt in 1 2 3 4 5; do
-            TASK_ARN=$(aws ecs run-task \
-              --cluster "$ECS_CLUSTER" \
-              --task-definition "$COPY_TASK_FAMILY" \
-              --capacity-provider-strategy capacityProvider=FARGATE_SPOT,weight=1 \
-              --network-configuration "$NETWORK_CONFIG" \
-              --overrides "file://$RUNNER_TEMP/copy-overrides.json" \
-              --query 'tasks[0].taskArn' --output text)
-            echo "Copy task (attempt $attempt): $TASK_ARN"
-
-            aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
-
-            # One call: exit code + stoppedReason (why ECS stopped it when the
-            # container never ran).
-            read -r EXIT_CODE STOP_REASON < <(aws ecs describe-tasks \
-              --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
-              --query 'tasks[0].[containers[0].exitCode, stoppedReason]' --output text)
-            echo "Copy task exit code: $EXIT_CODE"
-
+            EXIT_CODE=0
             # Pointer only: this task streams prod rows, and psql errors echo
             # them; Actions logs on this public repo are world-readable.
-            TASK_ID="${TASK_ARN##*/}"
-            ./scripts/dump-task-logs.sh --pointer-only "/ecs/$COPY_TASK_FAMILY" "ecs/checkin-stg-copy/$TASK_ID"
+            ECS_SPOT=1 LOG_POINTER_ONLY=1 "$RUNNER_TEMP/workflow-scripts/run-ecs-task.sh" \
+              "$COPY_TASK_FAMILY" "$RUNNER_TEMP/copy-overrides.json" "Copy task (attempt $attempt)" || EXIT_CODE=$?
 
             # Retry only what a retry can clear. The entrypoint runs under
             # `set -e`, so a failing psql IS the container's exit status:
             #   2        connection went bad — the Aurora auto-pause resume this
             #            loop exists for.
-            #   None     no exit code reported: placement or image-pull failure.
+            #   125      no exit code reported: placement failure.
+            #   124      the task may still be running; a retry would start a
+            #            second copy beside it.
+            #   126      image-pull failure: deterministic, a retry only hides it.
             #   1 / 3    deterministic. 3 is a SQL error under ON_ERROR_STOP; 1 is
             #            the entrypoint's own FATAL asserts (STG_DB outside the
             #            checkin_stg* namespace, target database missing,
@@ -337,17 +333,12 @@ jobs:
             #            them exactly, so a retry only burns an attempt.
             case "$EXIT_CODE" in
               0) break ;;
-              2 | None | null | "")
-                # An image-pull failure is deterministic; retrying only hides it.
-                if [[ "$STOP_REASON" == *CannotPullContainerError* ]]; then
-                  echo "::error::Copy task could not pull its image — not retrying. $STOP_REASON"
-                  break
-                fi
+              2 | 125)
                 echo "Copy task exit $EXIT_CODE — connection/placement failure (Aurora may be resuming); retrying in 20s"
                 sleep 20
                 ;;
               *)
-                echo "Copy task exit $EXIT_CODE is deterministic — not retrying."
+                echo "Copy task exit $EXIT_CODE — not retrying."
                 break
                 ;;
             esac
@@ -381,10 +372,6 @@ jobs:
             --query 'taskDefinition.taskDefinitionArn' --output text)
           echo "Registered migrate task def: $MIGRATE_ARN"
 
-          NETWORK_CONFIG=$(aws ecs describe-services \
-            --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
-            --query 'services[0].networkConfiguration' --output json)
-
           # Runs one prisma subcommand as a one-off task, with the same
           # DB-auto-pause retry loop deploy-dev.yml embeds in its migrate step
           # (the shared Aurora cluster P1001s for ~30s on first connection after
@@ -404,31 +391,8 @@ jobs:
             }]
           }
           EOF
-            TASK_ARN=$(aws ecs run-task \
-              --cluster "$ECS_CLUSTER" \
-              --task-definition "$MIGRATE_ARN" \
-              --capacity-provider-strategy capacityProvider=FARGATE_SPOT,weight=1 \
-              --network-configuration "$NETWORK_CONFIG" \
-              --overrides "file://$RUNNER_TEMP/migrate-overrides-$label.json" \
-              --query 'tasks[0].taskArn' --output text)
-            echo "$label task: $TASK_ARN"
-
-            aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
-
-            read -r EXIT_CODE STOP_REASON < <(aws ecs describe-tasks \
-              --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
-              --query 'tasks[0].[containers[0].exitCode, stoppedReason]' --output text)
-            echo "$label exit code: $EXIT_CODE (stopped: $STOP_REASON)"
-
-            TASK_ID="${TASK_ARN##*/}"
-            echo "--- $label logs (/ecs/checkin-migrate-stg) ---"
-            ./scripts/dump-task-logs.sh /ecs/checkin-migrate-stg "ecs/checkin-migrate/$TASK_ID"
-            echo "--- end $label logs ---"
-
-            if [ "$EXIT_CODE" != "0" ]; then
-              echo "::error::$label failed (exit $EXIT_CODE) — see logs above"
-              exit 1
-            fi
+            ECS_SPOT=1 "$RUNNER_TEMP/workflow-scripts/run-ecs-task.sh" \
+              "$MIGRATE_ARN" "$RUNNER_TEMP/migrate-overrides-$label.json" "$label"
           }
 
           if [ -n "$RESOLVE_ROLLED_BACK" ]; then
@@ -449,10 +413,6 @@ jobs:
           STG_DB: ${{ needs.vars.outputs.stg_db }}
         run: |
           set -euo pipefail
-          NETWORK_CONFIG=$(aws ecs describe-services \
-            --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
-            --query 'services[0].networkConfiguration' --output json)
-
           # Reuses the copy task (its role is the one scoped to
           # checkin-stg/database-url* — both secrets); REPOINT_ONLY tells its
           # entrypoint to only flip checkin-stg/database-url (the DML secret)
@@ -471,38 +431,19 @@ jobs:
           }
           EOF
 
-          EXIT_CODE=1
           for attempt in 1 2 3 4 5; do
-            TASK_ARN=$(aws ecs run-task \
-              --cluster "$ECS_CLUSTER" \
-              --task-definition "$COPY_TASK_FAMILY" \
-              --capacity-provider-strategy capacityProvider=FARGATE_SPOT,weight=1 \
-              --network-configuration "$NETWORK_CONFIG" \
-              --overrides "file://$RUNNER_TEMP/repoint-overrides.json" \
-              --query 'tasks[0].taskArn' --output text)
-            echo "Repoint task (attempt $attempt): $TASK_ARN"
+            EXIT_CODE=0
+            ECS_SPOT=1 LOG_POINTER_ONLY=1 "$RUNNER_TEMP/workflow-scripts/run-ecs-task.sh" \
+              "$COPY_TASK_FAMILY" "$RUNNER_TEMP/repoint-overrides.json" "Repoint task (attempt $attempt)" || EXIT_CODE=$?
 
-            aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
-
-            read -r EXIT_CODE STOP_REASON < <(aws ecs describe-tasks \
-              --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
-              --query 'tasks[0].[containers[0].exitCode, stoppedReason]' --output text)
-            echo "Repoint task exit code: $EXIT_CODE"
-
-            TASK_ID="${TASK_ARN##*/}"
-            ./scripts/dump-task-logs.sh --pointer-only "/ecs/$COPY_TASK_FAMILY" "ecs/checkin-stg-copy/$TASK_ID"
-
-            [ "$EXIT_CODE" = "0" ] && break
-            if [[ "$STOP_REASON" == *CannotPullContainerError* ]]; then
-              echo "::error::Repoint task could not pull its image — not retrying. $STOP_REASON"
-              break
-            fi
+            # 124: the task may still be running. 126: its image cannot be pulled.
+            case "$EXIT_CODE" in 0 | 124 | 126) break ;; esac
             echo "Repoint task failed (exit $EXIT_CODE) — DB may be resuming from auto-pause; retrying in 20s"
             sleep 20
           done
 
           if [ "$EXIT_CODE" != "0" ]; then
-            echo "::error::Repointing the DML secret failed after 5 attempts (exit $EXIT_CODE) — see logs above"
+            echo "::error::Repointing the DML secret failed (exit $EXIT_CODE) after $attempt attempt(s) — see logs above"
             exit 1
           fi
 

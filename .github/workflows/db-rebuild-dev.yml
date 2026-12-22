@@ -75,7 +75,7 @@ jobs:
           # Deploy dev runs in its own per-commit concurrency group, so nothing here holds it off.
           echo "Merging to main during this run starts a Deploy dev that can migrate or roll out mid-rebuild. Hold merges until it finishes, then re-run Deploy dev." >> "$GITHUB_STEP_SUMMARY"
 
-      # For the drop SQL and scripts/dump-task-logs.sh.
+      # For the drop SQL and scripts/run-ecs-task.sh.
       - name: Checkout
         uses: actions/checkout@v5
 
@@ -156,7 +156,7 @@ jobs:
                               {name: "SHOPIFY_READ_DATABASE_URL", value: ""}, {name: "SHOPIFY_READ_DB", value: ""}]}]}' \
             > "$RUNNER_TEMP/rebuild-overrides.json"
 
-          ./scripts/run-dev-migrate-task.sh "$RUNNER_TEMP/rebuild-overrides.json" "Dev rebuild"
+          ./scripts/run-ecs-task.sh "$MIGRATE_TASK_FAMILY" "$RUNNER_TEMP/rebuild-overrides.json" "Dev rebuild"
 
       # Needs the dev task role's delete grant on the bucket; without it the task fails with access denied.
       - name: Empty the dev receipt-files bucket
@@ -169,7 +169,7 @@ jobs:
                 environment: [{name: "CHECKIN_ENV", value: "dev"}, {name: "RECEIPT_FILES_S3_BUCKET", value: $bucket},
                               {name: "AWS_REGION", value: $region}]}]}' \
             > "$RUNNER_TEMP/files-overrides.json"
-          ./scripts/run-dev-migrate-task.sh "$RUNNER_TEMP/files-overrides.json" "Files wipe"
+          ./scripts/run-ecs-task.sh "$MIGRATE_TASK_FAMILY" "$RUNNER_TEMP/files-overrides.json" "Files wipe"
 
       - uses: actions/setup-node@v5
         if: inputs.full_reset
@@ -211,4 +211,4 @@ jobs:
               containerOverrides: [{name: "checkin-migrate", command: ["sh", "-c", $cmd],
                 environment: [{name: "CHECKIN_ENV", value: "dev"}]}]}' \
             > "$RUNNER_TEMP/check-overrides.json"
-          ./scripts/run-dev-migrate-task.sh "$RUNNER_TEMP/check-overrides.json" "Dev data check"
+          ./scripts/run-ecs-task.sh "$MIGRATE_TASK_FAMILY" "$RUNNER_TEMP/check-overrides.json" "Dev data check"
