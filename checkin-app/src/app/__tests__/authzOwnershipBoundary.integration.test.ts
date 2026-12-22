@@ -118,8 +118,7 @@ describe('Ownership-boundary authorization', () => {
         return (await prisma.household.create({ data: { name: `${label} ${TAG}` } })).id;
     }
     async function mkMember(householdId: number, name: string, lead = false) {
-        const p = await fixtureClient.person.create({ data: { name: `${name} ${TAG}`, householdId } });
-        if (lead) await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
+        const p = await fixtureClient.person.create({ data: { name: `${name} ${TAG}`, householdId, isHouseholdLead: lead } });
         return p.id;
     }
     async function mkPendingProcess(householdId: number, status: 'PENDING_PAYMENT' | 'PENDING_RENEWAL', kind: 'INITIAL' | 'RENEWAL') {

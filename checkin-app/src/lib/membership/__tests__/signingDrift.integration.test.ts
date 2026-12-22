@@ -30,9 +30,8 @@ async function family(status: 'NONE' | 'ACTIVE' = 'NONE'): Promise<Family> {
     const household = await prisma.household.create({ data: { name: `Family ${n} ${TAG}` } });
     householdIds.push(household.id);
     const lead = await fixtureClient.person.create({
-        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, householdId: household.id },
+        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id },
     });
-    await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const adult = await fixtureClient.person.create({
         data: { email: `adult-${n}-${TAG}@example.com`, name: 'Other Adult', isDeclaredAdult: true, householdId: household.id },
     });

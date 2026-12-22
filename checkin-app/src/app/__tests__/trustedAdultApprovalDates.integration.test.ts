@@ -62,7 +62,7 @@ describe('trusted-adult approval dates', () => {
         })).id;
         const boardHh = await prisma.household.create({ data: { name: `Board HH ${TAG}` } });
         boardId = (await fixtureClient.person.create({
-            data: { name: 'Boardie', email: `board-${TAG}@ex.com`, isBoardMember: true, householdId: boardHh.id },
+            data: { name: 'Boardie', email: `board-${TAG}@ex.com`, isBoardMember: true, isHouseholdLead: true, householdId: boardHh.id },
         })).id;
     });
 

@@ -44,7 +44,7 @@ async function household(status: OrgMembershipStatus = 'NONE') {
 async function decider() {
     const n = seq++;
     const home = await prisma.household.create({ data: { name: `${TAG} ${n}` } });
-    const person = await fixtureClient.person.create({ data: { name: `Decider ${n}`, email: `decider-${n}-${TAG}@example.com`, householdId: home.id } });
+    const person = await fixtureClient.person.create({ data: { name: `Decider ${n}`, email: `decider-${n}-${TAG}@example.com`, isHouseholdLead: true, householdId: home.id } });
     return person.id;
 }
 

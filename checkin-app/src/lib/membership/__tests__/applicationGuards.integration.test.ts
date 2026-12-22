@@ -24,7 +24,7 @@ type Family = { householdId: number; orgMembershipId: number; personId: number }
 async function family(): Promise<Family> {
     const household = await prisma.household.create({ data: { name: `Family ${seq++} ${TAG}` } });
     householdIds.push(household.id);
-    const person = await fixtureClient.person.create({ data: { name: `Adult ${seq} ${TAG}`, email: `adult-${seq++}-${TAG}@example.com`, householdId: household.id } });
+    const person = await fixtureClient.person.create({ data: { name: `Adult ${seq} ${TAG}`, email: `adult-${seq++}-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id } });
     personIds.push(person.id);
     const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date('2026-01-01'), householdId: household.id, status: 'NONE' } });
     return { householdId: household.id, orgMembershipId: membership.id, personId: person.id };

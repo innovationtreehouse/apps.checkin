@@ -42,7 +42,7 @@ async function seed(blanks: string[]) {
     const hh = await prisma.household.create({ data: { name: `hh-${TAG}` } });
     const blankIds: number[] = [];
     for (const [i, blank] of blanks.entries()) {
-        const { id } = await fixtureClient.person.create({ data: { name: `Person ${TAG} ${i}`, householdId: hh.id } });
+        const { id } = await fixtureClient.person.create({ data: { name: `Person ${TAG} ${i}`, isHouseholdLead: i === 0, householdId: hh.id } });
         await prisma.$executeRaw`UPDATE "Person" SET email = ${blank} WHERE id = ${id}`;
         blankIds.push(id);
     }

@@ -111,8 +111,7 @@ describe("Emergency Contacts API — removal prohibition", () => {
         asUser(leadId);
         // Fresh household to isolate state.
         const hh = await prisma.household.create({ data: { name: `HH2 ${TAG}` } });
-        const p = await fixtureClient.person.create({ data: { email: `lead2-${TAG}@example.com`, name: "Lead Two", householdId: hh.id } });
-        await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
+        const p = await fixtureClient.person.create({ data: { email: `lead2-${TAG}@example.com`, name: "Lead Two", isHouseholdLead: true, householdId: hh.id } });
         // A contact that is flagged invalid (simulate a direction-B conflict).
         const member = await fixtureClient.person.create({ data: { name: "Clashy", householdId: hh.id } });
         const invalid = await prisma.emergencyContact.create({

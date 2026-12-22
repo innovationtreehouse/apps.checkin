@@ -45,7 +45,7 @@ let revA: number, revB: number, revC: number, board: number;
 
 async function staff(label: string, role: 'isBackgroundCheckReviewer' | 'isBoardMember') {
     const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    const p = await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, [role]: true, roles: roleRows({ [role]: true }) } });
+    const p = await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id, [role]: true, roles: roleRows({ [role]: true }) } });
     return p.id;
 }
 
@@ -589,7 +589,7 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
     it('release: a close lifts the block itself, and a reopen after a release leaves the released application where it is', async () => {
         const { f, own } = await blockedFamily();
         const elsewhere = await prisma.household.create({ data: { name: `${TAG} moved-to ${seq++}` } });
-        await fixtureClient.person.update({ where: { id: f.adultId }, data: { householdId: elsewhere.id } });
+        await fixtureClient.person.update({ where: { id: f.adultId }, data: { isHouseholdLead: true, householdId: elsewhere.id } });
         await releaseDepartedRejection(f.appId, board, 'moved out');
         const released = (await row(f.appId)).status;
         expect(released).not.toBe('BLOCKED');
@@ -726,7 +726,7 @@ describe('the Board hears of each rejection once', () => {
 
     it('emails the Board when a person in a household with no membership is rejected', async () => {
         const household = await prisma.household.create({ data: { name: `${TAG} no membership ${seq++}` } });
-        const person = await fixtureClient.person.create({ data: { name: `Loner ${seq}`, email: `loner-${seq}-${TAG}@example.com`, householdId: household.id } });
+        const person = await fixtureClient.person.create({ data: { name: `Loner ${seq}`, email: `loner-${seq}-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id } });
         const reviewId = await ownReview(person.id);
         await attest(revA, reviewId, { result: 'REJECT' });
         expect(notifyBoardCheckRejected).toHaveBeenCalledWith(expect.anything(), reviewId);

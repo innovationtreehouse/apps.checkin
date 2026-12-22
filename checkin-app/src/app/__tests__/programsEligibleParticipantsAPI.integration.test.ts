@@ -106,24 +106,21 @@ describe('Eligible Participants API Integration Tests', () => {
         activeMemberId = activeMember.id;
 
         // Create Household Member (indirect membership) — membership held by the household.
-        const household = await fixtureClient.household.create({
-            data: {
-                name: 'Elig API Test Household',
-                orgMembership: {
-                    create: {
-                        status: 'ACTIVE',
-                        memberSince: new Date()
-                    }
+        testHouseholdId = await householdWithLead(fixtureClient, {
+            name: 'Elig API Test Household',
+            orgMembership: {
+                create: {
+                    status: 'ACTIVE',
+                    memberSince: new Date()
                 }
             }
         });
-        testHouseholdId = household.id;
 
         const householdMember = await fixtureClient.person.create({
             data: { 
                 email: 'household-member-elig-api-test@example.com', 
                 name: 'Household Member Candidate',
-                householdId: household.id
+                householdId: testHouseholdId
             }
         });
         householdMemberId = householdMember.id;

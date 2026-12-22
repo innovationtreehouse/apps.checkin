@@ -61,10 +61,9 @@ describe('POST /api/programs/[id]/participants concurrency (capacity lock)', () 
         householdId = household.id;
 
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: 'Lead', householdId, isDeclaredAdult: true },
+            data: { email: `lead-${TAG}@example.com`, name: 'Lead', isHouseholdLead: true, householdId, isDeclaredAdult: true },
         });
         leadId = lead.id;
-        await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
 
         const m1 = await fixtureClient.person.create({
             data: { email: `m1-${TAG}@example.com`, name: 'Member One', householdId },

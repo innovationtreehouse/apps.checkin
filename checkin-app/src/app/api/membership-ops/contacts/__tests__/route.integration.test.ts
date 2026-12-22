@@ -22,6 +22,7 @@ import { UNCLAIMED_HOUSEHOLD_WHERE } from '@/lib/household/filters';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { sendEmail } from '@/lib/email';
 import { Client } from 'pg';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -111,30 +112,29 @@ describe('POST /api/membership-ops/contacts', () => {
 
         const boardHh = await prisma.household.create({ data: { name: `Board HH ${PERSISTENT_TAG}` } });
         boardId = (await fixtureClient.person.create({
-            data: { name: 'Board Actor', email: `board-${PERSISTENT_TAG}@example.com`, isBoardMember: true, householdId: boardHh.id },
+            data: { name: 'Board Actor', email: `board-${PERSISTENT_TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, householdId: boardHh.id },
         })).id;
 
-        const sysadminHh = await prisma.household.create({ data: { name: `Sysadmin HH ${PERSISTENT_TAG}` } });
+        const sysadminHh = await householdWithLead(fixtureClient, { name: `Sysadmin HH ${PERSISTENT_TAG}` }, { email: `sysadmin-lead-${PERSISTENT_TAG}@example.com` });
         sysadminId = (await fixtureClient.person.create({
-            data: { name: 'Sysadmin Actor', email: `sysadmin-${PERSISTENT_TAG}@example.com`, isSysadmin: true, householdId: sysadminHh.id },
+            data: { name: 'Sysadmin Actor', email: `sysadmin-${PERSISTENT_TAG}@example.com`, isSysadmin: true, householdId: sysadminHh },
         })).id;
 
         const opsHh = await prisma.household.create({ data: { name: `Ops HH ${PERSISTENT_TAG}` } });
         opsId = (await fixtureClient.person.create({
-            data: { name: 'Ops Actor', email: `ops-${PERSISTENT_TAG}@example.com`, householdId: opsHh.id },
+            data: { name: 'Ops Actor', email: `ops-${PERSISTENT_TAG}@example.com`, isHouseholdLead: true, householdId: opsHh.id },
         })).id;
 
-        const plainHhRow = await prisma.household.create({ data: { name: `Plain HH ${PERSISTENT_TAG}` } });
-        plainHh = plainHhRow.id;
+        plainHh = await householdWithLead(fixtureClient, { name: `Plain HH ${PERSISTENT_TAG}` }, { email: `plain-lead-${PERSISTENT_TAG}@example.com` });
         plainId = (await fixtureClient.person.create({
-            data: { name: 'Plain Actor', email: `plain-${PERSISTENT_TAG}@example.com`, householdId: plainHhRow.id },
+            data: { name: 'Plain Actor', email: `plain-${PERSISTENT_TAG}@example.com`, householdId: plainHh },
         })).id;
 
         // Duplicate-email owner for the 409 tests. Stored lowercase (write-time
         // normalization); the case-variant test uppercases this same address.
         ownerEmail = `jane-${PERSISTENT_TAG}@example.com`;
         const ownerHh = await prisma.household.create({ data: { name: `Owner HH ${PERSISTENT_TAG}` } });
-        await fixtureClient.person.create({ data: { name: 'Jane Doe', email: ownerEmail, householdId: ownerHh.id } });
+        await fixtureClient.person.create({ data: { name: 'Jane Doe', email: ownerEmail, isHouseholdLead: true, householdId: ownerHh.id } });
     });
 
     afterAll(async () => {

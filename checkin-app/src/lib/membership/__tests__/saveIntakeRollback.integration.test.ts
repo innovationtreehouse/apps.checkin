@@ -32,7 +32,7 @@ describe('saveIntake rollback', () => {
         const other = await prisma.household.create({ data: { name: `Other ${TAG}` } });
         householdId = household.id;
         leadId = (await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@example.com`, isHouseholdLead: true, isDeclaredAdult: true, householdId } })).id;
-        takenEmailOwnerId = (await fixtureClient.person.create({ data: { name: 'Owner', email: `taken-${TAG}@example.com`, isDeclaredAdult: true, householdId: other.id } })).id;
+        takenEmailOwnerId = (await fixtureClient.person.create({ data: { name: 'Owner', email: `taken-${TAG}@example.com`, isDeclaredAdult: true, isHouseholdLead: true, householdId: other.id } })).id;
     });
 
     afterAll(async () => {

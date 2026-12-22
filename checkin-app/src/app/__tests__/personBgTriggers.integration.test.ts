@@ -28,6 +28,7 @@ import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProc
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 // Congrats/reviewer pings must not hit Resend.
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 
@@ -40,7 +41,7 @@ const BOUNDARY_SEED = new Date('2000-09-01');
 const ADULT_DOB = new Date('1990-01-01');
 
 async function makeHousehold(slug: string) {
-    return prisma.household.create({ data: { name: `${TAG} ${slug}` } });
+    return { id: await householdWithLead(fixtureClient, { name: `${TAG} ${slug}` }) };
 }
 
 async function makePerson(slug: string, householdId: number, data: Partial<{ dateOfBirth: Date | null; lastBackgroundCheck: Date | null; isBackgroundCheckReviewer: boolean }> = {}) {

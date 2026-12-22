@@ -35,8 +35,7 @@ describe('Membership renewal', () => {
     async function makeActiveMembership(label: string, parentBg: Date | null, leadEmail?: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         // The guardian is a household lead (drives the 3-yr BG-freshness check).
-        const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, householdId: hh.id, email: leadEmail, lastBackgroundCheck: parentBg ?? undefined } });
-        await prisma.person.update({ where: { id: parent.id }, data: { isHouseholdLead: true } });
+        const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, isHouseholdLead: true, householdId: hh.id, email: leadEmail, lastBackgroundCheck: parentBg ?? undefined } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'ACTIVE' } });
         return { householdId: hh.id, orgMembershipId: m.id, leadEmail, leadId: parent.id };
     }

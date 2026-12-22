@@ -82,8 +82,7 @@ describe('Membership payment API', () => {
     async function makeProc(label: string, isVolunteerFamily: boolean, withLead = false) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         // Every household has a lead with an email: a certify refuses one without.
-        const lead = await fixtureClient.person.create({ data: { email: `lead-${label}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
-        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
+        const lead = await fixtureClient.person.create({ data: { email: `lead-${label}-${TAG}@example.com`, name: 'Lead', isHouseholdLead: true, householdId: hh.id } });
         if (withLead) leadId = lead.id;
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE', isVolunteerFamily } });
         // bgClearedAt set: the background check has already cleared, so paying
@@ -136,8 +135,7 @@ describe('Membership payment API', () => {
         // the GET /api/membership/payment lead gate below.
         const gate = await makeProc('Gate', false);
         gateProc = gate.processId;
-        const gLead = await fixtureClient.person.create({ data: { email: `gate-lead-${TAG}@example.com`, name: 'Gate Lead', householdId: gate.householdId } });
-        await prisma.person.update({ where: { id: gLead.id }, data: { isHouseholdLead: true } });
+        const gLead = await fixtureClient.person.create({ data: { email: `gate-lead-${TAG}@example.com`, name: 'Gate Lead', isHouseholdLead: true, householdId: gate.householdId } });
         gateLeadId = gLead.id;
         const gMember = await fixtureClient.person.create({ data: { email: `gate-member-${TAG}@example.com`, name: 'Gate Member', householdId: gate.householdId } });
         gateNonLeadId = gMember.id;
@@ -312,8 +310,7 @@ describe('Membership payment API', () => {
     it('concurrent activate() of the same process sends one email and writes one audit row', async () => {
         // Fresh proc with a lead so a congrats email would fire.
         const hh = await prisma.household.create({ data: { name: `Concurrent ${TAG}` } });
-        const lead = await fixtureClient.person.create({ data: { email: `concurrent-${TAG}@example.com`, name: 'C Lead', householdId: hh.id } });
-        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
+        await fixtureClient.person.create({ data: { email: `concurrent-${TAG}@example.com`, name: 'C Lead', isHouseholdLead: true, householdId: hh.id } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
         // bgClearedAt set so paying activates (and the one congrats email fires).
         const p = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), bgClearedAt: new Date() } });

@@ -67,7 +67,7 @@ describe('facility close record and departure log (real DB)', () => {
 
     beforeAll(async () => {
         const mk = (name: string, flags: Partial<Pick<Person, 'isKeyholder' | 'isBoardMember'>>) => fixtureClient.person.create({
-            data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, ...flags, household: { create: { name: 'Test HH' } } },
+            data: { name, email: `${name.toLowerCase()}-${TAG}@example.com`, ...flags, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         keyholder = await mk('Key', { isKeyholder: true });
         keyholder2 = await mk('Key2', { isKeyholder: true });

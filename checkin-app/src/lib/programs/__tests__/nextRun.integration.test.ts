@@ -53,6 +53,7 @@ async function person(fields: { householdId?: number; checked?: boolean } = {}) 
             email: `p${seq}-${TAG}@example.com`,
             name: `Person ${seq}`,
             householdId,
+            isHouseholdLead: fields.householdId === undefined,
             dateOfBirth: new Date('1985-04-01'),
             lastBackgroundCheck: fields.checked === false ? null : new Date(),
         },

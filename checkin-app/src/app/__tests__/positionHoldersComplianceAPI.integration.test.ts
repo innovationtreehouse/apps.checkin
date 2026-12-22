@@ -19,6 +19,7 @@ import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { toolNameFields } from '@/lib/shop/toolName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -71,7 +72,7 @@ describe('compliance report: positionHolders', () => {
             create: { id: 1, bgRecheckMonths: RECHECK_MONTHS, orgMembershipYearBoundary: BOUNDARY },
             update: { bgRecheckMonths: RECHECK_MONTHS, orgMembershipYearBoundary: BOUNDARY },
         });
-        householdId = (await prisma.household.create({ data: { name: `${TAG} household` } })).id;
+        householdId = await householdWithLead(fixtureClient, { name: `${TAG} household` });
         boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `${TAG} board` } } } })).id;
 
         const startAt = new Date(Date.now() - 30 * DAY);

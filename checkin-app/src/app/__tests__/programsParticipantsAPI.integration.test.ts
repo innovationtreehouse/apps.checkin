@@ -146,7 +146,7 @@ describe('Program Participants API Integration Tests', () => {
         // board flag lives on the session, not the DB row — see the mocks below.
         const boardHousehold = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
         const board = await fixtureClient.person.create({
-            data: { email: 'board-partic-api-test@example.com', name: 'Board Parent', householdId: boardHousehold.id }
+            data: { email: 'board-partic-api-test@example.com', name: 'Board Parent', isHouseholdLead: true, dateOfBirth: new Date(Date.now() - (40 * 31556952000)), householdId: boardHousehold.id }
         });
         boardId = board.id;
         const dependent = await fixtureClient.person.create({
@@ -167,10 +167,6 @@ describe('Program Participants API Integration Tests', () => {
             }
         });
         youthDepId = youthDependent.id;
-        await prisma.person.update({
-            where: { id: boardId },
-            data: { isHouseholdLead: true, dateOfBirth: new Date(Date.now() - (40 * 31556952000)) }
-        });
 
         // Same household, board flag, but NOT the lead — the case `isHouseholdLead`
         // alone misses. Plus a second dependent so this actor has an own-household
