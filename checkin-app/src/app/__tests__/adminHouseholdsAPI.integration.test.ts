@@ -19,9 +19,14 @@ import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 import { householdWithLead } from '@/test-helpers/householdLead';
+import { sendEmail } from '@/lib/email';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
+}));
+jest.mock('@/lib/email', () => ({
+    sendEmail: jest.fn().mockResolvedValue(true),
+    runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
 }));
 
 describe('Admin Households API Integration Tests', () => {
@@ -403,6 +408,31 @@ describe('Admin Households API Integration Tests', () => {
                 where: { householdId: testHousehold2Id, status: 'ACTIVE' }
             });
             expect(activeMembership).toBeNull(); // Should be deactivated
+        });
+
+        it("a Board revoke emails nobody, the household's leads included", async () => {
+            const householdId = await householdWithLead(fixtureClient, { name: 'Households API Test Revoke' }, { email: 'revoke-lead-households-api-test@example.com' });
+            try {
+                await fixtureClient.person.create({ data: { email: 'revoke-member-households-api-test@example.com', name: 'Revoke Member', householdId } });
+                await fixtureClient.orgMembership.create({ data: { memberSince: new Date('2026-01-01'), householdId, status: 'ACTIVE' } });
+                (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testAdminId, isBoardMember: true } });
+                const lastEmail = await prisma.emailOutbox.findFirst({ orderBy: { id: 'desc' }, select: { id: true } });
+                jest.mocked(sendEmail).mockClear();
+
+                const res = await POST(new Request('http://localhost:4000/api/membership-ops/households', {
+                    method: 'POST',
+                    body: JSON.stringify({ householdId, active: false, reason: 'did not renew' })
+                }) as unknown as import("next/server").NextRequest);
+                expect(res.status).toBe(200);
+                expect((await prisma.orgMembership.findUniqueOrThrow({ where: { householdId } })).status).toBe('REVOKED');
+
+                expect(await prisma.emailOutbox.findMany({ where: { id: { gt: lastEmail?.id ?? 0 } }, select: { templateKey: true, recipient: true } })).toEqual([]);
+                expect(sendEmail).not.toHaveBeenCalled();
+            } finally {
+                await deleteMembershipsWithDependents(fixtureClient, { householdId });
+                await prisma.person.deleteMany({ where: { householdId } });
+                await prisma.household.delete({ where: { id: householdId } });
+            }
         });
 
         it('refuses a certifying grant from a sysadmin who is not on the Board (403, nothing certified)', async () => {
