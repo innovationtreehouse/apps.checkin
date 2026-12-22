@@ -1219,8 +1219,9 @@ model BoardSettings {
   sysadminEmailBouncedAt     DateTime?
   /// @sensitivity:internal
   bgReviewerEmailBouncedAt   DateTime?
-  /// @sensitivity:internal
-  shopifyOrgMembershipProductId String?
+  /// Unused: nothing reads or writes it, and @ignore keeps it out of the client
+  /// until the column is dropped. @sensitivity:internal
+  shopifyOrgMembershipProductId String? @ignore
   /// @sensitivity:internal
   shopifyPriceSyncedAt       DateTime?
   /// High-water mark for the Shopify reconciler (lib/finance/reconcile/): the mirror
