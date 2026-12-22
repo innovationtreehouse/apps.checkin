@@ -24,15 +24,23 @@ export function parseItfa(raw: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** A time of day followed by its own zone, e.g. "23:30Z", "23:30 GMT-0500". */
+const HAS_ZONE = /:\d.*(z|[a-z]{3}|[+-]\d)/i;
+
+/** Parses a date string, reading one that names no zone as UTC. The " UTC" suffix is only valid after a space-separated time. */
+function parseUtc(raw: string): Date {
+  return new Date(HAS_ZONE.test(raw) ? raw : `${raw.replace(/(?<=\d)T/, " ")} UTC`);
+}
+
 /**
  * Date after which the asset is fully depreciated and need not be tracked: acquisition + years.
  * Dates are stored as strings; returns YYYY-MM-DD, or null if either input is missing/unparseable.
  */
 export function fullyDepreciatedDate(acquisitionDate: string | null | undefined, years: number | null | undefined): string | null {
   if (!acquisitionDate || !years) return null;
-  const d = new Date(acquisitionDate);
+  const d = parseUtc(acquisitionDate);
   if (Number.isNaN(d.getTime())) return null;
-  d.setFullYear(d.getFullYear() + years);
+  d.setUTCFullYear(d.getUTCFullYear() + years);
   return d.toISOString().slice(0, 10);
 }
 
