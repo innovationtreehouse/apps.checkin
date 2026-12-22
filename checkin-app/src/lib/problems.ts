@@ -288,10 +288,10 @@ const COUNT_SOURCES: { library: string; notices: (now: Date, emailWindow: EmailW
     { library: "scheduled jobs", notices: async () => cronScheduleProblems().map((text) => ({ text, href: null })) },
 ];
 
-/** Where the compliance page lists the checks that lapse before the next membership year. */
+/** Where the compliance page lists the checks that lapse when the next membership year starts. */
 export const UPCOMING_LAPSES_HREF = "/membership-audit/compliance#upcoming-lapses";
 
-/** The count of check-obligated adults whose check lapses before the next membership year, inside the warning window. */
+/** The count of check-obligated adults whose check lapses when the next membership year starts, inside the warning window. */
 async function upcomingLapseNotices(now: Date): Promise<Notice[]> {
     const [settings, today] = await Promise.all([
         prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true, bgRecheckMonths: true } }),
@@ -302,8 +302,8 @@ async function upcomingLapseNotices(now: Date): Promise<Notice[]> {
     const lapses = await upcomingCheckLapses(prisma, settings, today);
     if (!lapses.policySet || lapses.people.length === 0) return [];
     const n = lapses.people.length;
-    const before = formatDateOnly(lapses.boundary, { dateStyle: "medium" });
-    const text = n === 1 ? `1 adult's background check lapses before ${before}` : `${n} adults' background checks lapse before ${before}`;
+    const on = formatDateOnly(lapses.boundary, { dateStyle: "medium" });
+    const text = n === 1 ? `1 adult's background check lapses on ${on}` : `${n} adults' background checks lapse on ${on}`;
     return [{ text, href: UPCOMING_LAPSES_HREF }];
 }
 
