@@ -122,29 +122,8 @@ export async function seatsSpentBy(db: DbClient, shopifyOrderId: string, program
 
 /** The people behind {@link seatsSpentBy}: each already took one of the order's seats. */
 export async function peopleSpentBy(db: DbClient, shopifyOrderId: string, programId: number): Promise<Set<number>> {
-    // A withdrawn row still carries the order until a re-enrolment clears it; the audit keeps it after.
-    const holders = await db.programParticipant.findMany({
-        where: { programId, shopifyOrderId, OR: [fromWhere("ACTIVE"), fromWhere("WITHDRAWN")] },
-        select: { personId: true },
-    });
-    const left = await db.auditLog.findMany({
-        where: {
-            tableName: "ProgramParticipant",
-            secondaryAffectedEntity: programId,
-            OR: [
-                { action: "DELETE", oldData: { path: ["shopifyOrderId"], equals: shopifyOrderId } },
-                {
-                    action: "EDIT",
-                    AND: [
-                        { newData: { path: ["status"], equals: "WITHDRAWN" } },
-                        { newData: { path: ["shopifyOrderId"], equals: shopifyOrderId } },
-                    ],
-                },
-            ],
-        },
-        select: { affectedEntityId: true },
-    });
-    return new Set([...holders.map((h) => h.personId), ...left.map((d) => d.affectedEntityId)]);
+    const seats = await db.programOrderSeat.findMany({ where: { shopifyOrderId, programId }, select: { personId: true } });
+    return new Set(seats.map((s) => s.personId));
 }
 
 /**

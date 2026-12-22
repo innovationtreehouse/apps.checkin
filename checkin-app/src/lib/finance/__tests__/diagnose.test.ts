@@ -42,7 +42,7 @@ const db = {
     programParticipant: { findMany: jest.fn(), findUnique: jest.fn(), count: jest.fn() },
     person: { findMany: jest.fn(), findUnique: jest.fn() },
     program: { findUnique: jest.fn(), findMany: jest.fn() },
-    auditLog: { findMany: jest.fn() },
+    programOrderSeat: { findMany: jest.fn() },
 };
 
 beforeEach(() => {
@@ -58,7 +58,7 @@ beforeEach(() => {
     db.person.findUnique.mockResolvedValue({ name: "Ava" });
     db.program.findUnique.mockResolvedValue({ shopifyVariantId: "V1", claimantShopifyVariantId: null });
     db.program.findMany.mockResolvedValue([]);
-    db.auditLog.findMany.mockResolvedValue([]);
+    db.programOrderSeat.findMany.mockResolvedValue([]);
     (mirror.orderLines as jest.Mock).mockResolvedValue([{ variantId: "V1", quantity: 1, currentQuantity: 1 }]);
     (mirror.ordersByLegacyIds as jest.Mock).mockResolvedValue([]);
 });
@@ -144,7 +144,7 @@ describe("diagnose — seats", () => {
 
     it("counts the order's seats, the used ones and the people waiting for unclaimed seats", async () => {
         (mirror.orderLines as jest.Mock).mockResolvedValue([{ variantId: "V1", quantity: 3, currentQuantity: 3 }]);
-        db.programParticipant.findMany.mockResolvedValue([{ personId: 50 }]);
+        db.programOrderSeat.findMany.mockResolvedValue([{ personId: 50 }]);
         db.programParticipant.count.mockResolvedValue(0);
         const o = order({ noteAttributes: [{ key: "CheckMeIn_Account_ID", value: "41" }] });
         expect(await diagnose(row({ kind: "UNCLAIMED_SEATS", programId: PROGRAM }), o)).toEqual({

@@ -10,7 +10,7 @@ type Row = { personId: number; status: "PENDING" | "ACTIVE"; inventoryHeldAt: Da
 const mockRows = new Map<number, Row>();
 const mockSnapshots = new Map<number, Row>();
 const mockStock: number[] = [];
-// People an earlier activation of the order seated: what seatsSpentBy reads back.
+// People an earlier activation of the order seated: what peopleSpentBy reads back.
 const mockSpent: { personId: number }[] = [];
 // Seats written to ProgramOrderSeat on the activation's transaction.
 const mockSeatWrites: { shopifyOrderId: string; programId: number; personId: number }[] = [];
@@ -21,21 +21,19 @@ jest.mock("@/lib/prisma", () => {
         $queryRawUnsafe: jest.fn(async () => []),
         program: { findUnique: jest.fn() },
         person: { findUnique: jest.fn(async () => ({ name: "Ava" })), findMany: jest.fn(async () => [{ householdId: 1 }]) },
-        auditLog: { findMany: jest.fn(async () => []) },
         programOrderSeat: {
+            findMany: jest.fn(async () => mockSpent),
             createMany: jest.fn(async ({ data }: { data: typeof mockSeatWrites }) => { mockSeatWrites.push(...data); return { count: data.length }; }),
         },
         programParticipant: {
             // The order check counts the named people still awaiting payment.
             count: jest.fn(async ({ where }: { where: { personId: { in: number[] } } }) =>
                 [...mockRows.values()].filter((r) => r.status === "PENDING" && where.personId.in.includes(r.personId)).length),
-            // peopleSpentBy asks by order; surplusSeats asks for the named people who are active.
-            findMany: jest.fn(async ({ where }: { where: { shopifyOrderId?: string; personId?: { in: number[] } } }) =>
-                where.shopifyOrderId !== undefined
-                    ? mockSpent
-                    : [...mockRows.values()]
-                        .filter((r) => r.status === "ACTIVE" && where.personId?.in.includes(r.personId))
-                        .map((r) => ({ personId: r.personId, shopifyOrderId: r.shopifyOrderId ?? null }))),
+            // surplusSeats asks for the named people who are active.
+            findMany: jest.fn(async ({ where }: { where: { personId: { in: number[] } } }) =>
+                [...mockRows.values()]
+                    .filter((r) => r.status === "ACTIVE" && where.personId.in.includes(r.personId))
+                    .map((r) => ({ personId: r.personId, shopifyOrderId: r.shopifyOrderId ?? null }))),
             findUnique: jest.fn(async ({ where }: { where: { programId_personId: { personId: number } } }) => {
                 const id = where.programId_personId.personId;
                 return mockSnapshots.get(id) ?? mockRows.get(id) ?? null;

@@ -107,6 +107,7 @@ jest.mock('@/lib/prisma', () => {
       create: jest.fn(),
     },
     programOrderSeat: {
+      findMany: jest.fn().mockResolvedValue([]),
       createMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     boardSettings: {

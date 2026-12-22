@@ -16,6 +16,7 @@ import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { spendFixtureSeat } from '@/test-helpers/programOrderSeat';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 // Mock NextAuth
@@ -1200,6 +1201,7 @@ describe('Program Participants API Integration Tests', () => {
                  create: { programId: freeProgramId, personId: otherId, status: 'ACTIVE', shopifyOrderId: '9900777' },
                  update: { status: 'ACTIVE', shopifyOrderId: '9900777', endedAt: null },
              });
+             await spendFixtureSeat(freeProgramId, otherId, '9900777');
              // The route read the place while it was still unpaid; orders/paid activated it since.
              const read = jest.spyOn(prisma.programParticipant, 'findUnique')
                  .mockResolvedValueOnce({ status: 'PENDING' } as Awaited<ReturnType<typeof prisma.programParticipant.findUnique>>);
@@ -1232,6 +1234,7 @@ describe('Program Participants API Integration Tests', () => {
                  create: { programId: freeProgramId, personId: commonId, status: 'ACTIVE', ...paid },
                  update: { status: 'ACTIVE', shopifyOrderId: null, wasOrgMemberAtApproval: null, enrollmentBasis: null, endedAt: null, ...paid },
              });
+             if ('shopifyOrderId' in paid) await spendFixtureSeat(freeProgramId, commonId, paid.shopifyOrderId);
              try {
                  (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } });
                  const res = await DELETE(
@@ -1257,6 +1260,7 @@ describe('Program Participants API Integration Tests', () => {
                  create: { programId: freeProgramId, personId: commonId, status: 'ACTIVE', shopifyOrderId: '9900124' },
                  update: { status: 'ACTIVE', shopifyOrderId: '9900124', endedAt: null },
              });
+             await spendFixtureSeat(freeProgramId, commonId, '9900124');
              const removeAs = (user: Record<string, unknown>) => {
                  (getServerSession as jest.Mock).mockResolvedValue({ user });
                  return DELETE(
@@ -1481,6 +1485,7 @@ describe('Program Participants API Integration Tests', () => {
                 await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE', shopifyOrderId, seatTakenWithoutSaleAt },
                 });
+                if (shopifyOrderId) await spendFixtureSeat(shopifyProgram.id, commonId, shopifyOrderId);
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardRemoverId, isBoardMember: true } });
 
                 const res = await DELETE(
