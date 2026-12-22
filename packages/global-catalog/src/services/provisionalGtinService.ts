@@ -223,6 +223,7 @@ export async function mapProvisionalToExisting(
   } catch (err) {
     throw reviewTransitionError(err, proposal.status !== ProvisionalItemStatus.pending, ALREADY_REVIEWED);
   }
+  if (!(await catalogRepo.findActiveItemByGtin13(realGtin13))) throw new ServiceError(400, "Item not found in catalog");
 
   const now = new Date();
   await transactionWithEvents(async (tx) => {
