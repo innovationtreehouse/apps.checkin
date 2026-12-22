@@ -333,6 +333,22 @@ describe("a place claimed before the program opened to everyone", () => {
         flagged("Paid $50.00 for a place that owes $40.00");
     });
 
+    it("is raised when a code minted after the rise is used on a checkout opened at the old price", async () => {
+        expect((await pay(5000, 2000)).activatedCount).toBe(1);
+        flagged("Paid $30.00 for a place that owes $50.00");
+    });
+
+    it("owes the full price when the program opened below the price it was claimed at", async () => {
+        (prisma.program.findUnique as jest.Mock).mockResolvedValue({ ...opened, orgMemberPriceCents: 3000, nonOrgMemberPriceCents: 4500 });
+        await pay(4500, 0);
+        expect(raisePaymentException).not.toHaveBeenCalled();
+    });
+
+    it("reads a discount larger than the seats' price as nothing paid", async () => {
+        await pay(5000, 6000);
+        flagged("Paid $0.00 for a place that owes $50.00");
+    });
+
     it("adds up every place in the order", async () => {
         await pay(7000, 2000, [1, 2]);
         flagged("Paid $120.00 for 2 places that owe $100.00");

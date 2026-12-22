@@ -155,9 +155,10 @@ held places don't stop that. Each held place then keeps the full price it was cl
 under (`ProgramParticipant.claimedFullPriceCents`): an unpaid one's checkout gets a discount
 code down to that price even when the household's membership doesn't cover the program.
 Places at different prices are paid for in separate checkouts. A code is a fixed amount off,
-so one minted before the full price rose leaves the family paying the rise. The payment
-seats them and is flagged to the Board as an overpayment (`claimedPriceOverpaid`,
-`lib/programs/activateEnrollment.ts`).
+so one minted before the full price rose leaves the family paying the rise, and one minted
+after it, used on a checkout opened at the old price, takes off too much. Either payment
+seats them and is flagged to the Board with what they paid and what they owe
+(`claimedPriceMismatch`, `lib/programs/activateEnrollment.ts`).
 
 A program that becomes free drops both variants and sets both products to draft. The daily
 sale sweep retries a product Shopify didn't confirm. The product ids stay, so pricing the

@@ -36,8 +36,8 @@ import { orgToday } from "@/lib/appSettings";
  * are raised as a surplus, so a person activated another way since the order was judged
  * is still raised as a duplicate payment. A seat paid at a price other than the
  * program's still seats its person and is raised (see {@link priceMismatch}), as is one
- * claimed before the program opened to everyone that paid more than it owed
- * (see {@link claimedPriceOverpaid}).
+ * claimed before the program opened to everyone that paid more or less than it owed
+ * (see {@link claimedPriceMismatch}).
  */
 export interface ActivateEnrollmentInput {
     programId: number;
@@ -136,13 +136,13 @@ export function priceMismatch(
 }
 
 /**
- * An order that paid more than its places owe. A place that keeps the price it was
- * claimed at pays through a code worth a fixed amount off, so a code minted before the
- * full price rose, or none, leaves the family paying the rise. What the seats cost
- * after the order's discounts is compared with `owedCents`, one entry per place. Null
- * when they paid no more than that or a seat's price is unknown.
+ * An order that paid more or less than its places owe. A place that keeps the price it
+ * was claimed at pays through a code worth a fixed amount off, so a code minted at one
+ * full price and used on a checkout opened at another pays the wrong amount. What the
+ * seats cost after the order's discounts is compared with `owedCents`, one entry per
+ * place. Null when they agree or a seat's price is unknown.
  */
-export function claimedPriceOverpaid(
+export function claimedPriceMismatch(
     program: { shopifyVariantId: string | null; claimantShopifyVariantId: string | null },
     lines: NonNullable<ActivateEnrollmentInput["lines"]>,
     discountCents: number,
@@ -154,9 +154,9 @@ export function claimedPriceOverpaid(
     if (seats === 0 || seatLines.some((l) => l.unitPriceCents == null)) return null;
     // ponytail: the order's whole discount is taken as the seats'; read each line's own if carts ever mix coupons.
     const total = seatLines.reduce((n, l) => n + (l.unitPriceCents ?? 0) * l.quantity, 0) - discountCents;
-    const paid = Math.round((total * owedCents.length) / seats);
+    const paid = Math.round((Math.max(total, 0) * owedCents.length) / seats);
     const owed = owedCents.reduce((n, c) => n + c, 0);
-    return paid <= owed ? null : `Paid ${formatCents(paid)} for ${owedCents.length === 1 ? "a place that owes" : `${owedCents.length} places that owe`} ${formatCents(owed)}, going by the price before the program opened to everyone. The family is seated; settle the difference by hand.`;
+    return paid === owed ? null : `Paid ${formatCents(paid)} for ${owedCents.length === 1 ? "a place that owes" : `${owedCents.length} places that owe`} ${formatCents(owed)}, claimed before the program opened to everyone. The family is seated; settle the difference by hand.`;
 }
 
 /** What to tell the Board when the order paid the wrong price for the people it seated, or null. */
@@ -173,7 +173,7 @@ async function wrongPrice(
     if (places.every((p) => p.claimedFullPriceCents == null)) return priceMismatch(program, lines);
     // One order pays for one household, so its first person answers for all.
     const memberPrice = program.orgMemberPriceCents != null && await getsMemberPrice(program, personIds[0]) ? program.orgMemberPriceCents : Infinity;
-    return claimedPriceOverpaid(program, lines, discountCents, places.map((p) => Math.min(memberPrice, p.claimedFullPriceCents ?? fullPrice)));
+    return claimedPriceMismatch(program, lines, discountCents, places.map((p) => Math.min(memberPrice, fullPrice, p.claimedFullPriceCents ?? fullPrice)));
 }
 
 const NOBODY = {
