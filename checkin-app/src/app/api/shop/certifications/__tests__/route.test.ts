@@ -7,17 +7,25 @@
  * POST: the active-member-family checks on the certifier and the target, and
  * who may set a level below certifier versus the certifier level itself, and
  * the re-read of the caller's own level inside the write's transaction, and the
- * email to a person who becomes, or stops being, a certifier.
+ * email to a person who becomes, or stops being, a certifier. The two warnings
+ * that wait for an acknowledgement: naming a certifier whose background check isn't
+ * current, and lowering the last certifier who can act on the tool.
  */
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { isActiveOrgMember } from '@/lib/orgMembership';
 import { enqueueCertifierChange } from '@/lib/changeNotices';
 import { deliverOutbox } from '@/lib/emailOutbox';
+import { emailAfterAssignment } from '@/lib/membership/positionCheck';
+import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
+import { LAST_CERTIFIER_CODE } from '@/lib/shop/lastCertifierCode';
 import { GET, POST } from '../route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/orgMembership', () => ({ isActiveOrgMember: jest.fn() }));
+jest.mock('@/lib/orgMembership', () => ({ ...jest.requireActual('@/lib/orgMembership'), isActiveOrgMember: jest.fn() }));
+jest.mock('@/lib/appSettings', () => ({ ...jest.requireActual('@/lib/appSettings'), orgToday: jest.fn().mockResolvedValue(new Date('2026-10-27T00:00:00Z')) }));
+jest.mock('@/lib/membership/positionCheck', () => ({ ...jest.requireActual('@/lib/membership/positionCheck'), emailAfterAssignment: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/membership/checkStanding', () => ({ ...jest.requireActual('@/lib/membership/checkStanding'), checkValidFor: jest.fn().mockResolvedValue(new Date('2025-01-01T00:00:00Z')) }));
 jest.mock('@/lib/membership/selfGrantGuard', () => ({
     refuseSelfGrant: jest.fn().mockResolvedValue(false),
     SELF_GRANT_REFUSAL_MESSAGE: 'self grant refused',
@@ -30,8 +38,14 @@ jest.mock('@/lib/logger', () => ({ logBackendError: jest.fn() }));
 const findMany = jest.fn();
 const findUnique = jest.fn();
 const personFindUnique = jest.fn();
+const ADULT = new Date('1980-01-01T00:00:00Z');
+const CURRENT_CHECK = { dateOfBirth: ADULT, lastBackgroundCheck: new Date('2026-01-01T00:00:00Z') };
 const tx = {
+    person: { findUnique: jest.fn() },
+    boardSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+    orgMembershipProcess: { findMany: jest.fn().mockResolvedValue([]) },
     toolStatus: {
+        count: jest.fn(),
         findUnique: jest.fn(),
         updateMany: jest.fn(),
         createMany: jest.fn(),
@@ -71,6 +85,8 @@ beforeEach(() => {
     jest.clearAllMocks();
     mockSession.mockResolvedValue({ user: { id: 5, isSysadmin: false, isBoardMember: true } });
     findMany.mockResolvedValue([]);
+    tx.person.findUnique.mockResolvedValue(CURRENT_CHECK);
+    tx.toolStatus.count.mockResolvedValue(1);
 });
 
 it.each([
@@ -362,6 +378,127 @@ describe('POST who may set a level', () => {
         expect(res.status).toBe(403);
         expect(await res.json()).toMatchObject({ error: 'Forbidden: Only admins and board members can grant the Certifier level' });
         expect(transaction).not.toHaveBeenCalled();
+    });
+});
+
+describe('POST warnings that wait for an acknowledgement', () => {
+    const post = (level: string, acks: Record<string, unknown> = {}) => POST(new Request('http://localhost/api/shop/certifications', {
+        method: 'POST',
+        body: JSON.stringify({ personId: TARGET_ID, toolId: TOOL_ID, level, ...acks }),
+    }));
+    const targetHolds = (level: string | null) => {
+        tx.toolStatus.findUnique.mockResolvedValue(level ? { personId: TARGET_ID, toolId: TOOL_ID, level } : null);
+    };
+    const ackRows = () => tx.auditLog.create.mock.calls.filter(([{ data }]) => data.tableName === 'BG_CHECK_ACKNOWLEDGED');
+    // The transaction rejecting is what rolls the write back.
+    const expectWarned = async (res: Response, code: string) => {
+        expect(res.status).toBe(409);
+        expect(await res.json()).toMatchObject({ code });
+        await expect(transaction.mock.results[0].value).rejects.toMatchObject({ code });
+        expect(ackRows()).toHaveLength(0);
+        expect(enqueueCertifierChange).not.toHaveBeenCalled();
+        expect(emailAfterAssignment).not.toHaveBeenCalled();
+        expect(deliverOutbox).not.toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+        personFindUnique.mockResolvedValue({ householdId: 3 });
+        findUnique.mockResolvedValue({ level: 'MAY_CERTIFY_OTHERS' });
+        mockIsActiveOrgMember.mockResolvedValue(true);
+        tx.$queryRaw.mockResolvedValue([{ level: 'MAY_CERTIFY_OTHERS' }]);
+        tx.toolStatus.createMany.mockResolvedValue({ count: 1 });
+        tx.toolStatus.updateMany.mockResolvedValue({ count: 1 });
+        tx.toolStatus.findUniqueOrThrow.mockResolvedValue({ personId: TARGET_ID, toolId: TOOL_ID });
+        transaction.mockImplementation(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx));
+    });
+
+    describe('naming a certifier', () => {
+        const LAPSED = { dateOfBirth: ADULT, lastBackgroundCheck: new Date('2020-01-01T00:00:00Z') };
+
+        it.each([
+            ['a lapsed check', LAPSED],
+            ['no check', { dateOfBirth: ADULT, lastBackgroundCheck: null }],
+            ['an unknown age and no check', { dateOfBirth: null, lastBackgroundCheck: null }],
+        ])('warns for %s, then saves, audits and emails once acknowledged', async (_label, target) => {
+            targetHolds('CERTIFIED');
+            tx.person.findUnique.mockResolvedValue(target);
+
+            await expectWarned(await post('MAY_CERTIFY_OTHERS'), CHECK_ACKNOWLEDGEMENT_CODE);
+
+            expect((await post('MAY_CERTIFY_OTHERS', { acknowledgeCheck: true })).status).toBe(200);
+            expect(ackRows()).toEqual([[expect.objectContaining({
+                data: expect.objectContaining({ actorId: CERTIFIER_ID, affectedEntityId: TARGET_ID, newData: { position: 'TOOL_CERTIFIER' } }),
+            })]]);
+            expect(emailAfterAssignment).toHaveBeenCalledWith([55], CERTIFIER_ID);
+            expect(enqueueCertifierChange).toHaveBeenCalledWith(tx, 'Table Saw', TARGET_ID, true, 55);
+        });
+
+        it.each([
+            ['a current check', CURRENT_CHECK],
+            ['an under-18', { dateOfBirth: new Date('2012-01-01T00:00:00Z'), lastBackgroundCheck: null }],
+        ])('saves with no warning for %s', async (_label, target) => {
+            targetHolds(null);
+            tx.person.findUnique.mockResolvedValue(target);
+
+            expect((await post('MAY_CERTIFY_OTHERS')).status).toBe(200);
+            expect(ackRows()).toHaveLength(0);
+            expect(emailAfterAssignment).toHaveBeenCalledWith([], CERTIFIER_ID);
+        });
+
+        it.each([
+            ['certifier saved over certifier', 'MAY_CERTIFY_OTHERS', 'MAY_CERTIFY_OTHERS'],
+            ['a first level below certifier', null, 'BASIC'],
+            ['a raise below certifier', 'BASIC', 'INSTRUCTOR'],
+            ['a certifier lowered', 'MAY_CERTIFY_OTHERS', 'CERTIFIED'],
+        ])('never asks about the check for %s', async (_label, from, to) => {
+            targetHolds(from);
+            tx.person.findUnique.mockResolvedValue(LAPSED);
+
+            expect((await post(to)).status).toBe(200);
+            expect(ackRows()).toHaveLength(0);
+        });
+    });
+
+    describe('lowering a certifier', () => {
+        it('warns when nobody left can act as a certifier, then saves once acknowledged', async () => {
+            targetHolds('MAY_CERTIFY_OTHERS');
+            tx.toolStatus.count.mockResolvedValue(0);
+
+            await expectWarned(await post('CERTIFIED'), LAST_CERTIFIER_CODE);
+
+            expect((await post('CERTIFIED', { acknowledgeLastCertifier: true })).status).toBe(200);
+            expect(enqueueCertifierChange).toHaveBeenCalledWith(tx, 'Table Saw', TARGET_ID, false, 55);
+        });
+
+        it('is not let through by the background-check acknowledgement', async () => {
+            targetHolds('MAY_CERTIFY_OTHERS');
+            tx.toolStatus.count.mockResolvedValue(0);
+
+            await expectWarned(await post('CERTIFIED', { acknowledgeCheck: true }), LAST_CERTIFIER_CODE);
+        });
+
+        it('locks the tool after the write and before counting who is left', async () => {
+            targetHolds('MAY_CERTIFY_OTHERS');
+
+            expect((await post('CERTIFIED')).status).toBe(200);
+            const [write] = tx.toolStatus.updateMany.mock.invocationCallOrder;
+            const [lock] = tx.$queryRaw.mock.invocationCallOrder;
+            const [count] = tx.toolStatus.count.mock.invocationCallOrder;
+            expect(tx.$queryRaw.mock.calls[0][0].join('?')).toContain('FROM "Tool" WHERE id = ? FOR NO KEY UPDATE');
+            expect([write, lock, count]).toEqual([write, lock, count].sort((a, b) => a - b));
+        });
+
+        it.each([
+            ['a change below certifier', 'INSTRUCTOR', 'BASIC'],
+            ['certifier saved over certifier', 'MAY_CERTIFY_OTHERS', 'MAY_CERTIFY_OTHERS'],
+            ['naming a certifier', 'CERTIFIED', 'MAY_CERTIFY_OTHERS'],
+        ])('never counts certifiers for %s', async (_label, from, to) => {
+            targetHolds(from);
+            tx.toolStatus.count.mockResolvedValue(0);
+
+            expect((await post(to)).status).toBe(200);
+            expect(tx.toolStatus.count).not.toHaveBeenCalled();
+        });
     });
 });
 

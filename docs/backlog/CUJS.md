@@ -105,7 +105,7 @@ _Extraction adds (2026-07-22):_
 
 ### A8. Tool certifier  [bucket Tools]  — validated V4
 1. ✅ Certifier status (`ToolStatus.level = MAY_CERTIFY_OTHERS`; cert reads public-by-design)
-2. ✅ Grant/change tool level — a level below certifier is set only by a certifier on that tool, whatever other roles the caller holds; ladder ceiling enforced (a tool-certifier may NOT mint `MAY_CERTIFY_OTHERS`; only board/sysadmin can; only the Board changes a certifier's level); audit row on every upsert
+2. ✅ Grant/change tool level — a level below certifier is set only by a certifier on that tool, whatever other roles the caller holds; ladder ceiling enforced (a tool-certifier may NOT mint `MAY_CERTIFY_OTHERS`; only board/sysadmin can; only the Board changes a certifier's level); audit row on every upsert. Two warnings, neither a refusal: naming a certifier whose background check isn't current (`gatePositionCheck`), and lowering the last certifier who can act on the tool
 3. ✅ Certifier ∈ member-family (`M15`, built) — `POST /api/shop/certifications` refuses unless the **certifier** belongs to an active member family (sysadmin/board exempt), and refuses raising or setting a first level unless the **target** does too; lowering a target's level is allowed whatever their household's standing (`isActiveOrgMember`, `route.ts`). Unit and flow tests cover both refusals and the lowering
 4. ✅ Cert display in shop
 5. 🟡 Oversight: no revoke/expiry review surface — downgrade is just a lower-level POST + audit; certs never expire (**deliberate** — Q72)

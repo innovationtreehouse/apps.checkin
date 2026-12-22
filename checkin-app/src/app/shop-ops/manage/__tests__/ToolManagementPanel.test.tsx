@@ -3,11 +3,16 @@ jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 
+jest.mock("@mantine/modals", () => ({ modals: { openConfirmModal: jest.fn() } }));
+
+import { modals } from "@mantine/modals";
 import { act, screen, fireEvent, waitFor } from "@testing-library/react";
 import { notifications, notificationsStore } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import { settleAfter } from "@/test-helpers/settle";
+import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
+import { LAST_CERTIFIER_CODE } from "@/lib/shop/lastCertifierCode";
 import { ToolManagementPanel } from "../ToolManagementPanel";
 
 // Note: GrantForm's member/tool Select mounts its option list in the DOM even
@@ -37,7 +42,10 @@ function pickOption(input: HTMLElement, label: string) {
   fireEvent.click(screen.getByText(label, { selector: '[role="option"] span' }));
 }
 
-beforeEach(() => resetRtl());
+beforeEach(() => {
+  resetRtl();
+  jest.mocked(modals.openConfirmModal).mockReset();
+});
 afterEach(() => act(() => notifications.clean()));
 
 const shown = () => notificationsStore.getState().notifications;
@@ -557,6 +565,61 @@ describe("ToolManagementPanel", () => {
     fireEvent.change(screen.getByPlaceholderText("Filter by tool or person..."), { target: { value: "zzz" } });
     expect(screen.getByText("Table Saw")).toBeInTheDocument();
     expect(screen.getByText("Laser Cutter")).toBeInTheDocument();
+  });
+});
+
+describe("ToolManagementPanel warnings", () => {
+  const WARNINGS = [
+    ["the background check", "Certifier", "MAY_CERTIFY_OTHERS", CHECK_ACKNOWLEDGEMENT_CODE, "acknowledgeCheck", "Alice isn't current on their background check", "Got it"],
+    ["the last certifier", "Basic", "BASIC", LAST_CERTIFIER_CODE, "acknowledgeLastCertifier", "Table Saw will have no working certifier", "Lower anyway"],
+  ] as const;
+
+  /** Grants Alice `label` on Table Saw; the route warns with `code` until the body carries `field`. */
+  async function grantUntilWarned(label: string, code: string, field: string) {
+    setSession({ id: 1, isBoardMember: true });
+    const posted: Record<string, unknown>[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST") {
+        const body = JSON.parse(init.body as string);
+        posted.push(body);
+        return (body[field] ? { ok: true, status: 200, ...jsonBody({ success: true }) } : { ok: false, status: 409, ...jsonBody({ error: "The warning.", code }) }) as Response;
+      }
+      if (url.includes("/api/shop/certifications")) return { ok: true, ...jsonBody([]) } as Response;
+      if (url.includes("/api/shop/tools")) return { ok: true, ...jsonBody([TABLE_SAW]) } as Response;
+      return { ok: true, ...jsonBody({ orgMembers: MEMBERS }) } as Response;
+    }) as unknown as typeof fetch;
+    renderWithProviders(<ToolManagementPanel />);
+    fireEvent.click(await screen.findByText("Table Saw"));
+    pickOption(await screen.findByPlaceholderText("-- Person --"), "Alice");
+    pickOption(screen.getByLabelText("Level", { selector: "input" }), label);
+    fireEvent.click(screen.getByRole("button", { name: "Grant" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(modals.openConfirmModal).toHaveBeenCalledTimes(1));
+    return { posted, dialog: jest.mocked(modals.openConfirmModal).mock.calls[0][0] };
+  }
+
+  it.each(WARNINGS)("asks about %s, then resends the grant with the acknowledgement", async (_what, label, level, code, field, title, confirm) => {
+    const { posted, dialog } = await grantUntilWarned(label, code, field);
+    expect(dialog.title).toBe(title);
+    expect(dialog.labels).toEqual({ confirm, cancel: "Cancel" });
+    expect(shown()).toEqual([]);
+
+    await act(async () => dialog.onConfirm?.());
+    await waitFor(() => expect(posted).toEqual([
+      { toolId: 1, personId: 10, level },
+      { toolId: 1, personId: 10, level, [field]: true },
+    ]));
+    await waitFor(() => expect(shown()).toEqual([expect.objectContaining({ color: "green", message: "Certification updated for Alice on Table Saw." })]));
+  });
+
+  it.each(WARNINGS)("sends nothing more when %s warning is cancelled, and keeps the picks", async (_what, label, _level, code, field) => {
+    const { posted, dialog } = await grantUntilWarned(label, code, field);
+    await act(async () => dialog.onCancel?.());
+    expect(posted).toHaveLength(1);
+    expect(shown()).toEqual([]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Grant" })).toBeEnabled());
+    expect(screen.getByPlaceholderText("-- Person --")).toHaveValue("Alice");
   });
 });
 
