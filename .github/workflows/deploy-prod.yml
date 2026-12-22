@@ -44,6 +44,7 @@ permissions:
   # caller's grants. Without this line the run dies at startup_failure with
   # zero jobs.
   checks: write
+  actions: read     # the same ceiling, for ci.yml's `changes` job
 
 concurrency:
   group: checkin-deploy-prod

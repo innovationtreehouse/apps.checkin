@@ -76,6 +76,9 @@ jobs:
       packages: ${{ steps.detect.outputs.packages }}
       scripts: ${{ steps.detect.outputs.scripts }}
       aireview: ${{ steps.detect.outputs.aireview }}
+    permissions:
+      contents: read
+      actions: read   # look up the merge queue's run of a pushed commit
     steps:
       - uses: actions/checkout@v5
         with:
@@ -129,11 +132,24 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # A called run keeps its caller's event name, so `ref` tells the two apart.
+          CALLED_REF: ${{ inputs.ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Deploy dev starts from this run, so it still runs, and passes, when the
+          # merge queue has already tested the commit.
+          if [ "$EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ -z "$CALLED_REF" ] \
+            && bash scripts/merge-queue-passed.sh "$BEFORE_SHA" "$GITHUB_SHA"; then
+            for tier in app client packages scripts aireview; do
+              echo "$tier=false" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
+          fi
           # Only a pull_request whose every changed file is skippable — client code
           # (client/), a docs/ directory, or any *.md file — may skip the Node CI.
-          # push-to-main and merge_group always run the full pipeline.
+          # merge_group, called runs and any other push run the full pipeline.
           if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "Non-PR event ($EVENT_NAME) — running full CI."
             echo "app=true" >> "$GITHUB_OUTPUT"
@@ -202,6 +218,11 @@ jobs:
             echo "aireview=true" >> "$GITHUB_OUTPUT"
           else
             echo "aireview=false" >> "$GITHUB_OUTPUT"
+          fi
+          # The dev deploy gate's check is a script check too; a later value replaces the one above.
+          if grep -qE '^scripts/((test-)?dev-deploy-gate|merge-queue-passed)\.sh$' <<<"$changed"; then
+            echo "The dev deploy gate changed — running the script checks."
+            echo "scripts=true" >> "$GITHUB_OUTPUT"
           fi
 
   # ---------------------------------------------------------------------------
@@ -969,6 +990,12 @@ jobs:
       - name: Run check-release-drops check
         if: needs.changes.outputs.scripts == 'true'
         run: bash scripts/test-check-release-drops.sh
+
+      - name: Run dev-deploy-gate check
+        if: needs.changes.outputs.scripts == 'true'
+        run: |
+          shellcheck scripts/dev-deploy-gate.sh scripts/merge-queue-passed.sh scripts/test-dev-deploy-gate.sh
+          bash scripts/test-dev-deploy-gate.sh
 
       - name: Run AI-review router self-tests
         if: needs.changes.outputs.aireview == 'true'
