@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Box, Button, Card, Group, Paper, Text, TextInput } from "@mantine/core";
+import { Box, Button, Card, Group, Paper, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { searchId } from "@/lib/searchId";
 import { useLoad } from "@/lib/api";
 import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from "@/lib/peopleSearch";
@@ -69,10 +69,10 @@ export function PersonPicker({ label, value, setValue, search, selected, setSele
           {search.results.length > 0 && (
             <Paper withBorder shadow="md" radius="sm" pos="absolute" left={0} right={0} style={{ zIndex: 10, maxHeight: 320, overflowY: "auto" }}>
               {search.results.map((r) => (
-                <Box key={r.id} p="sm" style={{ cursor: "pointer", borderBottom: "1px solid var(--mantine-color-default-border)" }} onClick={() => setSelected(r)}>
+                <UnstyledButton key={r.id} display="block" w="100%" p="sm" style={{ outlineOffset: -2, borderBottom: "1px solid var(--mantine-color-default-border)" }} onClick={() => setSelected(r)}>
                   <Text>{r.name || "Unnamed"} <Text component="span" size="xs" c="dimmed">(ID: {r.id})</Text></Text>
                   <Text size="xs" c="dimmed">{r.email}</Text>
-                </Box>
+                </UnstyledButton>
               ))}
               {search.results.length === PEOPLE_PICKER_LIMIT && (
                 <Text size="xs" c="dimmed" p="sm">Showing {PEOPLE_PICKER_LIMIT} matches. More may match; type more to narrow the list.</Text>

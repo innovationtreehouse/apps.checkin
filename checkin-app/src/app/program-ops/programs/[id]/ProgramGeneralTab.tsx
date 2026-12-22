@@ -2,6 +2,7 @@
 
 import { useState, useCallback } from 'react';
 import { Alert, Box, Button, Card, Checkbox, Divider, Group, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
+import { modals } from '@mantine/modals';
 import { errorMessage, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { shallowEqual } from '@/components/UnsavedChangesProvider';
 import { useSeedForm } from '@/hooks/useSeedForm';
@@ -106,14 +107,30 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   const candidateYear = yearChoice ?? statedYear;
   const effectiveYear = candidateYear != null && years.includes(candidateYear) ? candidateYear : null;
 
-  const handleSaveGeneral = async (e: React.FormEvent) => {
+  const statesYear = canStateYear && crossing;
+
+  const handleSaveGeneral = (e: React.FormEvent) => {
     e.preventDefault();
-    const statesYear = canStateYear && crossing;
     const paidPlaces = program.participants.filter((p) => p.status === 'ACTIVE').length;
-    if (statesYear && statedYear != null && effectiveYear != null && effectiveYear !== statedYear && paidPlaces > 0
-      && !window.confirm(`${paidPlaces} paid place${paidPlaces === 1 ? ' was' : 's were'} priced against ${membershipYearLabel(statedYear)}. Changing the membership year to ${membershipYearLabel(effectiveYear)} does not reprice them; the Board settles any difference with those families. Save anyway?`)) {
+    if (statesYear && statedYear != null && effectiveYear != null && effectiveYear !== statedYear && paidPlaces > 0) {
+      modals.openConfirmModal({
+        title: "Change this program's membership year?",
+        children: (
+          <Text size="sm">
+            {paidPlaces} paid place{paidPlaces === 1 ? ' was' : 's were'} priced against {membershipYearLabel(statedYear)}.
+            Changing the membership year to {membershipYearLabel(effectiveYear)} does not reprice them; the Board settles
+            any difference with those families.
+          </Text>
+        ),
+        labels: { confirm: "Save anyway", cancel: "Cancel" },
+        onConfirm: () => void saveGeneral(),
+      });
       return;
     }
+    void saveGeneral();
+  };
+
+  const saveGeneral = async () => {
     setSaving(true);
     try {
       const saved = await api<{ warning?: string; notice?: string }>(`/api/programs/${programId}`, {

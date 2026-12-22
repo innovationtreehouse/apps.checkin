@@ -444,6 +444,13 @@ describe("membership-ops/households page", () => {
     });
   });
 
+  it("links a household's name to its page", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    mockFetchJson({ "/api/membership-ops/households": households });
+    renderWithProviders(<AdminHouseholdsPage />);
+    expect(await screen.findByRole("link", { name: "The Smiths" })).toHaveAttribute("href", expect.stringMatching(/^\/membership-ops\/households\/\d+$/));
+  });
+
   it("shows no Grant when no year can be granted (no boundary set)", async () => {
     setSession({ id: 1, isBoardMember: true });
     mockFetchJson({ "/api/membership-ops/households": { ...households, grantYears: [] } });

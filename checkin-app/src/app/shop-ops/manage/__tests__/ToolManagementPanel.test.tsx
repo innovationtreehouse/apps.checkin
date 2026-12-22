@@ -8,7 +8,7 @@ jest.mock("@mantine/modals", () => ({ modals: { openConfirmModal: jest.fn() } })
 import { modals } from "@mantine/modals";
 import { act, screen, fireEvent, waitFor } from "@testing-library/react";
 import { notifications, notificationsStore } from "@mantine/notifications";
-import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
+import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import { settleAfter } from "@/test-helpers/settle";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
@@ -673,5 +673,30 @@ describe("ToolManagementPanel failed load", () => {
     await settleAfter("/api/shop/certifications?all=true");
     expect(screen.queryByText("No assignments found.")).not.toBeInTheDocument();
     expect(await screen.findByText("Couldn't load assignments")).toBeInTheDocument();
+  });
+
+  it("opens a tool and a person from the keyboard", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({
+      "/api/shop/certifications": [],
+      "/api/shop/tools": [LASER],
+      "/api/shop/org-members": { orgMembers: MEMBERS },
+    });
+    renderWithProviders(<ToolManagementPanel />);
+
+    const tool = await screen.findByRole("button", { name: "Laser Cutter" });
+    expect(tool).toHaveAttribute("aria-expanded", "false");
+    pressFromKeyboard(tool);
+    expect(tool).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("No certifications yet.")).toBeInTheDocument();
+
+    // The row's other controls act alone.
+    fireEvent.click(screen.getByRole("button", { name: "Edit guide" }));
+    expect(tool).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(screen.getByRole("tab", { name: "By Person", hidden: true }));
+    const person = await screen.findByRole("button", { name: "Bob", hidden: true });
+    pressFromKeyboard(person);
+    expect(person).toHaveAttribute("aria-expanded", "true");
   });
 });

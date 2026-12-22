@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import {
-  ActionIcon, Box, Button, Group, Modal, NumberInput, Pagination, Select, Table, Text, TextInput, Title, Tooltip,
+  ActionIcon, Box, Button, Group, Modal, NumberInput, Pagination, Select, Table, Text, TextInput, Title, Tooltip, UnstyledButton,
 } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconChevronDown, IconChevronUp, IconEdit, IconPlus, IconSelector, IconTrash } from "@tabler/icons-react";
@@ -46,7 +46,6 @@ const SORT_COLS = ["gtin13", "location", "backstock"] as const;
 type SortCol = (typeof SORT_COLS)[number];
 const SORT_DIRS = ["asc", "desc"] as const;
 type SortDir = (typeof SORT_DIRS)[number];
-const TH_SORT_STYLE = { cursor: "pointer", userSelect: "none" } as const;
 
 function SortHeader({ col, label, sortBy, sortDir, onSort }: {
   col: SortCol; label: string; sortBy: SortCol; sortDir: SortDir; onSort: (col: SortCol) => void;
@@ -55,11 +54,11 @@ function SortHeader({ col, label, sortBy, sortDir, onSort }: {
   const Icon = !active ? IconSelector : sortDir === "asc" ? IconChevronUp : IconChevronDown;
   return (
     <Table.Th
-      onClick={() => onSort(col)}
-      style={TH_SORT_STYLE}
       aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
     >
-      <Group gap={4} wrap="nowrap">{label} <Icon size={14} /></Group>
+      <UnstyledButton w="100%" style={{ font: "inherit" }} onClick={() => onSort(col)}>
+        <Group gap={4} wrap="nowrap">{label} <Icon size={14} /></Group>
+      </UnstyledButton>
     </Table.Th>
   );
 }

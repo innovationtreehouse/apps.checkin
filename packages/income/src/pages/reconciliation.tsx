@@ -205,7 +205,7 @@ export default function ReconciliationPage() {
                     </Table.Td>
                     <Table.Td>
                       {isFinance && (
-                        <Anchor size="sm" onClick={() => setOpen(open === row.id ? null : row.id)}>
+                        <Anchor component="button" type="button" size="sm" onClick={() => setOpen(open === row.id ? null : row.id)}>
                           {open === row.id ? "Close" : "Resolve"}
                         </Anchor>
                       )}

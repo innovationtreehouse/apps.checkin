@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Group } from "@mantine/core";
+import { Alert, Group, UnstyledButton } from "@mantine/core";
 import { ActiveFilterNotice, StatusFilterBadge } from "@/components/StatusFilter";
 import { NOT_RENEWING, blockedCount, statusColor, statusLabel, type ProcessRow } from "./applicationRows";
 
@@ -22,6 +22,7 @@ export function ApplicationsLegend({ rows, active, toggle, clear, showArchived }
       {rows.length > 0 && !showArchived && (
         <>
           {statusCounts.BLOCKED > 0 && (
+            // The message is the banner's button; a press bubbles to the banner's toggle.
             <Alert
               color="red"
               variant="light"
@@ -30,8 +31,10 @@ export function ApplicationsLegend({ rows, active, toggle, clear, showArchived }
               title="Click to filter to blocked applications"
               style={{ cursor: "pointer" }}
             >
-              🚨 {statusCounts.BLOCKED} application(s) blocked at
-              background review — board attention needed.
+              <UnstyledButton aria-pressed={active === "BLOCKED"} fz="inherit" lh="inherit" fw="inherit">
+                🚨 {statusCounts.BLOCKED} application(s) blocked at
+                background review — board attention needed.
+              </UnstyledButton>
             </Alert>
           )}
           <Group gap="xs">

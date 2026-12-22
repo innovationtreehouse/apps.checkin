@@ -249,8 +249,9 @@ describe("MembershipSettingsPage", () => {
     renderWithProviders(<MembershipSettingsPage />);
     await screen.findByDisplayValue("150.00");
 
-    window.confirm = jest.fn(() => false);
     fireEvent.click(screen.getByRole("button", { name: "Open renewals for all active Treehouse Members" }));
+    const modal = await screen.findByRole("dialog", { name: "Open Renewals For All Active Treehouse Members" });
+    fireEvent.click(within(modal).getByRole("button", { name: "Cancel" }));
     expect(fetchMock).not.toHaveBeenCalledWith("/api/settings/membership/bulk-open-renewals", expect.anything());
   });
 
