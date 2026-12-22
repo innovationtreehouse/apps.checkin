@@ -4,8 +4,9 @@
 /**
  * Concurrency test for attest(): two reviewers attesting the same check review at
  * the same time must serialize on the FOR UPDATE lock so the review clears exactly
- * once (no double clearance / double background-date stamp). Guards the
- * check-then-act window in lib/membership/review.ts.
+ * once (no double clearance / double background-date stamp), and a clearing approval
+ * and a rejection never both land. Guards the check-then-act window in
+ * lib/membership/review.ts.
  */
 
 import { attest, ReviewError } from '@/lib/membership/review';
@@ -15,6 +16,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows } from '@/lib/dev/fixtureRoles';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { Client } from 'pg';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -46,6 +48,42 @@ async function makePendingProcess(): Promise<{ processId: number; leadId: number
         data: { kind: 'PERSON_BG', subjectPersonId: lead.id, requestedForHouseholdId: hh.id, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: new Date() },
     });
     return { processId: proc.id, leadId: lead.id };
+}
+
+/** Waits until `count` other backends of this database are waiting on a row lock. */
+async function waitForBlocked(holder: Client, count: number) {
+    for (let i = 0; i < 200; i++) {
+        // Postgres caches pg_stat_activity for the transaction unless the snapshot is cleared.
+        await holder.query('SELECT pg_stat_clear_snapshot()');
+        const { rows } = await holder.query<{ blocked: number }>(
+            `SELECT count(*)::int AS blocked FROM pg_stat_activity
+             WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`,
+        );
+        if (rows[0].blocked >= count) return;
+        await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`Never saw ${count} backends waiting on a lock.`);
+}
+
+/** Holds the review's row on an outside connection until `first` and then `second` wait, so they decide in that order. */
+async function decideInOrder(processId: number, first: () => Promise<unknown>, second: () => Promise<unknown>) {
+    const holder = new Client({ connectionString: process.env.DATABASE_URL });
+    await holder.connect();
+    const racers: Promise<unknown>[] = [];
+    try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT id FROM "OrgMembershipProcess" WHERE id = $1 FOR UPDATE', [processId]);
+        for (const start of [first, second]) {
+            const racer = start();
+            racer.catch(() => {});
+            racers.push(racer);
+            await waitForBlocked(holder, racers.length);
+        }
+        await holder.query('COMMIT');
+    } finally {
+        await holder.end();
+    }
+    return Promise.allSettled(racers);
 }
 
 async function wipe() {
@@ -113,6 +151,36 @@ describe('attest() concurrency', () => {
         const advances = audits.filter((a) => JSON.stringify(normalizeAuditData(a.newData)).includes('"status":"ACTIVE"'));
         expect(advances).toHaveLength(1);
         expect(advances[0].actorId).toBe(winner); // not revA (prior approver) nor the loser
+    });
+
+    // One approval is on record, so the racing approval would clear the person and the rejection would block them.
+    it.each([
+        ['the approval', 'APPROVE', 'ACTIVE'],
+        ['the rejection', 'REJECT', 'BLOCKED'],
+    ] as const)('an approval racing a rejection never lands both: when %s is first, only it lands', async (_label, winner, status) => {
+        const { processId, leadId } = await makePendingProcess();
+        await attest(revA, processId, { result: 'APPROVE', subjectPersonIds: [leadId] });
+
+        const approve = () => attest(revB, processId, { result: 'APPROVE', subjectPersonIds: [leadId] });
+        const reject = () => attest(revC, processId, { result: 'REJECT', subjectPersonIds: [leadId] });
+        const [first, second] = winner === 'APPROVE'
+            ? await decideInOrder(processId, approve, reject)
+            : await decideInOrder(processId, reject, approve);
+
+        expect(first).toMatchObject({ status: 'fulfilled', value: { status } });
+        expect(second).toMatchObject({ status: 'rejected', reason: { code: 'wrong_phase' } });
+
+        const review = await prisma.orgMembershipProcess.findUniqueOrThrow({
+            where: { id: processId },
+            include: { attestations: { orderBy: { id: 'asc' }, select: { reviewerId: true, result: true } } },
+        });
+        expect(review.status).toBe(status);
+        expect(review.attestations).toEqual([
+            { reviewerId: revA, result: 'APPROVE' },
+            { reviewerId: winner === 'APPROVE' ? revB : revC, result: winner },
+        ]);
+        const { lastBackgroundCheck } = await prisma.person.findUniqueOrThrow({ where: { id: leadId } });
+        expect(lastBackgroundCheck !== null).toBe(winner === 'APPROVE');
     });
 
     it('a REJECT audit carries the rejecting reviewer\'s id, not another reviewer\'s', async () => {
