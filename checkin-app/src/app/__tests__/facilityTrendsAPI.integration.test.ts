@@ -94,7 +94,7 @@ describe('Facility trends API', () => {
         });
         youthId = youth.id;
 
-        const program = await prisma.program.create({ data: { leadMentorId: adminId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog ${TAG}`) } });
+        const program = await prisma.program.create({ data: { leadMentorId: adminId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2099-12-31'), ...fixtureProgramName(`Prog ${TAG}`) } });
         programId = program.id;
         const otherProgram = await prisma.program.create({ data: { leadMentorId: adminId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Other ${TAG}`) } });
         otherProgramId = otherProgram.id;
