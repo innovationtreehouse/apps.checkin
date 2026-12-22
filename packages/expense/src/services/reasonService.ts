@@ -20,9 +20,9 @@ export const OPEN_REVIEWS_WHERE: Prisma.ExpenseFlagWhereInput = { checkedOffAt: 
 /**
  * Bookkeeping on a purchase already signed off, which any finance holder does, conflicted or not:
  * capital designation and its unset thresholds, depreciation,
- * a hold's account, the reimbursee's Vendor, and resubmitting a held or failed post.
+ * a hold's account, the reimbursee's Vendor, and resubmitting a held, unprepared or failed post.
  */
-const BOOKKEEPING = new Set<ReasonCode>(["CAPITAL_REVIEW", "CAPITAL_THRESHOLDS_UNSET", "DEPRECIATION_CYCLE", "ACCOUNT_HOLD", "QB_VENDOR_MISSING", "QB_POST_FAILED"]);
+const BOOKKEEPING = new Set<ReasonCode>(["CAPITAL_REVIEW", "CAPITAL_THRESHOLDS_UNSET", "DEPRECIATION_CYCLE", "ACCOUNT_HOLD", "QB_VENDOR_MISSING", "QB_PROCESSING_FAILED", "QB_POST_FAILED"]);
 
 /** Reasons a conflicted FINANCE holder answers by choosing the line's bucket. */
 const BUCKET_CHOICE = new Set<ReasonCode>(["BUCKET_TO_ASSIGN", "OWNER_EXCEPTION"]);
@@ -96,8 +96,7 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
   const conflicted = await isConflicted(expense, me);
   const lineFacts = [...facts.values()];
   const actionable = (r: DerivedReason): boolean => {
-    // The Problems list's Retry answers it, not a queue action.
-    if (!principal.isFinance || r.code === "QB_PROCESSING_FAILED") return false;
+    if (!principal.isFinance) return false;
     if (BOOKKEEPING.has(r.code) || BUCKET_CHOICE.has(r.code)) return true;
     if (conflicted || r.code === "SIGNER_HELD") return false;
     // A Board member may record the authorization when no finance holder can, but it never counts for them.
