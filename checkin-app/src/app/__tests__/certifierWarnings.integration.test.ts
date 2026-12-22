@@ -115,10 +115,13 @@ describe('naming a certifier', () => {
 
     it.each([
         ['a current check', {}],
+        ['a current check, aged 19', { dateOfBirth: new Date(Date.now() - 19.5 * YEAR) }],
+        ['a current check and an unknown age', { dateOfBirth: null }],
         ['no check, under 18', { lastBackgroundCheck: null, dateOfBirth: new Date(Date.now() - 12 * YEAR) }],
     ])('saves at once for someone with %s', async (_label, fields) => {
         const target = await person(fields);
         expect((await post(target.id, 'MAY_CERTIFY_OTHERS')).status).toBe(200);
+        expect(await levelOf(target.id)).toBe('MAY_CERTIFY_OTHERS');
         expect(await acks(target.id)).toHaveLength(0);
         expect(checkEmails()).toHaveLength(0);
     });
@@ -142,6 +145,24 @@ describe('lowering a certifier', () => {
 
         expect((await post(target.id, 'BASIC', { acknowledgeLastCertifier: true })).status).toBe(200);
         expect(await levelOf(target.id)).toBe('BASIC');
+
+        // With no certifier left, the Board can't set a lower level either.
+        expect((await post(target.id, 'CERTIFIED')).status).toBe(403);
+        expect(await levelOf(target.id)).toBe('BASIC');
+    });
+
+    it('leaves the levels that certifier gave other people as they were', async () => {
+        const certifier = await person({ level: 'MAY_CERTIFY_OTHERS' });
+        await person({ level: 'MAY_CERTIFY_OTHERS' });
+        const certified = await person();
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: certifier.id, isBoardMember: false, isSysadmin: false } });
+        expect((await post(certified.id, 'DOF')).status).toBe(200);
+        expect(await levelOf(certified.id)).toBe('DOF');
+
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true, isSysadmin: false } });
+        expect((await post(certifier.id, 'BASIC')).status).toBe(200);
+        expect(await levelOf(certifier.id)).toBe('BASIC');
+        expect(await levelOf(certified.id)).toBe('DOF');
     });
 
     it('waits for the acknowledgement when the last certifier is themself in an inactive household', async () => {

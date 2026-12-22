@@ -20,8 +20,10 @@ import { getServerSession } from 'next-auth/next';
 import { expectAuditRow } from '@/test-helpers/expectAuditRow';
 import { UNCLAIMED_HOUSEHOLD_WHERE } from '@/lib/household/filters';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { sendEmail } from '@/lib/email';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
 // The route imports the real createParticipantWithHousehold from auth-options,
 // which reads these secrets when it loads.
 jest.mock('@/lib/config', () => {
@@ -209,6 +211,18 @@ describe('POST /api/membership-ops/contacts', () => {
         const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Jane Doe', email: ownerEmail, acknowledgeSameName: true }));
         expect(res.status).toBe(409);
         expect((await res.json()).fields).toEqual(['email']);
+    });
+
+    it('sends the new contact no email', async () => {
+        asSession({ id: boardId, isBoardMember: true });
+        jest.mocked(sendEmail).mockClear();
+        const queued = await prisma.emailOutbox.count();
+        const email = `quiet-${CREATED_TAG}@example.com`;
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Quiet Contact', email }));
+        expect(res.status).toBe(200);
+        expect(await prisma.person.findUnique({ where: { email } })).toMatchObject({ name: 'Quiet Contact' });
+        expect(sendEmail).not.toHaveBeenCalled();
+        expect(await prisma.emailOutbox.count()).toBe(queued);
     });
 
     it('stores a whitespace-padded email trimmed', async () => {
