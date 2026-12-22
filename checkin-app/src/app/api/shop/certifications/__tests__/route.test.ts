@@ -6,11 +6,14 @@
  * only the cert, tool and person columns the certification pages read.
  * POST: the active-member-family checks on the certifier and the target, and
  * who may set a level below certifier versus the certifier level itself, and
- * the re-read of the caller's own level inside the write's transaction.
+ * the re-read of the caller's own level inside the write's transaction, and the
+ * email to a person who becomes, or stops being, a certifier.
  */
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { isActiveOrgMember } from '@/lib/orgMembership';
+import { enqueueCertifierChange } from '@/lib/changeNotices';
+import { deliverOutbox } from '@/lib/emailOutbox';
 import { GET, POST } from '../route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -20,6 +23,8 @@ jest.mock('@/lib/membership/selfGrantGuard', () => ({
     SELF_GRANT_REFUSAL_MESSAGE: 'self grant refused',
 }));
 jest.mock('@/lib/getKioskCertifications', () => ({ invalidateKioskCertificationsCache: jest.fn() }));
+jest.mock('@/lib/changeNotices', () => ({ enqueueCertifierChange: jest.fn().mockResolvedValue(31) }));
+jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/logger', () => ({ logBackendError: jest.fn() }));
 
 const findMany = jest.fn();
@@ -32,7 +37,8 @@ const tx = {
         createMany: jest.fn(),
         findUniqueOrThrow: jest.fn(),
     },
-    auditLog: { create: jest.fn() },
+    auditLog: { create: jest.fn().mockResolvedValue({ id: 55 }) },
+    tool: { findUniqueOrThrow: jest.fn().mockResolvedValue({ name: 'Table Saw' }) },
     $queryRaw: jest.fn(),
 };
 const transaction = jest.fn();
@@ -303,6 +309,47 @@ describe('POST who may set a level', () => {
             where: { personId: TARGET_ID, toolId: TOOL_ID, level: 'MAY_CERTIFY_OTHERS' },
             data: { level: 'CERTIFIED' },
         });
+    });
+
+    it.each([
+        ['a first level of certifier', null, 'MAY_CERTIFY_OTHERS', true],
+        ['a level raised to certifier', 'CERTIFIED', 'MAY_CERTIFY_OTHERS', true],
+        ['a certifier lowered', 'MAY_CERTIFY_OTHERS', 'BASIC', false],
+    ])('emails the person for %s, keyed by its audit row', async (_label, from, to, isCertifier) => {
+        signInAs({ isBoardMember: true });
+        callerLevel(null);
+        targetLevel(from);
+
+        expect((await post(to)).status).toBe(200);
+
+        expect(jest.mocked(enqueueCertifierChange).mock.calls).toEqual([[tx, 'Table Saw', TARGET_ID, isCertifier, 55]]);
+        expect(deliverOutbox).toHaveBeenCalledWith([31]);
+    });
+
+    it('emails a certifier lowered while their household is not an active member', async () => {
+        signInAs({ isBoardMember: true });
+        callerLevel(null);
+        targetLevel('MAY_CERTIFY_OTHERS');
+        mockIsActiveOrgMember.mockResolvedValue(false);
+
+        expect((await post('BASIC')).status).toBe(200);
+
+        expect(enqueueCertifierChange).toHaveBeenCalledWith(tx, 'Table Saw', TARGET_ID, false, 55);
+    });
+
+    it.each([
+        ['certifier saved over certifier', 'MAY_CERTIFY_OTHERS', 'MAY_CERTIFY_OTHERS'],
+        ['a first level below certifier', null, 'BASIC'],
+        ['a move between levels below certifier', 'BASIC', 'INSTRUCTOR'],
+    ])('emails nobody for %s', async (_label, from, to) => {
+        signInAs({ isBoardMember: true });
+        callerLevel('MAY_CERTIFY_OTHERS');
+        targetLevel(from);
+
+        expect((await post(to)).status).toBe(200);
+
+        expect(enqueueCertifierChange).not.toHaveBeenCalled();
+        expect(deliverOutbox).toHaveBeenCalledWith([]);
     });
 
     it('refuses a tool certifier granting the certifier level', async () => {

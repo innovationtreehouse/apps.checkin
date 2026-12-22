@@ -5,6 +5,8 @@ import { Prisma, ToolLevel, type ToolStatus } from '@/generated/prisma/client';
 import prisma from "@/lib/prisma";
 import type { SealedTx } from "@/lib/lifecycle/sealed";
 import { logBackendError } from "@/lib/logger";
+import { enqueueCertifierChange } from "@/lib/changeNotices";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { apiError } from "@/lib/api-response";
 import { isActiveOrgMember } from "@/lib/orgMembership";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
@@ -40,7 +42,7 @@ const CERT_COLUMNS = {
 } as const;
 
 type CertWrite =
-    | { kind: 'written'; cert: ToolStatus }
+    | { kind: 'written'; cert: ToolStatus; emails: number[] }
     | { kind: 'certifier' }
     | { kind: 'notCertifier' }
     | { kind: 'targetNotMember' }
@@ -209,7 +211,7 @@ export const POST = withAuth({}, async (req, auth) => {
                 where: { personId_toolId: { personId: pId, toolId: tId } }
             });
 
-            await tx.auditLog.create({
+            const audit = await tx.auditLog.create({
                 data: {
                     actorId: currentUserId,
                     action: currentStatus ? 'EDIT' : 'CREATE',
@@ -220,7 +222,11 @@ export const POST = withAuth({}, async (req, auth) => {
                     newData: cert
                 }
             });
-            return { kind: 'written', cert };
+
+            const isCertifier = level === CERTIFIER_LEVEL;
+            if (isCertifier === (currentStatus?.level === CERTIFIER_LEVEL)) return { kind: 'written', cert, emails: [] };
+            const { name: toolName } = await tx.tool.findUniqueOrThrow({ where: { id: tId }, select: { name: true } });
+            return { kind: 'written', cert, emails: [await enqueueCertifierChange(tx, toolName, pId, isCertifier, audit.id)] };
         });
 
         if (outcome.kind === 'certifier') {
@@ -238,6 +244,7 @@ export const POST = withAuth({}, async (req, auth) => {
         const upsertedCert = outcome.cert;
 
         invalidateKioskCertificationsCache();
+        await deliverOutbox(outcome.emails);
         return NextResponse.json({ success: true, certification: upsertedCert });
     } catch (error: unknown) {
         await logBackendError(error, "POST /api/shop/certifications");

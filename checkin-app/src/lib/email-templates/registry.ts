@@ -244,6 +244,20 @@ export const REGISTRY = {
         defaultBody: "Hi {{name}},\n\nYou no longer hold the {{role}} role at the Innovation Treehouse.\n\nSincerely,\nInnovation Treehouse",
     },
 
+    // ── shop tools ──────────────────────────────────────────────────────────
+    "tool.certifierAdded": {
+        allowedTokens: { name: text, toolName: text },
+        sampleCtx: { name: "Alex Rivera", toolName: "Table Saw" },
+        defaultSubject: "You are now a certifier on {{toolName}}",
+        defaultBody: "Hi {{name}},\n\nYou are now a certifier on {{toolName}} at the Innovation Treehouse. You can set other people's levels on it.\n\nSincerely,\nInnovation Treehouse",
+    },
+    "tool.certifierRemoved": {
+        allowedTokens: { name: text, toolName: text },
+        sampleCtx: { name: "Alex Rivera", toolName: "Table Saw" },
+        defaultSubject: "You are no longer a certifier on {{toolName}}",
+        defaultBody: "Hi {{name}},\n\nYou are no longer a certifier on {{toolName}} at the Innovation Treehouse, so you can no longer set other people's levels on it.\n\nSincerely,\nInnovation Treehouse",
+    },
+
     // ── board ───────────────────────────────────────────────────────────────
     "board.paidReject": {
         allowedTokens: { processId: text, actionLink: link("Open applications") },
