@@ -6,9 +6,9 @@
 # Usage: deploy-build-error-smoke.sh <runner-image> <builder-image>
 #   runner-image  the production image (checkin-app/Dockerfile, final stage)
 #   builder-image the same Dockerfile's `builder` stage: full workspace, used
-#                 for cookie minting
+#                 for cookie minting and the Shopify mirror's migrations
 # Databases and migrations follow checkin-app/libraries.json, and run the
-# deploy migrate task's command in the runner image.
+# deploy migrate task's command in the runner image, as a non-superuser owner.
 set -euo pipefail
 
 # One write route per wired library. A malformed JSON body must answer 400.
@@ -40,6 +40,7 @@ DB=checkin-error-smoke-db
 APP=checkin-error-smoke-app
 BASE=http://127.0.0.1:4000
 PG=postgresql://prisma:prisma@$DB:5432
+OWNER_PG=postgresql://migrate_owner:migrate_owner@$DB:5432
 LIBRARIES_JSON="$(dirname "$0")/../checkin-app/libraries.json"
 # Same name extraction as deploy/prod-initdb/10-library-dbs.sh.
 LIB_NAMES=$(sed -n 's/.*"name": *"\([^"]*\)".*/\1/p' "$LIBRARIES_JSON")
@@ -73,15 +74,35 @@ done
 [ "$pg_up" = 1 ] || { echo "::error::Postgres not ready over TCP after 30s"; docker logs "$DB" 2>&1 | tail -40; exit 1; }
 
 psql() { docker exec -i "$DB" psql -v ON_ERROR_STOP=1 -U prisma -d checkmein -qtA "$@"; }
+# The AWS migrate role is a plain LOGIN role that owns its database and has no
+# other attribute (deploy/prod-initdb/10-library-dbs.sh mirrors that model), so
+# a migration that needs a superuser fails here.
+psql -c "CREATE ROLE migrate_owner LOGIN NOSUPERUSER PASSWORD 'migrate_owner'" \
+  -c "ALTER DATABASE checkmein OWNER TO migrate_owner" \
+  -c "CREATE DATABASE shopify_read OWNER migrate_owner"
 DB_ENV=(-e "DATABASE_URL=$PG/checkmein?sslmode=disable")
+MIGRATE_ENV=(-e "DATABASE_URL=$OWNER_PG/checkmein?sslmode=disable")
 for name in $LIB_NAMES; do
-  psql -c "CREATE DATABASE \"$name\""
-  DB_ENV+=(-e "$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')_DATABASE_URL=$PG/$name?sslmode=disable")
+  psql -c "CREATE DATABASE \"$name\" OWNER migrate_owner"
+  var="$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')_DATABASE_URL"
+  DB_ENV+=(-e "$var=$PG/$name?sslmode=disable")
+  MIGRATE_ENV+=(-e "$var=$OWNER_PG/$name?sslmode=disable")
 done
 
+# Inside a BEGIN/COMMIT migration Prisma reports only "current transaction is
+# aborted"; the statement that failed is in the Postgres log.
+migrate_failed() {
+  echo "::error::a migration failed as a non-superuser database owner; Postgres errors follow"
+  docker logs "$DB" 2>&1 | grep -A3 'ERROR:' | tail -40
+  exit 1
+}
+
 # The deploy workflows' migrate-task command, in the runner image.
-docker run --rm --network "$NET" "${DB_ENV[@]}" "$RUNNER_IMAGE" sh -ec \
-  'cd checkin-app && ../scripts/each-library.sh exec --no -- prisma migrate deploy && npx --no-install prisma migrate deploy'
+docker run --rm --network "$NET" "${MIGRATE_ENV[@]}" "$RUNNER_IMAGE" sh -ec \
+  'cd checkin-app && ../scripts/each-library.sh exec --no -- prisma migrate deploy && npx --no-install prisma migrate deploy' || migrate_failed
+# The Shopify mirror's chain, which is not in libraries.json or the runner image.
+docker run --rm --network "$NET" -e "SHOPIFY_READ_DATABASE_URL=$OWNER_PG/shopify_read?sslmode=disable" \
+  "$BUILDER_IMAGE" npm run db:deploy -w @checkin/s-ingest-core || migrate_failed
 
 # One pending_review receipt whose only line is resolved, so proceed is legal once.
 REPLAY_RECEIPT_ID=$(docker exec -i "$DB" psql -v ON_ERROR_STOP=1 -U prisma -d workflow_mapping -qtA <<SQL
