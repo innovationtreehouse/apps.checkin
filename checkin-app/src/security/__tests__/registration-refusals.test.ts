@@ -43,7 +43,7 @@ describe('registration', () => {
 
     it.each([
         ['their_administered_participants:pii', 'administeredPrograms'],
-        ['all_current_visitors:public', 'activeVisitors'],
+        ['all_current_visitors:personal', 'activeVisitors'],
     ] as const)('loads what %s is checked against', (token, need) => {
         const endpoint = `GET /api/__test__/reg/needs-${need}`;
         defineRoute({ endpoint, authorize: 'authenticated', envelope: null, returns: ['Person'], orderedView: [['authenticated', [token]]] });
