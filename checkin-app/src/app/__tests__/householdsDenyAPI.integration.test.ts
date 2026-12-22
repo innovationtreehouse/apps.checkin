@@ -12,6 +12,7 @@ import { authenticateRequest } from '@/lib/auth';
 import prisma from '@/lib/prisma';
 import { asFixtureClient, fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows } from '@/lib/dev/fixtureRoles';
+import { toolNameFields } from '@/lib/shop/toolName';
 import { getServerSession } from 'next-auth/next';
 import { setRoleFlag } from '@/lib/roles';
 import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
@@ -242,6 +243,29 @@ describe('POST /api/membership-ops/households — Deny Membership', () => {
             expect([closed?.status, closed?.archivedFromStatus]).toEqual(['ARCHIVED', 'RENEWAL_PENDING_BG']);
         } finally {
             await deleteProcessesWithDependents(fixtureClient, { where: { orgMembershipId: membership.id } });
+        }
+    });
+
+    it.each([
+        ['revoking', 'REVOKED', { active: false }],
+        ['denying', 'DENIED', { deny: true }],
+    ] as const)('%s a membership leaves the household’s tool levels as they were', async (_label, status, action) => {
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+        const tool = await prisma.tool.create({ data: toolNameFields(`${TAG} ${status} tool`) });
+        const lead = await fixtureClient.person.create({
+            data: {
+                email: `tool-${status}-${TAG}@example.com`, name: 'Tool Lead', isHouseholdLead: true,
+                household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
+                toolStatuses: { create: { toolId: tool.id, level: 'DOF' } },
+            },
+        });
+        try {
+            expect((await post({ householdId: lead.householdId, ...action, reason: 'board decision' })).status).toBe(200);
+            expect((await prisma.orgMembership.findUnique({ where: { householdId: lead.householdId } }))?.status).toBe(status);
+            expect(await prisma.toolStatus.findMany({ where: { personId: lead.id } })).toEqual([{ personId: lead.id, toolId: tool.id, level: 'DOF' }]);
+        } finally {
+            await prisma.toolStatus.deleteMany({ where: { toolId: tool.id } });
+            await prisma.tool.delete({ where: { id: tool.id } });
         }
     });
 

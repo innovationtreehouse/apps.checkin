@@ -131,6 +131,21 @@ describeDb("run", () => {
     expect((await routes.run({ req: post({}), params: {} })).IncomeReconciliationCount).toEqual({ status: "unbound", matched: 0, opened: 0, drifted: 0 });
   });
 
+  it("matches a payout when finance runs it, and records no one as having run it", async () => {
+    bind({
+      mirror,
+      reconcileFrom: new Date("2026-05-01T00:00:00Z"),
+      booksMap: { accounts: async () => ({ SHOPIFY_BANK: "35" }), classes: async () => new Map<number, string>() },
+      deposits: { depositsBetween: async () => [{ id: "D1", txnDate: "2026-06-01", totalCents: 9700, depositToAccount: "35" }] },
+    });
+    expect((await routes.run({ req: post({}), params: {} })).IncomeReconciliationCount).toMatchObject({ status: "ran", matched: 1 });
+
+    const row = await db.payoutReconciliation.findFirstOrThrow({ where: { orgId: ORG_A } });
+    expect(row).toMatchObject({ status: "MATCHED", depositId: "D1", resolvedByUserId: null });
+    const entries = await db.incomeAuditLog.findMany();
+    expect(entries.map((e) => [e.action, e.actorUserId, e.actorUsername])).toEqual([["reconciliation.matched", null, null]]);
+  });
+
   it("answers 409 while another run holds the lock", async () => {
     bind({
       mirror,

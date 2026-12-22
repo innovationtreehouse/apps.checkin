@@ -2,11 +2,12 @@
  * @jest-environment node
  */
 /**
- * Integration tests for the email sender-identity settings API.
+ * Integration tests for the email settings APIs: the sender identity and the templates.
  */
 
 import { GET as EMAIL_GET, PUT as EMAIL_PUT } from '@/app/api/settings/email/route';
 import { GET as TEMPLATES_GET } from '@/app/api/settings/templates/route';
+import { PUT as TEMPLATE_PUT } from '@/app/api/settings/templates/[key]/route';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
@@ -189,5 +190,29 @@ describe('Email sender-identity settings API', () => {
         const bad = await EMAIL_PUT(jsonReq('PUT', { scholarshipAckMembershipBody: tooLong }));
         expect(bad.status).toBe(400);
         expect((await ackCopy()).membershipBody).toBe('Good body.');
+    });
+
+    it('saves two wordings of one email sent at once, keeps the later one, and audits both', async () => {
+        asBoard(boardId);
+        const key = 'enrollment.confirm';
+        const audits = { tableName: 'EmailTemplate', actorId: boardId, newData: { path: ['key'], equals: key } };
+        const wordings = ['First', 'Second'].map((word) => ({ subject: `${word}: {{programName}}`, body: `${word} wording for {{name}}.` }));
+        await prisma.emailTemplate.deleteMany({ where: { key } });
+        try {
+            const saves = await Promise.all(wordings.map((wording) => TEMPLATE_PUT(jsonReq('PUT', wording), { params: Promise.resolve({ key }) })));
+            expect(saves.map((res) => res.status)).toEqual([200, 200]);
+
+            const rows = await prisma.auditLog.findMany({ where: audits, orderBy: { id: 'asc' } });
+            expect(rows).toHaveLength(2);
+            const [earlier, later] = rows;
+            expect(earlier.oldData).toEqual({ key, subject: null, body: null });
+            expect(later.oldData).toEqual(earlier.newData);
+            expect(wordings.map((wording) => ({ key, ...wording }))).toEqual(expect.arrayContaining([earlier.newData, later.newData]));
+            const { subject, body } = await prisma.emailTemplate.findUniqueOrThrow({ where: { key } });
+            expect({ key, subject, body }).toEqual(later.newData);
+        } finally {
+            await prisma.emailTemplate.deleteMany({ where: { key } });
+            await prisma.auditLog.deleteMany({ where: audits });
+        }
     });
 });

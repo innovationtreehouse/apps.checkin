@@ -591,6 +591,21 @@ describeDb("QB-2 posting — ids are unique per entity type", () => {
 });
 
 describeDb("QB-2 posting — one claim per QuickBooks entry", () => {
+  it("posts two identical expenses as two entries, and flags neither", async () => {
+    await handMatched("2026-08-01");
+    const first = await outboxed("2026-09-10");
+    const second = await outboxed("2026-09-10");
+
+    expect(await postExpenseToQb(ORG, first.id)).toBe("posted");
+    expect(await postExpenseToQb(ORG, second.id)).toBe("posted");
+
+    expect(qbo.posts.map((p) => p.key)).toEqual([qbKey("expense", first.id), qbKey("expense", second.id)]);
+    const rows = [await expenseRow(first.id), await expenseRow(second.id)];
+    expect(rows.map((r) => r.qbMatchState)).toEqual(["CREATED", "CREATED"]);
+    expect(rows.map((r) => r.qbTxnId)).toEqual(qbo.purchases.map((p) => p.Id));
+    expect(await db.expenseFlag.count({ where: { expenseId: { in: [first.id, second.id] } } })).toBe(0);
+  });
+
   it("never matches an entry a line already holds, and records its own claim", async () => {
     await handMatched("2026-08-01");
     const { id } = await outboxed("2026-09-10");

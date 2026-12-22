@@ -12,6 +12,13 @@
 
 import { attest, eligibleReviewProcessIds, ReviewError } from '@/lib/membership/review';
 import { activate } from '@/lib/membership/payment';
+import { startIntake } from '@/lib/membership/intake';
+import { HOUSEHOLD } from '@/lib/membership/householdStatus';
+import { staleCheckHouseholds } from '@/lib/membership/compliance/households';
+import { loadCompliancePolicy } from '@/lib/membership/compliance/policy';
+import { apply } from '@/lib/lifecycle/machine';
+import { personActor } from '@/lib/auditActor';
+import { orgToday } from '@/lib/appSettings';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows } from '@/lib/dev/fixtureRoles';
@@ -232,6 +239,37 @@ describe('PERSON_BG triggers + subject-scoped clear + gate', () => {
         expect(await personBgCountFor(named.id)).toBe(0);
         expect(await personBgCountFor(programAdult.id)).toBe(1);
         expect(await personBgCountFor(programLead.id)).toBe(1);
+    });
+
+    /** Moves the household's ACTIVE membership by a Board decision; true when it applied. */
+    async function decide(householdId: number, event: 'revoke' | 'deny') {
+        const { id } = await fixtureClient.orgMembership.create({ data: { memberSince: new Date('2026-01-01'), householdId, status: 'ACTIVE' } });
+        return (await apply(prisma, HOUSEHOLD, { id }, event, { actor: personActor(rev1), reason: 'board decision' })).applied;
+    }
+
+    it.each<[string, string | undefined, (householdId: number, leadId: number) => Promise<boolean>]>([
+        ['has started an application', 'NONE', async (_householdId, leadId) => (await startIntake(leadId)).status === 'INTAKE'],
+        ['is revoked', 'REVOKED', (householdId) => decide(householdId, 'revoke')],
+        ['is denied', 'DENIED', (householdId) => decide(householdId, 'deny')],
+        ['is on file with no membership', undefined, async () => true],
+    ])('a household that %s owes no check, though an active one like it does', async (label, status, act) => {
+        const slug = label.replace(/ /g, '-');
+        const hh = await makeHousehold(slug);
+        const lead = await makeLead(`${slug}-lead`, hh.id, { dateOfBirth: ADULT_DOB });
+        const programAdult = await makePerson(`${slug}-adult`, hh.id, { dateOfBirth: ADULT_DOB });
+        await attachToProgram(slug, programAdult.id);
+        const activeHh = await makeHousehold(`${slug}-active`);
+        await makeLead(`${slug}-active-lead`, activeHh.id, { dateOfBirth: ADULT_DOB });
+        await fixtureClient.orgMembership.create({ data: { memberSince: new Date('2026-01-01'), householdId: activeHh.id, status: 'ACTIVE' } });
+
+        expect(await act(hh.id, lead.id)).toBe(true);
+        expect((await prisma.orgMembership.findUnique({ where: { householdId: hh.id } }))?.status).toBe(status);
+
+        expect(await personBgCountFor(lead.id)).toBe(0);
+        expect(await personBgCountFor(programAdult.id)).toBe(0);
+        const owing = await staleCheckHouseholds(prisma, await loadCompliancePolicy(prisma, await orgToday()));
+        expect(owing).toContain(activeHh.id);
+        expect(owing).not.toContain(hh.id);
     });
 
     it('gate: a REJECT moves the PERSON_BG to BLOCKED', async () => {

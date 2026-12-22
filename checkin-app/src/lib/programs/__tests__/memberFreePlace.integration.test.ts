@@ -193,6 +193,32 @@ describe('a place at a $0 member price', () => {
         expect(deltas()).toEqual([]);
     });
 
+    it.each(['SCHOLARSHIP', 'PAYMENT_PLAN'] as const)('asks a family confirming a reserved place to pay in full, though an approved %s covered the run before', async (kind) => {
+        const [kid] = nonMember.kids;
+        const previous = await prisma.program.create({
+            data: { leadMentorId: boardId, appliesToYear: 2098, startAt: new Date('2098-01-01'), endAt: new Date('2098-12-31'), ...fixtureProgramName(`${TAG} previous`), nonOrgMemberPriceCents: 5000 },
+        });
+        try {
+            await prisma.program.update({ where: { id: programId }, data: { previousRunId: previous.id } });
+            const approved = await fixtureClient.programParticipant.create({
+                data: { programId: previous.id, personId: kid, status: 'ACTIVE', pendingSince: null, scholarshipRequestKind: kind, wasOrgMemberAtApproval: false, seatTakenWithoutSaleAt: new Date() },
+            });
+            await fixtureClient.programParticipant.create({ data: { programId, personId: kid, status: 'RESERVED', pendingSince: null, reservedById: boardId, reservedAt: new Date() } });
+
+            await confirmReservation(programId, kid, actor(nonMember.lead));
+
+            expect(await rowOf(kid)).toMatchObject({
+                status: 'PENDING', isPaymentPlanRequested: false, scholarshipRequestKind: null, feeHelpRequest: 'NONE',
+                wasOrgMemberAtApproval: null, inventoryHeldAt: null, seatTakenWithoutSaleAt: null, enrollmentBasis: null,
+            });
+            expect(await prisma.programParticipant.findUnique({ where: { programId_personId: { programId: previous.id, personId: kid } } })).toEqual(approved);
+        } finally {
+            await prisma.program.update({ where: { id: programId }, data: { previousRunId: null } });
+            await fixtureClient.programParticipant.deleteMany({ where: { programId: previous.id } });
+            await prisma.program.delete({ where: { id: previous.id } });
+        }
+    });
+
     it('seats a reserved member on confirming', async () => {
         const [kid] = member.kids;
         await fixtureClient.programParticipant.create({ data: { programId, personId: kid, status: 'RESERVED', pendingSince: null, reservedById: boardId, reservedAt: new Date() } });

@@ -115,6 +115,22 @@ describe("membership-audit/turning-18 page", () => {
     expect(screen.queryByRole("list", { name: "People whose age is unknown" })).not.toBeInTheDocument();
   });
 
+  it("only reads: no button to act on a person, and nothing is sent", async () => {
+    const fetchMock = mockFetchJson({
+      [ROUTE]: {
+        BoardSettings: { orgMembershipYearBoundary: "2026-09-01T00:00:00.000Z" },
+        Person: [{
+          id: 7, name: "Sam Young", dateOfBirth: "2008-03-01", household: { id: 3, name: "Young" },
+          programParticipants: [], programVolunteers: [], programsLed: [], programsAdministered: [], instancesLed: [],
+        }],
+      },
+    });
+    renderWithProviders(<TurningEighteenPage />);
+    expect(await screen.findByText("Sam Young")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method ?? "GET"])).toEqual([[ROUTE, "GET"]]);
+  });
+
   it("shows the failure, not an empty roster, when the load fails", async () => {
     mockFetchJson({});
     renderWithProviders(<TurningEighteenPage />);

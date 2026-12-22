@@ -450,6 +450,17 @@ describe("PUT /api/membership-ops/people/[id] — emergency contacts", () => {
         expect(res.status).toBe(200);
         expect(db.tx.emergencyContact.update).toHaveBeenCalledWith({ where: { id: 1 }, data: expect.objectContaining({ conflictParticipantId: 5 }) });
     });
+
+    it("clears the flag on the household's contact the edited person no longer matches", async () => {
+        signIn(SYSADMIN_ONLY);
+        db.person.findUnique.mockResolvedValue({ name: "Old", nickname: null, email: null, phone: "555-555-2000", dateOfBirth: null, isDeclaredAdult: true, householdId: 10 });
+        db.tx.person.update.mockResolvedValue({ id: 5, name: "Old", phone: "555-555-3000", householdId: 10, household: HOUSEHOLD });
+        db.tx.person.findMany.mockResolvedValueOnce([{ id: 5, name: "Old", phone: "555-555-3000", email: null }]);
+        db.tx.emergencyContact.findMany.mockResolvedValueOnce([{ id: 1, name: "Aunt May", phone: "555-555-2000", email: null, conflictParticipantId: 5 }]);
+        const res = await participantPUT(request("http://localhost/api/membership-ops/people/5", "PUT", { phone: "555-555-3000" }), { params: Promise.resolve({ id: "5" }) });
+        expect(res.status).toBe(200);
+        expect(db.tx.emergencyContact.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { conflictParticipantId: null, conflictedAt: null } });
+    });
 });
 
 describe("an archived household refuses the change", () => {

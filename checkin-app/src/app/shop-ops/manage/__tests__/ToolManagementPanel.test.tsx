@@ -6,7 +6,7 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/modals", () => ({ modals: { openConfirmModal: jest.fn() } }));
 
 import { modals } from "@mantine/modals";
-import { act, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { notifications, notificationsStore } from "@mantine/notifications";
 import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
 import { jsonBody } from "@/test-helpers/jsonBody";
@@ -313,6 +313,16 @@ describe("ToolManagementPanel", () => {
           method: "POST", body: JSON.stringify({ toolId: 1, personId: 20, level: "DOF" }),
         })),
       );
+    });
+
+    it("is listed under the tool and not under By Person", async () => {
+      await openTableSaw("DOF");
+      expect(await screen.findByText("Carol", { selector: "p" })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("tab", { name: "By Person" }));
+      const byPerson = within(await screen.findByRole("tabpanel", { name: "By Person" }));
+      expect(await byPerson.findByText("Alice")).toBeInTheDocument();
+      expect(byPerson.queryByText(/Carol/)).not.toBeInTheDocument();
     });
 
     it("is offered only lower levels", async () => {

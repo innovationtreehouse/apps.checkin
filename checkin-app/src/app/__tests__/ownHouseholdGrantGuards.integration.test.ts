@@ -5,7 +5,7 @@
  * No actor may grant their own household a volunteer discount or a
  * background-check date, under any role: the household volunteer flag, the
  * volunteer-designation allowlist. The participant edit writes no
- * background-check date at all.
+ * background-check date at all. Their own household's emergency contact is theirs to edit.
  */
 
 import { PATCH as HOUSEHOLD_PATCH } from '@/app/api/membership-ops/households/[id]/route';
@@ -90,6 +90,21 @@ describe('own-household grant guards', () => {
             const res = await HOUSEHOLD_PATCH(jsonReq('PATCH', { isVolunteerFamily: true }) as never, params(otherHouseholdId));
             expect(res.status).toBe(200);
             expect((await prisma.orgMembership.findUnique({ where: { householdId: otherHouseholdId } }))?.isVolunteerFamily).toBe(true);
+        });
+    });
+
+    describe('household emergency contact PATCH', () => {
+        it.each([
+            ['a Board member', { isSysadmin: false, isBoardMember: true }, 'Dana Board'],
+            ['a sysadmin', { isSysadmin: true, isBoardMember: false }, 'Dana Sysadmin'],
+        ])('lets %s save the contact of their own household', async (_label, roles, name) => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: actorId, ...roles } });
+            const refusals = () => prisma.auditLog.count({ where: { actorId, tableName: SELF_GRANT_REFUSAL_TABLE } });
+            const before = await refusals();
+            const res = await HOUSEHOLD_PATCH(jsonReq('PATCH', { emergencyContactName: name, emergencyContactPhone: '555-555-2000' }) as never, params(ownHouseholdId));
+            expect(res.status).toBe(200);
+            expect(await prisma.emergencyContact.count({ where: { householdId: ownHouseholdId, name } })).toBe(1);
+            expect(await refusals()).toBe(before);
         });
     });
 

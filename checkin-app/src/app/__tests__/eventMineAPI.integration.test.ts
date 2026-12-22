@@ -7,6 +7,7 @@
  */
 
 import { GET } from '@/app/api/events/mine/route';
+import { PATCH as RSVP } from '@/app/api/events/[id]/rsvp/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
@@ -282,6 +283,31 @@ describe('My Events API Integration Tests', () => {
             
             const hasPastEvent = data.some((e: { name: string }) => e.name === 'Mine Test Event Past');
             expect(hasPastEvent).toBe(false);
+        });
+
+        it("leaves an event with no program off everyone's list, and takes a reply to it from any signed-in person", async () => {
+            const startAt = new Date(Date.now() + 60 * 60 * 1000);
+            const event = await prisma.event.create({
+                data: { name: 'Mine Test Event No Program', programId: null, startAt, endAt: new Date(startAt.getTime() + 60 * 60 * 1000) }
+            });
+            try {
+                for (const [id, own] of [[testUserId, testEventUpcoming1Id], [testVolunteerId, testEventUpcoming2Id], [testLeadId, testEventUpcoming3Id]]) {
+                    (getServerSession as jest.Mock).mockResolvedValue({ user: { id } });
+                    const listed = await (await GET(new Request('http://localhost') as unknown as import("next/server").NextRequest) as Response).json();
+                    expect(listed.map((e: { id: number }) => e.id)).toEqual([own]);
+
+                    const reply = await RSVP(
+                        new Request(`http://localhost/api/events/${event.id}/rsvp`, { method: 'PATCH', body: JSON.stringify({ status: 'ATTENDING' }) }) as unknown as import("next/server").NextRequest,
+                        { params: Promise.resolve({ id: String(event.id) }) },
+                    );
+                    expect(reply.status).toBe(200);
+                }
+                const replies = await prisma.rSVP.findMany({ where: { eventId: event.id }, select: { personId: true, status: true }, orderBy: { personId: 'asc' } });
+                expect(replies).toEqual([testUserId, testVolunteerId, testLeadId].map((personId) => ({ personId, status: 'ATTENDING' })));
+            } finally {
+                await prisma.rSVP.deleteMany({ where: { eventId: event.id } });
+                await prisma.event.delete({ where: { id: event.id } });
+            }
         });
     });
 });

@@ -11,6 +11,7 @@ import { normalizeAuditData } from '@/lib/auditPayload';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { GET as getTools, POST as postTools } from '@/app/api/shop/tools/route';
 import { GET as getCerts, POST as postCerts } from '@/app/api/shop/certifications/route';
+import { ToolLevel } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { toolNameFields } from '@/lib/shop/toolName';
@@ -467,6 +468,32 @@ describe('Shop API Integration Tests', () => {
                 await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
                 await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
             }
+        });
+
+        it('a newly added tool takes the same five levels as every tool, with nothing set on it first', async () => {
+            const asBoard = () => (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true } });
+            asBoard();
+            const added = await postTools(createReq('POST', { body: { name: 'Shop Test Tool Five Levels' } })) as Response;
+            expect(added.status).toBe(200);
+            const toolId: number = (await added.json()).tool.id;
+
+            const setLevel = async (personId: number, level: string) =>
+                (await postCerts(createReq('POST', { body: { personId, toolId, level, acknowledgeCheck: true } })) as Response).status;
+            const levelOf = async (personId: number) =>
+                (await prisma.toolStatus.findUnique({ where: { personId_toolId: { personId, toolId } } }))?.level;
+
+            expect(await setLevel(certifierId, 'MAY_CERTIFY_OTHERS')).toBe(200);
+            expect(await levelOf(certifierId)).toBe('MAY_CERTIFY_OTHERS');
+
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: certifierId } });
+            const belowCertifier = ['BASIC', 'DOF', 'CERTIFIED', 'INSTRUCTOR'];
+            for (const level of belowCertifier) {
+                expect(await setLevel(commonId, level)).toBe(200);
+                expect(await levelOf(commonId)).toBe(level);
+            }
+            expect(await setLevel(commonId, 'EXPERT')).toBe(400);
+            expect(await levelOf(commonId)).toBe('INSTRUCTOR');
+            expect(Object.values(ToolLevel).sort()).toEqual([...belowCertifier, 'MAY_CERTIFY_OTHERS'].sort());
         });
     });
 
