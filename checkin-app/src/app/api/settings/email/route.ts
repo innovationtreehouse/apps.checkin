@@ -52,11 +52,11 @@ type EmailSettings = Pick<BoardSettings, keyof typeof SELECT>;
 function defaultSettings(): EmailSettings {
     const {
         emailFromAddress, emailReplyToAddress, financeAlertEmailAddress, boardEmailAddress, sysadminEmailAddress, bgReviewerEmailAddress,
-        financeContactEmail, taxIdNumber, financeAlertEmailBouncedAt, boardEmailBouncedAt, sysadminEmailBouncedAt, bgReviewerEmailBouncedAt,
+        financeContactEmail, taxIdNumber, donorLetterOrgName, financeAlertEmailBouncedAt, boardEmailBouncedAt, sysadminEmailBouncedAt, bgReviewerEmailBouncedAt,
     } = BOARD_SETTINGS_DEFAULTS;
     return {
         emailFromAddress, emailReplyToAddress, financeAlertEmailAddress, boardEmailAddress, sysadminEmailAddress, bgReviewerEmailAddress,
-        financeContactEmail, taxIdNumber, financeAlertEmailBouncedAt, boardEmailBouncedAt, sysadminEmailBouncedAt, bgReviewerEmailBouncedAt,
+        financeContactEmail, taxIdNumber, donorLetterOrgName, financeAlertEmailBouncedAt, boardEmailBouncedAt, sysadminEmailBouncedAt, bgReviewerEmailBouncedAt,
     };
 }
 

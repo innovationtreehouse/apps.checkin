@@ -13,6 +13,7 @@ export const BOARD_SETTINGS_DEFAULTS: Omit<BoardSettings, "updatedAt"> = {
     emailFromAddress: null,
     emailReplyToAddress: null,
     taxIdNumber: null,
+    donorLetterOrgName: null,
     boardEmailAddress: null,
     financeContactEmail: null,
     financeAlertEmailAddress: null,
