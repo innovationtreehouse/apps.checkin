@@ -597,3 +597,28 @@ describe("PATCH /api/membership-ops/households/[id] — member since", () => {
         expect(db.orgMembership.update).not.toHaveBeenCalled();
     });
 });
+
+describe("PATCH /api/membership-ops/households/[id] — nothing it can edit", () => {
+    const patch = (id: string, body: unknown) => {
+        signIn({ isBoardMember: true });
+        return householdPATCH(request(`http://localhost/api/membership-ops/households/${id}`, "PATCH", body), { params: Promise.resolve({ id }) });
+    };
+
+    it.each([
+        ["Member since date", { memberSince: "2024-02-01" }],
+        ["Volunteer Family mark", { isVolunteerFamily: true }],
+    ])("refuses a %s for a household that never had a membership, and saves no rename sent with it", async (_case, edit) => {
+        db.household.findUnique.mockResolvedValue(HOUSEHOLD);
+        db.orgMembership.findUnique.mockResolvedValue(null);
+        const res = await patch("10", { name: "Renamed", ...edit });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("Household has no membership record");
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("answers 404 for a household that isn't there", async () => {
+        db.household.findUnique.mockResolvedValue(null);
+        expect((await patch("404", { name: "Renamed" })).status).toBe(404);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+});
