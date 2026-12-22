@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger, logBackendError } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { createContact, listContacts, present, EmergencyContactError } from "@/lib/emergencyContacts/service";
@@ -50,7 +50,7 @@ export const POST = withAuth({}, async (req, auth) => {
     } catch (error) {
         if (error instanceof EmergencyContactError) return apiError(error.message, 400);
         if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
-        logger.error("Emergency contact POST error:", error);
+        await logBackendError(error, "POST /api/household/emergency-contacts");
         return apiError("Internal Server Error", 500);
     }
 });
