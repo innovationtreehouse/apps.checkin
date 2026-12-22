@@ -59,6 +59,27 @@ describe("dev seed-helpers (integration)", () => {
         expect(await prisma.person.findUnique({ where: { email: "boardmember@example.com" } })).not.toBeNull();
     });
 
+    it("dates seeded days on the org's day when UTC is already on the next one", async () => {
+        const dayOf = async (email: string) => prisma.person.findUniqueOrThrow({
+            where: { email }, select: { lastBackgroundCheck: true, dateOfBirth: true },
+        });
+        // 7:30 PM on 15 January in the default zone.
+        jest.useFakeTimers({
+            now: new Date("2026-01-16T01:30:00.000Z"),
+            doNotFake: ["nextTick", "queueMicrotask", "setImmediate", "clearImmediate", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+        });
+        try {
+            await seedBaseline(fixtureClient);
+            const orgDay = new Date("2026-01-15T00:00:00.000Z");
+            expect((await dayOf("boardmember@example.com")).lastBackgroundCheck).toEqual(orgDay);
+            expect((await dayOf("program.lead@example.com")).lastBackgroundCheck).toEqual(orgDay);
+            expect((await dayOf("child.family@example.com")).dateOfBirth).toEqual(new Date("2016-01-15T00:00:00.000Z"));
+        } finally {
+            jest.useRealTimers();
+            await seedBaseline(fixtureClient);
+        }
+    });
+
     it("leaves no household with members but no lead", async () => {
         expect(await prisma.household.count({ where: LEADLESS_HOUSEHOLD_WHERE })).toBe(0);
     });
