@@ -22,7 +22,7 @@ const trustedAdult = (overrides: Partial<{ id: number; status: string; reviewBy:
       status: overrides.status ?? "APPROVED",
       sharedNote: null,
       effectiveFrom: "2026-01-01T00:00:00.000Z",
-      reviewBy: overrides.reviewBy ?? "2027-01-01T00:00:00.000Z",
+      reviewBy: overrides.reviewBy ?? new Date(Date.now() + 200 * 86400000).toISOString(),
       proposedName: null,
       proposedPhone: null,
       proposedEmail: null,
