@@ -68,7 +68,9 @@
  * the year the application awaiting payment was opened for,
  * a membership year at OrgMembershipProcess.appliesToYear's `public`; `notRenewing`, from
  * OrgMembership.notRenewingYear and its audit row, `internal`; and
- * `validUntil`, `public`.
+ * `validUntil`, `public`. `lastRevoke`, on a revoked household the Board can
+ * reactivate, is when, by whom (a name) and why it was revoked, read from the
+ * audit log, `internal` as a whole like AuditLog.newData.
  *
  * OpsHouseholdMember — a member: Person's id, name, email, isBoardMember,
  * emailUndeliverableAt, isHouseholdLead, lastBackgroundCheck, dateOfBirth and
@@ -195,6 +197,7 @@ export const classifications = {
     settledForComingYear: "internal",
     notRenewing: "internal",
     validUntil: "public",
+    lastRevoke: "internal",
   },
   OpsHouseholdMember: {
     id: "public",
