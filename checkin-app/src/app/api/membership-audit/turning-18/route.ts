@@ -3,6 +3,7 @@ import { orgToday } from "@/lib/appSettings";
 import { handler } from "@/security/handler";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { birthCutoff, memberYearStarts } from "@/lib/programYear";
+import { runningInstanceWhere, runningProgramWhere } from "@/lib/membership/positionHolders";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +20,8 @@ const UNFINISHED = { phase: { not: "FINISHED" as const } };
  * and a lead is the signer. The unfinished programs a person has a place in,
  * volunteers on or leads ride along per row rather than scoping the query —
  * students in non-member households belong on the roster too, and the view
- * differentiates them instead of dropping them.
+ * differentiates them instead of dropping them. So do the programs they administer
+ * or lead a run of, current by the compliance page's definition.
  *
  * People with no DOB and no 25+ declaration ride along with a null dateOfBirth:
  * their age is unknown, so the page names them in a note instead of placing them
@@ -35,7 +37,8 @@ export const GET = handler('GET /api/membership-audit/turning-18', async () => {
     // page says so rather than rendering an age nobody chose the basis for.
     if (!settings?.orgMembershipYearBoundary) return { BoardSettings: settings, Person: [] };
 
-    const { next } = memberYearStarts(settings.orgMembershipYearBoundary, await orgToday());
+    const today = await orgToday();
+    const { next } = memberYearStarts(settings.orgMembershipYearBoundary, today);
 
     const people = await prisma.person.findMany({
         where: {
@@ -66,6 +69,14 @@ export const GET = handler('GET /api/membership-audit/turning-18', async () => {
                 select: { program: { select: { id: true, name: true } } },
             },
             programsLed: { where: UNFINISHED, select: { id: true, name: true } },
+            programsAdministered: {
+                where: { program: runningProgramWhere(today) },
+                select: { program: { select: { id: true, name: true } } },
+            },
+            instancesLed: {
+                where: runningInstanceWhere(today),
+                select: { program: { select: { id: true, name: true } } },
+            },
         },
         orderBy: { name: "asc" },
     });

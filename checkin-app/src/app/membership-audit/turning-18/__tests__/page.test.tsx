@@ -15,6 +15,8 @@ const person = (id: number, name: string, over: object = {}) => ({
   programParticipants: [],
   programVolunteers: [],
   programsLed: [],
+  programsAdministered: [],
+  instancesLed: [],
   ...over,
 });
 
@@ -38,6 +40,9 @@ describe("membership-audit/turning-18 page", () => {
     ["a place", { programParticipants: [{ program: robotics }] }, "Robotics"],
     ["volunteering", { programVolunteers: [{ program: robotics }] }, "Robotics (volunteer)"],
     ["leading", { programsLed: [robotics] }, "Robotics (leader)"],
+    ["administering", { programsAdministered: [{ program: robotics }] }, "Robotics (administrator)"],
+    ["leading a run", { instancesLed: [{ program: robotics }] }, "Robotics (run leader)"],
+    ["leading two runs", { instancesLed: [{ program: robotics }, { program: robotics }] }, "Robotics (run leader)"],
     ["a place and volunteering", { programParticipants: [{ program: robotics }], programVolunteers: [{ program: robotics }] }, "Robotics (participant, volunteer)"],
     ["leading and volunteering", { programsLed: [robotics], programVolunteers: [{ program: robotics }] }, "Robotics (leader, volunteer)"],
   ])("names the program once for %s", async (_part, over, label) => {
@@ -53,11 +58,13 @@ describe("membership-audit/turning-18 page", () => {
       person(2, "Val Volunteer", { programVolunteers: [{ program: robotics }] }),
       person(3, "Lee Leader", { programsLed: [robotics] }),
       person(4, "Nia None"),
+      person(5, "Ada Admin", { programsAdministered: [{ program: robotics }] }),
+      person(6, "Rae Runs", { instancesLed: [{ program: robotics }] }),
     );
     const checkbox = screen.getByRole("checkbox", { name: "Hide those not in a program" });
 
     fireEvent.click(checkbox);
-    for (const name of ["Pat Place", "Val Volunteer", "Lee Leader"]) expect(screen.getByText(name)).toBeInTheDocument();
+    for (const name of ["Pat Place", "Val Volunteer", "Lee Leader", "Ada Admin", "Rae Runs"]) expect(screen.getByText(name)).toBeInTheDocument();
     expect(screen.queryByText("Nia None")).not.toBeInTheDocument();
 
     fireEvent.click(checkbox);

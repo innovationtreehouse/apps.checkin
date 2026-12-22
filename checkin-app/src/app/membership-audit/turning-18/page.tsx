@@ -19,6 +19,8 @@ type PersonRow = {
   programParticipants: { program: ProgramRef }[];
   programVolunteers: { program: ProgramRef }[];
   programsLed: ProgramRef[];
+  programsAdministered: { program: ProgramRef }[];
+  instancesLed: { program: ProgramRef }[];
 };
 type Payload = {
   BoardSettings: { orgMembershipYearBoundary: string | null } | null;
@@ -33,17 +35,19 @@ const householdName = (p: PersonRow) => p.household?.name || `Household #${p.hou
  * alone needs no label.
  */
 function programsOf(p: PersonRow): { id: number; label: string }[] {
-  const programs = new Map<number, { name: string; parts: string[] }>();
+  const programs = new Map<number, { name: string; parts: Set<string> }>();
   const add = (program: ProgramRef, part: string) => {
-    const entry = programs.get(program.id) ?? { name: program.name, parts: [] };
-    entry.parts.push(part);
+    const entry = programs.get(program.id) ?? { name: program.name, parts: new Set<string>() };
+    entry.parts.add(part);
     programs.set(program.id, entry);
   };
   p.programParticipants.forEach((pp) => add(pp.program, "participant"));
   p.programsLed.forEach((program) => add(program, "leader"));
+  p.programsAdministered.forEach((pa) => add(pa.program, "administrator"));
+  p.instancesLed.forEach((run) => add(run.program, "run leader"));
   p.programVolunteers.forEach((pv) => add(pv.program, "volunteer"));
   return [...programs].map(([id, { name, parts }]) => {
-    const label = parts.join(", ");
+    const label = [...parts].join(", ");
     return { id, label: label === "participant" ? name : `${name} (${label})` };
   });
 }
