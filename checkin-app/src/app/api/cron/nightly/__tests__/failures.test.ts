@@ -6,6 +6,7 @@ import prisma from '@/lib/prisma';
 import { processVisitCheckout } from '@/lib/attendanceTransitions';
 import { runPersonAgreementSweep } from '@/lib/membership/personAgreementTriggers';
 import { sendProblemsDigest } from '@/lib/problems';
+import { sendBoardMonthlyReport } from '@/lib/attendance/boardMonthlyReport';
 import { checkAgreementFiles } from '@/lib/membership/agreementFileCheck';
 import { unsignedRequestLines } from '@/lib/membership/signingExpiry';
 import { processPostEventEmails } from '@/lib/postEventEmails';
@@ -19,7 +20,7 @@ import {
 } from '@/lib/programs/reservationSweep';
 import { GET } from '../route';
 
-jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn() } }));
+jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn(), systemMetricLog: { deleteMany: jest.fn() }, integrationErrorLog: { deleteMany: jest.fn() } } }));
 
 jest.mock('@/lib/cronAuth', () => ({ withCron: (handler: () => unknown) => handler }));
 jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn().mockResolvedValue(new Date('2026-01-01T00:00:00Z')) }));
@@ -167,5 +168,50 @@ describe('nightly cron failures', () => {
         const res = await GET(new Request('http://localhost/api/cron/nightly'));
 
         expect(await res.json()).toMatchObject({ failed: 2, reservations: { reminders: { failed: 1 }, ongoingReminders: { failed: 1 } } });
+    });
+
+    it('deletes only system metrics over 30 days old', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(prisma.systemMetricLog.deleteMany).mockClear();
+        const before = Date.now();
+
+        await GET(new Request('http://localhost/api/cron/nightly'));
+
+        const calls = jest.mocked(prisma.systemMetricLog.deleteMany).mock.calls;
+        expect(calls).toEqual([[{ where: { timestamp: { lt: expect.any(Date) } } }]]);
+        const { lt } = calls[0][0]?.where?.timestamp as { lt: Date };
+        const thirtyDays = 30 * 24 * 60 * 60 * 1000;
+        expect(lt.getTime()).toBeGreaterThanOrEqual(before - thirtyDays);
+        expect(lt.getTime()).toBeLessThanOrEqual(Date.now() - thirtyDays);
+    });
+
+    it('deletes the Link Status errors past their retention', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(prisma.integrationErrorLog.deleteMany).mockClear();
+
+        await GET(new Request('http://localhost/api/cron/nightly'));
+
+        expect(prisma.integrationErrorLog.deleteMany).toHaveBeenCalledWith({
+            where: { timestamp: { lt: expect.any(Date) }, NOT: { source: { in: ['email', 'post-event-email'] }, resolvedAt: null } },
+        });
+    });
+
+    it('counts each failed delete of old rows, with every other step run', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(prisma.systemMetricLog.deleteMany).mockRejectedValueOnce(new Error('statement timeout'));
+        jest.mocked(prisma.integrationErrorLog.deleteMany).mockRejectedValueOnce(new Error('statement timeout'));
+        jest.mocked(sendBoardMonthlyReport).mockClear();
+        jest.mocked(sendProblemsDigest).mockClear();
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        const res = await GET(new Request('http://localhost/api/cron/nightly'));
+
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ success: true, failed: 2 });
+        expect(sendBoardMonthlyReport).toHaveBeenCalledTimes(1);
+        expect(sendProblemsDigest).toHaveBeenCalledTimes(1);
     });
 });

@@ -12,6 +12,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { variantSlotYears } from '@/lib/programYear';
 import { orgToday } from '@/lib/appSettings';
+import { BOARD_SETTINGS_DEFAULTS } from '@/lib/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { householdWithLead } from '@/test-helpers/householdLead';
@@ -86,6 +87,21 @@ describe('Membership settings + volunteer designations API', () => {
         const { settings } = await putRes.json();
         expect(settings.standardMembershipFeeCents).toBe(12000);
         expect(settings.volunteerMembershipFeeCents).toBe(3000);
+    });
+
+    it('reads the defaults without creating the row, and the first save creates it', async () => {
+        asBoard(boardId);
+        await prisma.boardSettings.deleteMany({ where: { id: 1 } });
+
+        const getRes = await SETTINGS_GET(jsonReq('GET'));
+        expect(getRes.status).toBe(200);
+        expect((await getRes.json()).settings.BoardSettings).toMatchObject({ id: 1, standardMembershipFeeCents: 0, bgRecheckMonths: 0 });
+        expect(await prisma.boardSettings.count()).toBe(0);
+
+        const putRes = await SETTINGS_PUT(jsonReq('PUT', { perYearVariantClient: true, standardMembershipFeeCents: 12000, volunteerMembershipFeeCents: 3000 }));
+        expect(putRes.status).toBe(200);
+        const row = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } });
+        expect(row).toEqual({ ...BOARD_SETTINGS_DEFAULTS, standardMembershipFeeCents: 12000, volunteerMembershipFeeCents: 3000, updatedAt: expect.any(Date) });
     });
 
     it('rejects a negative membership fee and keeps the previous value', async () => {

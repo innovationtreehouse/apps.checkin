@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, purgeOldIntegrationErrors } from "@/lib/logger";
 import { withCron } from "@/lib/cronAuth";
 import prisma from "@/lib/prisma";
 import { processPostEventEmails } from "@/lib/postEventEmails";
@@ -28,6 +28,9 @@ import {
     sendReservationReminders,
     sendReservationSummaries,
 } from "@/lib/programs/reservationSweep";
+
+/** How long system metrics are kept: the window System Status → Health shows. */
+const METRIC_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The reservation steps in order; one that throws is counted and the rest still run. */
 async function runReservationSteps(now: Date) {
@@ -281,6 +284,22 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         } catch (err) {
             failed += 1;
             logger.error("Nightly cron: the Board's monthly supervision report could not be written:", err);
+        }
+
+        // 10. Delete system metrics past their retention.
+        try {
+            await prisma.systemMetricLog.deleteMany({ where: { timestamp: { lt: new Date(now.getTime() - METRIC_RETENTION_MS) } } });
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: old system metrics could not be deleted:", err);
+        }
+
+        // 11. Delete Link Status errors past their retention.
+        try {
+            await purgeOldIntegrationErrors(now);
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: old integration errors could not be deleted:", err);
         }
 
         return NextResponse.json({

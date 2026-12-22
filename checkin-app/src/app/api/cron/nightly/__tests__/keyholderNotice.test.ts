@@ -9,7 +9,7 @@ import { GET } from '../route';
 
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
-    default: { $transaction: jest.fn(), person: { findMany: jest.fn() }, auditLog: { create: jest.fn() } },
+    default: { $transaction: jest.fn(), person: { findMany: jest.fn() }, auditLog: { create: jest.fn() }, systemMetricLog: { deleteMany: jest.fn() }, integrationErrorLog: { deleteMany: jest.fn() } },
 }));
 jest.mock('@/lib/cronAuth', () => ({ withCron: (handler: () => unknown) => handler }));
 jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn().mockResolvedValue(new Date('2026-01-01T00:00:00Z')) }));

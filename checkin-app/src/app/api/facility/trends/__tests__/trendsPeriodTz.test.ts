@@ -28,21 +28,21 @@ jest.mock("@/lib/verify-kiosk", () => ({
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
-        appSettings: { upsert: jest.fn() },
+        appSettings: { findUnique: jest.fn() },
         visit: { findMany: jest.fn() },
         programParticipant: { findMany: jest.fn() },
     },
 }));
 
 const mockSession = getServerSession as jest.Mock;
-const mockUpsert = prisma.appSettings.upsert as unknown as jest.Mock;
+const mockSettings = prisma.appSettings.findUnique as unknown as jest.Mock;
 const mockVisits = prisma.visit.findMany as unknown as jest.Mock;
 const mockEnrollments = prisma.programParticipant.findMany as unknown as jest.Mock;
 
 beforeEach(() => {
     jest.clearAllMocks();
     mockSession.mockResolvedValue({ user: { id: 1, isSysadmin: true } });
-    mockUpsert.mockResolvedValue({ timezone: "America/New_York", locale: "en-US" });
+    mockSettings.mockResolvedValue({ timezone: "America/New_York", locale: "en-US" });
     mockEnrollments.mockResolvedValue([]);
 });
 
