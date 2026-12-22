@@ -851,10 +851,10 @@ async function inReviewFor(personId: number): Promise<Prisma.ReceiptWhereInput> 
  * Reimbursements in submitter review that this person both uploaded and is reimbursed for, less any
  * whose missing details would refuse the confirmation.
  */
-async function ownUploadsInReview(personId: number): Promise<ReceiptRow[]> {
+async function ownUploadsInReview(personId: number): Promise<Array<ReceiptRow & { reimburseePersonId: number }>> {
   const [orgId, ids] = await Promise.all([getOrgId(), ports().personIds.storedIdsOf(personId)]);
   const rows = await receiptRepo.list({ orgId, needsReimbursement: true, reimburseePersonId: { in: ids }, uploadedByUserId: { in: ids }, details: { stage: "submitter_review" } });
-  return rows.filter((r) => missingDetails(r).length === 0);
+  return rows.filter((r): r is typeof r & { reimburseePersonId: number } => r.reimburseePersonId !== null && missingDetails(r).length === 0);
 }
 
 /** What waits on expense for this person's confirmation, with the fields finance changed. */
@@ -1469,7 +1469,7 @@ export const receiptService = {
     const sent = await receiptRepo.list({ orgId, id: { in: [...mine.sent.keys()] } });
     const views = [
       ...mine.inReview.filter(reimburseeConfirms).map((r) => confirmationView(r, false, [])),
-      ...ownUploads.map((r) => confirmationView({ ...r, reimburseePersonId: actor.id }, false, [])),
+      ...ownUploads.map((r) => confirmationView(r, false, [])),
       ...sent.map((r) => confirmationView({ ...r, reimburseePersonId: actor.id }, false, mine.sent.get(r.id) ?? [])),
     ];
     const onBehalf = await onBehalfConfirmations(actor);
