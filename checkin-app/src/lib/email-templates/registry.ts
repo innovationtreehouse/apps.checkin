@@ -180,9 +180,9 @@ export const REGISTRY = {
         defaultBody: "If not paid, your spot in {{programName}} may be released by the board. If you need a scholarship or payment plan, request one from the program's page — the Scholarship Review Team will follow up.",
     },
     "participant.pendingWarning.day3": {
-        allowedTokens: { programName: text },
-        sampleCtx: { programName: "Robotics Club" },
-        defaultSubject: "Please pay for {{programName}} within 4 days",
+        allowedTokens: { programName: text, daysLeft: text },
+        sampleCtx: { programName: "Robotics Club", daysLeft: "4" },
+        defaultSubject: "Please pay for {{programName}} within {{daysLeft}} days",
         defaultBody: "If not paid, your spot in {{programName}} may be released by the board. If you need a scholarship or payment plan, request one from the program's page — the Scholarship Review Team will follow up.",
     },
     "participant.pendingWarning.day6": {

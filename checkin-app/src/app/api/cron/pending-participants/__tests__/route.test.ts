@@ -5,6 +5,8 @@ import { GET } from '../route';
 import prisma from '@/lib/prisma';
 import { resolveHouseholdRecipients } from '@/lib/emailRecipients';
 import { emailListDecision, enqueueToEach } from '@/lib/emailOutbox';
+import { REGISTRY, type TemplateKey } from '@/lib/email-templates/registry';
+import { renderTemplate, withDefaults } from '@/lib/email-templates/tokens';
 
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
@@ -72,6 +74,13 @@ async function runAt(at: string): Promise<string[]> {
     return written.slice(before).map((key) => key.split(':')[0].replace('participant.pendingWarning.', ''));
 }
 
+/** The subject the last warning written renders to, with the Board's `override` when it has one. */
+function lastSubject(override?: { subject: string; body: string }): string {
+    const [, , key, ctx] = (enqueueToEach as jest.Mock).mock.lastCall as [unknown, unknown, TemplateKey, Record<string, string>];
+    const copy = withDefaults(REGISTRY[key], override);
+    return renderTemplate(copy.subject, copy.body, ctx, REGISTRY[key].allowedTokens).subject;
+}
+
 /** The digests' "approaching deadline" lines, one entry per digest sent. */
 const approaching = () => (emailListDecision as jest.Mock).mock.calls.map((call) => call[2].approachingList);
 
@@ -118,6 +127,22 @@ it('sends the day-3 warning when a 25-hour gap jumps over day 3', async () => {
     expect(await runAt('2026-11-01T12:00:00Z')).toEqual(['day3']);
     expect(await runAt('2026-11-02T12:00:00Z')).toEqual([]);
     expect(approaching()).toEqual(['Kid 1 — Robotics (day 4)']);
+});
+
+it.each([
+    [3, '2026-10-04T11:00:00Z', 4],
+    [4, '2026-10-05T11:00:00Z', 3],
+    [5, '2026-10-06T11:00:00Z', 2],
+])('says how many days are left when the day-3 warning goes out at %i full days', async (_fullDays, at, daysLeft) => {
+    place(pending(1, '2026-10-01T10:00:00Z'));
+    expect(await runAt(at)).toEqual(['day3']);
+    expect(lastSubject()).toBe(`Please pay for Robotics within ${daysLeft} days`);
+});
+
+it('renders a Board override of the day-3 warning that does not use the days left', async () => {
+    place(pending(1, '2026-10-01T10:00:00Z'));
+    await runAt('2026-10-05T11:00:00Z');
+    expect(lastSubject({ subject: 'Payment due for {{programName}}', body: '' })).toBe('Payment due for Robotics');
 });
 
 it('sends only the latest warning when several were missed', async () => {
