@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Stack } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { clearError, errorMessage, HttpError, LoadError, showError, showSuccess } from '@checkin/component-ui';
+import { clearError, errorMessage, HttpError, showError, showSuccess } from '@checkin/component-ui';
 import { api } from '@/lib/api';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { hasAnyRole } from '@/lib/nav/gates';
@@ -59,7 +59,7 @@ export default function PaymentProblemsPage() {
 
   const [rows, setRows] = useState<PaymentException[]>([]);
   const [loading, setLoading] = useState(true);
-  // The latest rows load's failure; while set, LoadError stands in for the table.
+  // The latest rows load's failure; while set, it shows in place of the table.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [resolveOpened, { open: openResolve, close: closeResolve }] = useDisclosure(false);
   const [pendingResolve, setPendingResolve] = useState<PaymentException | null>(null);
@@ -278,15 +278,12 @@ export default function PaymentProblemsPage() {
         onSync={triggerSync}
       />
 
-      {loadError ? (
-        <LoadError what="the payment problems" message={loadError} onRetry={() => void fetchRows()} />
-      ) : (
-        <PaymentProblemsTable
-          rows={rows}
-          busyId={busyId}
-          actions={isBoard ? { onClaim: (id) => patch(id, 'claim'), onUnclaim: (id) => patch(id, 'unclaim'), onResolve: (row) => handleResolve(row), onDisputeWon: (row) => handleResolve(row, true) } : null}
-        />
-      )}
+      <PaymentProblemsTable
+        rows={rows}
+        error={loadError ? { what: 'the payment problems', message: loadError, onRetry: () => void fetchRows() } : null}
+        busyId={busyId}
+        actions={isBoard ? { onClaim: (id) => patch(id, 'claim'), onUnclaim: (id) => patch(id, 'unclaim'), onResolve: (row) => handleResolve(row), onDisputeWon: (row) => handleResolve(row, true) } : null}
+      />
 
       {isBoard && (
         <>

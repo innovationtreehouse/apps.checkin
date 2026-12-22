@@ -94,7 +94,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   const programYear = program.appliesToYear;
   const searchAdults = useCallback((query: string): Promise<ParticipantOption[]> =>
     api<{ people?: ParticipantOption[] }>(peoplePickerUrl(query, { filter: 'adults', ...(programYear ? { year: String(programYear) } : {}) }))
-      .then((data) => data.people ?? [], () => []), [programYear]);
+      .then((data) => data.people ?? []), [programYear]);
 
   const canStateYear = isBoardMember;
   const { boundary } = yearBoundary;

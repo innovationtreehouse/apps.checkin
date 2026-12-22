@@ -206,7 +206,7 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
               selectedId={leadMentorId || null}
               selectedLabel={mentorSearch}
               search={(q) => api<{ people?: ParticipantOption[] }>(peoplePickerUrl(q, { filter: 'adults' }))
-                .then((data) => data.people ?? [], () => [])}
+                .then((data) => data.people ?? [])}
               getOptionLabel={(p) => p.name || 'Unnamed'}
               getOptionDescription={(p) => p.email}
               getOptionDisabledReason={(p) => p.leaderIneligibility ?? null}

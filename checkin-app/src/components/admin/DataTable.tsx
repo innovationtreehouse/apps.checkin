@@ -1,6 +1,7 @@
 import { Fragment, useState } from "react";
 import { Center, Group, Loader, Table, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronUp, IconSelector } from "@tabler/icons-react";
+import { LoadError } from "@checkin/component-ui";
 
 export interface DataTableColumn<T> {
   /** Column header content. */
@@ -26,6 +27,8 @@ export interface DataTableProps<T> {
   minWidth?: number;
   /** When true, shows a centered loader row instead of rows. */
   loading?: boolean;
+  /** The failed load of these rows; shown in place of the table, so a failure never reads as an empty result. */
+  error?: React.ComponentProps<typeof LoadError> | null;
   /** Shown (centered, dimmed) when there are no rows and not loading. */
   emptyMessage?: React.ReactNode;
   /** Extra per-row props (e.g. a selected-row `bg`). */
@@ -37,7 +40,7 @@ export interface DataTableProps<T> {
 /**
  * Config-driven admin table. Owns the repeated
  * `Table.ScrollContainer > Table > Thead/Tbody` scaffolding, the horizontal
- * scroll, and the loading / empty states; callers supply column definitions and
+ * scroll, and the loading / error / empty states; callers supply column definitions and
  * rows. Row actions are just a column whose `render` returns buttons, so any
  * per-action confirm stays in the page (the table doesn't need to know about it).
  */
@@ -47,6 +50,7 @@ export function DataTable<T>({
   getRowKey,
   minWidth = 700,
   loading = false,
+  error,
   emptyMessage = "No records found.",
   rowProps,
   renderExpanded,
@@ -77,6 +81,8 @@ export function DataTable<T>({
         return sort!.dir === "asc" ? cmp : -cmp;
       })
     : rows;
+
+  if (error) return <LoadError {...error} />;
 
   return (
     <Table.ScrollContainer minWidth={minWidth}>

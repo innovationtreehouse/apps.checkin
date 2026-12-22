@@ -51,7 +51,7 @@ export default function RolesPage() {
           placeholder="Search people by name, email, or ID..."
           selectedId={null}
           search={(q) => api<{ people?: PersonRow[] }>(peoplePickerUrl(q))
-            .then((data) => data.people ?? [], () => [])}
+            .then((data) => data.people ?? [])}
           getOptionLabel={(p) => p.name || p.email || `Person #${p.id}`}
           getOptionDescription={(p) => p.email}
           onSelect={(p) => setTarget(people.find((row) => row.id === p.id) ?? p)}
