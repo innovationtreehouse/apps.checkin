@@ -1,5 +1,6 @@
 import { Prisma, type OrgMembershipProcess, type OrgMembershipProcessStatus } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
+import { orgToday } from "@/lib/appSettings";
 import { recordBackgroundCheck } from "@/lib/person/backgroundCheckCommands";
 import { ServiceError } from "@checkin/component-kit";
 import { REVIEW_ERROR_STATUS } from "@/lib/domainErrorResponse";
@@ -601,9 +602,10 @@ export async function clearBackgroundCheck(
     if (process.kind !== "PERSON_BG") throw new ReviewError("wrong_phase", "Only a check review clears a background check.");
     if (!process.subjectPersonId) throw new ReviewError("wrong_phase", "This background check names nobody, so it cannot clear.");
     const now = new Date();
+    const clearedOn = await orgToday(now, tx);
     const subject = { personId: process.subjectPersonId, householdId: await applicantHousehold(tx, process) };
-    await throwIfOwnHousehold(tx, actorId, subject, { lastBackgroundCheck: now.toISOString() });
-    await recordBackgroundCheck(tx, process.subjectPersonId, now);
+    await throwIfOwnHousehold(tx, actorId, subject, { lastBackgroundCheck: clearedOn.toISOString() });
+    await recordBackgroundCheck(tx, process.subjectPersonId, clearedOn);
     const { count } = await tx.orgMembershipProcess.updateMany({ where: { id: processId, ...expected.where }, data: { bgClearedAt: now, status: "ACTIVE", stageEnteredAt: now } });
     if (!count) throw movedOn();
     await audit(tx, personActor(actorId), processId, { status: process.status }, { status: "ACTIVE", bgCleared: true, subjectPersonId: process.subjectPersonId });
@@ -921,7 +923,8 @@ export async function boardReopenWrongPersonClose(processId: number, actorId: nu
         });
         if (later) throw new ReviewError("wrong_phase", `Another check review (#${later.id}) has been opened since, so this one cannot be reopened.`);
         const cleared = await tx.person.findMany({ where: { id: { in: people }, lastBackgroundCheck: { not: null } }, select: { lastBackgroundCheck: true } });
-        if (cleared.some((p) => isoDay(p.lastBackgroundCheck!) >= isoDay(closedAt))) {
+        const closedOn = await orgToday(closedAt, tx);
+        if (cleared.some((p) => p.lastBackgroundCheck! >= closedOn)) {
             throw new ReviewError("wrong_phase", "A check this review was for has cleared since it was closed, so it cannot be reopened.");
         }
         const { count } = await tx.orgMembershipProcess.updateMany({
@@ -936,8 +939,6 @@ export async function boardReopenWrongPersonClose(processId: number, actorId: nu
     await settleAfterReview(households);
     return { status };
 }
-
-const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
 /**
  * Whoever a reopened review would count against: its person, anyone a wrong-person

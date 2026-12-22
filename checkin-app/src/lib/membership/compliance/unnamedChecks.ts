@@ -1,8 +1,7 @@
 import type { DbClient } from "@/lib/db-client";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { leadMembersWhere } from "@/lib/household/leads";
-
-/** Calendar day of an instant, UTC: how `@db.Date` columns come back from Prisma. */
-const utcDay = (d: Date) => d.toISOString().slice(0, 10);
+import { calendarDayIn } from "@/lib/time";
 
 export type StampedLead = { id: number; name: string | null; email: string | null; lastBackgroundCheck: Date | null };
 
@@ -13,15 +12,22 @@ export type ClearedProcess<L extends StampedLead = StampedLead> = {
 };
 
 /**
- * The household's leads whose check day is the clearance day. They compare by UTC day:
- * `Person.lastBackgroundCheck` is `@db.Date` while `bgClearedAt` keeps its time.
+ * The household's leads whose check day is the clearance day in `timeZone`, the org's zone.
+ * Some stored check dates are the clearance's UTC day instead, so that day is tried too.
+ * One stamp gives every lead the same date, so the two days' leads are never combined:
+ * the day more leads carry wins.
  */
-export function stampedLeads<L extends StampedLead>(process: ClearedProcess<L>): L[] {
+export function stampedLeads<L extends StampedLead>(process: ClearedProcess<L>, timeZone: string): L[] {
     const clearedAt = process.bgClearedAt;
     if (!clearedAt) return [];
-    return (process.orgMembership?.household?.householdMembers ?? []).filter(
-        (l) => l.lastBackgroundCheck !== null && utcDay(l.lastBackgroundCheck) === utcDay(clearedAt),
-    );
+    const leads = process.orgMembership?.household?.householdMembers ?? [];
+    const checkedOn = (zone: string) => {
+        const day = calendarDayIn(clearedAt, zone).getTime();
+        return leads.filter((l) => l.lastBackgroundCheck?.getTime() === day);
+    };
+    const onOrgDay = checkedOn(timeZone);
+    const onUtcDay = checkedOn("UTC");
+    return onOrgDay.length > onUtcDay.length ? onOrgDay : onUtcDay;
 }
 
 /**
@@ -65,9 +71,10 @@ export async function blanketStampedChecks(db: DbClient, since: Date | null) {
         orderBy: { bgClearedAt: "desc" },
     });
 
+    const timeZone = await resolveDisplayTimezone(db);
     const suspect = clearedProcesses.flatMap((process) => {
         const household = process.orgMembership?.household;
-        const stamped = stampedLeads(process);
+        const stamped = stampedLeads(process, timeZone);
         return household && process.bgClearedAt && isBlanketStamp(process, stamped)
             ? [{ processId: process.id, bgClearedAt: process.bgClearedAt, household, stamped }]
             : [];

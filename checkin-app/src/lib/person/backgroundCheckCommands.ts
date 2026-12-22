@@ -11,9 +11,9 @@ import type { KeeperUpdate } from "@/lib/person/merge/plan";
 /** The one writer of a person's check date. */
 const people = (tx: TxClient) => ownedDelegate(tx, "Person");
 
-/** Records person `personId`'s background check as cleared at `clearedAt`. */
-export async function recordBackgroundCheck(tx: TxClient, personId: number, clearedAt: Date): Promise<void> {
-    await people(tx).update({ where: { id: personId }, data: { lastBackgroundCheck: clearedAt } });
+/** Records person `personId`'s background check as cleared on `clearedOn`, the org's calendar day. */
+export async function recordBackgroundCheck(tx: TxClient, personId: number, clearedOn: Date): Promise<void> {
+    await people(tx).update({ where: { id: personId }, data: { lastBackgroundCheck: clearedOn } });
 }
 
 /** Writes a merge's keeper update, whose check date is the newer of the two people's. An empty update writes nothing. */
