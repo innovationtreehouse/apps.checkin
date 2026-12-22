@@ -19,7 +19,7 @@ const tx = {
     $executeRaw: jest.fn(),
     $queryRaw: jest.fn(),
     visit: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() },
-    person: { findMany: jest.fn() },
+    person: { findMany: jest.fn(), findUnique: jest.fn() },
     auditLog: { create: jest.fn() },
 };
 const outerFindUnique = jest.fn();
@@ -55,6 +55,7 @@ beforeEach(() => {
     tx.visit.findMany.mockResolvedValue([]);
     tx.visit.update.mockResolvedValue({ ...removed, deletedAt: null, deletedById: null });
     tx.person.findMany.mockResolvedValue([{ id: 2, householdId: 3 }]);
+    tx.person.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) => ({ householdId: where.id === 2 ? 3 : 4 }));
     tx.$queryRaw.mockResolvedValue([{ archivedAt: null }]);
 });
 
