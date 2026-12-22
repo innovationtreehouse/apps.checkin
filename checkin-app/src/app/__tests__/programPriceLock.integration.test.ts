@@ -4,7 +4,8 @@
 /**
  * A program's price can change until someone holds a place in it. The price
  * save and a claim both go by the Program row's lock, so only one of a claim
- * and a price change that race succeeds.
+ * and a price change that race succeeds. test/racingSuites.js gives this suite
+ * two connections, so the two sides meet at the row lock.
  */
 import { POST } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
@@ -22,8 +23,19 @@ jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn().mockResolv
 const TAG = 'price-lock-test';
 const board = { id: 0, isSysadmin: false, isBoardMember: true };
 
-/** Long enough for the other side to reach the lock and wait on it. */
-const settle = () => new Promise((r) => setTimeout(r, 300));
+/** Waits until another connection is blocked on a lock in this database. */
+async function waitForBlockedBackend(tx: FixtureTx) {
+    for (let i = 0; i < 100; i++) {
+        // Postgres caches pg_stat_activity for the transaction unless the snapshot is cleared.
+        await tx.$queryRaw`SELECT pg_stat_clear_snapshot()::text`;
+        const [{ blocked }] = await tx.$queryRaw<{ blocked: number }[]>`
+            SELECT count(*)::int AS blocked FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        if (blocked > 0) return;
+        await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error('The waiter never blocked on the Program row.');
+}
 
 describe('a program price is locked once someone holds a place', () => {
     let prevCheckinEnv: string | undefined;
@@ -85,7 +97,7 @@ describe('a program price is locked once someone holds a place', () => {
         await fixtureClient.$transaction(async (tx) => {
             await tx.$queryRaw`SELECT id FROM "Program" WHERE id = ${programId} FOR UPDATE`;
             pending = waiter();
-            await settle();
+            await waitForBlockedBackend(tx);
             await change(tx);
         }, { timeout: 10_000 });
         return pending;

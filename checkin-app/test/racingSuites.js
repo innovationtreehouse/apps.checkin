@@ -24,6 +24,7 @@ const RACING_SUITES = [
     'membershipReviewUndo',
     'programOrderSeatCap',
     'programPaymentPlansAPI',
+    'programPriceLock',
     'programRefundGate',
     'specTrace',
     'outreach/__tests__/ledger',
