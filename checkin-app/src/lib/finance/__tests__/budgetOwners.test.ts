@@ -433,6 +433,14 @@ describe('updateBudgetOwner: org-level and restore', () => {
         tx.budgetOwner.update.mockResolvedValue({ id: 7 });
     });
 
+    test("answers a line hold refusal from another copy of ServiceError with its status", async () => {
+        let Foreign!: typeof ServiceError;
+        jest.isolateModules(() => ({ ServiceError: Foreign } = jest.requireActual('@checkin/component-kit')));
+        expect(Foreign).not.toBe(ServiceError);
+        held.mockRejectedValue(new Foreign(409, 'Try again'));
+        await expect(updateBudgetOwner(1, 7, { isOrgLevel: true })).rejects.toMatchObject({ status: 409, message: 'Try again' });
+    });
+
     test.each([
         ['an owner', { ownerId: 2 }],
         ['a treasurer', { _count: { treasurers: 1 } }],

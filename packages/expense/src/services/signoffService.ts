@@ -18,7 +18,7 @@ import { lookupCatalogInfo, saveCatalogSnapshots } from "../lib/expense-qb-proce
 import { logError } from "../lib/logger";
 import { SIGNOFF_BADGE_EXPENSE_CAP } from "./badgeCounts";
 import { voidSubmitterConfirmation } from "./submitterSeatService";
-import { ServiceError } from "@checkin/component-kit";
+import { isServiceError, ServiceError } from "@checkin/component-kit";
 import { SAME_NAME_CODE, sameNameMessage } from "@checkin/component-kit/sameName";
 
 type Actor = ReturnType<typeof actorOf>;
@@ -79,7 +79,7 @@ export async function holdBucketLines<T>(bucketId: number, orgLevel: boolean, ch
     const awaiting = await linesAwaitingBoardSeat(bucketId, tx);
     for (const id of expenseIds) {
       await deriveSystemApprovals(tx, SYSTEM_ACTOR, id, { bucketId, orgLevel }).catch((err: unknown) => {
-        if (err instanceof ServiceError) throw new ServiceError(err.status, `Expense ${id}: ${err.message}`);
+        if (isServiceError(err)) throw new ServiceError(err.status, `Expense ${id}: ${err.message}`);
         throw err;
       });
     }
@@ -171,7 +171,7 @@ export async function signLines(principal: ExpensePrincipal, expenseId: string, 
         try {
           signed.push(await signLocked(tx, actor, expense, line.id, "TREASURER"));
         } catch (err) {
-          if (err instanceof ServiceError) throw new ServiceError(err.status, `Line ${line.lineNumber}: ${err.message}`);
+          if (isServiceError(err)) throw new ServiceError(err.status, `Line ${line.lineNumber}: ${err.message}`);
           throw err;
         }
       }

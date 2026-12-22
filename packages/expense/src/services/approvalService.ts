@@ -12,7 +12,7 @@ import { clearFrom, householdAtSigning, isConflicted, filledSeatsByLine, lockBuc
 import { APPROVABLE_STATUSES, CLOSED_STATES, approvalRefusal, approvesAsStandIn, lineKind, reimburseeUnknown, systemApproves } from "../lib/signoff";
 import { createExpenseRepository } from "../repositories/expense";
 import { createPartOwnerRepository } from "../repositories/partOwner";
-import { ServiceError } from "@checkin/component-kit";
+import { isServiceError, ServiceError } from "@checkin/component-kit";
 
 const expenseRepo = createExpenseRepository(db);
 
@@ -184,7 +184,7 @@ export async function approveLines(principal: ExpensePrincipal, expenseId: strin
         // No reason: a stand-in line that needs one is refused, as a single approval without it is.
         await approveLocked(tx, actor, expense, approval, null, true);
       } catch (err) {
-        if (err instanceof ServiceError) throw new ServiceError(err.status, `Line ${approval.lineItem.lineNumber}: ${err.message}`);
+        if (isServiceError(err)) throw new ServiceError(err.status, `Line ${approval.lineItem.lineNumber}: ${err.message}`);
         throw err;
       }
     }
