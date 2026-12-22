@@ -130,11 +130,11 @@ describeDb("finance queue — QuickBooks tab", () => {
     expect(rows.map((r) => r.reasons.map((x) => [x.code, x.text]))).toEqual([[["QB_POST_FAILED", "Not posted"]]]);
   });
 
-  it("shows a qb_error expense as waiting for Retry, with nothing for finance to act on", async () => {
+  it("shows a qb_error expense as finance's to retry", async () => {
     const id = await seedExpense({ state: "qb_error" });
     const rows = await financeQueueRows(FINANCE, "quickbooks");
-    expect(rows.map((r) => [r.expenseId, r.reasons.map((x) => [x.code, x.text])])).toEqual([[id, [["QB_PROCESSING_FAILED", "Could not be prepared for QuickBooks; it waits for Retry on the Problems list"]]]]);
-    expect((await financeQueueCounts(FINANCE)).quickbooks).toMatchObject({ actionable: 0, total: 1 });
+    expect(rows.map((r) => [r.expenseId, r.reasons.map((x) => [x.code, x.text])])).toEqual([[id, [["QB_PROCESSING_FAILED", "Could not be prepared for QuickBooks; fix the cause, then retry"]]]]);
+    expect((await financeQueueCounts(FINANCE)).quickbooks).toMatchObject({ actionable: 1, total: 1 });
   });
 
 });

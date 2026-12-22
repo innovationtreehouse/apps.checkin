@@ -234,8 +234,8 @@ each also failing on its own:
 - `recoverStrandedQbExpenses`: expenses a crash left in `qb_pending` with no outbox
   row, at most 50. An expense that failed to prepare for QuickBooks (account
   resolution, the catalog, the outbox commit) is in `qb_error`, stuck with
-  `qbFirstFailedAt` and `qbLastError` until a person retries it from the Problems
-  list.
+  `qbFirstFailedAt` and `qbLastError` until finance retries it on the
+  expense's page or a person does from the Problems list.
 - `drainExpenseOutbox`: every outboxed expense not yet in QuickBooks, oldest receipt
   first, then the orphan sweep.
 - `checkQbDrift`: the drift check below.

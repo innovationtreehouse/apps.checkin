@@ -582,16 +582,28 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
       {isFinance && e.qbFirstFailedAt && e.qbFaultText && <Text size="sm" c="red">QuickBooks said: {e.qbFaultText}</Text>}
       {stuckNotice && <Text size="sm" c="red">Outcome email not sent: {stuckNotice.failureReason ?? "no error recorded"}</Text>}
       {e.qbMatchState && NOT_SENT[e.qbMatchState] && <Text size="sm" c="orange">{NOT_SENT[e.qbMatchState]}</Text>}
-      {isFinance && (e.qbMatchState === "NEEDS_FINANCE" || open("QB_AWAITING_MATCH") || open("QB_VENDOR_MISSING") || open("QB_UNBOOKED")) && (
+      {isFinance && (e.qbMatchState === "NEEDS_FINANCE" || open("QB_PROCESSING_FAILED") || open("QB_AWAITING_MATCH") || open("QB_VENDOR_MISSING") || open("QB_UNBOOKED")) && (
         <Paper withBorder p="sm">
           <Text fw={600} mb="xs">QuickBooks</Text>
-          {e.qbMatchState === "NEEDS_FINANCE" && (
+          {open("QB_PROCESSING_FAILED") && (
             <Button
               size="xs"
-              onClick={async () => { if (await send(`/expense-holds/${encodeURIComponent(e.id)}/resubmit`, "POST", {}, "Posted to QuickBooks")) await decided(); else reloadAll(); }}
+              onClick={async () => { if (await send(`/expense-holds/${encodeURIComponent(e.id)}/resubmit`, "POST", {}, "Retried")) await decided(); else reloadAll(); }}
             >
-              Retry QuickBooks post
+              Retry
             </Button>
+          )}
+          {e.qbMatchState === "NEEDS_FINANCE" && (
+            <Stack gap="xs">
+              <Text size="sm">Retry once the cause is fixed, or pick the entry finance already booked.</Text>
+              <Button
+                size="xs"
+                onClick={async () => { if (await send(`/expense-holds/${encodeURIComponent(e.id)}/resubmit`, "POST", {}, "Posted to QuickBooks")) await decided(); else reloadAll(); }}
+              >
+                Retry QuickBooks post
+              </Button>
+              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} />
+            </Stack>
           )}
           {open("QB_UNBOOKED") && (
             <Stack gap="xs">
