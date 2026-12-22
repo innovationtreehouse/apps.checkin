@@ -68,6 +68,18 @@ describeDb("editing a receipt", () => {
     expect(await actions(r.id)).toEqual(expect.arrayContaining(["line_added", "field_edit", "line_deleted"]));
   });
 
+  it("takes a 200th line and refuses the next", async () => {
+    const r = await invalid();
+    await db.receiptLineItem.createMany({
+      data: Array.from({ length: 198 }, (_, i) => ({ receiptId: r.id, lineNumber: i + 2, description: "Bolt", unitPriceCents: 1, totalPriceCents: 1 })),
+    });
+    const line = { description: "Washer", quantity: 1, unitPrice: 5 };
+    expect(await receiptService.addLine(r.id, "submitter", line)).toMatchObject({ lineNumber: 200 });
+
+    await expect(receiptService.addLine(r.id, "submitter", line)).rejects.toMatchObject({ status: 400, message: "At most 200 line items" });
+    expect(await db.receiptLineItem.count({ where: { receiptId: r.id } })).toBe(200);
+  });
+
   describe("a line whose printed total is not quantity × unit price", () => {
     // Printed as 3 × $3.33 = $10.00 on a $10.00 receipt.
     const printedLine = async () => {

@@ -520,15 +520,15 @@ describe("finance-ops/payments — load failure", () => {
         detail: null, live: null,
     });
 
-    /** Each GET of the problem rows replies per `loads`, last repeating; every PATCH succeeds. */
-    function mockLoads(loads: GetReply[]) {
+    /** Each GET of the problem rows replies per `loads`, last repeating; every PATCH replies `patch`. */
+    function mockLoads(loads: GetReply[], patch: GetReply = { status: 200, body: { success: true } }) {
         let i = 0;
         global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = typeof input === "string" ? input : input.toString();
             const reply = (status: number, body: unknown) =>
                 ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) }) as Response;
             if (url.includes("/api/finance-ops/s-read/sync")) return reply(503, {});
-            if (url.match(/\/api\/finance-ops\/payments\/\d+$/) && init?.method === "PATCH") return reply(200, { success: true });
+            if (url.match(/\/api\/finance-ops\/payments\/\d+$/) && init?.method === "PATCH") return reply(patch.status, patch.body);
             if (url.endsWith("/api/finance-ops/payments")) {
                 const l = loads[Math.min(i++, loads.length - 1)];
                 return reply(l.status, l.body ?? {});
@@ -598,6 +598,22 @@ describe("finance-ops/payments — load failure", () => {
 
         expect(await screen.findByText("No open payment problems.")).toBeInTheDocument();
         expect(screen.queryByText("Couldn't load the payment problems")).not.toBeInTheDocument();
+    });
+
+    it("shows the refusal and reloads the rows when the problem was handled after the page loaded", async () => {
+        const refusal = "This payment problem is already claimed or handled.";
+        mockLoads([{ status: 200, body: [problem(1, "Rivera")] }, { status: 200, body: [] }], { status: 409, body: { error: refusal } });
+        renderWithProviders(<PaymentProblemsPage />);
+
+        const claim = await screen.findByRole("button", { name: "Claim" });
+        await act(async () => {
+            fireEvent.click(claim);
+        });
+
+        expect(await screen.findByText("No open payment problems.")).toBeInTheDocument();
+        expect(screen.queryByText("Rivera")).not.toBeInTheDocument();
+        expect(shown).toHaveBeenCalledTimes(1);
+        expect(lastShown()).toMatchObject({ color: "red", message: refusal });
     });
 
     it("replaces the rows with LoadError when a reload fails, and clears the chip once Retry works", async () => {

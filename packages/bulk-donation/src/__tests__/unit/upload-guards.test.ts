@@ -1,13 +1,15 @@
 /**
  * Upload guards that need no database: the CSV allowlist, the size cap enforced before the body
- * is buffered, and a unique-key collision answered as a 400 instead of a 500.
+ * is buffered, a unique-key collision answered as a 400 instead of a 500, and which stored copies
+ * may be deleted.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const transaction = vi.fn();
+const findUpload = vi.fn();
 vi.mock("../../db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../db")>()),
-  db: { $transaction: (fn: unknown) => transaction(fn) },
+  db: { $transaction: (fn: unknown) => transaction(fn), uploadedFile: { findFirst: () => findUpload() } },
 }));
 vi.mock("../../runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../runtime")>()),
@@ -183,5 +185,20 @@ describe("upload parse failures", () => {
     expect(err.message).not.toContain("Pat Example");
     expect(err.message).not.toContain("TypeError");
     expect(log).toHaveBeenCalledWith(expect.stringContaining("ref-123"), parseSpy.fail);
+  });
+});
+
+describe("deleting an upload's stored copy", () => {
+  beforeEach(() => {
+    transaction.mockReset();
+  });
+
+  it.each([
+    ["an upload that imported a gift", { allDuplicate: false, blobDeleted: false }, "Blob can only be deleted for fully-duplicate uploads"],
+    ["a copy already deleted", { allDuplicate: true, blobDeleted: true }, "Blob already deleted"],
+  ])("refuses %s and writes nothing", async (_which, file, message) => {
+    findUpload.mockResolvedValueOnce(file);
+    await expect(uploadedFileService.deleteBlob("org-1", 5, { actorUserId: 1 })).rejects.toMatchObject({ status: 400, message });
+    expect(transaction).not.toHaveBeenCalled();
   });
 });
