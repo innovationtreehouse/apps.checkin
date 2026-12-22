@@ -126,6 +126,10 @@ export const GET = handler(
             // be part of a name or email.
             const idQuery = searchId(q);
 
+            // A type-to-search picker asks for a `limit` and says when its list may be cut.
+            const requestedLimit = Number(url.searchParams.get('limit'));
+            const limit = Number.isInteger(requestedLimit) && requestedLimit > 0 ? requestedLimit : undefined;
+
             const people = await prisma.person.findMany({
                 // Both clauses below are ORs, so they go in an AND array rather than as
                 // two `OR:` keys — a second top-level OR would silently overwrite the
@@ -149,9 +153,10 @@ export const GET = handler(
                         }] : []),
                     ],
                 },
-                // ponytail: unbounded — every live person, so pages listing with no `q` (badges,
-                // visits, participants) see everyone. Paginate if the directory reaches thousands.
+                // ponytail: unbounded without a `limit` — the badges, visits and participants pages
+                // sort, filter or select over every live person. Paginate if the directory reaches thousands.
                 orderBy: { id: 'desc' },
+                take: limit,
                 select: {
                     id: true,
                     name: true,

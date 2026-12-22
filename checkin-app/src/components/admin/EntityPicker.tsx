@@ -24,6 +24,8 @@ export interface EntityPickerProps<T extends { id: number }> {
   description?: string;
   placeholder?: string;
   required?: boolean;
+  /** Most options `search` returns; a list this long says more may match. */
+  limit?: number;
   /** Minimum query length before searching (default 1). */
   minChars?: number;
   /** Debounce delay in ms (default 300). */
@@ -49,6 +51,7 @@ export function EntityPicker<T extends { id: number }>({
   description,
   placeholder,
   required,
+  limit,
   minChars = 1,
   debounceMs = 300,
 }: EntityPickerProps<T>) {
@@ -144,6 +147,9 @@ export function EntityPicker<T extends { id: number }>({
               </Box>
             );
           })}
+          {results.length === limit && (
+            <Text size="xs" c="dimmed" p="sm">Showing {limit} matches. More may match; type more to narrow the list.</Text>
+          )}
         </Paper>
       )}
     </Box>

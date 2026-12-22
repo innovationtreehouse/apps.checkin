@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { Box, Button, Card, Group, Paper, Text, TextInput } from "@mantine/core";
 import { searchId } from "@/lib/searchId";
 import { useLoad } from "@/lib/api";
+import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from "@/lib/peopleSearch";
 import { clearError, showError } from "@checkin/component-ui";
 import type { PersonMergeView } from "./mergeView";
 
@@ -19,7 +20,7 @@ function isSearchable(query: string) {
 export function usePeopleSearch(label: string, query: string, picked: boolean) {
   const active = !picked && isSearchable(query);
   const { data, error, loading, reload } = useLoad<{ people?: PersonMergeView[] }>(
-    active ? `/api/people/search?q=${encodeURIComponent(query)}` : null,
+    active ? peoplePickerUrl(query) : null,
     { keepPrevious: true, retry: false },
   );
   const key = `merge-search-${label}`;
@@ -73,6 +74,9 @@ export function PersonPicker({ label, value, setValue, search, selected, setSele
                   <Text size="xs" c="dimmed">{r.email}</Text>
                 </Box>
               ))}
+              {search.results.length === PEOPLE_PICKER_LIMIT && (
+                <Text size="xs" c="dimmed" p="sm">Showing {PEOPLE_PICKER_LIMIT} matches. More may match; type more to narrow the list.</Text>
+              )}
             </Paper>
           )}
         </>

@@ -93,15 +93,13 @@ describe("processPostEventEmails", () => {
             id: i + 1,
             name: `Event ${i + 1}`,
             program: { leadMentorId: 100, volunteers: [] },
-            rsvps: [],
-            visits: []
+            _count: { rsvps: 0, visits: 0 }
         }));
         const batch2 = Array.from({ length: 2 }, (_, i) => ({
             id: i + 3,
             name: `Event ${i + 3}`,
             program: { leadMentorId: 100, volunteers: [] },
-            rsvps: [],
-            visits: []
+            _count: { rsvps: 0, visits: 0 }
         }));
 
         (prisma.event.findMany as jest.Mock)
@@ -148,8 +146,7 @@ describe("processPostEventEmails", () => {
                 id: 10,
                 name: "Test Event",
                 program: { leadMentorId: 100, volunteers: [] },
-                rsvps: [{ status: "ATTENDING" }],
-                visits: [{}, {}]
+                _count: { rsvps: 1, visits: 2 }
             }
         ]).mockResolvedValueOnce([]);
         (prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 100, email: "lead@example.com" }]);
@@ -184,7 +181,7 @@ describe("processPostEventEmails", () => {
 
     it("skips a lead whose address the mail provider flagged, without counting a try", async () => {
         (prisma.event.findMany as jest.Mock).mockResolvedValueOnce([
-            { id: 15, name: "Bounced Lead Event", program: { leadMentorId: 102, volunteers: [] }, rsvps: [], visits: [] },
+            { id: 15, name: "Bounced Lead Event", program: { leadMentorId: 102, volunteers: [] }, _count: { rsvps: 0, visits: 0 } },
         ]).mockResolvedValueOnce([]);
         (prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 102, email: "gone@example.com", emailUndeliverableAt: new Date() }]);
 
@@ -198,7 +195,7 @@ describe("processPostEventEmails", () => {
 
     it("logs a lookup that fails before the send as a failed email on Link Status, and rejects", async () => {
         (prisma.event.findMany as jest.Mock).mockResolvedValueOnce([
-            { id: 16, name: "Lookup Fails Event", program: { leadMentorId: 103, volunteers: [] }, rsvps: [], visits: [] },
+            { id: 16, name: "Lookup Fails Event", program: { leadMentorId: 103, volunteers: [] }, _count: { rsvps: 0, visits: 0 } },
         ]);
         (prisma.person.findMany as jest.Mock).mockRejectedValue(new Error("connection reset"));
 
@@ -211,7 +208,7 @@ describe("processPostEventEmails", () => {
 
     it("counts a try, without sending, for a leader with no email on file", async () => {
         (prisma.event.findMany as jest.Mock).mockResolvedValueOnce([
-            { id: 14, name: "Lead Has No Email Event", program: { leadMentorId: 101 }, rsvps: [], visits: [] },
+            { id: 14, name: "Lead Has No Email Event", program: { leadMentorId: 101 }, _count: { rsvps: 0, visits: 0 } },
         ]).mockResolvedValueOnce([]);
         (prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 101, email: null }]);
 
@@ -232,8 +229,7 @@ describe("processPostEventEmails", () => {
                 id: 13,
                 name: "Failed Send Event",
                 program: { leadMentorId: 100, volunteers: [] },
-                rsvps: [],
-                visits: []
+                _count: { rsvps: 0, visits: 0 }
             }
         ]).mockResolvedValueOnce([]);
         (prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 100, email: "lead@example.com" }]);
@@ -258,8 +254,7 @@ describe("processPostEventEmails", () => {
                 id: 16,
                 name: "Last Attempt Event",
                 program: { leadMentorId: 100, volunteers: [] },
-                rsvps: [],
-                visits: []
+                _count: { rsvps: 0, visits: 0 }
             }
         ]).mockResolvedValueOnce([]);
         (prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 100, email: "lead@example.com" }]);
@@ -350,8 +345,7 @@ describe("processPostEventEmails", () => {
                 id: 15,
                 name: "Claimed Event",
                 program: { leadMentorId: 100, volunteers: [] },
-                rsvps: [],
-                visits: []
+                _count: { rsvps: 0, visits: 0 }
             }
         ]).mockResolvedValueOnce([]);
         (prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 100, email: "lead@example.com" }]);
@@ -370,8 +364,7 @@ describe("processPostEventEmails", () => {
                 name: "Confirmed Mid-Run Event",
                 attendanceConfirmedAt: null,
                 program: { leadMentorId: 100, volunteers: [] },
-                rsvps: [],
-                visits: []
+                _count: { rsvps: 0, visits: 0 }
             }
         ]).mockResolvedValueOnce([]);
         (prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 100, email: "lead@example.com" }]);
@@ -400,8 +393,7 @@ describe("processPostEventEmails", () => {
                 name: "Stale Claim Event",
                 postEventEmailClaimedAt: heldSince,
                 program: { leadMentorId: 100, volunteers: [] },
-                rsvps: [],
-                visits: []
+                _count: { rsvps: 0, visits: 0 }
             }
         ]).mockResolvedValueOnce([]);
         (prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 100, email: "lead@example.com" }]);

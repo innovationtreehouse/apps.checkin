@@ -6,6 +6,14 @@ import { apiError } from "@/lib/api-response";
 import { calendarDayIn } from "@/lib/time";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 
+interface DayPercentiles {
+    date: string;
+    count: number;
+    median: number;
+    p90: number;
+    p99: number;
+}
+
 export const GET = withAuth(
     { roles: ['isSysadmin', 'isBoardMember', 'isKeyholder'] },
     async () => {
@@ -13,60 +21,32 @@ export const GET = withAuth(
             const thirtyDaysAgo = new Date();
             thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
-            const metrics = await prisma.systemMetricLog.findMany({
-                where: {
-                    metric: "scan_response_time",
-                    timestamp: {
-                        gte: thirtyDaysAgo,
-                    },
-                },
-                select: {
-                    value: true,
-                    timestamp: true,
-                },
-                orderBy: {
-                    timestamp: "asc",
-                },
-            });
-
-            const groupedByDay: Record<string, number[]> = {};
-            
             const timeZone = await resolveDisplayTimezone();
+            // "timestamp" is a naive UTC timestamp: read it as UTC, then take its day in the org's zone.
+            const rows = await prisma.$queryRaw<DayPercentiles[]>`
+                SELECT to_char("timestamp" AT TIME ZONE 'UTC' AT TIME ZONE ${timeZone}::text, 'YYYY-MM-DD') AS date,
+                       count(*)::int AS count,
+                       percentile_cont(0.5) WITHIN GROUP (ORDER BY value) AS median,
+                       percentile_cont(0.9) WITHIN GROUP (ORDER BY value) AS p90,
+                       percentile_cont(0.99) WITHIN GROUP (ORDER BY value) AS p99
+                FROM "SystemMetricLog"
+                WHERE metric = 'scan_response_time'
+                  AND "timestamp" >= (${thirtyDaysAgo.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+                GROUP BY 1`;
+            const byDay = new Map(rows.map((row) => [row.date, row]));
+
             const today = calendarDayIn(new Date(), timeZone);
-            for (let i = 29; i >= 0; i--) {
-                const date = new Date(today);
-                date.setUTCDate(date.getUTCDate() - i);
-                const dateStr = date.toISOString().split('T')[0];
-                groupedByDay[dateStr] = [];
-            }
-
-            metrics.forEach((m: { timestamp: Date; value: number }) => {
-                const dateStr = calendarDayIn(m.timestamp, timeZone).toISOString().split('T')[0];
-                if (groupedByDay[dateStr]) {
-                    groupedByDay[dateStr].push(m.value);
-                }
-            });
-
-            const getPercentile = (data: number[], p: number) => {
-                if (data.length === 0) return 0;
-                data.sort((a, b) => a - b);
-                const index = (p / 100) * (data.length - 1);
-                if (Math.floor(index) === index) {
-                    return data[index];
-                }
-                const i = Math.floor(index);
-                const fraction = index - i;
-                return data[i] + (data[i + 1] - data[i]) * fraction;
-            };
-
-            const dailyStats = Object.keys(groupedByDay).map(date => {
-                const values = groupedByDay[date];
+            const dailyStats = Array.from({ length: 30 }, (_, i) => {
+                const day = new Date(today);
+                day.setUTCDate(day.getUTCDate() - (29 - i));
+                const date = day.toISOString().split('T')[0];
+                const row = byDay.get(date);
                 return {
                     date,
-                    count: values.length,
-                    median: Math.round(getPercentile(values, 50)),
-                    p90: Math.round(getPercentile(values, 90)),
-                    p99: Math.round(getPercentile(values, 99)),
+                    count: row?.count ?? 0,
+                    median: Math.round(row?.median ?? 0),
+                    p90: Math.round(row?.p90 ?? 0),
+                    p99: Math.round(row?.p99 ?? 0),
                 };
             });
 

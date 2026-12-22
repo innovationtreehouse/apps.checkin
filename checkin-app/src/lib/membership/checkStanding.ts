@@ -151,21 +151,42 @@ export async function loadCheckReviews(db: DbClient, personIds: readonly number[
     return byPerson;
 }
 
+type HouseholdCheckStandings = {
+    members: { personId: number; isHouseholdLead: boolean; standing: CheckStanding; disputing: CheckReviewFacts[] }[];
+    awaitingNaming: boolean;
+};
+
 /**
- * A household's members with their standing and the reviews disputing it, and
- * whether a review requested for it still names nobody.
+ * Each household's members with their standing and the reviews disputing it, and
+ * whether a review requested for it still names nobody. Each household is measured
+ * against its own threshold; the reads do not grow with the number of households.
  */
-export async function householdCheckStandings(db: DbClient, householdId: number, threshold: Date | null) {
-    const people = await db.person.findMany({ where: { householdId }, select: { id: true, isHouseholdLead: true, lastBackgroundCheck: true } });
+export async function checkStandingsByHousehold(db: DbClient, thresholds: ReadonlyMap<number, Date | null>): Promise<Map<number, HouseholdCheckStandings>> {
+    const standings = new Map<number, HouseholdCheckStandings>([...thresholds.keys()].map((id) => [id, { members: [], awaitingNaming: false }]));
+    if (!standings.size) return standings;
+    const householdIds = [...standings.keys()];
+    const people = await db.person.findMany({ where: { householdId: { in: householdIds } }, select: { id: true, householdId: true, isHouseholdLead: true, lastBackgroundCheck: true } });
     const reviews = await loadCheckReviews(db, people.map((m) => m.id));
-    const members = people.map((m) => {
+    for (const m of people) {
         const own = reviews.get(m.id) ?? [];
-        return { personId: m.id, isHouseholdLead: m.isHouseholdLead, standing: checkStanding(m.lastBackgroundCheck, own, threshold), disputing: disputingReviews(own) };
+        const standing = checkStanding(m.lastBackgroundCheck, own, thresholds.get(m.householdId) ?? null);
+        standings.get(m.householdId)?.members.push({ personId: m.id, isHouseholdLead: m.isHouseholdLead, standing, disputing: disputingReviews(own) });
+    }
+    const unnamed = await db.orgMembershipProcess.findMany({
+        where: { kind: "PERSON_BG", requestedForHouseholdId: { in: householdIds }, subjectPersonId: null, ...personBgOpen.where },
+        select: { requestedForHouseholdId: true },
     });
-    const unnamed = await db.orgMembershipProcess.count({
-        where: { kind: "PERSON_BG", requestedForHouseholdId: householdId, subjectPersonId: null, ...personBgOpen.where },
-    });
-    return { members, awaitingNaming: unnamed > 0 };
+    for (const { requestedForHouseholdId } of unnamed) {
+        const household = requestedForHouseholdId === null ? undefined : standings.get(requestedForHouseholdId);
+        if (household) household.awaitingNaming = true;
+    }
+    return standings;
+}
+
+/** checkStandingsByHousehold for one household. */
+export async function householdCheckStandings(db: DbClient, householdId: number, threshold: Date | null): Promise<HouseholdCheckStandings> {
+    const standings = await checkStandingsByHousehold(db, new Map([[householdId, threshold]]));
+    return standings.get(householdId)!;
 }
 
 /** Whether anyone in the household holds a DISPUTED check standing; the window does not matter for a dispute. */
