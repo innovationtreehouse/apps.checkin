@@ -130,6 +130,24 @@ describe('PATCH', () => {
         expect(correctCloseTime).toHaveBeenCalledWith(expect.anything(), close, 5, new Date('2026-11-01T15:00:00Z'));
     });
 
+    it.each([
+        ['earlier', '2026-11-01T15:00:00Z'],
+        ['later', '2026-11-01T17:00:00Z'],
+    ])('a sysadmin off the board moving the closer\'s departure %s leaves the close and its departures alone', async (_direction, departedAt) => {
+        findVisit.mockResolvedValue(stored);
+        updateVisit.mockImplementation(async (args: { data: Record<string, unknown> }) => ({ ...stored, ...args.data }));
+        findClose.mockResolvedValue({ id: 3, closedAt: stored.departedAt, closedById: 2 });
+
+        expect((await patch(departedAt)).status).toBe(200);
+
+        expect(updateVisit).toHaveBeenCalledTimes(1);
+        expect(updateVisit).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: 4 },
+            data: { departedAt: new Date(departedAt), departedVia: 'TYPED' },
+        }));
+        expect(correctCloseTime).not.toHaveBeenCalled();
+    });
+
     it('an edit of a visit that closed nothing takes no facility lock', async () => {
         jest.mocked(getServerSession).mockResolvedValue({ user: { id: 5, isBoardMember: true } });
         findVisit.mockResolvedValue(stored);
