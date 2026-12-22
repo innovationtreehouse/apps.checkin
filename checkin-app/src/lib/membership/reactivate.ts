@@ -1,5 +1,5 @@
 import prisma from "@/lib/prisma";
-import type { Prisma } from "@/generated/prisma/client";
+import type { OrgMembershipProcess, Prisma } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import { personActor } from "@/lib/auditActor";
 import { isOrderReversed } from "@/lib/finance/reconcile/exceptions";
@@ -9,6 +9,7 @@ import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from "@/lib/household/leads"
 import { apply } from "@/lib/lifecycle/machine";
 import { lockProcessRows } from "@/lib/lockOrder";
 import { checkValidFor, householdCheckStandings, householdQualifies, jsonField } from "@/lib/membership/checkStanding";
+import { grantInFlightWhere } from "@/lib/membership/grant";
 import { applicationStepRefusal, BLOCKED_APPLICATION, HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED, notReactivatableMessage } from "@/lib/membership/grantRefusals";
 import { HOUSEHOLD, type HouseholdStatus } from "@/lib/membership/householdStatus";
 import { PaymentError } from "@/lib/membership/payment";
@@ -42,8 +43,17 @@ async function standsCompleted(db: DbClient, membership: { id: number; household
 }
 
 /**
+ * Whether an open application stops a reactivation for `year`: one for that same year, or a
+ * joining application not at payment, since joining is for a household that is not a member.
+ * A renewal for another year never does; it stays open for the family.
+ */
+const stopsReactivation = (p: Pick<OrgMembershipProcess, "kind" | "status" | "membershipYear">, year: number) =>
+    p.membershipYear === year || (p.kind !== "RENEWAL" && p.status !== "PENDING_PAYMENT");
+
+/**
  * The year each REVOKED household can be reactivated for, keyed by membership id: the
- * earliest of `years` it stands completed for. A household with none is absent.
+ * earliest of `years` it stands completed for with no open application in the way. A
+ * household with none is absent.
  */
 export async function reactivationYears(memberships: { id: number; householdId: number }[], years: number[]): Promise<Map<number, number>> {
     const found = new Map<number, number>();
@@ -53,11 +63,16 @@ export async function reactivationYears(memberships: { id: number; householdId: 
         select: { orgMembershipId: true, appliesToYear: true },
         orderBy: { appliesToYear: "asc" },
     });
+    const open = await prisma.orgMembershipProcess.findMany({
+        where: { orgMembershipId: { in: candidates.flatMap((p) => p.orgMembershipId ?? []) }, ...grantInFlightWhere },
+        select: { orgMembershipId: true, kind: true, status: true, membershipYear: true },
+    });
     const byId = new Map(memberships.map((m) => [m.id, m]));
     // ponytail: a few queries per candidate; only households revoked in a year they paid for reach here.
     for (const { orgMembershipId, appliesToYear } of candidates) {
         const membership = orgMembershipId === null ? undefined : byId.get(orgMembershipId);
         if (!membership || appliesToYear === null || found.has(membership.id)) continue;
+        if (open.some((p) => p.orgMembershipId === membership.id && stopsReactivation(p, appliesToYear))) continue;
         if (await standsCompleted(prisma, membership, appliesToYear)) found.set(membership.id, appliesToYear);
     }
     return found;
@@ -89,8 +104,8 @@ export async function lastRevokes(membershipIds: number[]): Promise<Map<number, 
  *
  * Refused, changing nothing: a caller who is not on the Board; a DENIED household; one no
  * longer REVOKED; one with no lead who has an email; a year not paid, refunded, or whose
- * check no longer stands; a BLOCKED application; and an open application, unless it
- * awaits payment for another year, which stays open for the family.
+ * check no longer stands; a BLOCKED application; and an open application that
+ * `stopsReactivation`. Any other open application is left as it is.
  */
 export async function reactivateMembership(householdId: number, actor: { actorId: number; reason: string }, year: number): Promise<void> {
     const person = await prisma.person.findUnique({ where: { id: actor.actorId }, select: { isBoardMember: true } });
@@ -110,13 +125,12 @@ export async function reactivateMembership(householdId: number, actor: { actorId
 
         const open = await tx.orgMembershipProcess.findMany({
             where: { orgMembershipId: membership.id, ...householdApplicationOpenOrBlockedWhere },
-            select: { status: true, membershipYear: true },
+            select: { kind: true, status: true, membershipYear: true },
         });
         if (open.some((p) => p.status === "BLOCKED")) throw new PaymentError("wrong_phase", BLOCKED_APPLICATION);
-        const beforePayment = open.find((p) => p.status !== "PENDING_PAYMENT");
-        if (beforePayment) throw new PaymentError("wrong_phase", applicationStepRefusal(beforePayment.status));
+        const stopping = open.find((p) => stopsReactivation(p, year));
         // A payable application for this same year is granted, which pays it.
-        if (open.some((p) => p.membershipYear === year)) throw new PaymentError("wrong_phase", HOUSEHOLD_CHANGED);
+        if (stopping) throw new PaymentError("wrong_phase", stopping.status === "PENDING_PAYMENT" ? HOUSEHOLD_CHANGED : applicationStepRefusal(stopping.status));
 
         if (!(await standsCompleted(tx, { id: membership.id, householdId }, year))) {
             throw new PaymentError("wrong_phase", notReactivatableMessage(membershipYearLabel(year)));

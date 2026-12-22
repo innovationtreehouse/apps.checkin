@@ -13,8 +13,10 @@ const effectFor = (awaitingPayment: boolean, status?: string): GrantEffect =>
   awaitingPayment ? "grant" : status === "ACTIVE" ? "openRenewal" : "openApplication";
 
 // Why the server would refuse this click, so the control is shown disabled with it.
+// A reactivation is offered only where no open application stops it.
 const refusalFor = (effect: GrantEffect, applicationStep: string | null | undefined, renewalProductMissing: string | null | undefined): string | null =>
-  applicationStep ? applicationStepRefusal(applicationStep)
+  effect === "reactivate" ? null
+    : applicationStep ? applicationStepRefusal(applicationStep)
     : effect === "openRenewal" && renewalProductMissing ? renewalProductMissingMessage(renewalProductMissing)
       : null;
 
@@ -66,12 +68,11 @@ export function HouseholdRow({
   // Only the Board reactivates; the server refuses anyone else.
   const reactivatesInProgress = !!yearInProgress && household.reactivatesYear === yearInProgress.year;
   const reactivatesComing = !!comingYear && household.reactivatesYear === comingYear.year;
-  const showGrantInProgress = !!yearInProgress && !reactivatesComing && (isBoard || (!awaitingPayment && !reactivatesInProgress)) &&
+  // With the coming year completed, the year in progress has a control only to pay its own application.
+  const showGrantInProgress = !!yearInProgress && (!reactivatesComing || awaitingPayment) && (isBoard || (!awaitingPayment && !reactivatesInProgress)) &&
     (!hasActiveMembership || (!isStaffHousehold && (awaitingPayment || unpaidForLiveYear)));
   const inProgressEffect = reactivatesInProgress ? "reactivate" : effectFor(awaitingPayment, status);
   const inProgressRefusal = refusalFor(inProgressEffect, household.applicationStep, renewalProductMissing);
-
-  const comingRefusal = refusalFor("reactivate", household.applicationStep, null);
 
   return (
     <Table.Tr>
@@ -230,8 +231,8 @@ export function HouseholdRow({
           <Button
             size="xs" fz={15}
             variant="light"
-            disabled={reactivatesComing ? comingRefusal !== null : settledForComingYear}
-            title={reactivatesComing ? comingRefusal ?? undefined : settledForComingYear ? "This household is already set for this year." : undefined}
+            disabled={!reactivatesComing && settledForComingYear}
+            title={!reactivatesComing && settledForComingYear ? "This household is already set for this year." : undefined}
             onClick={() => onOpenGrant(household.id, { effect: reactivatesComing ? "reactivate" : "grant", year: comingYear, expectedStatus, appliedFor: household.awaitingPaymentYear, lastRevoke: household.lastRevoke })}
           >
             {reactivatesComing ? EFFECT_VERB.reactivate : settledForComingYear ? "Granted" : "Grant"} {comingYear.label}

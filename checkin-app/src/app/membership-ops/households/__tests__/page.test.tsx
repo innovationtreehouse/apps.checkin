@@ -560,6 +560,7 @@ describe("membership-ops/households page", () => {
     it("in the renewal window, reactivates the year in progress and grants the coming year's payable renewal", async () => {
       await show({ ...revoked, awaitingPayment: true, awaitingPaymentYear: 2027 }, { grantYears: YEARS });
       expect(controls()).toEqual(["Reactivate 2026-2027", "Grant 2027-2028"]);
+      for (const name of controls()) expect(screen.getByRole("button", { name: name! })).toBeEnabled();
     });
 
     it("offers only the coming year when that is the one completed", async () => {
@@ -568,11 +569,15 @@ describe("membership-ops/households page", () => {
       expect(screen.getByRole("button", { name: "Reactivate 2027-2028" })).toBeEnabled();
     });
 
-    it("is disabled with the reason while an application is before payment", async () => {
-      await show({ ...revoked, applicationStep: "PENDING_RENEWAL" });
-      const button = screen.getByRole("button", { name: "Reactivate 2026-2027" });
-      expect(button).toBeDisabled();
-      expect(button).toHaveAttribute("title", expect.stringContaining("is at PENDING_RENEWAL"));
+    it.each(["PENDING_RENEWAL", "PENDING_EXTERNAL_ACTION", "PENDING_BG_CLEARANCE"])("stays enabled while another year's renewal is at %s", async (applicationStep) => {
+      await show({ ...revoked, applicationStep }, { grantYears: YEARS });
+      expect(controls()).toEqual(["Reactivate 2026-2027"]);
+      expect(screen.getByRole("button", { name: "Reactivate 2026-2027" })).toBeEnabled();
+    });
+
+    it("grants the year in progress its own payable application when only the coming year is completed", async () => {
+      await show({ ...revoked, reactivatesYear: 2027, settledForComingYear: true, awaitingPayment: true, awaitingPaymentYear: 2026 }, { grantYears: YEARS });
+      expect(controls()).toEqual(["Grant 2026-2027", "Reactivate 2027-2028"]);
     });
 
     it("is disabled for the Board member's own household", async () => {

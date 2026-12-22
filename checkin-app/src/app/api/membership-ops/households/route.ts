@@ -263,7 +263,6 @@ export const GET = handler(
                 const notRenewingAt = membershipId === undefined ? undefined : notRenewingSince.get(membershipId);
                 const awaiting = processes.find((p) => p.status === "PENDING_PAYMENT");
                 const awaitingPayment = !!awaiting;
-                const reactivates = (membershipId !== undefined && reactivatable.get(membershipId)) || null;
                 const settledForComingYear = processes.some((p) => p.status !== "PENDING_PAYMENT");
                 // Household-level BG "valid until" — later lastBackgroundCheck among leads
                 // who passed; no per-member values in the list response.
@@ -279,8 +278,8 @@ export const GET = handler(
                     awaitingPaymentYear: awaiting?.membershipYear ?? null,
                     applicationStep: (membershipId !== undefined && applicationStep.get(membershipId)) || null,
                     settledForComingYear,
-                    // The year a grant makes this revoked household active again for; one awaiting payment is granted instead.
-                    reactivatesYear: awaiting && awaiting.membershipYear === reactivates ? null : reactivates,
+                    // The year a grant makes this revoked household active again for.
+                    reactivatesYear: (membershipId !== undefined && reactivatable.get(membershipId)) || null,
                     lastRevoke: (membershipId !== undefined && revokes.get(membershipId)) || null,
                     bgValidUntil,
                     notRenewing: notRenewingYear != null && notRenewingAt ? { year: notRenewingYear, since: notRenewingAt } : null,
