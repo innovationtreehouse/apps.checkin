@@ -32,7 +32,8 @@ function breakAuditWrites() {
             },
         })), opts);
     };
-    jest.spyOn(prisma, '$transaction').mockImplementation(impl as unknown as typeof prisma.$transaction);
+    // Once: a nested transaction calls this spy too, and must stay a savepoint of the outer one.
+    jest.spyOn(prisma, '$transaction').mockImplementationOnce(impl as unknown as typeof prisma.$transaction);
 }
 
 function removeLead(participantId: number) {
