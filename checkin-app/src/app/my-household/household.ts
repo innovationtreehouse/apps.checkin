@@ -1,7 +1,7 @@
 import type { StructuredAddress } from '@/lib/address';
 import type { BgStatus } from '@/lib/membership/bgStatus';
 import { isValidPhone, PHONE_ERROR } from '@/lib/phone';
-import { isValidEmail } from '@/lib/emergencyContacts/identity';
+import { EMAIL_ERROR, isValidEmail } from '@/lib/emergencyContacts/identity';
 import { calculateAge } from '@/lib/time';
 import type { AgeFacts } from '@/lib/programAge';
 
@@ -21,7 +21,6 @@ export type MemberAnswer = { message?: string; warning?: { message: string } | n
 
 export type MemberFieldErrors = { name?: string; email?: string; dob?: string; phone?: string };
 
-export const EMAIL_ERROR = "Enter a valid email address.";
 const DOB_ERROR = "Date of birth is required for anyone under 25.";
 
 // Shared client validation for the member add/edit forms. Returns red-ring +

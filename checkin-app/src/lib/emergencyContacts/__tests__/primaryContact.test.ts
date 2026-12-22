@@ -75,6 +75,39 @@ describe("saveBoardContact", () => {
         expect(result?.before).toEqual(ben);
         expect(result?.saved).toMatchObject({ id: 2, phone: "555-555-3001", email: "ben@example.com" });
     });
+
+    it.each([
+        ["changes the email", " Ben@Example.com ", { email: "Ben@Example.com", emailNorm: "ben@example.com" }],
+        ["clears the email", "", { email: null, emailNorm: null }],
+        ["keeps the email when it is left out", undefined, { email: "may@example.com", emailNorm: "may@example.com" }],
+    ])("%s of a valid contact", async (_label, email, expected) => {
+        const { db } = household([may]);
+        const result = await saveBoardContact(db, 7, { name: "Uncle Ben", phone: "555-555-3000", email });
+        expect(result?.before).toEqual(may);
+        expect(result?.saved).toMatchObject({ id: 1, name: "Uncle Ben", ...expected });
+    });
+
+    it.each([
+        ["a malformed email", "ben@example", { code: "incomplete", message: "Enter a valid email address." }],
+        ["a household member's email", "MAY@example.com", { code: "is_member" }],
+    ])("refuses %s", async (_label, email, error) => {
+        const { db, emergencyContact } = household([{ ...may, name: "Uncle Ben", email: null, emailNorm: null }], [MEMBER]);
+        await expect(saveBoardContact(db, 7, { name: "Uncle Ben", phone: "555-555-3000", email })).rejects.toMatchObject(error);
+        expect(emergencyContact.update).not.toHaveBeenCalled();
+    });
+
+    it("lets a malformed email already on file through, but not another one", async () => {
+        const stored = { ...may, email: "may@example", emailNorm: "may@example" };
+        const { db } = household([stored]);
+        const result = await saveBoardContact(db, 7, { name: "Aunt May", phone: "555-555-3001", email: "may@example" });
+        expect(result?.saved).toMatchObject({ phone: "555-555-3001", email: "may@example" });
+        await expect(saveBoardContact(db, 7, { name: "Aunt May", phone: "555-555-3001", email: "ben@example" })).rejects.toMatchObject({ code: "incomplete" });
+    });
+
+    it("refuses an email with no name or phone", async () => {
+        const { db } = household([]);
+        await expect(saveBoardContact(db, 7, { name: "", phone: "", email: "ben@example.com" })).rejects.toMatchObject({ code: "incomplete" });
+    });
 });
 
 describe("upsertPrimaryContact over a contact that doesn't count", () => {
