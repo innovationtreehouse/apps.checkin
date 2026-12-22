@@ -12,13 +12,9 @@ import { route } from "@checkin/lifecycle";
 import { NEUTRAL_CONTEXT, type ReceiptMachineContext } from "../workflows/receipt.guards";
 import type { ReceiptEvent } from "../workflows/receipt.machine";
 import { runPipeline } from "../workflows/receipt.routing";
-import { disagreementText, receiptMath, type ReceiptCharges, type StoredLine } from "./lineMath";
+import { disagreementText, receiptMath } from "./lineMath";
 import { missingDetails, missingDetailsNote } from "./missingDetails";
 import { describeCorrection, submitterCorrections } from "./submitterCorrections";
-
-export function validateLineItemMath(lineItems: StoredLine[], charges: ReceiptCharges, receiptTotalCents: number): boolean {
-  return receiptMath(lineItems, charges, receiptTotalCents).balanced;
-}
 
 type ReviewSettings = Pick<ReceiptOrgSettings, "taxExempt" | "requireFinanceReviewWithTax" | "enforceReceiptAgeLimit" | "receiptAgeLimitDays">;
 
