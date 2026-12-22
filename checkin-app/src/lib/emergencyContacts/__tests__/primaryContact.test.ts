@@ -96,6 +96,14 @@ describe("saveBoardContact", () => {
         expect(emergencyContact.update).not.toHaveBeenCalled();
     });
 
+    it("lets a malformed email already on file through, but not another one", async () => {
+        const stored = { ...may, email: "may@example", emailNorm: "may@example" };
+        const { db } = household([stored]);
+        const result = await saveBoardContact(db, 7, { name: "Aunt May", phone: "555-555-3001", email: "may@example" });
+        expect(result?.saved).toMatchObject({ phone: "555-555-3001", email: "may@example" });
+        await expect(saveBoardContact(db, 7, { name: "Aunt May", phone: "555-555-3001", email: "ben@example" })).rejects.toMatchObject({ code: "incomplete" });
+    });
+
     it("refuses an email with no name or phone", async () => {
         const { db } = household([]);
         await expect(saveBoardContact(db, 7, { name: "", phone: "", email: "ben@example.com" })).rejects.toMatchObject({ code: "incomplete" });

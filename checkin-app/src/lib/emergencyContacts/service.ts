@@ -238,7 +238,7 @@ export async function upsertPrimaryContact(client: Db, householdId: number, fiel
  * The Board editor's save. Its form shows the household's first valid contact,
  * or blank fields when there is none, so it edits that contact or else writes
  * over the primary one. Unlike {@link upsertPrimaryContact} it refuses a
- * half-filled contact, and a malformed email. Blank fields on a household with no valid contact are the
+ * half-filled contact, and a new malformed email. Blank fields on a household with no valid contact are the
  * form as it opened, so they write nothing and return null. `before` is the
  * contact as it stood, for the audit row.
  */
@@ -256,7 +256,8 @@ export async function saveBoardContact(
         const email = fields.email?.trim();
         if (!shown && !name.trim() && !phone.trim() && !email) return null;
         requireComplete({ name, phone });
-        if (email && !isValidEmail(email)) throw new EmergencyContactError("incomplete", EMAIL_ERROR);
+        // The form re-sends the stored email on every save, so a malformed one already on file must not block other edits.
+        if (email && email !== shown?.email?.trim() && !isValidEmail(email)) throw new EmergencyContactError("incomplete", EMAIL_ERROR);
         const before = shown ?? contacts[0] ?? null;
         return { before, saved: await writeOver(db, householdId, before, { name, phone, email }) };
     });

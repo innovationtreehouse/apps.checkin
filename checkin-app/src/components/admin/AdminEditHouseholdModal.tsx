@@ -159,9 +159,9 @@ export function AdminEditHouseholdModal({
     });
   };
 
-  // The contact fields may stay blank, so only a non-empty malformed phone or email is an error here; the server refuses a half-filled contact.
+  // The contact fields may stay blank, so only a non-empty malformed phone, or a malformed email the Board typed, is an error here; the server refuses a half-filled contact.
   const phoneInvalid = form.emergencyContactPhone.trim() !== "" && !isValidPhone(form.emergencyContactPhone);
-  const emailInvalid = form.emergencyContactEmail.trim() !== "" && !isValidEmail(form.emergencyContactEmail);
+  const emailInvalid = form.emergencyContactEmail.trim() !== "" && form.emergencyContactEmail !== initial.emergencyContactEmail && !isValidEmail(form.emergencyContactEmail);
 
   const handleSave = async () => {
     if (householdId == null || phoneInvalid || emailInvalid) return;

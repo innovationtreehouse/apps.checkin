@@ -151,6 +151,17 @@ describe("AdminEditHouseholdModal", () => {
     expect(save).toBeEnabled();
   });
 
+  it("doesn't block Save over a malformed email already on file", async () => {
+    mockFetchJson({ "/api/membership-ops/households?id=55": { household: { ...household, emergencyContactEmail: "jo@example" } } });
+    renderWithProviders(<AdminEditHouseholdModal householdId={55} opened={true} onClose={jest.fn()} />);
+    const email = await screen.findByDisplayValue("jo@example");
+    const save = screen.getByRole("button", { name: "Save Changes — As Admin" });
+    expect(save).toBeEnabled();
+
+    fireEvent.change(email, { target: { value: "ben@example" } });
+    expect(save).toBeDisabled();
+  });
+
   it("prompts before discarding unsaved edits, and closes directly when nothing changed", async () => {
     const onClose = jest.fn();
     mockFetchJson({ "/api/membership-ops/households?id=55": { household } });
