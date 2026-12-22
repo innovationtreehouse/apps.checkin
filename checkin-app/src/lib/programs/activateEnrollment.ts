@@ -10,6 +10,7 @@ import { takeBackRestockedSeats } from "@/lib/finance/reconcile/reversals";
 import { orderEntitlesEnrollment, peopleSpentBy, surplusSeats, type EntitlementOrder, type Surplus } from "@/lib/finance/reconcile/program";
 import type { Cause } from "@/lib/finance/reconcile/reasons";
 import type { PaymentExceptionKind } from "@/lib/finance/reconcile/exceptions";
+import { getsMemberPrice } from "@/lib/programs/memberPrice";
 import { programVariantIds } from "@/lib/programs/variants";
 import { explain } from "@/lib/finance/reconcile/reasons";
 import { formatCents } from "@checkin/money";
@@ -34,7 +35,9 @@ import { orgToday } from "@/lib/appSettings";
  * and raises the rest for the Board (see {@link unspentSeats}). Seats it leaves unspent
  * are raised as a surplus, so a person activated another way since the order was judged
  * is still raised as a duplicate payment. A seat paid at a price other than the
- * program's still seats its person and is raised (see {@link priceMismatch}).
+ * program's still seats its person and is raised (see {@link priceMismatch}), as is one
+ * claimed before the program opened to everyone that paid more than it owed
+ * (see {@link claimedPriceOverpaid}).
  */
 export interface ActivateEnrollmentInput {
     programId: number;
@@ -132,6 +135,47 @@ export function priceMismatch(
     return paid == null ? null : `Paid ${formatCents(paid)} per seat; the program's price is ${formatCents(price)}. The family is seated; settle the difference by hand.`;
 }
 
+/**
+ * An order that paid more than its places owe. A place that keeps the price it was
+ * claimed at pays through a code worth a fixed amount off, so a code minted before the
+ * full price rose, or none, leaves the family paying the rise. What the seats cost
+ * after the order's discounts is compared with `owedCents`, one entry per place. Null
+ * when they paid no more than that or a seat's price is unknown.
+ */
+export function claimedPriceOverpaid(
+    program: { shopifyVariantId: string | null; claimantShopifyVariantId: string | null },
+    lines: NonNullable<ActivateEnrollmentInput["lines"]>,
+    discountCents: number,
+    owedCents: number[],
+): string | null {
+    const variantIds = new Set(programVariantIds(program));
+    const seatLines = lines.filter((l) => variantIds.has(l.variantId));
+    const seats = seatLines.reduce((n, l) => n + l.quantity, 0);
+    if (seats === 0 || seatLines.some((l) => l.unitPriceCents == null)) return null;
+    // ponytail: the order's whole discount is taken as the seats'; read each line's own if carts ever mix coupons.
+    const total = seatLines.reduce((n, l) => n + (l.unitPriceCents ?? 0) * l.quantity, 0) - discountCents;
+    const paid = Math.round((total * owedCents.length) / seats);
+    const owed = owedCents.reduce((n, c) => n + c, 0);
+    return paid <= owed ? null : `Paid ${formatCents(paid)} for ${owedCents.length === 1 ? "a place that owes" : `${owedCents.length} places that owe`} ${formatCents(owed)}, going by the price before the program opened to everyone. The family is seated; settle the difference by hand.`;
+}
+
+/** What to tell the Board when the order paid the wrong price for the people it seated, or null. */
+async function wrongPrice(
+    program: Parameters<typeof priceMismatch>[0] & Parameters<typeof getsMemberPrice>[0] & { orgMemberPriceCents: number | null },
+    programId: number,
+    personIds: number[],
+    lines: NonNullable<ActivateEnrollmentInput["lines"]>,
+    discountCents: number,
+): Promise<string | null> {
+    const fullPrice = program.nonOrgMemberPriceCents;
+    if (fullPrice == null) return null;
+    const places = await prisma.programParticipant.findMany({ where: { programId, personId: { in: personIds }, status: "ACTIVE" }, select: { claimedFullPriceCents: true } });
+    if (places.every((p) => p.claimedFullPriceCents == null)) return priceMismatch(program, lines);
+    // One order pays for one household, so its first person answers for all.
+    const memberPrice = program.orgMemberPriceCents != null && await getsMemberPrice(program, personIds[0]) ? program.orgMemberPriceCents : Infinity;
+    return claimedPriceOverpaid(program, lines, discountCents, places.map((p) => Math.min(memberPrice, p.claimedFullPriceCents ?? fullPrice)));
+}
+
 const NOBODY = {
     activatedCount: 0,
     activatedPersonIds: [] as number[],
@@ -159,7 +203,7 @@ export async function activateProgramEnrollment(input: ActivateEnrollmentInput):
     const { programId, personIds, shopifyOrderId, lines = [], order } = input;
     const program = await prisma.program.findUnique({
         where: { id: programId },
-        select: { shopifyVariantId: true, claimantShopifyVariantId: true, maxParticipants: true, startAt: true, offSaleAt: true, saleEndedAt: true, nonOrgMemberPriceCents: true },
+        select: { shopifyVariantId: true, claimantShopifyVariantId: true, maxParticipants: true, startAt: true, offSaleAt: true, saleEndedAt: true, endAt: true, appliesToYear: true, orgMemberPriceCents: true, nonOrgMemberPriceCents: true },
     });
     const today = await orgToday();
 
@@ -232,7 +276,7 @@ export async function activateProgramEnrollment(input: ActivateEnrollmentInput):
     }
     // Keyed like the order check's own raise (kind, order, person), so a surplus it already raised is not raised twice.
     if (surplus) await raisePaymentException(surplus.kind, { shopifyOrderId, programId, personId: surplus.personId ?? personIds[0] ?? null, reason: await explain(surplus.why) });
-    const mismatch = program && activatedPersonIds.length > 0 ? priceMismatch(program, lines) : null;
+    const mismatch = program && activatedPersonIds.length > 0 ? await wrongPrice(program, programId, activatedPersonIds, lines, order?.discountCents ?? 0) : null;
     if (mismatch) await raisePaymentException("AMOUNT_MISMATCH", { shopifyOrderId, programId, personId: activatedPersonIds[0], evidence: mismatch, reason: mismatch });
     if (!landed) logger.error(`[enroll] Failed to adjust public stock by ${delta} for program ${programId} (${releasedHoldCount} hold(s) released, ${claimantSeatCount} claimant seat(s)) — capacity may be out of sync.`);
 

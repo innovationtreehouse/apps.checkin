@@ -1078,7 +1078,7 @@ describe("program order entitlement (same check as the webhook)", () => {
     }
 
     const paidOrder = (oid: string, lines: EntitlementOrder["lines"], checkoutSig: string | null = null): EntitlementOrder =>
-        ({ legacyId: oid, financialStatus: "PAID", cancelledAt: null, totalRefundedCents: 0, lines, checkoutSig });
+        ({ legacyId: oid, financialStatus: "PAID", cancelledAt: null, totalRefundedCents: 0, discountCents: 0, lines, checkoutSig });
 
     it.each([
         ["withdrew", withdrawAndReenrol],

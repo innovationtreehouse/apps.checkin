@@ -154,7 +154,10 @@ Opening a paid members-only program to everyone needs a full price in the same s
 held places don't stop that. Each held place then keeps the full price it was claimed
 under (`ProgramParticipant.claimedFullPriceCents`): an unpaid one's checkout gets a discount
 code down to that price even when the household's membership doesn't cover the program.
-Places at different prices are paid for in separate checkouts.
+Places at different prices are paid for in separate checkouts. A code is a fixed amount off,
+so one minted before the full price rose leaves the family paying the rise. The payment
+seats them and is flagged to the Board as an overpayment (`claimedPriceOverpaid`,
+`lib/programs/activateEnrollment.ts`).
 
 A program that becomes free drops both variants and sets both products to draft. The daily
 sale sweep retries a product Shopify didn't confirm. The product ids stay, so pricing the

@@ -176,6 +176,9 @@ describe('a program price is locked once someone holds a place', () => {
             expect(await updateProgram(await read(), { orgMemberOnly: false, nonOrgMemberPrice: '70' }, board)).toMatchObject({ ok: true });
             expect(await read()).toMatchObject({ orgMemberOnly: false, orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 7000 });
             expect((await kidPlace())?.claimedFullPriceCents).toBe(4000);
+            expect(await prisma.auditLog.findFirst({ where: { tableName: 'ProgramParticipant', affectedEntityId: kidId, secondaryAffectedEntity: programId } })).toMatchObject({
+                actorId: board.id, action: 'EDIT', oldData: { claimedFullPriceCents: null }, newData: { claimedFullPriceCents: 4000 },
+            });
 
             expect(await updateProgram(await read(), { nonOrgMemberPrice: '80' }, board)).toMatchObject({ ok: false, refusal: 'conflict' });
         });

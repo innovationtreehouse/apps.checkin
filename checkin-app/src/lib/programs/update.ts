@@ -490,10 +490,25 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
                 const held = await tx.programParticipant.count({ where: { programId, ...ENROLLED_PARTICIPANT } });
                 if (held > 0 && heldPlacesLock(priceEdit)) throw new ServiceError(409, priceLockedMessage(held));
                 if (held > 0 && priceEdit.opensToEveryone) {
-                    await tx.programParticipant.updateMany({
+                    const claimedFullPriceCents = fullPriceToSave(before ?? currentProgram);
+                    const keeping = await tx.programParticipant.findMany({
                         where: { programId, ...ENROLLED_PARTICIPANT, claimedFullPriceCents: null },
-                        data: { claimedFullPriceCents: fullPriceToSave(before ?? currentProgram) },
+                        select: { personId: true },
                     });
+                    await tx.programParticipant.updateMany({
+                        where: { programId, personId: { in: keeping.map((p) => p.personId) } },
+                        data: { claimedFullPriceCents },
+                    });
+                    for (const { personId } of keeping) {
+                        await recordAudit(tx, personActor(actor.id), {
+                            action: 'EDIT',
+                            tableName: 'ProgramParticipant',
+                            affectedEntityId: personId,
+                            secondaryAffectedEntity: programId,
+                            oldData: { claimedFullPriceCents: null },
+                            newData: { claimedFullPriceCents },
+                        });
+                    }
                 }
             }
             const after = await tx.program.update({ where: { id: programId }, data: updateData });

@@ -137,7 +137,7 @@ describe('an order seat activates one person', () => {
         expect(await prisma.$transaction((tx) => reenrollPlace(tx, key, false, leaderId))).toMatchObject({ status: 'PENDING', shopifyOrderId: null });
         expect((await prisma.auditLog.deleteMany({ where: audits })).count).toBe(2);
 
-        const order = { legacyId: oid, financialStatus: 'PAID', cancelledAt: null, totalRefundedCents: 0, lines: LINES, checkoutSig: null };
+        const order = { legacyId: oid, financialStatus: 'PAID', cancelledAt: null, totalRefundedCents: 0, discountCents: 0, lines: LINES, checkoutSig: null };
         expect(await orderEntitlesEnrollment(order, programId, [child])).toEqual({ ok: false, kind: null, spent: true });
         const replay = await activateProgramEnrollment({ programId, personIds: [child], shopifyOrderId: oid, lines: LINES, order });
 
