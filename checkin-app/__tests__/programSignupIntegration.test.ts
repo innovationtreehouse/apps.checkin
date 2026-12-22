@@ -261,7 +261,7 @@ describe('Full Program Signup Integration Flow', () => {
         // 8. Shopify Webhook call
         (prisma.programParticipant.findUnique as jest.Mock).mockResolvedValue({ programId, personId: childParticipantId, status: 'PENDING' });
         (prisma.programParticipant.findFirst as jest.Mock).mockResolvedValue({
-            programId, personId: childParticipantId, status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: false, paymentPlanDeniedAt: null,
+            programId, personId: childParticipantId, status: 'PENDING', inventoryHeldAt: null, feeHelpRequest: 'NONE',
         });
         // The app's checkout sells the claimant variant; a paid line on it counts as a seat.
         (prisma.program.findUnique as jest.Mock).mockResolvedValue({ id: programId, shopifyVariantId: 'mock-variant-id', claimantShopifyVariantId: 'mock-claimant-variant-id' });

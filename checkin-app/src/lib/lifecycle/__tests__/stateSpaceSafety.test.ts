@@ -47,7 +47,7 @@ describe('enrollment — exhaustive state space', () => {
     const reachable = new Set(bfsStates(ENROLLMENT_TRANSITIONS, ['∅']));
     const realized = new Set<string>();
 
-    test('every (status × held × req × den) tuple is on-diagram-clean or off-diagram-flagged', () => {
+    test('every (status × held × ask) tuple is on-diagram-clean or off-diagram-flagged', () => {
         for (const row of enumerateEnrollmentRows()) {
             const name = classifyEnrollment(row);
             if (name !== null) {

@@ -14,7 +14,7 @@ import { sharesHousehold } from '@/lib/conflictOfInterest';
 import { PageLoader } from "@/components/ui/PageLoader";
 
 // The Shopify reconciliation queue: PENDING_HOLD_FAILED rows only (the apply-time
-// Shopify -1 failed, so isPaymentPlanRequested=true but no seat was ever removed —
+// Shopify -1 failed, so the request is open but no seat was ever removed —
 // inventoryHeldAt is null). Disjoint from the scholarship queue by construction
 // (same endpoint, ?queue=holds). The safe resolution is "Confirm manual hold":
 // the board member removes the seat in Shopify BY HAND, then confirms here, which

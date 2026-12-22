@@ -7,7 +7,7 @@ import { deliverOutbox, emailListDecision, enqueueToEach } from "@/lib/emailOutb
 import { logger } from "@/lib/logger";
 
 /**
- * Non-payment sweep for PENDING_UNPAID enrollments: warns the household at day
+ * Non-payment sweep for PENDING_UNPAID and PENDING_DENIED enrollments: warns the household at day
  * 1/3/6 and flags day-7+ rows as overdue for the board. The cron NEVER removes
  * anyone: this is core customer service, and a computer isn't enough here.
  * Removal is a human action, done by the board via the
@@ -60,13 +60,10 @@ export const GET = withCron(async () => {
         const now = new Date();
         const pendingParticipants = await prisma.programParticipant.findMany({
             where: {
-                // The 7-day non-payment clock owns exactly PENDING_UNPAID
-                // (enrollmentState §3). Its `where` carries isPaymentPlanRequested:false,
-                // which is what keeps HOLD_FAILED (req=true) and denied applicants
-                // (den≠null, settled by the board) out of this sweep —
-                // a denial never resets pendingSince, so without that they'd be
-                // flagged the night after denial.
-                ...STATES.PENDING_UNPAID.where,
+                // The 7-day non-payment clock owns the unheld places with no open request.
+                // A held, refused place is the board's to settle: a denial never resets
+                // pendingSince, so this sweep would flag it the night after denial.
+                OR: [STATES.PENDING_UNPAID.where, STATES.PENDING_DENIED.where],
                 pendingSince: { not: null }
             },
             include: {

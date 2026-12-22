@@ -7,7 +7,7 @@ import { confirmManualHold } from "@/lib/programs/enrollmentCommands";
 
 // Board manual-hold confirmation for a PENDING_HOLD_FAILED row (the apply-time
 // Shopify -1 failed, so { status: PENDING, inventoryHeldAt: null,
-// isPaymentPlanRequested: true, paymentPlanDeniedAt: null } — no seat is actually
+// feeHelpRequest: OPEN } — no seat is actually
 // out of Shopify's pool). The board member removes the seat in Shopify BY HAND,
 // then confirms here. This confirmation stamps inventoryHeldAt=<now>, moving the
 // row into the normal PENDING_HELD state so the ordinary approve/deny flow

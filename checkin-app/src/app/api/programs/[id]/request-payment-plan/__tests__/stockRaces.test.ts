@@ -131,7 +131,7 @@ function seed() {
     mockDb.onCommit = async () => {};
     mockDb.onRollback = async () => {};
     mockDb.program = { id: PROGRAM, name: "Robotics", shopifyVariantId: "pub", maxParticipants: 2, shopifyStockCarry: 0, shopifyStockPushNeededAt: null };
-    mockDb.pp = { programId: PROGRAM, personId: KID, status: "PENDING", isPaymentPlanRequested: false, inventoryHeldAt: null, paymentPlanDeniedAt: null, seatTakenWithoutSaleAt: null, pendingSince: new Date() };
+    mockDb.pp = { programId: PROGRAM, personId: KID, status: "PENDING", isPaymentPlanRequested: false, feeHelpRequest: "NONE", inventoryHeldAt: null, paymentPlanDeniedAt: null, seatTakenWithoutSaleAt: null, pendingSince: new Date() };
 }
 
 const requestHold = () => RequestPost(
@@ -151,7 +151,7 @@ describe("scholarship hold vs concurrent readers (programs TLA+ model)", () => {
     it("a Board approval right after the request flag still finds the hold, so the place keeps its store unit", async () => {
         let approved = false;
         mockDb.onCommit = async (db) => {
-            if (approved || db.pp.isPaymentPlanRequested !== true) return;
+            if (approved || db.pp.feeHelpRequest !== "OPEN") return;
             approved = true;
             await approve();
         };
@@ -179,7 +179,7 @@ describe("a request whose -1 failed while a concurrent request placed the hold",
     it("succeeds: the concurrent request recorded it", async () => {
         mockDb.failCarry = true;
         mockDb.onRollback = async (db) => {
-            Object.assign(db.pp, { isPaymentPlanRequested: true, inventoryHeldAt: new Date() });
+            Object.assign(db.pp, { isPaymentPlanRequested: true, feeHelpRequest: "OPEN", inventoryHeldAt: new Date() });
         };
         const res = await requestHold();
         expect(res.status).toBe(200);
@@ -225,7 +225,7 @@ describe("the request's emails", () => {
     it("the request a concurrent one already recorded sends nothing", async () => {
         mockDb.failCarry = true;
         mockDb.onRollback = async (db) => {
-            Object.assign(db.pp, { isPaymentPlanRequested: true, inventoryHeldAt: new Date() });
+            Object.assign(db.pp, { isPaymentPlanRequested: true, feeHelpRequest: "OPEN", inventoryHeldAt: new Date() });
         };
 
         expect((await requestHold()).status).toBe(200);

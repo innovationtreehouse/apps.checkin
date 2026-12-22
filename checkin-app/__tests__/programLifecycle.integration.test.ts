@@ -241,8 +241,8 @@ describe('Program Lifecycle Integration Tests', () => {
 
         await fixtureClient.programParticipant.upsert({
              where: { programId_personId: { programId: testProgramId, personId: testParticipantId } },
-             update: { status: 'PENDING', pendingSince: eightDaysAgo, isPaymentPlanRequested: false },
-             create: { programId: testProgramId, personId: testParticipantId, status: 'PENDING', pendingSince: eightDaysAgo, isPaymentPlanRequested: false }
+             update: { status: 'PENDING', pendingSince: eightDaysAgo, isPaymentPlanRequested: false, feeHelpRequest: 'NONE' },
+             create: { programId: testProgramId, personId: testParticipantId, status: 'PENDING', pendingSince: eightDaysAgo, isPaymentPlanRequested: false, feeHelpRequest: 'NONE' }
         });
 
         let req = new Request(`http://localhost/api/cron/pending-participants`, {
@@ -265,12 +265,12 @@ describe('Program Lifecycle Integration Tests', () => {
         });
         expect(dbRecord?.status).toBe('PENDING');
 
-        // 2. Flip the surviving row to isPaymentPlanRequested = true — the sweep
+        // 2. Open a fee-help request on the surviving row — the sweep
         // excludes requested rows entirely (scholarship applicants are the grace
         // flow's business, not the non-payment sweep's).
         await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId: testProgramId, personId: testParticipantId } },
-            data: { isPaymentPlanRequested: true }
+            data: { isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' }
         });
 
          req = new Request(`http://localhost/api/cron/pending-participants`, {

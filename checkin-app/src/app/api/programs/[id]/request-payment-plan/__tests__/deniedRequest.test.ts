@@ -28,8 +28,8 @@ jest.mock("@/lib/scholarshipEmails", () => ({
 jest.mock("@/lib/emergencyContacts/service", () => ({ householdMayEnrol: jest.fn().mockResolvedValue(true), NO_EMERGENCY_CONTACT_TO_ENROL: "" }));
 
 const deniedRow = {
-    programId: 10, personId: 3, status: "PENDING", isPaymentPlanRequested: false,
-    inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date(),
+    programId: 10, personId: 3, status: "PENDING",
+    inventoryHeldAt: new Date(), feeHelpRequest: "DENIED",
     person: { id: 3, name: "Kid", householdId: 5, dateOfBirth: null, isDeclaredAdult: false },
     program: { id: 10, name: "Robotics" },
 };
@@ -67,7 +67,7 @@ describe("request-payment-plan on a denied place", () => {
 
     it("refuses with 409 a place refused without a hold, writing nothing", async () => {
         jest.mocked(prisma.programParticipant.findUnique)
-            .mockResolvedValue({ ...deniedRow, inventoryHeldAt: null, paymentPlanDeniedAt: null, feeHelpRequest: "DENIED" } as never);
+            .mockResolvedValue({ ...deniedRow, inventoryHeldAt: null } as never);
         jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null as never);
 
         const res = await post();
@@ -78,8 +78,8 @@ describe("request-payment-plan on a denied place", () => {
 
     it("refuses with 409 when a denial without a hold commits after the route read the row", async () => {
         jest.mocked(prisma.programParticipant.findUnique)
-            .mockResolvedValueOnce({ ...deniedRow, inventoryHeldAt: null, isPaymentPlanRequested: true, paymentPlanDeniedAt: null, feeHelpRequest: "OPEN" } as never)
-            .mockResolvedValueOnce({ paymentPlanDeniedAt: null, feeHelpRequest: "DENIED" } as never);
+            .mockResolvedValueOnce({ ...deniedRow, inventoryHeldAt: null, feeHelpRequest: "OPEN" } as never)
+            .mockResolvedValueOnce({ feeHelpRequest: "DENIED" } as never);
         jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null as never);
         jest.mocked(changeProgramStockWith).mockResolvedValue(null as never);
 
@@ -90,8 +90,8 @@ describe("request-payment-plan on a denied place", () => {
 
     it("refuses with 409 when the denial commits after the route read the row", async () => {
         jest.mocked(prisma.programParticipant.findUnique)
-            .mockResolvedValueOnce({ ...deniedRow, isPaymentPlanRequested: true, paymentPlanDeniedAt: null } as never)
-            .mockResolvedValueOnce({ paymentPlanDeniedAt: new Date() } as never);
+            .mockResolvedValueOnce({ ...deniedRow, feeHelpRequest: "OPEN" } as never)
+            .mockResolvedValueOnce({ feeHelpRequest: "DENIED" } as never);
         jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue({ financeContactEmail: "finance@example.org" } as never);
         jest.mocked(changeProgramStockWith).mockResolvedValue(null as never); // both writes match nothing
 

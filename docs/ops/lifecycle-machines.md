@@ -3,16 +3,17 @@
 Four machines are written down, each as one declarative definition with its
 legal states and its transition table:
 
-- **Enrollment** (`ProgramParticipant`: `status`, `inventoryHeldAt`,
-  `isPaymentPlanRequested`, `paymentPlanDeniedAt` and `feeHelpRequest`): a
+- **Enrollment** (`ProgramParticipant`: `status`, `inventoryHeldAt` and
+  `feeHelpRequest`): a
   participant's place in a program, from no place through payment or a scholarship
-  hold to active. Its state spans the first four columns; `feeHelpRequest` is
-  written beside them and does not yet decide the state. It is a step machine: each event is a sequence of
+  hold to active. Two `CHECK` constraints make every combination
+  outside its named states unstorable. Its writes also set `isPaymentPlanRequested`
+  and `paymentPlanDeniedAt`, which no longer decide the state. It is a step machine: each event is a sequence of
   compare-and-set steps, run in order by `applySteps` in
   `src/lib/lifecycle/machine.ts`, which locks the row first. A place is created by
   `createAs` and deleted by `remove`. The commands in
   `src/lib/programs/enrollmentCommands.ts` are the only callers. The sealed client
-  makes a write of any of the five columns, or a delete of a row, anywhere else a
+  makes a write of any of these five columns, or a delete of a row, anywhere else a
   compile error; raw SQL is left to the raw-SQL scan, as for household status.
 - **Membership process** (`OrgMembershipProcess.status`): one application or
   renewal, from intake through review and payment to active or archived.

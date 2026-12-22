@@ -128,7 +128,13 @@ A scholarship / payment-plan request takes a seat out of Shopify's pool the mome
 requested, not when it's approved. The invariant: **every application-time `-1` is
 returned `+1` exactly once**, by whichever of three release paths fires first, or is
 **consumed permanently** by approval. `ProgramParticipant.inventoryHeldAt` is the ledger's
-state: non-null means a hold is outstanding.
+state: non-null means a hold is outstanding. `ProgramParticipant.feeHelpRequest` is where
+the ask itself stands: `NONE`, `OPEN` (waiting for finance) or `DENIED`.
+
+Two `CHECK` constraints keep the pair meaningful: an ask exists only on a `PENDING` place
+(`participant_fee_help_only_pending`), and a hold only on a `PENDING` place with an ask
+(`participant_hold_needs_fee_help`). Postgres checks them per statement, so a write that
+ends a place's `PENDING` status clears the ask and the hold in the same update.
 
 ```
                           ┌──────────────┐
@@ -142,7 +148,7 @@ state: non-null means a hold is outstanding.
                           ┌──────────────┐
                           │  HELD +      │  a new request is refused (409);
                           │  DENIED      │  the family follows up with finance
-                          │ (paymentPlanDeniedAt set)
+                          │ (feeHelpRequest DENIED)
                           └──────┬───────┘
                                  │
               ┌──────────────────┴───────┐
@@ -159,22 +165,22 @@ Stamps `inventoryHeldAt = now()`, guarded so the `-1` only fires the moment
 `inventoryHeldAt` transitions **null → set**; a re-POST on a row already holding writes
 nothing. A denied request cannot be sent again: the route answers 409 and names the
 `financeContactEmail` setting (or the Board, when it is unset) as where to follow up, and
-the request-flag write itself refuses a row with `paymentPlanDeniedAt` set. On a genuine
+the write itself matches no row whose `feeHelpRequest` is `DENIED`. On a genuine
 transition (fresh hold) this emails the Scholarship Review Team and sends the applicant
 household an acknowledgement — see §5.
 
 ### Denial (`POST /api/finance-ops/payment-plans/refuse`)
 
 Performs **no Shopify operation**. The seat stays held exactly as the application left it
-— `isPaymentPlanRequested` clears and `paymentPlanDeniedAt` stamps, but `inventoryHeldAt`
-is untouched. The applicant may still pay normally; a board member did not "give away"
+— `feeHelpRequest` becomes `DENIED`, but `inventoryHeldAt` is untouched. The applicant may still pay normally; a board member did not "give away"
 their held seat by saying no to a payment plan. (This supersedes an earlier design where
 denial fired a `+1` — that let the seat resell out from under a denied-but-not-withdrawn
 applicant, silently drifting DB capacity and Shopify's count apart.) Sends no automatic
 email — see §5.
 
-A request whose hold failed has no seat to keep, so denying it stamps nothing: the flag
-clears, the row is an ordinary unpaid claim with its non-payment notices, and the denial is kept in the audit log.
+A request whose hold failed is denied the same way, and the family can't ask again. It has
+no seat to keep, so the place (`PENDING_DENIED`) is otherwise an ordinary unpaid claim: it
+gets the non-payment notices and can still be paid.
 
 ### Approval (`POST /api/finance-ops/payment-plans`)
 
@@ -195,10 +201,10 @@ release a held seat the same way:
   atomicity boundary — a given row can be deleted at most once, so a second delete hits
   Prisma P2025 and is treated as an idempotent no-op by every caller.
 - `withdrawParticipant` records someone who took part and left: it keeps the row as
-  `WITHDRAWN` with `endedAt` set. The status flip (`status ≠ WITHDRAWN → WITHDRAWN`) is
-  the atomicity boundary; a second compare-and-set then clears `inventoryHeldAt`, and the
-  `+1` fires only when that clear matched. Once the row is `WITHDRAWN`, no `PENDING`-gated
-  hold guard can match it, so the hold cannot change between the two steps.
+  `WITHDRAWN` with `endedAt` set. It locks the row, reads whether it holds a seat, and
+  writes the status, the ask and the cleared hold in one update; the `+1` fires only when
+  that update matched a row that held one. The lock keeps a concurrent request from
+  taking a hold between the read and the write.
 
 Re-enrolling a withdrawn person reactivates the same row (the key is one row per person
 per program) and clears the last stint's order, plan request, denial, approval snapshot

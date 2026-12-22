@@ -10,10 +10,10 @@ import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { STATES } from "@/lib/programs/enrollmentState";
 import { approvePaymentPlan } from "@/lib/programs/enrollmentCommands";
 
-// Two DISJOINT queues over PENDING + isPaymentPlanRequested rows, split on
+// Two DISJOINT queues over PENDING rows with an open fee-help request, split on
 // whether a Shopify seat is actually held (inventoryHeldAt):
 //   default            → the scholarship queue: genuine held-and-awaiting requests
-//                        (inventoryHeldAt set, paymentPlanDeniedAt null). Finance approves/denies here.
+//                        (inventoryHeldAt set). Finance approves/denies here.
 //   ?queue=holds       → the Shopify reconciliation queue: PENDING_HOLD_FAILED rows
 //                        (inventoryHeldAt null) — the apply-time -1 failed, so no seat
 //                        was ever removed. The board resolves these via manual-hold.

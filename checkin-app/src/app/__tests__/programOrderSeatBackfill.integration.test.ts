@@ -29,7 +29,7 @@ describe('ProgramOrderSeat backfill', () => {
     let programId: number;
     let householdId: number;
     let keeper: number;
-    let held: number;
+    let paid: number;
     let withdrawn: number;
     // A person id no row carries any more: merged into the keeper.
     const mergedAway = 1_900_000_000 + Math.floor(Math.random() * 1_000_000);
@@ -45,12 +45,12 @@ describe('ProgramOrderSeat backfill', () => {
             data: { leadMentorId: (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, householdId } })).id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 10 },
         })).id;
         keeper = await person('keeper');
-        held = await person('held');
+        paid = await person('paid');
         withdrawn = await person('withdrawn');
 
-        // An ACTIVE place that still carries a hold and its order.
+        // An ACTIVE place that carries its order.
         await fixtureClient.programParticipant.create({
-            data: { programId, personId: held, status: 'ACTIVE', shopifyOrderId: order('held'), inventoryHeldAt: new Date() },
+            data: { programId, personId: paid, status: 'ACTIVE', shopifyOrderId: order('paid') },
         });
         // A withdrawn place whose re-enrolment cleared the order: only its EDIT audit names it.
         await fixtureClient.programParticipant.create({ data: { programId, personId: withdrawn, status: 'PENDING', pendingSince: new Date() } });
@@ -86,7 +86,7 @@ describe('ProgramOrderSeat backfill', () => {
 
         const seats = await prisma.programOrderSeat.findMany({ where: { programId }, orderBy: { shopifyOrderId: 'asc' } });
         expect(seats.map(({ shopifyOrderId, personId }) => ({ shopifyOrderId, personId }))).toEqual([
-            { shopifyOrderId: order('held'), personId: held },
+            { shopifyOrderId: order('paid'), personId: paid },
             { shopifyOrderId: order('removed'), personId: keeper },
             { shopifyOrderId: order('withdrawn'), personId: withdrawn },
         ]);

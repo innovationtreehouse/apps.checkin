@@ -81,7 +81,7 @@ beforeEach(() => {
     tx.program.findUniqueOrThrow.mockResolvedValue(run);
     tx.programParticipant.create.mockImplementation(async ({ data }: { data: object }) => data);
     tx.programParticipant.updateMany.mockResolvedValue({ count: 1 });
-    tx.programParticipant.findFirst.mockResolvedValue({ programId: run.id, personId: KID.id, status: 'RESERVED', inventoryHeldAt: null, isPaymentPlanRequested: false, paymentPlanDeniedAt: null });
+    tx.programParticipant.findFirst.mockResolvedValue({ programId: run.id, personId: KID.id, status: 'RESERVED', inventoryHeldAt: null, feeHelpRequest: 'NONE' });
     tx.programParticipant.findUniqueOrThrow.mockResolvedValue({ programId: run.id, personId: KID.id, status: 'ACTIVE' });
 });
 

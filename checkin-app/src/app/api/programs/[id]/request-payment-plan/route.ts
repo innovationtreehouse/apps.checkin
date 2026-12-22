@@ -8,7 +8,7 @@ import { isComponentHttpError, parseId } from "@checkin/component-kit";
 import { isKnownAdult } from "@/lib/programAge";
 import { changeProgramStockWith, StockNotRecordedError } from "@/lib/shopify/stock";
 import { requestPaymentPlanWithHold, requestPaymentPlanWithoutHold, retryPaymentPlanWithoutHold } from "@/lib/programs/enrollmentCommands";
-import { ScholarshipRequestKind, type FeeHelpRequest } from "@/generated/prisma/client";
+import { ScholarshipRequestKind } from "@/generated/prisma/client";
 import { scholarshipRequestKindLabel } from "@/lib/scholarshipRequestKind";
 import { resolveScholarshipRecipients, enqueueReviewTeam, enqueueScholarshipAck, type ScholarshipRecipient } from "@/lib/scholarshipEmails";
 import { deliverOutbox } from "@/lib/emailOutbox";
@@ -64,8 +64,8 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
 
         // Authorization: only the participant themselves, a lead of their household,
         // or a isSysadmin/board member may request a payment plan for this enrollment.
-        // Without this gate any authenticated user could flip isPaymentPlanRequested
-        // on an arbitrary participant's enrollment (IDOR). Deliberately NOT the
+        // Without this gate any authenticated user could open a fee-help
+        // request on an arbitrary participant's enrollment (IDOR). Deliberately NOT the
         // program's lead mentor: scholarship requested/denied is board/finance-
         // confidential, and a program volunteer should neither initiate it nor
         // observe the hardship fields.
@@ -109,7 +109,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // A denied request is not sent again: the family keeps the place and may still pay,
         // and follows up with finance. The requestFlag CAS also refuses a denied row, so a
         // denial that lands after this read is kept.
-        if (wasDenied(participant)) {
+        if (participant.feeHelpRequest === 'DENIED') {
             return apiError(await deniedRequestMessage(), 409);
         }
 
@@ -164,11 +164,10 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             emails.length = 0;
             // The -1 could not be recorded (the stock writer has alerted the sysadmin list), so neither
             // was the hold. A fresh request stands without one: PENDING_HOLD_FAILED
-            // { status: PENDING, inventoryHeldAt: null, isPaymentPlanRequested: true,
-            // paymentPlanDeniedAt: null } — a legitimate state, NOT a bug: the board finishes
+            // { status: PENDING, inventoryHeldAt: null, feeHelpRequest: OPEN }
+            // — a legitimate state, NOT a bug: the board finishes
             // placing the hold (Shopify Hold Reconciliation queue → Confirm manual hold), and
-            // the 7-day non-payment sweep (which filters isPaymentPlanRequested:false) never
-            // auto-kicks it. inventoryHeldAt: null keeps a held row (denied or not) untouched.
+            // the 7-day non-payment sweep skips an open request. inventoryHeldAt: null keeps a held row (denied or not) untouched.
             outcome.flipped = await prisma.$transaction(async (tx) => {
                 const count = await requestPaymentPlanWithoutHold(tx, key, kindData);
                 if (count > 0) emails.push(...(await requestEmails(tx, true)));
@@ -184,18 +183,18 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
                 // A concurrent request placed the hold after this one's -1 failed: that request recorded it, and its kind stands.
                 const row = await prisma.programParticipant.findUnique({
                     where: { programId_personId: { programId, personId } },
-                    select: { status: true, isPaymentPlanRequested: true, inventoryHeldAt: true },
+                    select: { status: true, feeHelpRequest: true, inventoryHeldAt: true },
                 });
-                if (!(row?.status === 'PENDING' && row.isPaymentPlanRequested && row.inventoryHeldAt)) throw error;
+                if (!(row?.status === 'PENDING' && row.feeHelpRequest === 'OPEN' && row.inventoryHeldAt)) throw error;
             }
         }
         // Nothing matched: a denial may have committed after the read above.
         if (outcome.flipped === 0 && outcome.held === 0 && warning === undefined) {
             const current = await prisma.programParticipant.findUnique({
                 where: { programId_personId: { programId, personId } },
-                select: { paymentPlanDeniedAt: true, feeHelpRequest: true },
+                select: { feeHelpRequest: true },
             });
-            if (current && wasDenied(current)) return apiError(await deniedRequestMessage(), 409);
+            if (current?.feeHelpRequest === 'DENIED') return apiError(await deniedRequestMessage(), 409);
         }
 
         // Written only by the flip that records the request: a fresh hold or a hold-failed request,
@@ -203,7 +202,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         await deliverOutbox(emails);
 
         // Deliberately no raw ProgramParticipant echo: non-board callers (self /
-        // household lead) must not read the hardship fields (paymentPlanDeniedAt,
+        // household lead) must not read the hardship fields (feeHelpRequest,
         // inventoryHeldAt) off this response.
         const responseObj: Record<string, unknown> = { success: true };
         if (warning) responseObj.warning = warning;
@@ -216,11 +215,6 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         return apiError("Failed to request payment plan", 500);
     }
 });
-
-/** A denial without a hold stamps no paymentPlanDeniedAt; only feeHelpRequest records it. */
-function wasDenied(row: { paymentPlanDeniedAt: Date | null; feeHelpRequest: FeeHelpRequest }): boolean {
-    return row.paymentPlanDeniedAt !== null || row.feeHelpRequest === 'DENIED';
-}
 
 /** The refusal for a denied request: where the family follows up, never an invented address. */
 async function deniedRequestMessage(): Promise<string> {
