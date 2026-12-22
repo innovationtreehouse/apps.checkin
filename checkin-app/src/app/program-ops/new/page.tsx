@@ -261,10 +261,11 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
 
             {!isFree && (
               <>
+                {/* Trimming leading zeros on blur would blank a typed 0, which is a price. */}
                 <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
-                  <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={(v) => setOrgMemberPrice(String(v))} min={0} placeholder="0" />
+                  <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={(v) => setOrgMemberPrice(String(v))} min={0} placeholder="0" trimLeadingZeroesOnBlur={false} />
                   {!orgMemberOnly && (
-                    <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={(v) => setNonOrgMemberPrice(String(v))} min={0} placeholder="0" />
+                    <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={(v) => setNonOrgMemberPrice(String(v))} min={0} placeholder="0" trimLeadingZeroesOnBlur={false} />
                   )}
                 </SimpleGrid>
                 <Text size="xs" c="dimmed">Setting a price automatically creates a checkout flow on Shopify.</Text>

@@ -197,6 +197,8 @@ describe("CreateProgramPage", () => {
     expect(screen.getByText(needsMember)).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Treehouse Member Price ($)"), { target: { value: "0" } });
+    fireEvent.blur(screen.getByLabelText("Treehouse Member Price ($)"));
+    expect(screen.getByLabelText("Treehouse Member Price ($)")).toHaveValue("0");
     expect(submit).toBeEnabled();
     expect(screen.queryByText(needsMember)).not.toBeInTheDocument();
 
