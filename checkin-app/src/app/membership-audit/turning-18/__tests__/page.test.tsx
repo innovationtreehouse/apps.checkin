@@ -119,7 +119,10 @@ describe("membership-audit/turning-18 page", () => {
     const fetchMock = mockFetchJson({
       [ROUTE]: {
         BoardSettings: { orgMembershipYearBoundary: "2026-09-01T00:00:00.000Z" },
-        Person: [{ id: 7, name: "Sam Young", dateOfBirth: "2008-03-01", household: { id: 3, name: "Young" }, programParticipants: [] }],
+        Person: [{
+          id: 7, name: "Sam Young", dateOfBirth: "2008-03-01", household: { id: 3, name: "Young" },
+          programParticipants: [], programVolunteers: [], programsLed: [], programsAdministered: [], instancesLed: [],
+        }],
       },
     });
     renderWithProviders(<TurningEighteenPage />);

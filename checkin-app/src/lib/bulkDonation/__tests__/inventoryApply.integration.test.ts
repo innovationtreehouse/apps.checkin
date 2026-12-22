@@ -4,8 +4,8 @@
 /**
  * Bulk-donation's no-receipt in-kind entry driven into the real
  * local-inventory apply, each library on its own throwaway database migrated
- * from its committed migrations. Also shows the Board's finance view log reads
- * nothing from the donation database.
+ * from its committed migrations. Also shows which looks at a donor reach the
+ * Board's finance view log.
  */
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -19,6 +19,7 @@ import {
 import { getPrisma as getInventoryPrisma } from '@checkin/local-inventory';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
+import { GET as READ_GIFT } from '@/app/api/donations/in-kind/manual/[id]/route';
 import { GET as FINANCE_VIEWS } from '@/app/api/system-status/finance-views/route';
 import prisma from '@/lib/prisma';
 import { createLocalInventoryApply } from '../inventoryApply';
@@ -121,30 +122,33 @@ describe('X11 InventoryApply → local-inventory apply', () => {
     });
 });
 
-describe("a look at a donor kept in the donation records' own history", () => {
+describe("looks at a donor, before and since the Board's finance view log", () => {
     const VIEWER = 900041;
     const clean = () => prisma.financeViewLog.deleteMany({ where: { actorId: VIEWER } });
     beforeEach(clean);
     afterAll(clean);
 
-    it("is not in the Board's finance view log, which shows that person's logged view, and stays in the history", async () => {
+    it("logs opening the gift now, leaves the old look out of the log, and keeps it in the donation history", async () => {
         const { id } = await recordInKindWithoutReceipt(donation);
-        const look = await bd.workflowEvent.create({
+        const oldLook = await bd.workflowEvent.create({
             data: {
                 orgId: ORG.id, entityType: 'manual_in_kind', entityId: String(id), eventType: 'DONOR_DATA_READ',
                 actorUserId: VIEWER, payload: JSON.stringify({ route: 'GET /api/donations' }), occurredAt: new Date('2026-10-02T12:00:00Z'),
             },
         });
-        const viewedAt = new Date('2026-11-06T12:00:00Z');
-        const logged = await prisma.financeViewLog.create({
-            data: { viewedAt, window: viewedAt, actorId: VIEWER, role: 'isFinance', recordIds: ['Expense:e_1'], records: [], calls: [], recordCount: 1, pagePath: '/finance/review', viewKey: `donor-look-${VIEWER}` },
-        });
 
-        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 1, isSysadmin: false, isBoardMember: true } });
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: VIEWER, isSysadmin: false, isBoardMember: true } });
+        const openedAt = new Date();
+        const gift = await READ_GIFT(new Request(`http://localhost:4000/api/donations/in-kind/manual/${id}`) as unknown as NextRequest, { params: Promise.resolve({ id: String(id) }) });
+        expect(gift.status).toBe(200);
+        expect(await gift.json()).toMatchObject({ id, donorLastName: 'Donor' });
+
         const res = await FINANCE_VIEWS(new Request(`http://localhost:4000/api/system-status/finance-views?person=${VIEWER}`) as unknown as NextRequest);
         expect(res.status).toBe(200);
-        expect((await res.json()).FinanceViewLog.map((r: { id: number }) => r.id)).toEqual([logged.id]);
+        const views: { viewedAt: string; recordIds: string[] }[] = (await res.json()).FinanceViewLog;
+        expect(views.map((v) => v.recordIds)).toEqual([[`ManualInKindDonation:${id}`]]);
+        expect(new Date(views[0].viewedAt).getTime()).toBeGreaterThanOrEqual(openedAt.getTime());
 
-        expect(await bd.workflowEvent.findUnique({ where: { id: look.id } })).toEqual(look);
+        expect(await bd.workflowEvent.findMany({ where: { entityId: String(id), eventType: 'DONOR_DATA_READ' } })).toEqual([oldLook]);
     });
 });
