@@ -495,7 +495,7 @@ describe("MembershipSettingsPage", () => {
   });
 
   describe("membership fees", () => {
-    const UNSET = "Not set — families see a $0.00 fee.";
+    const UNSET = "Not set — families see no fee amount.";
     const open = async (overrides = {}) => {
       setSession({ id: 1, isSysadmin: true });
       mockFetchJson({ "/api/settings/membership": body(overrides) });
