@@ -2005,15 +2005,6 @@ model Visit {
   /// @sensitivity:internal
   deletedById       Int?
 
-  /// Unused force-close columns: nothing reads or writes them, and @ignore keeps
-  /// them out of the client until the columns are dropped.
-  /// @sensitivity:internal
-  forceCloseWarnedAt DateTime? @ignore
-  /// @sensitivity:secret
-  forceCloseToken   String?   @ignore
-  /// @sensitivity:internal
-  forceCloseActorId Int?      @ignore
-
   /// When the kiosk last showed this person the "the room drops below two
   /// supervising adults" warning. Its own stamp: the keyholder close-guard is a
   /// separate interrupt that can be pending at the same time.

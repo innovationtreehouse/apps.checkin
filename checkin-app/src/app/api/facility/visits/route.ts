@@ -71,8 +71,8 @@ async function removedVisits() {
     return { Visit: visits, Person: removers };
 }
 
-// Every Visit column except the force-close capability fields, which never
-// leave the server, in the response or in the audit snapshot.
+// The Visit columns an edit returns and audits. A column missing here reaches
+// neither the response nor the audit snapshot.
 const VISIT_EDIT_SELECT = {
     id: true,
     personId: true,
