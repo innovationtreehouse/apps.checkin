@@ -194,11 +194,6 @@ export type Authorize =
     // some bucket. No sysadmin auto-admit. Rows stay handler-filtered to the
     // buckets the caller approves.
     | 'expense-approver'
-    // Expense sign-off admission: `receipt-submitter` (an adult member or
-    // Treehouse Volunteer, for the submitter seat) or `expense-approver` (program
-    // approver, Treasurer, Board seats). Far wider than the seat holders; the
-    // library refuses a caller who holds no seat on the line.
-    | 'expense-signer'
     // Shop certifier (a MAY_CERTIFY_OTHERS toolStatus). Admits certifiers OR
     // admins (isSysadmin/isBoardMember) — see resolveAccess. Backed by a
     // predicate because 'certifier' is not a Person role boolean.
@@ -452,7 +447,6 @@ function authorizeNeeds(authorize: Authorize): Partial<CtxNeeds> {
         case 'finance':
         case 'finance-or-board':
         case 'expense-approver':
-        case 'expense-signer':
         case 'certifier':
         case 'household-lead':
         case 'household-member':

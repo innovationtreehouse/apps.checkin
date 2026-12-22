@@ -71,7 +71,7 @@ function cronSecretFor(endpoint: string): string {
     return value;
 }
 
-type Gate = 'public' | 'session' | 'household-member' | 'anyRole' | 'certifier' | 'program-scoped' | 'catalog-viewer' | 'receipt-submitter' | 'inventory-manager' | 'finance' | 'finance-or-board' | 'expense-approver' | 'expense-signer' | 'cron-secret' | 'household-lead-only' | 'person-or-household-lead' | 'unhandled';
+type Gate = 'public' | 'session' | 'household-member' | 'anyRole' | 'certifier' | 'program-scoped' | 'catalog-viewer' | 'receipt-submitter' | 'inventory-manager' | 'finance' | 'finance-or-board' | 'expense-approver' | 'cron-secret' | 'household-lead-only' | 'person-or-household-lead' | 'unhandled';
 
 interface RoutePlan {
     endpoint: string;
@@ -109,8 +109,6 @@ function planAuthorize(authorize: Authorize): { gate: Gate; requiredRoles: Sessi
     if (authorize === 'finance') return { gate: 'finance', requiredRoles: null };
     if (authorize === 'finance-or-board') return { gate: 'finance-or-board', requiredRoles: null };
     if (authorize === 'expense-approver') return { gate: 'expense-approver', requiredRoles: null };
-    // Sign-off: catalog-viewer OR expense-approver; a plain user is neither.
-    if (authorize === 'expense-signer') return { gate: 'expense-signer', requiredRoles: null };
     // A scheduled job: only a Bearer of the route's own named secret admits.
     if (typeof authorize === 'object' && authorize !== null && 'cronSecret' in authorize) {
         return { gate: 'cron-secret', requiredRoles: null };
@@ -391,7 +389,7 @@ describe('Registry route admission gates', () => {
                     expect((await call(plan)).status).toBe(403);
                 });
             }
-            if (plan.gate === 'expense-approver' || plan.gate === 'expense-signer') {
+            if (plan.gate === 'expense-approver') {
                 itServed('rejects an authenticated caller who approves no bucket with 403', async () => {
                     // plainUser holds no flag, leads no program and treasures none.
                     mockSession.mockResolvedValue({ user: plainUser });
@@ -470,7 +468,7 @@ describe('Registry route admission gates', () => {
                     mockSession.mockResolvedValue({ user: { ...plainUser, ageBand: 'adult', isActiveOrgMember: true } });
                 } else if (plan.gate === 'inventory-manager') {
                     mockSession.mockResolvedValue({ user: { ...plainUser, isInventoryManager: true } });
-                } else if (plan.gate === 'finance' || plan.gate === 'finance-or-board' || plan.gate === 'expense-approver' || plan.gate === 'expense-signer') {
+                } else if (plan.gate === 'finance' || plan.gate === 'finance-or-board' || plan.gate === 'expense-approver') {
                     mockSession.mockResolvedValue({ user: { ...plainUser, isFinance: true } });
                 } else if (plan.routePath.startsWith('/api/events/')) {
                     // events/[id] is authorize:'authenticated' (so gate 'session'), but the
