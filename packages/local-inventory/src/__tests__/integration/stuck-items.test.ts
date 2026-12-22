@@ -180,6 +180,16 @@ describeDb("retryStuckItem", () => {
     expect(await stuckItems()).toEqual([item]);
   });
 
+  it.each(["not json", "{}"])("a delta whose stored lines can't be read (%s) answers 409 and stays stuck", async (deltaJson) => {
+    await db.receivedInventoryDelta.create({ data: { orgId: TEST_ORG_ID, sourceKey: "receipt:r1", receiptId: "r1", deltaJson, status: "failed", failureReason: "boom", firstFailedAt: new Date() } });
+    const [item] = await stuckItems();
+
+    await expect(retryStuckItem(item)).rejects.toMatchObject({ status: 409, message: "The stored inventory delta can't be read" });
+
+    expect(await stuckItems()).toEqual([item]);
+    expect(await db.orgItem.count()).toBe(0);
+  });
+
   it("a catalog event retry that fails again answers 409 with fixed text and leaves the event stuck", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await orgEventConsumer.onOrgEvents([malformed(6)]);

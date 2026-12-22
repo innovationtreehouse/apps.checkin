@@ -4,6 +4,7 @@
  * skips without one.
  */
 import { buildProvisionalGtin13, formatGtinDisplay } from "@checkin/gtin";
+import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { expect, it, vi } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../lib/db/index";
@@ -199,5 +200,71 @@ describeDb("apply idempotency", () => {
     expect(await db.receivedInventoryDelta.findFirst()).toMatchObject({ status: "applied", failureReason: null });
     expect(await db.inventoryProvisionalItem.findFirst({ where: { provisionalGtin13: PROV } })).toMatchObject({ reconcileLastError: "lock timeout" });
     logged.mockRestore();
+  });
+});
+
+describeDb("an apply that loses to a duplicate committing first", () => {
+  const LINE = { gtin13: GTIN, quantityDelta: 5 };
+
+  /** Applies receipt r-2 while another transaction holds the same source applied with `quantityDelta`, committing once the apply waits on it. */
+  async function applyBehindDuplicate(quantityDelta: number) {
+    const lineItems = [{ ...LINE, quantityDelta, isDelayed: false, lineItemId: null, isProvisional: false, provisionalName: null, conversionFactor: 1, conversionVersion: 1 }];
+    const deltaJson = JSON.stringify({ source: { kind: "receipt", receiptId: "r-2", retailer: null }, lineItems });
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let held!: (pid: number) => void;
+    const isHeld = new Promise<number>((r) => (held = r));
+    const holder = db.$transaction(
+      async (tx) => {
+        await tx.receivedInventoryDelta.create({
+          data: { orgId: TEST_ORG_ID, sourceKey: "receipt:r-2", receiptId: "r-2", deltaJson, status: "applied", resultJson: JSON.stringify([{ gtin13: GTIN, newQuantity: 5 }]) },
+        });
+        held(await backendPid(tx));
+        await released;
+      },
+      { timeout: 20_000 },
+    );
+    const holderPid = await isHeld;
+    const result = Promise.allSettled([makeReceiptService().applyReceipt(TEST_ORG_ID, "r-2", undefined, [LINE])]).then(([r]) => r);
+    try {
+      await waitersBehind(db, holderPid);
+    } finally {
+      release();
+      await holder;
+    }
+    return result;
+  }
+
+  it("answers with the duplicate's result and adds nothing", async () => {
+    expect(await applyBehindDuplicate(5)).toMatchObject({
+      status: "fulfilled",
+      value: { success: true, replayed: true, updatedItems: [{ gtin13: GTIN, newQuantity: 5 }] },
+    });
+    expect(await qty(TEST_ORG_ID)).toBe(0);
+    expect(await db.inventoryLog.count()).toBe(0);
+  });
+
+  it("is a 409 when the duplicate's delta differs, and the applied record stands", async () => {
+    expect(await applyBehindDuplicate(6)).toMatchObject({ status: "rejected", reason: { status: 409 } });
+    expect(await qty(TEST_ORG_ID)).toBe(0);
+    expect(await db.receivedInventoryDelta.findMany()).toMatchObject([{ status: "applied", failureReason: null }]);
+  });
+});
+
+describeDb("a reconcile whose failure can't be recorded either", () => {
+  it("still reports the receipt applied", async () => {
+    const svc = makeReceiptService({ reconcileProvisionalOnCreate: async () => { throw new Error("lock timeout"); } });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const record = vi.spyOn(db.inventoryProvisionalItem, "updateMany").mockRejectedValueOnce(new Error("db blip"));
+    try {
+      const result = await svc.applyReceipt(TEST_ORG_ID, "r-1", undefined, [{ gtin13: PROV, quantityDelta: 2, isProvisional: true }]);
+      expect(result).toMatchObject({ success: true, replayed: false });
+      expect(record).toHaveBeenCalledTimes(1);
+    } finally {
+      record.mockRestore();
+      logged.mockRestore();
+    }
+    expect(await qty(TEST_ORG_ID, PROV)).toBe(2);
+    expect(await db.receivedInventoryDelta.findFirst()).toMatchObject({ status: "applied", failureReason: null });
   });
 });
