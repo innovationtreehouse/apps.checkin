@@ -169,7 +169,7 @@ export function currencyGap(payout: Pick<MirrorPayout, "currency">): string | nu
 
 /** What finance is told about a deposit with a line that names no account: one handed over before its lines named accounts or before fees reduced income. */
 export const NO_LINE_ACCOUNT =
-  "handed over before every line named its QuickBooks account (the giving-platform account rules, or fees taken from income), so the app can't tell which accounts it books to; book it by hand or dismiss it";
+  "handed over before every line named its QuickBooks account (the giving-platform account rules, or fees taken from income), so the app can't tell which accounts it books to; book it by hand or skip it";
 
 /** Why a Benevity deposit can't be built yet: a line without its account, or its unusable buckets; null when it can. */
 export function expectedGap(expected: ExpectedDeposit, problem: BucketProblem): string | null {
