@@ -591,6 +591,59 @@ describe("membership-ops/households page", () => {
     });
   });
 
+  describe("the year Open application names", () => {
+    const YEARS = [{ year: 2026, label: "2026-2027" }, { year: 2027, label: "2027-2028" }];
+    const NONE = { ...households.households[1], orgMembership: null };
+    const REVOKED = { ...households.households[1], orgMembership: { status: "REVOKED" } };
+    const controls = () => screen.queryAllByRole("button", { name: /^(Grant|Granted|Reactivate|Open application|Open renewal) / }).map((b) => b.textContent);
+    const show = async (household: object, grantYears = YEARS) => {
+      setSession({ id: 1, isBoardMember: true, householdId: 500 });
+      const fetchMock = mockFetchJson({ "/api/membership-ops/households": { households: [household], grantYears } });
+      renderWithProviders(<AdminHouseholdsPage />);
+      await screen.findByText(/^The (Joneses|Smiths)$/);
+      return fetchMock;
+    };
+
+    it.each([
+      ["no membership, outside the window", NONE, YEARS.slice(0, 1), 2026, "2026-2027"],
+      ["revoked, outside the window", REVOKED, YEARS.slice(0, 1), 2026, "2026-2027"],
+      ["no membership, inside the window", NONE, YEARS, 2027, "2027-2028"],
+      ["revoked, inside the window", REVOKED, YEARS, 2027, "2027-2028"],
+    ])("%s: the button, the dialog and the request agree", async (_case, household, grantYears, year, label) => {
+      const fetchMock = await show(household, grantYears);
+      expect(controls()).toEqual([`Open application ${label}`]);
+
+      fireEvent.click(screen.getByRole("button", { name: `Open application ${label}` }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(`Open application ${label}`)).toBeInTheDocument();
+      expect(within(dialog).getByText(new RegExp(`grant ${label} once it reaches payment`))).toBeInTheDocument();
+      fireEvent.change(within(dialog).getByLabelText(/^Reason/), { target: { value: "New family" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Open application" }));
+
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          "/api/membership-ops/households",
+          expect.objectContaining({ method: "POST", body: expect.stringContaining(`"householdId":2,"year":${year},`) }),
+        ),
+      );
+    });
+
+    it("shows Open application, not Granted, on a revoked household that paid for the coming year but can't be reactivated", async () => {
+      await show({ ...REVOKED, settledForComingYear: true });
+      expect(controls()).toEqual(["Open application 2027-2028"]);
+    });
+
+    it("shows only Granted while the paid application for the coming year waits for its check", async () => {
+      await show({ ...NONE, settledForComingYear: true, applicationStep: "PENDING_BG_CLEARANCE" });
+      expect(controls()).toEqual(["Granted 2027-2028"]);
+    });
+
+    it("offers no Open renewal inside the window, even on a lapsed household", async () => {
+      await show({ ...households.households[0], validUntil: "2020-08-01T00:00:00.000Z" });
+      expect(controls()).toEqual([]);
+    });
+  });
+
   describe("disables the control where the server would refuse it", () => {
     const grantYears = [{ year: 2026, label: "2026-2027" }];
     const lapsed = { ...households.households[0], validUntil: "2026-08-01T00:00:00.000Z" };

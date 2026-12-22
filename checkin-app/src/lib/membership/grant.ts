@@ -3,7 +3,7 @@ import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import type { Prisma, OrgMembershipProcess } from "@/generated/prisma/client";
 import { certifyPaymentPlan, yearVariantId, PaymentError } from "@/lib/membership/payment";
-import { applicationStepRefusal, BLOCKED_APPLICATION, HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED, renewalProductMissingMessage } from "@/lib/membership/grantRefusals";
+import { applicationStepRefusal, BLOCKED_APPLICATION, HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED, openingYearChangedMessage, renewalProductMissingMessage } from "@/lib/membership/grantRefusals";
 import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import type { DbClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
@@ -30,7 +30,8 @@ import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
  * - No in-flight application: one is opened for the family to complete, and the
  *   board grants once it reaches payment. An ACTIVE household that hasn't
  *   paid for the live year gets a renewal, in or out of renewal season; any other
- *   household gets an INITIAL at INTAKE.
+ *   household gets an INITIAL at INTAKE. Either is for the live year, the coming one
+ *   inside the renewal window; asked for any other `year`, it is refused.
  * - A BLOCKED application: refused. Only a board reset or override moves it on.
  * - DENIED: refused.
  * - No lead of the household has an email on file: refused.
@@ -98,9 +99,10 @@ export async function grantMembership(
     }
     // certifyPaymentPlan checks the lead email after the Board check; this covers opening an application.
     if (!(await hasLeadWithEmail(prisma, householdId))) throw new PaymentError("wrong_phase", GRANT_NEEDS_LEAD_EMAIL);
+    const liveYear = await openingYear();
+    if (year !== liveYear) throw new PaymentError("wrong_phase", openingYearChangedMessage(membershipYearLabel(liveYear)));
     const membership = await ensureHouseholdMembership(prisma, householdId);
 
-    const liveYear = await openingYear();
     // createRenewalProcess opens only while the locked row is still ACTIVE.
     if (expectedStatus === "ACTIVE") return openRenewal(membership.id, liveYear);
 

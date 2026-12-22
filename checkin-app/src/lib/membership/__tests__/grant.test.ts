@@ -3,10 +3,11 @@
  */
 import prisma from '@/lib/prisma';
 import { grantMembership, grantMessage, type GrantResult } from '@/lib/membership/grant';
-import { HOUSEHOLD_CHANGED } from '@/lib/membership/grantRefusals';
+import { HOUSEHOLD_CHANGED, openingYearChangedMessage } from '@/lib/membership/grantRefusals';
 import { raiseDeniedHouseholdActivity } from '@/lib/membership/householdStatus';
 import { createRenewalProcess } from '@/lib/membership/renewal';
 import { certifyPaymentPlan, PaymentError, yearVariantId } from '@/lib/membership/payment';
+import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from '@/lib/household/leads';
 
 jest.mock('@/lib/prisma', () => {
@@ -38,6 +39,9 @@ jest.mock('@/lib/membership/householdStatus', () => ({
     raiseDeniedHouseholdActivity: jest.fn().mockResolvedValue(undefined),
 }));
 
+// The year an application opens for now, under the August 1 boundary mocked above.
+const LIVE_YEAR = testMembershipYear(new Date(Date.UTC(2000, 7, 1)));
+
 const findUnique = jest.mocked(prisma.orgMembership.findUnique);
 const raise = jest.mocked(raiseDeniedHouseholdActivity);
 
@@ -48,20 +52,20 @@ describe('grantMembership before it reads any application', () => {
 
     it('refuses a DENIED household without raising it to the board', async () => {
         findUnique.mockResolvedValue({ status: 'DENIED' } as Membership);
-        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, 2026, 'DENIED')).rejects.toThrow('This household is denied. Restore it before granting membership.');
+        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, LIVE_YEAR, 'DENIED')).rejects.toThrow('This household is denied. Restore it before granting membership.');
         expect(raise).not.toHaveBeenCalled();
         expect(prisma.orgMembershipProcess.findFirst).not.toHaveBeenCalled();
     });
 
     it('reads a household with no membership row as NONE', async () => {
         findUnique.mockResolvedValue(null);
-        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, 2026, 'ACTIVE')).rejects.toThrow(HOUSEHOLD_CHANGED);
+        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, LIVE_YEAR, 'ACTIVE')).rejects.toThrow(HOUSEHOLD_CHANGED);
         expect(prisma.orgMembershipProcess.findFirst).not.toHaveBeenCalled();
     });
 
     it('changes nothing when the Board saw ACTIVE and the household was revoked before the grant', async () => {
         findUnique.mockResolvedValue({ status: 'REVOKED' } as Membership);
-        await expect(grantMembership(7, { actorId: 99, reason: 'check' }, 2026, 'ACTIVE')).rejects.toMatchObject({ code: 'wrong_phase', message: HOUSEHOLD_CHANGED });
+        await expect(grantMembership(7, { actorId: 99, reason: 'check' }, LIVE_YEAR, 'ACTIVE')).rejects.toMatchObject({ code: 'wrong_phase', message: HOUSEHOLD_CHANGED });
         expect(prisma.orgMembershipProcess.findFirst).not.toHaveBeenCalled();
         expect(createRenewalProcess).not.toHaveBeenCalled();
         expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
@@ -77,7 +81,7 @@ describe('grantMembership opening an application', () => {
         findUnique.mockResolvedValue(null);
         jest.mocked(hasLeadWithEmail).mockResolvedValueOnce(false);
 
-        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, 2026, 'NONE')).rejects.toThrow(GRANT_NEEDS_LEAD_EMAIL);
+        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, LIVE_YEAR, 'NONE')).rejects.toThrow(GRANT_NEEDS_LEAD_EMAIL);
         expect(hasLeadWithEmail).toHaveBeenCalledWith(prisma, 7);
         expect(prisma.orgMembership.createMany).not.toHaveBeenCalled();
         expect(certifyPaymentPlan).not.toHaveBeenCalled();
@@ -89,7 +93,7 @@ describe('grantMembership opening an application', () => {
         jest.mocked(prisma.orgMembershipProcess.findFirst).mockResolvedValue(null);
         jest.mocked(prisma.$queryRaw).mockResolvedValue([{ status: 'DENIED' }]);
 
-        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, 2026, 'NONE')).rejects.toThrow(HOUSEHOLD_CHANGED);
+        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, LIVE_YEAR, 'NONE')).rejects.toThrow(HOUSEHOLD_CHANGED);
         expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
         expect(raise).not.toHaveBeenCalled();
     });
@@ -103,7 +107,7 @@ describe('grantMembership opening an application', () => {
             { id: 11, kind: 'INITIAL', status: 'BLOCKED' },
         ] as Awaited<ReturnType<typeof prisma.orgMembershipProcess.findMany>>);
 
-        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, 2026, 'NONE')).rejects.toThrow(/blocked application/);
+        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, LIVE_YEAR, 'NONE')).rejects.toThrow(/blocked application/);
         expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
         expect(prisma.orgMembershipProcess.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ orgMembershipId: 3, OR: expect.arrayContaining([expect.objectContaining({ status: 'BLOCKED' })]) }),
@@ -117,7 +121,7 @@ describe('grantMembership opening an application', () => {
         jest.mocked(prisma.$queryRaw).mockResolvedValue([{ status: 'ACTIVE' }]);
         jest.mocked(prisma.orgMembershipProcess.findMany).mockResolvedValue([]);
 
-        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, 2026, 'NONE')).rejects.toThrow(HOUSEHOLD_CHANGED);
+        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, LIVE_YEAR, 'NONE')).rejects.toThrow(HOUSEHOLD_CHANGED);
         expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
     });
 
@@ -129,10 +133,25 @@ describe('grantMembership opening an application', () => {
         jest.mocked(prisma.orgMembershipProcess.findMany).mockResolvedValue([]);
         jest.mocked(prisma.orgMembershipProcess.create).mockResolvedValue({ id: 12, kind: 'INITIAL', status: 'INTAKE' } as Awaited<ReturnType<typeof prisma.orgMembershipProcess.create>>);
 
-        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, 2026, 'NONE')).resolves.toMatchObject({ paid: false, opened: true });
+        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, LIVE_YEAR, 'NONE')).resolves.toMatchObject({ paid: false, opened: true });
         const { data } = jest.mocked(prisma.orgMembershipProcess.create).mock.calls[0][0];
         expect(data).toMatchObject({ kind: 'INITIAL', status: 'INTAKE', membershipYear: expect.any(Number) });
         expect(jest.mocked(prisma.auditLog.create).mock.calls[0][0].data.newData).toMatchObject({ membershipYear: data.membershipYear });
+    });
+
+    it.each(['NONE', 'ACTIVE'] as const)('inside the renewal window, refuses to open for the year in progress on a %s household', async (status) => {
+        jest.useFakeTimers({ now: new Date(Date.UTC(2027, 6, 1)), doNotFake: ['nextTick', 'setImmediate'] });
+        try {
+            findUnique.mockResolvedValue({ status } as Awaited<ReturnType<typeof prisma.orgMembership.findUnique>>);
+            jest.mocked(prisma.orgMembershipProcess.findFirst).mockResolvedValue(null);
+
+            await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, 2026, status)).rejects.toMatchObject({ code: 'wrong_phase', message: openingYearChangedMessage('2027-2028') });
+            expect(prisma.orgMembership.createMany).not.toHaveBeenCalled();
+            expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
+            expect(createRenewalProcess).not.toHaveBeenCalled();
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     it('refuses to open an application with no membership-year boundary set', async () => {
@@ -141,7 +160,7 @@ describe('grantMembership opening an application', () => {
         jest.mocked(prisma.orgMembershipProcess.findFirst).mockResolvedValue(null);
         jest.mocked(prisma.boardSettings.findUnique).mockResolvedValueOnce({ orgMembershipYearBoundary: null } as Awaited<ReturnType<typeof prisma.boardSettings.findUnique>>);
 
-        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, 2026, 'NONE')).rejects.toThrow("Membership year isn't set up yet; contact the Board.");
+        await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, LIVE_YEAR, 'NONE')).rejects.toThrow("Membership year isn't set up yet; contact the Board.");
         expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
     });
 });
@@ -161,7 +180,7 @@ describe('grantMembership on a lapsed ACTIVE household with nothing open', () =>
             .mockResolvedValueOnce(null); // not paid for the live year
         jest.mocked(createRenewalProcess).mockResolvedValue({ id: 30, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } as Awaited<ReturnType<typeof createRenewalProcess>>);
 
-        await expect(grantMembership(7, { actorId: 99, reason: 'check' }, 2026, 'ACTIVE')).resolves.toMatchObject({ paid: false, opened: true, process: { id: 30 } });
+        await expect(grantMembership(7, { actorId: 99, reason: 'check' }, LIVE_YEAR, 'ACTIVE')).resolves.toMatchObject({ paid: false, opened: true, process: { id: 30 } });
         expect(createRenewalProcess).toHaveBeenCalledWith(3, expect.any(Number));
     });
 
@@ -187,7 +206,7 @@ describe('grantMembership on a lapsed ACTIVE household with nothing open', () =>
             .mockResolvedValueOnce(null)
             .mockResolvedValueOnce({ id: 31 } as Awaited<ReturnType<typeof prisma.orgMembershipProcess.findFirst>>);
 
-        await expect(grantMembership(7, { actorId: 99, reason: 'check' }, 2026, 'ACTIVE')).rejects.toThrow(/already paid for the current membership year/);
+        await expect(grantMembership(7, { actorId: 99, reason: 'check' }, LIVE_YEAR, 'ACTIVE')).rejects.toThrow(/already paid for the current membership year/);
         expect(createRenewalProcess).not.toHaveBeenCalled();
     });
 
@@ -197,7 +216,7 @@ describe('grantMembership on a lapsed ACTIVE household with nothing open', () =>
             .mockResolvedValueOnce(null);
         jest.mocked(createRenewalProcess).mockResolvedValue(null);
 
-        await expect(grantMembership(7, { actorId: 99, reason: 'check' }, 2026, 'ACTIVE')).rejects.toMatchObject({ code: 'wrong_phase', message: HOUSEHOLD_CHANGED });
+        await expect(grantMembership(7, { actorId: 99, reason: 'check' }, LIVE_YEAR, 'ACTIVE')).rejects.toMatchObject({ code: 'wrong_phase', message: HOUSEHOLD_CHANGED });
         expect(prisma.orgMembershipProcess.create).not.toHaveBeenCalled();
     });
 });

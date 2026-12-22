@@ -69,9 +69,18 @@ export function HouseholdRow({
   const reactivatesInProgress = !!yearInProgress && household.reactivatesYear === yearInProgress.year;
   const reactivatesComing = !!comingYear && household.reactivatesYear === comingYear.year;
   // With the coming year completed, the year in progress has a control only to pay its own application.
-  const showGrantInProgress = !!yearInProgress && (!reactivatesComing || awaitingPayment) && (isBoard || (!awaitingPayment && !reactivatesInProgress)) &&
+  const offersInProgress = !!yearInProgress && (!reactivatesComing || awaitingPayment) && (isBoard || (!awaitingPayment && !reactivatesInProgress)) &&
     (!hasActiveMembership || (!isStaffHousehold && (awaitingPayment || unpaidForLiveYear)));
   const inProgressEffect = reactivatesInProgress ? "reactivate" : effectFor(awaitingPayment, status);
+  const opensApplication = offersInProgress && inProgressEffect === "openApplication";
+  // Inside the renewal window only. One control per year: a household set for the coming
+  // year shows that, unless an application for it can still be opened.
+  const showComing = !!comingYear && isBoard && !isDenied && !isStaffHousehold && !ownHouseholdConflict &&
+    (awaitingPayment || reactivatesComing || (settledForComingYear && !(opensApplication && !household.applicationStep)));
+  const showGrantInProgress = offersInProgress && !(opensApplication && showComing);
+  // A joining application opens for the coming year inside the renewal window. A renewal
+  // is offered here only outside it, so its year is the one in progress.
+  const controlYear = opensApplication && comingYear ? comingYear : yearInProgress;
   const inProgressRefusal = refusalFor(inProgressEffect, household.applicationStep, renewalProductMissing);
 
   return (
@@ -195,7 +204,7 @@ export function HouseholdRow({
               >
                 Revoke Membership
               </Button>}
-              {showGrantInProgress && <Button
+              {showGrantInProgress && controlYear && <Button
                 size="xs" fz={15}
                 variant="light"
                 color="treehouseGreen"
@@ -207,9 +216,9 @@ export function HouseholdRow({
                       ? ownHouseholdTitle
                       : inProgressRefusal ?? undefined
                 }
-                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: yearInProgress, expectedStatus, appliedFor: household.awaitingPaymentYear, lastRevoke: household.lastRevoke })}
+                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: controlYear, expectedStatus, appliedFor: household.awaitingPaymentYear, lastRevoke: household.lastRevoke })}
               >
-                {EFFECT_VERB[inProgressEffect]} {yearInProgress.label}
+                {EFFECT_VERB[inProgressEffect]} {controlYear.label}
               </Button>}
               <Button
                 size="xs" fz={15}
@@ -224,10 +233,10 @@ export function HouseholdRow({
             </>
           )}
         </Group>
-        {/* Inside the renewal window only. A settled live year shows as a disabled
+        {/* A settled live year shows as a disabled
             confirmation; an application awaiting payment, or a revoked household that
             completed only that year, shows it live. */}
-        {comingYear && isBoard && !isDenied && !isStaffHousehold && !ownHouseholdConflict && (awaitingPayment || settledForComingYear || reactivatesComing) && (
+        {showComing && (
           <Button
             size="xs" fz={15}
             variant="light"
