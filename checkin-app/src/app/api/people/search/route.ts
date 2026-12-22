@@ -5,7 +5,7 @@ import { ACTIVE_ORG_MEMBER_PERSON_WHERE, personRecordIsActiveOrgMember } from "@
 import { rolesToFlags } from "@/lib/roles";
 import { searchId } from "@/lib/searchId";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
-import { leaderAgeCutoff } from "@/lib/programAge";
+import { leaderAgeCutoff, NO_AGE_ON_FILE } from "@/lib/programAge";
 import { leaderIneligibilities } from "@/lib/programs/leaderEligibility";
 import { liveMembershipYear, membershipYearCycle, membershipYearCycleForLabel } from "@/lib/membership/renewal";
 import { handler, ApiResponseError } from "@/security/handler";
@@ -15,8 +15,11 @@ export const dynamic = 'force-dynamic';
 export const GET = handler(
     'GET /api/people/search',
     async ({ req, role }) => {
+        const url = new URL(req.url);
+        const noAgeOnly = url.searchParams.get('filter') === 'noAge';
+        // The Operations view strips age, so who has none on file is not theirs to list.
+        if (noAgeOnly && role === 'isOperations') throw new ApiResponseError(403, "Forbidden");
         try {
-            const url = new URL(req.url);
             const today = await orgToday();
 
             // Roster mode: every ACTIVE member org-wide, ignoring `q`.
@@ -114,7 +117,7 @@ export const GET = handler(
             }
 
             const q = url.searchParams.get('q') || '';
-            // Only `adults` is recognized; any other value (or none) filters by age not at all.
+            // `adults` and `noAge` are recognized; any other value (or none) filters by age not at all.
             const adultsOnly = url.searchParams.get('filter') === 'adults';
 
             // The only callers are the lead-mentor pickers, so "adults" means
@@ -151,6 +154,7 @@ export const GET = handler(
                                 { isDeclaredAdult: true },
                             ]
                         }] : []),
+                        ...(noAgeOnly ? [NO_AGE_ON_FILE] : []),
                     ],
                 },
                 // ponytail: unbounded without a `limit` — the badges, visits and participants pages
