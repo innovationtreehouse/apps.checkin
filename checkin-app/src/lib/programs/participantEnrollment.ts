@@ -29,7 +29,7 @@ import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergenc
 import { enrollByHandIn, readMatchedOrder, type MatchedOrder } from "@/lib/programs/enrollByHand";
 import { enrollPlace, reenrollPlace } from "@/lib/programs/enrollmentCommands";
 import { isFreeProgram } from "@/lib/programs/freePlace";
-import { isMemberPlaceFree, memberPlaceSeat, NEVER_PAID_PLACE, ZERO_PRICE_PLACE } from "@/lib/programs/memberPrice";
+import { isMemberPlaceFree, memberPlaceSeat, NEVER_PAID_FREE_PLACE, ZERO_PRICE_PLACE } from "@/lib/programs/memberPrice";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 
@@ -329,8 +329,10 @@ export async function exitParticipant(programId: number, personId: number, reque
     // an order or an approved scholarship/payment plan stays paid even if the Board
     // later zeroes the price. A free program's never-paid place stays theirs.
     // ponytail: places paid before shopifyOrderId existed carry no order, so on a
-    // still-priced program only PENDING goes; a backfill would let this drop isFree.
-    const isFree = isFreeProgram(currentProgram);
+    // still-priced program only PENDING goes; a backfill would let this drop the free-program condition.
+    // The filter reads the prices itself, under the program row lock the exit takes, so
+    // a price set mid-request counts.
+    const unpaidWhere: Prisma.ProgramParticipantWhereInput = { OR: [{ status: 'PENDING' }, NEVER_PAID_FREE_PLACE] };
     // Staff removing a place in their own household (or their own) has a
     // conflict of interest (Ethics Policy Art. III §III.5): they keep only the
     // household's own unpaid withdrawal, and someone outside removes a paid place.
@@ -345,9 +347,6 @@ export async function exitParticipant(programId: number, personId: number, reque
     const isBoardRemoval = isLeaderOrSysAdminOrBoard && !isConflictedStaff
         && !!(await prisma.person.findUnique({ where: { id: currentUserId }, select: { isBoardMember: true } }))?.isBoardMember;
     const unpaidOnly = !(isBoardRemoval && reason);
-    const unpaidWhere: Prisma.ProgramParticipantWhereInput = !isFree
-        ? { status: 'PENDING' }
-        : { OR: [{ status: 'PENDING' }, NEVER_PAID_PLACE] };
     if (isHouseholdLeadPath && !(await isLeadOfParticipant(currentUserId, personId))) {
         return refuse(403, "Forbidden: Not authorized to remove this participant");
     }

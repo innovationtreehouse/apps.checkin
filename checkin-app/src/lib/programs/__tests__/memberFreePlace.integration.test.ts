@@ -209,6 +209,21 @@ describe('a place at a $0 member price', () => {
             expect(await rowOf(kid)).toMatchObject({ status: 'ACTIVE' });
         });
 
+        it('refuses the lead when the program is priced after the request read it as free', async () => {
+            const [kid] = nonMember.kids;
+            await enrollParticipant(programId, kid, plain, actor(nonMember.lead));
+            const readAsFree = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
+            await setFullPrice(5000);
+            const read = jest.spyOn(prisma.program, 'findUnique').mockResolvedValueOnce(readAsFree);
+            try {
+                expect(await leave(kid, nonMember.lead)).toEqual(BOARD_ONLY);
+            } finally {
+                read.mockRestore();
+            }
+            expect(await zeroPricePlacesFor(programId, nonMember.lead)).toEqual([]);
+            expect(await rowOf(kid)).toMatchObject({ status: 'ACTIVE' });
+        });
+
         it('a lead ends a place the Board comped while the program was priced, and its seat returns', async () => {
             const [kid] = nonMember.kids;
             await setFullPrice(5000);

@@ -5,6 +5,7 @@
  * Board's override, free against paid, and the paid-place exit refusals.
  */
 import { enrollParticipant, exitParticipant, ALREADY_ENROLLED, PRICE_JUST_CHANGED, RESERVED_PLACE, STOCK_WARNING, type EnrollmentActor, type EnrollRequest } from '@/lib/programs/participantEnrollment';
+import { NEVER_PAID_FREE_PLACE } from '@/lib/programs/memberPrice';
 import { enrollPlace, reenrollPlace } from '@/lib/programs/enrollmentCommands';
 import { deleteAndReleaseHold, ENROLLMENT_CLOSED, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, ProgramCapacityError, SALE_ENDED, withdrawParticipant } from '@/lib/program/capacity';
 import { hasHouseholdConflict } from '@/lib/conflictOfInterest';
@@ -392,6 +393,7 @@ describe('enrollParticipant: a $0 member price beside a full price', () => {
 });
 
 describe('exitParticipant', () => {
+    const unpaid = { OR: [{ status: 'PENDING' }, NEVER_PAID_FREE_PLACE] };
     const exit = (actor: EnrollmentActor, request: { reason?: string; mode?: 'remove' | 'withdraw' } = {}) =>
         exitParticipant(PROGRAM_ID, KID, { reason: request.reason ?? '', mode: request.mode }, actor);
 
@@ -425,7 +427,7 @@ describe('exitParticipant', () => {
 
     it('removes a PENDING place and withdraws an ACTIVE one unless told otherwise', async () => {
         await exit(parent);
-        expect(deleteAndReleaseHold).toHaveBeenCalledWith(PROGRAM_ID, KID, expect.anything(), { AND: [{ status: 'PENDING' }, { status: 'PENDING' }] }, expect.anything());
+        expect(deleteAndReleaseHold).toHaveBeenCalledWith(PROGRAM_ID, KID, expect.anything(), { AND: [{ status: 'PENDING' }, unpaid] }, expect.anything());
         mockDb.programParticipant.findUnique.mockResolvedValueOnce({ status: 'ACTIVE' });
         await exit(board, { reason: 'moved away' });
         expect(withdrawParticipant).toHaveBeenCalledWith(PROGRAM_ID, KID, expect.anything(), { AND: [{ status: 'ACTIVE' }, {}] }, expect.anything());
@@ -433,28 +435,16 @@ describe('exitParticipant', () => {
         expect(withdrawParticipant).toHaveBeenCalledTimes(2);
     });
 
-    it('lets a free program\'s never-paid place go, but only the PENDING one on a priced program', async () => {
-        mockDb.program.findUnique.mockResolvedValue(program({ orgMemberPriceCents: 0, nonOrgMemberPriceCents: 0, leadMentorId: 55 }));
+    it('lets the program\'s leader end only a PENDING place or a free program\'s never-paid one', async () => {
+        mockDb.program.findUnique.mockResolvedValue(program({ leadMentorId: 55 }));
         await exitParticipant(PROGRAM_ID, KID, { reason: '', mode: undefined }, { ...stranger, id: 55 });
-        expect(deleteAndReleaseHold).toHaveBeenLastCalledWith(PROGRAM_ID, KID, expect.anything(), {
-            AND: [{ status: 'PENDING' }, { OR: [{ status: 'PENDING' }, { shopifyOrderId: null, wasOrgMemberAtApproval: null, OR: [{ enrollmentBasis: null }, { enrollmentBasis: 'COMP' }] }] }],
-        }, expect.anything());
-    });
-
-    it('lets a household lead end a never-paid ACTIVE place in a free program', async () => {
-        mockDb.program.findUnique.mockResolvedValue(program({ orgMemberPriceCents: 0, nonOrgMemberPriceCents: null }));
-        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'ACTIVE' });
-        expect(await exit(parent)).toEqual({});
-        const neverPaid = { shopifyOrderId: null, wasOrgMemberAtApproval: null, OR: [{ enrollmentBasis: null }, { enrollmentBasis: 'COMP' }] };
-        expect(jest.mocked(withdrawParticipant).mock.lastCall?.[3]).toEqual({
-            AND: [{ status: 'ACTIVE' }, { OR: [{ OR: [{ status: 'PENDING' }, neverPaid] }, expect.objectContaining({ claimedAtZeroPrice: true })] }],
-        });
+        expect(deleteAndReleaseHold).toHaveBeenLastCalledWith(PROGRAM_ID, KID, expect.anything(), { AND: [{ status: 'PENDING' }, unpaid] }, expect.anything());
     });
 
     describe('a $0 member place', () => {
         const zeroPrice = expect.objectContaining({ claimedAtZeroPrice: true, shopifyOrderId: null, wasOrgMemberAtApproval: null });
-        const allowed = { AND: [{ status: 'ACTIVE' }, { OR: [{ status: 'PENDING' }, zeroPrice] }] };
-        const refused = { AND: [{ status: 'ACTIVE' }, { status: 'PENDING' }] };
+        const allowed = { AND: [{ status: 'ACTIVE' }, { OR: [unpaid, zeroPrice] }] };
+        const refused = { AND: [{ status: 'ACTIVE' }, unpaid] };
         const filter = () => jest.mocked(withdrawParticipant).mock.lastCall?.[3];
 
         beforeEach(() => mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'ACTIVE', claimedAtZeroPrice: true }));
