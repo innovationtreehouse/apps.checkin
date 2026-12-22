@@ -9,7 +9,9 @@
 import type { NextRequest as NextRequestType } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
+import { orgToday } from "@/lib/appSettings";
 import { isMembershipFeeSettled } from "@/lib/orgMembership";
+import { calendarDayIn } from "@/lib/time";
 import { GET } from "@/app/api/programs/route";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -95,9 +97,9 @@ function signIn(user: Record<string, unknown> | null) {
     mockSession.mockResolvedValue(user ? { user: { householdId: 7, isSysadmin: false, isBoardMember: false, ...user }, expires: "2099-01-01" } : null);
 }
 
-async function catalog(user: Record<string, unknown> | null) {
+async function catalog(user: Record<string, unknown> | null, query = "") {
     signIn(user);
-    const res = await GET(new NextRequest("http://localhost/api/programs"));
+    const res = await GET(new NextRequest(`http://localhost/api/programs${query}`));
     return { status: res.status, body: (await res.json()) as Record<string, unknown>[] };
 }
 
@@ -163,6 +165,23 @@ describe("GET /api/programs", () => {
     it("holds nothing back from an operations volunteer on the Board", async () => {
         await catalog({ id: 5, isOperations: true, isBoardMember: true });
         expect(whereOf(0)).toBeUndefined();
+    });
+
+    it.each([
+        ["a signed-out visitor", null],
+        ["a signed-in member", { id: 5 }],
+    ])("keeps a program in the active list for %s through its last evening", async (_label, user) => {
+        const lastDay = new Date("2026-06-01T00:00:00Z");
+        // 19:30 in Chicago on the last day, already the next day in UTC.
+        jest.useFakeTimers({ now: new Date("2026-06-02T00:30:00Z"), doNotFake: ["setTimeout", "clearTimeout", "setImmediate", "nextTick", "queueMicrotask"] });
+        try {
+            jest.mocked(orgToday).mockImplementationOnce(async () => calendarDayIn(new Date(), "America/Chicago"));
+            const { status } = await catalog(user, "?active=true");
+            expect(status).toBe(200);
+            expect(whereOf(0)).toEqual({ AND: expect.arrayContaining([{ endAt: { gte: lastDay } }]) });
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     it("never sends leadMentorNotificationSettings to the Board", async () => {
