@@ -157,6 +157,15 @@ jobs:
 
           ./scripts/run-ecs-task.sh "$MIGRATE_TASK_FAMILY" "$RUNNER_TEMP/rebuild-overrides.json" "Dev rebuild"
 
+      # Credentials last one hour and each task below can take 30 minutes, so each
+      # starts with a fresh hour.
+      - name: Renew AWS credentials (OIDC)
+        if: inputs.full_reset
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
       # Needs the dev task role's delete grant on the bucket; without it the task fails with access denied.
       - name: Empty the dev receipt-files bucket
         if: inputs.full_reset
@@ -200,6 +209,12 @@ jobs:
           SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_LIVE_CLIENT_ID }}
           SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_LIVE_CLIENT_SECRET }}
         run: npx tsx scripts/dev-store-wipe.ts
+
+      - name: Renew AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
 
       # Last, so it reads dev as the run leaves it.
       - name: Check dev holds only seeded data
