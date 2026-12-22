@@ -80,6 +80,31 @@ describe("OutreachSettingsPage", () => {
     expect(screen.getByTitle("Reminder: preview").getAttribute("srcdoc")).toMatch(/closes on 2026-08-01/);
   });
 
+  it.each([
+    ["warns in red that sending is blocked", null, true],
+    ["shows no blocked-sending notice", "2026-08-01", false],
+  ])("%s when the next deadline is %s", async (_label, nextDeadline, blocked) => {
+    router({
+      "/api/settings/outreach": { body: { settings: SETTINGS, nextDeadline } },
+      "/api/outreach/status": { body: EMPTY_STATUS },
+    });
+    renderWithProviders(<OutreachSettingsPage />);
+    const opening = await screen.findByRole("button", { name: "Send Opening-of-renewals campaign" });
+    const reminder = screen.getByRole("button", { name: "Send Reminder campaign" });
+
+    const notice = screen.queryByRole("alert");
+    if (blocked) {
+      expect(notice).toHaveTextContent(/membership-year boundary is not set.*sending \(test or campaign\) is blocked until it is configured/);
+      expect(notice?.getAttribute("style")).toContain("--mantine-color-red");
+      expect(opening).toBeDisabled();
+      expect(reminder).toBeDisabled();
+    } else {
+      expect(notice).not.toBeInTheDocument();
+      expect(opening).toBeEnabled();
+      expect(reminder).toBeEnabled();
+    }
+  });
+
   it("operations can send a campaign but not change the wording", async () => {
     setSession({ id: 1, isOperations: true });
     router({

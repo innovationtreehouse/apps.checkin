@@ -112,6 +112,35 @@ it('selects only the visit columns the buckets read', async () => {
     expect(Object.keys(args.select).sort()).toEqual(['arrivedAt', 'arrivedVia', 'associatedEventId', 'departedAt', 'personId']);
 });
 
+describe("GET /api/facility/trends lookback", () => {
+    const NOW = Date.parse("2026-06-15T12:00:00.000Z");
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it.each([
+        ["week", 3],
+        ["month", 12],
+        ["quarter", 24],
+        ["year", 60],
+    ])("counts visits of the last %s-view window (%i months of 30 days) and none older", async (period, months) => {
+        jest.spyOn(Date, "now").mockReturnValue(NOW);
+        const windowStart = NOW - months * 30 * DAY_MS;
+        const stored = [
+            { ...visit(1, "SCANNER", 1), arrivedAt: new Date(windowStart - 1), departedAt: new Date(windowStart + DAY_MS / 24) },
+            { ...visit(2, "SCANNER", 1), arrivedAt: new Date(windowStart), departedAt: new Date(windowStart + DAY_MS / 12) },
+        ];
+        mockVisits.mockImplementation(async ({ where }: { where: { arrivedAt: { gte: Date } } }) =>
+            stored.filter((v) => v.arrivedAt >= where.arrivedAt.gte));
+
+        const res = await GET(new Request(`http://localhost/api/facility/trends?period=${period}`) as unknown as NextRequest);
+        const { totals } = await res.json();
+
+        expect(totals.uniqueNotEnrolled).toBe(1);
+        expect(totals.totalNotEnrolledHours).toBe(2);
+    });
+});
+
 describe("GET /api/facility/trends gate", () => {
     it("refuses an anonymous caller with 401", async () => {
         mockSession.mockResolvedValue(null);

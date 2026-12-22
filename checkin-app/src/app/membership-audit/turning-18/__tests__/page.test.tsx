@@ -121,4 +121,31 @@ describe("membership-audit/turning-18 page", () => {
     expect(await screen.findByText("Couldn't load the roster")).toBeInTheDocument();
     expect(screen.queryByText(/Nobody with a birthdate/)).not.toBeInTheDocument();
   });
+
+  describe("the Turns 18 mark", () => {
+    beforeEach(() => jest.useFakeTimers({ advanceTimers: true, now: new Date("2026-12-22T12:00:00Z") }));
+    afterEach(() => jest.useRealTimers());
+
+    it("marks whoever was under 18 at this year's start, birthday passed or not, and nobody already 18 then", async () => {
+      const born = (id: number, name: string, dateOfBirth: string) => ({
+        id, name, dateOfBirth, household: { id: 3, name: "Young" },
+        programParticipants: [], programVolunteers: [], programsLed: [], programsAdministered: [], instancesLed: [],
+      });
+      mockFetchJson({
+        [ROUTE]: {
+          BoardSettings: { orgMembershipYearBoundary: "2026-09-01T00:00:00.000Z" },
+          Person: [
+            born(1, "Birthday Passed", "2008-09-02"),
+            born(2, "Birthday Ahead", "2009-09-01"),
+            born(3, "Already Adult", "2008-09-01"),
+          ],
+        },
+      });
+      renderWithProviders(<TurningEighteenPage />);
+
+      expect((await screen.findByText("Birthday Passed")).closest("tr")).toHaveTextContent("Turns 18");
+      expect(screen.getByText("Birthday Ahead").closest("tr")).toHaveTextContent("Turns 18");
+      expect(screen.getByText("Already Adult").closest("tr")).not.toHaveTextContent("Turns 18");
+    });
+  });
 });

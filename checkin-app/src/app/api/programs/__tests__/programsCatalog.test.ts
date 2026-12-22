@@ -146,6 +146,25 @@ describe("GET /api/programs", () => {
         expect(isMembershipFeeSettled).toHaveBeenCalledWith(5);
     });
 
+    const NOT_PLANNING_UNLESS_LED = { OR: [{ phase: { not: "PLANNING" } }, { leadMentorId: 5 }] };
+    const OPEN_TO_ALL_OR_SHOWN = { OR: [{ orgMemberOnly: false }, { publiclyVisible: true }] };
+
+    it("holds back from an operations volunteer planning programs they do not lead and unshown members-only programs", async () => {
+        await catalog({ id: 5, isOperations: true });
+        expect(whereOf(0)).toEqual({ AND: [OPEN_TO_ALL_OR_SHOWN, NOT_PLANNING_UNLESS_LED] });
+    });
+
+    it("shows an operations volunteer members-only programs once their household's fee is settled", async () => {
+        jest.mocked(isMembershipFeeSettled).mockResolvedValue(true);
+        await catalog({ id: 5, isOperations: true });
+        expect(whereOf(0)).toEqual({ AND: [NOT_PLANNING_UNLESS_LED] });
+    });
+
+    it("holds nothing back from an operations volunteer on the Board", async () => {
+        await catalog({ id: 5, isOperations: true, isBoardMember: true });
+        expect(whereOf(0)).toBeUndefined();
+    });
+
     it("never sends leadMentorNotificationSettings to the Board", async () => {
         const { status, body } = await catalog({ id: 5, isBoardMember: true });
         expect(status).toBe(200);
