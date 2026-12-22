@@ -316,7 +316,8 @@ refuses to read a database that is not the environment's own.
 Run `npm run dev-data-check` from `checkin-app/` against a local database. On
 dev it runs as the last step of every rebuild, as
 `node checkin-app/dev-data-check.mjs --strict`, which fails the run if any
-person or household is not seeded.
+person or household is not seeded. A household with nobody in it and no row
+pointing at it, such as one a person merge emptied, does not count.
 
 ### Rules both resets keep
 
