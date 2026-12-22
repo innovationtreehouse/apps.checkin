@@ -172,7 +172,8 @@ describe('AuditLog Integration Tests', () => {
                 startAt: '2026-01-01',
                 endAt: '2026-06-30',
                 leadMentorId: testLeadId,
-                maxParticipants: 50
+                maxParticipants: 50,
+                free: true
             })
         });
 

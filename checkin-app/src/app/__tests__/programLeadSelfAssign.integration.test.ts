@@ -40,7 +40,7 @@ describe('program lead assignment refuses self and own household', () => {
 
     const create = (leadMentorId: number) => POST(new Request('http://localhost/api/programs', {
         method: 'POST',
-        body: JSON.stringify({ name: `${TAG} program`, leadMentorId, startAt: '2026-01-01', endAt: '2026-06-30', maxParticipants: 10 }),
+        body: JSON.stringify({ name: `${TAG} program`, leadMentorId, startAt: '2026-01-01', endAt: '2026-06-30', maxParticipants: 10, free: true }),
     }) as unknown as NextRequest);
 
     const edit = (body: Record<string, unknown>) => PATCH(

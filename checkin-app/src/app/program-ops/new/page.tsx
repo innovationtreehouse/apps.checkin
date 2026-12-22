@@ -120,8 +120,8 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
   const years = formYearsTouched(yearBoundary.boundary, startAt, endAt);
   const crossing = years.length > 1;
   const yearMissing = crossing && (!isBoardMember || appliesToYear == null || !years.includes(appliesToYear));
-  // A copy with both prices null would read as free, so it needs Free ticked or every price its audience pays.
-  const priceMissing = !!source && !isFree && (!orgMemberPrice || (!orgMemberOnly && !nonOrgMemberPrice));
+  // A program with both prices null reads as free, so it needs Free ticked or every price its audience pays.
+  const priceMissing = !isFree && (!orgMemberPrice || (!orgMemberOnly && !nonOrgMemberPrice));
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,7 +133,8 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
       const data = await api<{ program: { id: number }; copyNotice?: string; warning?: string }>('/api/programs', {
         method: 'POST',
         body: JSON.stringify({
-          ...(source && { copyFromProgramId: source.id, free: isFree, acknowledgeCheck }),
+          ...(source && { copyFromProgramId: source.id, acknowledgeCheck }),
+          free: isFree,
           name,
           startAt,
           endAt,
@@ -260,10 +261,11 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
 
             {!isFree && (
               <>
+                {/* Trimming leading zeros on blur would blank a typed 0, which is a price. */}
                 <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
-                  <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={(v) => setOrgMemberPrice(String(v))} min={0} placeholder="0" />
+                  <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={(v) => setOrgMemberPrice(String(v))} min={0} placeholder="0" trimLeadingZeroesOnBlur={false} />
                   {!orgMemberOnly && (
-                    <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={(v) => setNonOrgMemberPrice(String(v))} min={0} placeholder="0" />
+                    <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={(v) => setNonOrgMemberPrice(String(v))} min={0} placeholder="0" trimLeadingZeroesOnBlur={false} />
                   )}
                 </SimpleGrid>
                 <Text size="xs" c="dimmed">Setting a price automatically creates a checkout flow on Shopify.</Text>
