@@ -132,6 +132,7 @@ const householdList = {
         awaitingPayment: false,
         applicationStep: null,
         settledForComingYear: true,
+        reactivatesYear: 2026,
         bgValidUntil: '2027-09-01T00:00:00.000Z',
         notRenewing: null,
         validUntil: '2027-09-01T00:00:00.000Z',
@@ -351,6 +352,8 @@ describe('mirrored fields keep their schema tiers', () => {
         expect(tierOf('OpsHousehold', 'notRenewing')).toBe(tierOf('OrgMembership', 'notRenewingYear'));
         expect(tierOf('OpsHousehold', 'awaitingPayment')).toBe(tierOf('OrgMembershipProcess', 'status'));
         expect(tierOf('OpsHousehold', 'awaitingPaymentYear')).toBe(tierOf('OrgMembershipProcess', 'appliesToYear'));
+        expect(tierOf('OpsHousehold', 'reactivatesYear')).toBe(tierOf('OrgMembershipProcess', 'status'));
+        expect(tierOf('OpsHousehold', 'reactivatesYear')).toBe(tierOf('Person', 'lastBackgroundCheck'));
         expect(tierOf('OpsHousehold', 'validUntil')).toBe(tierOf('OrgMembership', 'status'));
         expect(tierOf('OpsHouseholdsPage', 'renewalProductMissing')).toBe(tierOf('MembershipYearVariant', 'shopifyVariantId'));
         expect(tierOf('OpsHouseholdsPage', 'grantYears')).toBe(tierOf('BoardSettings', 'orgMembershipYearBoundary'));
