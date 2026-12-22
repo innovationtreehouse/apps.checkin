@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import { config, isVerifiedOrgAccount } from "@/lib/config";
 import { authOptions, createParticipantWithHousehold } from "@/lib/auth-options";
 import { apiError } from "@/lib/api-response";
+import { systemActor } from "@/lib/auditActor";
 
 export const dynamic = 'force-dynamic';
 
@@ -116,6 +117,6 @@ export async function POST() {
         name: `New Family ${n}`,
         email: `newfamily+${n}@example.com`,
         ageStepPending: true,
-    });
+    }, { actor: systemActor("system:dev-seed"), cause: "dev_persona_add" });
     return NextResponse.json({ personaId: person.id });
 }
