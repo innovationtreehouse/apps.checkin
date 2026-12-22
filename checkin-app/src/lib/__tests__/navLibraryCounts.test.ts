@@ -6,7 +6,7 @@ const mockCountAwaitingFinance = jest.fn(async (viewerId: number) => ({
 }));
 
 // A Board member's count adds the confirmations only the Board gives.
-const mockCountToConfirm = jest.fn(async (id: number, isBoardMember = false) => id + (isBoardMember ? 100 : 0));
+const mockCountToConfirm = jest.fn(async (id: number, isBoardMember = false, cannotSubmit = false) => id + (isBoardMember ? 100 : 0) + (cannotSubmit ? 1000 : 0));
 
 jest.mock("@checkin/receipt", () => ({
   countHeldMailDueForDiscard: async () => 2,
@@ -14,7 +14,7 @@ jest.mock("@checkin/receipt", () => ({
   receiptService: {
     countAwaitingFinance: (viewerId: number) => mockCountAwaitingFinance(viewerId),
     countAwaitingSubmitter: async (id: number) => id * 10,
-    countToConfirm: (id: number, isBoardMember?: boolean) => mockCountToConfirm(id, isBoardMember),
+    countToConfirm: (id: number, isBoardMember?: boolean, cannotSubmit?: boolean) => mockCountToConfirm(id, isBoardMember, cannotSubmit),
   },
 }));
 
@@ -63,9 +63,9 @@ describe("the receipt provider", () => {
     error.mockRestore();
   });
 
-  it("reports an adult whose membership lapsed only the confirmations waiting on them", async () => {
+  it("reports an adult whose membership lapsed only the confirmations waiting on them, their own uploads among them", async () => {
     const lapsed = { ageBand: "adult" as const, isActiveOrgMember: false };
-    expect(await collectLibraryCounts({ id: 3, ...lapsed }, ["receipt"], receipt)).toEqual({ receipt: { toConfirm: 3 } });
+    expect(await collectLibraryCounts({ id: 3, ...lapsed }, ["receipt"], receipt)).toEqual({ receipt: { toConfirm: 1003 } });
   });
 });
 
