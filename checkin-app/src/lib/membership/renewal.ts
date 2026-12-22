@@ -1,7 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { ServiceError } from "@checkin/component-kit";
-import { RENEWAL_ERROR_STATUS } from "@/lib/domainErrorResponse";
+import { RENEWAL_ERROR_STATUS } from "@/lib/membership/renewalErrorStatus";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { logger } from "@/lib/logger";
 import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, asHouseholdProcess, handledThisCycleWhere, fromWhere, feeSettledWhere } from "@/lib/membership/lifecycle";

@@ -6,7 +6,7 @@ import { orgToday } from "@/lib/appSettings";
 import { withAuth } from "@/lib/auth";
 import { handler } from "@/security/handler";
 import { apiError } from "@/lib/api-response";
-import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
+import { PAYMENT_ERROR_STATUS } from "@/lib/membership/paymentErrorStatus";
 import { certifyPaymentPlan, PaymentError } from "@/lib/membership/payment";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { fromWhere } from "@/lib/membership/lifecycle";
