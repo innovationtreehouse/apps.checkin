@@ -155,7 +155,7 @@ export const okOcr = (over: Record<string, unknown> = {}): OcrProvider => ({
 });
 
 export async function stateOf(id: string): Promise<string | undefined> {
-  return (await db.receiptDetail.findUnique({ where: { id } }))?.state;
+  return (await db.receiptDetail.findUnique({ where: { id } }))?.stage;
 }
 
 export async function actions(id: string): Promise<string[]> {

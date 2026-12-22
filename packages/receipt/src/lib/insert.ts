@@ -48,7 +48,7 @@ export interface NewReceipt {
   mimeType: string;
   core?: Omit<Prisma.ReceiptCreateManyInput, "id" | "orgId" | "uploadedByUserId" | "fileKey" | "fileSize" | "fileHash" | "mimeType">;
   /** The details row; `state` is the machine's create state the receipt starts in. */
-  detail: Omit<Prisma.ReceiptDetailUncheckedCreateWithoutReceiptInput, "orgId" | "state" | "stage"> & { state: ReceiptStart };
+  detail: Omit<Prisma.ReceiptDetailUncheckedCreateWithoutReceiptInput, "orgId" | "stage"> & { state: ReceiptStart };
   lines: NewLine[];
   auditAction: string;
   /** Enforce the daily upload limits for this insert (every upload; the FINANCE import has its own caps). */

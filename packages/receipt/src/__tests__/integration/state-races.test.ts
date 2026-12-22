@@ -26,7 +26,7 @@ async function receiptIn(state: ReceiptState, detail: Prisma.ReceiptDetailUnchec
   return r.id;
 }
 
-const setState = (id: string, state: string) => Prisma.sql`UPDATE receipt_details SET state = ${state}, stage = ${state}::receipt_state WHERE id = ${id}`;
+const setState = (id: string, state: string) => Prisma.sql`UPDATE receipt_details SET stage = ${state}::receipt_state WHERE id = ${id}`;
 
 /**
  * Runs `action` while another transaction holds `statements` uncommitted, and commits them once
@@ -137,7 +137,7 @@ describeDb("two edits of one line", () => {
     const line = await db.receiptLineItem.findFirstOrThrow({ where: { receiptId: id } });
     await racing(
       [
-        Prisma.sql`UPDATE receipt_details SET state = state WHERE id = ${id}`,
+        Prisma.sql`UPDATE receipt_details SET stage = stage WHERE id = ${id}`,
         Prisma.sql`UPDATE receipt_line_items SET description = 'Hex bolt' WHERE id = ${line.id}`,
       ],
       () => receiptService.editLine(id, "submitter", line.id, { quantity: 3 }),
@@ -147,7 +147,7 @@ describeDb("two edits of one line", () => {
 });
 
 describeDb("an edit queued behind another reads the row under the lock", () => {
-  const touch = (id: string) => Prisma.sql`UPDATE receipt_details SET state = state WHERE id = ${id}`;
+  const touch = (id: string) => Prisma.sql`UPDATE receipt_details SET stage = stage WHERE id = ${id}`;
   const audits = (id: string, action: string) => db.receiptAuditLog.findMany({ where: { receiptId: id, action }, orderBy: { id: "asc" } });
 
   it("two concurrent edits each audit the true prior value", async () => {
@@ -244,7 +244,7 @@ describeDb("an edit racing the freeze", () => {
     expect(result).toMatchObject({ status: "rejected", reason: { status: 400 } });
     const after = await snapshot(id);
     expect(after.lines).toEqual(before.lines);
-    expect({ ...after.detail, state: "submitter_review", stage: "submitter_review" }).toEqual(before.detail);
+    expect({ ...after.detail, stage: "submitter_review" }).toEqual(before.detail);
     expect(after.receipt).toEqual(before.receipt);
   });
 });

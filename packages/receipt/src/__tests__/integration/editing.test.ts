@@ -35,7 +35,7 @@ describeDb("editing a receipt", () => {
     await receiptService.edit(r.id, "submitter", { receiptTotal: 0 });
     await receiptService.resubmit(r.id, "submitter");
     const detail = await db.receiptDetail.findUniqueOrThrow({ where: { id: r.id } });
-    expect(detail.state).toBe("validation_failed");
+    expect(detail.stage).toBe("validation_failed");
     expect(detail.validationNotes).toContain("no line items");
   });
 
