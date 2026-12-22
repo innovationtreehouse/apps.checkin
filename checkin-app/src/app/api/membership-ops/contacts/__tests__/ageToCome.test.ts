@@ -19,7 +19,7 @@ jest.mock("@/lib/appSettings", () => ({ ...jest.requireActual("@/lib/appSettings
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
-        person: { findUnique: jest.fn() },
+        person: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
         $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn({ auditLog: { create: jest.fn() } })),
     },
 }));

@@ -5,7 +5,7 @@ import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import type { Expense, Prisma } from "../generated/prisma/client";
 import { db, isUniqueConstraintError, type Db, type Tx } from "../db";
 import type { ExpenseState } from "../db/schema";
-import type { ExpensePrincipal, SetReimbursee } from "../contract";
+import type { ExpensePrincipal, SetReimbursee, SignoffDirectory } from "../contract";
 import { assertOrg, getExpenseRuntime, getOrgId } from "../runtime";
 import { actorOf } from "../lib/caller";
 import { writeAudit } from "../lib/audit";
@@ -19,6 +19,7 @@ import { logError } from "../lib/logger";
 import { SIGNOFF_BADGE_EXPENSE_CAP } from "./badgeCounts";
 import { voidSubmitterConfirmation } from "./submitterSeatService";
 import { ServiceError } from "@checkin/component-kit";
+import { SAME_NAME_CODE, sameNameMessage } from "@checkin/component-kit/sameName";
 
 type Actor = ReturnType<typeof actorOf>;
 type SignedLine = { lineItemId: number; seat: Seat; facts: SignoffFacts; filled: FilledSeat[] };
@@ -198,27 +199,39 @@ const REIMBURSEE_KNOWN = "The reimbursee is already set and cannot be changed";
 /** At most this many people answer one reimbursee search. */
 const REIMBURSEE_SEARCH_LIMIT = 20;
 
-/**
- * Live adults whose name contains `query`, for FINANCE to name as reimbursee, leaving out
- * everyone `setReimbursee` would refuse for a conflict. Under two characters matches nobody.
- */
-export async function reimburseeOptions(orgId: string, expenseId: string, query: string, principal: ExpensePrincipal): Promise<Array<{ personId: number; name: string }>> {
+type Adults = Array<{ personId: number; name: string }>;
+
+const ownHouseholdOf = async (dir: SignoffDirectory, userId: number) => new Set([userId, ...(await dir.householdOf([userId]))]);
+
+/** The adults `find` answers, less everyone `setReimbursee` would refuse FINANCE for a conflict; `find` is told how many that can be. */
+async function nameableAdults(orgId: string, expenseId: string, principal: ExpensePrincipal, find: (dir: SignoffDirectory, refused: number) => Promise<Adults>): Promise<Adults> {
   await assertOrg(orgId);
   const actor = actorOf(principal);
   if (!principal.isFinance) throw new ServiceError(403, "Only FINANCE sets the reimbursee");
   const expense = await db.expense.findFirst({ where: { id: expenseId, orgId }, select: { submitterId: true } });
   if (!expense) throw new ServiceError(404, "Expense not found");
-  const text = query.trim();
-  if (text.length < 2) return [];
   if (await isConflicted({ submitterId: expense.submitterId, reimburseePersonId: null }, actor.userId)) return [];
   const dir = getExpenseRuntime().signoff;
-  const ownHousehold = new Set([actor.userId, ...(await dir.householdOf([actor.userId]))]);
-  return (await dir.searchAdults(text, REIMBURSEE_SEARCH_LIMIT + ownHousehold.size)).filter((p) => !ownHousehold.has(p.personId)).slice(0, REIMBURSEE_SEARCH_LIMIT);
+  const ownHousehold = await ownHouseholdOf(dir, actor.userId);
+  return (await find(dir, ownHousehold.size)).filter((p) => !ownHousehold.has(p.personId));
+}
+
+/** Live adults whose name contains `query`, for FINANCE to name as reimbursee. Under two characters matches nobody. */
+export async function reimburseeOptions(orgId: string, expenseId: string, query: string, principal: ExpensePrincipal): Promise<Adults> {
+  const text = query.trim();
+  const found = await nameableAdults(orgId, expenseId, principal, async (dir, refused) => (text.length < 2 ? [] : dir.searchAdults(text, REIMBURSEE_SEARCH_LIMIT + refused)));
+  return found.slice(0, REIMBURSEE_SEARCH_LIMIT);
+}
+
+/** Live adults whose whole name is `name`, for FINANCE to pick in place of adding a new person. */
+export function reimburseesNamed(orgId: string, expenseId: string, name: string, principal: ExpensePrincipal): Promise<Adults> {
+  return nameableAdults(orgId, expenseId, principal, async (dir) => (await dir.possibleAdultsNamed(name)).filter((p) => p.isAdult).map((p) => ({ personId: p.personId, name: p.name })));
 }
 
 /**
  * Names a live adult as the one owed a reimbursement whose reimbursee is unknown, or adds a
- * non-member adult by name and names them. A confirmation already given is cleared with every
+ * non-member adult by name and names them. A new person whose name someone on file
+ * has, unless that is a known child, is refused until FINANCE acknowledges it. A confirmation already given is cleared with every
  * step after it, so the named person confirms; otherwise any seat signed while the payee was
  * unknown is signed again. A known reimbursee is never changed.
  */
@@ -242,6 +255,18 @@ export const setReimbursee: SetReimbursee = async (orgId, expenseId, choice, pri
   // A new person's household holds only them, so only the submitter's side can conflict; checked before anyone is added.
   if ("newPerson" in choice && await isConflicted({ submitterId: expense.submitterId, reimburseePersonId: null }, actor.userId)) {
     throw new ServiceError(403, conflicted);
+  }
+  if ("newPerson" in choice && !choice.newPerson.acknowledgeSameName) {
+    const matches = await dir.possibleAdultsNamed(choice.newPerson.name);
+    if (matches.length > 0) {
+      const ownHousehold = await ownHouseholdOf(dir, actor.userId);
+      const others = matches.filter((p) => !ownHousehold.has(p.personId));
+      throw new ServiceError(409, sameNameMessage(choice.newPerson.name.trim(), {
+        canPick: others.some((p) => p.isAdult),
+        ageMissing: others.some((p) => !p.isAdult),
+        household: others.length < matches.length ? `A person with this name is you or in your household. ${conflicted}, so someone else in finance has to name them.` : undefined,
+      }), SAME_NAME_CODE);
+    }
   }
   const personId = "personId" in choice ? choice.personId : await dir.addNonMemberAdult(choice.newPerson.name.trim(), actor.userId);
   if (!(await dir.personExists(personId))) throw new ServiceError(404, "Person not found");

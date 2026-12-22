@@ -234,6 +234,11 @@ export interface ReceiptReimbursees {
   byId(personId: number): Promise<(ReimburseeOption & { isAdult: boolean }) | null>;
   /** Those of these people with no account to sign in with, who so cannot confirm for themselves. */
   withoutAccount(personIds: number[]): Promise<number[]>;
+  /**
+   * Live people whose whole name is `name`, ignoring case and extra spaces. `isAdult` is false
+   * when no age is on file; a known child is left out.
+   */
+  named(name: string): Promise<(ReimburseeOption & { isAdult: boolean })[]>;
   /** Adds a non-member adult known only by name, in a household of their own, audited as added by `actorId`. */
   addNonMemberAdult(name: string, actorId: number): Promise<ReimburseeOption>;
 }

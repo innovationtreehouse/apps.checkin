@@ -96,8 +96,9 @@ export const UploadInputSchema = z
     needsReimbursement: z.boolean().default(false),
     // The person reimbursed; unset means the uploader.
     reimburseePersonId: z.number().int().positive().optional(),
-    // A non-member adult to add and reimburse, declared an adult by the uploader.
-    newReimbursee: z.object({ name: z.string().trim().min(1).max(200), isAdult: z.literal(true) }).strict().optional(),
+    // A non-member adult to add and reimburse, declared an adult by the uploader, who also
+    // acknowledges a name someone on file already has.
+    newReimbursee: z.object({ name: z.string().trim().min(1).max(200), isAdult: z.literal(true), acknowledgeSameName: z.boolean().optional() }).strict().optional(),
     isInKind: z.boolean().default(false),
     donor: DonorInputSchema.optional(),
   })

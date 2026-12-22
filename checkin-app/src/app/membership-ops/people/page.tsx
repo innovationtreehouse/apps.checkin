@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Box, Button, Card, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
+import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
 import { clearError, errorMessage, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { AdminEditHouseholdModal } from "@/components/admin/AdminEditHouseholdModal";
 import { useRequireRole } from "@/hooks/useRequireRole";
@@ -80,6 +81,8 @@ export default function AdminParticipantsIndex() {
   const [addContactOver25, setAddContactOver25] = useState(false);
   const [addContactAdultToCome, setAddContactAdultToCome] = useState(false);
   const [addContactSaving, setAddContactSaving] = useState(false);
+  // The name the server found on file, with its words; typing another name hides the warning.
+  const [addContactSameName, setAddContactSameName] = useState<{ name: string; message: string } | null>(null);
   const [addContactFieldErrors, setAddContactFieldErrors] = useState<{ email?: string; dob?: string }>({});
 
   const closeAssign = () => {
@@ -171,24 +174,26 @@ export default function AdminParticipantsIndex() {
     setAddContactDob("");
     setAddContactOver25(false);
     setAddContactAdultToCome(false);
+    setAddContactSameName(null);
     setAddContactFieldErrors({});
   };
 
-  const handleAddContact = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveContact = async (acknowledgeSameName: boolean) => {
     setAddContactSaving(true);
+    setAddContactSameName(null);
     setAddContactFieldErrors({});
     clearError("add-contact");
     try {
       const { participant } = await api<{ participant: PersonRow }>('/api/membership-ops/contacts', {
         method: 'POST',
-        body: JSON.stringify({ name: addContactName, email: addContactEmail, dob: addContactOver25 ? null : addContactDob || null, over25: addContactOver25, ...(addContactAdultToCome && { ageToCome: "ADULT" }) }),
+        body: JSON.stringify({ name: addContactName, email: addContactEmail, dob: addContactOver25 ? null : addContactDob || null, over25: addContactOver25, ...(addContactAdultToCome && { ageToCome: "ADULT" }), ...(acknowledgeSameName && { acknowledgeSameName }) }),
       });
       setAdded((a) => [participant, ...a]);
       showSuccess("Contact added.");
       closeAddContact();
     } catch (e) {
-      if (e instanceof HttpError && e.fields.includes("email")) setAddContactFieldErrors({ email: e.message });
+      if (e instanceof HttpError && e.code === SAME_NAME_CODE) setAddContactSameName({ name: addContactName, message: e.message });
+      else if (e instanceof HttpError && e.fields.includes("email")) setAddContactFieldErrors({ email: e.message });
       else if (e instanceof HttpError && e.fields.includes("dob")) setAddContactFieldErrors({ dob: e.message });
       else showError(errorMessage(e), { key: "add-contact" });
     } finally {
@@ -245,7 +250,9 @@ export default function AdminParticipantsIndex() {
       <AddContactModal
         opened={addContactOpen}
         onClose={closeAddContact}
-        onSubmit={handleAddContact}
+        onSubmit={(e) => { e.preventDefault(); void saveContact(false); }}
+        sameName={addContactSameName?.name === addContactName ? addContactSameName.message : null}
+        onAddAnyway={() => void saveContact(true)}
         name={addContactName}
         setName={setAddContactName}
         email={addContactEmail}

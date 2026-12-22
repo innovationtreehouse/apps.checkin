@@ -14,7 +14,8 @@ import { REASON_PLACE, reasonText } from "../lib/reasonWords";
 import { backToQueue, lineWaitsOnViewer } from "../lib/backToQueue";
 import { api, goTo, send, useLoad, useRoles } from "../components/api";
 import { bucketChoices, type Bucket as LocalOwner } from "../lib/buckets";
-import { LoadError } from "@checkin/component-ui";
+import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
+import { LoadError, SameNameWarning } from "@checkin/component-ui";
 import NonInventoryBadge from "../components/NonInventoryBadge";
 import AccountHoldsPanel, { type Hold } from "../components/AccountHoldsPanel";
 import ApproveAllButton from "../components/ApproveAllButton";
@@ -219,7 +220,8 @@ interface PersonOption {
 
 /**
  * Finance picks the reimbursee from live adults by name, or adds someone not on file as a
- * non-member adult, who becomes the reimbursee.
+ * non-member adult, who becomes the reimbursee. When someone on file has that name, nothing is
+ * saved until finance picks them, where they can be picked, or adds the new person anyway.
  */
 function ReimburseePicker({ base, onSet }: { base: string; onSet: () => void }) {
   const [search, setSearch] = useState("");
@@ -227,11 +229,24 @@ function ReimburseePicker({ base, onSet }: { base: string; onSet: () => void }) 
   const [newPerson, setNewPerson] = useState<{ name: string; isAdult: boolean } | null>(null);
   const term = search.trim();
   const options = useLoad<PersonOption[]>(term.length >= 2 ? `${base}/reimbursee/options?q=${encodeURIComponent(term)}` : null, { keepPrevious: true });
-  const body = newPerson ? { newPerson: { name: newPerson.name.trim(), isAdult: true } } : picked && { personId: picked.personId };
-  const ready = newPerson ? newPerson.name.trim() !== "" && newPerson.isAdult : picked !== null;
+  const newName = newPerson?.name.trim() ?? "";
+  // The new name the server refused as already on file, with its words; typing another name hides the warning.
+  const [refused, setRefused] = useState<{ name: string; message: string } | null>(null);
+  const [adding, setAdding] = useState(false);
+  const sameName = useLoad<PersonOption[]>(refused?.name === newName ? `${base}/reimbursee/options?sameName=${encodeURIComponent(newName)}` : null);
+  const ready = newPerson ? newName !== "" && newPerson.isAdult : picked !== null;
   const people = [picked, ...(options.data ?? [])]
     .filter((p): p is PersonOption => p !== null)
     .filter((p, i, all) => all.findIndex((q) => q.personId === p.personId) === i);
+
+  const save = async (body: unknown, onCode?: Record<string, (message: string) => void>) => {
+    if (await send(`${base}/reimbursee`, "PUT", body, "Reimbursee set", onCode)) onSet();
+  };
+  const add = async (acknowledgeSameName: boolean) => {
+    setAdding(true);
+    await save({ newPerson: { name: newName, isAdult: true, ...(acknowledgeSameName && { acknowledgeSameName }) } }, { [SAME_NAME_CODE]: (message) => setRefused({ name: newName, message }) });
+    setAdding(false);
+  };
 
   return (
     <Stack gap="xs">
@@ -253,10 +268,16 @@ function ReimburseePicker({ base, onSet }: { base: string; onSet: () => void }) 
           <TextInput label="Their full name" description="Adds them as someone who isn't a Treehouse Member" maxLength={200} w={320} required
             value={newPerson.name} onChange={(ev) => setNewPerson({ ...newPerson, name: ev.currentTarget.value })} />
           <Checkbox label="They are an adult (18 or over)" checked={newPerson.isAdult} onChange={(ev) => setNewPerson({ ...newPerson, isAdult: ev.currentTarget.checked })} />
+          {sameName.error && <Text size="sm" c="red">{sameName.error}</Text>}
+          {ready && refused && sameName.data && (
+            <SameNameWarning message={refused.message} people={sameName.data.map((p) => ({ id: p.personId, name: p.name }))} busy={adding}
+              onPick={(p) => { setPicked({ personId: p.id, name: p.name }); setSearch(p.name); setNewPerson(null); }}
+              onAddAnyway={() => void add(true)} />
+          )}
         </>
       )}
-      <Button w="fit-content" disabled={!ready}
-        onClick={async () => { if (body && (await send(`${base}/reimbursee`, "PUT", body, "Reimbursee set"))) onSet(); }}
+      <Button w="fit-content" disabled={!ready || adding}
+        onClick={() => void (newPerson ? add(false) : picked && save({ personId: picked.personId }))}
       >Set reimbursee</Button>
     </Stack>
   );
