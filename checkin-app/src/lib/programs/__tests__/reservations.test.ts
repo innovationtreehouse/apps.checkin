@@ -6,8 +6,8 @@
  */
 import type { Program } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
-import { confirmReservation, declineReservation, movePlace, releaseAtDeadline, reservePlaces, unreservePlace } from '@/lib/programs/reservations';
-import { REMINDERS_FIRST } from '@/lib/programs/reservationRules';
+import { carryOverCandidates, confirmReservation, declineReservation, movePlace, releaseAtDeadline, reservePlaces, unreservePlace } from '@/lib/programs/reservations';
+import { NO_FUTURE_DEADLINE, REMINDERS_FIRST, RESERVATIONS_OFF } from '@/lib/programs/reservationRules';
 import { deleteAndReleaseHold, ProgramCapacityError } from '@/lib/program/capacity';
 import { isMembershipFeeSettledThrough } from '@/lib/orgMembership';
 import { householdMayEnrol } from '@/lib/emergencyContacts/service';
@@ -169,6 +169,12 @@ describe('confirming', () => {
         await expect(confirmReservation(run.id, KID.id, { id: LEAD.id })).rejects.toMatchObject({ status: 409 });
     });
 
+    it('refuses a priced run with no payment link, telling the family to ask the leader', async () => {
+        db.program.findUnique.mockResolvedValue({ ...run, orgMemberPriceCents: 5000, nonOrgMemberPriceCents: 6000 });
+        await expect(confirmReservation(run.id, KID.id, { id: LEAD.id })).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no payment link yet.*Ask the program's leader to tell the Board/) });
+        expect(tx.programParticipant.updateMany).not.toHaveBeenCalled();
+    });
+
     it('refuses a place that is no longer reserved', async () => {
         db.programParticipant.findUnique.mockResolvedValue({ status: 'PENDING' });
         await expect(confirmReservation(run.id, KID.id, { id: LEAD.id })).rejects.toMatchObject({ status: 404 });
@@ -205,10 +211,72 @@ describe('reserving', () => {
         await expect(reservePlaces(run.id, [KID.id], LEAD.id)).rejects.toMatchObject({ status: 409 });
     });
 
+    it("reserves on a members-only run someone whose membership does not cover the run's year", async () => {
+        db.program.findUnique.mockResolvedValue({ ...run, orgMemberOnly: true });
+        (isMembershipFeeSettledThrough as jest.Mock).mockResolvedValueOnce(false);
+        expect(await reservePlaces(run.id, [KID.id], LEAD.id)).toMatchObject({ reserved: 1 });
+        expect(tx.programParticipant.create.mock.calls[0][0].data).toMatchObject({ personId: KID.id, status: 'RESERVED' });
+    });
+
+    it.each([
+        ['free', {}],
+        ['priced', { orgMemberPriceCents: 5000, nonOrgMemberPriceCents: 6000, shopifyVariantId: '1' }],
+    ])('writes the same RESERVED place on a %s run', async (_kind, prices) => {
+        db.program.findUnique.mockResolvedValue({ ...run, ...prices });
+        await reservePlaces(run.id, [KID.id], LEAD.id);
+        expect(tx.programParticipant.create.mock.calls[0][0].data).toEqual({
+            programId: run.id, personId: KID.id, status: 'RESERVED', pendingSince: null, reservedById: LEAD.id, reservedAt: expect.any(Date),
+        });
+    });
+
+    it('reserves someone in the household of the leader reserving them', async () => {
+        db.person.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) => ({ [KID.id]: KID, [LEAD.id]: { ...LEAD, householdId: KID.householdId } })[where.id] ?? null);
+        db.person.findMany.mockResolvedValue([{ ...KID, name: 'Kid', household: { archivedAt: null } }]);
+        expect(await reservePlaces(run.id, [KID.id], LEAD.id)).toMatchObject({ reserved: 1 });
+        expect(tx.programParticipant.create.mock.calls[0][0].data).toMatchObject({ personId: KID.id, status: 'RESERVED', reservedById: LEAD.id });
+    });
+
+    it.each([
+        ['the switch is off', { reservationsEnabled: false }, RESERVATIONS_OFF],
+        ['the deadline is today', { confirmationDeadline: TODAY }, NO_FUTURE_DEADLINE],
+    ])('refuses when the locked row says %s, whatever the first read said', async (_change, locked, message) => {
+        tx.program.findUniqueOrThrow.mockResolvedValue({ ...run, ...locked });
+        await expect(reservePlaces(run.id, [KID.id], LEAD.id)).rejects.toMatchObject({ status: 409, message });
+        expect(tx.programParticipant.create).not.toHaveBeenCalled();
+    });
+
     it('names the places left when the run is full', async () => {
         const { lockProgramForClaim } = jest.requireMock('@/lib/program/capacity');
         lockProgramForClaim.mockRejectedValueOnce(new ProgramCapacityError(0));
         await expect(reservePlaces(run.id, [KID.id], LEAD.id)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('Only 0 places are left') });
+    });
+});
+
+describe('carrying over the previous run', () => {
+    it('gives each person a verdict, with paid and unpaid places ticked and withdrawn ones not', async () => {
+        const PREVIOUS = 4;
+        const roster = [
+            { personId: 21, status: 'ACTIVE', name: 'Paid' },
+            { personId: 22, status: 'PENDING', name: 'Unpaid' },
+            { personId: 23, status: 'WITHDRAWN', name: 'Left' },
+            { personId: 24, status: 'ACTIVE', name: 'Grown' },
+            { personId: 25, status: 'ACTIVE', name: 'Here' },
+        ];
+        db.program.findUnique.mockResolvedValue({ ...run, previousRunId: PREVIOUS });
+        db.programParticipant.findMany.mockImplementation(async ({ where }: { where: { programId: number } }) => where.programId === PREVIOUS
+            ? roster.map(({ personId, status, name }) => ({ personId, status, person: { name } }))
+            : [{ personId: 25, status: 'RESERVED' }]);
+        db.person.findMany.mockResolvedValue(roster.map(({ personId, name }) => ({
+            id: personId, name, dateOfBirth: name === 'Grown' ? new Date('2070-01-01T00:00:00Z') : KID.dateOfBirth, isDeclaredAdult: false, household: { archivedAt: null },
+        })));
+
+        expect(await carryOverCandidates(run.id)).toEqual([
+            { personId: 21, name: 'Paid', previousStatus: 'ACTIVE', ticked: true, verdict: 'eligible' },
+            { personId: 22, name: 'Unpaid', previousStatus: 'PENDING', ticked: true, verdict: 'eligible' },
+            { personId: 23, name: 'Left', previousStatus: 'WITHDRAWN', ticked: false, verdict: 'eligible' },
+            { personId: 24, name: 'Grown', previousStatus: 'ACTIVE', ticked: false, verdict: 'too old' },
+            { personId: 25, name: 'Here', previousStatus: 'ACTIVE', ticked: false, verdict: 'already on run' },
+        ]);
     });
 });
 

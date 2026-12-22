@@ -261,6 +261,19 @@ describe('releaseExpiredReservations', () => {
         expect(result).toEqual({ sent: 4, failed: 0, released: 2 });
     });
 
+    it.each([
+        ['the run has no leader', null],
+        ['the leader has no email', { email: null }],
+    ])('still sends the Board the summary when %s', async (_case, leader) => {
+        tx.person.findUnique.mockResolvedValue(leader);
+
+        const result = await releaseExpiredReservations(TODAY);
+
+        expect(enqueueToList).toHaveBeenCalledWith(tx, 'board', 'program.reservation.releasedSummary', expect.objectContaining({ count: '2', people: 'Alex\nSam' }));
+        expect(enqueueTemplated).not.toHaveBeenCalled();
+        expect(result).toEqual({ sent: 3, failed: 0, released: 2 });
+    });
+
     it('skips a place confirmed, declined or given a later deadline since the read, and counts any other failure', async () => {
         jest.mocked(releaseAtDeadline)
             .mockRejectedValueOnce(new ServiceError(404, 'gone'))
