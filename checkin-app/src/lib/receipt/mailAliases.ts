@@ -14,6 +14,7 @@ import { deliverOutbox, enqueueToPerson } from "@/lib/emailOutbox";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { lockMailAliasKey } from "@/lib/person/mailAliases";
+import { sameAddress } from "@/lib/prismaEmailNormalize";
 import { ApiResponseError, badRequest, forbidden, notFound } from "@/security/handler";
 
 /** Refused for a reason other than the own-household rule, which has its own table. */
@@ -97,7 +98,7 @@ export async function addMailAlias(actorId: number, input: unknown) {
   if (!isValidEmail(address)) throw badRequest("Invalid email format");
 
   const person = await prisma.person.findFirst({
-    where: { email: { equals: body.data.personEmail.trim(), mode: "insensitive" } },
+    where: { email: sameAddress(body.data.personEmail) },
     select: { id: true, householdId: true, email: true },
   });
   if (!person) throw notFound("Nobody signs in with that email");

@@ -2,14 +2,14 @@
  * @jest-environment node
  */
 /**
- * The mirror client's raw-SQL match-audit reads run against a REAL `shopify_read`
+ * The mirror client's match-audit and buyer-email reads run against a REAL `shopify_read`
  * mirror, built from s-ingest-core's own migrations so the column types, the
  * EventSource enum and the `::bigint` cast behave as in production.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
-import { disconnectMirror, lineVariantStats, minRealOrderLegacyId } from "@/lib/shopifyRead/client";
+import { disconnectMirror, lineVariantStats, minRealOrderLegacyId, ordersByCustomerEmails } from "@/lib/shopifyRead/client";
 
 const TAG = "mirror-client-sql-test";
 const MIRROR_DB = `${new URL(process.env.DATABASE_URL!).pathname.slice(1)}_mirror_client_sql`;
@@ -37,12 +37,12 @@ async function withAdmin(sql: string): Promise<void> {
 
 type Source = "BACKFILL" | "INCREMENTAL" | "HAND_LOADED" | "TEST_LOADED" | null;
 
-async function mirrorOrder(legacyId: string, opts: { source?: Source; test?: boolean } = {}): Promise<string> {
+async function mirrorOrder(legacyId: string, opts: { source?: Source; test?: boolean; email?: string } = {}): Promise<string> {
     const gid = `gid://shopify/Order/${TAG}-${legacyId}`;
     await mirror.query(
-        `INSERT INTO shop_order (shopify_gid, store_id, legacy_id, updated_at, test, source)
-         VALUES ($1, 's', $2, now() AT TIME ZONE 'UTC', $3, $4::"EventSource")`,
-        [gid, legacyId, opts.test ?? false, opts.source === undefined ? "INCREMENTAL" : opts.source],
+        `INSERT INTO shop_order (shopify_gid, store_id, legacy_id, updated_at, test, source, customer_email)
+         VALUES ($1, 's', $2, now() AT TIME ZONE 'UTC', $3, $4::"EventSource", $5)`,
+        [gid, legacyId, opts.test ?? false, opts.source === undefined ? "INCREMENTAL" : opts.source, opts.email ?? null],
     );
     return gid;
 }
@@ -100,6 +100,15 @@ describe("minRealOrderLegacyId against a real mirror", () => {
         await mirrorOrder("10", { source: "HAND_LOADED" });
 
         expect(await minRealOrderLegacyId()).toBeNull();
+    });
+});
+
+describe("ordersByCustomerEmails against a real mirror", () => {
+    it("reads the orders of exactly that address in any case, not one that differs where it has an underscore", async () => {
+        await mirrorOrder("1", { email: "Jane_Doe@Example.com" });
+        await mirrorOrder("2", { email: "janexdoe@example.com" });
+
+        expect((await ordersByCustomerEmails(["jane_doe@example.com"])).map((o) => o.legacyId)).toEqual(["1"]);
     });
 });
 
