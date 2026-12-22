@@ -109,3 +109,12 @@ jobs:
       - name: Run the kiosk flow tier
         if: needs.changes.outputs.kiosk == 'true'
         run: deploy/kiosk-flow.sh
+
+      - name: Upload kiosk flow JUnit results
+        if: always() && needs.changes.outputs.kiosk == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: junit-kiosk-flow
+          path: checkin-app/test-results/junit.xml
+          if-no-files-found: warn
+          retention-days: 30

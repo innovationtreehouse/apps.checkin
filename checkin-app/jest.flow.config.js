@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 process.env.TZ = 'UTC';
 const nextJest = require('next/jest');
+const { junitReporters } = require('./jest.config');
 
 const createJestConfig = nextJest({ dir: './' });
 
@@ -11,6 +12,7 @@ const createJestConfig = nextJest({ dir: './' });
 module.exports = createJestConfig({
     testEnvironment: 'node',
     setupFilesAfterEnv: [],
+    reporters: ['default', ...junitReporters],
     testMatch: ['<rootDir>/flow-tests/**/*.flow.test.[jt]s'],
     testSequencer: '<rootDir>/flow-tests/sequencer.mjs',
     // A library subpath exports only an `import` condition, which jest's require cannot resolve.
