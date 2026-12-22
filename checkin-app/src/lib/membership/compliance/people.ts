@@ -32,16 +32,16 @@ export type ObligatedPerson = {
     programsLed: ProgramRef[];
     instancesLed: { program: ProgramRef }[];
     programsAdministered: { program: ProgramRef }[];
-    _count: { budgetOwnersOwned: number; budgetOwnerTreasurerships: number; roles: number };
+    _count: { budgetOwnersOwned: number; budgetOwnerTreasurerships: number; toolStatuses: number; roles: number };
 };
 
-/** The latest year the person serves: a program's year for a program place, the live year for a bucket place or role. */
+/** The latest year the person serves: a program's year for a program place, the live year for a bucket place, tool certifier or role. */
 export function servedYear(p: ObligatedPerson, liveYear: number): number {
     const programYears = [
         ...[...p.programParticipants, ...p.programVolunteers, ...p.instancesLed, ...p.programsAdministered].map((a) => a.program.appliesToYear),
         ...p.programsLed.map((l) => l.appliesToYear),
     ];
-    const holdsLivePosition = p._count.budgetOwnersOwned + p._count.budgetOwnerTreasurerships + p._count.roles > 0;
+    const holdsLivePosition = p._count.budgetOwnersOwned + p._count.budgetOwnerTreasurerships + p._count.toolStatuses + p._count.roles > 0;
     return Math.max(...programYears, ...(holdsLivePosition || !programYears.length ? [liveYear] : []));
 }
 
@@ -103,6 +103,7 @@ export async function peopleOwingCheck(
                 select: {
                     budgetOwnersOwned: { where: { archivedAt: null } },
                     budgetOwnerTreasurerships: { where: { budgetOwner: { archivedAt: null } } },
+                    toolStatuses: { where: { level: "MAY_CERTIFY_OTHERS" } },
                     roles: true,
                 },
             },

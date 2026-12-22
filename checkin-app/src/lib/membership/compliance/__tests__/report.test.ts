@@ -63,7 +63,7 @@ describe("peopleOwingCheck", () => {
             programsLed: [],
             instancesLed: [],
             programsAdministered: [{ program: { id: 9, name: "Summer Camp", appliesToYear: 2027 } }],
-            _count: { budgetOwnersOwned: 0, budgetOwnerTreasurerships: 0, roles: 0 },
+            _count: { budgetOwnersOwned: 0, budgetOwnerTreasurerships: 0, toolStatuses: 0, roles: 0 },
         }]);
         const policy = await loadCompliancePolicy(asClient(db), TODAY);
 
@@ -91,7 +91,7 @@ describe("peopleOwingCheck — an age to come", () => {
         db.person.findMany.mockResolvedValue([{
             id: 27, name: "Ray Rivera", householdId: 7, dateOfBirth: null, isDeclaredAdult: false, ageToCome, lastBackgroundCheck: null,
             programParticipants: [], programVolunteers: [], programsLed: [], instancesLed: [], programsAdministered: [],
-            _count: { budgetOwnersOwned: 1, budgetOwnerTreasurerships: 0, roles: 0 },
+            _count: { budgetOwnersOwned: 1, budgetOwnerTreasurerships: 0, toolStatuses: 0, roles: 0 },
         }]);
         const { needingCheck, missingDob } = await peopleOwingCheck(asClient(db), await loadCompliancePolicy(asClient(db), TODAY));
         expect(missingDob.map((p) => [p.personId, p.reason])).toEqual([[27, "DOB_MISSING"]]);

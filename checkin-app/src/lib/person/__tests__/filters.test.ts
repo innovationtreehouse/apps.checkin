@@ -1,4 +1,4 @@
-import { programAttachedWhere, recentProgramWhere } from "../filters";
+import { positionHeldWhere, programAttachedWhere, recentProgramWhere } from "../filters";
 import { calendarDayIn } from "@/lib/time";
 
 describe("recentProgramWhere", () => {
@@ -25,5 +25,12 @@ describe("programAttachedWhere", () => {
     it("attaches an administrator of a program in the recent window, so the check obligation and the new-member trigger reach them", () => {
         const today = new Date("2026-11-18T00:00:00.000Z");
         expect(programAttachedWhere(today).OR).toContainEqual({ programsAdministered: { some: { program: recentProgramWhere(today) } } });
+    });
+});
+
+describe("positionHeldWhere", () => {
+    it("counts a certifier on any tool, and no lower tool level", () => {
+        const toolArms = (positionHeldWhere(new Date("2026-11-18T00:00:00.000Z")).OR ?? []).filter((arm) => "toolStatuses" in arm);
+        expect(toolArms).toEqual([{ toolStatuses: { some: { level: "MAY_CERTIFY_OTHERS" } } }]);
     });
 });
