@@ -2,6 +2,7 @@ import type { Person, PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import type { AuthenticatedUser } from "@/types/auth";
 import { type AgeFacts, hasKnownAge } from "@/lib/programAge";
 import { KIND_TO_MIRROR } from "@/lib/roles";
+import type { KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
 import { bgSubjectKey, householdMembershipStatus, membershipMergeBlock, roleMergeBlock } from "./guard";
 import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from "./mergeRefusalCodes";
 
@@ -24,8 +25,6 @@ const VALID_CHOICE_KEYS: readonly string[] = [...CONFLICT_FIELDS, IDENTITY_CHOIC
 export type MergeFields = Pick<Person, "name" | "phone" | "dateOfBirth" | "isDeclaredAdult" | "ageToCome" | "image" | "email" | "googleId" | "emailVerified" | "lastBackgroundCheck" | "lastWaiverSign">
     & Partial<Pick<Person, "emailUndeliverableAt">>;
 export type FieldChoices = Partial<Record<string, 'keep' | 'merge'>>;
-/** The keeper's columns a merge writes. */
-export type KeeperUpdate = Partial<Pick<Person, "name" | "phone" | "dateOfBirth" | "isDeclaredAdult" | "ageToCome" | "image" | "email" | "googleId" | "emailVerified" | "emailUndeliverableAt" | "lastBackgroundCheck" | "lastWaiverSign">>;
 export type Collision = { type: string; message: string };
 export type MergeRefusal = { status: 400 | 403 | 404 | 409; error: string; code?: string; collisions?: Collision[] };
 
