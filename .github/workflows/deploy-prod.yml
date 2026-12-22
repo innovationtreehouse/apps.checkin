@@ -260,6 +260,14 @@ jobs:
           NETWORK_CONFIG="awsvpcConfiguration={subnets=[$MIGRATE_SUBNETS],securityGroups=[$MIGRATE_SG],assignPublicIp=ENABLED}" \
             ./scripts/run-ecs-task.sh "$MIGRATE_ARN" "$RUNNER_TEMP/migrate-overrides.json" "Database migration"
 
+      # Credentials last one hour, and the build plus a 30-minute migration can use
+      # most of it. The rollout and the steps after it start with a fresh hour.
+      - name: Renew AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
       - name: Deploy to ECS
         env:
           IMAGE: ${{ steps.build.outputs.image }}
