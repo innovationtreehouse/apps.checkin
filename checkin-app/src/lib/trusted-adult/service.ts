@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { ServiceError } from "@checkin/component-kit";
 import { isLiveHousehold } from "@/lib/household/archived";
 import { ARCHIVED_HOUSEHOLD_REFUSAL, ArchivedHouseholdError, lockHouseholdRows, lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { TRUSTED_ADULT_ERROR_STATUS } from "@/lib/domainErrorResponse";
+import { TRUSTED_ADULT_ERROR_STATUS } from "@/lib/trusted-adult/trustedAdultErrorStatus";
 import { personActor, systemActor, type AuditActor } from "@/lib/auditActor";
 import { deliverOutbox, enqueueToHouseholdLeads, enqueueToList } from "@/lib/emailOutbox";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";

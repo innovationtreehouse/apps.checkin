@@ -322,7 +322,7 @@ can hold in their head, and the bugs live in the transitions nobody traced.
   A `ServiceError` may also carry a `code`, for a UI that branches on it; the host
   sends it as `{ error, code }`. `ReviewError`, `PaymentError`, `ExternalError`,
   `RenewalError` and `TrustedAdultError` extend `ServiceError` and read their
-  status from `lib/domainErrorResponse.ts`.
+  status from the `*ErrorStatus.ts` file beside their service.
 
 - **A library's runtime fails closed.** Each library
   builds its runtime with the kit's `defineRuntime`. Until the host configures
