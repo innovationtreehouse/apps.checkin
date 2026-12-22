@@ -116,10 +116,11 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
 
     const where = andClauses.length > 0 ? { AND: andClauses } : undefined;
 
-    // ANONYMOUS-ONLY cache (lib/staleCache): the where-clause is identical for
-    // every signed-out caller, so one entry serves them all — and a session
-    // (draft/mentor visibility varies the payload) never touches it, which is
-    // what makes the cache leak-proof by construction.
+    // ANONYMOUS-ONLY cache (lib/staleCache): a signed-out caller's where-clause
+    // varies only by `active` and the day, so each `active` value has its own
+    // entry. The day is not in the key: the first request after midnight still
+    // gets the last-good list, then the entry refreshes. A session (draft/mentor
+    // visibility varies the payload) never touches the cache, so it cannot leak.
     //
     // ONLY the static rows are cached — never enrollment figures. The counts
     // come from a separate LIVE query raced against a short timeout: merged in
@@ -127,7 +128,7 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
     // Stale program names are fine; stale "spots taken" numbers are not.
     if (!user) {
         const { value: staticRows } = await staleWhileRevalidate(
-            "programs:public:static",
+            `programs:public:static:${activeOnly ? "active" : "all"}`,
             60_000,
             () => prisma.program.findMany({ where, orderBy: { startAt: 'asc' }, select: PUBLIC_PROGRAM_SELECT }),
         );

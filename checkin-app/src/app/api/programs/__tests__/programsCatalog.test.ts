@@ -11,6 +11,7 @@ import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
 import { isMembershipFeeSettled } from "@/lib/orgMembership";
+import { clearStaleCache } from "@/lib/staleCache";
 import { calendarDayIn } from "@/lib/time";
 import { GET } from "@/app/api/programs/route";
 
@@ -27,9 +28,6 @@ jest.mock("@/lib/orgMembership", () => ({
 jest.mock("@/lib/appSettings", () => ({
     ...jest.requireActual("@/lib/appSettings"),
     orgToday: jest.fn(async () => new Date("2026-06-01T00:00:00Z")),
-}));
-jest.mock("@/lib/staleCache", () => ({
-    staleWhileRevalidate: jest.fn(async (_key: string, _ttl: number, load: () => Promise<unknown>) => ({ value: await load() })),
 }));
 jest.mock("@/lib/logger", () => ({
     ...jest.requireActual("@/lib/logger"),
@@ -109,6 +107,7 @@ function whereOf(call: number) {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    clearStaleCache();
     mockSession.mockReset();
     jest.mocked(isMembershipFeeSettled).mockResolvedValue(false);
     serveRows();
@@ -133,6 +132,7 @@ describe("GET /api/programs", () => {
         const anonymous = await catalog(null);
         const anonymousWhere = whereOf(0);
         findMany.mockClear();
+        clearStaleCache();
 
         const refused = await catalog(user);
         expect(refused).toEqual(anonymous);
@@ -182,6 +182,25 @@ describe("GET /api/programs", () => {
         } finally {
             jest.useRealTimers();
         }
+    });
+
+    it.each([
+        ["the active list first", ["?active=true", ""]],
+        ["the full list first", ["", "?active=true"]],
+    ])("gives signed-out visitors the list they asked for when one asks for %s", async (_label, queries) => {
+        const ended = { ...dbRow(), id: 10, endAt: new Date("2026-05-01T00:00:00Z") };
+        findMany.mockImplementation(async ({ where, select }: Select & { where: unknown }) => {
+            if (select?._count) return [];
+            return JSON.stringify(where).includes("endAt") ? [dbRow()] : [ended, dbRow()];
+        });
+        const expected: Record<string, number[]> = { "?active=true": [11], "": [10, 11] };
+        // The second pass is served from the cache.
+        for (const query of [...queries, ...queries]) {
+            const { body } = await catalog(null, query);
+            expect(body.map((row) => row.id)).toEqual(expected[query]);
+        }
+        const listReads = findMany.mock.calls.filter(([args]: [Select]) => !args.select?._count);
+        expect(listReads).toHaveLength(2);
     });
 
     it("never sends leadMentorNotificationSettings to the Board", async () => {
