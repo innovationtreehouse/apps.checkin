@@ -125,7 +125,7 @@ describeDb("after merging A into B", () => {
     afterMerge();
     actAs(FINANCE);
     await expect(receiptService.approveFinancial(id)).rejects.toMatchObject({ status: 403 });
-    expect((await db.receiptDetail.findUniqueOrThrow({ where: { id } })).state).toBe("financial_review");
+    expect((await db.receiptDetail.findUniqueOrThrow({ where: { id } })).stage).toBe("financial_review");
   });
 
   it("an unrelated finance holder may still decide", async () => {
@@ -133,7 +133,7 @@ describeDb("after merging A into B", () => {
     afterMerge();
     actAs(FINANCE);
     await receiptService.rejectFinancial(id, "personal");
-    expect((await db.receiptDetail.findUniqueOrThrow({ where: { id } })).state).toBe("rejected");
+    expect((await db.receiptDetail.findUniqueOrThrow({ where: { id } })).stage).toBe("rejected");
   });
 
   it("B confirms what waits for A in review, and is counted", async () => {
@@ -238,7 +238,7 @@ describeDb("after merging A into B", () => {
     expect(await receiptService.listConfirmations()).toEqual([]);
     expect(await receiptService.countToConfirm(BOARD.id, true)).toBe(0);
     await expect(receiptService.confirmAsReimbursee(id, "no account")).rejects.toMatchObject({ status: 403 });
-    expect((await db.receiptDetail.findUniqueOrThrow({ where: { id } })).state).toBe("submitter_review");
+    expect((await db.receiptDetail.findUniqueOrThrow({ where: { id } })).stage).toBe("submitter_review");
 
     await db.receipt.update({ where: { id }, data: { reimburseePersonId: NO_ACCOUNT } });
     expect((await receiptService.listConfirmations()).map((c) => c.id)).toEqual([id]);

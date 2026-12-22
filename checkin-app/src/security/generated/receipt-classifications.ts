@@ -51,7 +51,6 @@ export const classifications = {
         feeCents: 'internal',
         discountCents: 'internal',
         receiptTotalCents: 'internal',
-        state: 'internal',
         stage: 'internal',
         ocrStartedAt: 'internal',
         ocrQueuedAt: 'internal',

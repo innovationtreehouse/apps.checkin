@@ -10,7 +10,7 @@ const routed: ReadonlySet<string> = routedEvents(runPipeline);
  */
 export const RECEIPT_SPEC: MachineSpec = {
   name: "receipt",
-  title: "Receipt (ReceiptDetail.state)",
+  title: "Receipt (ReceiptDetail.stage)",
   transitions: transitionsOf(receiptMachine).filter((t) => !routed.has(t.event)),
   allStates: ["∅", ...RECEIPT_STATES],
   initials: ["∅"],

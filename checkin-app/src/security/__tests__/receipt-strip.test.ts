@@ -203,7 +203,8 @@ describe('ReceiptView tiering', () => {
         // The rejection acknowledgement reaches the view as the `rejectionUnacknowledged` flag.
         const detail = omit(receiptGenerated.classifications.ReceiptDetail, 'id', 'orgId', 'reviewedByUserId', 'reviewedOnBehalfReason', 'rejectionAcknowledgedAt', 'ocrQueuedAt', 'stage');
         const view = omit(receiptSynthetic.classifications.ReceiptView, 'copyOfId', 'copyOfLabel', 'financialReviewReasons', 'complete', 'reimbursement', 'lastPushFailedAt', 'purchaseOutcome', 'rejectionUnacknowledged');
-        expect(view).toEqual({ ...receipt, ...detail });
+        // The view's `state` is the `stage` column.
+        expect(view).toEqual({ ...receipt, ...detail, state: receiptGenerated.classifications.ReceiptDetail.stage });
     });
 
     it.each(['ReceiptView', 'ReceiptConfirmationView'] as const)('%s carries the fee and marks it as finance data', (model) => {

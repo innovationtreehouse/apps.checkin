@@ -28,7 +28,7 @@ async function makeReceipt(state: ReceiptState, opts: { orgId?: string; pushed?:
       pushedAt: opts.pushed ? new Date() : null,
       firstFailedAt: opts.firstFailedAt ?? null,
       lastError: opts.firstFailedAt ? "failure text" : null,
-      details: { create: { orgId, state, stage: state } },
+      details: { create: { orgId, stage: state } },
     },
   });
   return id;
