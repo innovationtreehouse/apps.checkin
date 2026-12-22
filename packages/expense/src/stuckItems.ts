@@ -17,7 +17,7 @@ const QB_POSTING = "QuickBooks posting";
 const OUTCOME_EMAIL = "outcome email";
 
 /** An open expense whose QuickBooks post failed and waits, stuck. */
-const FAILED_POST: Prisma.ExpenseWhereInput = { stage: { notIn: ["qb_error", "rejected"] }, qbMatchState: "NEEDS_FINANCE", qbFirstFailedAt: { not: null } };
+const FAILED_POST: Prisma.ExpenseWhereInput = { state: { notIn: ["qb_error", "rejected"] }, qbMatchState: "NEEDS_FINANCE", qbFirstFailedAt: { not: null } };
 
 /**
  * Receipt payloads and catalog events that failed to apply, expenses that failed to prepare for
@@ -30,8 +30,8 @@ export async function stuckItems(): Promise<StuckItem[]> {
     db.receivedExpensePayload.findMany({ where: { orgId, status: ReceivedExpensePayloadStatus.failed }, select: { receiptId: true, receivedAt: true, firstFailedAt: true } }),
     db.expenseReceivedOrgEvent.findMany({ where: { orgId, status: ExpenseReceivedOrgEventStatus.failed }, select: { id: true, receivedAt: true, firstFailedAt: true } }),
     db.expense.findMany({
-      where: { orgId, OR: [{ stage: "qb_error" }, FAILED_POST] },
-      select: { id: true, stage: true, qbFirstFailedAt: true, submittedAt: true },
+      where: { orgId, OR: [{ state: "qb_error" }, FAILED_POST] },
+      select: { id: true, state: true, qbFirstFailedAt: true, submittedAt: true },
     }),
     db.expenseOutcomeNotice.findMany({ where: { orgId, ...STUCK_NOTICE }, select: { id: true, expenseId: true, firstFailedAt: true } }),
   ]);
@@ -40,7 +40,7 @@ export async function stuckItems(): Promise<StuckItem[]> {
     ...events.map((e) => ({ id: String(e.id), step: CATALOG_EVENT, href: null, failedAt: e.firstFailedAt ?? e.receivedAt })),
     ...expenses.map((e) => ({
       id: e.id,
-      step: e.stage === "qb_error" ? QB_PROCESSING : QB_POSTING,
+      step: e.state === "qb_error" ? QB_PROCESSING : QB_POSTING,
       href: `/expense/expenses/${e.id}`,
       failedAt: e.qbFirstFailedAt ?? e.submittedAt,
     })),
@@ -62,7 +62,7 @@ export async function retryStuckItem({ id, step }: { id: string; step: string },
       return retryCatalogEvent(Number(id));
     case QB_PROCESSING: {
       const orgId = await getOrgId();
-      if (!(await db.expense.findFirst({ where: { id, orgId, stage: "qb_error" }, select: { id: true } }))) throw new ServiceError(404, "No failed QuickBooks processing for this expense");
+      if (!(await db.expense.findFirst({ where: { id, orgId, state: "qb_error" }, select: { id: true } }))) throw new ServiceError(404, "No failed QuickBooks processing for this expense");
       return retryPreparation(orgId, id, by);
     }
     case QB_POSTING: {

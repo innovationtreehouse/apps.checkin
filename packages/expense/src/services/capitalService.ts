@@ -24,7 +24,7 @@ const expenseRepo = createExpenseRepository(db);
 async function loadExpense(expenseId: string, stateName: "capital_review" | "set_depreciation_cycle") {
   const expense = await expenseRepo.findExpenseById(expenseId, await getOrgId());
   if (!expense) throw new ServiceError(404, "Expense not found");
-  if (expense.stage !== stateName) throw new ServiceError(400, `Expense is not in ${stateName} state`);
+  if (expense.state !== stateName) throw new ServiceError(400, `Expense is not in ${stateName} state`);
   if (reimburseeUnknown(expense)) throw new ServiceError(409, "The reimbursee is unknown; FINANCE sets it before capital review");
   return expense;
 }

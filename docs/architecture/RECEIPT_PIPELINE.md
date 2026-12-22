@@ -71,7 +71,7 @@ injection seam is described in [COMPONENT_ARCHITECTURE.md](COMPONENT_ARCHITECTUR
 - **A finalized receipt isn't in workflow-mapping.** Its `lastError`, shown on its page, and its audit log: `push_failed` with the failure's kind, or `push_deferred` for a pending donor, whose `donor_sync_failed` rows say why it is still pending. An older receipt may also show `push_refused`, a refusal.
 - **Workflow-mapping shows `apply_failed`.** `validationNotes` names the failed leg (Expense, Donation or Inventory).
 - **Workflow-mapping shows `closed_by_hand`.** Its `receipt_closed_by_hand` audit row holds the note and, per leg, `applied`, `done_by_hand` or `not_needed`.
-- **A signed expense isn't in QuickBooks.** The expense's `stage` and `qbMatchState`; `lib/quickbooks/health.ts` lists what posting lacks.
+- **A signed expense isn't in QuickBooks.** The expense's `state` and `qbMatchState`; `lib/quickbooks/health.ts` lists what posting lacks.
 - **A gift without a receipt isn't in stock.** Its page shows the load's error; the Problems list shows the failed inventory delta.
 - **A gift isn't booking.** `waitingOn` in `inKindAcceptService.ts`.
 - **A donor got no letter.** The gift page's letter panel, then the Problems list, which shows a letter not handed to the outbox and one whose send failed.

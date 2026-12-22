@@ -77,7 +77,7 @@ function payloadFacts(payloadJson: string) {
 
 /** The ids of expenses any expense-page reason may hold for, so each is read once. */
 async function candidateIds(orgId: string): Promise<string[]> {
-  const open = { orgId, stage: { notIn: [...CLOSED_STATES] } };
+  const open = { orgId, state: { notIn: [...CLOSED_STATES] } };
   const { boardReviewTotalCents } = await readExpenseSettings(db, orgId);
   const outboxed = (await db.expenseEvent.findMany({ where: { orgId }, select: { expenseId: true } })).map((e) => e.expenseId);
   const id = { id: true } as const;
@@ -86,7 +86,7 @@ async function candidateIds(orgId: string): Promise<string[]> {
       where: {
         ...open,
         OR: [
-          { stage: { in: ["assign_ownership", "owner_approval", "capital_review", "set_depreciation_cycle", "qb_pending", "qb_error"] } },
+          { state: { in: ["assign_ownership", "owner_approval", "capital_review", "set_depreciation_cycle", "qb_pending", "qb_error"] } },
           { approvals: { some: { status: LineItemOwnerApprovalStatus.exception_raised } } },
           { needsReimbursement: true, backfill: false, reimburseePersonId: null },
           { holds: { some: { status: ExpenseHoldStatus.PENDING } } },

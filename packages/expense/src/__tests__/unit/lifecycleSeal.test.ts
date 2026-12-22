@@ -5,7 +5,7 @@
 import type { Equal, Expect, SealedModels, SealedWriteArgs, WrittenOnlyByItsMachine } from "@checkin/lifecycle";
 import { describe, expect, it } from "vitest";
 import type { Client, Governed, Tx } from "../../db";
-import type { Prisma, PrismaClient } from "../../generated/prisma/client";
+import type { Expense, Prisma, PrismaClient } from "../../generated/prisma/client";
 import type { expenseMachine } from "../../workflows/expense.machine";
 
 type TM = Prisma.TypeMap;
@@ -17,17 +17,20 @@ type ExpenseArgs = SealedWriteArgs<TM, "Expense", Governed>;
 type MachineColumns = NonNullable<(typeof expenseMachine)["column"] | (typeof expenseMachine)["mirror"]>;
 export type _MachineColumnsGoverned = Expect<Equal<MachineColumns, Governed["Expense"]>>;
 
+// The text column is out of the client: no write takes it and no read returns it.
+type TextColumn<Row> = "stateText" extends keyof Row ? true : false;
+export type _TextColumnHidden = Expect<Equal<[TextColumn<Prisma.ExpenseUncheckedCreateInput>, TextColumn<Prisma.ExpenseUncheckedUpdateInput>, TextColumn<Expense>], [false, false, false]>>;
+
 export type _ModelSealed = Expect<Equal<Assignable<"Expense", SealedModels<TM, Governed>>, true>>;
 
-// Every write method takes only the brand for each state column.
+// Every write method takes only the brand for the state.
 type Brand = WrittenOnlyByItsMachine | undefined;
-export type _StageBrand = Expect<Equal<[ExpenseArgs["update"]["data"]["stage"], ExpenseArgs["create"]["data"]["stage"]], [Brand, Brand]>>;
 export type _UpdateBrand = Expect<Equal<ExpenseArgs["update"]["data"]["state"], Brand>>;
 export type _UpdateManyBrand = Expect<Equal<ExpenseArgs["updateMany"]["data"]["state"], Brand>>;
 export type _CreateBrand = Expect<Equal<ExpenseArgs["create"]["data"]["state"], Brand>>;
 export type _UpsertBrand = Expect<Equal<[ExpenseArgs["upsert"]["create"]["state"], ExpenseArgs["upsert"]["update"]["state"]], [Brand, Brand]>>;
 
-// The delegate refuses the stage and accepts the other columns.
+// The delegate refuses the state and accepts the other columns.
 type Delegate = Tx["expense"];
 export type _UpdateRefuses = Expect<Equal<Assignable<{ where: { id: "e" }; data: { state: "qb_error" } }, Parameters<Delegate["update"]>[0]>, false>>;
 export type _UpdateManyRefuses = Expect<Equal<Assignable<{ where: { orgId: "o" }; data: { state: "qb_error" } }, Parameters<Delegate["updateMany"]>[0]>, false>>;

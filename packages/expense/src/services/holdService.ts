@@ -84,7 +84,7 @@ export const NO_SINGLE_ACCOUNT = "A line no longer resolves to one QuickBooks ac
 /** Prepares the expense for QuickBooks for the person `by` who asked; one left in qb_error answers an error. */
 export async function retryPreparation(orgId: string, expenseId: string, by: Actor): Promise<void> {
   await checkAndProcessExpense(orgId, expenseId, by);
-  if (await db.expense.findFirst({ where: { id: expenseId, orgId, stage: "qb_error" }, select: { id: true } })) throw new ServiceError(409, FAILED_AGAIN);
+  if (await db.expense.findFirst({ where: { id: expenseId, orgId, state: "qb_error" }, select: { id: true } })) throw new ServiceError(409, FAILED_AGAIN);
 }
 
 export async function resubmitHeldExpense(principal: ExpensePrincipal, expenseId: string): Promise<void> {

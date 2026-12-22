@@ -175,12 +175,12 @@ model Expense {
   reimburseePersonId Int?      @map("reimbursee_person_id")
   /// @sensitivity:internal
   submittedAt        DateTime  @map("submitted_at")
-  /// The expense machine's state as text, written beside `stage` until its column is dropped. Its CHECK names the machine's states.
-  /// @sensitivity:internal
-  state              String    @default("pending")
   /// The expense machine's state, which its moves read and compare-and-set.
   /// @sensitivity:internal
-  stage              ExpenseState @default(pending)
+  state              ExpenseState @default(pending) @map("stage")
+  // Unused text column awaiting its drop, hidden from the client. It stays below `state`: Prisma refuses the two in the other order.
+  /// @sensitivity:internal
+  stateText          String?   @map("state") @ignore
   // Historical QB-linked backfill: already booked in QuickBooks. Owner re-signoff is auto-approved
   // and the QB posting step is skipped (lands terminal `qb_skipped`); capital review + depreciation
   // still run so the capital register is built.
@@ -270,8 +270,8 @@ model Expense {
   taxApproval        ExpenseTaxApproval?
 
   @@unique([qbTxnEntity, qbTxnId])
+  @@index([orgId, stateText, submittedAt(sort: Desc)])
   @@index([orgId, state, submittedAt(sort: Desc)])
-  @@index([orgId, stage, submittedAt(sort: Desc)])
   @@map("expenses")
 }
 
