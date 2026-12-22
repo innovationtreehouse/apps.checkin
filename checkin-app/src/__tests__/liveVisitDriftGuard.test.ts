@@ -26,6 +26,8 @@ import { join, relative, sep } from 'node:path';
 const SRC = join(__dirname, '..');
 
 const ALLOWLIST: Record<string, string> = {
+    'app/api/facility/visits/route.ts': 'Visit History: `where` comes from visitLog.ts, which spreads LIVE_VISIT into every view but `withRemoved`, the one that lists removed visits so they can be restored.',
+    'app/api/facility/visits/count/route.ts': 'Counts the rows Visit History lists, under the same visitLog.ts `where`.',
     'app/api/facility/trends/route.ts': 'Scanner is textually blind to the variable-held where: the findMany passes `whereClause`, which is built a few lines up WITH `deletedAt: null`.',
     'lib/attendance/boardMonthlyReport.ts': 'The Board\'s monthly report names the visit behind each event it lists by id; an event that happened stays reported after its visit is removed.',
     'app/api/membership-ops/people/merge/analyze/route.ts': 'Merge PREVIEW: `_count.visits` counts the rows the merge will move, and a merge moves tombstoned visits with the person (provenance travels). Filtering would understate the preview against the actual move.',

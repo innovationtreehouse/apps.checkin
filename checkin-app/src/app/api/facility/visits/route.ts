@@ -12,32 +12,34 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
 import { lockFacility } from "@/lib/facilityLock";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
+import { visitLogFilter, visitLogPage } from "./visitLog";
 
 // Registry-governed (GET /api/facility/visits): admission anyRole
 // sysadmin/board; envelope 'visits'. Nested person carries email (pii) —
 // covered by the admin everyones band, and stripped for any role a future
 // view adds.
 //
+// One page of the log, PAGE_SIZE visits, filtered and ordered by the query (./visitLog);
+// ./count answers the total for the same filters.
+//
 // ?closedOut=true lists the visits a close's stamp still ends, newest close
 // first. Visit.facilityCloseId says which close: after a pull-back the close log
 // names both closes, and this column names the one that stands. Each row carries
 // its close's closer name; a nightly sweep has no closer.
 //
-// ?removed=true lists removed visits, newest removal first, with deletedAt and
+// ?removed=true lists removed visits among the live ones, with deletedAt and
 // deletedById; the bag's Person list names each remover.
 export const GET = handler('GET /api/facility/visits', async ({ req }) => {
     const params = new URL(req.url).searchParams;
-    if (params.get('removed') === 'true') return removedVisits();
-    const closedOut = params.get('closedOut') === 'true';
+    const { view, where } = await visitLogFilter(params);
+    const page = visitLogPage(view, params);
+    if (view === 'withRemoved') return visitsWithRemovers(where, page);
     const visits = await prisma.visit.findMany({
-        take: closedOut ? 500 : 50,
-        where: closedOut
-            ? { deletedAt: null, departedVia: { in: ["FACILITY_CLOSE", "AUTO_CLOSE"] }, facilityCloseId: { not: null } }
-            : { deletedAt: null },
-        orderBy: closedOut ? [{ facilityCloseId: "desc" }, { arrivedAt: "desc" }] : { arrivedAt: "desc" },
+        where,
+        ...page,
         select: {
             ...VISIT_LOG_SELECT,
-            ...(closedOut ? { facilityClose: { select: { closedBy: { select: { name: true } } } } } : {}),
+            ...(view === 'closedOut' ? { facilityClose: { select: { closedBy: { select: { name: true } } } } } : {}),
         },
     });
 
@@ -56,11 +58,10 @@ const VISIT_LOG_SELECT = {
     event: { select: { name: true } },
 } as const;
 
-async function removedVisits() {
+async function visitsWithRemovers(where: Prisma.VisitWhereInput, page: ReturnType<typeof visitLogPage>) {
     const visits = await prisma.visit.findMany({
-        take: 50,
-        where: { deletedAt: { not: null } },
-        orderBy: { deletedAt: "desc" },
+        where,
+        ...page,
         select: { ...VISIT_LOG_SELECT, deletedAt: true, deletedById: true },
     });
     const removerIds = [...new Set(visits.flatMap((v) => (v.deletedById === null ? [] : [v.deletedById])))];

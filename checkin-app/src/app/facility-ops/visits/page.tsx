@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useMemo, useRef } from 'react';
-import { Center, Loader, Stack } from '@mantine/core';
-import { useDisclosure } from '@mantine/hooks';
+import { useState, useRef } from 'react';
+import { Box, Button, Center, Group, Loader, Pagination, Stack, Text } from '@mantine/core';
+import { useDebouncedValue, useDisclosure } from '@mantine/hooks';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { FACILITY_RECORD_ROLES } from '@/lib/nav/sections/facilityOps';
-import { errorMessage, LoadError, showError, showSuccess } from '@checkin/component-ui';
+import { errorMessage, lastPage, LoadError, PAGE_SIZE, showError, showSuccess, useSetUrlFilters, useUrlChoice, useUrlFilter, useUrlPage } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { toDatetimeLocal, fromDatetimeLocal } from '@/lib/time';
 import { useOrgTime } from '@/components/TimezoneProvider';
@@ -15,7 +15,7 @@ import { ConfirmEditModal } from './ConfirmEditModal';
 import { VisitsTable } from './VisitsTable';
 import { VisitsToolbar } from './VisitsToolbar';
 import { departureError } from '@/lib/visitTimes';
-import { sortValue, type AddErrors, type RemovedAnswer, type SortKey, type SortState, type Visit } from './visits';
+import { SORT_DIRS, SORT_KEYS, type AddErrors, type SortKey, type Visit, type VisitsAnswer } from './visits';
 
 import { PageLoader } from "@/components/ui/PageLoader";
 
@@ -40,56 +40,68 @@ export default function AdminVisitsPage() {
   const addDepartedRef = useRef<HTMLInputElement>(null);
   const [adding, setAdding] = useState(false);
 
-  const [closedOut, setClosedOut] = useState(false);
-  const { data, error, reload } = useLoad<{ visits: Visit[] }>(
-    ready ? (closedOut ? '/api/facility/visits?closedOut=true' : '/api/facility/visits') : null,
-  );
-  const [showRemoved, setShowRemoved] = useState(false);
+  const [closedOutParam, setClosedOut] = useUrlFilter('closedOut');
+  const closedOut = closedOutParam === '1';
+  const [removedParam] = useUrlFilter('removed');
+  const showRemoved = removedParam === '1';
   // No standing close ends a removed visit, so the closed-out view never lists one.
   const listRemoved = showRemoved && !closedOut;
-  const { data: removedData, error: removedError, reload: reloadRemoved } = useLoad<RemovedAnswer>(
-    ready && listRemoved ? '/api/facility/visits?removed=true' : null,
+  const [from, setFrom] = useUrlFilter('from');
+  const [to, setTo] = useUrlFilter('to');
+  const [sortKey] = useUrlChoice('sortBy', SORT_KEYS, 'arrivedAt');
+  const [sortDir] = useUrlChoice('sortDir', SORT_DIRS, 'desc');
+  const setFilters = useSetUrlFilters();
+  // Set by a link from another page, which names its visit or person by id.
+  const [visitParam] = useUrlFilter('visit');
+  const [personParam] = useUrlFilter('person');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch] = useDebouncedValue(searchTerm.trim(), 300);
+
+  const filter = new URLSearchParams();
+  if (debouncedSearch) filter.set('q', debouncedSearch);
+  if (visitParam) filter.set('visit', visitParam);
+  if (personParam) filter.set('person', personParam);
+  if (from) filter.set('from', from);
+  if (to) filter.set('to', to);
+  if (closedOut) filter.set('closedOut', 'true');
+  if (listRemoved) filter.set('removed', 'true');
+  const { data: count, error: countError, reload: reloadCount } = useLoad<{ total: number }>(
+    ready ? `/api/facility/visits/count?${filter}` : null, { keepPrevious: true },
   );
-  const removerNames = useMemo(
-    () => new Map((removedData?.visits.Person ?? []).map((p) => [p.id, p.name])),
-    [removedData],
+  const [page, setPage] = useUrlPage(count ? lastPage(count.total) : null);
+  const listQuery = new URLSearchParams({ page: String(page), sortBy: sortKey, sortDir, ...Object.fromEntries(filter) });
+  const { data, error: listError, loading, retrying, reload: reloadList } = useLoad<VisitsAnswer>(
+    ready ? `/api/facility/visits?${listQuery}` : null, { keepPrevious: true },
   );
-  const visits = useMemo(
-    () => [...(data?.visits ?? []), ...(listRemoved ? removedData?.visits.Visit ?? [] : [])],
-    [data, removedData, listRemoved],
-  );
+  const error = listError ?? countError;
+  const stale = loading || retrying;
+  const reload = () => { void reloadList(); void reloadCount(); };
+
+  const answer = data?.visits ?? [];
+  const visits = Array.isArray(answer) ? answer : answer.Visit;
+  const removerNames = new Map(Array.isArray(answer) ? [] : answer.Person.map((p) => [p.id, p.name]));
   const { data: peopleAnswer, error: peopleError, reload: reloadPeople } = useLoad<{ people?: { id: number; name: string | null; email: string }[] }>(
     addOpened ? '/api/people/search' : null,
   );
   const people = peopleAnswer?.people ?? [];
-  const [sort, setSort] = useState<SortState>({ key: 'arrivedAt', dir: 'desc' });
-  const [searchTerm, setSearchTerm] = useState('');
   const [confirmEditOpened, { open: openConfirmEdit, close: closeConfirmEdit }] = useDisclosure(false);
   const [pendingEditVisit, setPendingEditVisit] = useState<Visit | null>(null);
   const [confirmDeleteOpened, { open: openConfirmDelete, close: closeConfirmDelete }] = useDisclosure(false);
   const [pendingDeleteVisit, setPendingDeleteVisit] = useState<Visit | null>(null);
 
-  const sortedVisits = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    const matching = term
-      ? visits.filter((v) =>
-          [v.id, v.person?.name, v.person?.email, v.event?.name || 'Open Facility'].some((f) =>
-            String(f ?? '').toLowerCase().includes(term),
-          ),
-        )
-      : visits;
-    // The server sends the closed-out list grouped by close.
-    if (closedOut) return matching;
-    return [...matching].sort((a, b) => {
-      const av = sortValue(a, sort.key);
-      const bv = sortValue(b, sort.key);
-      const cmp = av < bv ? -1 : av > bv ? 1 : 0;
-      return sort.dir === 'asc' ? cmp : -cmp;
-    });
-  }, [visits, sort, searchTerm, closedOut]);
+  const search = (term: string) => {
+    setSearchTerm(term);
+    if (page > 1) setFilters({});
+  };
 
-  const toggleSort = (key: SortKey) =>
-    setSort((s) => s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' });
+  const toggleSort = (key: SortKey) => {
+    const dir = sortKey === key && sortDir === 'asc' ? 'desc' : 'asc';
+    setFilters({ sortBy: key === 'arrivedAt' ? null : key, sortDir: dir === 'desc' ? null : dir });
+  };
+
+  // The Removed column goes with the switch, so a sort on it does too.
+  const setShowRemoved = (show: boolean) =>
+    setFilters({ removed: show ? '1' : null, ...(!show && sortKey === 'deletedAt' ? { sortBy: null, sortDir: null } : {}) });
 
   // The Select is searchable over the whole directory the search endpoint returns.
   const openAddModal = () => {
@@ -210,38 +222,57 @@ export default function AdminVisitsPage() {
     <Stack>
       <VisitsToolbar
         searchTerm={searchTerm}
-        setSearchTerm={setSearchTerm}
+        setSearchTerm={search}
+        from={from}
+        setFrom={setFrom}
+        to={to}
+        setTo={setTo}
         closedOut={closedOut}
-        setClosedOut={setClosedOut}
+        setClosedOut={(on) => setClosedOut(on ? '1' : '')}
         showRemoved={showRemoved}
         setShowRemoved={setShowRemoved}
         onAdd={openAddModal}
       />
 
+      {(visitParam || personParam) && <Group gap="sm">
+        <Text size="sm">
+          {visitParam ? `Showing visit #${visitParam}` : `Showing one person's visits${visits[0]?.person?.name && !stale ? `: ${visits[0].person.name}` : ''}`}
+        </Text>
+        <Button size="xs" variant="default" onClick={() => setFilters({ visit: null, person: null, from: null, to: null, removed: null })}>Show all visits</Button>
+      </Group>}
+
       {error && <LoadError what="the visits" message={error} onRetry={reload} />}
-      {listRemoved && removedError && <LoadError what="the removed visits" message={removedError} onRetry={reloadRemoved} />}
       {!data && !error && <Center py="xl"><Loader /></Center>}
 
-      {data && <VisitsTable
-        sortedVisits={sortedVisits}
-        sort={sort}
-        onSort={toggleSort}
-        closedOut={closedOut}
-        listRemoved={listRemoved}
-        removerNames={removerNames}
-        formatDateTime={formatDateTime}
-        editingVisitId={editingVisitId}
-        editForm={editForm}
-        setEditForm={setEditForm}
-        editDepartedError={editDepartedError}
-        setEditDepartedError={setEditDepartedError}
-        editDepartedRef={editDepartedRef}
-        onSaveEdit={handleSaveEdit}
-        onCancelEdit={() => setEditingVisitId(null)}
-        onEdit={handleEditClick}
-        onDelete={handleDeleteClick}
-        onRestore={handleRestore}
-      />}
+      {data && <Box aria-busy={stale} style={{ opacity: stale ? 0.5 : 1 }}>
+        <VisitsTable
+          visits={visits}
+          sort={{ key: sortKey, dir: sortDir }}
+          onSort={toggleSort}
+          closedOut={closedOut}
+          listRemoved={listRemoved}
+          removerNames={removerNames}
+          formatDateTime={formatDateTime}
+          editingVisitId={editingVisitId}
+          editForm={editForm}
+          setEditForm={setEditForm}
+          editDepartedError={editDepartedError}
+          setEditDepartedError={setEditDepartedError}
+          editDepartedRef={editDepartedRef}
+          onSaveEdit={handleSaveEdit}
+          onCancelEdit={() => setEditingVisitId(null)}
+          onEdit={handleEditClick}
+          onDelete={handleDeleteClick}
+          onRestore={handleRestore}
+        />
+      </Box>}
+
+      {count && <Group justify="space-between">
+        <Text size="sm" c="dimmed">
+          {count.total} visit{count.total === 1 ? '' : 's'} · Page {page} of {lastPage(count.total)}
+        </Text>
+        {count.total > PAGE_SIZE && <Pagination value={page} onChange={setPage} total={lastPage(count.total)} />}
+      </Group>}
 
       <AddVisitModal
         opened={addOpened}

@@ -2,9 +2,9 @@
  * @jest-environment node
  */
 /**
- * GET /api/facility/visits through the real handler(): the query selects only
+ * GET /api/facility/visits and its count through the real handler(): the query selects only
  * the visit columns, person fields and event name the visit log shows, plus the closer's
- * name on the closed-out list, and the remover on the removed list.
+ * name on the closed-out list, and the remover when removed visits are shown.
  */
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
@@ -12,13 +12,16 @@ import { correctCloseTime } from '@/lib/attendance/close';
 import { lockFacility } from '@/lib/facilityLock';
 import { Prisma } from '@/generated/prisma/client';
 import { DELETE, GET, PATCH } from '../route';
+import { GET as COUNT } from '../count/route';
 
 jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
+jest.mock('@/lib/appSettings', () => ({ resolveDisplayTimezone: async () => 'America/New_York' }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/facilityLock', () => ({ lockFacility: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/attendance/close', () => ({ correctCloseTime: jest.fn().mockResolvedValue(undefined) }));
 
 const findMany = jest.fn();
+const countVisits = jest.fn();
 const findPeople = jest.fn();
 const findVisit = jest.fn();
 const updateVisit = jest.fn();
@@ -28,7 +31,7 @@ const audit = jest.fn();
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
-        visit: { findMany: (...a: unknown[]) => findMany(...a), findUnique: (...a: unknown[]) => findVisit(...a) },
+        visit: { findMany: (...a: unknown[]) => findMany(...a), count: (...a: unknown[]) => countVisits(...a), findUnique: (...a: unknown[]) => findVisit(...a) },
         person: { findMany: (...a: unknown[]) => findPeople(...a) },
         $transaction: (fn: (t: unknown) => unknown) => fn({
             $executeRaw: (...a: unknown[]) => personLock(...a),
@@ -51,6 +54,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     jest.mocked(getServerSession).mockResolvedValue({ user: { id: 5, isSysadmin: true } });
     findMany.mockResolvedValue([]);
+    countVisits.mockResolvedValue(134);
     findPeople.mockResolvedValue([]);
 });
 
@@ -72,7 +76,7 @@ it('adds the closer name on the closed-out list', async () => {
     expect(select.facilityClose).toEqual({ select: { closedBy: { select: { name: true } } } });
 });
 
-it('lists removed visits with when and by whom, and names each remover once', async () => {
+it('lists removed visits among live ones with when and by whom, and names each remover once', async () => {
     const deletedAt = new Date('2026-11-01T12:00:00Z');
     findMany.mockResolvedValue([
         { id: 1, personId: 2, deletedAt, deletedById: 9 },
@@ -85,7 +89,7 @@ it('lists removed visits with when and by whom, and names each remover once', as
 
     expect(res.status).toBe(200);
     const args = findMany.mock.calls[0][0];
-    expect(args.where).toEqual({ deletedAt: { not: null } });
+    expect(args.where).toEqual({});
     expect(Object.keys(args.select).sort()).toEqual([...VISIT_COLUMNS, 'deletedAt', 'deletedById'].sort());
     expect(findPeople).toHaveBeenCalledWith({ where: { id: { in: [9] } }, select: { id: true, name: true } });
     const body = await res.json();
@@ -223,4 +227,91 @@ it('the live list answers a bare array and never reads removers', async () => {
     expect(body.visits).toEqual([{ id: 1, personId: 2 }]);
     expect(findMany.mock.calls[0][0].where).toEqual({ deletedAt: null });
     expect(findPeople).not.toHaveBeenCalled();
+});
+
+describe('paging, search, dates and sort', () => {
+    const listArgs = async (query: string) => {
+        expect((await GET(req(query))).status).toBe(200);
+        return findMany.mock.lastCall?.[0];
+    };
+
+    it.each([
+        ['', 0],
+        ['?page=1', 0],
+        ['?page=3', 100],
+        ['?page=0', 0],
+        ['?page=-2', 0],
+        ['?page=1.5', 0],
+        ['?page=abc', 0],
+        ['?page=1e300', 49_999_950],
+    ])('"%s" skips %i rows and takes 50', async (query, skip) => {
+        expect(await listArgs(query)).toMatchObject({ skip, take: 50 });
+    });
+
+    it.each([
+        ['', [{ arrivedAt: 'desc' }, { id: 'desc' }]],
+        ['?sortBy=id&sortDir=asc', [{ id: 'asc' }]],
+        ['?sortBy=participant&sortDir=asc', [{ person: { name: 'asc' } }, { id: 'asc' }]],
+        ['?sortBy=event', [{ event: { name: 'desc' } }, { id: 'desc' }]],
+        ['?sortBy=departedAt&sortDir=asc', [{ departedAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }]],
+        ['?sortBy=departedAt', [{ departedAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }]],
+        ['?removed=true&sortBy=deletedAt', [{ deletedAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }]],
+        ['?closedOut=true&sortBy=id', [{ facilityCloseId: 'desc' }, { arrivedAt: 'desc' }, { id: 'desc' }]],
+    ])('"%s" orders by its column, then the id', async (query, orderBy) => {
+        expect((await listArgs(query)).orderBy).toEqual(orderBy);
+    });
+
+    it('searches name, email and event, and a whole number as a visit number', async () => {
+        const text = (contains: string) => ({ contains, mode: 'insensitive' });
+        const textual = (q: string) => [{ person: { name: text(q) } }, { person: { email: text(q) } }, { event: { name: text(q) } }];
+
+        expect((await listArgs('?q=%20Val%20')).where).toEqual({ deletedAt: null, OR: textual('Val') });
+        expect((await listArgs('?q=412')).where.OR).toEqual([...textual('412'), { id: 412 }]);
+        expect((await listArgs('?q=99999999999')).where.OR).toEqual(textual('99999999999'));
+        expect((await listArgs('?q=OPEN%20fac')).where.OR).toEqual([...textual('OPEN fac'), { associatedEventId: null }]);
+    });
+
+    it('narrows to the visit or person a link names, beside the other filters', async () => {
+        expect((await listArgs('?visit=412&removed=true')).where).toEqual({ id: 412 });
+        expect((await listArgs('?person=7')).where).toEqual({ deletedAt: null, personId: 7 });
+    });
+
+    it('reads from and to as whole days in the organization\'s zone, across a clock change', async () => {
+        const { where } = await listArgs('?from=2026-03-07&to=2026-03-08');
+        expect(where.arrivedAt).toEqual({ gte: new Date('2026-03-07T05:00:00Z'), lt: new Date('2026-03-09T04:00:00Z') });
+    });
+
+    it.each([
+        '?from=yesterday', '?from=2026-02-31', '?to=2026-1-5', '?to=9999-12-31',
+        '?removed=1', '?closedOut=yes', '?visit=abc', '?visit=0', '?person=1.5', '?person=99999999999', '?q=a%00b', `?q=${'x'.repeat(201)}`,
+    ])('refuses %s with a 400, on the list and the count', async (query) => {
+        expect((await GET(req(query))).status).toBe(400);
+        expect((await COUNT(req(query))).status).toBe(400);
+        expect(findMany).not.toHaveBeenCalled();
+        expect(countVisits).not.toHaveBeenCalled();
+    });
+
+    it.each(['?sortBy=email', '?sortDir=up'])('refuses %s with a 400', async (query) => {
+        expect((await GET(req(query))).status).toBe(400);
+        expect(findMany).not.toHaveBeenCalled();
+    });
+
+    it.each(['', '?q=val&from=2026-01-01', '?removed=true', '?closedOut=true'])('"%s" counts the rows it lists', async (query) => {
+        const { where } = await listArgs(query);
+        const res = await COUNT(req(query));
+        expect(await res.json()).toEqual({ total: 134 });
+        expect(countVisits).toHaveBeenCalledWith({ where });
+    });
+
+    it.each([
+        [null, 401],
+        [{ id: 5, isOperations: true }, 403],
+        [{ id: 5, isKeyholder: true }, 403],
+    ])('refuses %j on the list and the count', async (user, status) => {
+        jest.mocked(getServerSession).mockResolvedValue(user && { user });
+        expect((await GET(req())).status).toBe(status);
+        expect((await COUNT(req())).status).toBe(status);
+        expect(findMany).not.toHaveBeenCalled();
+        expect(countVisits).not.toHaveBeenCalled();
+    });
 });
