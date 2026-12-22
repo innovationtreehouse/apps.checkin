@@ -21,9 +21,9 @@ export const dynamic = "force-dynamic";
  * its program is marked finished; a job (volunteer, leader, administrator or run
  * leader) counts until the end date, by the compliance page's definition.
  *
- * People with no DOB and no 25+ declaration ride along with a null dateOfBirth:
- * their age is unknown, so the page names them in a note instead of placing them
- * in the table.
+ * People with no DOB and no 25+ declaration ride along with a null dateOfBirth.
+ * The page puts those recorded as adults (ageToCome) in the table without an age,
+ * and names the rest in a note, because they could be turning 18.
  *
  * Ships the classified INPUTS (dateOfBirth + the year boundary) and lets the page
  * derive both as-of ages: the stripper drops ad-hoc computed fields, so an
@@ -58,6 +58,7 @@ export const GET = handler('GET /api/membership-audit/turning-18', async () => {
             id: true,
             name: true,
             dateOfBirth: true,
+            ageToCome: true,
             household: { select: { id: true, name: true } },
             programParticipants: {
                 where: { program: { phase: { not: "FINISHED" } }, ...ENROLLED_PARTICIPANT },

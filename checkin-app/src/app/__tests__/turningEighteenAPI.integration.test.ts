@@ -34,6 +34,7 @@ type Row = {
     id: number;
     name: string | null;
     dateOfBirth: string | null;
+    ageToCome: 'ADULT' | 'CHILD' | null;
     household: { id: number; name: string | null } | null;
     programParticipants: { program: { id: number; name: string } }[];
     programVolunteers: { program: { id: number; name: string } }[];
@@ -236,6 +237,29 @@ describe('GET /api/membership-audit/turning-18', () => {
         expect(unknown!.dateOfBirth).toBeNull();
 
         expect(rows.map(p => p.id)).not.toContain(declaredAdultId);
+    });
+
+    it('sends the recorded age group of people whose exact age is to come, whatever their check or programs', async () => {
+        const owed = (name: string, ageToCome: 'ADULT' | 'CHILD', lastBackgroundCheck: Date | null = null) => fixtureClient.person.create({
+            data: { name: `${TAG} ${name}`, householdId, dateOfBirth: null, ageToCome, lastBackgroundCheck },
+        });
+        const inProgram = await owed('recorded adult in a program', 'ADULT');
+        const noProgram = await owed('recorded adult', 'ADULT');
+        const checked = await owed('recorded adult with a current check', 'ADULT', new Date());
+        const child = await owed('recorded child', 'CHILD');
+        await prisma.programVolunteer.create({ data: { programId, personId: inProgram.id } });
+
+        const rows = (await (await get()).json()).Person as Row[];
+        const sent = (id: number) => {
+            const row = rows.find(p => p.id === id)!;
+            expect(row).not.toHaveProperty('isDeclaredAdult');
+            expect(row).not.toHaveProperty('lastBackgroundCheck');
+            return { dateOfBirth: row.dateOfBirth, ageToCome: row.ageToCome, volunteers: row.programVolunteers.map(pv => pv.program.id) };
+        };
+        expect(sent(inProgram.id)).toEqual({ dateOfBirth: null, ageToCome: 'ADULT', volunteers: [programId] });
+        expect(sent(noProgram.id)).toEqual({ dateOfBirth: null, ageToCome: 'ADULT', volunteers: [] });
+        expect(sent(checked.id)).toEqual({ dateOfBirth: null, ageToCome: 'ADULT', volunteers: [] });
+        expect(sent(child.id)).toEqual({ dateOfBirth: null, ageToCome: 'CHILD', volunteers: [] });
     });
 
     it('forbids a non-board caller', async () => {

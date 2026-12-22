@@ -7,6 +7,7 @@ import { LoadError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { calculateAge, formatDateOnly } from "@/lib/time";
+import { isKnownAdult, type AgeFacts } from "@/lib/programAge";
 import { memberYearStarts } from "@/lib/programYear";
 import { useOrgTime } from "@/components/TimezoneProvider";
 
@@ -15,6 +16,7 @@ type PersonRow = {
   id: number;
   name: string | null;
   dateOfBirth: string | null;
+  ageToCome: AgeFacts["ageToCome"];
   household: { id: number; name: string | null } | null;
   programParticipants: { program: ProgramRef }[];
   programVolunteers: { program: ProgramRef }[];
@@ -81,16 +83,18 @@ export default function TurningEighteenPage() {
   }
 
   const { current, next } = memberYearStarts(new Date(boundary), today());
-  // A null dateOfBirth here means age unknown, not age 26+ — the endpoint only
-  // sends those without the 25+ declaration. They can't be placed in the table.
-  const unknownDob = (data.Person ?? []).filter((p) => !p.dateOfBirth);
-  const dated = (data.Person ?? []).filter((p) => p.dateOfBirth);
-  const rows = dated
+  // A null dateOfBirth here never means age 26+: the endpoint only sends those
+  // without the 25+ declaration. Unless recorded as an adult, they could be turning 18.
+  const couldBeTurning18 = (p: PersonRow) => !p.dateOfBirth && !isKnownAdult(p, today());
+  const unknownAge = (data.Person ?? []).filter(couldBeTurning18);
+  const listed = (data.Person ?? []).filter((p) => !couldBeTurning18(p));
+  const rows = listed
     .map((p) => ({
       ...p,
       programs: programsOf(p),
-      ageAtCurrent: calculateAge(p.dateOfBirth!, current),
-      ageAtNext: calculateAge(p.dateOfBirth!, next),
+      ages: p.dateOfBirth
+        ? { atCurrent: calculateAge(p.dateOfBirth, current), atNext: calculateAge(p.dateOfBirth, next) }
+        : null,
     }))
     .filter((r) => !inProgramOnly || r.programs.length > 0);
 
@@ -105,22 +109,23 @@ export default function TurningEighteenPage() {
         </Text>
         <Text c="dimmed" mt="xs">
           Effectively an 18&ndash;25 list: a birthdate is dropped once someone turns 26, so
-          nobody older has an age to judge. Their absence is not a signal.
+          nobody older has an age to judge. Their absence is not a signal. Someone recorded as
+          an adult whose exact age is to come is listed without an age.
         </Text>
       </Card>
 
-      {unknownDob.length > 0 && (
+      {unknownAge.length > 0 && (
         <Alert color="yellow" variant="light" title="Ages we cannot judge">
           <Text size="sm">
-            {unknownDob.length === 1
+            {unknownAge.length === 1
               ? "1 household member has no date of birth on file and is"
-              : `${unknownDob.length} household members have no date of birth on file and are`}{" "}
+              : `${unknownAge.length} household members have no date of birth on file and are`}{" "}
             not marked 25 or over, so their age is unknown. They are missing from the table
             below and could be turning 18. The Board can&apos;t add a birthdate: ask a lead of their
             household to add it, or the person themselves if the household has no lead.
           </Text>
           <List size="sm" mt="xs" aria-label="People whose age is unknown">
-            {unknownDob.map((p) => (
+            {unknownAge.map((p) => (
               <List.Item key={p.id}>
                 <b>{personName(p)}</b>, {householdName(p)}
               </List.Item>
@@ -152,8 +157,8 @@ export default function TurningEighteenPage() {
       {rows.length === 0 ? (
         <Card withBorder radius="md" padding="xl" ta="center">
           <Text c="dimmed">
-            {inProgramOnly && dated.length > 0
-              ? "Nobody with a birthdate on this list is in a program."
+            {inProgramOnly && listed.length > 0
+              ? "Nobody in this table is in a program."
               : "Nobody with a birthdate on file turns 18 by the next Membership Year."}
           </Text>
         </Card>
@@ -175,20 +180,26 @@ export default function TurningEighteenPage() {
                 <Table.Tr key={r.id}>
                   <Table.Td fw={600}>{personName(r)}</Table.Td>
                   <Table.Td>{householdName(r)}</Table.Td>
-                  <Table.Td>{formatDateOnly(r.dateOfBirth)}</Table.Td>
-                  <Table.Td>
-                    {r.ageAtCurrent >= 18 ? (
-                      r.ageAtCurrent
-                    ) : (
-                      <Text span c="dimmed">{r.ageAtCurrent}</Text>
-                    )}
-                  </Table.Td>
-                  <Table.Td>
-                    <Group gap={6} wrap="nowrap">
-                      {r.ageAtNext}
-                      {r.ageAtCurrent < 18 && <Badge color="orange" variant="light">Turns 18</Badge>}
-                    </Group>
-                  </Table.Td>
+                  {r.ages ? (
+                    <>
+                      <Table.Td>{formatDateOnly(r.dateOfBirth)}</Table.Td>
+                      <Table.Td>
+                        {r.ages.atCurrent >= 18 ? (
+                          r.ages.atCurrent
+                        ) : (
+                          <Text span c="dimmed">{r.ages.atCurrent}</Text>
+                        )}
+                      </Table.Td>
+                      <Table.Td>
+                        <Group gap={6} wrap="nowrap">
+                          {r.ages.atNext}
+                          {r.ages.atCurrent < 18 && <Badge color="orange" variant="light">Turns 18</Badge>}
+                        </Group>
+                      </Table.Td>
+                    </>
+                  ) : (
+                    <Table.Td colSpan={3}>Adult, exact age to come</Table.Td>
+                  )}
                   <Table.Td>
                     {r.programs.length > 0 ? (
                       <Group gap={6}>

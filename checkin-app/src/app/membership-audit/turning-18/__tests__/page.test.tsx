@@ -11,6 +11,7 @@ const person = (id: number, name: string, over: object = {}) => ({
   id,
   name,
   dateOfBirth: "2008-03-01",
+  ageToCome: null,
   household: { id: 3, name: "Young" },
   programParticipants: [],
   programVolunteers: [],
@@ -80,6 +81,32 @@ describe("membership-audit/turning-18 page", () => {
 
     const list = screen.getByRole("list", { name: "People whose age is unknown" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Una Known, Known", "Uri Known, Household #6"]);
+  });
+
+  it("keeps a recorded adult in the table with their mark, under the same program rule", async () => {
+    const recordedAdult = { dateOfBirth: null, ageToCome: "ADULT" };
+    await renderPeople(
+      person(1, "Ana Adult", { ...recordedAdult, programVolunteers: [{ program: robotics }] }),
+      person(2, "Abe Adult", recordedAdult),
+    );
+    expect(screen.queryByText("Ages we cannot judge")).not.toBeInTheDocument();
+    for (const [name, programs] of [["Ana Adult", "Robotics (volunteer)"], ["Abe Adult", "Not in a program"]]) {
+      expect(rowOf(name).getByText("Adult, exact age to come")).toBeInTheDocument();
+      expect(rowOf(name).getByText(programs)).toBeInTheDocument();
+      expect(rowOf(name).queryByText("Turns 18")).not.toBeInTheDocument();
+    }
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Hide those not in a program" }));
+    expect(screen.getByText("Ana Adult")).toBeInTheDocument();
+    expect(screen.queryByText("Abe Adult")).not.toBeInTheDocument();
+  });
+
+  it("lists a recorded child among the unknown ages, not in the table", async () => {
+    await renderPeople(person(1, "Cal Child", { dateOfBirth: null, ageToCome: "CHILD" }));
+    const list = screen.getByRole("list", { name: "People whose age is unknown" });
+    expect(within(list).getByText("Cal Child")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText("Adult, exact age to come")).not.toBeInTheDocument();
   });
 
   it("shows no unknown-age note when every age is known", async () => {
