@@ -64,6 +64,9 @@ describe('nightly cron transactions', () => {
         for (const { options } of [...sweep, ...checkout, ...purge]) {
             expect(options).toEqual(EXPLICIT);
         }
+        // The purge's only parameter is the organization's day, as text.
+        const [, ...params] = purge[0].tx.$queryRaw.mock.calls[0];
+        expect(params).toEqual(['2026-01-01']);
     });
 });
 

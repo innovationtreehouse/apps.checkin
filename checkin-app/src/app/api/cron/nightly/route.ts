@@ -196,13 +196,15 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         // age-gated program can target anyone over 25 (MAX_PROGRAM_AGE), so a DoB for
         // a 26+ person is dead weight on our most-sensitive field. Strip it and set the
         // declared-adult flag so age gates / search / UI still see them as an adult.
-        // Runs nightly to catch members as they age in. Raw SQL so age is judged in the DB.
+        // Runs nightly to catch members as they age in. Raw SQL so age is judged in the DB,
+        // as of the organization's day, sent as text so the session's zone cannot shift it.
+        const today = (await orgToday(now)).toISOString().slice(0, 10);
         const purgedPeople = await prisma.$transaction(async (tx) => {
             const purged = await tx.$queryRaw<{ id: number }[]>`
                 UPDATE "Person"
                 SET "dateOfBirth" = NULL, "isDeclaredAdult" = true
                 WHERE "dateOfBirth" IS NOT NULL
-                  AND "dateOfBirth" <= (CURRENT_DATE - INTERVAL '26 years')
+                  AND "dateOfBirth" <= (${today}::date - INTERVAL '26 years')
                 RETURNING "id"`;
             // The row records that a date of birth was removed, never the date
             // itself: retention forbids keeping it past 25, and an audit row
