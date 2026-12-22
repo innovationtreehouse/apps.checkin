@@ -259,6 +259,8 @@ describe("QuickBooksClient", () => {
   it.each([
     ["billsByIds", "Bill"],
     ["purchasesByIds", "Purchase"],
+    ["depositsByIds", "Deposit"],
+    ["journalEntriesByIds", "JournalEntry"],
   ] as const)("%s looks %s rows up by escaped id", async (method, entity) => {
     const client = new QuickBooksClient(tokens, sandbox);
     respond(entity, [{ Id: "7", TxnDate: "2025-04-01", TotalAmt: 5 }]);
