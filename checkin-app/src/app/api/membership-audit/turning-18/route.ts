@@ -7,6 +7,8 @@ import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 
 export const dynamic = "force-dynamic";
 
+const UNFINISHED = { phase: { not: "FINISHED" as const } };
+
 /**
  * Board-only, read-only roster of the org's non-lead household members who are 18
  * or older as of a member-year start — the current one and the next, so the board
@@ -14,13 +16,14 @@ export const dynamic = "force-dynamic";
  * boundary. Age is judged as-of each boundary, never as-of today.
  *
  * Household leads are excluded: this is the "child of the signer turns 18" list,
- * and a lead is the signer. Program enrollment rides along per row rather than
- * scoping the query — students in non-member households belong on the roster too,
- * and the view differentiates them instead of dropping them.
+ * and a lead is the signer. The unfinished programs a person has a place in,
+ * volunteers on or leads ride along per row rather than scoping the query —
+ * students in non-member households belong on the roster too, and the view
+ * differentiates them instead of dropping them.
  *
  * People with no DOB and no 25+ declaration ride along with a null dateOfBirth:
- * their age is unknown, so the page counts them as a hygiene note instead of
- * placing them in the table.
+ * their age is unknown, so the page names them in a note instead of placing them
+ * in the table.
  *
  * Ships the classified INPUTS (dateOfBirth + the year boundary) and lets the page
  * derive both as-of ages: the stripper drops ad-hoc computed fields, so an
@@ -55,9 +58,14 @@ export const GET = handler('GET /api/membership-audit/turning-18', async () => {
             dateOfBirth: true,
             household: { select: { id: true, name: true } },
             programParticipants: {
-                where: { program: { phase: { not: "FINISHED" } }, ...ENROLLED_PARTICIPANT },
+                where: { program: UNFINISHED, ...ENROLLED_PARTICIPANT },
                 select: { program: { select: { id: true, name: true } } },
             },
+            programVolunteers: {
+                where: { program: UNFINISHED },
+                select: { program: { select: { id: true, name: true } } },
+            },
+            programsLed: { where: UNFINISHED, select: { id: true, name: true } },
         },
         orderBy: { name: "asc" },
     });

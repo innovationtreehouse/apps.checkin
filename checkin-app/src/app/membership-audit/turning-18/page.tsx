@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Alert, Anchor, Badge, Card, Checkbox, Group, Stack, Table, Text } from "@mantine/core";
+import { Alert, Anchor, Badge, Card, Checkbox, Group, List, Stack, Table, Text } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
 import { PageLoader } from "@/components/ui/PageLoader";
@@ -17,11 +17,36 @@ type PersonRow = {
   dateOfBirth: string | null;
   household: { id: number; name: string | null } | null;
   programParticipants: { program: ProgramRef }[];
+  programVolunteers: { program: ProgramRef }[];
+  programsLed: ProgramRef[];
 };
 type Payload = {
   BoardSettings: { orgMembershipYearBoundary: string | null } | null;
   Person: PersonRow[];
 };
+
+const personName = (p: PersonRow) => p.name || `Person #${p.id}`;
+const householdName = (p: PersonRow) => p.household?.name || `Household #${p.household?.id ?? "?"}`;
+
+/**
+ * Each program the person is in, once, labeled with their parts in it. A place
+ * alone needs no label.
+ */
+function programsOf(p: PersonRow): { id: number; label: string }[] {
+  const programs = new Map<number, { name: string; parts: string[] }>();
+  const add = (program: ProgramRef, part: string) => {
+    const entry = programs.get(program.id) ?? { name: program.name, parts: [] };
+    entry.parts.push(part);
+    programs.set(program.id, entry);
+  };
+  p.programParticipants.forEach((pp) => add(pp.program, "participant"));
+  p.programsLed.forEach((program) => add(program, "leader"));
+  p.programVolunteers.forEach((pv) => add(pv.program, "volunteer"));
+  return [...programs].map(([id, { name, parts }]) => {
+    const label = parts.join(", ");
+    return { id, label: label === "participant" ? name : `${name} (${label})` };
+  });
+}
 
 /**
  * Membership Audit view: non-lead household members who are 18+ as of the current
@@ -33,7 +58,7 @@ type Payload = {
  */
 export default function TurningEighteenPage() {
   const { data, error, reload } = useLoad<Payload>("/api/membership-audit/turning-18");
-  const [enrolledOnly, setEnrolledOnly] = useState(false);
+  const [inProgramOnly, setInProgramOnly] = useState(false);
   const { today } = useOrgTime();
 
   if (error) return <LoadError what="the roster" message={error} onRetry={reload} />;
@@ -54,15 +79,16 @@ export default function TurningEighteenPage() {
   const { current, next } = memberYearStarts(new Date(boundary), today());
   // A null dateOfBirth here means age unknown, not age 26+ — the endpoint only
   // sends those without the 25+ declaration. They can't be placed in the table.
-  const unknownDobCount = (data.Person ?? []).filter((p) => !p.dateOfBirth).length;
+  const unknownDob = (data.Person ?? []).filter((p) => !p.dateOfBirth);
   const dated = (data.Person ?? []).filter((p) => p.dateOfBirth);
   const rows = dated
-    .filter((p) => !enrolledOnly || p.programParticipants.length > 0)
     .map((p) => ({
       ...p,
+      programs: programsOf(p),
       ageAtCurrent: calculateAge(p.dateOfBirth!, current),
       ageAtNext: calculateAge(p.dateOfBirth!, next),
-    }));
+    }))
+    .filter((r) => !inProgramOnly || r.programs.length > 0);
 
   return (
     <Stack>
@@ -79,16 +105,23 @@ export default function TurningEighteenPage() {
         </Text>
       </Card>
 
-      {unknownDobCount > 0 && (
+      {unknownDob.length > 0 && (
         <Alert color="yellow" variant="light" title="Ages we cannot judge">
           <Text size="sm">
-            {unknownDobCount === 1
+            {unknownDob.length === 1
               ? "1 household member has no date of birth on file and is"
-              : `${unknownDobCount} household members have no date of birth on file and are`}{" "}
+              : `${unknownDob.length} household members have no date of birth on file and are`}{" "}
             not marked 25 or over, so their age is unknown. They are missing from the table
             below and could be turning 18. The Board can&apos;t add a birthdate: ask a lead of their
             household to add it, or the person themselves if the household has no lead.
           </Text>
+          <List size="sm" mt="xs" aria-label="People whose age is unknown">
+            {unknownDob.map((p) => (
+              <List.Item key={p.id}>
+                <b>{personName(p)}</b>, {householdName(p)}
+              </List.Item>
+            ))}
+          </List>
         </Alert>
       )}
 
@@ -108,15 +141,15 @@ export default function TurningEighteenPage() {
 
       <Checkbox
         label="Hide those not in a program"
-        checked={enrolledOnly}
-        onChange={(e) => setEnrolledOnly(e.currentTarget.checked)}
+        checked={inProgramOnly}
+        onChange={(e) => setInProgramOnly(e.currentTarget.checked)}
       />
 
       {rows.length === 0 ? (
         <Card withBorder radius="md" padding="xl" ta="center">
           <Text c="dimmed">
-            {enrolledOnly && dated.length > 0
-              ? "Nobody on this list is enrolled in a program."
+            {inProgramOnly && dated.length > 0
+              ? "Nobody with a birthdate on this list is in a program."
               : "Nobody with a birthdate on file turns 18 by the next Membership Year."}
           </Text>
         </Card>
@@ -136,8 +169,8 @@ export default function TurningEighteenPage() {
             <Table.Tbody>
               {rows.map((r) => (
                 <Table.Tr key={r.id}>
-                  <Table.Td fw={600}>{r.name || `Person #${r.id}`}</Table.Td>
-                  <Table.Td>{r.household?.name || `Household #${r.household?.id ?? "?"}`}</Table.Td>
+                  <Table.Td fw={600}>{personName(r)}</Table.Td>
+                  <Table.Td>{householdName(r)}</Table.Td>
                   <Table.Td>{formatDateOnly(r.dateOfBirth)}</Table.Td>
                   <Table.Td>
                     {r.ageAtCurrent >= 18 ? (
@@ -153,10 +186,10 @@ export default function TurningEighteenPage() {
                     </Group>
                   </Table.Td>
                   <Table.Td>
-                    {r.programParticipants.length > 0 ? (
+                    {r.programs.length > 0 ? (
                       <Group gap={6}>
-                        {r.programParticipants.map((pp) => (
-                          <Badge key={pp.program.id} variant="light">{pp.program.name}</Badge>
+                        {r.programs.map((program) => (
+                          <Badge key={program.id} variant="light">{program.label}</Badge>
                         ))}
                       </Group>
                     ) : (
