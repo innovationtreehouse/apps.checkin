@@ -6,6 +6,15 @@ import prisma from '@/lib/prisma';
 import { resolveHouseholdRecipients } from '@/lib/emailRecipients';
 import { emailListDecision, enqueueToEach } from '@/lib/emailOutbox';
 
+jest.mock('@/lib/prisma', () => ({
+    __esModule: true,
+    default: {
+        programParticipant: { findMany: jest.fn() },
+        emailOutbox: { findFirst: jest.fn() },
+        cronRunLog: { create: jest.fn(), deleteMany: jest.fn(), findFirst: jest.fn() },
+        $transaction: jest.fn(),
+    },
+}));
 jest.mock('@/lib/emailRecipients', () => ({ resolveHouseholdRecipients: jest.fn() }));
 jest.mock('@/lib/emailOutbox', () => ({ retryDueEmails: jest.fn().mockResolvedValue(0), deliverOutbox: jest.fn(), emailListDecision: jest.fn(), enqueueToEach: jest.fn() }));
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
@@ -41,18 +50,18 @@ beforeEach(() => {
         if (data.success) runs.push(data);
         return data;
     });
-    prisma.cronRunLog.create = recordRun;
-    prisma.cronRunLog.deleteMany = jest.fn().mockResolvedValue({ count: 0 });
-    prisma.cronRunLog.findFirst = jest.fn().mockImplementation(async () => runs.at(-1) ?? null);
-    prisma.emailOutbox.findFirst = jest.fn().mockImplementation(async ({ where }: { where: { OR: [{ idempotencyKey: { startsWith: string } }] } }) => {
+    (prisma.cronRunLog.create as jest.Mock).mockImplementation(recordRun);
+    (prisma.cronRunLog.deleteMany as jest.Mock).mockResolvedValue({ count: 0 });
+    (prisma.cronRunLog.findFirst as jest.Mock).mockImplementation(async () => runs.at(-1) ?? null);
+    (prisma.emailOutbox.findFirst as jest.Mock).mockImplementation(async ({ where }: { where: { OR: [{ idempotencyKey: { startsWith: string } }] } }) => {
         const prefix = where.OR[0].idempotencyKey.startsWith;
         return written.some((key) => `${key}:`.startsWith(prefix)) ? { id: 1 } : null;
     });
-    prisma.$transaction = jest.fn().mockImplementation(async (work: (tx: typeof prisma) => Promise<unknown>) => work(prisma));
+    (prisma.$transaction as jest.Mock).mockImplementation(async (work: (tx: typeof prisma) => Promise<unknown>) => work(prisma));
 });
 afterEach(() => jest.useRealTimers());
 
-const place = (row: ReturnType<typeof pending>) => { prisma.programParticipant.findMany = jest.fn().mockResolvedValue([row]); };
+const place = (row: ReturnType<typeof pending>) => { (prisma.programParticipant.findMany as jest.Mock).mockResolvedValue([row]); };
 
 /** Runs the job at `at` and returns the days of the warnings it wrote. */
 async function runAt(at: string): Promise<string[]> {
@@ -67,7 +76,7 @@ async function runAt(at: string): Promise<string[]> {
 const approaching = () => (emailListDecision as jest.Mock).mock.calls.map((call) => call[2].approachingList);
 
 it("counts a warning that could not be written in the run's `failed`, and the next run sends it", async () => {
-    prisma.programParticipant.findMany = jest.fn().mockResolvedValue([pending(1, '2026-10-01T10:00:00Z'), pending(2, '2026-10-01T10:00:00Z')]);
+    (prisma.programParticipant.findMany as jest.Mock).mockResolvedValue([pending(1, '2026-10-01T10:00:00Z'), pending(2, '2026-10-01T10:00:00Z')]);
     (resolveHouseholdRecipients as jest.Mock).mockRejectedValueOnce(new Error('db down'));
 
     expect(await runAt('2026-10-02T11:00:00Z')).toEqual(['day1']);
