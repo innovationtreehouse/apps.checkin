@@ -4,8 +4,8 @@
  * mock: an auto upload stops for its uploader to confirm, then finalizes and shows in "My
  * receipts"; an owed receipt reads "not yet
  * paid" and stays when completed ones are hidden. Real HTTP against the running dev server and
- * the empty receipt DB (docker-compose.flow.yml). The S1 push into workflow-mapping is
- * covered by receipt-pipeline.flow.test.ts.
+ * the receipt DB, which the seed fills only with held mail (docker-compose.flow.yml). The S1
+ * push into workflow-mapping is covered by receipt-pipeline.flow.test.ts.
  */
 import { api, BASE, loginAs, orgToday, readReceipt, untilRead, type Session } from "./helpers";
 

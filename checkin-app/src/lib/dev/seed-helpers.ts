@@ -495,6 +495,34 @@ export type SeedProgram = {
     events: number[];
 };
 
+/** The persona the receipt mail flow test assigns held mail to, and whose deferred mail it releases. */
+export const RECEIPT_MAIL_SUBMITTER = "receipt.mail.submitter@example.com";
+
+/**
+ * A receipt submitter with a linked sign-in, for the local seed only. Finance can assign mail only
+ * to a person whose sign-in is verified (an Account row), and persona-mint sign-in links none, so
+ * this persona carries one with a made-up provider and no tokens. Idempotent.
+ */
+export async function seedReceiptMailSubmitter(prisma: Db): Promise<void> {
+    const person = await seedLead(prisma, (tx) => tx.person.upsert({
+            where: { email: RECEIPT_MAIL_SUBMITTER },
+            update: { name: "Receipt Mail Submitter", isDeclaredAdult: true },
+            create: {
+                email: RECEIPT_MAIL_SUBMITTER,
+                name: "Receipt Mail Submitter",
+                isDeclaredAdult: true,
+                household: { create: { name: "Receipt Mail Submitter Household" } },
+            },
+    }));
+    await seedRole(prisma, person.id, "isInventoryManager");
+    await seedEmergencyContact(prisma, person.householdId);
+    await prisma.account.upsert({
+        where: { provider_providerAccountId: { provider: "dev-seed", providerAccountId: "seed-receipt-mail-submitter" } },
+        update: { userId: person.id },
+        create: { userId: person.id, type: "oauth", provider: "dev-seed", providerAccountId: "seed-receipt-mail-submitter" },
+    });
+}
+
 /** Days from `today` to two weeks into the membership year after the one `today` is in. */
 export function nextYearProgramOffset(boundary: Date, today: Date): number {
     const nextYearStart = nextBoundary(boundary, dayFrom(today, 1));

@@ -9,6 +9,6 @@
     "resolveJsonModule": true,
     "isolatedModules": true
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "scripts/**/*.ts", "live/**/*.ts", "vitest.live.config.ts", "prisma.config.ts"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "scripts/**/*.ts", "live/**/*.ts", "vitest.live.config.ts", "prisma.config.ts", "prisma/seed.ts"],
   "exclude": ["node_modules", "dist", "src/generated"]
 }
