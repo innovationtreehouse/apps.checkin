@@ -77,6 +77,15 @@ describe("Emergency Contacts API — removal prohibition", () => {
         expect((await res.json()).error).toBe("Invalid email format");
     });
 
+    it("refuses a member of the household as its contact, says why, and saves none", async () => {
+        const { hhId, leadId: ownLead } = await makeHouseholdWithLead("own-member");
+        asUser(ownLead);
+        const res = await POST(postReq({ name: "Lead own-member", phone: "555-555-3000" }));
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toContain("is part of this household and can't be its emergency contact");
+        expect(await prisma.emergencyContact.count({ where: { householdId: hhId } })).toBe(0);
+    });
+
     it("blocks removing the only valid contact", async () => {
         asUser(leadId);
         const created = await (await POST(postReq({ name: "Aunt May", phone: "555-555-2000" }))).json();
