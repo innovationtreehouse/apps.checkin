@@ -94,9 +94,9 @@ function request(endpoint: string) {
     const [method, path] = endpoint.split(' ');
     return new NextRequest(`http://localhost${path.replace(/\[[^\]]+\]/g, '1')}`, { method });
 }
-const declaredAdult = ageBand({ dateOfBirth: null, isDeclaredAdult: true }, today);
-const noAgeOnFile = ageBand({ dateOfBirth: null }, today);
-const youthByBirthDate = ageBand({ dateOfBirth: new Date(Date.now() - 10 * 365 * 86_400_000) }, today);
+const declaredAdult = ageBand({ dateOfBirth: null, isDeclaredAdult: true, ageToCome: null }, today);
+const noAgeOnFile = ageBand({ dateOfBirth: null, ageToCome: null }, today);
+const youthByBirthDate = ageBand({ dateOfBirth: new Date(Date.now() - 10 * 365 * 86_400_000), ageToCome: null }, today);
 const params = { params: Promise.resolve({ id: '1', lineItemId: '1', otherId: '1' }) };
 
 beforeEach(() => mockSession.mockReset());

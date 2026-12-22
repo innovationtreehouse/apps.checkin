@@ -303,7 +303,7 @@ export async function storedTaxWaits(db: Db, expenseId: string): Promise<boolean
 export const OUTBOX_HOLD_FIELDS = {
   id: true,
   orgId: true,
-  state: true,
+  stage: true,
   submitterId: true,
   reimburseePersonId: true,
   needsReimbursement: true,
@@ -313,7 +313,7 @@ export const OUTBOX_HOLD_FIELDS = {
   everydayWithinLimits: true,
 } as const;
 
-type OutboxExpense = SignoffExpense & Pick<Expense, "state" | "backfill">;
+type OutboxExpense = SignoffExpense & Pick<Expense, "stage" | "backfill">;
 
 /** What holds one expense out of the QB outbox; nothing holds it when every field is false or empty. */
 export interface OutboxHold {
@@ -368,21 +368,21 @@ export async function outboxHeldIds(db: Db, expenses: OutboxExpense[]): Promise<
  * the QB outbox. The outbox commit settled a closed expense's Board seat and Board approval against
  * the facts of that moment, and no seat is signed or voided on it after, so neither holds it again.
  */
-export async function unsignedLines(db: Db, expense: SignoffExpense & Pick<Expense, "state">): Promise<Map<number, LineHold[]>> {
+export async function unsignedLines(db: Db, expense: SignoffExpense & Pick<Expense, "stage">): Promise<Map<number, LineHold[]>> {
   return (await unsignedLinesForExpenses(db, [expense])).get(expense.id)!;
 }
 
 /** `unsignedLines` for each of the given expenses, read together. `readOnly` is for reads, which must not freeze the Everyday check. */
 export async function unsignedLinesForExpenses(
   db: Db,
-  expenses: (SignoffExpense & Pick<Expense, "state">)[],
+  expenses: (SignoffExpense & Pick<Expense, "stage">)[],
   { readOnly = false } = {},
 ): Promise<Map<string, Map<number, LineHold[]>>> {
   const facts = await signoffFactsForExpenses(db, expenses, { readOnly });
   const out = new Map<string, Map<number, LineHold[]>>();
   for (const expense of expenses) {
     const { byLine, filled, boardApprovalNeeded: approval } = facts.get(expense.id)!;
-    const closed = expense.state === "qb_complete";
+    const closed = expense.stage === "qb_complete";
     const held = new Map<number, LineHold[]>();
     for (const [lineId, f] of byLine) {
       const missing = lineHolds(approval, f, filled.get(lineId) ?? []).filter((hold) => !closed || (hold !== "BOARD" && hold !== "BOARD_APPROVAL"));
@@ -518,7 +518,7 @@ export async function clearFrom(
     });
   }
 
-  const { state } = expense;
+  const { stage: state } = expense;
   if (reopened.length > 0 && PAST_OWNER_APPROVAL.has(state)) {
     await clearStepsAfterOwnerApproval(tx, actor, expenseId, state, reason);
     await advanceWorkflowInTx(tx, { expenseId, orgId: expense.orgId, currentState: state, event: "reopenApproval", actor, action: "state_transition", auditNotes: reason });

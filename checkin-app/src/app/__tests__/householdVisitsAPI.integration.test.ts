@@ -79,7 +79,7 @@ describe('Household Visits API Integration Tests', () => {
 
         // Every participant belongs to a household; this user's own household simply has no visits.
         const noHouseUser = await fixtureClient.person.create({
-            data: { email: 'nohouse-visits-api-test@example.com', name: 'No House User', household: { create: { name: "Test HH" } } }
+            data: { email: 'nohouse-visits-api-test@example.com', name: 'No House User', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testNoHouseId = noHouseUser.id;
 

@@ -2,13 +2,15 @@
  * @jest-environment node
  *
  * A place claimed at a $0 member price, on Postgres: active at once, its seat
- * taken off sale with the claim and put back when the Board removes the place.
+ * taken off sale with the claim and put back when the Board or a lead of the
+ * household ends the place.
  * The stock push is mocked so each seat change is visible.
  */
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { adjustProgramInventory } from '@/lib/shopify/stock';
 import { enrollParticipant, exitParticipant, type EnrollmentActor } from '@/lib/programs/participantEnrollment';
+import { zeroPricePlacesFor } from '@/lib/programs/memberPrice';
 import { confirmReservation } from '@/lib/programs/reservations';
 import { ProgramCapacityError } from '@/lib/program/capacity';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
@@ -67,7 +69,7 @@ describe('a place at a $0 member price', () => {
         // No year boundary, so an active membership covers the program.
         await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: { orgMembershipYearBoundary: null, programStoreClosedAt: null } });
         const board = await fixtureClient.person.create({
-            data: { name: 'Free Place Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `board ${TAG}` } } },
+            data: { name: 'Free Place Board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `board ${TAG}` } } },
         });
         boardId = board.id;
         householdIds.push(board.householdId);
@@ -110,6 +112,71 @@ describe('a place at a $0 member price', () => {
         expect(await exit()).toEqual({});
         await exit();
         expect(deltas()).toEqual([-1, 1]);
+    });
+
+    describe('ended by the family', () => {
+        const PAID = { refused: { status: 403, error: 'This child has paid; ask the board to withdraw them.' } };
+        const leave = (personId: number, by: number, mode?: 'withdraw' | 'remove') => exitParticipant(programId, personId, { reason: '', mode }, actor(by));
+        const claim = (kid: number) => enrollParticipant(programId, kid, plain, actor(member.lead));
+
+        it.each(['withdraw', 'remove'] as const)('its lead ends it by %s, with one audit row, and the seat returns once', async (mode) => {
+            const [kid] = member.kids;
+            await claim(kid);
+            expect(await zeroPricePlacesFor(programId, member.lead)).toEqual([kid]);
+            expect(await zeroPricePlacesFor(programId, nonMember.lead)).toEqual([]);
+
+            expect(await leave(kid, member.lead, mode)).toEqual({});
+            expect(await leave(kid, member.lead, mode)).toEqual({ idempotent: true });
+            expect(deltas()).toEqual([-1, 1]);
+            expect(await prisma.auditLog.count({
+                where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId, affectedEntityId: kid, action: mode === 'remove' ? 'DELETE' : 'EDIT' },
+            })).toBe(1);
+            expect(await zeroPricePlacesFor(programId, member.lead)).toEqual([]);
+        });
+
+        it('its lead ends it after the member price has gone up', async () => {
+            const [kid] = member.kids;
+            await claim(kid);
+            await prisma.program.update({ where: { id: programId }, data: { orgMemberPriceCents: 4000 } });
+            try {
+                expect(await zeroPricePlacesFor(programId, member.lead)).toEqual([kid]);
+                expect(await leave(kid, member.lead)).toEqual({});
+                // Taken again at the new price, it is owed and no longer a $0 place.
+                await claim(kid);
+                expect(await rowOf(kid)).toMatchObject({ status: 'PENDING', claimedAtZeroPrice: false });
+            } finally {
+                await prisma.program.update({ where: { id: programId }, data: { orgMemberPriceCents: 0 } });
+            }
+        });
+
+        it('refuses a lead of another household and a member who is not a lead', async () => {
+            const [kid, sibling] = member.kids;
+            await claim(kid);
+            for (const by of [nonMember.lead, sibling]) {
+                expect(await leave(kid, by)).toEqual({ refused: { status: 403, error: 'Forbidden: Not authorized to remove this participant' } });
+            }
+            expect(await rowOf(kid)).toMatchObject({ status: 'ACTIVE' });
+        });
+
+        it('refuses a place the Board comped, though its price and basis read the same', async () => {
+            const [kid] = member.kids;
+            await enrollParticipant(programId, kid, { ...plain, basis: 'COMP' }, actor(boardId, true));
+            expect(await rowOf(kid)).toMatchObject({ status: 'ACTIVE', enrollmentBasis: 'COMP', claimedAtZeroPrice: false });
+            expect(await zeroPricePlacesFor(programId, member.lead)).toEqual([]);
+            expect(await leave(kid, member.lead)).toEqual(PAID);
+        });
+
+        // A server on the previous release can leave the mark on a place that was since paid for or approved.
+        it.each([
+            ['paid by a store order', { shopifyOrderId: '987654', enrollmentBasis: null }],
+            ['paid outside the store', { enrollmentBasis: 'OUTSIDE_PAYMENT' as const }],
+            ['approved for a plan or scholarship', { wasOrgMemberAtApproval: true, enrollmentBasis: null }],
+        ])('refuses a place %s, even with a stale mark', async (_label, columns) => {
+            const [kid] = member.kids;
+            await fixtureClient.programParticipant.create({ data: { programId, personId: kid, status: 'ACTIVE', claimedAtZeroPrice: true, ...columns } });
+            expect(await zeroPricePlacesFor(programId, member.lead)).toEqual([]);
+            expect(await leave(kid, member.lead)).toEqual(PAID);
+        });
     });
 
     it('seats siblings up to capacity, then refuses the next claim without touching stock', async () => {

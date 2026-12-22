@@ -488,11 +488,6 @@ export async function resolveAccess(
                 if (u.isFinance === true || u.isBoardMember === true) return { allowed: true };
                 return { allowed: (await bucketsApprovedBy(u.id)).length > 0 };
             }
-            case 'expense-signer':
-                return {
-                    allowed: (await resolveAccess('receipt-submitter', ctx)).allowed ||
-                        (await resolveAccess('expense-approver', ctx)).allowed,
-                };
             case 'certifier':
                 // Certifiers see the shop member roster; sysadmins and the Board always may too.
                 return { allowed: isCertifier(auth) || isSysAdminOrBoard };

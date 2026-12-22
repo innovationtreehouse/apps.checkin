@@ -2,10 +2,12 @@
 
 import { useState, useCallback } from 'react';
 import { Alert, Box, Button, Card, Checkbox, Divider, Group, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
+import { modals } from '@mantine/modals';
 import { errorMessage, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { shallowEqual } from '@/components/UnsavedChangesProvider';
 import { useSeedForm } from '@/hooks/useSeedForm';
 import { api } from '@/lib/api';
+import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { EntityPicker } from '@/components/admin/EntityPicker';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { membershipYearLabel } from '@/lib/programYear';
@@ -41,8 +43,9 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   const [publiclyVisible, setPubliclyVisible] = useState(false);
   const [announceOnOpen, setAnnounceOnOpen] = useState(false);
   const [leadMentorIdInput, setLeadMentorIdInput] = useState("");
-  const [orgMemberPrice, setOrgMemberPrice] = useState("");
-  const [nonOrgMemberPrice, setNonOrgMemberPrice] = useState("");
+  // Read-only here, so they follow the program even while the form has unsaved edits.
+  const orgMemberPrice = program.orgMemberPriceCents !== null ? String(program.orgMemberPriceCents / 100) : "";
+  const nonOrgMemberPrice = program.nonOrgMemberPriceCents !== null ? String(program.nonOrgMemberPriceCents / 100) : "";
 
   // EntityPicker owns the transient query/results/loading; we keep only the selected id + its display label.
   const [mentorSearch, setMentorSearch] = useState("");
@@ -84,8 +87,6 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
     setAnnounceOnOpen(form.announceOnOpen);
     setLeadMentorIdInput(form.leadMentorIdInput);
     setSeededGeneral(form);
-    setOrgMemberPrice(data.orgMemberPriceCents !== null ? String(data.orgMemberPriceCents / 100) : "");
-    setNonOrgMemberPrice(data.nonOrgMemberPriceCents !== null ? String(data.nonOrgMemberPriceCents / 100) : "");
     setMentorSearch(data.leadMentor ? mentorLabel(data.leadMentor.name, data.leadMentor.email) : "");
     setIsEditingMentor(false);
   });
@@ -93,8 +94,8 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   // Lead-mentor picker searches adult members, judged for this program's membership year.
   const programYear = program.appliesToYear;
   const searchAdults = useCallback((query: string): Promise<ParticipantOption[]> =>
-    api<{ people?: ParticipantOption[] }>(`/api/people/search?q=${encodeURIComponent(query)}&filter=adults${programYear ? `&year=${programYear}` : ''}`)
-      .then((data) => data.people ?? [], () => []), [programYear]);
+    api<{ people?: ParticipantOption[] }>(peoplePickerUrl(query, { filter: 'adults', ...(programYear ? { year: String(programYear) } : {}) }))
+      .then((data) => data.people ?? []), [programYear]);
 
   const canStateYear = isBoardMember;
   const { boundary } = yearBoundary;
@@ -106,14 +107,30 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   const candidateYear = yearChoice ?? statedYear;
   const effectiveYear = candidateYear != null && years.includes(candidateYear) ? candidateYear : null;
 
-  const handleSaveGeneral = async (e: React.FormEvent) => {
+  const statesYear = canStateYear && crossing;
+
+  const handleSaveGeneral = (e: React.FormEvent) => {
     e.preventDefault();
-    const statesYear = canStateYear && crossing;
     const paidPlaces = program.participants.filter((p) => p.status === 'ACTIVE').length;
-    if (statesYear && statedYear != null && effectiveYear != null && effectiveYear !== statedYear && paidPlaces > 0
-      && !window.confirm(`${paidPlaces} paid place${paidPlaces === 1 ? ' was' : 's were'} priced against ${membershipYearLabel(statedYear)}. Changing the membership year to ${membershipYearLabel(effectiveYear)} does not reprice them; the Board settles any difference with those families. Save anyway?`)) {
+    if (statesYear && statedYear != null && effectiveYear != null && effectiveYear !== statedYear && paidPlaces > 0) {
+      modals.openConfirmModal({
+        title: "Change this program's membership year?",
+        children: (
+          <Text size="sm">
+            {paidPlaces} paid place{paidPlaces === 1 ? ' was' : 's were'} priced against {membershipYearLabel(statedYear)}.
+            Changing the membership year to {membershipYearLabel(effectiveYear)} does not reprice them; the Board settles
+            any difference with those families.
+          </Text>
+        ),
+        labels: { confirm: "Save anyway", cancel: "Cancel" },
+        onConfirm: () => void saveGeneral(),
+      });
       return;
     }
+    void saveGeneral();
+  };
+
+  const saveGeneral = async () => {
     setSaving(true);
     try {
       const saved = await api<{ warning?: string; notice?: string }>(`/api/programs/${programId}`, {
@@ -199,6 +216,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
                     selectedId={leadMentorIdInput || null}
                     selectedLabel={mentorSearch}
                     search={searchAdults}
+                    limit={PEOPLE_PICKER_LIMIT}
                     getOptionLabel={(p) => p.name || 'Unnamed'}
                     getOptionDescription={(p) => p.email}
                     getOptionDisabledReason={(p) => p.id === program.leadMentorId ? null : p.leaderIneligibility ?? null}

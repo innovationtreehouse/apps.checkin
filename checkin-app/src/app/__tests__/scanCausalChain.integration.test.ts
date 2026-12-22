@@ -44,11 +44,11 @@ describe('Scan causal chain — last isKeyholder closes facility', () => {
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
         isKeyholder = await fixtureClient.person.create({
-            data: { name: 'Causal Key', email: `key-${TAG}@example.com`, isKeyholder: true, household: { create: { name: "Test HH" } } },
+            data: { name: 'Causal Key', email: `key-${TAG}@example.com`, isKeyholder: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         householdIds.push(isKeyholder.householdId);
         normal = await fixtureClient.person.create({
-            data: { name: 'Causal Normal', email: `normal-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: 'Causal Normal', email: `normal-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         householdIds.push(normal.householdId);
     });

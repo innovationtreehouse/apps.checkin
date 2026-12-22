@@ -29,7 +29,7 @@ describe('tool names are unique and never blank', () => {
 
     beforeAll(async () => {
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: TAG } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         boardId = board.id;
         householdId = board.householdId;

@@ -143,3 +143,32 @@ describe('PUT /api/settings/email — the org EIN', () => {
         expect(upsert).not.toHaveBeenCalled();
     });
 });
+
+describe('PUT /api/settings/email — the organization name for donor letters', () => {
+    it('saves it as one trimmed line and records the edit', async () => {
+        const res = await put({ donorLetterOrgName: '  Example \n Makerspace  ' });
+        expect(res.status).toBe(200);
+        const written = { donorLetterOrgName: 'Example Makerspace' };
+        expect(upsert.mock.calls[0][0].update).toEqual(written);
+        expect(audit).toHaveBeenCalledWith({
+            data: expect.objectContaining({ actorId: 9, action: 'EDIT', tableName: 'BoardSettings', newData: written }),
+        });
+    });
+
+    it.each([[''], ['   '], [null]])('clears it back to unset on %p', async (value) => {
+        await put({ donorLetterOrgName: value });
+        expect(upsert.mock.calls[0][0].update).toEqual({ donorLetterOrgName: null });
+    });
+
+    it('leaves it alone when the body does not name it', async () => {
+        await put({ taxIdNumber: '12-3456789' });
+        expect(upsert.mock.calls[0][0].update).not.toHaveProperty('donorLetterOrgName');
+    });
+
+    it('accepts 120 characters, and refuses 121 writing nothing', async () => {
+        expect((await put({ donorLetterOrgName: 'x'.repeat(120) })).status).toBe(200);
+        upsert.mockClear();
+        expect((await put({ donorLetterOrgName: 'x'.repeat(121) })).status).toBe(400);
+        expect(upsert).not.toHaveBeenCalled();
+    });
+});

@@ -40,10 +40,10 @@ export const dynamic = 'force-dynamic';
 // live membership year when the household settled for it, else the one closing the
 // latest year it settled. Deriving keeps it consistent with everything else the
 // boundary drives (renewal sweep, badge years, pricing) with nothing to hand-update.
-function withFlatContact<T extends { emergencyContacts: { name: string; phone: string }[] }>(h: T) {
+function withFlatContact<T extends { emergencyContacts: { name: string; phone: string; email: string | null }[] }>(h: T) {
     const primary = h.emergencyContacts[0] ?? null;
     const { emergencyContacts: _drop, ...rest } = h;
-    return { ...rest, emergencyContactName: primary?.name ?? null, emergencyContactPhone: primary?.phone ?? null };
+    return { ...rest, emergencyContactName: primary?.name ?? null, emergencyContactPhone: primary?.phone ?? null, emergencyContactEmail: primary?.email ?? null };
 }
 
 export const GET = handler(
@@ -66,7 +66,7 @@ export const GET = handler(
                             select: {
                                 id: true, name: true, email: true, isHouseholdLead: true, lastBackgroundCheck: true,
                                 // The Edit Info modal offers "Make lead" only to a known adult (isKnownAdult).
-                                dateOfBirth: true, isDeclaredAdult: true,
+                                dateOfBirth: true, isDeclaredAdult: true, ageToCome: true,
                                 // Program enrollments for the household detail view. Extra field the
                                 // Edit Info modal (same endpoint) simply ignores.
                                 programParticipants: {
@@ -80,7 +80,7 @@ export const GET = handler(
                         emergencyContacts: {
                             where: VALID_CONTACT_WHERE,
                             orderBy: [{ priority: "asc" }, { id: "asc" }],
-                            select: { name: true, phone: true },
+                            select: { name: true, phone: true, email: true },
                             take: 1,
                         },
                     }

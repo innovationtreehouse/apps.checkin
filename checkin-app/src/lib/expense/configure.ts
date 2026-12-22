@@ -92,7 +92,7 @@ export const signoff: SignoffDirectory = {
 
   async isAdult(personId) {
     const [{ isKnownAdult }, { orgToday }] = await Promise.all([import("@/lib/programAge"), import("@/lib/appSettings")]);
-    const person = await (await db()).person.findFirst({ where: { id: personId }, select: { dateOfBirth: true, isDeclaredAdult: true } });
+    const person = await (await db()).person.findFirst({ where: { id: personId }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     return person !== null && isKnownAdult(person, await orgToday());
   },
 
@@ -100,11 +100,16 @@ export const signoff: SignoffDirectory = {
     const [{ isKnownAdult }, { orgToday }] = await Promise.all([import("@/lib/programAge"), import("@/lib/appSettings")]);
     const matches = await (await db()).person.findMany({
       where: { name: { contains: query, mode: "insensitive" }, household: { archivedAt: null } },
-      select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true },
+      select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
       orderBy: [{ name: "asc" }, { id: "asc" }],
     });
     const today = await orgToday();
     return matches.filter((p) => isKnownAdult(p, today)).slice(0, limit).map(({ id, name }) => ({ personId: id, name }));
+  },
+
+  async possibleAdultsNamed(name) {
+    const { possibleAdultsNamed } = await import("@/lib/person/sameName");
+    return (await possibleAdultsNamed(await db(), name)).map(({ id, ...rest }) => ({ personId: id, ...rest }));
   },
 
   async addNonMemberAdult(name, actorId) {
@@ -234,7 +239,7 @@ async function resolvePosting(): Promise<PostingResolution> {
   if (!accountId) return { missing: `no account picked for: ${BOOKS_MAP_ROLE_LABELS.EXPENSE_PAYMENT}` };
   const client = await getQuickBooks();
   if (!client) return { missing: "a QuickBooks connection" };
-  const accountType = (await client.accounts()).find((a) => a.Id === accountId)?.AccountType;
+  const accountType = (await client.accountById(accountId))?.AccountType;
   const paymentType = paymentTypeOf(accountType);
   if (!paymentType) {
     const is = accountType ? `a ${accountType} account` : "not in QuickBooks";

@@ -1,4 +1,4 @@
-import type { PersonRoleKind } from "@/generated/prisma/client";
+import type { PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import { bgFreshThreshold } from "@/lib/membership/personBgCheck";
 import { hasKnownAge } from "@/lib/programAge";
@@ -39,6 +39,16 @@ export const ROLE_LABEL: Record<PersonRoleKind, string> = {
     KEY_VOLUNTEER: "Key Volunteer",
 };
 
+/** A program whose positions still count: it has not ended by `today`, the org's calendar day. */
+export function runningProgramWhere(today: Date) {
+    return { endAt: { gte: today } } satisfies Prisma.ProgramWhereInput;
+}
+
+/** A run whose leader still counts: neither it nor its program has ended. */
+export function runningInstanceWhere(today: Date) {
+    return { program: runningProgramWhere(today), OR: [{ endDate: null }, { endDate: { gte: today } }] } satisfies Prisma.ProgramInstanceWhereInput;
+}
+
 /** The boundary that opens membership year `year`. */
 function yearStart(boundary: Date, year: number): Date {
     return new Date(Date.UTC(year, boundary.getUTCMonth(), boundary.getUTCDate()));
@@ -69,13 +79,13 @@ export function positionCheckStanding(
  */
 export async function positionHolders(db: DbClient, boundary: Date, recheckMonths: number, today: Date): Promise<PositionHolderRow[]> {
     const liveYear = liveMembershipYear(boundary, today)!;
-    const runningProgram = { endAt: { gte: today } };
+    const runningProgram = runningProgramWhere(today);
     const [volunteers, programs, administrators, runs, buckets, treasurers, roles] = await Promise.all([
         db.programVolunteer.findMany({ where: { program: runningProgram }, select: { personId: true, isCore: true, program: { select: { name: true, appliesToYear: true } } } }),
         db.program.findMany({ where: runningProgram, select: { leadMentorId: true, name: true, appliesToYear: true } }),
         db.programAdministrator.findMany({ where: { program: runningProgram }, select: { personId: true, program: { select: { name: true, appliesToYear: true } } } }),
         db.programInstance.findMany({
-            where: { program: runningProgram, OR: [{ endDate: null }, { endDate: { gte: today } }] },
+            where: runningInstanceWhere(today),
             select: { leadMentorId: true, name: true, program: { select: { name: true, appliesToYear: true } } },
         }),
         db.budgetOwner.findMany({ where: { archivedAt: null, ownerId: { not: null } }, select: { ownerId: true, name: true } }),

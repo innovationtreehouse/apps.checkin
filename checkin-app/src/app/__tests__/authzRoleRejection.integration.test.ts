@@ -42,6 +42,7 @@ import { POST as ONBOARDING_POST } from '@/app/api/profile/onboarding/route';
 import { GET as LOCALIZATION_GET, PUT as LOCALIZATION_PUT } from '@/app/api/admin/settings/localization/route';
 import { GET as BADGES_GET } from '@/app/api/facility/badges/route';
 import { GET as FAC_VISITS_GET, PATCH as FAC_VISITS_PATCH, DELETE as FAC_VISITS_DELETE } from '@/app/api/facility/visits/route';
+import { GET as FAC_VISITS_COUNT_GET } from '@/app/api/facility/visits/count/route';
 import { POST as FAC_VISITS_INSERT_POST } from '@/app/api/facility/visits/insert/route';
 import { GET as MISSING_CONTACT_GET } from '@/app/api/membership-audit/households-missing-contact/route';
 import { GET as UNCLAIMED_GET } from '@/app/api/membership-audit/unclaimed-households/route';
@@ -187,6 +188,7 @@ describe('Protected-route role rejection', () => {
         { name: 'PATCH /api/finance-ops/payments/[id]', invoke: () => FIN_PAYMENTS_PATCH(nreq('http://localhost/api/finance-ops/payments/1', 'PATCH', {}), idCtx(1)) },
         { name: 'POST /api/finance-ops/payments/reconcile', invoke: () => FIN_PAYMENTS_RECONCILE_POST(nreq('http://localhost/api/finance-ops/payments/reconcile', 'POST', {})) },
         { name: 'GET /api/facility/visits', invoke: () => FAC_VISITS_GET(nreq('http://localhost/api/facility/visits')) },
+        { name: 'GET /api/facility/visits/count', invoke: () => FAC_VISITS_COUNT_GET(nreq('http://localhost/api/facility/visits/count')) },
         { name: 'PATCH /api/facility/visits', invoke: () => FAC_VISITS_PATCH(nreq('http://localhost/api/facility/visits', 'PATCH', {})) },
         { name: 'DELETE /api/facility/visits', invoke: () => FAC_VISITS_DELETE(nreq('http://localhost/api/facility/visits', 'DELETE', {})) },
         // Staff insert-for-others: personId comes from the body, so the role gate
@@ -295,6 +297,7 @@ describe('Protected-route role rejection', () => {
     const facilityOpsWithheldNames = [
         'GET /api/facility/badges',
         'GET /api/facility/visits',
+        'GET /api/facility/visits/count',
         'PATCH /api/facility/visits',
         'DELETE /api/facility/visits',
         'POST /api/facility/visits/insert',

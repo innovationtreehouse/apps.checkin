@@ -13,6 +13,7 @@ import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
 
@@ -39,7 +40,7 @@ describe('program lead assignment refuses self and own household', () => {
 
     const create = (leadMentorId: number) => POST(new Request('http://localhost/api/programs', {
         method: 'POST',
-        body: JSON.stringify({ name: `${TAG} program`, leadMentorId, startAt: '2026-01-01', endAt: '2026-06-30', maxParticipants: 10 }),
+        body: JSON.stringify({ name: `${TAG} program`, leadMentorId, startAt: '2026-01-01', endAt: '2026-06-30', maxParticipants: 10, free: true }),
     }) as unknown as NextRequest);
 
     const edit = (body: Record<string, unknown>) => PATCH(
@@ -51,7 +52,7 @@ describe('program lead assignment refuses self and own household', () => {
 
     beforeAll(async () => {
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isDeclaredAdult: true, household: { create: { name: TAG } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isDeclaredAdult: true, householdId: await householdWithLead(fixtureClient, { name: TAG }) },
         });
         boardId = board.id;
         householdIds.push(board.householdId);
@@ -62,7 +63,7 @@ describe('program lead assignment refuses self and own household', () => {
         housemateId = housemate.id;
 
         const outsider = await fixtureClient.person.create({
-            data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', isDeclaredAdult: true, household: { create: { name: TAG } } },
+            data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         outsiderId = outsider.id;
         householdIds.push(outsider.householdId);
@@ -81,7 +82,7 @@ describe('program lead assignment refuses self and own household', () => {
         const personIds = [boardId, housemateId, outsiderId];
         await prisma.program.deleteMany({ where: { name: { startsWith: TAG } } });
         await prisma.auditLog.deleteMany({ where: { actorId: { in: personIds } } });
-        await prisma.person.deleteMany({ where: { id: { in: personIds } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: personIds } } } } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
     });
 

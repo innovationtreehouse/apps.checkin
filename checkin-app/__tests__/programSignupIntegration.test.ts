@@ -161,6 +161,7 @@ describe('Full Program Signup Integration Flow', () => {
                 name: 'Integration Test Program',
                 startAt: '2026-01-01',
                 endAt: '2026-06-30',
+                free: false,
                 orgMemberPrice: 50,
                 nonOrgMemberPrice: 100,
                 leadMentorId: mentorId,

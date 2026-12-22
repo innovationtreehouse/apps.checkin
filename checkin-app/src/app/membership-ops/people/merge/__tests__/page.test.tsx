@@ -5,7 +5,7 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
 import { act, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
+import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
 import { notifications } from "@mantine/notifications";
 import { pinTimezone } from "@/test-helpers/tz";
 import { jsonBody } from "@/test-helpers/jsonBody";
@@ -57,6 +57,15 @@ describe("membership-ops/people/merge page", () => {
     expect(screen.getByText("Merge and delete")).toBeInTheDocument();
     // Alice scores higher (visits + googleId) so she's recommended to keep.
     expect(screen.getByRole("button", { name: "Proceed to Preview" })).toBeInTheDocument();
+  });
+
+  it("picks a search result from the keyboard", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockRoutes();
+    renderWithProviders(<MergeParticipants />);
+    fireEvent.change(screen.getAllByPlaceholderText("Search by name, email, or ID...")[0], { target: { value: "Alice" } });
+    pressFromKeyboard(await screen.findByRole("button", { name: /Alice Adams/ }));
+    expect(await screen.findByRole("button", { name: "Change" })).toBeInTheDocument();
   });
 
   it("renders multiple search results fully, not clipped to a sliver", async () => {

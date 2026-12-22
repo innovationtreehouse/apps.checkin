@@ -1,6 +1,9 @@
+type Rtl = typeof import("@/test-helpers/rtl");
+jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl").authMock());
+
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { notifications, notificationsStore } from "@mantine/notifications";
-import { renderWithProviders, mockFetchJson, resetRtl } from "@/test-helpers/rtl";
+import { renderWithProviders, mockFetchJson, resetRtl, setSession } from "@/test-helpers/rtl";
 import SystemStatusUnsyncedScansPage from "../page";
 
 beforeEach(() => resetRtl());
@@ -26,6 +29,25 @@ describe("SystemStatusUnsyncedScansPage", () => {
         const row = await screen.findByText(/Ada Lovelace, scanned .*, 40 min late/);
         expect(row).toBeInTheDocument();
         expect(screen.getByText(/queued scan arrived after the freshness window/)).toBeInTheDocument();
+    });
+
+    it.each([{ isSysadmin: true }, { isBoardMember: true }])("links %j to the person's visits on the scan's day in the organization's zone", async (role) => {
+        setSession({ id: 1, ...role });
+        // 11:30 PM on March 1 in the default zone, already March 2 in UTC.
+        mockFetchJson({ "/api/system-status/unsynced-scans": { scans: [scan({ timestamp: "2026-03-02T05:30:00.000Z" }), scan({ id: 6, person: null, scannedValue: "1234512345" })] } });
+        renderWithProviders(<SystemStatusUnsyncedScansPage />);
+
+        const link = await screen.findByRole("link", { name: "Visit History" });
+        expect(link).toHaveAttribute("href", "/facility-ops/visits?person=12&from=2026-03-01&to=2026-03-01");
+    });
+
+    it("shows a keyholder no Visit History link", async () => {
+        setSession({ id: 1, isKeyholder: true });
+        mockFetchJson({ "/api/system-status/unsynced-scans": { scans: [scan()] } });
+        renderWithProviders(<SystemStatusUnsyncedScansPage />);
+
+        expect(await screen.findByRole("button", { name: "Record visit" })).toBeInTheDocument();
+        expect(screen.queryByRole("link", { name: "Visit History" })).not.toBeInTheDocument();
     });
 
     // The fallback numbers the PERSON, not the RawBadgeLog row — two different

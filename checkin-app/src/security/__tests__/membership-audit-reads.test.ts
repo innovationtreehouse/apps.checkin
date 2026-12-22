@@ -79,9 +79,10 @@ function tierOf(model: Models, field: string): unknown {
 beforeEach(() => mockSession.mockReset());
 
 const lead = { id: 20, name: 'Lee Rivera', phone: '555-0199', email: 'lee@x.test' };
+const contact = { id: 31, name: 'Ana Rivera', isPhoneMissing: false, memberName: 'Ana Rivera' };
 
 describe.each([
-    [MISSING_CONTACT, { MissingContactHousehold: [{ id: 7, name: 'Rivera', leads: [lead] }] }],
+    [MISSING_CONTACT, { MissingContactHousehold: [{ id: 7, name: 'Rivera', leads: [lead], contacts: [contact] }] }],
     [UNCLAIMED, { UnclaimedHousehold: [{ id: 7, name: 'Rivera', members: [{ id: 20, name: 'Lee Rivera', email: 'lee@x.test' }] }] }],
 ] as const)('%s', (endpoint, bag) => {
     const rows = Object.values(bag)[0];
@@ -125,6 +126,19 @@ describe('household contact rows', () => {
             MissingContactHousehold: [{ id: 7, name: 'Rivera', line1: '1 Elm St', leads: [{ ...lead, dateOfBirth: '1980-01-01', lastBackgroundCheck: '2025-01-01' }] }],
         });
         expect(await res.json()).toEqual({ households: [{ id: 7, name: 'Rivera', leads: [lead] }] });
+    });
+
+    it("drop a contact's phone, email and conflict id, which they do not declare", async () => {
+        const { res } = await call(MISSING_CONTACT, { isBoardMember: true }, {
+            MissingContactHousehold: [{ id: 7, name: 'Rivera', leads: [], contacts: [{ ...contact, phone: '555-0101', email: 'ana@x.test', conflictParticipantId: 21 }] }],
+        });
+        expect(await res.json()).toEqual({ households: [{ id: 7, name: 'Rivera', leads: [], contacts: [contact] }] });
+    });
+
+    it("keep each contact field at its source's tier", () => {
+        expect(tierOf('MissingContactReason', 'name')).toBe(tierOf('EmergencyContact', 'name'));
+        expect(tierOf('MissingContactReason', 'isPhoneMissing')).toBe(tierOf('EmergencyContact', 'phone'));
+        expect(tierOf('MissingContactReason', 'memberName')).toBe(tierOf('EmergencyContact', 'conflictParticipantId'));
     });
 
     it('keep each field at its Person tier', () => {
@@ -219,5 +233,34 @@ describe(RENEWAL, () => {
         expect(tierOf('RenewalStatus', 'renewalDue')).toBe(tierOf('OrgMembershipProcess', 'status'));
         expect(tierOf('RenewalStatus', 'wasDue')).toBe(tierOf('RenewalStatus', 'dueDate'));
         expect(tierOf('RenewalStatus', 'notRenewing')).toBe(tierOf('OrgMembership', 'notRenewingYear'));
+    });
+});
+
+describe('program administrators and run leaders on the Students 18+ roster', () => {
+    const endpoint = 'GET /api/membership-audit/turning-18';
+    const program = { id: 3, name: 'Robotics' };
+    const person = { id: 20, name: 'Lee Rivera', programsAdministered: [{ program }], instancesLed: [{ program }] };
+    const bag = {
+        BoardSettings: { orgMembershipYearBoundary: '2000-09-01' },
+        Person: [{ ...person, email: 'lee@example.com', lastBackgroundCheck: '2025-01-01' }],
+    };
+
+    it('are declared', () => {
+        expect(getRoute(endpoint)?.returns).toEqual(expect.arrayContaining(['ProgramAdministrator', 'ProgramInstance']));
+    });
+
+    it.each([
+        ['a sysadmin', { isSysadmin: true }],
+        ['BOARD', { isBoardMember: true }],
+    ] as const)('reach %s without contact details', async (_who, claims) => {
+        const { res } = await call(endpoint, claims, bag);
+        expect(res.status).toBe(200);
+        expect((await res.json()).Person).toEqual([person]);
+    });
+
+    it('are refused to an operations volunteer without running the impl', async () => {
+        const { res, impl } = await call(endpoint, { isOperations: true }, bag);
+        expect(res.status).toBe(403);
+        expect(impl).not.toHaveBeenCalled();
     });
 });

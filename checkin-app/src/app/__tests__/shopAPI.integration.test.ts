@@ -16,6 +16,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { toolNameFields } from '@/lib/shop/toolName';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { householdWithLead } from '@/test-helpers/householdLead';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -48,7 +49,7 @@ describe('Shop API Integration Tests', () => {
         });
         // RESTRICT: delete participants before their households
         await prisma.person.deleteMany({
-            where: { id: { in: existingUserIds } }
+            where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
         });
         // Memberships belong to the household; remove them before deleting households.
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: existingHouseholdIds } });
@@ -65,13 +66,13 @@ describe('Shop API Integration Tests', () => {
 
         // Create Admin
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-shop-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-shop-api-test@example.com', name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         adminId = admin.id;
 
         // Create Board Member
         const board = await fixtureClient.person.create({
-            data: { email: 'board-shop-api-test@example.com', name: 'Board', isBoardMember: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'board-shop-api-test@example.com', name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         boardId = board.id;
 
@@ -81,7 +82,7 @@ describe('Shop API Integration Tests', () => {
                 email: 'common-shop-api-test@example.com',
                 name: 'Common',
                 // Volunteer member: the household holds an ACTIVE, isVolunteerFamily membership.
-                household: { create: { name: 'Test HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: true } } } }
+                householdId: await householdWithLead(fixtureClient, { name: 'Test HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: true } } })
             }
         });
         commonId = commonUser.id;
@@ -96,7 +97,7 @@ describe('Shop API Integration Tests', () => {
             data: {
                 email: 'certifier-shop-api-test@example.com',
                 name: 'Certifier',
-                household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
+                householdId: await householdWithLead(fixtureClient, { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } }),
                 toolStatuses: {
                     create: { toolId: mockToolId, level: 'MAY_CERTIFY_OTHERS' }
                 }
@@ -127,7 +128,7 @@ describe('Shop API Integration Tests', () => {
             });
             // RESTRICT: delete participants before their households
             await prisma.person.deleteMany({
-                where: { id: { in: existingUserIds } }
+                where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
             });
             if (householdIds.length > 0) {
                 // Memberships belong to the household; remove them before deleting households.
@@ -315,7 +316,7 @@ describe('Shop API Integration Tests', () => {
         it('should allow an admin to grant MAY_CERTIFY_OTHERS', async () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
 
-             const req = createReq('POST', { body: { personId: commonId, toolId: mockToolId, level: 'MAY_CERTIFY_OTHERS' } });
+             const req = createReq('POST', { body: { personId: commonId, toolId: mockToolId, level: 'MAY_CERTIFY_OTHERS', acknowledgeCheck: true } });
              const res = await postCerts(req) as Response;
              expect(res.status).toBe(200);
 
@@ -342,7 +343,7 @@ describe('Shop API Integration Tests', () => {
                 data: {
                     email: 'nonmember-certifier-shop-api-test@example.com',
                     name: 'Non-Member Certifier',
-                    household: { create: { name: "Test HH" } },
+                    householdId: await householdWithLead(fixtureClient, { name: "Test HH" }),
                     toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } },
                 },
             });
@@ -362,7 +363,7 @@ describe('Shop API Integration Tests', () => {
                 await prisma.toolStatus.deleteMany({ where: { toolId: tool.id } });
                 await prisma.tool.deleteMany({ where: { id: tool.id } });
                 const hhIds = [nonMemberCertifier.householdId].filter((id): id is number => id !== null);
-                await prisma.person.deleteMany({ where: { id: nonMemberCertifier.id } });
+                await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: nonMemberCertifier.id } } } } });
                 await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
             }
         });
@@ -370,12 +371,13 @@ describe('Shop API Integration Tests', () => {
         it('blocks certifying a non-member target', async () => {
             const tool = await prisma.tool.create({ data: toolNameFields('Shop Test Tool NonMemberTarget') });
             const nonMemberTarget = await fixtureClient.person.create({
-                data: { email: 'nonmember-target-shop-api-test@example.com', name: 'Non-Member Target', household: { create: { name: "Test HH" } } },
+                data: { email: 'nonmember-target-shop-api-test@example.com', name: 'Non-Member Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             const memberCertifier = await fixtureClient.person.create({
                 data: {
                     email: 'member-certifier-shop-api-test@example.com',
                     name: 'Member Certifier',
+                    isHouseholdLead: true,
                     household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
                     toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } },
                 },
@@ -419,12 +421,13 @@ describe('Shop API Integration Tests', () => {
                 data: {
                     email: 'recert-certifier-shop-api-test@example.com',
                     name: 'Recert Certifier',
+                    isHouseholdLead: true,
                     household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
                     toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } },
                 },
             });
             const target = await fixtureClient.person.create({
-                data: { email: 'recert-target-shop-api-test@example.com', name: 'Recert Target', household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } } },
+                data: { email: 'recert-target-shop-api-test@example.com', name: 'Recert Target', isHouseholdLead: true, household: { create: { name: "Test HH", orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } } },
             });
 
             try {
@@ -489,19 +492,19 @@ describe('Shop API Integration Tests', () => {
             tool = await prisma.tool.create({ data: toolNameFields('Shop Test Tool Guards') });
             const member = { orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' as const } } };
             certA = await fixtureClient.person.create({
-                data: { email: 'guard-cert-a-shop-api-test@example.com', name: 'Cert A', household: { create: { name: 'Test HH', ...member } }, toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } } },
+                data: { email: 'guard-cert-a-shop-api-test@example.com', name: 'Cert A', householdId: await householdWithLead(fixtureClient, { name: 'Test HH', ...member }), toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } } },
             });
             certB = await fixtureClient.person.create({
-                data: { email: 'guard-cert-b-shop-api-test@example.com', name: 'Cert B', household: { create: { name: 'Test HH', ...member } }, toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } } },
+                data: { email: 'guard-cert-b-shop-api-test@example.com', name: 'Cert B', isHouseholdLead: true, household: { create: { name: 'Test HH', ...member } }, toolStatuses: { create: { toolId: tool.id, level: 'MAY_CERTIFY_OTHERS' } } },
             });
             child = await fixtureClient.person.create({
                 data: { email: 'guard-child-shop-api-test@example.com', name: 'Cert A Child', householdId: certA.householdId },
             });
             outsider = await fixtureClient.person.create({
-                data: { email: 'guard-outsider-shop-api-test@example.com', name: 'Outsider', household: { create: { name: 'Test HH', ...member } } },
+                data: { email: 'guard-outsider-shop-api-test@example.com', name: 'Outsider', isHouseholdLead: true, household: { create: { name: 'Test HH', ...member } } },
             });
             boardMember = await fixtureClient.person.create({
-                data: { email: 'guard-board-shop-api-test@example.com', name: 'Guard Board', isBoardMember: true, household: { create: { name: 'Test HH', ...member } } },
+                data: { email: 'guard-board-shop-api-test@example.com', name: 'Guard Board', isBoardMember: true, householdId: await householdWithLead(fixtureClient, { name: 'Test HH', ...member }) },
             });
         });
 
@@ -513,7 +516,7 @@ describe('Shop API Integration Tests', () => {
             await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
             await prisma.toolStatus.deleteMany({ where: { toolId: tool.id } });
             await prisma.tool.deleteMany({ where: { id: tool.id } });
-            await prisma.person.deleteMany({ where: { id: { in: ids } } });
+            await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: ids } } } } } });
             await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: hhIds } });
             await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
         });

@@ -11,13 +11,17 @@ describe('positionPageHref', () => {
         expect(positionPageHref({ position: 'BUDGET_TREASURER' })).toBe('/budgets');
     });
 
+    it('links a tool certifier to the tools page', () => {
+        expect(positionPageHref({ position: 'TOOL_CERTIFIER' })).toBe('/shop-ops/manage');
+    });
+
     const roles: Position[] = ['SYSADMIN', 'BOARD', 'KEYHOLDER', 'BG_REVIEWER', 'OPERATIONS', 'INVENTORY_MANAGER', 'FINANCE', 'KEY_VOLUNTEER'];
     it.each(roles)('links the %s role to the roles page', (position) => {
         expect(positionPageHref({ position })).toBe('/membership-ops/roles');
     });
 
     it('covers every position', () => {
-        const linked = [...roles, 'PROGRAM_VOLUNTEER', 'CORE_VOLUNTEER', 'BUDGET_OWNER', 'BUDGET_TREASURER'];
+        const linked = [...roles, 'PROGRAM_VOLUNTEER', 'CORE_VOLUNTEER', 'BUDGET_OWNER', 'BUDGET_TREASURER', 'TOOL_CERTIFIER'];
         expect(linked.sort()).toEqual(Object.keys(POSITION_LABELS).sort());
     });
 

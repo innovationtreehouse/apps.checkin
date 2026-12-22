@@ -34,6 +34,7 @@ import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -95,7 +96,7 @@ async function wipe() {
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
     }
-    await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+    await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG } } } } } });
 }
 
 describe('Membership application archive API', () => {
@@ -106,8 +107,8 @@ describe('Membership application archive API', () => {
     beforeAll(async () => {
         await wipe();
         restoreBoardSettings = await setMembershipYearBoundary();
-        boardId = (await fixtureClient.person.create({ data: { name: 'board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `board HH ${TAG}` } } } })).id;
-        plainId = (await fixtureClient.person.create({ data: { name: 'plain', email: `plain-${TAG}@example.com`, household: { create: { name: `plain HH ${TAG}` } } } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `board HH ${TAG}` } } } })).id;
+        plainId = (await fixtureClient.person.create({ data: { name: 'plain', email: `plain-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `plain HH ${TAG}` }) } })).id;
     });
 
     afterAll(async () => {

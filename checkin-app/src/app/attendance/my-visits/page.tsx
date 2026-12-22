@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ActionIcon, Button, Card, Group, Table, Text, TextInput, Title } from "@mantine/core";
+import { modals } from "@mantine/modals";
 import { IconPencil, IconTrash, IconX } from "@tabler/icons-react";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { PageContainer } from "@/components/ui/PageContainer";
@@ -24,7 +25,7 @@ type Visit = {
 // deletable, no approval step — significant changes are flagged to the board
 // server-side (trust-first).
 export default function MyVisits() {
-  const { formatVisitRange } = useOrgTime();
+  const { formatVisitRange, formatDate } = useOrgTime();
   const { ready, loading: authLoading } = useRequireRole([]);
   const { data, error: loadError, reload } = useLoad<{ visits: Visit[] }>(ready ? "/api/profile/visits" : null);
   const visits = data?.visits ?? null;
@@ -63,10 +64,17 @@ export default function MyVisits() {
       }),
     }, "Visit updated.");
 
-  const remove = (v: Visit) => {
-    if (!window.confirm("Delete this visit? It will no longer count toward your hours.")) return;
-    void submit(v.id, { method: "DELETE" }, "Visit deleted.");
-  };
+  const remove = (v: Visit) => modals.openConfirmModal({
+    title: "Delete this visit?",
+    children: (
+      <Text size="sm">
+        This deletes your visit on {formatDate(v.arrivedAt)}. It will no longer count toward your hours.
+      </Text>
+    ),
+    labels: { confirm: "Delete visit", cancel: "Cancel" },
+    confirmProps: { color: "red" },
+    onConfirm: () => void submit(v.id, { method: "DELETE" }, "Visit deleted."),
+  });
 
   if (authLoading) return <PageLoader />;
   if (!ready) return null;

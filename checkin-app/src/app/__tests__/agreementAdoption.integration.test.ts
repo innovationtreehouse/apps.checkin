@@ -74,6 +74,7 @@ describe('adopting an agreement version', () => {
         const person = (name: string, data: Record<string, unknown> = {}, roles: PersonRoleKind[] = []) => fixtureClient.person.create({
             data: {
                 email: `${name}-${TAG}@example.com`, name, isBoardMember: roles.includes('BOARD'),
+                isHouseholdLead: true,
                 household: { create: { name: `${TAG} ${name}` } },
                 roles: { create: roles.map((role) => ({ role })) },
                 ...data,
@@ -341,6 +342,7 @@ describe('adopting an agreement version', () => {
         const kvaUnstampedId = (await fixtureClient.person.create({
             data: {
                 email: `kva-unstamped-${TAG}@example.com`, name: 'kva-unstamped',
+                isHouseholdLead: true,
                 household: { create: { name: `${TAG} kva-unstamped` } },
                 roles: { create: [{ role: 'KEY_VOLUNTEER' }] },
             },

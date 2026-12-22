@@ -6,10 +6,19 @@ jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), u
 
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
-import { renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
+import { ModalsProvider } from "@mantine/modals";
+import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
 import AdminTrustedAdultsPage from "../page";
 
 beforeEach(() => { resetRtl(); (notifications.show as jest.Mock).mockClear(); });
+
+const renderPage = () => renderWithProviders(<ModalsProvider><AdminTrustedAdultsPage /></ModalsProvider>);
+
+/** Presses a revoke button and returns its confirmation. */
+const askToRevoke = async (trigger: HTMLElement) => {
+  pressFromKeyboard(trigger);
+  return screen.findByRole("dialog", { name: "Revoke this trusted adult?" });
+};
 
 // Override buttons stay disabled until the previous override's reload finishes.
 const enabledButton = (name: string) =>
@@ -40,7 +49,7 @@ describe("safety/trusted-adults page", () => {
   it("loads and renders the review queue", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
 
     expect(await screen.findByText("Guardian House")).toBeInTheDocument();
     expect(screen.getByText("Gary Guardian")).toBeInTheDocument();
@@ -50,7 +59,7 @@ describe("safety/trusted-adults page", () => {
   it("shows the empty state with no pending reviews", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: [] } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
 
     expect(await screen.findByText("Nothing in the queue.")).toBeInTheDocument();
   });
@@ -62,7 +71,7 @@ describe("safety/trusted-adults page", () => {
       ...CHECKED,
       "/api/safety/trusted-adults": { trustedAdults },
     });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     fireEvent.change(screen.getByLabelText(/Shared note/), { target: { value: "May pick up Bobby." } });
@@ -82,11 +91,11 @@ describe("safety/trusted-adults page", () => {
 
   it("redirects a caller without board/sysadmin role, and shows a loader while resolving", () => {
     setSession(null, "loading");
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     expect(screen.queryByText("Trusted Adults — Board Review")).not.toBeInTheDocument();
 
     setSession({ id: 1 });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     expect(router.push).toHaveBeenCalledWith("/");
   });
 
@@ -97,7 +106,7 @@ describe("safety/trusted-adults page", () => {
       ...CHECKED,
       "/api/safety/trusted-adults": { trustedAdults },
     });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     fireEvent.click(screen.getByRole("button", { name: "Deny" }));
@@ -133,7 +142,7 @@ describe("safety/trusted-adults page", () => {
   it("shows the load failure with a retry, not an empty queue, when the load fails", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({});
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
 
     expect(await screen.findByText("Couldn't load the trusted-adult queue")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
@@ -155,7 +164,7 @@ describe("safety/trusted-adults page", () => {
       },
     ];
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: deniedThenWithdrawn } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
     expect(screen.getByText("Previously denied")).toBeInTheDocument();
     expect(screen.queryByText("Renewal")).not.toBeInTheDocument();
@@ -164,7 +173,7 @@ describe("safety/trusted-adults page", () => {
   const renderQueue = async (reviews: unknown[]) => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: [{ ...trustedAdults[0], reviews }] } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
   };
 
@@ -198,7 +207,7 @@ describe("safety/trusted-adults page", () => {
   it("shows a refused decision in the lower right, titled with the household", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     global.fetch = jest.fn(async () =>
@@ -217,7 +226,7 @@ describe("safety/trusted-adults page", () => {
   it("shows fixed text when a decision never answers, instead of nothing", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     global.fetch = jest.fn(async () => { throw new TypeError("fetch failed: ECONNRESET"); }) as unknown as typeof fetch;
@@ -234,7 +243,7 @@ describe("safety/trusted-adults page", () => {
   it("re-reads the queue when a decision finds the review has moved on", async () => {
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     const list = mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -265,7 +274,7 @@ describe("safety/trusted-adults page", () => {
     ];
     setSession({ id: 1, isBoardMember: true, householdId: 1 }); // same householdId as ta.household.id -> conflict
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: conflicted } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     expect(screen.getByText(/Already shared\./)).toBeInTheDocument();
@@ -283,7 +292,7 @@ describe("safety/trusted-adults page", () => {
       "/api/safety/trusted-adults/conflicts": { conflicts: [{ trustedAdultId: 1, conflict: true }] },
       "/api/safety/trusted-adults": { trustedAdults: spouseOfViewer },
     });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled());
@@ -299,7 +308,7 @@ describe("safety/trusted-adults page", () => {
       "/api/safety/trusted-adults/conflicts": { conflicts: [{ trustedAdultId: 1, conflict: false }] },
       "/api/safety/trusted-adults": { trustedAdults: friend },
     });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
@@ -312,7 +321,7 @@ describe("safety/trusted-adults page", () => {
       "/api/safety/trusted-adults/conflicts": { conflicts: [{ trustedAdultId: 1, conflict: false }] },
       "/api/safety/trusted-adults": { trustedAdults },
     });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     expect(screen.getByText(/Can't confirm no conflict/)).toBeInTheDocument();
@@ -325,7 +334,7 @@ describe("safety/trusted-adults page", () => {
       "/api/safety/trusted-adults/conflicts": { conflicts: [] },
       "/api/safety/trusted-adults": { trustedAdults },
     });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
@@ -339,7 +348,7 @@ describe("safety/trusted-adults page", () => {
     global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
       String(input).includes("/conflicts") ? new Response(JSON.stringify({ error: "Not allowed." }), { status: 403 }) : list(input, init),
     ) as unknown as typeof fetch;
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     expect(await screen.findByText(/the check against your household didn't load/)).toBeInTheDocument();
@@ -358,7 +367,7 @@ describe("safety/trusted-adults page", () => {
     ];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: declined } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     expect(screen.getByRole("button", { name: "Reset" })).toBeInTheDocument();
@@ -378,7 +387,7 @@ describe("safety/trusted-adults page", () => {
       ...CHECKED,
       "/api/safety/trusted-adults": { trustedAdults: decided },
     });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
@@ -404,7 +413,8 @@ describe("safety/trusted-adults page", () => {
       ),
     );
 
-    fireEvent.click(await enabledButton("Revoke"));
+    const revokeDialog = await askToRevoke(await enabledButton("Revoke"));
+    fireEvent.click(within(revokeDialog).getByRole("button", { name: "Revoke" }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/safety/trusted-adults/override",
@@ -413,11 +423,57 @@ describe("safety/trusted-adults page", () => {
     );
   }, 10000); // heaviest test in file: full page + modal + 2 sequential override round-trips; guards the full-suite serial flake
 
+  describe("confirming a revoke", () => {
+    const tomorrow = new Date(Date.now() + 86400000).toISOString();
+    const review = trustedAdults[0].reviews[0];
+    const live = { ...review, id: 10, status: "APPROVED", reviewBy: tomorrow };
+    const ends = "This ends Gary Guardian's approval as a trusted adult.";
+    const none = "Gary Guardian has no approval in force. This marks them revoked.";
+
+    describe.each([
+      ["an approval in force", "Revoke", [live], ends],
+      ["a declined change over a live approval", "Revoke approval", [{ ...review, id: 11, status: "DENIED" }, live], ends],
+      ["a denial with no approval", "Revoke", [{ ...review, id: 11, status: "DENIED" }], none],
+    ])("on %s", (_case, name, reviews, effect) => {
+      const open = async () => {
+        setSession({ id: 1, isBoardMember: true, householdId: 1 });
+        const fetchMock = mockFetchJson({
+          "/api/safety/trusted-adults/override": {},
+          ...CHECKED,
+          "/api/safety/trusted-adults": { trustedAdults: [{ ...trustedAdults[0], reviews }] },
+        });
+        renderPage();
+        await screen.findByText("Guardian House");
+        const trigger = await enabledButton(name);
+        const dialog = await askToRevoke(trigger);
+        expect(dialog).toHaveTextContent(effect);
+        expect(dialog).toHaveTextContent("A revoke can't be undone");
+        const revokes = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/override"));
+        expect(revokes()).toHaveLength(0);
+        return { trigger, dialog, revokes };
+      };
+
+      it("revokes once confirmed", async () => {
+        const { dialog, revokes } = await open();
+        fireEvent.click(within(dialog).getByRole("button", { name }));
+        await waitFor(() => expect(revokes()).toHaveLength(1));
+        expect(revokes()[0][1]?.body).toBe(JSON.stringify({ reviewId: reviews[0].id, action: "revoke" }));
+      });
+
+      it("changes nothing on Cancel, and returns focus to the button", async () => {
+        const { trigger, dialog, revokes } = await open();
+        fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+        await waitFor(() => expect(trigger).toHaveFocus());
+        expect(revokes()).toHaveLength(0);
+      });
+    });
+  });
+
   it("hides override actions for a revoked review, and shows an override failure message", async () => {
     const revoked = [{ ...trustedAdults[0], reviews: [{ ...trustedAdults[0].reviews[0], status: "REVOKED" }] }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: revoked } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     expect(screen.queryByText("Override:")).not.toBeInTheDocument();
@@ -433,7 +489,7 @@ describe("safety/trusted-adults page", () => {
     const shown = [{ ...trustedAdults[0], reviews: [{ ...trustedAdults[0].reviews[0], status, kind, reviewBy, proposedName }] }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: shown } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     expect(screen.getByText("Override:")).toBeInTheDocument();
@@ -448,7 +504,7 @@ describe("safety/trusted-adults page", () => {
     }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: answered } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     expect(screen.getByText("Weekdays only, 3 to 6.")).toBeInTheDocument();
@@ -460,7 +516,7 @@ describe("safety/trusted-adults page", () => {
     const denied = [{ ...trustedAdults[0], reviews: [{ ...trustedAdults[0].reviews[0], status: "DENIED" }] }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: denied } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     expect(screen.getByRole("button", { name: "Reset" })).toBeInTheDocument();
@@ -470,13 +526,14 @@ describe("safety/trusted-adults page", () => {
     const decided = [{ ...trustedAdults[0], reviews: [{ ...trustedAdults[0].reviews[0], status: "APPROVED" }] }];
     setSession({ id: 1, isBoardMember: true, householdId: 1 });
     mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: decided } });
-    renderWithProviders(<AdminTrustedAdultsPage />);
+    renderPage();
     await screen.findByText("Guardian House");
 
     global.fetch = jest.fn(async () =>
       new Response(JSON.stringify({ error: "Cannot revoke." }), { status: 400 }),
     ) as unknown as typeof fetch;
-    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    const dialog = await askToRevoke(await enabledButton("Revoke"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke" }));
     await waitFor(() =>
       expect(notifications.show).toHaveBeenCalledWith(
         expect.objectContaining({ color: "red", title: "Guardian House", message: "Cannot revoke.", autoClose: false }),

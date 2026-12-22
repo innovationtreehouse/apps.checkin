@@ -6,7 +6,7 @@ import { IconArchive, IconArchiveOff } from "@tabler/icons-react";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { formatGtinDisplay } from "../lib/gtin";
 import { api, useLoad } from "./api";
-import { SortIcon, THEAD_STYLE } from "./sortableTable";
+import { SortTh, THEAD_STYLE } from "./sortableTable";
 import type { ItemReferenceRow } from "./viewTypes";
 
 // A manager's learned references are naturally bounded, so the list pulls one capped page.
@@ -44,8 +44,6 @@ export default function LearnedReferencesClient() {
     } catch (e) { showError(errorMessage(e)); }
   }
 
-  const thStyle = { cursor: "pointer", userSelect: "none" as const, whiteSpace: "nowrap" as const };
-
   return (
     <Stack gap="sm">
       <Group justify="space-between" align="flex-end">
@@ -61,9 +59,9 @@ export default function LearnedReferencesClient() {
         <Table striped highlightOnHover withTableBorder verticalSpacing="xs">
           <Table.Thead style={THEAD_STYLE}>
             <Table.Tr>
-              <Table.Th onClick={() => toggleSort("item")} style={thStyle}><Group gap={4} wrap="nowrap">Item <SortIcon active={sortBy === "item"} dir={sortDir} /></Group></Table.Th>
-              <Table.Th onClick={() => toggleSort("manufacturer")} style={thStyle}><Group gap={4} wrap="nowrap">Manufacturer <SortIcon active={sortBy === "manufacturer"} dir={sortDir} /></Group></Table.Th>
-              <Table.Th onClick={() => toggleSort("retailer")} style={thStyle}><Group gap={4} wrap="nowrap">Retailer <SortIcon active={sortBy === "retailer"} dir={sortDir} /></Group></Table.Th>
+              <SortTh label="Item" active={sortBy === "item"} dir={sortDir} onSort={() => toggleSort("item")} />
+              <SortTh label="Manufacturer" active={sortBy === "manufacturer"} dir={sortDir} onSort={() => toggleSort("manufacturer")} />
+              <SortTh label="Retailer" active={sortBy === "retailer"} dir={sortDir} onSort={() => toggleSort("retailer")} />
               <Table.Th>Key Value</Table.Th>
               <Table.Th>Conversion</Table.Th>
               <Table.Th w={100} />

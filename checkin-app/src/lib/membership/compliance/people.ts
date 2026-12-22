@@ -2,6 +2,7 @@ import type { DbClient } from "@/lib/db-client";
 import { disputingReviews, loadCheckReviews } from "@/lib/membership/checkStanding";
 import { personBgOpen } from "@/lib/membership/lifecycle";
 import { bgFreshThreshold, personBgVerdict } from "@/lib/membership/personBgCheck";
+import { hasKnownAge } from "@/lib/programAge";
 import { bgObligatedWhere, ENROLLED_PARTICIPANT, recentProgramWhere } from "@/lib/person/filters";
 import { membershipYearStart } from "@/lib/programYear";
 import type { CompliancePolicy } from "./policy";
@@ -71,7 +72,8 @@ export function staffedPrograms(p: ObligatedPerson): StaffedProgram[] {
 /**
  * Check-obligated people (bgObligatedWhere: program-attached, administering a program, or holding a position)
  * whose check is not valid at the start of the year they serve, with age judged at
- * that same day. An unknown age goes to `missingDob` instead. Empty when the policy is unset.
+ * that same day. Anyone with no age on file goes to `missingDob`; an adult whose exact age is
+ * to come owes the check too, so they are on both lists. Empty when the policy is unset.
  */
 export async function peopleOwingCheck(
     db: DbClient,
@@ -90,6 +92,7 @@ export async function peopleOwingCheck(
             householdId: true,
             dateOfBirth: true,
             isDeclaredAdult: true,
+            ageToCome: true,
             lastBackgroundCheck: true,
             programParticipants: { where: { ...ENROLLED_PARTICIPANT, program: recent }, select: { program: programSelect } },
             programVolunteers: { where: { program: recent }, select: { isCore: true, program: programSelect } },
@@ -109,18 +112,20 @@ export async function peopleOwingCheck(
     for (const p of people) {
         const yearStart = membershipYearStart(policy.boundary, servedYear(p, policy.liveYear));
         const verdict = personBgVerdict(p, yearStart, bgFreshThreshold(yearStart, policy.bgRecheckMonths));
-        if (verdict === "FRESH" || verdict === "MINOR") continue;
+        const owesAge = !hasKnownAge(p);
+        if (!owesAge && verdict !== "NEEDED") continue;
         const prog = contextProgram(p);
-        const row: ComplianceObligatedRow = {
+        const row = (reason: string): ComplianceObligatedRow => ({
             personId: p.id,
             name: p.name || `Person #${p.id}`,
             householdId: p.householdId,
             programId: prog?.id ?? null,
             programName: prog?.name ?? null,
-            reason: verdict === "DOB_MISSING" ? "DOB_MISSING" : "PERSON_BG_NEEDED",
+            reason,
             programs: staffedPrograms(p),
-        };
-        (verdict === "DOB_MISSING" ? missingDob : needingCheck).push(row);
+        });
+        if (owesAge) missingDob.push(row("DOB_MISSING"));
+        if (verdict === "NEEDED") needingCheck.push(row("PERSON_BG_NEEDED"));
     }
     return { needingCheck, missingDob };
 }

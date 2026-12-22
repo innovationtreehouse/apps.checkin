@@ -168,7 +168,7 @@ async function makeProgramEnrollment(opts: {
         await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: opts.membership } });
     }
     const variantId = `variant-prg-${opts.email}`;
-    const leader = await fixtureClient.person.create({ data: { name: `Leader ${opts.email}`, household: { create: { name: `HH ${TAG} leader ${opts.email}` } } } });
+    const leader = await fixtureClient.person.create({ data: { name: `Leader ${opts.email}`, isHouseholdLead: true, household: { create: { name: `HH ${TAG} leader ${opts.email}` } } } });
     const program = await prisma.program.create({
         data: { leadMentorId: leader.id, appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG} ${opts.email}`), startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
     });
@@ -1728,13 +1728,13 @@ describe("a resolved exception and the next day's pass", () => {
     it("reopens a resolved order when a person tracks it, but not when a pass sees it again", async () => {
         const oid = `${TAG}-710`;
         await prisma.paymentException.create({
-            data: { kind: "UNMATCHED_ORDER", shopifyOrderId: oid, status: "RESOLVED", resolvedAt: new Date(), resolutionNote: "Board: child keeps the place" },
+            data: { kind: "UNMATCHED_ORDER", shopifyOrderId: oid, status: "RESOLVED", claimedById: 1, claimedAt: new Date(), resolvedAt: new Date(), resolutionNote: "Board: child keeps the place" },
         });
         expect(await recordPaymentException(prisma, "UNMATCHED_ORDER", { shopifyOrderId: oid })).toBeNull();
 
         const notice = await recordPaymentException(prisma, "UNMATCHED_ORDER", { shopifyOrderId: oid, reopen: true });
         expect(notice?.kind).toBe("UNMATCHED_ORDER");
-        expect((await prisma.paymentException.findFirstOrThrow({ where: { shopifyOrderId: oid } })).status).toBe("OPEN");
+        expect(await prisma.paymentException.findFirstOrThrow({ where: { shopifyOrderId: oid } })).toMatchObject({ status: "OPEN", claimedById: null, claimedAt: null });
     });
 
     it("sends one notice when two raises reopen the same row together", async () => {

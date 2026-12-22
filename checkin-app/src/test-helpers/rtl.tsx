@@ -13,7 +13,7 @@
  *   beforeEach(() => resetRtl());
  *   it("...", () => { setSession({ id: 1, isSysadmin: true }); mockFetchJson({ "/api/x": {...} }); renderWithProviders(<Page />); });
  */
-import { render, configure, type RenderOptions } from "@testing-library/react";
+import { act, fireEvent, render, configure, type RenderOptions } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { EnvProvider } from "@/components/EnvProvider";
@@ -87,6 +87,17 @@ export function renderWithProviders(ui: ReactElement, options?: RenderOptions) {
         </MantineProvider>,
         options,
     );
+}
+
+/**
+ * Focus a control and press it, as Tab then Enter does. jsdom turns no key press into a click,
+ * so this first checks the element is one the browser does that for: an enabled button or a link.
+ */
+export function pressFromKeyboard(control: HTMLElement) {
+    if (!control.matches("button:enabled, a[href]")) throw new Error(`Not a native button or link: ${control.outerHTML.slice(0, 120)}`);
+    act(() => control.focus());
+    if (document.activeElement !== control) throw new Error("The control did not take focus");
+    fireEvent.click(control);
 }
 
 // ── next/navigation + next-auth/react mocks ──────────────────────────────────

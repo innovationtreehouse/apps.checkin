@@ -70,6 +70,7 @@ describe("flow: test order refunded before its paid webhook", () => {
                 startAt: "2026-01-01",
                 endAt: "2026-12-31",
                 appliesToYear: 2025,
+                free: false,
                 orgMemberPrice: "40",
                 nonOrgMemberPrice: "50",
                 maxParticipants: 2,

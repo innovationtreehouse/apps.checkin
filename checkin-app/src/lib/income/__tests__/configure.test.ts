@@ -23,7 +23,11 @@ const withAppItems = jest.fn();
 jest.mock("../appItems", () => ({ withAppItems: (sold: unknown) => withAppItems(sold) }));
 const getQuickBooks = jest.fn();
 const buildQuickBooks = jest.fn();
-jest.mock("@/lib/quickbooks/client", () => ({ getQuickBooks, buildQuickBooks }));
+jest.mock("@/lib/quickbooks/client", () => ({
+  getQuickBooks,
+  buildQuickBooks,
+  quickBooksMissing: jest.requireActual("@/lib/quickbooks/client").quickBooksMissing,
+}));
 const listQuickBooksAccounts = jest.fn();
 jest.mock("@/lib/finance/quickBooksLists", () => ({ listQuickBooksAccounts: () => listQuickBooksAccounts() }));
 const listQuickBooksClasses = jest.fn();
@@ -38,6 +42,17 @@ async function config(): Promise<IncomeConfig> {
   });
   return configureIncome.mock.calls.at(-1)![0];
 }
+
+const REALM = "QuickBooks company (QBO_REALM_ID)";
+const REFRESHER = "QuickBooks token refresher (QBO_REFRESHER_FN)";
+const QBO_SET_UP = { CHECKIN_ENV: "prod", QBO_ENVIRONMENT: "production", QBO_DEV_CLIENT_ID: "dev-id", QBO_REALM_ID: "123", QBO_REFRESHER_FN: "qbo-refresher" };
+/** Which of the two QuickBooks settings are left unset, and what the lane then names. */
+const QBO_GAPS: [string, string[], string[]][] = [
+  ["neither set", ["QBO_REALM_ID", "QBO_REFRESHER_FN"], [REALM, REFRESHER]],
+  ["only the realm set", ["QBO_REFRESHER_FN"], [REFRESHER]],
+  ["only the refresher set", ["QBO_REALM_ID"], [REALM]],
+  ["both set", [], []],
+];
 
 const ENV = { ...process.env };
 beforeEach(() => jest.clearAllMocks());
@@ -99,7 +114,7 @@ describe("income posting binding", () => {
   const client = { bookCloseDate: jest.fn() };
 
   beforeEach(() => {
-    process.env.QBO_REALM_ID = "123";
+    Object.assign(process.env, QBO_SET_UP);
     delete process.env.INCOME_MIRROR_NEWEST_WINS;
     buildQuickBooks.mockReturnValue(client);
   });
@@ -134,20 +149,35 @@ describe("income posting binding", () => {
     ]);
     delete process.env.QBO_REALM_ID;
     roleAccounts.mockResolvedValue({ SHOPIFY_BANK: "1", SHOPIFY_CHARGE_REMAINDER: "3", SHOPIFY_FEES: "4", SHOPIFY_ADJUSTMENTS: "5" });
-    await expect(incomePostingMissing()).resolves.toEqual(["QuickBooks company (QBO_REALM_ID)", "Shopify mirror", "the switch INCOME_MIRROR_NEWEST_WINS=true"]);
+    await expect(incomePostingMissing()).resolves.toEqual([REALM, "Shopify mirror", "the switch INCOME_MIRROR_NEWEST_WINS=true"]);
+  });
+
+  it.each(QBO_GAPS)("names the QuickBooks settings Shopify income lacks: %s", async (_name, unset, missing) => {
+    const { incomePostingMissing } = await import("../configure");
+    unset.forEach((k) => delete process.env[k]);
+    process.env.INCOME_MIRROR_NEWEST_WINS = "true";
+    mirrorConfigured.mockReturnValueOnce(true);
+    roleAccounts.mockResolvedValue({ SHOPIFY_BANK: "1", SHOPIFY_CHARGE_REMAINDER: "3", SHOPIFY_FEES: "4", SHOPIFY_ADJUSTMENTS: "5" });
+    await expect(incomePostingMissing()).resolves.toEqual(missing);
+    expect(getQuickBooks).not.toHaveBeenCalled();
   });
 });
 
 describe("Benevity posting readiness", () => {
   it("names every Benevity role the books map leaves unset; gifts and matches book to their rules' accounts, net of fees", async () => {
     const { benevityPostingMissing } = await import("../configure");
-    process.env.QBO_REALM_ID = "123";
+    Object.assign(process.env, QBO_SET_UP);
     roleAccounts.mockResolvedValue({});
     await expect(benevityPostingMissing()).resolves.toEqual(["no account picked for: Benevity disbursements: bank account"]);
+  });
 
-    delete process.env.QBO_REALM_ID;
+  it.each(QBO_GAPS)("names the QuickBooks settings it lacks: %s", async (_name, unset, missing) => {
+    const { benevityPostingMissing } = await import("../configure");
+    Object.assign(process.env, QBO_SET_UP);
+    unset.forEach((k) => delete process.env[k]);
     roleAccounts.mockResolvedValue({ BENEVITY_BANK: "1" });
-    await expect(benevityPostingMissing()).resolves.toEqual(["QuickBooks company (QBO_REALM_ID)"]);
+    await expect(benevityPostingMissing()).resolves.toEqual(missing);
+    expect(getQuickBooks).not.toHaveBeenCalled();
   });
 });
 

@@ -243,7 +243,7 @@ export async function matchExpenseToQb(principal: ExpensePrincipal, expenseId: s
   const actor = actorOf(principal);
   const expense = await loadExpense(expenseId);
   if (expense.qbTxnId) throw new ServiceError(409, "Expense is already linked to QuickBooks");
-  if (!MATCHABLE_STATES.includes(expense.qbMatchState) || expense.state === "rejected" || expense.backfill) {
+  if (!MATCHABLE_STATES.includes(expense.qbMatchState) || expense.stage === "rejected" || expense.backfill) {
     throw new ServiceError(409, "Expense is not in a state that can be matched");
   }
   const entity: QbMatchEntity = expense.needsReimbursement ? "Bill" : "Purchase";
@@ -310,7 +310,7 @@ export async function skipExpenseQb(principal: ExpensePrincipal, expenseId: stri
   const expense = await loadExpense(expenseId);
   const auditBefore = await latestAuditId(db, expenseId);
   if (expense.qbTxnId) throw new ServiceError(409, "Expense is already linked to QuickBooks");
-  if (!SKIPPABLE_STATES.includes(expense.qbMatchState) || expense.state === "rejected" || expense.backfill) {
+  if (!SKIPPABLE_STATES.includes(expense.qbMatchState) || expense.stage === "rejected" || expense.backfill) {
     throw new ServiceError(409, "Expense is not in a state that can be skipped");
   }
   await refuseConflictedSkip(principal, expense);

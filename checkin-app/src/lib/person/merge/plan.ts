@@ -1,5 +1,6 @@
 import type { Person, PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import type { AuthenticatedUser } from "@/types/auth";
+import { type AgeFacts, hasKnownAge } from "@/lib/programAge";
 import { KIND_TO_MIRROR } from "@/lib/roles";
 import { bgSubjectKey, householdMembershipStatus, membershipMergeBlock, roleMergeBlock } from "./guard";
 import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from "./mergeRefusalCodes";
@@ -20,11 +21,11 @@ export const IDENTITY_CHOICE_KEY = 'identity';
 const VALID_CHOICE_KEYS: readonly string[] = [...CONFLICT_FIELDS, IDENTITY_CHOICE_KEY];
 
 /** The Person fields the keeper-update decisions read. */
-export type MergeFields = Pick<Person, "name" | "phone" | "dateOfBirth" | "isDeclaredAdult" | "image" | "email" | "googleId" | "emailVerified" | "lastBackgroundCheck" | "lastWaiverSign">
+export type MergeFields = Pick<Person, "name" | "phone" | "dateOfBirth" | "isDeclaredAdult" | "ageToCome" | "image" | "email" | "googleId" | "emailVerified" | "lastBackgroundCheck" | "lastWaiverSign">
     & Partial<Pick<Person, "emailUndeliverableAt">>;
 export type FieldChoices = Partial<Record<string, 'keep' | 'merge'>>;
 /** The keeper's columns a merge writes. */
-export type KeeperUpdate = Partial<Pick<Person, "name" | "phone" | "dateOfBirth" | "isDeclaredAdult" | "image" | "email" | "googleId" | "emailVerified" | "emailUndeliverableAt" | "lastBackgroundCheck" | "lastWaiverSign">>;
+export type KeeperUpdate = Partial<Pick<Person, "name" | "phone" | "dateOfBirth" | "isDeclaredAdult" | "ageToCome" | "image" | "email" | "googleId" | "emailVerified" | "emailUndeliverableAt" | "lastBackgroundCheck" | "lastWaiverSign">>;
 export type Collision = { type: string; message: string };
 export type MergeRefusal = { status: 400 | 403 | 404 | 409; error: string; code?: string; collisions?: Collision[] };
 
@@ -95,6 +96,7 @@ export function personPreImage(p: Person) {
         name: p.name,
         dateOfBirth: p.dateOfBirth,
         isDeclaredAdult: p.isDeclaredAdult,
+        ageToCome: p.ageToCome,
         image: p.image,
         lastWaiverSign: p.lastWaiverSign,
         lastBackgroundCheck: p.lastBackgroundCheck,
@@ -142,7 +144,7 @@ export function roleMirrors(held: Set<PersonRoleKind>): Record<string, boolean> 
 
 /**
  * Build the keeper's `person.update` data from: single-sided auto-backfill,
- * radio-resolved true conflicts (name/phone/dateOfBirth), the over-25 mark that
+ * radio-resolved true conflicts (name/phone/dateOfBirth), the over-25 mark or age to come that
  * stands in for a missing date of birth, the login identity
  * resolved as ONE unit (email + googleId + emailVerified), and the newer-date
  * auto-pick for the two compliance dates (never a radio).
@@ -169,6 +171,9 @@ export function resolveKeeperUpdate(keep: MergeFields, merge: MergeFields, choic
     const hasDob = !isEmpty(data.dateOfBirth ?? keep.dateOfBirth);
     const over25 = !hasDob && (keep.isDeclaredAdult || merge.isDeclaredAdult);
     if (over25 !== keep.isDeclaredAdult) data.isDeclaredAdult = over25;
+    // An age on file is the age that was owed; with none, the recorded age group carries over.
+    const ageToCome = hasDob || over25 ? null : (keep.ageToCome ?? merge.ageToCome);
+    if (ageToCome !== keep.ageToCome) data.ageToCome = ageToCome;
 
     // Login identity — email/googleId/emailVerified are minted together at
     // sign-in, so they move together or not at all. A record holds only one of
@@ -235,6 +240,22 @@ export function subjectRefusal(keep: KeepSubject, merge: MergeSubject, actor: Au
     );
 }
 
+export const AGE_GROUP_COLLISION: Collision = {
+    type: 'ageGroup',
+    message: "One record is a child whose birthdate is still to come; the other is an adult or leads a household. Put an age on one first: a household lead adds the date of birth, or staff mark the person over 25.",
+};
+
+/**
+ * Whether two records with no age on file disagree on the age group: one is recorded as a
+ * child, the other as an adult or as a household lead, which no child may be. An age on
+ * either record settles it.
+ */
+export function ageGroupsCollide(a: AgeFacts & Pick<Person, "isHouseholdLead">, b: AgeFacts & Pick<Person, "isHouseholdLead">): boolean {
+    if (hasKnownAge(a) || hasKnownAge(b)) return false;
+    const actsAsAdult = (p: typeof a) => p.ageToCome === "ADULT" || p.isHouseholdLead;
+    return (a.ageToCome === "CHILD" && actsAsAdult(b)) || (b.ageToCome === "CHILD" && actsAsAdult(a));
+}
+
 /**
  * Decision-bearing collisions that refuse the merge. Both sides having an open
  * visit is one; `openVisits` carries that read in.
@@ -246,6 +267,8 @@ export function findCollisions(
     now: Date,
 ): Collision[] {
     const collisions: Collision[] = [];
+
+    if (ageGroupsCollide(keep, merge)) collisions.push(AGE_GROUP_COLLISION);
 
     // ProgramParticipant — seat, payment, downstream RSVPs
     const ppCollisions = merge.programParticipants.filter(pp =>

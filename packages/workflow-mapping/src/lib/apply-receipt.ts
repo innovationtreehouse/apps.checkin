@@ -4,10 +4,11 @@ import {
   type CompletedReceipt,
   type CompletedReceiptLineItem,
 } from "@checkin/receipt-types";
+import { apply } from "@checkin/lifecycle";
 import { db, type Db } from "../db";
 import type { ReceivedReceipt, ReceivedReceiptLineStatusRow } from "../db/schema";
-import type { Prisma } from "../generated/prisma/client";
 import { getOrgId, ports } from "../runtime";
+import { receivedReceiptMachine, type MoveActor } from "../workflows/received-receipt.machine";
 import { parseStoredReceipt } from "./parse-receipt";
 import { insertAuditEvent } from "./audit";
 import { isInventoryLine } from "./legs";
@@ -84,6 +85,7 @@ export async function executePushAndSettle(
   actorUsername?: string | null,
 ): Promise<ApplyResult | null> {
   const claimedAt = new Date();
+  const claim: Claim = { receiptId, orgId: received.orgId, claimedAt };
   const { count } = await db.receivedReceipt.updateMany({
     where: {
       id: receiptId,
@@ -94,9 +96,9 @@ export async function executePushAndSettle(
   });
   if (count !== 1) return null;
   try {
-    return await pushAndSettle({ receiptId, claimedAt }, received, actorUserId, actorUsername);
+    return await pushAndSettle(claim, received, actorUserId, actorUsername);
   } catch (err) {
-    await recordFailure({ receiptId, claimedAt }, err instanceof Error ? err.message : String(err)).catch(() => {});
+    await recordFailure(db, claim, err instanceof Error ? err.message : String(err)).catch(() => {});
     throw err;
   } finally {
     // Only our own claim: a caller that took over a stale one keeps its lease.
@@ -151,30 +153,44 @@ export async function sweepStuckApplying(): Promise<{
   return counts;
 }
 
-type Client = Db | Prisma.TransactionClient;
+/** The push holding a receipt's lease: the receipt, its organisation and the claim time it wrote. */
+type Claim = { receiptId: number; orgId: string; claimedAt: Date };
 
-/** The push holding a receipt's lease: the receipt and the claim time it wrote. */
-type Claim = { receiptId: number; claimedAt: Date };
-
-/** Writes a push's outcome only while the receipt is still `applying` under this push's claim; false otherwise. */
-async function settleIfApplying(client: Client, claim: Claim, data: Prisma.ReceivedReceiptUpdateManyMutationInput): Promise<boolean> {
-  const { count } = await client.receivedReceipt.updateMany({
-    where: { id: claim.receiptId, state: "applying", applyClaimedAt: claim.claimedAt },
-    data,
-  });
-  return count === 1;
+/** Sets a receipt's first failure time while none is set. */
+async function stampFirstFailure(client: Db, receiptId: number): Promise<void> {
+  await client.receivedReceipt.updateMany({ where: { id: receiptId, applyFirstFailedAt: null }, data: { applyFirstFailedAt: new Date() } });
 }
 
-/** Records a push's latest error, and its first failure time while none is set; false when the push no longer owns the outcome. */
-async function recordFailure(
-  claim: Claim,
-  error: string,
-  data: { state?: "apply_failed"; inventoryUnconfirmedAt?: Date } = {},
-  client: Client = db,
-): Promise<boolean> {
-  if (!(await settleIfApplying(client, claim, { ...data, validationNotes: error }))) return false;
-  await client.receivedReceipt.updateMany({ where: { id: claim.receiptId, applyFirstFailedAt: null }, data: { applyFirstFailedAt: new Date() } });
+/**
+ * Records the error of a push that leaves the receipt `applying`, and its first failure time; false
+ * when the push no longer owns the outcome.
+ */
+async function recordFailure(client: Db, claim: Claim, error: string, unconfirmed: { inventoryUnconfirmedAt?: Date } = {}): Promise<boolean> {
+  const { count } = await client.receivedReceipt.updateMany({
+    where: { id: claim.receiptId, state: "applying", applyClaimedAt: claim.claimedAt },
+    data: { ...unconfirmed, validationNotes: error },
+  });
+  if (count !== 1) return false;
+  await stampFirstFailure(client, claim.receiptId);
   return true;
+}
+
+/** Moves the receipt to a push's outcome with its audit row, only while this push holds the claim; false otherwise. */
+async function settle(
+  client: Db,
+  claim: Claim,
+  actor: MoveActor,
+  outcome:
+    | { event: "pushSucceeded"; with: { validationNotes: null; applyFirstFailedAt: null }; record: { eventType: "receipt_apply_succeeded" } }
+    | { event: "pushFailed"; with: { validationNotes: string }; record: { eventType: "receipt_apply_failed"; details: string } },
+): Promise<boolean> {
+  const settled = await apply(client, receivedReceiptMachine, { id: claim.receiptId, orgId: claim.orgId }, outcome.event, {
+    actor,
+    where: { applyClaimedAt: claim.claimedAt },
+    with: outcome.with,
+    record: () => ({ orgId: claim.orgId, ...outcome.record }),
+  });
+  return settled.applied && settled.moved;
 }
 
 async function pushAndSettle(
@@ -194,7 +210,7 @@ async function pushAndSettle(
   });
 
   const parsed = parseStoredReceipt(received.receiptJson);
-  if (!parsed.ok) return settleFailed(claim, received.orgId, actor, parsed.error);
+  if (!parsed.ok) return settleFailed(claim, actor, parsed.error);
   const receipt = parsed.receipt;
 
   const lineStatuses = await db.receivedReceiptLineStatus.findMany({
@@ -287,17 +303,17 @@ async function pushAndSettle(
   );
   const error = failures.join("; ");
   const result = failures.length === 0
-    ? await settleResolved(claim, received.orgId, actor)
+    ? await settleResolved(claim, actor)
     // A sink took its leg but the stamp was lost: stay applying so lines stay locked and a retry re-sends the same payload, which the sinks dedupe.
     : inventoryUnstamped || moneyUnstamped
-      ? await settleUnstamped(claim, received.orgId, actor, error, { inventoryUnstamped, moneyUnstamped })
-      : await settleFailed(claim, received.orgId, actor, error);
+      ? await settleUnstamped(claim, actor, error, { inventoryUnstamped, moneyUnstamped })
+      : await settleFailed(claim, actor, error);
   if (!result && stampedLegs.length > 0) await logLegsAppliedLate(receiptId, received.orgId, actor, stampedLegs);
   return result;
 }
 
 /** Records legs a sink took after the push lost the outcome: the receipt left `applying`, or another caller took over its claim. */
-async function logLegsAppliedLate(receiptId: number, orgId: string, actor: Actor, legs: string[]): Promise<void> {
+async function logLegsAppliedLate(receiptId: number, orgId: string, actor: MoveActor, legs: string[]): Promise<void> {
   const { state } = await db.receivedReceipt.findUniqueOrThrow({ where: { id: receiptId }, select: { state: true } });
   await insertAuditEvent(db, {
     orgId,
@@ -310,35 +326,25 @@ async function logLegsAppliedLate(receiptId: number, orgId: string, actor: Actor
   });
 }
 
-type Actor = { actorUserId: number | null; actorUsername: string | null };
-
-async function settleResolved(claim: Claim, orgId: string, actor: Actor): Promise<ApplyResult | null> {
-  const settled = await db.$transaction(async (tx) => {
-    if (!(await settleIfApplying(tx, claim, { state: "resolved", validationNotes: null, applyFirstFailedAt: null }))) return false;
-    await insertAuditEvent(tx, {
-      orgId,
-      ...actor,
-      eventType: "receipt_apply_succeeded",
-      receivedReceiptId: claim.receiptId,
-      fromState: "applying",
-      toState: "resolved",
-    });
-    return true;
+async function settleResolved(claim: Claim, actor: MoveActor): Promise<ApplyResult | null> {
+  const settled = await settle(db, claim, actor, {
+    event: "pushSucceeded",
+    with: { validationNotes: null, applyFirstFailedAt: null },
+    record: { eventType: "receipt_apply_succeeded" },
   });
   return settled ? { state: "resolved" } : null;
 }
 
 async function settleUnstamped(
   claim: Claim,
-  orgId: string,
-  actor: { actorUserId: number | null; actorUsername: string | null },
+  actor: MoveActor,
   error: string,
   unstamped: { inventoryUnstamped: boolean; moneyUnstamped: boolean },
 ): Promise<ApplyResult | null> {
   const settled = await db.$transaction(async (tx) => {
-    if (!(await recordFailure(claim, error, unstamped.inventoryUnstamped ? { inventoryUnconfirmedAt: new Date() } : {}, tx))) return false;
+    if (!(await recordFailure(tx, claim, error, unstamped.inventoryUnstamped ? { inventoryUnconfirmedAt: new Date() } : {}))) return false;
     await insertAuditEvent(tx, {
-      orgId,
+      orgId: claim.orgId,
       ...actor,
       eventType: "receipt_apply_failed",
       receivedReceiptId: claim.receiptId,
@@ -351,24 +357,15 @@ async function settleUnstamped(
   return settled ? { state: "applying", error } : null;
 }
 
-async function settleFailed(
-  claim: Claim,
-  orgId: string,
-  actor: { actorUserId: number | null; actorUsername: string | null },
-  error: string,
-): Promise<ApplyResult | null> {
+async function settleFailed(claim: Claim, actor: MoveActor, error: string): Promise<ApplyResult | null> {
   const settled = await db.$transaction(async (tx) => {
-    if (!(await recordFailure(claim, error, { state: "apply_failed" }, tx))) return false;
-    await insertAuditEvent(tx, {
-      orgId,
-      ...actor,
-      eventType: "receipt_apply_failed",
-      receivedReceiptId: claim.receiptId,
-      fromState: "applying",
-      toState: "apply_failed",
-      details: JSON.stringify({ error }),
+    const moved = await settle(tx, claim, actor, {
+      event: "pushFailed",
+      with: { validationNotes: error },
+      record: { eventType: "receipt_apply_failed", details: JSON.stringify({ error }) },
     });
-    return true;
+    if (moved) await stampFirstFailure(tx, claim.receiptId);
+    return moved;
   });
   return settled ? { state: "apply_failed", error } : null;
 }

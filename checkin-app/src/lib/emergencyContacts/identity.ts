@@ -29,6 +29,8 @@ export function isValidEmail(email: string | null | undefined): boolean {
     return EMAIL_RE.test((email ?? "").trim());
 }
 
+export const EMAIL_ERROR = "Enter a valid email address.";
+
 /** Lowercase, trim, collapse internal whitespace; empty -> "". */
 export function normalizeName(name: string | null | undefined): string {
     return (name ?? "").trim().toLowerCase().replace(/\s+/g, " ");

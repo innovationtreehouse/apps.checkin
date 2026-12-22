@@ -8,10 +8,12 @@ import { variantSlotYears } from '@/lib/programYear';
 import { APP_TIMEZONE, calendarDayIn } from '@/lib/time';
 import { settleApplicationsAwaitingCheck } from '@/lib/membership/settleHouseholdBg';
 import { refreshAllCheckGates } from '@/lib/membership/checkGate';
+import { closeProgramStore, openProgramStore } from '@/lib/programs/storeSwitch';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/membership/settleHouseholdBg', () => ({ settleApplicationsAwaitingCheck: jest.fn() }));
 jest.mock('@/lib/membership/checkGate', () => ({ refreshAllCheckGates: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('@/lib/programs/storeSwitch', () => ({ ...jest.requireActual('@/lib/programs/storeSwitch'), closeProgramStore: jest.fn(), openProgramStore: jest.fn() }));
 
 const tx = {
     boardSettings: { findUnique: jest.fn(), upsert: jest.fn(), findUniqueOrThrow: jest.fn() },
@@ -124,6 +126,49 @@ describe('PUT /api/settings/membership client marker', () => {
         expect((await res.json()).error).toMatch(/reload/i);
         expect(prisma.$transaction).not.toHaveBeenCalled();
         expect(tx.boardSettings.upsert).not.toHaveBeenCalled();
+    });
+});
+
+describe('PUT /api/settings/membership programStore', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        asUser({ isSysadmin: false, isBoardMember: true });
+    });
+
+    it('closes the store for a board member and reports what it did', async () => {
+        const closed = { zeroed: [{ programId: 3, name: 'Robotics', ok: true }], hidden: 1, unhidden: [] };
+        jest.mocked(closeProgramStore).mockResolvedValue(closed);
+        const res = await send({ programStore: 'close' });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ programStore: closed });
+        expect(closeProgramStore).toHaveBeenCalledWith(7);
+        expect(openProgramStore).not.toHaveBeenCalled();
+    });
+
+    it('reopens the store for a board member and reports what it did', async () => {
+        const reopened = { recounted: [{ programId: 3, name: 'Robotics', ok: true }] };
+        jest.mocked(openProgramStore).mockResolvedValue(reopened);
+        const res = await send({ programStore: 'open' });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ programStore: reopened });
+        expect(openProgramStore).toHaveBeenCalledWith(7);
+        expect(closeProgramStore).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 with what to fix first when the switch is refused', async () => {
+        jest.mocked(closeProgramStore).mockResolvedValue({ refused: 'noReservedSeatItem', programs: ['Robotics'] });
+        const res = await send({ programStore: 'close' });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toMatch(/no reserved-seat item.*Robotics/);
+    });
+
+    it('refuses a sysadmin who is not on the Board, and any other value', async () => {
+        expect((await send({ programStore: 'shut' })).status).toBe(400);
+        asUser({ isSysadmin: true, isBoardMember: false });
+        expect((await send({ programStore: 'close' })).status).toBe(403);
+        expect((await send({ programStore: 'open' })).status).toBe(403);
+        expect(closeProgramStore).not.toHaveBeenCalled();
+        expect(openProgramStore).not.toHaveBeenCalled();
     });
 });
 

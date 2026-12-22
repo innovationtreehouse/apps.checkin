@@ -17,6 +17,7 @@ import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/arch
 import { householdCheckStandings } from "@/lib/membership/checkStanding";
 import { yearVariantId } from "@/lib/membership/payment";
 import { withArchivedHouseholds } from "@/lib/household/archived";
+import { logBackendError } from "@/lib/logger";
 
 // The archived-household guard has its own tests; here every household is live.
 jest.mock("@/lib/household/archiveGuard", () => ({
@@ -112,6 +113,15 @@ describe("GET /api/membership-ops/households", () => {
             ["archivedAt", "city", "emergencyContacts", "householdMembers", "id", "line1", "line2", "name", "orgMembership", "postalCode", "state"],
         );
         expect(args.select.orgMembership).toEqual({ select: { id: true, status: true, memberSince: true, isVolunteerFamily: true } });
+    });
+
+    it("sends the shown contact's name, phone and email", async () => {
+        signIn({ isBoardMember: true });
+        const contact = { name: "Aunt May", phone: "555-555-2000", email: "may@example.com" };
+        db.household.findUnique.mockResolvedValue({ ...HOUSEHOLD, archivedAt: null, householdMembers: [], orgMembership: null, emergencyContacts: [contact] });
+        const body = await (await GET(request("http://localhost/api/membership-ops/households?id=10"))).json();
+        expect(db.household.findUnique.mock.calls[0][0].select.emergencyContacts.select).toEqual({ name: true, phone: true, email: true });
+        expect(body.household).toMatchObject({ emergencyContactName: "Aunt May", emergencyContactPhone: "555-555-2000", emergencyContactEmail: "may@example.com" });
     });
 
     it("flags only a disputed member, and sends nothing about the review", async () => {
@@ -386,11 +396,39 @@ describe("PATCH /api/membership-ops/households/[id] — emergency contact", () =
         expect(newData).toEqual({ emergencyContactName: "Uncle Ben", emergencyContactPhone: "555-555-3000", emergencyContactEmail: null, emergencyContactRelationship: null });
     });
 
+    it("saves the email it is sent, and audits it before and after", async () => {
+        db.tx.emergencyContact.update.mockImplementationOnce(async ({ data }) => ({ ...FLAGGED, ...data }));
+        const res = await patch({ emergencyContactName: "Uncle Ben", emergencyContactPhone: "555-555-3000", emergencyContactEmail: "ben@example.com" });
+        expect(res.status).toBe(200);
+        const { oldData, newData } = db.tx.auditLog.create.mock.calls[0][0].data;
+        expect(oldData.emergencyContactEmail).toBe("may@example.com");
+        expect(newData.emergencyContactEmail).toBe("ben@example.com");
+    });
+
+    it("answers 400 to a malformed email", async () => {
+        const res = await patch({ emergencyContactName: "Uncle Ben", emergencyContactPhone: "555-555-3000", emergencyContactEmail: "ben@example" });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("Enter a valid email address.");
+        expect(db.tx.emergencyContact.update).not.toHaveBeenCalled();
+    });
+
     it("answers 400 to a half-filled contact", async () => {
         const res = await patch({ name: "Test Household", emergencyContactName: "Uncle Ben", emergencyContactPhone: "" });
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe("An emergency contact needs both a name and a phone number.");
         expect(db.tx.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it.each(["", "   "])("refuses a blank household name (%j) and saves no contact sent with it", async (name) => {
+        signIn({ isBoardMember: true });
+        db.household.findUnique.mockResolvedValue(HOUSEHOLD);
+        const res = await householdPATCH(
+            request("http://localhost/api/membership-ops/households/10", "PATCH", { name, emergencyContactName: "Uncle Ben", emergencyContactPhone: "555-555-3000" }),
+            { params: Promise.resolve({ id: "10" }) },
+        );
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("Household name cannot be empty");
+        expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it("saves the other fields when the contact fields stay blank", async () => {
@@ -441,5 +479,79 @@ describe("an archived household refuses the change", () => {
         expect(res.status).toBe(409);
         expect(lockLiveHouseholds).toHaveBeenCalledWith(expect.anything(), [20, 10]);
         expect(db.tx.person.updateMany).not.toHaveBeenCalled();
+    });
+});
+
+describe("POST /api/membership-ops/people/[id]/household — a move that can't be made", () => {
+    const reassign = (id: string, body: unknown) => {
+        signIn(SYSADMIN_ONLY);
+        return reassignPOST(request(`http://localhost/api/membership-ops/people/${id}/household`, "POST", body), { params: Promise.resolve({ id }) });
+    };
+
+    it.each([
+        ["a person id that isn't a number", "abc", { householdId: 10 }, 400, "Invalid participant ID: abc"],
+        ["neither a household nor a new one", "5", {}, 400, "Must provide either householdId or createNew boolean"],
+        ["a person not on file", "6", { householdId: 10 }, 404, "Participant not found"],
+        ["a household id that isn't a number", "5", { householdId: "abc" }, 400, "Invalid household ID"],
+        ["a household not on file", "5", { householdId: 11 }, 404, "Household not found"],
+    ])("refuses %s, naming the problem", async (_case, id, body, status, error) => {
+        db.person.findUnique.mockImplementation(({ where }: { where: { id: number } }) => Promise.resolve(where.id === 5 ? { id: 5, name: "Mover", householdId: 20 } : null));
+        db.household.findUnique.mockResolvedValue(null);
+        const res = await reassign(id, body);
+        expect(res.status).toBe(status);
+        expect((await res.json()).error).toBe(error);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("says the record is gone when the person was merged away before the write", async () => {
+        db.person.findUnique.mockResolvedValue({ id: 5, name: "Mover", householdId: 20 });
+        db.household.findUnique.mockResolvedValue(HOUSEHOLD);
+        db.tx.person.count.mockResolvedValue(1);
+        db.tx.person.updateMany.mockResolvedValue({ count: 0 });
+        db.tx.person.findUnique.mockResolvedValue(null);
+        const res = await reassign("5", { householdId: 10 });
+        expect(res.status).toBe(404);
+        expect((await res.json()).error).toMatch(/no longer exists.*merged into another/);
+        expect(db.tx.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it("logs an unexpected failure for the Board and keeps its details out of the response", async () => {
+        const failure = new Error("connection to db-1 lost");
+        db.person.findUnique.mockRejectedValueOnce(failure);
+        const res = await reassign("5", { householdId: 10 });
+        expect(res.status).toBe(500);
+        expect((await res.json()).error).toBe("Internal server error");
+        expect(logBackendError).toHaveBeenCalledWith(failure, "POST /api/membership-ops/people/[id]/household");
+    });
+});
+
+describe("PATCH /api/membership-ops/households/[id] — member since", () => {
+    const BEFORE = new Date("2024-02-01T00:00:00.000Z");
+    const patch = (memberSince: string) => {
+        signIn({ isBoardMember: true });
+        db.household.findUnique.mockResolvedValue(HOUSEHOLD);
+        db.orgMembership.findUnique.mockResolvedValue({ id: 30, status: "ACTIVE", memberSince: BEFORE, isVolunteerFamily: false });
+        return householdPATCH(request("http://localhost/api/membership-ops/households/10", "PATCH", { memberSince }), { params: Promise.resolve({ id: "10" }) });
+    };
+
+    it("saves the new date, back to the first day allowed, and records the old and new dates", async () => {
+        const res = await patch("2023-11-01");
+        expect(res.status).toBe(200);
+        const after = new Date("2023-11-01T00:00:00.000Z");
+        expect(db.orgMembership.update).toHaveBeenCalledWith({ where: { id: 30 }, data: { memberSince: after } });
+        expect(db.tx.auditLog.create.mock.calls).toEqual([[{ data: {
+            actorId: 99, action: "EDIT", tableName: "OrgMembership", affectedEntityId: 30, secondaryAffectedEntity: 10,
+            oldData: { memberSince: BEFORE }, newData: { memberSince: after },
+        } }]]);
+    });
+
+    it.each([
+        ["a date that doesn't exist", "2024-13-01", "Invalid Treehouse Member since date"],
+        ["a date before the organization began", "2023-10-31", "Treehouse Member since cannot be before Nov 1, 2023"],
+    ])("refuses %s and changes nothing", async (_case, memberSince, error) => {
+        const res = await patch(memberSince);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe(error);
+        expect(db.orgMembership.update).not.toHaveBeenCalled();
     });
 });

@@ -18,7 +18,10 @@ const expectDeposit = jest.fn();
 const depositStatus = jest.fn();
 jest.mock("@checkin/income", () => ({ expectDeposit, depositStatus }));
 const getQuickBooks = jest.fn();
-jest.mock("@/lib/quickbooks/client", () => ({ getQuickBooks }));
+jest.mock("@/lib/quickbooks/client", () => ({
+  getQuickBooks,
+  quickBooksMissing: jest.requireActual("@/lib/quickbooks/client").quickBooksMissing,
+}));
 // local-inventory's root entry pulls in its generated Prisma client too; only the GTIN check and apply are used here.
 jest.mock("@checkin/local-inventory", () => ({
   inventoryApply: { applyDonation },
@@ -47,6 +50,10 @@ async function config(): Promise<BulkDonationConfig> {
   });
   return configureBulkDonation.mock.calls.at(-1)![0];
 }
+
+const REALM = "QuickBooks company (QBO_REALM_ID)";
+const REFRESHER = "QuickBooks token refresher (QBO_REFRESHER_FN)";
+const QBO_SET_UP = { CHECKIN_ENV: "prod", QBO_ENVIRONMENT: "production", QBO_DEV_CLIENT_ID: "dev-id", QBO_REALM_ID: "123", QBO_REFRESHER_FN: "qbo-refresher" };
 
 const ENV = { ...process.env };
 beforeEach(() => jest.clearAllMocks());
@@ -126,20 +133,13 @@ describe("bulk-donation wiring", () => {
     expect(applyDonation).not.toHaveBeenCalled();
   });
 
-  it("names what the hand-over to income lacks, for the status page: only the realm; income's books map holds the bank", async () => {
-    const { donationPostingMissing } = await import("../configure");
-    delete process.env.QBO_REALM_ID;
-    expect(donationPostingMissing()).toEqual(["QuickBooks company (QBO_REALM_ID)"]);
-    process.env.QBO_REALM_ID = "123";
-    expect(donationPostingMissing()).toEqual([]);
-  });
-
   it("names what gift-of-goods posting lacks, from the books map the drain reads", async () => {
     const { inKindPostingMissing } = await import("../configure");
+    Object.assign(process.env, QBO_SET_UP);
     delete process.env.QBO_REALM_ID;
     booksMap.accounts.mockResolvedValue({});
     await expect(inKindPostingMissing()).resolves.toEqual([
-      "QuickBooks company (QBO_REALM_ID)",
+      REALM,
       "no account picked for: Gifts of goods: in-kind income, Gifts of goods: clearing account (finance's past bookings)",
     ]);
     process.env.QBO_REALM_ID = "123";
@@ -149,6 +149,32 @@ describe("bulk-donation wiring", () => {
     expect(inKindAccountsReady).toHaveBeenLastCalledWith(expect.objectContaining({ INKIND_CLEARING: "35" }));
     inKindAccountsReady.mockReturnValue(true);
     await expect(inKindPostingMissing()).resolves.toEqual([]);
+  });
+
+  it.each<[string, string[], string[]]>([
+    ["neither set", ["QBO_REALM_ID", "QBO_REFRESHER_FN"], [REALM, REFRESHER]],
+    ["only the realm set", ["QBO_REFRESHER_FN"], [REFRESHER]],
+    ["only the refresher set", ["QBO_REALM_ID"], [REALM]],
+    ["both set", [], []],
+  ])("names the QuickBooks settings gift-of-goods posting lacks: %s", async (_name, unset, missing) => {
+    const { inKindPostingMissing } = await import("../configure");
+    Object.assign(process.env, QBO_SET_UP);
+    unset.forEach((k) => delete process.env[k]);
+    booksMap.accounts.mockResolvedValue({ INKIND_INCOME: "400", INKIND_CLEARING: "35" });
+    inKindAccountsReady.mockReturnValue(true);
+    await expect(inKindPostingMissing()).resolves.toEqual(missing);
+    expect(getQuickBooks).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the refresher unset", "QBO_REFRESHER_FN"],
+    ["the development client id unset", "QBO_DEV_CLIENT_ID"],
+  ])("keeps the hand-over and the drain bound with %s", async (_name, unset) => {
+    Object.assign(process.env, QBO_SET_UP);
+    delete process.env[unset];
+    const { deposits, inKindQb } = await config();
+    expect(deposits).toBeDefined();
+    expect(inKindQb).toBeDefined();
   });
 
   it("resolves each gift line's account through the expense library's account rules", async () => {

@@ -97,8 +97,12 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
             where: whereClause,
             include: {
                 program: true,
-                rsvps: true,
-                visits: { where: { deletedAt: null } }
+                _count: {
+                    select: {
+                        rsvps: { where: { status: 'ATTENDING' } },
+                        visits: { where: { deletedAt: null } },
+                    },
+                },
             },
             take: batchSize,
             orderBy: { id: 'asc' }
@@ -142,9 +146,6 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
             // System Status lists the flagged address; the email goes once it is corrected or cleared.
             if (recipient?.emailUndeliverableAt) continue;
 
-            const attendingRsvps = event.rsvps.filter(r => r.status === 'ATTENDING').length;
-            const actualVisits = event.visits.length;
-
             // Overlapping runs (the crons and facility close) read the same unsent
             // event; only the run whose conditional write lands may send it. The claim
             // rechecks confirmation, which may have landed after the read.
@@ -167,8 +168,8 @@ async function sweepPostEventEmails(options: ProcessPostEventEmailsOptions) {
             // A leader with no address on file counts as a failed try, so the Board hears of it at the cap.
             const success = !!recipient?.email && await sendTemplated("event.postEvent", recipient.email, {
                 eventName: event.name,
-                rsvpCount: String(attendingRsvps),
-                checkinCount: String(actualVisits),
+                rsvpCount: String(event._count.rsvps),
+                checkinCount: String(event._count.visits),
                 actionLink: eventLink,
             });
 

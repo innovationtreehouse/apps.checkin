@@ -194,6 +194,7 @@ describe('Program Participants API Integration Tests', () => {
                 email: 'board-remover-partic-api-test@example.com',
                 name: 'Board Remover',
                 isBoardMember: true,
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
             }
         });

@@ -94,7 +94,7 @@ describe('Per-adult background-check subjects', () => {
         await wipe();
         restorePolicy = await setBgRecheckPolicy();
         const mk = async (slug: string, role: FixtureRoles) =>
-            fixtureClient.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: slug, household: { create: { name: `${slug} HH ${TAG}` } }, ...role, roles: roleRows(role) } });
+            fixtureClient.person.create({ data: { email: `${slug}-${TAG}@example.com`, name: slug, isHouseholdLead: true, household: { create: { name: `${slug} HH ${TAG}` } }, ...role, roles: roleRows(role) } });
         rev1 = (await mk('sub-rev1', { isBackgroundCheckReviewer: true })).id;
         rev2 = (await mk('sub-rev2', { isBackgroundCheckReviewer: true })).id;
         board = (await mk('sub-board', { isBoardMember: true })).id;
@@ -146,7 +146,7 @@ describe('Per-adult background-check subjects', () => {
 
         const boundary = new Date(Date.now() + 86_400_000);
         const threshold = bgFreshThreshold(boundary, 12);
-        const [alex, sam] = await prisma.person.findMany({ where: { id: { in: [hh.alex, hh.sam] } }, orderBy: { id: 'asc' }, select: { dateOfBirth: true, isDeclaredAdult: true, lastBackgroundCheck: true } });
+        const [alex, sam] = await prisma.person.findMany({ where: { id: { in: [hh.alex, hh.sam] } }, orderBy: { id: 'asc' }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, lastBackgroundCheck: true } });
         expect(personBgVerdict(alex, boundary, threshold)).toBe('FRESH');
         // Naming Alex stamps Alex alone: Sam's own check is still missing.
         expect(personBgVerdict(sam, boundary, threshold)).toBe('NEEDED');

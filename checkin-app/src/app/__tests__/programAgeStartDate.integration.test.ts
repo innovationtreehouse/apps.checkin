@@ -47,7 +47,7 @@ describe('Program Age Start-Date Basis (authenticated route)', () => {
 
         // minAge 14, begins 2026-09-01. Free (no prices) so enrollment is allowed.
         leaderId = (await fixtureClient.person.create({
-            data: { email: 'lead-age-startdate-test@example.com', name: 'Leader', household: { create: { name: "Leader HH" } } }
+            data: { email: 'lead-age-startdate-test@example.com', name: 'Leader', isHouseholdLead: true, household: { create: { name: "Leader HH" } } }
         })).id;
         const program = await prisma.program.create({
             data: {

@@ -141,7 +141,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         nonMemberPersonId = nonMember.id;
 
         leaderId = (await fixtureClient.person.create({
-            data: { email: `leader-${TAG}@example.com`, name: 'Leader', household: { create: { name: `Leader HH ${TAG}` } } },
+            data: { email: `leader-${TAG}@example.com`, name: 'Leader', isHouseholdLead: true, household: { create: { name: `Leader HH ${TAG}` } } },
             select: { id: true },
         })).id;
 
@@ -270,6 +270,29 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         const data = await res.json();
         expect(data.code).toBeNull();
         expect(data.reason).toBeUndefined();
+        expect(mintSpy).not.toHaveBeenCalled();
+    });
+
+    it('mints nothing on a members-only program whose full price matches its member price: the family pays that price', async () => {
+        const membersOnly = await fixtureClient.program.create({
+            data: {
+                appliesToYear: boundary.getUTCFullYear() - 1,
+                startAt: new Date('2026-01-01'),
+                leadMentorId: leaderId,
+                ...fixtureProgramName(`Members Only Prog ${TAG}`), phase: 'UPCOMING', endAt: coveredEndAt,
+                orgMemberOnly: true,
+                shopifyVariantId: 'dev-mock-variant-discount-code-members-only',
+                orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 4000,
+                participants: { create: { personId: unsettledPersonId, status: 'PENDING' } },
+            },
+        });
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: unsettledPersonId } });
+        const res = await post(membersOnly.id, [unsettledPersonId]);
+        expect(res.status).toBe(200);
+        const data = await res.json();
+        expect(data.code).toBeNull();
+        expect(data.reason).toBeUndefined();
+        expect(verifyCheckout(membersOnly.id, [unsettledPersonId], unsettledHouseholdId, data.signature)).toBe(true);
         expect(mintSpy).not.toHaveBeenCalled();
     });
 

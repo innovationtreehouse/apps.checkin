@@ -6,7 +6,7 @@ const THRESHOLD = bgFreshThreshold(BOUNDARY, 12);
 
 function verdict(person: Partial<{ dateOfBirth: Date | null; isDeclaredAdult: boolean; lastBackgroundCheck: Date | null }>) {
     return personBgVerdict(
-        { dateOfBirth: null, isDeclaredAdult: false, lastBackgroundCheck: null, ...person },
+        { dateOfBirth: null, isDeclaredAdult: false, lastBackgroundCheck: null, ageToCome: null, ...person },
         BOUNDARY,
         THRESHOLD,
     );
@@ -57,7 +57,7 @@ describe("personBgVerdict adult/freshness/data-hygiene", () => {
 describe("as-of date drives the verdict (boundary vs activation)", () => {
     // Turns 18 on Nov 1 2026: a 17-year-old as of the Sept-1-2026 boundary, an adult
     // as of a Nov 20 activation. Same person, opposite verdict, decided by the as-of date.
-    const turns18Nov1 = { dateOfBirth: new Date(Date.UTC(2008, 10, 1)), isDeclaredAdult: false, lastBackgroundCheck: null };
+    const turns18Nov1 = { dateOfBirth: new Date(Date.UTC(2008, 10, 1)), isDeclaredAdult: false, lastBackgroundCheck: null, ageToCome: null };
     it("MINOR as of the membership-year boundary", () => {
         const boundary = new Date(Date.UTC(2026, 8, 1));
         expect(personBgVerdict(turns18Nov1, boundary, bgFreshThreshold(boundary, 12))).toBe("MINOR");

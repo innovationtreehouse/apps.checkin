@@ -76,6 +76,12 @@ describe("PATCH /api/profile — own age", () => {
         expect((await patch({ name: "Me" })).status).toBe(200);
     });
 
+    it.each(["ADULT", "CHILD"])("writes no %s a lead sends in place of an age", async (ageToCome) => {
+        findLeads.mockResolvedValue([{ id: ME }]);
+        await patch({ name: "Me", ageToCome });
+        for (const [{ data }] of update.mock.calls) expect(data).not.toHaveProperty("ageToCome");
+    });
+
     it("lets a lead set their own date of birth", async () => {
         findLeads.mockResolvedValue([{ id: ME }]);
         expect((await patch({ dob: "1990-01-01", over25: false })).status).toBe(200);

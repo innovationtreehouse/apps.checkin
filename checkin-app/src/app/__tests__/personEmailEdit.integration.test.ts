@@ -56,11 +56,11 @@ describe('person email edits', () => {
     beforeAll(async () => {
         await wipe();
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board ${TAG}` } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board ${TAG}` } } },
         });
         boardId = board.id;
         await fixtureClient.person.create({
-            data: { email: HELD, name: 'Holder', household: { create: { name: `Holder ${TAG}` } } },
+            data: { email: HELD, name: 'Holder', isHouseholdLead: true, household: { create: { name: `Holder ${TAG}` } } },
         });
         const household = await prisma.household.create({ data: { name: `Family ${TAG}` } });
         householdId = household.id;

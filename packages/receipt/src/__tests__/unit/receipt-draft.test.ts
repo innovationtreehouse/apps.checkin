@@ -13,7 +13,7 @@ import {
   type Draft,
   type ServerReceipt,
 } from "../../components/receiptDraft";
-import { validateLineItemMath } from "../../lib/receipt-flow";
+import { receiptMath } from "../../lib/lineMath";
 
 const line = (id: number, quantity: number, unitPriceCents: number) => ({
   id, lineNumber: id, description: `Item ${id}`, partNumber: null, manufacturer: null,
@@ -131,9 +131,9 @@ describe("draftMath", () => {
     const recalculated: Draft = { ...EMPTY_DRAFT, lines: { 2: { quantity: "3", unitPrice: "3.30" } } };
     const lines = (unit: number, total: number) => [{ quantity: 2, unitPriceCents: 500, totalPriceCents: 1000 }, { quantity: 3, unitPriceCents: unit, totalPriceCents: total }];
     expect(draftMath(receipt, kept)?.balanced).toBe(true);
-    expect(validateLineItemMath(lines(333, 1000), { shippingCents: 500, taxCents: 150, tipCents: 0, feeCents: 0, discountCents: 0 }, 2650)).toBe(true);
+    expect(receiptMath(lines(333, 1000), { shippingCents: 500, taxCents: 150, tipCents: 0, feeCents: 0, discountCents: 0 }, 2650).balanced).toBe(true);
     expect(draftMath(receipt, recalculated)?.balanced).toBe(false);
-    expect(validateLineItemMath(lines(330, 990), { shippingCents: 500, taxCents: 150, tipCents: 0, feeCents: 0, discountCents: 0 }, 2650)).toBe(false);
+    expect(receiptMath(lines(330, 990), { shippingCents: 500, taxCents: 150, tipCents: 0, feeCents: 0, discountCents: 0 }, 2650).balanced).toBe(false);
   });
 
   it("is null while an amount is unreadable", () => {

@@ -108,6 +108,13 @@ No store sale takes the seat, so on a capped program the claim takes it off sale
 (`+1`). The place records `enrollmentBasis: COMP`, so the match audit reads it as a place
 with no payment rather than a missing one.
 
+A hand-made comp records `COMP` too, so the claim also sets `claimedAtZeroPrice`. A lead of
+the household may end a place with that mark, by either exit, because nothing was paid; the
+mark decides, not the program's price today. Every other active place on a priced program is
+the Board's to end, and the program's leader gains nothing. Paying for a place, enrolling it
+by hand, approving a request on it and re-enrolling it at a price all clear the mark. The
+program page offers "Give up this place" to an adult lead of the household only.
+
 An unpaid claim made while the place still needed a checkout stays unpaid. The family
 finishes it through the store with a discount code for the whole price.
 
@@ -129,6 +136,10 @@ The public item keeps a counted stock for people buying straight from the store.
 to a program's full price is sent to both store items (`syncProgramPrice`,
 `lib/shopify/stock.ts`). A member price is not sent, because members pay the full-price
 item through a discount code.
+
+A paid members-only program created with only a member price saves that amount as its
+full price too (`fullPriceToSave`, `lib/programCheckout.ts`), so the store has a price to
+sell at and no discount code is needed. Sync to Shopify does the same for one that has none.
 
 ### Legacy two-variant shape (removed)
 

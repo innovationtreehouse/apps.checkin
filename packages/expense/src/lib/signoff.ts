@@ -3,6 +3,7 @@
 // approving it, so the approval is not a seat.
 import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import type { Prisma } from "../generated/prisma/client";
+import type { ExpenseState } from "../db/schema";
 
 /** The seats in the order they are signed; the line's approval comes between the first two. */
 export const SEATS = ["SUBMITTER", "TREASURER", "BOARD"] as const;
@@ -60,7 +61,7 @@ function otherStepSigners(facts: SignoffFacts, step: Step): Set<number> {
   return new Set(facts.expenseSigners.filter((s) => s.step !== step).map((s) => s.userId));
 }
 
-export const CLOSED_STATES = new Set(["qb_complete", "qb_skipped", "rejected"]);
+export const CLOSED_STATES: ReadonlySet<ExpenseState> = new Set(["qb_complete", "qb_skipped", "rejected"]);
 
 /** A pending line, or one finance moved to another bucket, which waits for that bucket's approver. */
 export const APPROVABLE_STATUSES: ReadonlySet<LineItemOwnerApprovalStatus> = new Set([LineItemOwnerApprovalStatus.pending, LineItemOwnerApprovalStatus.finance_assigned]);
@@ -328,7 +329,7 @@ export function approvableByCallerWhere(me: number, household: number[], buckets
   const waiting: Prisma.LineItemOwnerApprovalWhereInput = { status: { in: [...APPROVABLE_STATUSES] }, budgetOwnerId: { in: buckets } };
   return {
     backfill: false,
-    state: "owner_approval",
+    stage: "owner_approval",
     // Not conflicted: neither party is `me` or in their household; a reimbursee is named.
     submitterId: { notIn: mine },
     AND: [

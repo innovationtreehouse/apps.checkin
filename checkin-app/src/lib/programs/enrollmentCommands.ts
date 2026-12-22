@@ -19,13 +19,16 @@ type Columns = Prisma.ProgramParticipantUpdateManyMutationInput;
 export type RequestKindData = Pick<Columns, "scholarshipRequestKind">;
 
 /** What a place taken without a store payment records beside the move. */
-export type ByHandColumns = Partial<Pick<ProgramParticipant, "pendingSince" | "enrollmentBasis" | "shopifyOrderId" | "seatTakenWithoutSaleAt">>;
+export type ByHandColumns = Partial<Pick<ProgramParticipant, "pendingSince" | "enrollmentBasis" | "shopifyOrderId" | "seatTakenWithoutSaleAt" | "claimedAtZeroPrice">>;
 
 /** Who an exit is audited as, and the audit row it writes for the row as the exit left it. */
 export type EnrollmentAudit = { actor: AuditActor; record: (row: ProgramParticipant) => AuditShape };
 
 /** The engine's audit choice for an exit: the caller's row, or none when the caller writes none. */
 const exitAudit = (audit?: EnrollmentAudit): EnrollmentAudit | { record: "none" } => audit ?? { record: "none" };
+
+/** Written by every activation that is not a $0 claim, so the mark never outlives the claim it describes. */
+const NOT_ZERO_PRICE = { claimedAtZeroPrice: false } as const;
 
 const keyOf = ({ programId, personId }: EnrollmentKey) => ({ programId_personId: { programId, personId } });
 
@@ -73,14 +76,14 @@ export async function approvePaymentPlan(tx: TxClient, key: EnrollmentKey, actor
     if (await committedHold(tx, key)) {
         const held = await applySteps(tx, ENROLLMENT, key, "approveHeld", {
             actor,
-            with: { ...approval, seatTakenWithoutSaleAt },
+            with: { ...approval, ...NOT_ZERO_PRICE, seatTakenWithoutSaleAt },
             record: decision({ ...ENROLLMENT.steps.approveHeld.data(seatTakenWithoutSaleAt), ...approval, seatTakenWithoutSaleAt }),
         });
         if (held.applied) return true;
     }
     const unheld = await applySteps(tx, ENROLLMENT, key, "approveUnheld", {
         actor,
-        with: approval,
+        with: { ...approval, ...NOT_ZERO_PRICE },
         record: decision({ ...ENROLLMENT.steps.approveUnheld.data(seatTakenWithoutSaleAt), ...approval, reason: "payment_plan_approved_no_hold" }),
     });
     return unheld.applied;
@@ -130,7 +133,7 @@ async function spendOrderSeat(tx: TxClient, { programId, personId }: EnrollmentK
  */
 export async function activateOnPayment(tx: TxClient, key: EnrollmentKey, shopifyOrderId: string): Promise<{ activated: boolean; released: number }> {
     const activate = (event: "activateHeld" | "activateUnheld") =>
-        applySteps(tx, ENROLLMENT, key, event, { with: { pendingSince: null, shopifyOrderId }, record: "none" });
+        applySteps(tx, ENROLLMENT, key, event, { with: { pendingSince: null, shopifyOrderId, ...NOT_ZERO_PRICE }, record: "none" });
     const released = (await activate("activateHeld")).matched.activateHeld ?? 0;
     const unheld = released ? 0 : (await activate("activateUnheld")).matched.activateUnheld ?? 0;
     const activated = released > 0 || unheld > 0;
@@ -152,8 +155,8 @@ export async function activateByHand(
 ): Promise<{ row: ProgramParticipant; held: number } | null> {
     const actor = personActor(actorId);
     const record = (row: ProgramParticipant): AuditShape => ({ action: "EDIT", newData: { ...row, ...(note && { note }) } });
-    const held = (await applySteps(tx, ENROLLMENT, key, "enrollByHandHeld", { actor, with: byHand(true), record })).matched.enrollByHandHeld ?? 0;
-    const unheld = held ? 0 : (await applySteps(tx, ENROLLMENT, key, "enrollByHandUnheld", { actor, with: byHand(false), record })).matched.enrollByHandUnheld ?? 0;
+    const held = (await applySteps(tx, ENROLLMENT, key, "enrollByHandHeld", { actor, with: { ...byHand(true), ...NOT_ZERO_PRICE }, record })).matched.enrollByHandHeld ?? 0;
+    const unheld = held ? 0 : (await applySteps(tx, ENROLLMENT, key, "enrollByHandUnheld", { actor, with: { ...byHand(false), ...NOT_ZERO_PRICE }, record })).matched.enrollByHandUnheld ?? 0;
     if (!held && !unheld) return null;
     const row = await tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) });
     if (row.shopifyOrderId) await spendOrderSeat(tx, key, row.shopifyOrderId);
@@ -242,6 +245,7 @@ export async function reenrollPlace(tx: TxClient, key: EnrollmentKey, isFree: bo
             shopifyOrderId: null,
             seatTakenWithoutSaleAt: null,
             enrollmentBasis: null,
+            ...NOT_ZERO_PRICE,
             ...columns,
         },
         record: (row) => ({ action: "EDIT", newData: row }),

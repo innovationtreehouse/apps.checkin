@@ -51,22 +51,22 @@ describe('My Events API Integration Tests', () => {
 
         // Setup mock database records
         const user = await fixtureClient.person.create({
-            data: { email: 'user-mine-events-test@example.com', name: 'User Mine Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'user-mine-events-test@example.com', name: 'User Mine Test', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
 
         const volunteer = await fixtureClient.person.create({
-            data: { email: 'volunteer-mine-events-test@example.com', name: 'Volunteer Mine Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'volunteer-mine-events-test@example.com', name: 'Volunteer Mine Test', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testVolunteerId = volunteer.id;
 
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-mine-events-test@example.com', name: 'Lead Mine Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'lead-mine-events-test@example.com', name: 'Lead Mine Test', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testLeadId = lead.id;
 
         const owner = await fixtureClient.person.create({
-            data: { email: 'owner-mine-events-test@example.com', name: 'Owner Mine Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'owner-mine-events-test@example.com', name: 'Owner Mine Test', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testOwnerId = owner.id;
 

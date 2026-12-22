@@ -7,7 +7,7 @@ import { executePushAndSettle, sweepStuckApplying } from "../../lib/apply-receip
 import { closeOut } from "../../routes";
 import { receiptService } from "../../services/receiptService";
 import { retryStuckItem, stuckItems } from "../../stuckItems";
-import { describeDb } from "../helpers/db";
+import { describeDb, placeIn } from "../helpers/db";
 import { MANAGER, OTHER_ORG_ID, clearAll, configure, makeLineStatus, makeReceipt, recordingSinks } from "../helpers/setup";
 
 let sinks: ReturnType<typeof recordingSinks>;
@@ -99,7 +99,7 @@ describeDb("closeOut", () => {
     const r = await failedReceipt({ inventoryApplied: true });
     const findMany = db.receivedReceiptLineStatus.findMany.bind(db.receivedReceiptLineStatus);
     const spy = vi.spyOn(db.receivedReceiptLineStatus, "findMany").mockImplementationOnce((async (args: Parameters<typeof findMany>[0]) => {
-      await db.receivedReceipt.update({ where: { id: r.id }, data: { state: "applying" } });
+      await placeIn(r.id, "applying");
       return findMany(args);
     }) as unknown as typeof db.receivedReceiptLineStatus.findMany);
     try {
@@ -122,7 +122,7 @@ describeDb("closeOut", () => {
       ...sinks,
       expenseSink: {
         pushReceipt: async () => {
-          await db.receivedReceipt.update({ where: { id: r.id }, data: { state: "closed_by_hand" } });
+          await placeIn(r.id, "closed_by_hand");
           if (failing) throw new Error("expense down");
         },
       },

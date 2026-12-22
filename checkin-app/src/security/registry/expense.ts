@@ -7,10 +7,9 @@ import { defineRoute, type OrderedViewEntry, type Token } from '../core';
 // `expense-approver` gate, and the handler filters rows to the buckets the
 // caller approves (the narrow read is a route+query concern). On those rows
 // the approver sees `internal` only: amounts and state, not who submitted,
-// signed or is reimbursed. The sign-off POST admits `expense-signer`: any known
-// adult or Treehouse Volunteer (`receipt-submitter`, for the submitter seat) or a
-// bucket approver, FINANCE or BOARD (`expense-approver`). That is wider than the
-// seat holders; the library refuses a caller who holds no seat on the line.
+// signed or is reimbursed. The sign-off POST signs the Treasurer and Board seats;
+// the library refuses a caller who holds no seat on the line. The person reimbursed
+// signs the submitter seat by confirming the receipt, on the receipt routes.
 // No view lists isSysadmin: Finance Ops excludes sysadmins.
 // Finance-only actions are `finance`.
 //
@@ -51,7 +50,7 @@ defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/line-item-approvals/[ap
 defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/approve-lines', authorize: 'expense-approver', envelope: null, returns: ['LineItemOwnerApproval'], orderedView: APPROVER_VIEW });
 defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/line-item-approvals/[approvalId]/raise-exception', authorize: 'expense-approver', envelope: null, returns: ['LineItemOwnerApproval'], orderedView: APPROVER_VIEW });
 defineRoute({ endpoint: 'GET /api/expense/expenses/[id]/signoffs', authorize: 'expense-approver', envelope: null, returns: ['ExpenseLineSignoffStatus'], orderedView: APPROVER_VIEW });
-defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/line-items/[lineItemId]/signoffs', authorize: 'expense-signer', envelope: null, returns: ['ExpenseLineSignoffStatus'], orderedView: APPROVER_VIEW });
+defineRoute({ endpoint: 'POST /api/expense/expenses/[id]/line-items/[lineItemId]/signoffs', authorize: 'expense-approver', envelope: null, returns: ['ExpenseLineSignoffStatus'], orderedView: APPROVER_VIEW });
 defineRoute({ endpoint: 'GET /api/expense/queue', authorize: 'expense-approver', envelope: null, returns: ['Expense', 'ExpenseWaitingOn'], orderedView: APPROVER_VIEW });
 defineRoute({ endpoint: 'GET /api/expense/counts', authorize: 'expense-approver', envelope: null, returns: ['ExpenseCounts'], orderedView: APPROVER_VIEW });
 

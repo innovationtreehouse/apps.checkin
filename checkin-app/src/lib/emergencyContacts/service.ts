@@ -1,11 +1,12 @@
 import prisma from "@/lib/prisma";
-import type { EmergencyContact } from "@/generated/prisma/client";
-import { identityKeys, sameIdentity, identityMatchReason, cleanEmail, normalizeName, normalizePhone } from "./identity";
+import type { EmergencyContact, Prisma } from "@/generated/prisma/client";
+import { identityKeys, sameIdentity, identityMatchReason, cleanEmail, normalizeName, normalizePhone, isValidEmail, EMAIL_ERROR } from "./identity";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { type DbClient, withTx } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { openProcess } from "@/lib/membership/lifecycle";
+import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { householdHasValidContact, isValidContact, VALID_CONTACT_WHERE } from "./valid";
 
 /**
@@ -238,14 +239,14 @@ export async function upsertPrimaryContact(client: Db, householdId: number, fiel
  * The Board editor's save. Its form shows the household's first valid contact,
  * or blank fields when there is none, so it edits that contact or else writes
  * over the primary one. Unlike {@link upsertPrimaryContact} it refuses a
- * half-filled contact. Blank fields on a household with no valid contact are the
+ * half-filled contact, and a new malformed email. Blank fields on a household with no valid contact are the
  * form as it opened, so they write nothing and return null. `before` is the
  * contact as it stood, for the audit row.
  */
 export async function saveBoardContact(
     client: Db,
     householdId: number,
-    fields: Pick<PrimaryFields, "name" | "phone">,
+    fields: PrimaryFields,
 ): Promise<{ before: EmergencyContact | null; saved: EmergencyContact | null } | null> {
     const result = await withTx(client, async (db) => {
         await lockLiveHouseholds(db, [householdId]);
@@ -253,10 +254,13 @@ export async function saveBoardContact(
         const shown = contacts.find(isValidContact);
         const name = fields.name ?? shown?.name ?? "";
         const phone = fields.phone ?? shown?.phone ?? "";
-        if (!shown && !name.trim() && !phone.trim()) return null;
+        const email = fields.email?.trim();
+        if (!shown && !name.trim() && !phone.trim() && !email) return null;
         requireComplete({ name, phone });
+        // The form re-sends the stored email on every save, so a malformed one already on file must not block other edits.
+        if (email && email !== shown?.email?.trim() && !isValidEmail(email)) throw new EmergencyContactError("incomplete", EMAIL_ERROR);
         const before = shown ?? contacts[0] ?? null;
-        return { before, saved: await writeOver(db, householdId, before, { name, phone }) };
+        return { before, saved: await writeOver(db, householdId, before, { name, phone, email }) };
     });
     // The privileged attendance roster carries contacts.
     invalidateAttendanceCache();
@@ -387,30 +391,31 @@ export async function reconcileAndWarn(db: Db, householdId: number): Promise<Eme
 }
 
 /**
- * The predicate behind both the notification count and the Membership Audit list
- * view: member/in-intake households with zero valid emergency contacts (the
- * "lead didn't remediate" alarm). A household is in scope when it has an ACTIVE
- * membership or an in-flight membership process. Returns the household ids so
- * callers can either count them or hydrate them.
+ * Households that must have a valid emergency contact: an ACTIVE membership, a
+ * submitted application still open, or someone holding a place in an unfinished
+ * program, member or not. Never a denied or an archived household.
+ */
+const NEEDS_CONTACT_WHERE: Prisma.HouseholdWhereInput = {
+    archivedAt: null,
+    NOT: { orgMembership: { is: { status: "DENIED" } } },
+    OR: [
+        { orgMembership: { is: { status: "ACTIVE" } } },
+        { orgMembership: { is: { processes: { some: { ...openProcess.where, submittedAt: { not: null } } } } } },
+        { householdMembers: { some: { programParticipants: { some: { program: { phase: { not: "FINISHED" } }, ...ENROLLED_PARTICIPANT } } } } },
+    ],
+};
+
+/**
+ * The predicate behind the notification count, the menu count and the Membership
+ * Audit list: households in {@link NEEDS_CONTACT_WHERE} with zero valid emergency
+ * contacts. Returns the household ids so callers can either count or hydrate them.
  */
 export async function findHouseholdsMissingValidContact(db: Db = prisma): Promise<number[]> {
-    const scoped = await db.household.findMany({
-        where: {
-            orgMembership: { is: { OR: [{ status: "ACTIVE" }, { processes: { some: openProcess.where } }] } },
-        },
+    const households = await db.household.findMany({
+        where: { ...NEEDS_CONTACT_WHERE, emergencyContacts: { none: VALID_CONTACT_WHERE } },
         select: { id: true },
     });
-    if (scoped.length === 0) return [];
-    const withValid = await db.emergencyContact.findMany({
-        where: {
-            householdId: { in: scoped.map((h) => h.id) },
-            ...VALID_CONTACT_WHERE,
-        },
-        select: { householdId: true },
-        distinct: ["householdId"],
-    });
-    const validSet = new Set(withValid.map((c) => c.householdId));
-    return scoped.filter((h) => !validSet.has(h.id)).map((h) => h.id);
+    return households.map((h) => h.id);
 }
 
 export async function countHouseholdsMissingValidContact(db: Db = prisma): Promise<number> {

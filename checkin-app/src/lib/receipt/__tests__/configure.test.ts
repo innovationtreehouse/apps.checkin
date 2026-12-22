@@ -282,6 +282,11 @@ describe('receipt runtime: reimbursee bindings', () => {
         expect(await boundConfig().reimbursees?.search('sam', 1)).toEqual([{ id: 8, name: 'Sam Lee' }]);
     });
 
+    it('answers who may be an adult among those whose whole name is the one typed', async () => {
+        prisma.person.findMany = jest.fn().mockResolvedValue([adult, { ...minor, name: 'Sam Lee' }, { ...unknownAge, name: 'Sam Lee' }, { ...adult, id: 12, name: 'Sam Leeds' }]);
+        expect(await boundConfig().reimbursees?.named(' sam  lee ')).toEqual([{ id: 8, name: 'Sam Lee', isAdult: true }, { id: 10, name: 'Sam Lee', isAdult: false }]);
+    });
+
     it.each([
         ['an adult', adult, true],
         ['a non-member declared adult', declaredNonMember, true],
@@ -369,8 +374,15 @@ describe('receipt runtime: principal', () => {
             email: 'pat@example.org',
             isBoardMember: true,
             addsPeople: true,
+            cannotSubmit: false,
         });
         expect(jest.mocked(prisma.person.findFirst).mock.calls[0][0]).toMatchObject({ where: { id: 7 } });
+    });
+
+    it.each([[true, false], [false, true]])('an adult whose active membership is %s has cannotSubmit %s', async (isActiveOrgMember, cannotSubmit) => {
+        jest.mocked(sessionUser).mockResolvedValue({ id: 7, ageBand: 'adult', isActiveOrgMember } as Session['user']);
+        prisma.person.findFirst = jest.fn().mockResolvedValue({ name: 'Pat Example', dateOfBirth: ADULT_DOB, isDeclaredAdult: null, email: 'pat@example.org', _count: { accounts: 1 } });
+        expect(await boundConfig().auth?.getPrincipal()).toMatchObject({ cannotSubmit });
     });
 
     it('gives "I am the donor" no email until a sign-in has verified it', async () => {

@@ -3,11 +3,16 @@ jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 
+jest.mock("@mantine/modals", () => ({ modals: { openConfirmModal: jest.fn() } }));
+
+import { modals } from "@mantine/modals";
 import { act, screen, fireEvent, waitFor } from "@testing-library/react";
 import { notifications, notificationsStore } from "@mantine/notifications";
-import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
+import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
 import { jsonBody } from "@/test-helpers/jsonBody";
 import { settleAfter } from "@/test-helpers/settle";
+import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
+import { LAST_CERTIFIER_CODE } from "@/lib/shop/lastCertifierCode";
 import { ToolManagementPanel } from "../ToolManagementPanel";
 
 // Note: GrantForm's member/tool Select mounts its option list in the DOM even
@@ -37,7 +42,10 @@ function pickOption(input: HTMLElement, label: string) {
   fireEvent.click(screen.getByText(label, { selector: '[role="option"] span' }));
 }
 
-beforeEach(() => resetRtl());
+beforeEach(() => {
+  resetRtl();
+  jest.mocked(modals.openConfirmModal).mockReset();
+});
 afterEach(() => act(() => notifications.clean()));
 
 const shown = () => notificationsStore.getState().notifications;
@@ -560,6 +568,61 @@ describe("ToolManagementPanel", () => {
   });
 });
 
+describe("ToolManagementPanel warnings", () => {
+  const WARNINGS = [
+    ["the background check", "Certifier", "MAY_CERTIFY_OTHERS", CHECK_ACKNOWLEDGEMENT_CODE, "acknowledgeCheck", "Alice isn't current on their background check", "Got it"],
+    ["the last certifier", "Basic", "BASIC", LAST_CERTIFIER_CODE, "acknowledgeLastCertifier", "Table Saw will have no working certifier", "Lower anyway"],
+  ] as const;
+
+  /** Grants Alice `label` on Table Saw; the route warns with `code` until the body carries `field`. */
+  async function grantUntilWarned(label: string, code: string, field: string) {
+    setSession({ id: 1, isBoardMember: true });
+    const posted: Record<string, unknown>[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST") {
+        const body = JSON.parse(init.body as string);
+        posted.push(body);
+        return (body[field] ? { ok: true, status: 200, ...jsonBody({ success: true }) } : { ok: false, status: 409, ...jsonBody({ error: "The warning.", code }) }) as Response;
+      }
+      if (url.includes("/api/shop/certifications")) return { ok: true, ...jsonBody([]) } as Response;
+      if (url.includes("/api/shop/tools")) return { ok: true, ...jsonBody([TABLE_SAW]) } as Response;
+      return { ok: true, ...jsonBody({ orgMembers: MEMBERS }) } as Response;
+    }) as unknown as typeof fetch;
+    renderWithProviders(<ToolManagementPanel />);
+    fireEvent.click(await screen.findByText("Table Saw"));
+    pickOption(await screen.findByPlaceholderText("-- Person --"), "Alice");
+    pickOption(screen.getByLabelText("Level", { selector: "input" }), label);
+    fireEvent.click(screen.getByRole("button", { name: "Grant" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(modals.openConfirmModal).toHaveBeenCalledTimes(1));
+    return { posted, dialog: jest.mocked(modals.openConfirmModal).mock.calls[0][0] };
+  }
+
+  it.each(WARNINGS)("asks about %s, then resends the grant with the acknowledgement", async (_what, label, level, code, field, title, confirm) => {
+    const { posted, dialog } = await grantUntilWarned(label, code, field);
+    expect(dialog.title).toBe(title);
+    expect(dialog.labels).toEqual({ confirm, cancel: "Cancel" });
+    expect(shown()).toEqual([]);
+
+    await act(async () => dialog.onConfirm?.());
+    await waitFor(() => expect(posted).toEqual([
+      { toolId: 1, personId: 10, level },
+      { toolId: 1, personId: 10, level, [field]: true },
+    ]));
+    await waitFor(() => expect(shown()).toEqual([expect.objectContaining({ color: "green", message: "Certification updated for Alice on Table Saw." })]));
+  });
+
+  it.each(WARNINGS)("sends nothing more when %s warning is cancelled, and keeps the picks", async (_what, label, _level, code, field) => {
+    const { posted, dialog } = await grantUntilWarned(label, code, field);
+    await act(async () => dialog.onCancel?.());
+    expect(posted).toHaveLength(1);
+    expect(shown()).toEqual([]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Grant" })).toBeEnabled());
+    expect(screen.getByPlaceholderText("-- Person --")).toHaveValue("Alice");
+  });
+});
+
 describe("ToolManagementPanel failed load", () => {
   it("shows an error with a retry, never the empty state, when the tools fail to load", async () => {
     setSession({ id: 1, isSysadmin: true });
@@ -610,5 +673,30 @@ describe("ToolManagementPanel failed load", () => {
     await settleAfter("/api/shop/certifications?all=true");
     expect(screen.queryByText("No assignments found.")).not.toBeInTheDocument();
     expect(await screen.findByText("Couldn't load assignments")).toBeInTheDocument();
+  });
+
+  it("opens a tool and a person from the keyboard", async () => {
+    setSession({ id: 1, isSysadmin: true });
+    mockFetchJson({
+      "/api/shop/certifications": [],
+      "/api/shop/tools": [LASER],
+      "/api/shop/org-members": { orgMembers: MEMBERS },
+    });
+    renderWithProviders(<ToolManagementPanel />);
+
+    const tool = await screen.findByRole("button", { name: "Laser Cutter" });
+    expect(tool).toHaveAttribute("aria-expanded", "false");
+    pressFromKeyboard(tool);
+    expect(tool).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("No certifications yet.")).toBeInTheDocument();
+
+    // The row's other controls act alone.
+    fireEvent.click(screen.getByRole("button", { name: "Edit guide" }));
+    expect(tool).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(screen.getByRole("tab", { name: "By Person", hidden: true }));
+    const person = await screen.findByRole("button", { name: "Bob", hidden: true });
+    pressFromKeyboard(person);
+    expect(person).toHaveAttribute("aria-expanded", "true");
   });
 });

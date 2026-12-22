@@ -64,12 +64,6 @@ export {
 } from "./in-kind-donor";
 export type { InKindDonor } from "./in-kind-donor";
 
-export {
-  RECEIPT_CONTRACT_VERSION,
-  majorVersion,
-  isContractVersionCompatible,
-} from "./contract";
-
 // S5 — global-catalog → consumers org-event contract
 export {
   orgEventPayloadSchema,

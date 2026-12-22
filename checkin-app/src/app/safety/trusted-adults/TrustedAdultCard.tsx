@@ -37,6 +37,7 @@ export function TrustedAdultCard({
     openPrompt: (cfg: NotePrompt) => void;
 }) {
     const now = new Date();
+    const adultName = ta.trustedAdultPerson?.name || ta.trustedAdultName || "trusted adult";
     const latest = ta.reviews[0];
     const status = latest?.status ?? "PENDING_BOARD_REVIEW";
     const pending = status === "PENDING_BOARD_REVIEW";
@@ -102,7 +103,7 @@ export function TrustedAdultCard({
             <Group gap="xs">
                 <Text fw={600}>{ta.household?.name || `Household ${ta.household?.id}`}</Text>
                 <Text c="dimmed">→</Text>
-                <Text>{ta.trustedAdultPerson?.name || ta.trustedAdultName || "trusted adult"}</Text>
+                <Text>{adultName}</Text>
                 <Badge color={STATUS_COLORS[status] ?? "gray"}>{label(status)}</Badge>
                 {changeBadge && <Badge variant="filled" color={changeBadge.color}>{changeBadge.text}</Badge>}
             </Group>
@@ -166,6 +167,7 @@ export function TrustedAdultCard({
 
             {latest && !pending && status !== "REVOKED" && (
                 <OverrideControls
+                    adultName={adultName}
                     latest={latest}
                     status={status}
                     resettable={resettable}

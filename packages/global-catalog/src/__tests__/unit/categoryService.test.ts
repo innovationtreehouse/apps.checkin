@@ -2,9 +2,12 @@ import { beforeAll, expect, it } from "vitest";
 import { describeDb } from "../helpers/db";
 import { initDb, prisma } from "../../db";
 import { resetDb } from "../helpers/db";
-import { create as createCategoryRoute, update as updateCategoryRoute } from "../../routes/categories";
-import { update as updateSubcategoryRoute } from "../../routes/subcategories";
+import { archive as archiveCategoryRoute, create as createCategoryRoute, list as listCategoriesRoute, unarchive as unarchiveCategoryRoute, update as updateCategoryRoute } from "../../routes/categories";
+import { archive as archiveSubcategoryRoute, list as listSubcategoriesRoute, update as updateSubcategoryRoute } from "../../routes/subcategories";
+import { list as listItemsRoute } from "../../routes/items";
 import { resolveOrCreateCategory, resolveOrCreateSubcategory } from "../../services/categoryService";
+import { createItem } from "../../services/itemService";
+import { listCategories, listSubcategories } from "../../services/readService";
 
 beforeAll(async () => {
   await initDb();
@@ -229,5 +232,71 @@ describeDb("catalog edits that keep a code fixed", () => {
     const after = await prisma.subcategory.findUniqueOrThrow({ where: { id: sub.id } });
     expect(after.name).toBe("New Name");
     expect(after.number).toBe(3);
+  });
+
+  it("refuses to rename a subcategory that has items", async () => {
+    await resetDb();
+    const cat = await seedCategory();
+    const sub = await seedSubcategory(cat.id, "Old Name", 3);
+    await createItem({ name: "Hammer", categoryId: cat.id, subcategoryId: sub.id, usageBehavior: "Durable" });
+
+    await expect(updateSubcategoryRoute(put(sub.id, { name: "New Name" }))).rejects.toMatchObject({
+      status: 409,
+      message: "Cannot rename: items exist in this subcategory",
+    });
+
+    expect((await prisma.subcategory.findUniqueOrThrow({ where: { id: sub.id } })).name).toBe("Old Name");
+  });
+});
+
+describeDb("archiving a category or subcategory", () => {
+  const get = (search = "") => ({ req: new Request(`http://test/api/catalog${search}`), params: {} });
+  const post = (id: number) => ({ req: new Request("http://test/api/catalog", { method: "POST" }), params: { id: String(id) } });
+  const idsOf = (rows: unknown) => (rows as { id: number }[]).map((r) => r.id);
+
+  async function seedItem() {
+    await resetDb();
+    const cat = await seedCategory("Tools", "T");
+    const sub = await seedSubcategory(cat.id, "Hand Tools", 3);
+    const item = await createItem({ name: "Hammer", categoryId: cat.id, subcategoryId: sub.id, usageBehavior: "Durable" });
+    return { cat, sub, item };
+  }
+
+  const listedCategories = async () => ({
+    route: idsOf((await listCategoriesRoute(get())).Category),
+    reader: idsOf(await listCategories()),
+  });
+
+  it("leaves an archived category out of every list, keeping its letter, items and Part IDs", async () => {
+    const { cat, item } = await seedItem();
+    const other = await seedCategory("Other", "O");
+
+    await archiveCategoryRoute(post(cat.id));
+
+    expect(await listedCategories()).toEqual({ route: [other.id], reader: [other.id] });
+    expect(await prisma.category.findUniqueOrThrow({ where: { id: cat.id } })).toMatchObject({ letter: "T", archivedAt: expect.any(Date) });
+    expect((await listItemsRoute(get())).Item).toMatchObject([{ gtin13: item.gtin13, name: "Hammer", categoryId: cat.id, archivedAt: null }]);
+  });
+
+  it("lists an unarchived category again", async () => {
+    const { cat } = await seedItem();
+    await archiveCategoryRoute(post(cat.id));
+    expect(await listedCategories()).toEqual({ route: [], reader: [] });
+
+    await unarchiveCategoryRoute(post(cat.id));
+
+    expect(await listedCategories()).toEqual({ route: [cat.id], reader: [cat.id] });
+  });
+
+  it("leaves an archived subcategory out of every list, keeping its items and Part IDs", async () => {
+    const { cat, sub, item } = await seedItem();
+    const other = await seedSubcategory(cat.id, "Power Tools", 4);
+
+    await archiveSubcategoryRoute(post(sub.id));
+
+    expect(idsOf((await listSubcategoriesRoute(get())).Subcategory)).toEqual([other.id]);
+    expect(idsOf((await listSubcategoriesRoute(get(`?categoryId=${cat.id}`))).Subcategory)).toEqual([other.id]);
+    expect(idsOf(await listSubcategories())).toEqual([other.id]);
+    expect((await listItemsRoute(get())).Item).toMatchObject([{ gtin13: item.gtin13, name: "Hammer", subcategoryId: sub.id, archivedAt: null }]);
   });
 });

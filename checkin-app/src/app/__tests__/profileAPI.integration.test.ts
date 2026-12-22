@@ -52,6 +52,7 @@ describe('Profile API Integration Tests', () => {
                 email: 'user-profile-api-test@example.com',
                 name: 'Profile Tester',
                 dateOfBirth: new Date('1990-01-01'),
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH" } }
             }
         });

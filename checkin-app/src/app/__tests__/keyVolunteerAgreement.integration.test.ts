@@ -14,6 +14,7 @@ import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -45,10 +46,10 @@ describe('Key Volunteer Agreement service', () => {
 
     beforeAll(async () => {
         versionBefore = await currentKvaVersion(prisma);
-        const person = (name: string, roles: ('BOARD' | 'SYSADMIN' | 'KEY_VOLUNTEER')[] = []) => fixtureClient.person.create({
+        const person = async (name: string, roles: ('BOARD' | 'SYSADMIN' | 'KEY_VOLUNTEER')[] = []) => fixtureClient.person.create({
             data: {
                 email: `${name}-${TAG}@example.com`, name, isBoardMember: roles.includes('BOARD'), isSysadmin: roles.includes('SYSADMIN'),
-                household: { create: { name: `${TAG} ${name}` } },
+                householdId: await householdWithLead(fixtureClient, { name: `${TAG} ${name}` }),
                 roles: { create: roles.map((role) => ({ role })) },
             },
         });
@@ -73,7 +74,7 @@ describe('Key Volunteer Agreement service', () => {
         });
         await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: opened.map((p) => p.id) } } });
         await prisma.agreementDocumentVersion.deleteMany({ where: { adoptedById: { in: ids } } });
-        await deletePeopleWithDependents(fixtureClient, { id: { in: ids } });
+        await deletePeopleWithDependents(fixtureClient, { household: { householdMembers: { some: { id: { in: ids } } } } });
         await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId) } } });
     });
 

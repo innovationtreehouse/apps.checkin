@@ -61,15 +61,16 @@ async function purchaseOutcomes(receiptIds: string[]): Promise<Map<string, Purch
 async function getPrincipal(): Promise<ReceiptPrincipal | null> {
   const user = await sessionUser();
   if (!user) return null;
-  const [{ default: prisma }, { isKnownAdult }, { orgToday }, { isSignInVerified }] = await Promise.all([
+  const [{ default: prisma }, { isKnownAdult }, { orgToday }, { isSignInVerified }, { canSubmitReceipts }] = await Promise.all([
     import("@/lib/prisma"),
     import("@/lib/programAge"),
     import("@/lib/appSettings"),
     import("@/lib/person/filters"),
+    import("@/lib/volunteer"),
   ]);
   const person = await prisma.person.findFirst({
     where: { id: user.id },
-    select: { name: true, dateOfBirth: true, isDeclaredAdult: true, email: true, _count: { select: { accounts: true } } },
+    select: { name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, email: true, _count: { select: { accounts: true } } },
   });
   if (!person) return null;
   return {
@@ -77,6 +78,7 @@ async function getPrincipal(): Promise<ReceiptPrincipal | null> {
     email: isSignInVerified(person) ? person.email : null,
     isBoardMember: user.isBoardMember === true,
     addsPeople: user.isFinance === true || user.isOperations === true || user.isBoardMember === true,
+    cannotSubmit: !canSubmitReceipts(user),
   };
 }
 
@@ -151,7 +153,7 @@ async function submitterByEmail(rawAddress: string): Promise<ReceiptPrincipal | 
 }
 
 /** Live people whose name contains the query, by name. */
-const AGE_FIELDS = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true } as const;
+const AGE_FIELDS = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } as const;
 /** The most name matches read before the adult filter. */
 const REIMBURSEE_SCAN_CAP = 500;
 
@@ -181,6 +183,11 @@ async function reimburseeById(personId: number): Promise<(ReimburseeOption & { i
   ]);
   const person = await prisma.person.findFirst({ where: { id: personId }, select: AGE_FIELDS });
   return person && { id: person.id, name: person.name, isAdult: isKnownAdult(person, await orgToday()) };
+}
+
+async function reimburseesNamed(name: string): Promise<(ReimburseeOption & { isAdult: boolean })[]> {
+  const [{ default: prisma }, { possibleAdultsNamed }] = await Promise.all([import("@/lib/prisma"), import("@/lib/person/sameName")]);
+  return possibleAdultsNamed(prisma, name);
 }
 
 async function addNonMemberReimbursee(name: string, actorId: number): Promise<ReimburseeOption> {
@@ -292,7 +299,7 @@ export function configureRuntime(): void {
     personNames: { namesOf: personNames },
     problemDismissals: { withoutDismissed },
     orgDates: { day: orgDay, today: orgTodayIso },
-    reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: peopleWithoutAccount, addNonMemberAdult: addNonMemberReimbursee },
+    reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: peopleWithoutAccount, named: reimburseesNamed, addNonMemberAdult: addNonMemberReimbursee },
     alerts,
     mailbox: receiptMailbox(),
     // Matches the mail-raw/ lifecycle rule on each environment's receipt bucket: 90 days in prod, 30 in dev and staging.

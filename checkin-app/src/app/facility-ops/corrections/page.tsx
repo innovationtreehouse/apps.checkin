@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Alert, Badge, Group, SegmentedControl, Stack, Switch, Table, Text } from "@mantine/core";
+import Link from "next/link";
+import { Alert, Anchor, Badge, Group, SegmentedControl, Stack, Switch, Table, Text } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { useLoad } from "@/lib/api";
@@ -10,6 +11,7 @@ import { PageLoader } from "@/components/ui/PageLoader";
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { MAX_ROWS } from "@/lib/corrections";
 import { SYSTEM_ACTOR } from "@/lib/auditActor";
+import { visitHref } from "../visits/visits";
 import type { PeriodType } from "@/lib/timePeriods";
 
 type AuditAction = "CREATE" | "EDIT" | "DELETE" | "BECOME_ADMIN";
@@ -212,6 +214,7 @@ export default function CorrectionsPage() {
             <Table.Thead>
               <Table.Tr>
                 <Table.Th>When</Table.Th>
+                <Table.Th>Visit</Table.Th>
                 <Table.Th>Kind</Table.Th>
                 <Table.Th>Actor</Table.Th>
                 <Table.Th>Subject</Table.Th>
@@ -223,7 +226,7 @@ export default function CorrectionsPage() {
             <Table.Tbody>
               {rows.length === 0 ? (
                 <Table.Tr>
-                  <Table.Td colSpan={7} ta="center">
+                  <Table.Td colSpan={8} ta="center">
                     <Text c="dimmed" py="md">No corrections in this range.</Text>
                   </Table.Td>
                 </Table.Tr>
@@ -234,6 +237,7 @@ export default function CorrectionsPage() {
                   return (
                     <Table.Tr key={r.id}>
                       <Table.Td>{formatDateTime(r.timestamp)}</Table.Td>
+                      <Table.Td><Anchor component={Link} href={visitHref(r.affectedEntityId)} size="sm">#{r.affectedEntityId}</Anchor></Table.Td>
                       <Table.Td>{kindLabel(r)}</Table.Td>
                       <Table.Td>
                         <Group gap={6} wrap="nowrap">

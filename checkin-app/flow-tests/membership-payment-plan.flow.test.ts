@@ -64,5 +64,5 @@ describe("flow: a household lead asks for a membership payment plan", () => {
         const queue = await api<Queue>(finance, "/api/finance-ops/membership-payment-plans");
         expect(queue.status).toBe(200);
         expect(queue.json.OrgMembershipProcess.find((r) => r.id === processId)).toMatchObject({ scholarshipRequestKind: "PAYMENT_PLAN" });
-    }, 60_000);
+    });
 });

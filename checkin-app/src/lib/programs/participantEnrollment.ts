@@ -12,7 +12,7 @@ import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { personActor } from "@/lib/auditActor";
 import { sendHandEnrollmentConfirmation, sendNotification } from "@/lib/notifications";
 import { deleteAndReleaseHold, ENROLLMENT_CLOSED, type ExitOptions, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, SALE_ENDED, withdrawParticipant } from "@/lib/program/capacity";
-import { checkProgramAge, hasKnownAge, isKnownAdult } from "@/lib/programAge";
+import { ageBand, checkProgramAge, isKnownAdult } from "@/lib/programAge";
 import { hasHouseholdConflict, sharesHousehold } from "@/lib/conflictOfInterest";
 import { householdHasAdultLead, householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
 import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
@@ -28,7 +28,7 @@ import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergenc
 import { enrollByHandIn, readMatchedOrder, type MatchedOrder } from "@/lib/programs/enrollByHand";
 import { enrollPlace, reenrollPlace } from "@/lib/programs/enrollmentCommands";
 import { isFreeProgram } from "@/lib/programs/freePlace";
-import { isMemberPlaceFree, memberPlaceSeat } from "@/lib/programs/memberPrice";
+import { isMemberPlaceFree, memberPlaceSeat, ZERO_PRICE_PLACE } from "@/lib/programs/memberPrice";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
@@ -55,6 +55,8 @@ export const ALREADY_ENROLLED = "Participant is already enrolled in this program
 const refuse = (status: number, error: string): Refusal => ({ refused: { status, error } });
 const overridable = (error: string): Refusal => ({ refused: { status: 400, error, requiresOverride: true } });
 
+const EXACT_AGE_NEEDED = "This program has an age limit, and this person's exact age isn't on file yet. A lead of their household must add it on My Household before they can enroll.";
+
 /** Enroll `personId` in `programId`, or say why not. */
 export async function enrollParticipant(programId: number, personId: number, request: EnrollRequest, actor: EnrollmentActor): Promise<EnrollOutcome> {
     const { basis, orderId, note, override } = request;
@@ -76,13 +78,13 @@ export async function enrollParticipant(programId: number, personId: number, req
 
     const participantData = await prisma.person.findUnique({
         where: { id: personId },
-        select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true }
+        select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true }
     });
 
     const leadRecord = participantData?.householdId
         ? await prisma.person.findFirst({
             where: { id: currentUserId, ...householdLeadsWhere(participantData.householdId) },
-            select: { dateOfBirth: true, isDeclaredAdult: true }
+            select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }
         })
         : null;
 
@@ -93,7 +95,7 @@ export async function enrollParticipant(programId: number, personId: number, req
     // While no lead of the household is a known adult, nobody in it enrolls anyone. An
     // actor with no age on file is asked for it by the refusals below instead.
     const actorAge = isSelfEnrollment ? participantData : leadRecord;
-    if (!basis && actorAge && hasKnownAge(actorAge) && participantData
+    if (!basis && actorAge && ageBand(actorAge, today) !== "unknown" && participantData
         && !(await householdHasAdultLead(prisma, participantData.householdId, today))) {
         return refuse(403, NO_ADULT_LEAD_REFUSAL);
     }
@@ -101,7 +103,7 @@ export async function enrollParticipant(programId: number, personId: number, req
     // Enrolling someone takes on their payment, so a household lead acting for
     // them must be a known adult; a youth or unknown-age lead stays a lead.
     if (!isSelfEnrollment && !isSysAdminOrBoard && !basis && leadRecord && !isKnownAdult(leadRecord, today)) {
-        return refuse(403, leadRecord.dateOfBirth
+        return refuse(403, ageBand(leadRecord, today) === "youth"
             ? "A household lead under 18 can't enroll a participant."
             : "Add your date of birth (or confirm you are over 25) before enrolling someone.");
     }
@@ -198,11 +200,13 @@ export async function enrollParticipant(programId: number, personId: number, req
         // no DOB is handled inside checkProgramAge — over-25 satisfies a youth
         // minimum like "16 and up".
         const ageCheck = checkProgramAge(
-            { dateOfBirth: participantData?.dateOfBirth ?? null, isDeclaredAdult: participantData?.isDeclaredAdult },
+            participantData ?? { dateOfBirth: null, ageToCome: null },
             { minAge: currentProgram.minAge, maxAge: currentProgram.maxAge, asOf: currentProgram.startAt },
         );
         if (!ageCheck.ok) {
-            return overridable(ageCheck.reason === "dob"
+            return overridable(ageCheck.label === "Exact age needed"
+                ? EXACT_AGE_NEEDED
+                : ageCheck.reason === "dob"
                 ? "Participant Date of Birth is missing."
                 : ageCheck.label === "Too young"
                     ? `Participant must be at least ${currentProgram.minAge} years old.`
@@ -217,7 +221,7 @@ export async function enrollParticipant(programId: number, personId: number, req
         // program's own minAge/maxAge above. Unverifiable age refuses too,
         // and routes to the age capture the enroll page already offers.
         if (isSelfEnrollment && participantData && !isKnownAdult(participantData, today)) {
-            return refuse(403, participantData.dateOfBirth
+            return refuse(403, ageBand(participantData, today) === "youth"
                 ? "A household lead must enroll a participant under 18."
                 : "Add your date of birth (or confirm you are over 25) before enrolling yourself.");
         }
@@ -305,7 +309,7 @@ export async function exitParticipant(programId: number, personId: number, reque
     const isLeadMentor = currentProgram.leadMentorId === currentUserId;
     const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
 
-    // A household lead may withdraw only an unpaid enrollment: a paid
+    // A household lead may withdraw only an unpaid enrollment or a $0 member place: a paid
     // withdrawal (refund, restock) is the board's call. Enforced by the
     // conditional exit below, not a separate read, so a payment landing
     // mid-request cannot slip through.
@@ -345,7 +349,7 @@ export async function exitParticipant(programId: number, personId: number, reque
     if (isSelfRemoval && !isSysAdminOrBoard) {
         const self = await prisma.person.findUnique({
             where: { id: personId },
-            select: { dateOfBirth: true, isDeclaredAdult: true },
+            select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
         });
         if (self && !isKnownAdult(self, await orgToday())) {
             return refuse(403, "A household lead must withdraw a participant under 18.");
@@ -369,8 +373,12 @@ export async function exitParticipant(programId: number, personId: number, reque
     // withdrawn. Either exit is pinned to the status read here, so a payment
     // landing mid-request gets a 409 instead of an exit chosen for the old status.
     const mode = request.mode ?? (current.status === 'ACTIVE' ? 'withdraw' : 'remove');
+    // A $0 member place was never paid for, so a lead of its household may end it, whatever
+    // else they are on this program. Nobody else gains it: not its leader, nor another member.
+    const mayEndZeroPrice = unpaidOnly && current.status === 'ACTIVE' && await isLeadOfParticipant(currentUserId, personId);
+    const endable = mayEndZeroPrice ? { OR: [unpaidWhere, ZERO_PRICE_PLACE] } : unpaidWhere;
     const only: Prisma.ProgramParticipantWhereInput = {
-        AND: [{ status: current.status }, unpaidOnly ? unpaidWhere : {}],
+        AND: [{ status: current.status }, unpaidOnly ? endable : {}],
     };
 
     // A seat taken out of Shopify without a payment — a scholarship hold, or
@@ -398,9 +406,12 @@ export async function exitParticipant(programId: number, personId: number, reque
     if (!exit) {
         const row = await prisma.programParticipant.findUnique({
             where: { programId_personId: { programId, personId } },
-            select: { status: true },
+            select: { status: true, claimedAtZeroPrice: true },
         });
         if (unpaidOnly && row?.status === 'ACTIVE') {
+            if (isSelfRemoval && row.claimedAtZeroPrice) {
+                return refuse(403, "A lead of your household must give up this place.");
+            }
             if (isConflictedStaff) {
                 return refuse(403, "This place is paid and is in your own household; someone outside your household must remove it.");
             }

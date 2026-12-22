@@ -34,8 +34,13 @@ type Row = {
     id: number;
     name: string | null;
     dateOfBirth: string | null;
+    ageToCome: 'ADULT' | 'CHILD' | null;
     household: { id: number; name: string | null } | null;
     programParticipants: { program: { id: number; name: string } }[];
+    programVolunteers: { program: { id: number; name: string } }[];
+    programsLed: { id: number; name: string }[];
+    programsAdministered: { program: { id: number; name: string } }[];
+    instancesLed: { program: { id: number; name: string } }[];
 };
 
 describe('GET /api/membership-audit/turning-18', () => {
@@ -54,6 +59,9 @@ describe('GET /api/membership-audit/turning-18', () => {
         const hhIds = hhs.map(h => h.id);
         const people = await prisma.person.findMany({ where: { householdId: { in: hhIds } }, select: { id: true } });
         await fixtureClient.programParticipant.deleteMany({ where: { personId: { in: people.map(p => p.id) } } });
+        await prisma.programAdministrator.deleteMany({ where: { program: { name: { contains: TAG } } } });
+        await prisma.programInstance.deleteMany({ where: { program: { name: { contains: TAG } } } });
+        await prisma.programVolunteer.deleteMany({ where: { program: { name: { contains: TAG } } } });
         await prisma.program.deleteMany({ where: { name: { contains: TAG } } });
         await prisma.person.deleteMany({ where: { householdId: { in: hhIds } } });
         await prisma.household.deleteMany({ where: { id: { in: hhIds } } });
@@ -71,8 +79,8 @@ describe('GET /api/membership-audit/turning-18', () => {
 
         const household = await prisma.household.create({ data: { name: `${TAG} household` } });
         householdId = household.id;
-        const leader = await fixtureClient.person.create({ data: { name: `${TAG} leader`, dateOfBirth: new Date('1980-01-01'), household: { create: { name: `${TAG} leader household` } } } });
-        const program = await prisma.program.create({ data: { leadMentorId: leader.id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} program`), phase: 'RUNNING' } });
+        const leader = await fixtureClient.person.create({ data: { name: `${TAG} leader`, dateOfBirth: new Date('1980-01-01'), isHouseholdLead: true, household: { create: { name: `${TAG} leader household` } } } });
+        const program = await prisma.program.create({ data: { leadMentorId: leader.id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2999-12-31'), ...fixtureProgramName(`${TAG} program`), phase: 'RUNNING' } });
         programId = program.id;
 
         const board = await fixtureClient.person.create({
@@ -139,6 +147,78 @@ describe('GET /api/membership-audit/turning-18', () => {
         expect(row!.programParticipants.map(pp => pp.program.id)).toEqual([programId]);
     });
 
+    it('names the programs a person volunteers on or leads until the end date, and no withdrawn place', async () => {
+        const makePerson = (name: string) => fixtureClient.person.create({
+            data: { name: `${TAG} ${name}`, householdId, dateOfBirth: new Date('2000-01-01T00:00:00Z') },
+        });
+        const volunteer = await makePerson('volunteer');
+        const leader = await makePerson('program leader');
+        const withdrawn = await makePerson('withdrawn');
+        const participant = await makePerson('participant');
+        const makeProgram = (name: string, endAt: string, phase: 'RUNNING' | 'FINISHED') => prisma.program.create({
+            data: { leadMentorId: leader.id, appliesToYear: 2026, startAt: new Date('2020-01-01'), endAt: new Date(endAt), ...fixtureProgramName(`${TAG} ${name}`), phase },
+        });
+        const led = await makeProgram('led', '2999-12-31', 'RUNNING');
+        const finished = await makeProgram('finished', '2020-12-31', 'FINISHED');
+        const pastEnd = await makeProgram('past end', '2020-12-31', 'RUNNING');
+        await prisma.programVolunteer.createMany({
+            data: [{ programId, personId: volunteer.id }, { programId: finished.id, personId: volunteer.id }, { programId: pastEnd.id, personId: volunteer.id }],
+        });
+        await fixtureClient.programParticipant.create({ data: { programId: pastEnd.id, personId: participant.id } });
+        await fixtureClient.programParticipant.create({ data: { programId: finished.id, personId: volunteer.id } });
+        await fixtureClient.programParticipant.create({ data: { programId, personId: withdrawn.id, status: 'WITHDRAWN' } });
+
+        const rows = (await (await get()).json()).Person as Row[];
+        const parts = (id: number) => {
+            const row = rows.find(p => p.id === id)!;
+            return {
+                places: row.programParticipants.map(pp => pp.program.id),
+                volunteers: row.programVolunteers.map(pv => pv.program.id),
+                leads: row.programsLed.map(p => p.id),
+            };
+        };
+        expect(parts(volunteer.id)).toEqual({ places: [], volunteers: [programId], leads: [] });
+        expect(parts(leader.id)).toEqual({ places: [], volunteers: [], leads: [led.id] });
+        expect(parts(participant.id)).toEqual({ places: [pastEnd.id], volunteers: [], leads: [] });
+        expect(parts(withdrawn.id)).toEqual({ places: [], volunteers: [], leads: [] });
+    });
+
+    it('names the programs a person administers or leads a run of, until the program or run ends', async () => {
+        const makePerson = (name: string) => fixtureClient.person.create({
+            data: { name: `${TAG} ${name}`, householdId, dateOfBirth: new Date('2000-01-01T00:00:00Z') },
+        });
+        const administrator = await makePerson('administrator');
+        const runLeader = await makePerson('run leader');
+        const programLeader = await makePerson('running program leader');
+        const makeProgram = (name: string, startAt: string, endAt: string, phase: 'RUNNING' | 'FINISHED') => prisma.program.create({
+            data: { leadMentorId: programLeader.id, appliesToYear: 2026, startAt: new Date(startAt), endAt: new Date(endAt), ...fixtureProgramName(`${TAG} ${name}`), phase },
+        });
+        const running = await makeProgram('administered', '2026-01-01', '2999-12-31', 'RUNNING');
+        const ended = await makeProgram('ended', '2020-01-01', '2020-12-31', 'FINISHED');
+        const endedRunOnly = await makeProgram('ended run', '2020-01-01', '2999-12-31', 'RUNNING');
+        await prisma.programAdministrator.createMany({
+            data: [running, ended].map(p => ({ programId: p.id, personId: administrator.id })),
+        });
+        await prisma.programInstance.createMany({
+            data: [
+                { programId: running.id, name: 'Current run', leadMentorId: runLeader.id },
+                { programId: ended.id, name: 'Old run', leadMentorId: runLeader.id },
+                { programId: endedRunOnly.id, name: 'Ended run', leadMentorId: runLeader.id, endDate: new Date('2020-06-30') },
+            ],
+        });
+
+        const rows = (await (await get()).json()).Person as Row[];
+        const parts = (id: number) => {
+            const row = rows.find(p => p.id === id)!;
+            return {
+                administers: row.programsAdministered.map(pa => pa.program.id),
+                leadsRunsOf: row.instancesLed.map(run => run.program.id),
+            };
+        };
+        expect(parts(administrator.id)).toEqual({ administers: [running.id], leadsRunsOf: [] });
+        expect(parts(runLeader.id)).toEqual({ administers: [], leadsRunsOf: [running.id] });
+    });
+
     it('excludes household leads and anyone under 18 at the next boundary', async () => {
         const res = await get();
         const ids = ((await res.json()).Person as Row[]).map(p => p.id);
@@ -157,6 +237,29 @@ describe('GET /api/membership-audit/turning-18', () => {
         expect(unknown!.dateOfBirth).toBeNull();
 
         expect(rows.map(p => p.id)).not.toContain(declaredAdultId);
+    });
+
+    it('sends the recorded age group of people whose exact age is to come, whatever their check or programs', async () => {
+        const owed = (name: string, ageToCome: 'ADULT' | 'CHILD', lastBackgroundCheck: Date | null = null) => fixtureClient.person.create({
+            data: { name: `${TAG} ${name}`, householdId, dateOfBirth: null, ageToCome, lastBackgroundCheck },
+        });
+        const inProgram = await owed('recorded adult in a program', 'ADULT');
+        const noProgram = await owed('recorded adult', 'ADULT');
+        const checked = await owed('recorded adult with a current check', 'ADULT', new Date());
+        const child = await owed('recorded child', 'CHILD');
+        await prisma.programVolunteer.create({ data: { programId, personId: inProgram.id } });
+
+        const rows = (await (await get()).json()).Person as Row[];
+        const sent = (id: number) => {
+            const row = rows.find(p => p.id === id)!;
+            expect(row).not.toHaveProperty('isDeclaredAdult');
+            expect(row).not.toHaveProperty('lastBackgroundCheck');
+            return { dateOfBirth: row.dateOfBirth, ageToCome: row.ageToCome, volunteers: row.programVolunteers.map(pv => pv.program.id) };
+        };
+        expect(sent(inProgram.id)).toEqual({ dateOfBirth: null, ageToCome: 'ADULT', volunteers: [programId] });
+        expect(sent(noProgram.id)).toEqual({ dateOfBirth: null, ageToCome: 'ADULT', volunteers: [] });
+        expect(sent(checked.id)).toEqual({ dateOfBirth: null, ageToCome: 'ADULT', volunteers: [] });
+        expect(sent(child.id)).toEqual({ dateOfBirth: null, ageToCome: 'CHILD', volunteers: [] });
     });
 
     it('forbids a non-board caller', async () => {

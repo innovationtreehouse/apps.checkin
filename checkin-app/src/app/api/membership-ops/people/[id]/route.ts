@@ -14,7 +14,7 @@ import { EMAIL_CHANGE_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { readdressUnsentEmails } from "@/lib/emailOutbox";
 import { personActor } from "@/lib/auditActor";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { HouseholdLeadEmailError, refuseLeavingNoLeadWithEmail } from "@/lib/household/leads";
 import { TreehouseSignInError, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
@@ -68,12 +68,12 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
         // kept out of the audit payload — this route neither ships nor writes them.
         const existing = await prisma.person.findUnique({
             where: { id },
-            select: { name: true, nickname: true, email: true, phone: true, dateOfBirth: true, isDeclaredAdult: true, householdId: true },
+            select: { name: true, nickname: true, email: true, phone: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
         });
         if (!existing) {
             return apiError("Participant not found", 404);
         }
-        const { dateOfBirth: priorDob, householdId, ...prior } = existing;
+        const { dateOfBirth: priorDob, householdId, ageToCome: _ageToCome, ...prior } = existing;
 
         const declaration = body.isDeclaredAdult === undefined ? {} : { isDeclaredAdult: Boolean(body.isDeclaredAdult) };
         if (changesAge(declaration, existing) && leavesAgeUnknown(declaration, existing)) {
@@ -93,6 +93,8 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
         if (updateData.isDeclaredAdult === true && priorDob) {
             updateData.isDeclaredAdult = false;
         }
+        // An over-25 declaration is the age that was owed.
+        if (updateData.isDeclaredAdult === true) updateData.ageToCome = null;
 
         // A linked Google account signs in as whoever holds it, so a changed address
         // ends every existing link; the next sign-in must come from the new address.
@@ -123,7 +125,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
 
         // A new address gets its own first sign-in, and a youth stays where they were added:
         // a Board edit closes a household question that the record's youth cannot answer.
-        if (emailChanged || (auth.user.isBoardMember && isYouth(priorDob, await orgToday()))) {
+        if (emailChanged || (auth.user.isBoardMember && isYouthPerson(existing, await orgToday()))) {
             updateData.householdJoinPending = false;
         }
 

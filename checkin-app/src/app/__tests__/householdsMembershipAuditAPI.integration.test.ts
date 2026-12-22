@@ -132,7 +132,7 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
 
         // A household that is already ACTIVE → will be revoked (REVOKED).
         const active = await fixtureClient.person.create({
-            data: { email: `active-${TAG}@example.com`, name: 'Active Member', household: { create: { name: "Test HH" } } },
+            data: { email: `active-${TAG}@example.com`, name: 'Active Member', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         activeHouseholdId = active.householdId;
         await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: activeHouseholdId, status: 'ACTIVE' } });

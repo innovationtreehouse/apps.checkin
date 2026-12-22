@@ -98,12 +98,12 @@ export async function expenseActionCounts(principal: ExpensePrincipal, awaiting 
   const finance = principal.isFinance;
   const count = (where: Prisma.ExpenseWhereInput) => db.expense.count({ where: { orgId, ...where } });
   const tasks: Record<ExpenseActionView, () => Promise<number>> = {
-    assign_ownership: async () => (finance ? count({ state: "assign_ownership", approvals: { some: { budgetOwnerId: null } } }) : 0),
+    assign_ownership: async () => (finance ? count({ stage: "assign_ownership", approvals: { some: { budgetOwnerId: null } } }) : 0),
     owner_approval: async () => (await awaiting()).length,
     // An exception is not terminal, so it holds its expense in owner_approval, where FINANCE settles it.
     owner_exception: async () => (finance ? count({ approvals: { some: { status: LineItemOwnerApprovalStatus.exception_raised } } }) : 0),
-    capital_review: async () => (finance ? count({ state: "capital_review" }) : 0),
-    set_depreciation_cycle: async () => (finance ? count({ state: "set_depreciation_cycle" }) : 0),
+    capital_review: async () => (finance ? count({ stage: "capital_review" }) : 0),
+    set_depreciation_cycle: async () => (finance ? count({ stage: "set_depreciation_cycle" }) : 0),
     qb_pending: async () => (finance || principal.isBoard ? qbPendingActionCount(principal) : 0),
   };
   const settled = await Promise.all(
@@ -129,7 +129,7 @@ export async function expenseActionCounts(principal: ExpensePrincipal, awaiting 
 export async function qbPendingActionCount(principal: ExpensePrincipal): Promise<number> {
   const me = callerId(principal);
   const expenses = await db.expense.findMany({
-    where: { orgId: await getOrgId(), state: "qb_pending", backfill: false, submitterId: { not: me } },
+    where: { orgId: await getOrgId(), stage: "qb_pending", backfill: false, submitterId: { not: me } },
     orderBy: { submittedAt: "desc" },
     take: SIGNOFF_BADGE_EXPENSE_CAP,
   });

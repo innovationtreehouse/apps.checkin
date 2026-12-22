@@ -7,6 +7,7 @@ import { getToken } from "next-auth/jwt";
 import { cookies as requestCookies } from "next/headers";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import type { AdapterAccount, AdapterUser } from "next-auth/adapters";
+import type { AgeToCome } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { config, ORG_DOMAIN } from "@/lib/config";
 import { evaluateMint, type MintMode } from "@/lib/impersonation";
@@ -87,6 +88,7 @@ export async function createParticipantWithHousehold(data: {
     ageStepPending?: boolean;
     dateOfBirth?: Date | null;
     isDeclaredAdult?: boolean;
+    ageToCome?: AgeToCome | null;
 }, db: DbClient = prisma) {
     return withTx(db, async (tx) => {
         if (data.email) await removeAliasesForSignInEmail(tx, data.email, systemActor("system:google-sign-in"), "first_sign_in");
@@ -444,8 +446,8 @@ export const authOptions: NextAuthOptions = {
                         programsLed: { select: { id: true } },
                         // One row on an unfinished program makes a Program Volunteer (Treehouse Volunteer input).
                         programVolunteers: { where: { program: { phase: { not: "FINISHED" } } }, select: { programId: true }, take: 1 },
-                        // One member with no age on file is enough for the lead's notice.
-                        household: { include: { orgMembership: true, householdMembers: { where: NO_AGE_ON_FILE, select: { id: true }, take: 1 } } },
+                        // Everyone with no age on file: the lead's notice, and the ages they must give.
+                        household: { include: { orgMembership: true, householdMembers: { where: NO_AGE_ON_FILE, select: { id: true, name: true, ageToCome: true }, orderBy: { id: "asc" } } } },
                         // Source of truth for the five authority claims (assignParticipantClaims).
                         roles: { select: { role: true } }
                     }
@@ -503,8 +505,8 @@ export const authOptions: NextAuthOptions = {
                         programsLed: { select: { id: true } },
                         // One row on an unfinished program makes a Program Volunteer (Treehouse Volunteer input).
                         programVolunteers: { where: { program: { phase: { not: "FINISHED" } } }, select: { programId: true }, take: 1 },
-                        // One member with no age on file is enough for the lead's notice.
-                        household: { include: { orgMembership: true, householdMembers: { where: NO_AGE_ON_FILE, select: { id: true }, take: 1 } } },
+                        // Everyone with no age on file: the lead's notice, and the ages they must give.
+                        household: { include: { orgMembership: true, householdMembers: { where: NO_AGE_ON_FILE, select: { id: true, name: true, ageToCome: true }, orderBy: { id: "asc" } } } },
                         // Source of truth for the five authority claims (assignParticipantClaims).
                         roles: { select: { role: true } }
                     }
@@ -538,6 +540,7 @@ export const authOptions: NextAuthOptions = {
                 session.user.householdJoinPending = token.householdJoinPending ?? false;
                 session.user.ageStepPending = token.ageStepPending ?? false;
                 session.user.householdAgeMissing = token.householdAgeMissing ?? false;
+                session.user.agesToCome = token.agesToCome ?? [];
                 for (const flag of ROLE_FLAGS) {
                     session.user[flag] = token[flag];
                 }

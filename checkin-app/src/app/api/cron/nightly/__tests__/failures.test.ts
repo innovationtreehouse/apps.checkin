@@ -157,4 +157,15 @@ describe('nightly cron failures', () => {
         expect(remindOngoingWithoutNextRun).toHaveBeenCalled();
         expect(await res.json()).toMatchObject({ failed: 2, reservations: { failed: 2, released: { released: 3 } } });
     });
+
+    it('adds reminders that could not be written to the count of failures the run reports', async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(sendReservationReminders).mockResolvedValueOnce({ sent: 0, failed: 1 });
+        jest.mocked(remindOngoingWithoutNextRun).mockResolvedValueOnce({ sent: 0, failed: 1 });
+
+        const res = await GET(new Request('http://localhost/api/cron/nightly'));
+
+        expect(await res.json()).toMatchObject({ failed: 2, reservations: { reminders: { failed: 1 }, ongoingReminders: { failed: 1 } } });
+    });
 });

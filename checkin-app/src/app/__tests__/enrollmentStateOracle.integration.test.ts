@@ -78,7 +78,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
         });
         selfId = self.id;
         const board = await fixtureClient.person.create({
-            data: { name: 'Oracle Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: 'HH', ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'Oracle Board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: 'HH', ...WITH_EMERGENCY_CONTACT } } },
         });
         boardId = board.id;
         // shopifyVariantId present so the apply-time hold logic engages (single pool).

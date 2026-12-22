@@ -27,6 +27,7 @@ No SDK dependency — OAuth2 is three `fetch` calls (authorize, code→token, re
 - Name lookups: `accountNamed` / `classNamed` (by `FullyQualifiedName`, e.g. `Parent:Child`), used by
   the sandbox checks, and `vendorNamed` (by `DisplayName`), used by `createVendor`. Mappings store the
   QuickBooks Id, never a name.
+- `accountById(id)`: one active account, or null. Expense posting checks its payment account's type with it.
 - Reference lists (active entries): `accounts()`, `classes()`, `vendors()`. Finance's books map and bucket
   screens pick accounts and Classes from them live; nothing copies them into the app.
 - `billsBetween` returns `Balance` and `LinkedTxn`; `billPaymentsByIds(ids)` reads the payments a Bill

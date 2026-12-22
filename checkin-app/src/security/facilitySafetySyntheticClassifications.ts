@@ -1,8 +1,11 @@
 /**
- * Non-Prisma response models the facility trends and front-desk contact sheet
+ * Non-Prisma response models the visit count, facility trends and front-desk contact sheet
  * reads ship through handler() (the catalogSyntheticClassifications.ts
  * pattern). They keep each route's wire shape and list only the fields that
  * leave.
+ *
+ * VisitCount — GET /api/facility/visits/count: how many visits match the visit
+ * log's filters. A count only, `internal` like the trends.
  *
  * FacilityTrends / FacilityTrendBucket — GET /api/facility/trends: the
  * selected `period` and per-period attendance aggregates (`buckets`, plus one
@@ -38,6 +41,9 @@
  * This is a security-boundary artifact — changes ship in a boundary PR.
  */
 export const classifications = {
+  VisitCount: {
+    total: "internal",
+  },
   FacilityTrends: {
     period: "internal",
   },

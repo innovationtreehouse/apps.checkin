@@ -3,6 +3,7 @@ import { db } from "../../db";
 import type { ReceivedReceiptLineStatus, ReceivedReceiptState } from "../../db/schema";
 import type { WorkflowPrincipal, WorkflowRuntimeConfig } from "../../contract";
 import { configureWorkflowMapping } from "../../runtime";
+import { unsealed } from "./db";
 
 export const TEST_ORG_ID = "00000000-0000-0000-0000-000000000001";
 export const OTHER_ORG_ID = "00000000-0000-0000-0000-000000000099";
@@ -113,7 +114,7 @@ export async function makeReceipt(
   opts: { orgId?: string; state?: ReceivedReceiptState; lineCount?: number; isInKind?: boolean; vendorName?: string | null } = {},
 ) {
   const orgId = opts.orgId ?? TEST_ORG_ID;
-  return db.receivedReceipt.create({
+  return unsealed().receivedReceipt.create({
     data: {
       orgId,
       receiptId: uid(),

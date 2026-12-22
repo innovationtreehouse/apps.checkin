@@ -28,6 +28,7 @@ import { householdMembersOf, householdsSharingSurname } from "@/lib/bulkDonation
 import { signoff } from "@/lib/expense/configure";
 import { config } from "@/lib/config";
 import { BOOKS_MAP_ROLE_LABELS } from "@/lib/finance/booksMapLabels";
+import { quickBooksMissing } from "@/lib/quickbooks/client";
 import { reportTo } from "@/lib/finishRun";
 
 /** Loaded on first use so binding at boot stays DB-free. */
@@ -42,11 +43,6 @@ const donorLetters: DonorLetterMail = {
     return (await import("@/lib/inKindDonorLetter")).donorLetterMail.states(keys);
   },
 };
-
-/** What handing Benevity deposits to income lacks, in plain words; empty when it binds. Income's books map holds the bank. */
-export function donationPostingMissing(): string[] {
-  return process.env.QBO_REALM_ID ? [] : ["QuickBooks company (QBO_REALM_ID)"];
-}
 
 /** Income's intake ports, loaded on first use so binding at boot stays DB-free; bound where QBO_REALM_ID is set. */
 const incomeDeposits: IncomeDeposits = {
@@ -77,7 +73,7 @@ export async function inKindPostingMissing(): Promise<string[]> {
   const accounts = await (await import("@/lib/finance/booksMap")).booksMap.accounts();
   const unpicked = IN_KIND_ROLES.filter((r) => !accounts[r]);
   return [
-    ...(process.env.QBO_REALM_ID ? [] : ["QuickBooks company (QBO_REALM_ID)"]),
+    ...quickBooksMissing(),
     ...(unpicked.length ? [`no account picked for: ${unpicked.map((r) => BOOKS_MAP_ROLE_LABELS[r]).join(", ")}`] : []),
     ...(unpicked.length === 0 && !inKindAccountsReady(accounts) ? [`a ${BOOKS_MAP_ROLE_LABELS.INKIND_CLEARING} that no other lane books to`] : []),
   ];
@@ -142,7 +138,7 @@ export function configureRuntime(): void {
     catalog: { search: catalogReader.searchItems, getItem: catalogReader.getItem },
     inventory: createLocalInventoryApply(getOrg),
     inKindQb: inKindQbPosting(),
-    deposits: donationPostingMissing().length ? undefined : incomeDeposits,
+    deposits: process.env.QBO_REALM_ID ? incomeDeposits : undefined,
     inKind,
     capital,
     quickBooksAccounts,

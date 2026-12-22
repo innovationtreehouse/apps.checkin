@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { withAuth } from "@/lib/auth";
@@ -9,7 +10,8 @@ import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { orgToday } from "@/lib/appSettings";
-import { AGE_REQUIRED_REFUSAL, normalizeAdultDob } from "@/lib/person/adultDob";
+import { acceptedAgeToCome, AGE_REQUIRED_REFUSAL, normalizeAdultDob } from "@/lib/person/adultDob";
+import { peopleNamed } from "@/lib/person/sameName";
 import { isYouth, parseDateOnly } from "@/lib/time";
 
 const CONTACT_YOUTH_REFUSAL = "A contact leads a household of their own, so they must be 18 or over. Add someone younger to their family's household instead.";
@@ -17,11 +19,13 @@ const CONTACT_YOUTH_REFUSAL = "A contact leads a household of their own, so they
 // Email-only contact creation for Board + Operations; do NOT add 'isSysadmin'.
 export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async (req, auth) => {
     try {
-        const { name, email, dob, over25 } = await req.json();
+        const { name, email, dob, over25, ageToCome, acknowledgeSameName } = await req.json();
 
         if (!name || typeof name !== 'string' || !name.trim()) return apiError("Name is required", 400);
         if (!email || !isValidEmail(email)) return apiError("A valid email is required", 400);
-        if (!dob && !over25) {
+        // A contact leads their own household, so only the adult group is offered here.
+        const adultToCome = dob || over25 ? null : acceptedAgeToCome(ageToCome, ["ADULT"]);
+        if (!dob && !over25 && !adultToCome) {
             return NextResponse.json({ error: AGE_REQUIRED_REFUSAL, fields: ["dob"] }, { status: 400 });
         }
         const birthDate = dob ? parseDateOnly(String(dob)) : null;
@@ -32,7 +36,7 @@ export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async
         if (birthDate && isYouth(birthDate, today)) {
             return NextResponse.json({ error: CONTACT_YOUTH_REFUSAL, fields: ["dob"] }, { status: 400 });
         }
-        const age = normalizeAdultDob(birthDate, today, !!over25);
+        const age = adultToCome ? { ageToCome: adultToCome } : normalizeAdultDob(birthDate, today, !!over25);
 
         // Dup check MUST normalize the key the same way the write extension lowercases
         // (prismaEmailNormalize.ts) — else a case-variant misses here and 500s on the
@@ -54,6 +58,13 @@ export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async
             );
         }
 
+        // Every caller's people search already shows these people's ids, emails and households.
+        const sameName = acknowledgeSameName === true ? [] : await peopleNamed(prisma, name);
+        if (sameName.length > 0) {
+            const who = sameName.map((p) => `${p.name} (${[`#${p.id}`, p.email, p.household?.name].filter(Boolean).join(", ")})`).join("; ");
+            return NextResponse.json({ error: `Already on file with this name: ${who}. Add a new person only if this is someone else.`, code: SAME_NAME_CODE }, { status: 409 });
+        }
+
         const person = await prisma.$transaction(async (tx) => {
             const person = await createParticipantWithHousehold({ name: name.trim(), email, ...age }, tx);
             await recordAudit(tx, personActor(auth.user.id), {
@@ -73,8 +84,8 @@ export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async
         // TypeErrors the Assign-household render path on the new row.
         const participant = await prisma.person.findUnique({
             where: { id: person.id },
-            // Operations is not in the date of birth's tier, so the row goes back without it.
-            omit: { dateOfBirth: true },
+            // Operations is not in the tier of the date of birth or age group, so the row goes back without them.
+            omit: { dateOfBirth: true, ageToCome: true },
             include: { household: { include: { householdMembers: { select: { id: true, name: true, email: true } } } } },
         });
 
