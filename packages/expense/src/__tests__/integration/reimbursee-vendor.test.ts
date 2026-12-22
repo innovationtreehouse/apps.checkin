@@ -40,7 +40,6 @@ describeDb("reimbursee QuickBooks Vendor", () => {
       if (extra.qbMatchState) await db.expense.update({ where: { id }, data: { qbMatchState: extra.qbMatchState } });
       return id;
     });
-  const refusals = (id: string) => db.expenseAuditLog.findMany({ where: { expenseId: id, action: "reimbursee_vendor_refused" } });
 
   it("links a Vendor QuickBooks knows, audits it, and re-arms the reimbursee's parked reimbursements", async () => {
     bind();
@@ -113,31 +112,40 @@ describeDb("reimbursee QuickBooks Vendor", () => {
     expect(await db.expenseReimburseeVendor.count()).toBe(0);
   });
 
-  it("refuses a finance member linking a reimbursee in their own household, with an audit row and no link", async () => {
+  it.each([
+    ["the submitter", 1],
+    ["a member of the submitter's household", 6],
+    ["the reimbursee", 7],
+    ["a member of the reimbursee's household", 4],
+  ])("lets %s link when they hold finance, with the audit row", async (_who, actorId) => {
     bind();
     const id = await reimbursement(7);
-    await expect(linkReimburseeVendor(ORG, id, { qbVendorId: "55" }, KIN)).rejects.toMatchObject({ status: 403 });
-    expect(await refusals(id)).toHaveLength(1);
-    expect(await db.expenseReimburseeVendor.count()).toBe(0);
+    await linkReimburseeVendor(ORG, id, { qbVendorId: "55" }, principal(actorId, { isFinance: true }));
+    expect(await reimburseeVendorId(7)).toBe("55");
+    expect(await db.expenseAuditLog.findFirst({ where: { expenseId: id, action: "reimbursee_vendor_set" } })).toMatchObject({ userId: actorId, valueAfter: "55" });
   });
 
-  it("refuses the submitter and the submitter's household, with an audit row each", async () => {
+  it("refuses the submitter and the reimbursee without finance", async () => {
     bind();
-    const id = await reimbursement(9);
-    for (const p of [principal(1, { isFinance: true }), principal(6, { isFinance: true })]) {
-      await expect(linkReimburseeVendor(ORG, id, { qbVendorId: "55" }, p)).rejects.toMatchObject({ status: 403 });
+    const id = await reimbursement(7);
+    for (const actorId of [1, 7]) {
+      await expect(linkReimburseeVendor(ORG, id, { qbVendorId: "55" }, principal(actorId))).rejects.toMatchObject({ status: 403 });
     }
-    expect(await refusals(id)).toHaveLength(2);
     expect(await db.expenseReimburseeVendor.count()).toBe(0);
   });
 
-  it("refuses a name lookup that lands on a Vendor already linked to the setter's household", async () => {
+  it("refuses a Vendor linked to another person with one message, the setter's household included", async () => {
     bind();
     await linkReimburseeVendor(ORG, await reimbursement(7), { qbVendorId: "70" }, FINANCE);
     const id = await reimbursement(10);
-
-    await expect(linkReimburseeVendor(ORG, id, { createForReimbursee: true }, KIN)).rejects.toMatchObject({ status: 403 });
-    expect(await refusals(id)).toHaveLength(1);
+    for (const p of [FINANCE, KIN]) {
+      for (const choice of [{ qbVendorId: "70" }, { createForReimbursee: true as const }]) {
+        await expect(linkReimburseeVendor(ORG, id, choice, p)).rejects.toMatchObject({
+          status: 409,
+          message: "That QuickBooks Vendor is already linked to another person",
+        });
+      }
+    }
     expect(await reimburseeVendorId(10)).toBeNull();
   });
 

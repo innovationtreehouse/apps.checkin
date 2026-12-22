@@ -17,7 +17,6 @@ const REVIEWED = [
   // Passed to the resolver on the same line.
   "services/reimburseeVendorService.ts: const personId = await liveIdOf(expense.reimburseePersonId);",
   "services/reimburseeVendorService.ts: const personId = await liveIdOf(expense.reimburseePersonId);",
-  'services/reimburseeVendorService.ts: if (await sameHousehold(await liveIdOf(holder.reimburseePersonId), actor.userId)) await refuse("That QuickBooks Vendor is linked to you or your household");',
   // The Vendor lookups resolve inside reimburseeVendorLink.
   "lib/expense-qb-poster.ts: expense.needsReimbursement && expense.reimburseePersonId !== null",
   "lib/expense-qb-poster.ts: ? await reimburseeVendorLink(client, orgId, expense.reimburseePersonId)",
