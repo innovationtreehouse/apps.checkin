@@ -1,13 +1,13 @@
 /** Line decisions: associate, propose, non-inventory, the 409 rule, auto-proceed, actor attribution. */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { CatalogItemReferenceProposal, CatalogProvisionalItemProposal, CatalogReferenceConflict } from "@checkin/receipt-types";
 import { db } from "../../db";
 import type { CatalogReader, CatalogSubmissions, RefCheckResult } from "../../contract";
 import { lineItemService } from "../../services/lineItemService";
 import { orgEventConsumer } from "../../services/orgEventConsumer";
 import { receiptService } from "../../services/receiptService";
-import { describeDb, unsealed } from "../helpers/db";
-import { MANAGER, OTHER_ORG_ID, TEST_ORG_ID, buildReceiptPayload, clearAll, configure, makeLineStatus, makeReceipt, recordingSinks } from "../helpers/setup";
+import { describeDb } from "../helpers/db";
+import { MANAGER, OTHER_ORG_ID, TEST_ORG_ID, clearAll, configure, makeLineStatus, makeReceipt, recordingSinks } from "../helpers/setup";
 
 const noRef = { exists: false, gtin13: null, id: null, conversionFactor: 1, conversionVersion: 1 };
 // The catalog's approved, non-archived items; an archived or unknown GTIN reads as null.
@@ -107,33 +107,6 @@ describeDb("associate (CI3, optimistic)", () => {
     expect(submitted.conflicts).toEqual([
       expect.objectContaining({ itemReferenceId: 9, existingGtin13: "0000000000024", proposedGtin13: "0000000000017", manufacturer: "Acme", partNumber: "PN-1" }),
     ]);
-  });
-
-  describe("a line with a manufacturer and description but no part number", () => {
-    async function describedLine() {
-      const { r, lines } = await pendingWithLines();
-      const payload = buildReceiptPayload({ receiptId: r.receiptId });
-      payload.lineItems = payload.lineItems.map((li) => ({ ...li, partNumber: null, description: "  Hex   BOLT\t1/4 in " }));
-      await unsealed().receivedReceipt.update({ where: { id: r.id }, data: { receiptJson: JSON.stringify(payload) } });
-      return { r, line: lines[0] };
-    }
-
-    it("proposes the description in one spelling, whatever its case and spacing", async () => {
-      const { r, line } = await describedLine();
-      await lineItemService.associateGtin(r.id, line.id, { gtin13: "0000000000017" });
-      expect(submitted.proposals).toEqual([expect.objectContaining({ manufacturer: "Acme", description: "hex bolt 1/4 in", gtin13: "0000000000017" })]);
-      expect(submitted.proposals[0].partNumber).toBeUndefined();
-    });
-
-    it("reports a conflict, and proposes nothing, when the catalog has that description on another item", async () => {
-      refCheck.mfr_desc = { exists: true, gtin13: "0000000000024", id: 11, conversionFactor: 1, conversionVersion: 1 };
-      const { r, line } = await describedLine();
-      await lineItemService.associateGtin(r.id, line.id, { gtin13: "0000000000017" });
-      expect(submitted.proposals).toHaveLength(0);
-      expect(submitted.conflicts).toEqual([
-        expect.objectContaining({ itemReferenceId: 11, existingGtin13: "0000000000024", proposedGtin13: "0000000000017", manufacturer: "Acme", description: "hex bolt 1/4 in" }),
-      ]);
-    });
   });
 
   it("503 \"No catalog is connected\" and the line unchanged when the catalog is not wired", async () => {

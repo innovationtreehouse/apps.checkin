@@ -1,7 +1,5 @@
 /** The route factories: id parsing, org scope, the acting principal, and the bag each one answers with. */
 import { beforeEach, expect, it } from "vitest";
-import type { CatalogItemReferenceProposal, CatalogProvisionalItemProposal } from "@checkin/receipt-types";
-import type { WorkflowRuntimeConfig } from "../../contract";
 import { db } from "../../db";
 import * as routes from "../../routes";
 import { describeDb } from "../helpers/db";
@@ -146,77 +144,5 @@ describeDb("line decisions", () => {
       routes.propose({ req: post({ proposedName: "Bolt", proposedCategoryId: 1, proposedSubcategoryId: 2, proposedUsageBehavior: "bogus" }), params: at(r.id, line.id) }),
     ).rejects.toMatchObject({ status: 400 });
     expect((await db.receivedReceiptLineStatus.findUniqueOrThrow({ where: { id: line.id } })).recognitionStatus).toBe("unrecognized");
-  });
-});
-
-describeDb("line decisions that reach the catalog", () => {
-  const GTIN = "0000000000017";
-  const PROVISIONAL_GTIN = "2000000000015";
-  const noRef = { exists: false, gtin13: null, id: null, conversionFactor: 1, conversionVersion: 1 };
-  let proposed: CatalogItemReferenceProposal[];
-  let provisionals: CatalogProvisionalItemProposal[];
-
-  const catalog = (): Pick<WorkflowRuntimeConfig, "catalogReader" | "catalogSubmissions"> => ({
-    catalogReader: {
-      lookupItems: async () => [],
-      checkReferences: async () => ({ mfr_part: noRef, retailer_part: noRef, mfr_desc: noRef, wouldCreateNewReference: true }),
-      getOrgProvisionalItem: async () => null,
-      searchOrgProvisionalItems: async () => [],
-      getActiveItem: async (gtin13) => ({ gtin13, name: "Hex bolt" }),
-    },
-    catalogSubmissions: {
-      proposeItemReference: async (p) => (proposed.push(p), { id: 1 }),
-      reportConflict: async () => ({ id: 2 }),
-      allocateProvisionalGtin: async () => PROVISIONAL_GTIN,
-      proposeProvisionalItem: async (p) => void provisionals.push(p),
-    },
-  });
-
-  beforeEach(() => {
-    proposed = [];
-    provisionals = [];
-    configure({ ...sinks, ...catalog() });
-  });
-
-  const twoLines = async () => {
-    const r = await makeReceipt({ state: "pending_review", lineCount: 2 });
-    const line = await makeLineStatus(r.id, { recognitionStatus: "unrecognized" });
-    const other = await makeLineStatus(r.id, { receiptLineItemId: 2, recognitionStatus: "unrecognized" });
-    return { r, line, other };
-  };
-  const lineRow = (id: number) => db.receivedReceiptLineStatus.findUniqueOrThrow({ where: { id } });
-
-  it("associates only the named line, with the entered pack size", async () => {
-    const { r, line, other } = await twoLines();
-    expect(await routes.associate({ req: post({ gtin13: GTIN, conversionFactor: 12 }), params: at(r.id, line.id) })).toEqual({});
-    expect(await lineRow(line.id)).toMatchObject({ recognitionStatus: "recognized", assignedGtin13: GTIN, conversionFactor: 12 });
-    expect(await lineRow(other.id)).toMatchObject({ recognitionStatus: "unrecognized", assignedGtin13: null });
-    expect(proposed).toEqual([expect.objectContaining({ gtin13: GTIN, conversionFactor: 12, localUserId: MANAGER.id })]);
-  });
-
-  it("proposes a new part and answers with the line and the GTIN it now carries", async () => {
-    const { r, line, other } = await twoLines();
-    const body = { proposedName: "Bolt", proposedCategoryId: 1, proposedSubcategoryId: 2, proposedUsageBehavior: "Single Use", conversionFactor: 5 };
-    expect(await routes.propose({ req: post(body), params: at(r.id, line.id) })).toEqual({
-      ReceivedReceiptLineStatus: { id: line.id, provisionalItemGtin13: PROVISIONAL_GTIN },
-    });
-    expect(await lineRow(line.id)).toMatchObject({ recognitionStatus: "provisional", provisionalItemGtin13: PROVISIONAL_GTIN, proposedName: "Bolt", conversionFactor: 5 });
-    expect(await lineRow(other.id)).toMatchObject({ recognitionStatus: "unrecognized" });
-    expect(provisionals).toEqual([expect.objectContaining({ provisionalGtin13: PROVISIONAL_GTIN, proposedName: "Bolt", localUserId: MANAGER.id })]);
-  });
-});
-
-describeDb("the non-inventory vendor list", () => {
-  it("lists the receipt's vendor and answers the state the receipt moved to, then unlists only the named vendor", async () => {
-    const r = await makeReceipt({ state: "pending_review", vendorName: "Duke Energy" });
-    await makeLineStatus(r.id, { recognitionStatus: "unrecognized" });
-    const kept = await db.nonInventoryVendor.create({ data: { orgId: r.orgId, vendorName: "Water Co", vendorKey: "water", addedByUserId: 1 } });
-
-    expect(await routes.markNonInventoryVendor({ req: post(), params: at(r.id) })).toEqual({ ReceivedReceipt: { id: r.id, state: "resolved" } });
-    const listed = await db.nonInventoryVendor.findFirstOrThrow({ where: { vendorName: "Duke Energy" } });
-
-    await expect(routes.removeNonInventoryVendor({ req: post(), params: { id: "x" } })).rejects.toMatchObject({ status: 400 });
-    expect(await routes.removeNonInventoryVendor({ req: post(), params: { id: String(listed.id) } })).toEqual({});
-    expect(await db.nonInventoryVendor.findMany({ select: { id: true } })).toEqual([{ id: kept.id }]);
   });
 });

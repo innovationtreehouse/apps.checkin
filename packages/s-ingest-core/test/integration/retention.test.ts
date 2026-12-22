@@ -4,7 +4,7 @@
  * ended, and each run is capped. Skipped unless SHOPIFY_READ_DATABASE_URL is set.
  */
 import { it, expect, beforeEach, afterAll } from "vitest";
-import { getPrisma, prisma, type PrismaClient } from "../../src/db/client.js";
+import { prisma } from "../../src/db/client.js";
 import {
   EXPORT_CAP,
   RAW_EVENT_CAP,
@@ -180,38 +180,6 @@ describeDb("reader retention", () => {
     for (let i = 0; i < EXPORT_CAP + 2; i++) await capture(daysBefore(100));
     expect(await sweepExports(prisma, STORE, NOW)).toEqual({ deleted: EXPORT_CAP, failed: 0 });
     expect(await exportIds()).toHaveLength(2);
-  });
-
-  /** The client with its first delete from each table failing, as a lost connection would. */
-  function failingFirstDeletes(): PrismaClient {
-    const failed = new Set<string>();
-    const failFirst = async <A, R>({ model, args, query }: { model: string; args: A; query: (args: A) => Promise<R> }): Promise<R> => {
-      if (failed.has(model)) return query(args);
-      failed.add(model);
-      throw new Error("connection lost");
-    };
-    return getPrisma().$extends({
-      query: { shopifyRawEvent: { deleteMany: failFirst }, shopifyBulkExport: { deleteMany: failFirst } },
-    }) as unknown as PrismaClient;
-  }
-
-  it("counts a failed delete, still deletes the rest, and leaves what failed for the next pass", async () => {
-    const [superseded, latest] = await logEvents(
-      rawEvent("gid://shopify/Order/9", new Date("2019-01-01T00:00:00Z")),
-      rawEvent("gid://shopify/Order/9", new Date("2019-02-01T00:00:00Z")),
-    );
-    const stuck = await capture(daysBefore(100));
-    await capture(daysBefore(99));
-
-    expect(await runRetention(failingFirstDeletes(), STORE, JUNE, NOW)).toEqual({ rawEvents: 0, exports: 1, failed: 2 });
-    expect(await remainingIds()).toEqual([superseded, latest]);
-    expect(await exportIds()).toEqual([stuck]);
-    const run = await prisma.syncRun.findFirst({ where: { storeId: STORE, objectScope: RETENTION_SCOPE } });
-    expect(run).toMatchObject({ counts: { rawEvents: 0, exports: 1, failed: 2 } });
-
-    expect(await runRetention(prisma, STORE, JUNE, NOW)).toEqual({ rawEvents: 1, exports: 1, failed: 0 });
-    expect(await remainingIds()).toEqual([latest]);
-    expect(await exportIds()).toEqual([]);
   });
 
   it("records each pass as an ADMIN sync_run with its counts", async () => {

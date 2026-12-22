@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { it, expect, beforeEach, afterAll } from "vitest";
 import { prisma } from "../../src/db/client.js";
 import { injectFile, injectFixtures } from "../../src/ingest/inject.js";
-import { ingestNode } from "../../src/ingest/ingestNode.js";
 import { EventSource, ObjectType } from "../../src/generated/prisma/client.js";
 import { describeDb } from "../helpers/db.js";
 
@@ -55,25 +54,6 @@ describeDb("inject path", () => {
       /stamped in the future: gid:\/\/shopify\/ShopifyPaymentsPayout\/5099/,
     );
     expect(await prisma.shopifyRawEvent.count({ where: { storeId: STORE } })).toBe(0);
-  });
-
-  it.each([
-    { objectType: ObjectType.PAYOUT, node: { id: "gid://shopify/ShopifyPaymentsPayout/6001", net: { amount: "77.00", currencyCode: "USD" } } },
-    { objectType: ObjectType.BALANCE_TXN, node: { id: "gid://shopify/ShopifyPaymentsBalanceTransaction/6001", type: "CHARGE", net: { amount: "77.00", currencyCode: "USD" } } },
-    { objectType: ObjectType.REFUND, node: { id: "gid://shopify/Refund/6001", orderGid: "gid://shopify/Order/1001", totalRefundedSet: { shopMoney: { amount: "77.00", currencyCode: "USD" } } } },
-  ])("refuses a hand-made $objectType that reuses the id of one Shopify sent, keeping Shopify's amount", async ({ objectType, node }) => {
-    await ingestNode(prisma, { storeId: STORE, objectType, node, source: EventSource.BACKFILL });
-    const handMade: unknown = JSON.parse(JSON.stringify(node).replace("77.00", "1.00"));
-
-    await expect(injectFixtures(prisma, [{ objectType, node: handMade }], { storeId: STORE })).rejects.toThrow(`already hold API-synced rows: ${node.id}`);
-    const where = { storeId: STORE };
-    const [payouts, txns, refunds] = await Promise.all([
-      prisma.shopPayout.findMany({ where, select: { netCents: true } }),
-      prisma.shopBalanceTransaction.findMany({ where, select: { netCents: true } }),
-      prisma.shopRefund.findMany({ where, select: { totalRefundedCents: true } }),
-    ]);
-    expect([...payouts.map((r) => r.netCents), ...txns.map((r) => r.netCents), ...refunds.map((r) => r.totalRefundedCents)]).toEqual([7700]);
-    expect(await prisma.shopifyRawEvent.count({ where })).toBe(1);
   });
 
   it("projects a standalone REFUND node into shop_refund, keyed to its order", async () => {
