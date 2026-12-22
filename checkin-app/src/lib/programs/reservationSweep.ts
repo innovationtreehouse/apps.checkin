@@ -5,6 +5,7 @@ import { formatCents } from "@checkin/money";
 import { ServiceError } from "@checkin/component-kit";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
+import { fullPriceToShow } from "@/lib/programCheckout";
 import { formatDateOnly } from "@/lib/time";
 import { deliverOutbox, enqueueTemplated, enqueueToHouseholdLeads, enqueueToList } from "@/lib/emailOutbox";
 import { listAddress } from "@/lib/emailRecipients";
@@ -30,11 +31,12 @@ const RUN_FACTS = {
 const amountText = (cents: number): string => (cents === 0 ? "free" : formatCents(cents));
 
 /** The price a family would confirm at, as the program page words it. */
-export function priceText(run: Pick<Program, "orgMemberPriceCents" | "nonOrgMemberPriceCents">): string {
+export function priceText(run: Pick<Program, "orgMemberOnly" | "orgMemberPriceCents" | "nonOrgMemberPriceCents">): string {
     if ((run.orgMemberPriceCents ?? 0) === 0 && (run.nonOrgMemberPriceCents ?? 0) === 0) return "free";
+    const fullPriceCents = fullPriceToShow(run);
     const prices = [
         run.orgMemberPriceCents !== null ? `${amountText(run.orgMemberPriceCents)} for Treehouse Members` : null,
-        run.nonOrgMemberPriceCents !== null ? `${amountText(run.nonOrgMemberPriceCents)} full price` : null,
+        fullPriceCents !== null ? `${amountText(fullPriceCents)} full price` : null,
     ];
     return prices.filter((p) => p !== null).join(", ");
 }

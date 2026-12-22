@@ -130,6 +130,10 @@ to a program's full price is sent to both store items (`syncProgramPrice`,
 `lib/shopify/stock.ts`). A member price is not sent, because members pay the full-price
 item through a discount code.
 
+A paid members-only program created with only a member price saves that amount as its
+full price too (`fullPriceToSave`, `lib/programCheckout.ts`), so the store has a price to
+sell at and no discount code is needed. Sync to Shopify does the same for one that has none.
+
 ### Legacy two-variant shape (removed)
 
 An earlier design gave each program two variants with separate inventory pools kept in

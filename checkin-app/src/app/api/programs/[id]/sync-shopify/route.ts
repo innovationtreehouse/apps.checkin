@@ -3,9 +3,9 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { createClaimantProduct, createShopifySingleVariantProgram, programProductHandle } from "@/lib/shopify/products";
-import { setProgramInventory, STOCK_BOOKKEEPING_RESET } from "@/lib/shopify/stock";
+import { setProgramInventory, STOCK_BOOKKEEPING_RESET, syncProgramPrice } from "@/lib/shopify/stock";
 import { countStockTakenSeats } from "@/lib/program/capacity";
-import { isProgramCheckoutBroken } from "@/lib/programCheckout";
+import { fullPriceToSave, isProgramCheckoutBroken } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { isSaleEnded } from "@/lib/programs/saleState";
 import { logBackendError } from "@/lib/logger";
@@ -56,7 +56,9 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         if (program.reservationsEnabled && !program.confirmationRemindersSetAt) return apiError(REMINDERS_FIRST, 409);
 
         // The store sells at the full price; the member price is never sent to it.
-        const basePriceCents = program.nonOrgMemberPriceCents;
+        // A full price filled in here is saved with the product ids, so a failed Shopify call saves neither.
+        const basePriceCents = fullPriceToSave(program);
+        const priceFilled = basePriceCents !== program.nonOrgMemberPriceCents;
         const needsPublic = isProgramCheckoutBroken(program);
         const needsClaimant = !!basePriceCents && basePriceCents > 0 && !program.claimantShopifyVariantId;
         if (!needsPublic && !needsClaimant) {
@@ -86,6 +88,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 where: { id: programId, shopifySyncToken: token },
                 // A new public variant starts its stock bookkeeping afresh.
                 data: {
+                    ...(priceFilled && { nonOrgMemberPriceCents: basePriceCents }),
                     ...publicData, ...claimantData, ...(publicData && STOCK_BOOKKEEPING_RESET),
                     ...(publicData && ended && { productHiddenAt: new Date() }),
                     shopifySyncStartedAt: null, shopifySyncToken: null,
@@ -117,11 +120,16 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         const stockOk = !publicCreated || max === null || ended
             || await setProgramInventory(updated, async (db) => max - await countStockTakenSeats(programId, db), "initial-stock");
 
+        // A public variant linked by hand before the full price was filled may carry another price.
+        const priceOk = !priceFilled || publicCreated || await syncProgramPrice(updated, basePriceCents);
+
         const warning = claimantFailed
             ? "Public product created, but the reserved-seat product failed; checkout uses the public variant until you retry."
             : !stockOk
                 ? "Public product created, but setting its Shopify stock failed, so it may show as sold out. Check System Status > Link Status."
-                : undefined;
+                : !priceOk
+                    ? "Reserved-seat product created, but the Shopify price is out of date — the sysadmin list has been emailed. Set the price by hand in Shopify on both the public and reserved-seat products."
+                    : undefined;
         return NextResponse.json({ success: true, program: updated, ...(warning && { warning }) });
     } catch (error) {
         await logBackendError(error, "POST /api/programs/[id]/sync-shopify");

@@ -32,6 +32,7 @@ jest.mock('@/lib/shopify/products', () => ({
 jest.mock('@/lib/shopify/stock', () => ({
     ...jest.requireActual('@/lib/shopify/stock'),
     setProgramInventory: jest.fn().mockResolvedValue(true),
+    syncProgramPrice: jest.fn().mockResolvedValue(true),
 }));
 jest.mock('@/lib/logger', () => ({ logBackendError: jest.fn() }));
 
@@ -40,7 +41,7 @@ const db = prisma as unknown as {
     $transaction: jest.Mock;
 };
 const program = {
-    id: 5, name: 'Robotics', maxParticipants: null,
+    id: 5, name: 'Robotics', maxParticipants: null, orgMemberOnly: false,
     orgMemberPriceCents: 5000, nonOrgMemberPriceCents: 7500,
     shopifyProductId: null, shopifyVariantId: null, claimantShopifyVariantId: null,
 };
@@ -126,6 +127,58 @@ describe('POST /api/programs/[id]/sync-shopify claim', () => {
         tx.program.updateMany.mockResolvedValueOnce({ count: 0 });
         expect((await post()).status).toBe(409);
         expect(tx.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    describe('a members-only program with a member price and no full price', () => {
+        const stuck = { ...program, orgMemberOnly: true, nonOrgMemberPriceCents: null };
+        const { syncProgramPrice } = jest.requireMock('@/lib/shopify/stock');
+        beforeEach(() => db.program.findUniqueOrThrow.mockResolvedValue(stuck));
+
+        it('sells at the member price and saves it as the full price with the product ids, audited', async () => {
+            const saved = { ...stuck, nonOrgMemberPriceCents: 5000, shopifyVariantId: 'v1' };
+            tx.program.findUniqueOrThrow.mockResolvedValue(saved);
+            expect((await post()).status).toBe(200);
+            expect(createShopifySingleVariantProgram).toHaveBeenCalledWith('Robotics', 5000, null, 'checkin-program-5-robotics', true);
+            expect(createClaimantProduct).toHaveBeenCalledWith('Robotics', 5000, 'checkin-program-5-robotics-reserved-seat');
+            expect(tx.program.updateMany.mock.calls[0][0].data).toMatchObject({ nonOrgMemberPriceCents: 5000, shopifyVariantId: 'v1', claimantShopifyVariantId: 'cv1' });
+            expect(tx.auditLog.create.mock.calls[0][0].data).toMatchObject({ actorId: 7, action: 'EDIT', oldData: stuck, newData: saved });
+            expect(syncProgramPrice).not.toHaveBeenCalled();
+        });
+
+        it('saves no price when Shopify fails, so the program still reads as broken', async () => {
+            (createShopifySingleVariantProgram as jest.Mock).mockResolvedValue(null);
+            expect((await post()).status).toBe(502);
+            expect(db.$transaction).not.toHaveBeenCalled();
+            for (const [{ data }] of db.program.updateMany.mock.calls) expect(data).not.toHaveProperty('nonOrgMemberPriceCents');
+        });
+
+        it('sends the filled price to a public variant that was linked by hand, and warns when that fails', async () => {
+            db.program.findUniqueOrThrow.mockResolvedValue({ ...stuck, shopifyVariantId: 'v0' });
+            const saved = { ...stuck, nonOrgMemberPriceCents: 5000, shopifyVariantId: 'v0', claimantShopifyVariantId: 'cv1' };
+            tx.program.findUniqueOrThrow.mockResolvedValue(saved);
+            syncProgramPrice.mockResolvedValueOnce(false);
+            const res = await post();
+            expect(res.status).toBe(200);
+            expect(createShopifySingleVariantProgram).not.toHaveBeenCalled();
+            expect(syncProgramPrice).toHaveBeenCalledWith(saved, 5000);
+            expect((await res.json()).warning).toMatch(/Shopify price is out of date/);
+        });
+    });
+
+    it('still refuses a program open to everyone with no full price, calling nothing', async () => {
+        db.program.findUniqueOrThrow.mockResolvedValue({ ...program, nonOrgMemberPriceCents: null });
+        const res = await post();
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toMatch(/Set a full price/);
+        expect(createShopifySingleVariantProgram).not.toHaveBeenCalled();
+        expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('leaves a full price that is set alone', async () => {
+        db.program.findUniqueOrThrow.mockResolvedValue({ ...program, orgMemberOnly: true });
+        expect((await post()).status).toBe(200);
+        expect(createShopifySingleVariantProgram).toHaveBeenCalledWith('Robotics', 7500, null, 'checkin-program-5-robotics', true);
+        expect(tx.program.updateMany.mock.calls[0][0].data).not.toHaveProperty('nonOrgMemberPriceCents');
     });
 
     it('releases its claim when recording fails', async () => {
