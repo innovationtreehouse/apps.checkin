@@ -1,7 +1,6 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import type { TxClient } from "@/lib/db-client";
 import { maskRecipient } from "@/lib/emailTransport";
-import { UNDELIVERABLE_LIBRARY } from "@/lib/emailUndeliverableLabel";
 import prisma from "@/lib/prisma";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 
