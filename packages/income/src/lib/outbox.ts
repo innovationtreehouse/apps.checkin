@@ -662,7 +662,8 @@ export async function drainIncomeOutbox(orgId: string, now: Date = new Date(), t
   let closeDate: string | null;
   try {
     closeDate = await posting.client.bookCloseDate();
-  } catch {
+  } catch (err) {
+    incomeRuntime.failed("deposit-build", err, "books closing date");
     return { reconcile, post: "unreadable" };
   }
 
