@@ -87,11 +87,10 @@ permissions:
   # exceed the caller's grants. Without this line the validate call dies at
   # startup_failure with zero jobs (deploy-prod.yml carries the same grant).
   checks: write
+  actions: read     # the same ceiling, for ci.yml's `changes` job
 
 concurrency:
-  # CONSTANT group — deliberately NOT per-commit like deploy-dev.yml's group
-  # (see its comment at line 36, where per-commit is the whole point for dev).
-  # Here, two rel/ branches deploying at once would both be writing through the
+  # CONSTANT group, never one per commit: two rel/ branches deploying at once would both be writing through the
   # ONE shared checkin-stg credential pair / database-url secret: branch A's
   # copy+migrate could land on branch B's half-restored database, or B's later
   # DML repoint could clobber A's in-flight deploy. Serialize the whole
@@ -120,7 +119,7 @@ jobs:
   # saw (the constant concurrency group only serializes RUNS — it does not
   # stop run N's deploy from picking up run N+1's commit). Same defect class
   # deploy-prod.yml's `validate` job addresses for release tags, and the same reason
-  # deploy-dev.yml resolves workflow_run.head_sha explicitly instead of
+  # deploy-dev.yml ships the commit its gate picked instead of
   # trusting a branch name.
   #
   # Also enforces the rel/* rule in code, not just in the environment's branch

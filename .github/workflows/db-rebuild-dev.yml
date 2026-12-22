@@ -14,9 +14,9 @@
 # rows whose files are gone. The QuickBooks sandbox and the Shopify-read mirror
 # are not touched. Last, dev-data-check --strict fails the run if any row is not
 # seeded.
-# Every dev row and the DevLedger history are lost. Do not run it while a Deploy
-# dev run is migrating. Re-run Deploy dev after it, so the service runs the
-# image the schema was built from.
+# Every dev row and the DevLedger history are lost. Do not start it while a
+# Deploy dev run is deploying. Deploy dev holds off while this runs, and its next
+# scheduled run ships main.
 #
 # Runs against the LATEST checkin-migrate-dev task-definition revision, and
 # refuses before dropping anything if that image has no dev-rebuild-seed.mjs.
@@ -72,8 +72,7 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           [ "$CONFIRM" = "$DEV_DB_NAME" ] || { echo "::error::confirm must be exactly $DEV_DB_NAME"; exit 1; }
-          # Deploy dev runs in its own per-commit concurrency group, so nothing here holds it off.
-          echo "Merging to main during this run starts a Deploy dev that can migrate or roll out mid-rebuild. Hold merges until it finishes, then re-run Deploy dev." >> "$GITHUB_STEP_SUMMARY"
+          echo "Deploy dev does not start a deploy while this runs; its next scheduled run ships main. A deploy that was already running is not stopped and can migrate mid-rebuild." >> "$GITHUB_STEP_SUMMARY"
 
       # For the drop SQL and scripts/run-ecs-task.sh.
       - name: Checkout
