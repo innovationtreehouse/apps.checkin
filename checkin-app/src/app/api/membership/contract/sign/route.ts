@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import { getOrCreateContractSigningUrl, ExternalError } from "@/lib/membership/external";
 import { apiError } from "@/lib/api-response";
 import { externalErrorResponse } from "@/lib/domainErrorResponse";
@@ -20,7 +20,7 @@ export const POST = withAuth({}, async (_req, auth) => {
         if (error instanceof ExternalError) {
             return externalErrorResponse(error);
         }
-        logger.error(`Membership contract sign error: ${error instanceof Error ? error.message : String(error)}`);
+        await logBackendError(error, "POST /api/membership/contract/sign");
         return apiError("Internal Server Error", 500);
     }
 });

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { handler, notFound, badRequest } from "@/security/handler";
@@ -158,7 +158,7 @@ export const PATCH = withAuth({}, async (req: Request, auth, { params }: { param
         }
         return NextResponse.json({ success: true, ...result.value });
     } catch (error: unknown) {
-        logger.error("Failed to update event:", error);
+        await logBackendError(error, "PATCH /api/events/[id]");
         return apiError("Failed to update event", 500);
     }
 });

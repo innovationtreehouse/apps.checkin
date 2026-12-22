@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { parseISO, isBefore, isEqual } from 'date-fns';
@@ -148,7 +148,7 @@ export const POST = withAuth({}, async (req, auth) => {
 
         return NextResponse.json({ success: true, count: insertedEvents.count });
     } catch (error: unknown) {
-        logger.error("Event creation error:", error);
+        await logBackendError(error, "POST /api/events");
         return apiError("Failed to create event(s)", 500);
     }
 });

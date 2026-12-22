@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
@@ -195,7 +195,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
         if (isEmailInUseError(error, requestedEmail)) {
             return apiError(EMAIL_CHANGE_IN_USE_REFUSAL, 400);
         }
-        logger.error("Failed to update participant:", error);
+        await logBackendError(error, "PUT /api/membership-ops/people/[id]");
         return apiError("Failed to update participant", 500);
     }
 });

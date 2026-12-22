@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
@@ -54,7 +54,7 @@ export const GET = withAuth(
                 days: dailyStats
             });
         } catch (error) {
-            logger.error("Failed to fetch system health metrics:", error);
+            await logBackendError(error, "GET /api/system-status/health");
             return apiError("Internal Server Error", 500);
         }
     }

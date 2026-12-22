@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { answerInfoRequest, resubmitWithChanges, TrustedAdultError } from "@/lib/trusted-adult/service";
 import { apiError } from "@/lib/api-response";
@@ -33,7 +33,7 @@ export const POST = withAuth({}, async (req, auth) => {
         if (error instanceof TrustedAdultError) {
             return trustedAdultErrorResponse(error);
         }
-        logger.error("Trusted adult resubmit error:", error);
+        await logBackendError(error, "POST /api/trusted-adults/[id]/resubmit");
         return apiError("Internal Server Error", 500);
     }
 });

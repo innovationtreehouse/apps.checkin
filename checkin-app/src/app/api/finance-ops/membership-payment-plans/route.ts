@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { leadMembersWhere } from "@/lib/household/leads";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
 import { withAuth } from "@/lib/auth";
@@ -84,7 +84,7 @@ export const POST = withAuth(
             if (error instanceof PaymentError) {
                 return apiError(error.message, PAYMENT_ERROR_STATUS[error.code]);
             }
-            logger.error("Failed to approve membership payment plan:", error);
+            await logBackendError(error, "POST /api/finance-ops/membership-payment-plans");
             return apiError("Failed to approve payment plan", 500);
         }
     }

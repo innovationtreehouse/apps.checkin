@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
@@ -210,7 +210,7 @@ export const PATCH = withAuth(
             return NextResponse.json({ visit: result.visit });
         } catch (error) {
             if (error instanceof ServiceError) return apiError(error.message, error.status);
-            logger.error("Update visit error:", error);
+            await logBackendError(error, "PATCH /api/facility/visits");
             return apiError("Internal Server Error", 500);
         }
     }
@@ -274,7 +274,7 @@ export const DELETE = withAuth(
             return NextResponse.json({ success: true });
         } catch (error) {
             if (error instanceof ServiceError) return apiError(error.message, error.status);
-            logger.error("Delete visit error:", error);
+            await logBackendError(error, "DELETE /api/facility/visits");
             return apiError("Internal Server Error", 500);
         }
     }

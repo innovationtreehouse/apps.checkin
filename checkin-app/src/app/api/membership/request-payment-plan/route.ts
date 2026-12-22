@@ -1,4 +1,4 @@
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { handler, ApiResponseError, badRequest, notFound, unauthorized } from "@/security/handler";
 import { bodyIdField } from "@/security/access-resolvers";
@@ -97,7 +97,7 @@ export const POST = handler("POST /api/membership/request-payment-plan", async (
         return SUCCESS;
     } catch (error) {
         if (error instanceof ApiResponseError) throw error;
-        logger.error("Membership payment plan request error:", error);
+        await logBackendError(error, "POST /api/membership/request-payment-plan");
         throw new ApiResponseError(500, "Failed to request payment plan");
     }
 });

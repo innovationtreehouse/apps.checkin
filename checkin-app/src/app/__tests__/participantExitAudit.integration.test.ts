@@ -75,7 +75,6 @@ describe('participant exit and its audit commit together', () => {
     describe('DELETE /api/programs/[id]/participants', () => {
         let adminId: number;
         let restore: () => void = () => {};
-        let consoleError: jest.SpyInstance;
 
         /**
          * Make the audit write inside every transaction throw. A savepoint opened in it
@@ -112,7 +111,6 @@ describe('participant exit and its audit commit together', () => {
             adminId = (await fixtureClient.person.create({ data: { email: `admin-${TAG}@example.com`, name: 'admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: TAG } } } })).id;
             await fixtureClient.programParticipant.update({ where: { programId_personId: { programId, personId } }, data: { status: 'PENDING', shopifyOrderId: null } });
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
-            consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
             restore = breakTransactionAudits();
         });
 
@@ -124,7 +122,8 @@ describe('participant exit and its audit commit together', () => {
         it.each(['remove', 'withdraw'] as const)('answers 500 and keeps the place when its %s audit cannot be written', async (mode) => {
             const res = await remove(mode);
             expect(res.status).toBe(500);
-            expect(consoleError).toHaveBeenCalledWith('Enrollment deletion error:', expect.objectContaining({ message: 'audit write failed' }));
+            const { count } = await prisma.errorLog.deleteMany({ where: { route: 'DELETE /api/programs/[id]/participants', message: 'audit write failed' } });
+            expect(count).toBe(1);
 
             expect((await enrollment())?.status).toBe('PENDING');
             expect(await audits()).toBe(0);

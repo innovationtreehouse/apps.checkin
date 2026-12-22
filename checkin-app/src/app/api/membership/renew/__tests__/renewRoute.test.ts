@@ -10,8 +10,10 @@
 import { POST } from '../route';
 import { openRenewalForUser } from '@/lib/membership/leadRenewal';
 import { ArchivedHouseholdError } from '@/lib/household/archiveGuard';
+import { logBackendError } from '@/lib/logger';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
 
 jest.mock('@/lib/membership/renewal', () => {
     class RenewalError extends Error {
@@ -75,7 +77,9 @@ describe('POST /api/membership/renew', () => {
         renewal.beginRenewalForUser.mockRejectedValue(new Error('db down'));
         const res = await POST(renewReq());
         expect(res.status).toBe(500);
+        expect(logBackendError).toHaveBeenCalledWith(new Error('db down'), 'POST /api/membership/renew');
     });
+
     it('opens the renewal when asked to open, and does not confirm one', async () => {
         mockSession.mockResolvedValue({ user: { id: 7 } });
         jest.mocked(openRenewalForUser).mockResolvedValue({ id: 50, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } as Awaited<ReturnType<typeof openRenewalForUser>>);

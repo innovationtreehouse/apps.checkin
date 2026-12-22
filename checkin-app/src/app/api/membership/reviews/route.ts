@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { leadMembersWhere } from "@/lib/household/leads";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
@@ -85,7 +85,7 @@ export const POST = withAuth({ roles: ["isBackgroundCheckReviewer", "isBoardMemb
         if (error instanceof ReviewError) {
             return reviewErrorResponse(error);
         }
-        logger.error("Attestation error:", error);
+        await logBackendError(error, "POST /api/membership/reviews");
         return apiError("Internal Server Error", 500);
     }
 });

@@ -4,7 +4,7 @@ import { config } from "@/lib/config";
 import { ExternalError } from "@/lib/membership/external";
 import { markCheckStarted } from "@/lib/membership/checkStarted";
 import { apiError } from "@/lib/api-response";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +27,7 @@ export const POST = withAuth({}, async (_req, auth) => {
         if (error instanceof ExternalError) {
             return NextResponse.json({ error: error.message, code: error.code }, { status: 400 });
         }
-        logger.error("Dev bg-consent complete error:", error);
+        await logBackendError(error, "POST /api/dev/bg-consent/complete");
         return apiError("Internal Server Error", 500);
     }
 });

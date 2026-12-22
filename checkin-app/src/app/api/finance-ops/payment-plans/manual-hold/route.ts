@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
@@ -47,7 +47,7 @@ export const POST = withAuth(
 
             return NextResponse.json({ success: true });
         } catch (error) {
-            logger.error("Failed to confirm manual hold:", error);
+            await logBackendError(error, "POST /api/finance-ops/payment-plans/manual-hold");
             return apiError("Failed to confirm manual hold", 500);
         }
     }

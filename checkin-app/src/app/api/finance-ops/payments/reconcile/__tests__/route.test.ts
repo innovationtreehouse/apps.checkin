@@ -9,9 +9,11 @@ import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { takeInMailbox } from '@checkin/receipt';
 import { runReconcile } from '@/lib/finance/reconcile';
+import { logBackendError } from '@/lib/logger';
 import { POST } from '../route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/logger', () => ({ ...jest.requireActual('@/lib/logger'), logBackendError: jest.fn() }));
 jest.mock('@/lib/finance/reconcile', () => ({ runReconcile: jest.fn() }));
 jest.mock('@checkin/receipt', () => ({ takeInMailbox: jest.fn() }));
 
@@ -91,9 +93,7 @@ describe('POST /api/finance-ops/payments/reconcile', () => {
     it('500 when the check throws', async () => {
         asBoard();
         reconcile.mockRejectedValue(new Error('mirror down'));
-        const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
         expect((await POST(req())).status).toBe(500);
-        expect(logged).toHaveBeenCalled();
-        logged.mockRestore();
+        expect(logBackendError).toHaveBeenCalledWith(new Error('mirror down'), 'POST /api/finance-ops/payments/reconcile');
     });
 });

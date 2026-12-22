@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { handler, notFound, unauthorized } from "@/security/handler";
@@ -123,7 +123,7 @@ export const PATCH = withAuth(
 
         } catch (error) {
             if (error instanceof InvalidDobError) return apiError(error.message, 400);
-            logger.error("Profile PATCH Error:", error);
+            await logBackendError(error, "PATCH /api/profile");
             return apiError("Internal Server Error", 500);
         }
     }

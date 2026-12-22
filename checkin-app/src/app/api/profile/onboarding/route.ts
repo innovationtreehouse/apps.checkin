@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from '@/lib/prisma';
 import { withAuth } from "@/lib/auth";
 import { upsertPrimaryContact, reconcileHouseholdConflicts, EmergencyContactError } from "@/lib/emergencyContacts/service";
@@ -70,7 +70,7 @@ export const POST = withAuth(
             if (error instanceof EmergencyContactError) {
                 return NextResponse.json({ error: error.message, fields: contactFields(error, contactPhone) }, { status: 400 });
             }
-            logger.error("Error saving onboarding details:", error);
+            await logBackendError(error, "POST /api/profile/onboarding");
             return apiError("Failed to save data", 500);
         }
     }

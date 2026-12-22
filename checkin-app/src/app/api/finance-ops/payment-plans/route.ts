@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { leadMembersWhere } from "@/lib/household/leads";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { handler } from "@/security/handler";
@@ -125,7 +125,7 @@ export const POST = withAuth(
             // double-count against the apply-time one.
             return NextResponse.json({ success: true });
         } catch (error) {
-            logger.error("Failed to approve payment plan:", error);
+            await logBackendError(error, "POST /api/finance-ops/payment-plans");
             return apiError("Failed to approve payment plan", 500);
         }
     }

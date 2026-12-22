@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { markContractSigned, setZohoEnvelope, resetSigning, ExternalError } from "@/lib/membership/external";
@@ -74,7 +74,7 @@ export const POST = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (
         if (error instanceof ExternalError) {
             return NextResponse.json({ error: error.message, code: error.code }, { status: error.code === "not_found" ? 404 : 400 });
         }
-        logger.error("Membership external action error:", error);
+        await logBackendError(error, "POST /api/membership-ops/applications/external");
         return apiError("Internal Server Error", 500);
     }
 });

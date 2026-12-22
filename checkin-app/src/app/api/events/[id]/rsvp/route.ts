@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import type { Session } from "next-auth";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
@@ -100,7 +100,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
 
         return NextResponse.json({ success: true, rsvp });
     } catch (error) {
-        logger.error("RSVP update error:", error);
+        await logBackendError(error, "PATCH /api/events/[id]/rsvp");
         return apiError("Failed to update RSVP", 500);
     }
 });
