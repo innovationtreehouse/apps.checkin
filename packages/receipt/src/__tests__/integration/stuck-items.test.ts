@@ -161,8 +161,9 @@ describeDb("stuckItems", () => {
 
 const SINCE_SUCCESS_SQL = readFileSync(join(__dirname, "../../../prisma/migrations/20261108140000_stuck_failure_since_success/migration.sql"), "utf8");
 
-/** Runs the corrective backfill's update outside its BEGIN/COMMIT, one statement per call. */
+/** Runs the corrective backfill's update outside its BEGIN/COMMIT, one statement per call. It reads the text state column, which the client leaves null. */
 async function retimeStuck(): Promise<void> {
+  await db.$executeRaw`UPDATE receipt_details SET state = stage::text`;
   const statements = SINCE_SUCCESS_SQL.replace(/^\s*--.*$/gm, "").split(";").map((s) => s.trim());
   for (const statement of statements.filter((s) => s && s !== "BEGIN" && s !== "COMMIT")) await db.$executeRawUnsafe(statement);
 }

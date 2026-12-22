@@ -115,6 +115,7 @@ describe('receipt donor and reimbursee names', () => {
     it('an internal-only view keeps money and ids and strips the names and free text', () => {
         const out = stripValue('ReceiptView', receiptView(), INTERNAL_ONLY, ctx()) as Record<string, unknown>;
         expect(out.receiptTotalCents).toBe(6989);
+        expect(out.state).toBe('financial_review');
         expect(out.reimburseePersonId).toBe(7);
         expect(out.isInKind).toBe(true);
         expect(out.lineItems).toEqual([{ id: 1, receiptId: 'r-1', lineNumber: 1, description: 'Arduino', totalPriceCents: 6989 }]);
