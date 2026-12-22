@@ -141,7 +141,7 @@ export type PaymentLink = { amountCents: number; checkoutUrl: string | null; una
 /**
  * Resolve the membership fee amount and the Shopify checkout link for a process in
  * PENDING_PAYMENT. The link sells the application's own year's variant, with the
- * volunteer discount code appended for volunteer households. An application whose
+ * volunteer discount code appended for volunteer households unless the two fees are equal. An application whose
  * year has ended, or whose year has no product, gets no link and says why; so does a
  * volunteer household whose fee needs a discount code that isn't set. With no
  * boundary or store domain configured, returns the amount with a null link.
@@ -172,7 +172,9 @@ export async function ensurePaymentLink(processId: number): Promise<PaymentLink>
     if (problem) return { amountCents, checkoutUrl: null, unavailable: paymentUnavailableMessage(year, problem.cause === "unreachable" ? "unreachable" : "no_product") };
 
     // Anyone holding this code can redeem it; reconciliation flags unentitled use afterwards.
-    const discountCode = membership.isVolunteerFamily ? settings?.volunteerFamilyDiscountCode?.trim() || null : null;
+    // Equal fees mean the volunteer price is the standard price, so the code would undercut the fee shown; two unset fees say nothing.
+    const discounted = membership.isVolunteerFamily && (amountCents !== standardCents || amountCents === 0);
+    const discountCode = discounted ? settings?.volunteerFamilyDiscountCode?.trim() || null : null;
     // Without the code, checkout charges a volunteer household the standard price.
     if (membership.isVolunteerFamily && !discountCode && amountCents !== standardCents) {
         return { amountCents, checkoutUrl: null, unavailable: paymentUnavailableMessage(year, "no_volunteer_code") };

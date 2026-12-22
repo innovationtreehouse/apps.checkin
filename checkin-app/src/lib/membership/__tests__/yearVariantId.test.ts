@@ -147,9 +147,14 @@ describe('ensurePaymentLink for a volunteer family', () => {
         expect(res).toEqual({ amountCents: volunteerMembershipFeeCents, checkoutUrl: null, unavailable: NOT_SET_UP });
     });
 
-    it('needs no code when the two fees are equal', async () => {
-        const res = await link(true, { standardMembershipFeeCents: 5000, volunteerMembershipFeeCents: 5000, volunteerFamilyDiscountCode: null });
+    it.each([null, 'VOL'])('links at the standard price when the two fees are equal and the code is %s', async (volunteerFamilyDiscountCode) => {
+        const res = await link(true, { standardMembershipFeeCents: 5000, volunteerMembershipFeeCents: 5000, volunteerFamilyDiscountCode });
         expect(res).toMatchObject({ amountCents: 5000, checkoutUrl: expect.not.stringContaining('discount='), unavailable: null });
+    });
+
+    it('keeps the code on the link when both fees are unset', async () => {
+        const res = await link(true, { standardMembershipFeeCents: 0, volunteerMembershipFeeCents: 0, volunteerFamilyDiscountCode: 'VOL' });
+        expect(res).toMatchObject({ amountCents: 0, checkoutUrl: expect.stringContaining('discount=VOL&'), unavailable: null });
     });
 
     it('still links a standard family when the code is missing', async () => {

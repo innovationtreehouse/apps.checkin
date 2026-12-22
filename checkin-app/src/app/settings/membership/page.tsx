@@ -263,7 +263,7 @@ export default function MembershipSettingsPage() {
             <Stack gap="md">
               <TextInput
                 label="Volunteer discount code"
-                description="Create this discount in Shopify, then paste the code here. It is appended to the checkout link for volunteer households only."
+                description="Create this discount in Shopify, then paste the code here. It is appended to the checkout link for volunteer households only, unless the two fees are equal."
                 placeholder="VOLUNTEER"
                 w={260}
                 error={discountCode.trim() === "" ? "Required for checkout — not configured." : undefined}
