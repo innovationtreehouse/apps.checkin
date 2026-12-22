@@ -1,5 +1,6 @@
 import type { Person, PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import type { AuthenticatedUser } from "@/types/auth";
+import { type AgeFacts, hasKnownAge } from "@/lib/programAge";
 import { KIND_TO_MIRROR } from "@/lib/roles";
 import { bgSubjectKey, householdMembershipStatus, membershipMergeBlock, roleMergeBlock } from "./guard";
 import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from "./mergeRefusalCodes";
@@ -239,6 +240,22 @@ export function subjectRefusal(keep: KeepSubject, merge: MergeSubject, actor: Au
     );
 }
 
+export const AGE_GROUP_COLLISION: Collision = {
+    type: 'ageGroup',
+    message: "One record is a child whose birthdate is still to come; the other is an adult or leads a household. Put an age on one first: a household lead adds the date of birth, or staff mark the person over 25.",
+};
+
+/**
+ * Whether two records with no age on file disagree on the age group: one is recorded as a
+ * child, the other as an adult or as a household lead, which no child may be. An age on
+ * either record settles it.
+ */
+export function ageGroupsCollide(a: AgeFacts & Pick<Person, "isHouseholdLead">, b: AgeFacts & Pick<Person, "isHouseholdLead">): boolean {
+    if (hasKnownAge(a) || hasKnownAge(b)) return false;
+    const actsAsAdult = (p: typeof a) => p.ageToCome === "ADULT" || p.isHouseholdLead;
+    return (a.ageToCome === "CHILD" && actsAsAdult(b)) || (b.ageToCome === "CHILD" && actsAsAdult(a));
+}
+
 /**
  * Decision-bearing collisions that refuse the merge. Both sides having an open
  * visit is one; `openVisits` carries that read in.
@@ -250,6 +267,8 @@ export function findCollisions(
     now: Date,
 ): Collision[] {
     const collisions: Collision[] = [];
+
+    if (ageGroupsCollide(keep, merge)) collisions.push(AGE_GROUP_COLLISION);
 
     // ProgramParticipant — seat, payment, downstream RSVPs
     const ppCollisions = merge.programParticipants.filter(pp =>

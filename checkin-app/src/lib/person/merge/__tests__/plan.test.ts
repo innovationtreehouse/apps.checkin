@@ -111,7 +111,7 @@ describe("the age a merge leaves on the keeper", () => {
         ["a keeper already holding both", fields({ dateOfBirth, isDeclaredAdult: true }), fields(), { isDeclaredAdult: false }],
         ["no age on either", fields(), fields(), {}],
         ["an age to come only on the merged-away record", fields(), childOwed, { ageToCome: "CHILD" }],
-        ["an age to come on both", adultOwed, childOwed, {}],
+        ["the same age to come on both", childOwed, childOwed, {}],
         ["an age to come on the keeper, a date on the merged-away record", childOwed, dated, { dateOfBirth, ageToCome: null }],
         ["an age to come on the keeper, over 25 on the merged-away record", adultOwed, over25, { isDeclaredAdult: true, ageToCome: null }],
         ["a date on the keeper, an age to come on the merged-away record", dated, childOwed, {}],

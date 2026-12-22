@@ -133,6 +133,13 @@ describe("PATCH /api/household/member — ages in a household with a lead", () =
         expect(tx.person.update).not.toHaveBeenCalled();
     });
 
+    it.each(["ADULT", "CHILD"])("keeps the %s age still to come when the lead saves the form with no age given", async (ageToCome) => {
+        signInAs(LEAD, true);
+        findPerson.mockResolvedValue({ ...person(CHILD, null), ageToCome });
+        expect((await editMember({ personId: CHILD, name: "Renamed", dob: "", over25: false })).status).toBe(200);
+        expect(tx.person.update.mock.calls[0][0].data).not.toHaveProperty("ageToCome");
+    });
+
     it("lets the lead edit other fields when the age fields are left out", async () => {
         signInAs(LEAD, true);
         findPerson.mockResolvedValue(person(CHILD, null));
