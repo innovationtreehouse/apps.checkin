@@ -81,6 +81,8 @@ describe("latestLeadCheck", () => {
 });
 
 describe("stampedLeads and isBlanketStamp", () => {
+    const CHICAGO = "America/Chicago";
+    const EVENING = new Date("2026-12-23T01:30:00.000Z"); // 19:30 on 22 December in Chicago
     const lead = (id: number, lastBackgroundCheck: Date | null): StampedLead => ({ id, name: `Lead ${id}`, email: null, lastBackgroundCheck });
     const cleared = (bgClearedAt: Date | null, leads: StampedLead[], attestations: { subjectPersonId: number | null }[] = []) => ({
         bgClearedAt,
@@ -90,28 +92,43 @@ describe("stampedLeads and isBlanketStamp", () => {
 
     it("matches a @db.Date stamp to a 23:30 clearance on the same UTC day, and not the next day's", () => {
         const process = cleared(new Date("2025-02-01T23:30:00.000Z"), [lead(1, day("2025-02-01")), lead(2, day("2025-02-02")), lead(3, null)]);
-        expect(stampedLeads(process).map((l) => l.id)).toEqual([1]);
+        expect(stampedLeads(process, CHICAGO).map((l) => l.id)).toEqual([1]);
+    });
+
+    it("matches leads stamped with the org's day of an evening clearance", () => {
+        const process = cleared(EVENING, [lead(1, day("2026-12-22")), lead(2, day("2026-12-22")), lead(3, day("2026-12-21"))]);
+        expect(stampedLeads(process, CHICAGO).map((l) => l.id)).toEqual([1, 2]);
+    });
+
+    it("still matches leads stored with the UTC day of an evening clearance", () => {
+        const process = cleared(EVENING, [lead(1, day("2026-12-23")), lead(2, day("2026-12-23")), lead(3, day("2026-12-22"))]);
+        expect(stampedLeads(process, CHICAGO).map((l) => l.id)).toEqual([1, 2]);
+    });
+
+    it("does not combine one lead on the org's day with another on the UTC day", () => {
+        const process = cleared(EVENING, [lead(1, day("2026-12-22")), lead(2, day("2026-12-23"))]);
+        expect(isBlanketStamp(process, stampedLeads(process, CHICAGO))).toBe(false);
     });
 
     it("finds nothing without a clearance or a household", () => {
-        expect(stampedLeads(cleared(null, [lead(1, day("2025-02-01"))]))).toEqual([]);
-        expect(stampedLeads({ bgClearedAt: day("2025-02-01"), attestations: [], orgMembership: { household: null } })).toEqual([]);
-        expect(stampedLeads({ bgClearedAt: day("2025-02-01"), attestations: [], orgMembership: null })).toEqual([]);
+        expect(stampedLeads(cleared(null, [lead(1, day("2025-02-01"))]), CHICAGO)).toEqual([]);
+        expect(stampedLeads({ bgClearedAt: day("2025-02-01"), attestations: [], orgMembership: { household: null } }, CHICAGO)).toEqual([]);
+        expect(stampedLeads({ bgClearedAt: day("2025-02-01"), attestations: [], orgMembership: null }, CHICAGO)).toEqual([]);
     });
 
     it("is a blanket stamp with two stamped leads and no subject-named attestation", () => {
         const process = cleared(day("2025-02-01"), [lead(1, day("2025-02-01")), lead(2, day("2025-02-01"))], [{ subjectPersonId: null }]);
-        expect(isBlanketStamp(process, stampedLeads(process))).toBe(true);
+        expect(isBlanketStamp(process, stampedLeads(process, CHICAGO))).toBe(true);
     });
 
     it("is not a blanket stamp with one stamped lead", () => {
         const process = cleared(day("2025-02-01"), [lead(1, day("2025-02-01")), lead(2, day("2024-02-01"))]);
-        expect(isBlanketStamp(process, stampedLeads(process))).toBe(false);
+        expect(isBlanketStamp(process, stampedLeads(process, CHICAGO))).toBe(false);
     });
 
     it("is not a blanket stamp when an attestation names its subject", () => {
         const process = cleared(day("2025-02-01"), [lead(1, day("2025-02-01")), lead(2, day("2025-02-01"))], [{ subjectPersonId: null }, { subjectPersonId: 1 }]);
-        expect(isBlanketStamp(process, stampedLeads(process))).toBe(false);
+        expect(isBlanketStamp(process, stampedLeads(process, CHICAGO))).toBe(false);
     });
 });
 

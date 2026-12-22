@@ -506,6 +506,26 @@ describe('B27: the Board closes a review opened for the wrong person, and may re
         await expect(reopen(own)).rejects.toMatchObject({ code: 'wrong_phase' });
     });
 
+    it("refuses to reopen after an evening clearance dated the org's day of the close", async () => {
+        const { f, own } = await blockedFamily();
+        // Date faked only (timers real) so Prisma's pg pool keeps working.
+        jest.useFakeTimers({
+            doNotFake: [
+                'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+                'setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask',
+                'requestAnimationFrame', 'cancelAnimationFrame', 'hrtime', 'performance',
+            ],
+            now: new Date('2026-12-23T01:30:00.000Z'), // 19:30 on 22 December in Chicago
+        });
+        try {
+            await close(own);
+            await fixtureClient.person.update({ where: { id: f.adultId }, data: { lastBackgroundCheck: new Date('2026-12-22T00:00:00.000Z') } });
+            await expect(reopen(own)).rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringMatching(/has cleared since/) });
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     it('refuses to reopen an unnamed review once the household has a newer review, or a lead has cleared', async () => {
         const f = await family();
         const reviewId = await unnamedReview(f);
