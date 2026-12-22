@@ -1,9 +1,15 @@
 import type { JWT } from "next-auth/jwt";
-import type { OrgMembershipStatus, PersonRoleKind } from "@/generated/prisma/client";
+import type { AgeToCome, OrgMembershipStatus, PersonRoleKind } from "@/generated/prisma/client";
 import { orgMembershipStatusBlocksLogin, personRecordIsActiveOrgMember } from "@/lib/orgMembership";
 import { ageBand } from "@/lib/programAge";
 import { ROLE_FLAGS, rolesToFlags, type RoleFlag } from "@/lib/roles";
 import { KEYHOLDER_VOID_STATUSES } from "@/lib/visit/filters";
+
+/** A household member with no age on file, and the age group staff recorded for them, if any. */
+type PersonOwingAge = { id: number; name: string; ageToCome: AgeToCome | null };
+
+/** An age a household lead must give before opening any page. */
+export type OwedAge = PersonOwingAge & { ageToCome: AgeToCome };
 
 /** The participant fields the JWT carries, plus the household membership the login gate reads. */
 export type ClaimSourceParticipant = {
@@ -24,13 +30,14 @@ export type ClaimSourceParticipant = {
     // callback already loads; only the derived boolean reaches the token.
     dateOfBirth: Date | null;
     isDeclaredAdult: boolean;
+    ageToCome: AgeToCome | null;
     // Programs this participant is the lead mentor of (Program.leadMentorId === id).
     // Drives the client-side program-ops row gate; mirrors access-resolvers' programsLed.
     programsLed?: { id: number }[];
     // Any ProgramVolunteer row on an unfinished program makes this person a Program Volunteer; one is enough.
     programVolunteers?: unknown[];
-    // householdMembers: the household's people with no age on file (one is enough).
-    household?: { orgMembership?: { status: OrgMembershipStatus; isVolunteerFamily?: boolean } | null; householdMembers?: unknown[] } | null;
+    // householdMembers: the household's people with no age on file.
+    household?: { orgMembership?: { status: OrgMembershipStatus; isVolunteerFamily?: boolean } | null; householdMembers?: PersonOwingAge[] } | null;
     // ops-stg access gate escape hatch — a plain Person column, NOT one of the
     // PersonRole-backed flags above (sysadmin-settable only; see lib/roles.ts).
     canAccessStaging: boolean;
@@ -40,7 +47,7 @@ export type ClaimSourceParticipant = {
 export type ParticipantClaims = Pick<
     JWT,
     | "id" | "denied" | "householdJoinPending" | "name" | RoleFlag | "householdId" | "householdLead" | "ageBand"
-    | "ageStepPending" | "householdAgeMissing" | "toolStatuses" | "programsLed" | "canAccessStaging"
+    | "ageStepPending" | "householdAgeMissing" | "agesToCome" | "toolStatuses" | "programsLed" | "canAccessStaging"
     | "isProgramVolunteer" | "isVolunteerFamily" | "isActiveOrgMember"
 >;
 
@@ -63,6 +70,8 @@ export function participantClaims(p: ClaimSourceParticipant, today: Date, curren
     // Nothing from the record reaches someone who has not said it is theirs.
     const locked = denied || pending;
     const flags = Object.fromEntries(ROLE_FLAGS.map((flag) => [flag, locked ? false : f[flag]])) as Record<RoleFlag, boolean>;
+    // Only a lead sets ages in their household, so only a lead is told who owes one.
+    const owing = !locked && p.isHouseholdLead ? (p.household?.householdMembers ?? []) : [];
     // Derived band, never the DOB itself. Not a role, so DENIED doesn't clear
     // it — age is a fact about the person, not an authority grant.
     const band = pending ? "unknown" : ageBand(p, today);
@@ -77,7 +86,8 @@ export function participantClaims(p: ClaimSourceParticipant, today: Date, curren
         ageBand: band,
         // Only a lead may set ages, so a non-lead is never asked for their own; their lead's notice covers them.
         ageStepPending: !pending && band === "unknown" && (p.ageStepPending === true || p.isHouseholdLead),
-        householdAgeMissing: !locked && p.isHouseholdLead && (p.household?.householdMembers?.length ?? 0) > 0,
+        householdAgeMissing: owing.some((m) => m.ageToCome === null),
+        agesToCome: owing.flatMap(({ id, name, ageToCome }) => ageToCome ? [{ id, name, ageToCome }] : []),
         // A copy, so the token never shares the participant's array.
         toolStatuses: locked ? [] : [...p.toolStatuses],
         programsLed: locked ? [] : (p.programsLed?.map((prog) => prog.id) ?? []),

@@ -25,7 +25,7 @@ export async function openPersonBg(personId: number, asOf: Date, threshold: Date
         await tx.$queryRaw`SELECT id FROM "Person" WHERE id = ${personId} FOR UPDATE`;
         const person = await tx.person.findUnique({
             where: { id: personId },
-            select: { dateOfBirth: true, isDeclaredAdult: true, lastBackgroundCheck: true },
+            select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, lastBackgroundCheck: true },
         });
         if (!person) return null;
         if (personBgVerdict(person, asOf, threshold) !== "NEEDED") return null; // (b)

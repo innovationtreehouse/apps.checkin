@@ -5,7 +5,7 @@ import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { apiError } from "@/lib/api-response";
 import { isComponentHttpError, parseId } from "@checkin/component-kit";
-import { isKnownAdult } from "@/lib/programAge";
+import { ageBand, isKnownAdult } from "@/lib/programAge";
 import { changeProgramStockWith, StockNotRecordedError } from "@/lib/shopify/stock";
 import { requestPaymentPlanWithHold, requestPaymentPlanWithoutHold, retryPaymentPlanWithoutHold } from "@/lib/programs/enrollmentCommands";
 import { ScholarshipRequestKind } from "@/generated/prisma/client";
@@ -76,7 +76,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         const leadRecord = !isSelf && !isSysAdminOrBoard && participant.person?.householdId
             ? await prisma.person.findFirst({
                 where: { id: currentUserId, ...householdLeadsWhere(participant.person.householdId) },
-                select: { dateOfBirth: true, isDeclaredAdult: true }
+                select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }
             })
             : null;
 
@@ -87,7 +87,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // Same rule as the enroll route's lead path: only a known adult lead takes on a payment.
         const today = await orgToday();
         if (leadRecord && !isKnownAdult(leadRecord, today)) {
-            return apiError(leadRecord.dateOfBirth
+            return apiError(ageBand(leadRecord, today) === "youth"
                 ? "A household lead under 18 can't request a payment plan."
                 : "Add your date of birth (or confirm you are over 25) before requesting a payment plan.", 403);
         }
@@ -98,6 +98,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         if (isSelf && !isKnownAdult({
             dateOfBirth: participant.person?.dateOfBirth ?? null,
             isDeclaredAdult: participant.person?.isDeclaredAdult,
+            ageToCome: participant.person?.ageToCome,
         }, today)) {
             return apiError("A household lead must request a payment plan for a participant under 18.", 403);
         }

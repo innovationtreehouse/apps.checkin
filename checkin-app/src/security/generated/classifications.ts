@@ -13,6 +13,7 @@ export const classifications = {
         image: 'public',
         dateOfBirth: 'personal',
         isDeclaredAdult: 'internal',
+        ageToCome: 'personal',
         lastWaiverSign: 'internal',
         waiverSignedBy: 'internal',
         lastBackgroundCheck: 'internal',

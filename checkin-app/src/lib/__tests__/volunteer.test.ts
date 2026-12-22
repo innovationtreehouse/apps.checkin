@@ -87,11 +87,11 @@ describe('canSubmitReceipts', () => {
     });
 
     it('refuses an ACTIVE member with no date of birth and no over-25 declaration', () => {
-        expect(canSubmitReceipts({ isActiveOrgMember: true, ageBand: ageBand({ dateOfBirth: null }, today) })).toBe(false);
+        expect(canSubmitReceipts({ isActiveOrgMember: true, ageBand: ageBand({ dateOfBirth: null, ageToCome: null }, today) })).toBe(false);
     });
 
     it('admits an ACTIVE member who declared they are over 25', () => {
-        expect(canSubmitReceipts({ isActiveOrgMember: true, ageBand: ageBand({ dateOfBirth: null, isDeclaredAdult: true }, today) })).toBe(true);
+        expect(canSubmitReceipts({ isActiveOrgMember: true, ageBand: ageBand({ dateOfBirth: null, isDeclaredAdult: true, ageToCome: null }, today) })).toBe(true);
     });
 
     it('admits a verified staff account of unknown age without a membership', () => {
@@ -99,7 +99,7 @@ describe('canSubmitReceipts', () => {
     });
 
     it('admits a Board member who is a youth by date of birth', () => {
-        const youth = ageBand({ dateOfBirth: new Date(Date.now() - 10 * 365 * 86_400_000) }, today);
+        const youth = ageBand({ dateOfBirth: new Date(Date.now() - 10 * 365 * 86_400_000), ageToCome: null }, today);
         expect(youth).toBe('youth');
         expect(canSubmitReceipts({ ageBand: youth, isBoardMember: true })).toBe(true);
     });

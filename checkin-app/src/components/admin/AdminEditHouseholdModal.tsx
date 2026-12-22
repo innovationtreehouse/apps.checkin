@@ -9,7 +9,7 @@ import { useFreshRead } from "@/hooks/useFreshRead";
 import { modals } from "@mantine/modals";
 import { pickAddress, type StructuredAddress } from "@/lib/address";
 import { isValidPhone, PHONE_ERROR } from "@/lib/phone";
-import { isKnownAdult } from "@/lib/programAge";
+import { type AgeFacts, isKnownAdult } from "@/lib/programAge";
 import EmergencyContactNotice from "@/components/ui/EmergencyContactNotice";
 import { householdLabel } from "@/lib/household/label";
 
@@ -24,7 +24,7 @@ export type AdminHousehold = {
   name: string | null;
   emergencyContactName: string | null;
   emergencyContactPhone: string | null;
-  householdMembers?: Array<{ id: number; name: string | null; email: string | null; dateOfBirth?: string | null; isDeclaredAdult?: boolean }>;
+  householdMembers?: Array<{ id: number; name: string | null; email: string | null; dateOfBirth?: string | null; isDeclaredAdult?: boolean; ageToCome?: AgeFacts["ageToCome"] }>;
   householdLeads?: Array<{ personId: number }>;
   orgMembership?: { memberSince: string | null; isVolunteerFamily?: boolean } | null;
 } & Partial<StructuredAddress>;
@@ -306,7 +306,7 @@ export function AdminEditHouseholdModal({
 
               {/* Promote a non-lead known adult; the server refuses anyone else. Cap of 2 hides the controls once full. */}
               {leadIds.length < MAX_HOUSEHOLD_LEADS && (() => {
-                const promotable = members.filter((m) => !leadIds.includes(m.id) && isKnownAdult({ dateOfBirth: m.dateOfBirth ?? null, isDeclaredAdult: m.isDeclaredAdult }, today));
+                const promotable = members.filter((m) => !leadIds.includes(m.id) && isKnownAdult({ dateOfBirth: m.dateOfBirth ?? null, isDeclaredAdult: m.isDeclaredAdult, ageToCome: m.ageToCome }, today));
                 if (promotable.length === 0) return null;
                 return (
                   <>

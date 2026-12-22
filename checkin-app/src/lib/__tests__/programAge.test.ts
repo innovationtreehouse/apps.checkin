@@ -1,4 +1,4 @@
-import { checkProgramAge, hasKnownAge, isKnownAdult, isLeaderAgeEligible, leaderAgeCutoff, LEADER_MIN_AGE, validateProgramAgeBounds, MAX_PROGRAM_AGE } from "@/lib/programAge";
+import { ageBand, checkProgramAge, hasKnownAge, isKnownAdult, isYouthPerson, isLeaderAgeEligible, leaderAgeCutoff, LEADER_MIN_AGE, validateProgramAgeBounds, MAX_PROGRAM_AGE } from "@/lib/programAge";
 import { calendarDayIn } from "@/lib/time";
 
 // as-of date pins calculateAge so the DOB cases don't drift with wall-clock time.
@@ -11,42 +11,42 @@ const chicago = calendarDayIn(instant, "America/Chicago");
 
 describe("checkProgramAge", () => {
   it("passes anyone when the program has no age bounds", () => {
-    expect(checkProgramAge({ dateOfBirth: null }, { minAge: null, maxAge: null, asOf }).ok).toBe(true);
+    expect(checkProgramAge({ dateOfBirth: null, ageToCome: null }, { minAge: null, maxAge: null, asOf }).ok).toBe(true);
   });
 
   it("lets a declared over-25 adult into a '16 and up' program without a DOB", () => {
     expect(
-      checkProgramAge({ dateOfBirth: null, isDeclaredAdult: true }, { minAge: 16, maxAge: null, asOf }).ok,
+      checkProgramAge({ dateOfBirth: null, isDeclaredAdult: true, ageToCome: null }, { minAge: 16, maxAge: null, asOf }).ok,
     ).toBe(true);
   });
 
   it("blocks a declared adult from a youth program with a maximum age", () => {
-    const r = checkProgramAge({ dateOfBirth: null, isDeclaredAdult: true }, { minAge: 8, maxAge: 16, asOf });
+    const r = checkProgramAge({ dateOfBirth: null, isDeclaredAdult: true, ageToCome: null }, { minAge: 8, maxAge: 16, asOf });
     expect(r).toEqual({ ok: false, reason: "age", label: "Adult" });
   });
 
   it("blocks a declared adult when the minimum is above 25 (over-25 can't guarantee it)", () => {
-    const r = checkProgramAge({ dateOfBirth: null, isDeclaredAdult: true }, { minAge: 30, maxAge: null, asOf });
+    const r = checkProgramAge({ dateOfBirth: null, isDeclaredAdult: true, ageToCome: null }, { minAge: 30, maxAge: null, asOf });
     expect(r).toEqual({ ok: false, reason: "age", label: "Adult" });
   });
 
   it("treats a missing DOB with no adult flag as missing data", () => {
-    const r = checkProgramAge({ dateOfBirth: null }, { minAge: 16, maxAge: null, asOf });
+    const r = checkProgramAge({ dateOfBirth: null, ageToCome: null }, { minAge: 16, maxAge: null, asOf });
     expect(r).toEqual({ ok: false, reason: "dob", label: "DOB missing" });
   });
 
   it("enforces min/max against a real DOB", () => {
-    expect(checkProgramAge({ dateOfBirth: "2015-01-01" }, { minAge: 16, maxAge: null, asOf })).toEqual({
+    expect(checkProgramAge({ dateOfBirth: "2015-01-01", ageToCome: null }, { minAge: 16, maxAge: null, asOf })).toEqual({
       ok: false,
       reason: "age",
       label: "Too young",
     });
-    expect(checkProgramAge({ dateOfBirth: "1990-01-01" }, { minAge: null, maxAge: 16, asOf })).toEqual({
+    expect(checkProgramAge({ dateOfBirth: "1990-01-01", ageToCome: null }, { minAge: null, maxAge: 16, asOf })).toEqual({
       ok: false,
       reason: "age",
       label: "Too old",
     });
-    expect(checkProgramAge({ dateOfBirth: "2000-01-01" }, { minAge: 16, maxAge: 40, asOf }).ok).toBe(true);
+    expect(checkProgramAge({ dateOfBirth: "2000-01-01", ageToCome: null }, { minAge: 16, maxAge: 40, asOf }).ok).toBe(true);
   });
 });
 
@@ -61,29 +61,29 @@ describe("isKnownAdult", () => {
   };
 
   it("admits an 18+ DOB and a declared over-25 adult", () => {
-    expect(isKnownAdult({ dateOfBirth: yearsAgo(18) }, today)).toBe(true);
-    expect(isKnownAdult({ dateOfBirth: yearsAgo(40) }, today)).toBe(true);
-    expect(isKnownAdult({ dateOfBirth: null, isDeclaredAdult: true }, today)).toBe(true);
+    expect(isKnownAdult({ dateOfBirth: yearsAgo(18), ageToCome: null }, today)).toBe(true);
+    expect(isKnownAdult({ dateOfBirth: yearsAgo(40), ageToCome: null }, today)).toBe(true);
+    expect(isKnownAdult({ dateOfBirth: null, isDeclaredAdult: true, ageToCome: null }, today)).toBe(true);
   });
 
   it("refuses a under-18 DOB", () => {
-    expect(isKnownAdult({ dateOfBirth: yearsAgo(17) }, today)).toBe(false);
-    expect(isKnownAdult({ dateOfBirth: yearsAgo(10) }, today)).toBe(false);
+    expect(isKnownAdult({ dateOfBirth: yearsAgo(17), ageToCome: null }, today)).toBe(false);
+    expect(isKnownAdult({ dateOfBirth: yearsAgo(10), ageToCome: null }, today)).toBe(false);
   });
 
   it("fails closed on an unverifiable age", () => {
-    expect(isKnownAdult({ dateOfBirth: null }, today)).toBe(false);
-    expect(isKnownAdult({ dateOfBirth: null, isDeclaredAdult: false }, today)).toBe(false);
+    expect(isKnownAdult({ dateOfBirth: null, ageToCome: null }, today)).toBe(false);
+    expect(isKnownAdult({ dateOfBirth: null, isDeclaredAdult: false, ageToCome: null }, today)).toBe(false);
   });
 
   it("turns 18 at the org's midnight", () => {
     const dob = new Date("2008-10-12T00:00:00.000Z");
-    expect(isKnownAdult({ dateOfBirth: dob }, newYork)).toBe(true);
-    expect(isKnownAdult({ dateOfBirth: dob }, chicago)).toBe(false);
+    expect(isKnownAdult({ dateOfBirth: dob, ageToCome: null }, newYork)).toBe(true);
+    expect(isKnownAdult({ dateOfBirth: dob, ageToCome: null }, chicago)).toBe(false);
   });
 
   it("lets a real DOB outrank the declared-adult flag", () => {
-    expect(isKnownAdult({ dateOfBirth: yearsAgo(15), isDeclaredAdult: true }, today)).toBe(false);
+    expect(isKnownAdult({ dateOfBirth: yearsAgo(15), isDeclaredAdult: true, ageToCome: null }, today)).toBe(false);
   });
 });
 
@@ -168,5 +168,53 @@ describe("leaderAgeCutoff", () => {
   it("is the org zone's day, LEADER_MIN_AGE years back", () => {
     expect(leaderAgeCutoff(newYork).toISOString()).toBe("2003-10-12T00:00:00.000Z");
     expect(leaderAgeCutoff(chicago).toISOString()).toBe("2003-10-11T00:00:00.000Z");
+  });
+});
+
+describe("an age to come", () => {
+  const owed = (ageToCome: "ADULT" | "CHILD" | null) => ({ dateOfBirth: null, isDeclaredAdult: false, ageToCome });
+  const adultOwed = owed("ADULT");
+  const childOwed = owed("CHILD");
+
+  it("settles the age group, whatever the caller says an unknown age is", () => {
+    expect(isKnownAdult(adultOwed, today)).toBe(true);
+    expect(isKnownAdult(childOwed, today)).toBe(false);
+    expect(ageBand(adultOwed, today)).toBe("adult");
+    expect(ageBand(childOwed, today)).toBe("youth");
+    expect(ageBand(owed(null), today)).toBe("unknown");
+    for (const unknownIs of ["youth", "adult"] as const) {
+      expect(isYouthPerson(adultOwed, today, { unknownIs })).toBe(false);
+      expect(isYouthPerson(childOwed, today, { unknownIs })).toBe(true);
+      expect(isYouthPerson(owed(null), today, { unknownIs })).toBe(unknownIs === "youth");
+    }
+  });
+
+  it("is outranked by an age on file", () => {
+    expect(ageBand({ ...childOwed, isDeclaredAdult: true }, today)).toBe("adult");
+    expect(ageBand({ ...adultOwed, dateOfBirth: new Date("2015-01-01") }, today)).toBe("youth");
+  });
+
+  it("still counts as no age on file, and is not old enough to lead a program", () => {
+    expect(hasKnownAge(adultOwed)).toBe(false);
+    expect(hasKnownAge(childOwed)).toBe(false);
+    expect(isLeaderAgeEligible(adultOwed, today)).toBe(false);
+  });
+
+  const exact = { ok: false, reason: "dob", label: "Exact age needed" };
+  it.each([
+    ["an adult, 18 and up", adultOwed, 18, null, { ok: true }],
+    ["an adult, 16 and up", adultOwed, 16, null, { ok: true }],
+    ["an adult, 21 and up", adultOwed, 21, null, exact],
+    ["an adult, up to 20", adultOwed, null, 20, exact],
+    ["an adult, up to 18", adultOwed, null, 18, exact],
+    ["an adult, up to 17", adultOwed, 8, 17, { ok: false, reason: "age", label: "Too old" }],
+    ["a child, up to 17", childOwed, null, 17, { ok: true }],
+    ["a child, from birth to 25", childOwed, 0, 25, { ok: true }],
+    ["a child, 8 to 12", childOwed, 8, 12, exact],
+    ["a child, 17 and up", childOwed, 17, null, exact],
+    ["a child, 18 and up", childOwed, 18, null, { ok: false, reason: "age", label: "Too young" }],
+    ["a child, no limits", childOwed, null, null, { ok: true }],
+  ])("judges %s", (_label, person, minAge, maxAge, expected) => {
+    expect(checkProgramAge(person, { minAge, maxAge, asOf })).toEqual(expected);
   });
 });

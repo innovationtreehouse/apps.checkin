@@ -595,7 +595,7 @@ describe("Merge Participants API", () => {
         // sides and then deletes the merged-away row, so this row is the only record
         // of what authority it held.
         const PRE_IMAGE_KEYS = [
-            "dateOfBirth", "email", "emailVerified", "googleId",
+            "ageToCome", "dateOfBirth", "email", "emailVerified", "googleId",
             "householdId", "id", "image", "isDeclaredAdult", "isHouseholdLead", "lastBackgroundCheck",
             "lastWaiverSign", "name", "phone",
             "isSysadmin", "isBoardMember", "isKeyholder", "isBackgroundCheckReviewer",

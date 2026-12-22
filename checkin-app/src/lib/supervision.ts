@@ -2,7 +2,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import { personRecordIsActiveOrgMember } from "@/lib/orgMembership";
 import { bgValidUntilBoundary } from "@/lib/membership/renewal";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 
 /**
  * SUPERVISING ADULT — the single test behind both the departure interrupt
@@ -56,6 +56,7 @@ export const SUPERVISION_PERSON_SELECT = {
     householdId: true,
     dateOfBirth: true,
     isDeclaredAdult: true,
+    ageToCome: true,
     lastBackgroundCheck: true,
     household: { select: { orgMembership: { select: { status: true } } } },
 } as const satisfies Prisma.PersonSelect;
@@ -73,7 +74,7 @@ export async function clearanceSettings(db: DbClient): Promise<ClearanceSettings
 
 /** The supervising-adult test for one person on the org day `today`; `inMeeting`, read only for a cleared adult, is a participant seat on a meeting under way. */
 export function isSupervisingAdult(p: SupervisionPerson, settings: ClearanceSettings, today: Date, inMeeting: () => boolean): boolean {
-    const isAdult = p.isDeclaredAdult || !isYouth(p.dateOfBirth, today, { unknownIs: "youth" });
+    const isAdult = p.isDeclaredAdult || !isYouthPerson(p, today, { unknownIs: "youth" });
     return isAdult
         && personRecordIsActiveOrgMember(p)
         && clearanceIsValid(p.lastBackgroundCheck, settings, today)
@@ -137,12 +138,12 @@ export function uncoveredYouth<T extends { youth: boolean; householdId: number }
 async function openPresence(db: DbClient, today: Date) {
     const open = await db.visit.findMany({
         where: { departedAt: null, deletedAt: null },
-        select: { id: true, person: { select: { householdId: true, isDeclaredAdult: true, dateOfBirth: true } } },
+        select: { id: true, person: { select: { householdId: true, isDeclaredAdult: true, ageToCome: true, dateOfBirth: true } } },
     });
     return open.map(v => ({
         id: v.id,
         householdId: v.person.householdId,
-        youth: !v.person.isDeclaredAdult && isYouth(v.person.dateOfBirth, today, { unknownIs: "youth" }),
+        youth: !v.person.isDeclaredAdult && isYouthPerson(v.person, today, { unknownIs: "youth" }),
     }));
 }
 

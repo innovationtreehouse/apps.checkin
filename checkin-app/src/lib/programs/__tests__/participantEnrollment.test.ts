@@ -229,6 +229,25 @@ describe('enrollParticipant: limits and the override', () => {
         expect(lockProgramForClaim).toHaveBeenLastCalledWith(mockTx, PROGRAM_ID, 1, false, undefined);
     });
 
+    it.each([
+        ['a child in a program for 8 to 12', 'CHILD', { minAge: 8, maxAge: 12 }],
+        ['an adult in a program for 21 and up', 'ADULT', { minAge: 21 }],
+    ])('refuses %s until a lead gives the exact age', async (_label, ageToCome, over) => {
+        mockDb.program.findUnique.mockResolvedValue(program(over));
+        mockDb.person.findUnique.mockResolvedValue({ ...child, dateOfBirth: null, ageToCome });
+        expect(await enroll(parent)).toEqual({ refused: { status: 400, error: expect.stringMatching(/A lead of their household must add it/), requiresOverride: true } });
+    });
+
+    it.each([
+        ['a child in a program up to 17', 'CHILD', { maxAge: 17 }],
+        ['an adult in a program for 18 and up', 'ADULT', { minAge: 18 }],
+        ['a child in a program with no limits', 'CHILD', {}],
+    ])('enrolls %s with the exact age still to come', async (_label, ageToCome, over) => {
+        mockDb.program.findUnique.mockResolvedValue(program(over));
+        mockDb.person.findUnique.mockResolvedValue({ ...child, dateOfBirth: null, ageToCome });
+        expect(await enroll(parent)).toEqual({ enrollment: { status: 'PENDING' } });
+    });
+
     it('refuses a non-member on a members-only program', async () => {
         mockDb.program.findUnique.mockResolvedValue(program({ orgMemberOnly: true }));
         jest.mocked(isMembershipFeeSettled).mockResolvedValueOnce(false);

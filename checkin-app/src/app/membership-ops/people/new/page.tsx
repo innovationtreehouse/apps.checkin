@@ -8,6 +8,7 @@ import { MEMBERSHIP_OPS_ADMIN_ROLES } from '@/lib/nav/sections/membershipOps';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { EntityPicker } from '@/components/admin/EntityPicker';
 import { isYouth } from '@/lib/time';
+import type { AgeToCome } from '@/generated/prisma/client';
 import { Button, Card, Checkbox, Container, Paper, Stack, Text, TextInput } from '@mantine/core';
 import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
@@ -31,7 +32,9 @@ export default function NewParticipantPage() {
 
 function NewParticipantForm() {
   const today = useOrgTime().today();
-  const { ready, loading: authLoading } = useRequireRole(MEMBERSHIP_OPS_ADMIN_ROLES);
+  const { user: me, ready, loading: authLoading } = useRequireRole(MEMBERSHIP_OPS_ADMIN_ROLES);
+  // Only the Board may record an age group while the exact age is owed; the route enforces it.
+  const isBoard = !!me?.isBoardMember;
   const searchParams = useSearchParams();
   const queryHouseholdId = searchParams.get('householdId');
 
@@ -41,14 +44,16 @@ function NewParticipantForm() {
   const [parentName, setParentName] = useState("");
   const [parentDob, setParentDob] = useState("");
   const [parentOver25, setParentOver25] = useState(false);
+  const [parentAdultToCome, setParentAdultToCome] = useState(false);
   const [dob, setDob] = useState("");
   const [over25, setOver25] = useState(false);
+  const [ageToCome, setAgeToCome] = useState<AgeToCome | null>(null);
 
   // Household selection state (the EntityPicker owns the transient query/results)
   const [householdId, setHouseholdId] = useState("");
   const [householdSearch, setHouseholdSearch] = useState("");
 
-  const isYouthSelected = isYouth(dob, today);
+  const isYouthSelected = isYouth(dob, today) || ageToCome === 'CHILD';
 
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{ email?: string }>({});
@@ -85,9 +90,10 @@ function NewParticipantForm() {
           email: email || null,
           parentEmail: isYouthSelected ? parentEmail : null,
           parentName: isYouthSelected && parentEmail ? parentName : null,
-          ...(isYouthSelected && parentEmail && { parentDob: parentOver25 ? null : (parentDob || null), parentOver25 }),
+          ...(isYouthSelected && parentEmail && { parentDob: parentOver25 ? null : (parentDob || null), parentOver25, ...(parentAdultToCome && { parentAgeToCome: 'ADULT' }) }),
           dob: over25 ? null : (dob || null),
           over25,
+          ...(ageToCome && { ageToCome }),
           householdId: householdId ? parseInt(householdId) : null
         })
       });
@@ -100,8 +106,10 @@ function NewParticipantForm() {
       setParentName("");
       setParentDob("");
       setParentOver25(false);
+      setParentAdultToCome(false);
       setDob("");
       setOver25(false);
+      setAgeToCome(null);
       setHouseholdId("");
       setHouseholdSearch("");
     } catch (err) {
@@ -112,7 +120,7 @@ function NewParticipantForm() {
     }
   };
 
-  const submitDisabled = saving || !name.trim() || (!dob && !over25) || (!isYouthSelected && !email && !householdId) || (isYouthSelected && !parentEmail && !householdId) || (isYouthSelected && !!parentEmail && (!parentName.trim() || (!parentDob && !parentOver25)));
+  const submitDisabled = saving || !name.trim() || (!dob && !over25 && !ageToCome) || (!isYouthSelected && !email && !householdId) || (isYouthSelected && !parentEmail && !householdId) || (isYouthSelected && !!parentEmail && (!parentName.trim() || (!parentDob && !parentOver25 && !parentAdultToCome)));
 
   return (
     <Container size="md" pb="md">
@@ -145,10 +153,20 @@ function NewParticipantForm() {
             <Checkbox
               label="Individual is over 25"
               checked={over25}
-              onChange={(e) => { setOver25(e.currentTarget.checked); if (e.currentTarget.checked) setDob(""); }}
+              onChange={(e) => { setOver25(e.currentTarget.checked); if (e.currentTarget.checked) { setDob(""); setAgeToCome(null); } }}
             />
 
-            {!over25 && (
+            {isBoard && ([['ADULT', 'Adult, exact age to come'], ['CHILD', 'Child, birthdate to come']] as const).map(([group, label]) => (
+              <Checkbox
+                key={group}
+                label={label}
+                description="A lead of their household gives it at their next sign-in, before they can use the app."
+                checked={ageToCome === group}
+                onChange={(e) => { setAgeToCome(e.currentTarget.checked ? group : null); if (e.currentTarget.checked) { setDob(""); setOver25(false); } }}
+              />
+            ))}
+
+            {!over25 && !ageToCome && (
               <TextInput
                 type="date"
                 label="Date of Birth"
@@ -195,11 +213,19 @@ function NewParticipantForm() {
                   <Checkbox
                     label="Parent / guardian is over 25"
                     checked={parentOver25}
-                    onChange={(e) => { setParentOver25(e.currentTarget.checked); if (e.currentTarget.checked) setParentDob(""); }}
+                    onChange={(e) => { setParentOver25(e.currentTarget.checked); if (e.currentTarget.checked) { setParentDob(""); setParentAdultToCome(false); } }}
                     mt="sm"
                   />
                 )}
-                {parentEmail && !parentOver25 && (
+                {parentEmail && isBoard && (
+                  <Checkbox
+                    label="Parent / guardian is an adult, exact age to come"
+                    checked={parentAdultToCome}
+                    onChange={(e) => { setParentAdultToCome(e.currentTarget.checked); if (e.currentTarget.checked) { setParentDob(""); setParentOver25(false); } }}
+                    mt="sm"
+                  />
+                )}
+                {parentEmail && !parentOver25 && !parentAdultToCome && (
                   <TextInput
                     type="date"
                     label="Parent / Guardian Date of Birth"

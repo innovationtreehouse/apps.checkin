@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { orgToday } from "@/lib/appSettings";
 import { LIVE_KEYHOLDER, LIVE_VISIT } from "@/lib/visit/filters";
 import { MIN_SUPERVISING_ADULTS, supervisingAdultCount, supervisingAdultVisits, uncoveredYouth } from "@/lib/supervision";
@@ -99,6 +99,7 @@ async function computeFullAttendance(kiosk: boolean) {
                     // Adults 26+ have their DoB deliberately stripped and
                     // carry this flag instead — the safety calc must honor it.
                     isDeclaredAdult: true,
+                    ageToCome: true,
                     householdId: true,
                     phone: true,
                     household: kiosk ? false : {
@@ -127,13 +128,13 @@ async function computeFullAttendance(kiosk: boolean) {
     // Pre-compute isYouth once per visit to avoid repeated calculations.
     // This map feeds the two-deep safety calc: a declared adult (null DoB is
     // the NORMAL state for 26+) counts as an adult; only a truly
-    // unknown person — no DoB, not declared — fails closed as youth,
+    // unknown person — no DoB, not declared, no age group recorded — fails closed as youth,
     // never as a supervising adult.
     const youthMap = new Map<number, boolean>();
     for (const v of activeVisits) {
         youthMap.set(v.id, v.person.isDeclaredAdult
             ? false
-            : isYouth(v.person.dateOfBirth, today, { unknownIs: 'youth' }));
+            : isYouthPerson(v.person, today, { unknownIs: 'youth' }));
     }
 
     // The flag alone is not authority: only those the shared keyholder filter keeps count.

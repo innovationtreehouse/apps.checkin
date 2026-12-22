@@ -2,6 +2,7 @@ import type { DbClient } from "@/lib/db-client";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { bgFreshThreshold, personBgVerdict } from "@/lib/membership/personBgCheck";
 import { bgObligatedWhere } from "@/lib/person/filters";
+import type { AgeFacts } from "@/lib/programAge";
 import { membershipYearOf, membershipYearStart, monthsBefore } from "@/lib/programYear";
 
 /** How many months before the next membership year the Problems page warns of lapsing checks. */
@@ -9,7 +10,7 @@ export const LAPSE_WARNING_MONTHS = 3;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-type CheckedPerson = { dateOfBirth: Date | null; isDeclaredAdult: boolean; lastBackgroundCheck: Date | null };
+type CheckedPerson = AgeFacts & { lastBackgroundCheck: Date | null };
 
 export type UpcomingLapseRow = {
     personId: number;
@@ -61,7 +62,7 @@ export async function upcomingCheckLapses(
     const nextStart = nextYearStart(boundary, today);
     const candidates = await db.person.findMany({
         where: { ...bgObligatedWhere(today), lastBackgroundCheck: { not: null } },
-        select: { id: true, name: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true, lastBackgroundCheck: true },
+        select: { id: true, name: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, lastBackgroundCheck: true },
         orderBy: { name: "asc" },
     });
     const people = candidates.flatMap((p) => {

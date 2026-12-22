@@ -133,6 +133,13 @@ describe("PATCH /api/household/member — ages in a household with a lead", () =
         expect(tx.person.update).not.toHaveBeenCalled();
     });
 
+    it.each(["ADULT", "CHILD"])("keeps the %s age still to come when the lead saves the form with no age given", async (ageToCome) => {
+        signInAs(LEAD, true);
+        findPerson.mockResolvedValue({ ...person(CHILD, null), ageToCome });
+        expect((await editMember({ personId: CHILD, name: "Renamed", dob: "", over25: false })).status).toBe(200);
+        expect(tx.person.update.mock.calls[0][0].data).not.toHaveProperty("ageToCome");
+    });
+
     it("lets the lead edit other fields when the age fields are left out", async () => {
         signInAs(LEAD, true);
         findPerson.mockResolvedValue(person(CHILD, null));
@@ -212,5 +219,50 @@ describe("an unreadable date of birth", () => {
     it("answers 400 to a member add, creating nothing", async () => {
         expect((await addMember({ memberName: "New Kid", memberDob: "not-a-date" })).status).toBe(400);
         expect(tx.person.create).not.toHaveBeenCalled();
+    });
+});
+
+describe("an age to come", () => {
+    const owing = (id: number, ageToCome: "ADULT" | "CHILD") => ({ ...person(id, null), ageToCome });
+
+    it.each(["ADULT", "CHILD"])("refuses a lead adding a member as %s with no age, creating nothing", async (group) => {
+        signInAs(LEAD, true);
+        const res = await addMember({ memberName: "New", ageToCome: group, memberAgeToCome: group });
+        expect(res.status).toBe(400);
+        expect(tx.person.create).not.toHaveBeenCalled();
+    });
+
+    it.each(["ADULT", "CHILD"])("writes no %s a lead sends on a member edit", async (group) => {
+        signInAs(LEAD, true);
+        findPerson.mockResolvedValue(person(CHILD, null));
+        await editMember({ personId: CHILD, name: "Renamed", ageToCome: group });
+        for (const [{ data }] of tx.person.update.mock.calls) expect(data).not.toHaveProperty("ageToCome");
+    });
+
+    it("is cleared when any lead gives the child's birthdate", async () => {
+        signInAs(LEAD, true);
+        findPerson.mockResolvedValue(owing(CHILD, "CHILD"));
+        expect((await editMember({ personId: CHILD, dob: "2015-05-01", over25: false })).status).toBe(200);
+        expect(tx.person.update.mock.calls[0][0].data).toMatchObject({ dateOfBirth: new Date("2015-05-01"), ageToCome: null });
+    });
+
+    it("is cleared when the lead says an adult is over 25, but not a child", async () => {
+        signInAs(LEAD, true);
+        findPerson.mockResolvedValue(owing(NON_LEAD, "ADULT"));
+        expect((await editMember({ personId: NON_LEAD, dob: null, over25: true })).status).toBe(200);
+        expect(tx.person.update.mock.calls[0][0].data).toMatchObject({ isDeclaredAdult: true, ageToCome: null });
+
+        tx.person.update.mockClear();
+        findPerson.mockResolvedValue(owing(CHILD, "CHILD"));
+        expect((await editMember({ personId: CHILD, dob: null, over25: true })).status).toBe(400);
+        expect(tx.person.update).not.toHaveBeenCalled();
+    });
+
+    it("stays for a non-lead who tries to give their own", async () => {
+        signInAs(NON_LEAD, false);
+        findPerson.mockResolvedValue(owing(NON_LEAD, "ADULT"));
+        const res = await editMember({ personId: NON_LEAD, dob: null, over25: true });
+        expect(res.status).toBe(403);
+        expect((await res.json()).error).toBe(AGE_LEAD_ONLY_REFUSAL);
     });
 });

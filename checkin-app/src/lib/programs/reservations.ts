@@ -10,7 +10,7 @@ import { householdHasAdultLead, householdLeadsWhere } from "@/lib/household/lead
 import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMembership";
-import { checkProgramAge, isKnownAdult } from "@/lib/programAge";
+import { type AgeFacts, ageBand, checkProgramAge, isKnownAdult } from "@/lib/programAge";
 import { deleteAndReleaseHold, lockProgramForClaim, ProgramCapacityError } from "@/lib/program/capacity";
 import { confirmReservedPlace, removeEnrollment, reservePlace } from "@/lib/programs/enrollmentCommands";
 import { isFreeProgram } from "@/lib/programs/freePlace";
@@ -59,14 +59,14 @@ function verdictRefusal(verdict: CarryOverVerdict, name: string | null): string 
     }
 }
 
-type Person = { id: number; name: string | null; dateOfBirth: Date | null; isDeclaredAdult: boolean; household: { archivedAt: Date | null } | null };
+type Person = AgeFacts & { id: number; name: string | null; household: { archivedAt: Date | null } | null };
 
 /** Each person's verdict against `run`; people missing from the database are left out. */
 async function verdictsFor(run: Program, personIds: readonly number[]): Promise<Map<number, { person: Person; verdict: CarryOverVerdict }>> {
     const [people, rows, coverage] = await Promise.all([
         prisma.person.findMany({
             where: { id: { in: [...personIds] } },
-            select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, household: { select: { archivedAt: true } } },
+            select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, household: { select: { archivedAt: true } } },
         }),
         prisma.programParticipant.findMany({ where: { programId: run.id, personId: { in: [...personIds] } }, select: { personId: true, status: true } }),
         run.orgMemberOnly ? programCoverageDate(run) : Promise.resolve(null),
@@ -288,20 +288,20 @@ export type FamilyActor = { id: number };
  * session's stale age or household never decides it.
  */
 async function assertActsForFamily(actor: FamilyActor, personId: number, today: Date): Promise<{ householdId: number }> {
-    const person = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true, dateOfBirth: true, isDeclaredAdult: true } });
+    const person = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     if (!person) throw new ServiceError(404, "Person not found");
     if (actor.id === personId) {
         if (!isKnownAdult(person, today)) {
-            throw new ServiceError(403, person.dateOfBirth
+            throw new ServiceError(403, ageBand(person, today) === "youth"
                 ? "A household lead confirms a place for someone under 18."
                 : "Add your date of birth (or confirm you are over 25) before confirming your place.");
         }
         return { householdId: person.householdId };
     }
-    const lead = await prisma.person.findFirst({ where: { id: actor.id, ...householdLeadsWhere(person.householdId) }, select: { dateOfBirth: true, isDeclaredAdult: true } });
+    const lead = await prisma.person.findFirst({ where: { id: actor.id, ...householdLeadsWhere(person.householdId) }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     if (!lead) throw new ServiceError(403, "Only the person or a lead of their household acts on this place.");
     if (!isKnownAdult(lead, today)) {
-        throw new ServiceError(403, lead.dateOfBirth
+        throw new ServiceError(403, ageBand(lead, today) === "youth"
             ? "A household lead under 18 can't confirm a place."
             : "Add your date of birth (or confirm you are over 25) before confirming a place.");
     }

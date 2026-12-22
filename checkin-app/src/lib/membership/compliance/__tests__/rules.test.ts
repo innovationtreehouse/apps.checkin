@@ -152,7 +152,7 @@ describe("latestAdultFreeVisits", () => {
     const TODAY = day("2026-11-30");
     const visit = (personId: number, arrivedAt: string, dateOfBirth: Date | null, isDeclaredAdult = false) => ({
         arrivedAt: new Date(arrivedAt),
-        person: { id: personId, dateOfBirth, isDeclaredAdult },
+        person: { id: personId, dateOfBirth, isDeclaredAdult, ageToCome: null },
     });
 
     it("keeps each adult's newest visit, drops a minor, and keeps first-seen order", () => {

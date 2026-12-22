@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
-import { isYouth } from "@/lib/time";
+import { type AgeFacts, isYouthPerson } from "@/lib/programAge";
 import type { TxClient } from "@/lib/db-client";
 import { badRequest, forbidden, notFound, ApiResponseError } from "@/security/handler";
 import { personActor } from "@/lib/auditActor";
@@ -240,14 +240,14 @@ export async function listBucketApprovers(budgetOwnerId: number) {
 const YOUTH_NOT_APPROVER = "A youth can't be a bucket's owner or treasurer.";
 
 /** An approver is an adult or a person of unknown age; the caller reads people with IN_LIVE_HOUSEHOLD. */
-function mayBeApprover(person: { dateOfBirth: Date | null }, today: Date): boolean {
-    return !isYouth(person.dateOfBirth, today);
+function mayBeApprover(person: AgeFacts, today: Date): boolean {
+    return !isYouthPerson(person, today);
 }
 
 /** Every person the Board may name an approver, by name, for the owner and treasurer pickers. */
 export async function listApproverOptions() {
     const [people, today] = await Promise.all([
-        prisma.person.findMany({ where: IN_LIVE_HOUSEHOLD, select: { id: true, name: true, dateOfBirth: true }, orderBy: { name: "asc" } }),
+        prisma.person.findMany({ where: IN_LIVE_HOUSEHOLD, select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }, orderBy: { name: "asc" } }),
         orgToday(),
     ]);
     return people.filter((p) => mayBeApprover(p, today)).map(({ id, name }) => ({ id, name }));
@@ -274,7 +274,7 @@ async function lockApproverOrRefuse(tx: TxClient, personId: number, today: Date)
         if (e instanceof ServiceError) throw new ApiResponseError(e.status, e.message);
         throw e;
     }
-    const person = await tx.person.findFirst({ where: { id: personId, ...IN_LIVE_HOUSEHOLD }, select: { dateOfBirth: true } });
+    const person = await tx.person.findFirst({ where: { id: personId, ...IN_LIVE_HOUSEHOLD }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     if (!person) throw notFound("Person not found");
     if (!mayBeApprover(person, today)) throw new ApiResponseError(409, YOUTH_NOT_APPROVER);
 }

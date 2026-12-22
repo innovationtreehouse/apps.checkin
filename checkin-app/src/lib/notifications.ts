@@ -32,7 +32,7 @@ type EnrollmentRecipients = { participantName: string; toLeads: boolean; recipie
 async function enrollmentRecipients(personId: number): Promise<EnrollmentRecipients | null> {
     const person = await prisma.person.findUnique({
         where: { id: personId },
-        select: { email: true, name: true, notificationSettings: true, dateOfBirth: true, isDeclaredAdult: true, householdId: true },
+        select: { email: true, name: true, notificationSettings: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
     });
     if (!person) return null;
     const participantName = person.name ?? "";

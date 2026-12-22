@@ -69,7 +69,7 @@ async function getPrincipal(): Promise<ReceiptPrincipal | null> {
   ]);
   const person = await prisma.person.findFirst({
     where: { id: user.id },
-    select: { name: true, dateOfBirth: true, isDeclaredAdult: true, email: true, _count: { select: { accounts: true } } },
+    select: { name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, email: true, _count: { select: { accounts: true } } },
   });
   if (!person) return null;
   return {
@@ -151,7 +151,7 @@ async function submitterByEmail(rawAddress: string): Promise<ReceiptPrincipal | 
 }
 
 /** Live people whose name contains the query, by name. */
-const AGE_FIELDS = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true } as const;
+const AGE_FIELDS = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } as const;
 /** The most name matches read before the adult filter. */
 const REIMBURSEE_SCAN_CAP = 500;
 
