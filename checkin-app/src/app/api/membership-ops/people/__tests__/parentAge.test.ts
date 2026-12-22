@@ -70,6 +70,16 @@ describe("POST /api/membership-ops/people — a new parent's age", () => {
     });
 });
 
+describe("POST /api/membership-ops/people — a malformed parent's email", () => {
+    it("answers 400, creating neither the parent nor the child", async () => {
+        const res = await post({ ...CHILD, parentEmail: "new.parent@example", parentOver25: true });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("Invalid parent email format");
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+        expect(createInOwnHousehold).not.toHaveBeenCalled();
+    });
+});
+
 describe("POST /api/membership-ops/people — an unreadable date of birth", () => {
     it.each([
         ["the person's", { ...CHILD, dob: "not-a-date", parentOver25: true }],
