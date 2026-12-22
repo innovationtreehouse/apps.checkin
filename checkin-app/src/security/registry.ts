@@ -1476,6 +1476,19 @@ defineRoute({
     ],
 });
 
+// The org registry row's name, which the donor letter states while no name is
+// set on Settings → Email.
+defineRoute({
+    endpoint: 'GET /api/settings/email/org-name',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'org',
+    returns: ['Org'],
+    orderedView: [
+        ['isSysadmin',    ['public']],
+        ['isBoardMember', ['public']],
+    ],
+});
+
 // Membership settings singleton (dues, year boundary, Shopify variant ids —
 // internal tier) and the per-year variant rows — admin surface, full rows.
 defineRoute({
