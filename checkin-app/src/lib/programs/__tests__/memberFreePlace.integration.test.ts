@@ -1,0 +1,138 @@
+/**
+ * @jest-environment node
+ *
+ * A place claimed at a $0 member price, on Postgres: active at once, its seat
+ * taken off sale with the claim and put back when the Board removes the place.
+ * The stock push is mocked so each seat change is visible.
+ */
+import prisma from '@/lib/prisma';
+import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { adjustProgramInventory } from '@/lib/shopify/stock';
+import { enrollParticipant, exitParticipant, type EnrollmentActor } from '@/lib/programs/participantEnrollment';
+import { confirmReservation } from '@/lib/programs/reservations';
+import { ProgramCapacityError } from '@/lib/program/capacity';
+import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
+import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { fixtureProgramName } from '@/test-helpers/programName';
+
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(async () => true), sendHandEnrollmentConfirmation: jest.fn() }));
+jest.mock('@/lib/membership/personAgreementTriggers', () => ({ openPersonAgreementOnEngage: jest.fn(async () => undefined) }));
+jest.mock('@/lib/shopify/stock', () => ({
+    ...jest.requireActual('@/lib/shopify/stock'),
+    adjustProgramInventory: jest.fn(async () => true),
+    changeProgramStockWith: jest.fn((...a: unknown[]) => jest.requireActual('@/test-helpers/stockWith').forwardStockWith(...a)),
+}));
+
+const TAG = 'member-free-place-test';
+const adjust = jest.mocked(adjustProgramInventory);
+const deltas = () => adjust.mock.calls.map(([, delta]) => delta);
+const actor = (id: number, isBoardMember = false): EnrollmentActor => ({ id, isSysadmin: false, isBoardMember, isFinance: false });
+const plain = { basis: null, orderId: '', note: '', override: false };
+
+describe('a place at a $0 member price', () => {
+    let restoreBoardSettings: () => Promise<void> = async () => {};
+    let programId: number;
+    let boardId: number;
+    let member: { lead: number; kids: number[] };
+    let nonMember: { lead: number; kids: number[] };
+    const householdIds: number[] = [];
+
+    async function family(name: string, isMember: boolean) {
+        const lead = await fixtureClient.person.create({
+            data: {
+                name: `${name} lead`, email: `${name}-lead-${TAG}@example.com`, isHouseholdLead: true, isDeclaredAdult: true,
+                household: {
+                    create: {
+                        name: `${name} ${TAG}`, ...WITH_EMERGENCY_CONTACT,
+                        ...(isMember && { orgMembership: { create: { memberSince: new Date('2026-01-01'), status: 'ACTIVE' as const } } }),
+                    },
+                },
+            },
+        });
+        householdIds.push(lead.householdId);
+        const kids: number[] = [];
+        for (const n of [1, 2]) {
+            kids.push((await fixtureClient.person.create({
+                data: { name: `${name} kid ${n}`, email: `${name}-kid${n}-${TAG}@example.com`, dateOfBirth: new Date('2015-01-01'), householdId: lead.householdId },
+            })).id);
+        }
+        return { lead: lead.id, kids };
+    }
+
+    const rowOf = (personId: number) => prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId } } });
+
+    beforeAll(async () => {
+        restoreBoardSettings = await snapshotBoardSettings();
+        // No year boundary, so an active membership covers the program.
+        await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: { orgMembershipYearBoundary: null, programStoreClosedAt: null } });
+        const board = await fixtureClient.person.create({
+            data: { name: 'Free Place Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `board ${TAG}` } } },
+        });
+        boardId = board.id;
+        householdIds.push(board.householdId);
+        member = await family('member', true);
+        nonMember = await family('nonmember', false);
+        programId = (await prisma.program.create({
+            data: {
+                leadMentorId: boardId, appliesToYear: 2099, startAt: new Date('2099-01-01'), endAt: new Date('2099-12-31'), enrollmentStatus: 'OPEN',
+                ...fixtureProgramName(TAG), orgMemberPriceCents: 0, nonOrgMemberPriceCents: 5000, maxParticipants: 2, shopifyVariantId: `variant-${TAG}`,
+            },
+        })).id;
+    });
+
+    beforeEach(() => adjust.mockClear());
+
+    afterEach(async () => {
+        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
+        await prisma.auditLog.deleteMany({ where: { tableName: 'ProgramParticipant', secondaryAffectedEntity: programId } });
+    });
+
+    afterAll(async () => {
+        await prisma.program.delete({ where: { id: programId } });
+        await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
+        await prisma.emergencyContact.deleteMany({ where: { householdId: { in: householdIds } } });
+        await prisma.person.deleteMany({ where: { householdId: { in: householdIds } } });
+        await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
+        await restoreBoardSettings();
+        await prisma.$disconnect();
+    });
+
+    it.each(['withdraw', 'remove'] as const)('takes the seat off sale with the claim and puts it back once on %s', async (mode) => {
+        const [kid] = member.kids;
+        await enrollParticipant(programId, kid, plain, actor(member.lead));
+        const row = await rowOf(kid);
+        expect(row).toMatchObject({ status: 'ACTIVE', pendingSince: null, shopifyOrderId: null, enrollmentBasis: 'COMP' });
+        expect(row.seatTakenWithoutSaleAt).not.toBeNull();
+        expect(deltas()).toEqual([-1]);
+
+        const exit = () => exitParticipant(programId, kid, { reason: 'moved away', mode }, actor(boardId, true));
+        expect(await exit()).toEqual({});
+        await exit();
+        expect(deltas()).toEqual([-1, 1]);
+    });
+
+    it('seats siblings up to capacity, then refuses the next claim without touching stock', async () => {
+        for (const kid of member.kids) await enrollParticipant(programId, kid, plain, actor(member.lead));
+        expect(deltas()).toEqual([-1, -1]);
+        await expect(enrollParticipant(programId, member.lead, plain, actor(member.lead))).rejects.toThrow(ProgramCapacityError);
+        expect(deltas()).toEqual([-1, -1]);
+    });
+
+    it('leaves a non-member to pay, with the seat still on sale', async () => {
+        const [kid] = nonMember.kids;
+        await enrollParticipant(programId, kid, plain, actor(nonMember.lead));
+        expect(await rowOf(kid)).toMatchObject({ status: 'PENDING', enrollmentBasis: null, seatTakenWithoutSaleAt: null });
+        expect(deltas()).toEqual([]);
+    });
+
+    it('seats a reserved member on confirming', async () => {
+        const [kid] = member.kids;
+        await fixtureClient.programParticipant.create({ data: { programId, personId: kid, status: 'RESERVED', pendingSince: null, reservedById: boardId, reservedAt: new Date() } });
+        await confirmReservation(programId, kid, actor(member.lead));
+        const row = await rowOf(kid);
+        expect(row).toMatchObject({ status: 'ACTIVE', enrollmentBasis: 'COMP' });
+        expect(row.seatTakenWithoutSaleAt).not.toBeNull();
+        expect(deltas()).toEqual([-1]);
+    });
+});

@@ -370,6 +370,20 @@ describe('enrollment buckets', () => {
             expect(r.enrollments[0].compedByName).toBeNull();
         });
 
+        it('a $0 member place, created active by the family, is comped by nobody', async () => {
+            prismaMock.programParticipant.findMany
+                .mockResolvedValueOnce([])
+                .mockResolvedValueOnce([enroll(3, { enrollmentBasis: 'COMP' })]);
+            prismaMock.auditLog.findMany.mockResolvedValue([
+                { affectedEntityId: 3, secondaryAffectedEntity: 7, actorId: 42, newData: { status: 'ACTIVE' } },
+            ]);
+            prismaMock.person.findMany.mockResolvedValue([{ id: 42, name: 'Pat Parent' }]);
+
+            const r = await runMatchAudit();
+            expect(r.enrollments[0].bucket).toBe('ADMIN_COMPED');
+            expect(r.enrollments[0].compedByName).toBeNull();
+        });
+
         it('created PENDING (later flipped some other way) stays NO_PAYMENT_BASIS — proves the inference', async () => {
             prismaMock.programParticipant.findMany
                 .mockResolvedValueOnce([])

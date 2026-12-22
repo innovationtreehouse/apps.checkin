@@ -892,6 +892,92 @@ describe("ProgramEnrollmentPage", () => {
         });
     });
 
+    describe("a program with a $0 member price beside a full price", () => {
+        const freeToMembers = (over: Record<string, unknown> = {}) => baseProgram({
+            orgMemberPriceCents: 0, nonOrgMemberPriceCents: 5000, viewerMemberPricingEligible: true,
+            participants: [], minAge: null, maxAge: null, shopifyVariantId: "gid://variant", ...over,
+        });
+
+        /** Answers each claim with its status: a number is a refusal, else the new place's status. */
+        function claims(program: unknown, answers: Record<number, number | string>) {
+            const routes = mockFetchJson({
+                "/api/programs/10/discount-code": { code: "PRG10-FREE", signature: "sig" },
+                "/api/household/intake": intakeWithContact, "/api/household": household,
+                "/api/programs/10": program,
+            });
+            const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+                if (String(input).includes("/participants") && init?.method === "POST") {
+                    const answer = answers[JSON.parse(String(init.body)).personId];
+                    return typeof answer === "number" ? res({ error: "Refused." }, answer) : res({ success: true, enrollment: { status: answer } });
+                }
+                return routes(input, init);
+            });
+            global.fetch = fetchMock as unknown as typeof fetch;
+            return () => fetchMock.mock.calls
+                .filter(([input]) => String(input).includes("/discount-code"))
+                .map(([, init]) => JSON.parse(String(init?.body)).personIds);
+        }
+
+        async function enrollAs(button: string, ...names: string[]) {
+            setSession({ id: 100, ageBand: 'adult' });
+            setShopifyStoreDomain("shop.example.com");
+            renderPage();
+            await screen.findByText("Robotics Club");
+            fireEvent.click(screen.getByRole("button", { name: /^(Enroll|Continue enrollment)$/ }));
+            for (const name of names) await toggleMember(name);
+            fireEvent.click(screen.getByRole("button", { name: button }));
+        }
+
+        const successShown = (message: string) =>
+            waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message })));
+
+        it("enrolls a covered household with no checkout and offers no scholarship request", async () => {
+            const checkouts = claims(freeToMembers(), { 101: "ACTIVE", 102: "ACTIVE" });
+            await enrollAs("Complete Enrollment", "Kid One", "Too Young");
+            await successShown("Successfully enrolled 2 household members!");
+            expect(checkouts()).toEqual([]);
+            expect(screen.queryByRole("button", { name: /request a scholarship/i })).not.toBeInTheDocument();
+        });
+
+        it("enrolls with no payment link set up", async () => {
+            claims(freeToMembers({ shopifyVariantId: null }), { 101: "ACTIVE" });
+            await enrollAs("Complete Enrollment", "Kid One");
+            await successShown("Successfully enrolled!");
+        });
+
+        it("sends only a sibling's earlier unpaid claim to checkout", async () => {
+            const checkouts = claims(freeToMembers({ participants: [{ personId: 102, status: "PENDING" }] }), { 101: "ACTIVE", 102: 409 });
+            await enrollAs("Complete Enrollment", "Kid One", "Too Young");
+            expect(await screen.findByText("Redirecting to Shopify for secure payment...")).toBeInTheDocument();
+            await successShown("Successfully enrolled!");
+            expect(checkouts()).toEqual([[102]]);
+        });
+
+        it("names a refused sibling without a checkout", async () => {
+            const checkouts = claims(freeToMembers(), { 101: "ACTIVE", 102: 400 });
+            await enrollAs("Complete Enrollment", "Kid One", "Too Young");
+            await successShown("Successfully enrolled!");
+            await errorShown("Too Young: Refused.");
+            expect(checkouts()).toEqual([]);
+        });
+
+        it("never offers to pay for a child enrolled since the page loaded", async () => {
+            let reads = 0;
+            const checkouts = claims(() => freeToMembers({ participants: reads++ === 0 ? [] : [{ personId: 101, status: "ACTIVE" }] }), { 101: 409 });
+            await enrollAs("Complete Enrollment", "Kid One");
+            await successShown("Successfully enrolled!");
+            expect(screen.queryByText("Pay again anyway?")).not.toBeInTheDocument();
+            expect(checkouts()).toEqual([]);
+        });
+
+        it("still sends a household without the member price to checkout", async () => {
+            const checkouts = claims(freeToMembers({ viewerMemberPricingEligible: false }), { 101: "PENDING" });
+            await enrollAs("Pay on Shopify", "Kid One");
+            expect(await screen.findByText("Redirecting to Shopify for secure payment...")).toBeInTheDocument();
+            expect(checkouts()).toEqual([[101]]);
+        });
+    });
+
     // Without the server's checkout signature the order would activate nobody, so
     // the page does not send the family to the store.
     it("stays on the page when the checkout signature can't be fetched", async () => {

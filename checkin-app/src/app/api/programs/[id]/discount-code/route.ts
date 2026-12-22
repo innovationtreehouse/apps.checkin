@@ -3,7 +3,8 @@ import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { apiError } from "@/lib/api-response";
 import { isComponentHttpError, parseId } from "@checkin/component-kit";
-import { isMembershipFeeSettled, isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMembership";
+import { isMembershipFeeSettled } from "@/lib/orgMembership";
+import { getsMemberPrice } from "@/lib/programs/memberPrice";
 import { mintMemberDiscountCode } from "@/lib/shopify/discounts";
 import { checkoutVariantId } from "@/lib/programs/variants";
 import { fromWhere } from "@/lib/programs/enrollmentState";
@@ -81,7 +82,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
     // A settled membership fee doesn't necessarily cover the program's WHOLE run — a
     // not-yet-renewed household is valid only through the upcoming membership-year
     // boundary, so a program ending after that boundary must charge full price.
-    const covers = await isMembershipFeeSettledThrough(auth.user.id, await programCoverageDate(program));
+    const covers = await getsMemberPrice(program, auth.user.id);
     if (!covers) return NextResponse.json({ code: null, signature, reason: "membership_ends_before_program" });
 
     const amountOffCents = program.nonOrgMemberPriceCents - program.orgMemberPriceCents;

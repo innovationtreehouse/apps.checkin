@@ -13,12 +13,14 @@ import { isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMem
 import { checkProgramAge, isKnownAdult } from "@/lib/programAge";
 import { deleteAndReleaseHold, lockProgramForClaim, ProgramCapacityError } from "@/lib/program/capacity";
 import { confirmReservedPlace, removeEnrollment, reservePlace } from "@/lib/programs/enrollmentCommands";
+import { isFreeProgram } from "@/lib/programs/freePlace";
+import { isMemberPlaceFree, memberPlaceSeat } from "@/lib/programs/memberPrice";
 import { isProgramCheckoutBroken } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { sendNotification } from "@/lib/notifications";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { insideReminderWindow, reservationRefusal } from "@/lib/programs/reservationRules";
-import { lockProgramRow } from "@/lib/shopify/stock";
+import { changeProgramStockWith, lockProgramRow } from "@/lib/shopify/stock";
 
 /** How a person on the previous run stands against the new one. Only "eligible" and "membership" may be reserved. */
 export type CarryOverVerdict = "eligible" | "membership" | "too young" | "too old" | "no date of birth" | "already on run" | "withdrew from run" | "household archived";
@@ -313,7 +315,7 @@ async function reservedRow(programId: number, personId: number): Promise<void> {
 
 /**
  * The family confirms a reservation: their own enroll checks run here, and the
- * place becomes an ordinary claim, PENDING on a priced run or ACTIVE on a free one.
+ * place becomes an ordinary claim, ACTIVE when the family owes nothing, else PENDING.
  */
 export async function confirmReservation(programId: number, personId: number, actor: FamilyActor): Promise<ProgramParticipant> {
     const run = await loadRun(programId);
@@ -329,17 +331,19 @@ export async function confirmReservation(programId: number, personId: number, ac
     if (run.orgMemberOnly && !(await isMembershipFeeSettledThrough(personId, await programCoverageDate(run)))) {
         throw new ServiceError(409, "This run is for Treehouse Members, and the household's membership does not cover its year yet. Renew, then confirm.");
     }
-    const isFree = (run.orgMemberPriceCents ?? 0) === 0 && (run.nonOrgMemberPriceCents ?? 0) === 0;
-    if (!isFree && isProgramCheckoutBroken(run, await isProgramStoreClosed())) {
+    const memberPlaceFree = await isMemberPlaceFree(run, personId);
+    const owesNothing = memberPlaceFree || isFreeProgram(run);
+    if (!owesNothing && isProgramCheckoutBroken(run, await isProgramStoreClosed())) {
         throw new ServiceError(409, "This run has a price but no payment link yet, so the place can't be confirmed. Ask the program's leader to tell the Board.");
     }
 
-    const row = await prisma.$transaction(async (tx) => {
+    const { result: row } = await changeProgramStockWith(run, "confirm-reservation", async (tx) => {
         await lockLiveHouseholdsOf(tx, [personId]);
-        const confirmed = await confirmReservedPlace(tx, { programId, personId }, isFree, actor.id);
+        const seat = memberPlaceFree ? memberPlaceSeat(run) : { columns: {}, delta: 0 };
+        const confirmed = await confirmReservedPlace(tx, { programId, personId }, owesNothing, actor.id, seat.columns);
         if (!confirmed) throw new ServiceError(409, "This place changed meanwhile. Reload and try again.");
-        return confirmed;
-    });
+        return { result: confirmed, delta: seat.delta };
+    }, { inRequest: true });
     await sendNotification(personId, "PROGRAM_ENROLLMENT", { programName: run.name });
     await openPersonAgreementOnEngage(personId);
     return row;

@@ -27,6 +27,8 @@ import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { enrollByHandIn, readMatchedOrder, type MatchedOrder } from "@/lib/programs/enrollByHand";
 import { enrollPlace, reenrollPlace } from "@/lib/programs/enrollmentCommands";
+import { isFreeProgram } from "@/lib/programs/freePlace";
+import { isMemberPlaceFree, memberPlaceSeat } from "@/lib/programs/memberPrice";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
@@ -52,10 +54,6 @@ export const ALREADY_ENROLLED = "Participant is already enrolled in this program
 
 const refuse = (status: number, error: string): Refusal => ({ refused: { status, error } });
 const overridable = (error: string): Refusal => ({ refused: { status: 400, error, requiresOverride: true } });
-
-/** Zero is free, same as unpriced: variants are minted only above zero, so a zero-priced program has nothing to charge through. */
-const isFreeProgram = (program: { orgMemberPriceCents: number | null; nonOrgMemberPriceCents: number | null }) =>
-    (program.orgMemberPriceCents ?? 0) === 0 && (program.nonOrgMemberPriceCents ?? 0) === 0;
 
 /** Enroll `personId` in `programId`, or say why not. */
 export async function enrollParticipant(programId: number, personId: number, request: EnrollRequest, actor: EnrollmentActor): Promise<EnrollOutcome> {
@@ -225,7 +223,8 @@ export async function enrollParticipant(programId: number, personId: number, req
         }
     }
 
-    // The claim is PENDING (awaits payment) unless the program is free. A hand
+    // The claim is PENDING (awaits payment) unless the program is free, or its member
+    // price is $0 and this person's household gets that price. A hand
     // enrollment writes the claim and activates it in the same transaction. A board
     // parent overriding a soft limit for their own household still pays — the
     // override bypasses limits, not the fee.
@@ -233,13 +232,15 @@ export async function enrollParticipant(programId: number, personId: number, req
     if (basis && isFree) {
         return refuse(400, "A free program takes no payment, so enroll without saying what it stands for.");
     }
+    const memberPlaceFree = !basis && await isMemberPlaceFree(currentProgram, personId);
+    const owesNothing = isFree || memberPlaceFree;
 
     // Fail closed on a priced-but-unsellable program: PENDING means "awaits a
     // Shopify payment", and a priced program with no variant has nothing to
     // pay through — the seat would sit PENDING forever. A hand enrollment needs
     // no store payment, so it still goes through.
     // No requiresOverride: an override cannot make the program sellable.
-    if (!isFree && !basis && isProgramCheckoutBroken(currentProgram, await isProgramStoreClosed())) {
+    if (!owesNothing && !basis && isProgramCheckoutBroken(currentProgram, await isProgramStoreClosed())) {
         return refuse(400, "This program has a price but no payment link set up, so enrollment can't be paid for. An admin must fix the Shopify link in program-ops before anyone can enroll.");
     }
 
@@ -256,12 +257,13 @@ export async function enrollParticipant(programId: number, personId: number, req
         // neither a concurrent end, a close, a cap cut nor another enroller can be raced past.
         await lockProgramForClaim(tx, programId, 1, enforceLimits, enforceLimits ? today : undefined);
         // One row per (person, program): a withdrawn place is reactivated, never created again.
+        const seat = memberPlaceFree ? memberPlaceSeat(currentProgram) : { columns: {}, delta: 0 };
         const row = existingClaim?.status !== 'WITHDRAWN'
-            ? await enrollPlace(tx, key, isFree, currentUserId)
-            : await reenrollPlace(tx, key, isFree, currentUserId);
+            ? await enrollPlace(tx, key, owesNothing, currentUserId, seat.columns)
+            : await reenrollPlace(tx, key, owesNothing, currentUserId, seat.columns);
         if (!row) return { result: null, delta: 0 };
         const hand = await byHand(tx);
-        return hand ? { result: hand.row, delta: hand.delta } : { result: row, delta: 0 };
+        return hand ? { result: hand.row, delta: hand.delta } : { result: row, delta: seat.delta };
     }, { inRequest: true });
     if (!enrollment) {
         return refuse(409, ALREADY_ENROLLED);

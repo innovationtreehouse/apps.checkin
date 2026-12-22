@@ -89,13 +89,13 @@ enum FeeHelpRequest {
   DENIED
 }
 
-/// What a hand enrollment by the Board or Finance stands for.
+/// What a place taken without a store checkout stands for.
 enum EnrollmentBasis {
   // Paid outside the store: a check or cash.
   OUTSIDE_PAYMENT
   // A store order matched by hand; its id is the place's shopifyOrderId.
   MATCHED_ORDER
-  // No payment.
+  // No payment: comped by hand, or claimed at a $0 member price.
   COMP
 }
 
@@ -1728,14 +1728,15 @@ model ProgramParticipant {
   /// @sensitivity:internal
   shopifyOrderId       String?
   /// Stamped when this place took its seat out of Shopify without a sale: a
-  /// confirmed admin comp whose -1 succeeded, or approval of a request whose
-  /// hold was really taken. Withdrawal returns the seat (+1) only when set.
+  /// confirmed admin comp whose -1 succeeded, a $0 member place, or approval of a
+  /// request whose hold was really taken. Withdrawal returns the seat (+1) only when set.
   /// @sensitivity:hardship
   /// @financeMark
   seatTakenWithoutSaleAt DateTime?
-  /// What a place the Board or Finance enrolled by hand stands for. Null for a place
-  /// paid through the store, a free one, an approved request, and comps made before
-  /// this column existed. How a family paid is the Board's and finance's alone.
+  /// What a place the Board or Finance enrolled by hand stands for; COMP for one a
+  /// family claimed at a $0 member price. Null for a place paid through the store,
+  /// one on a free program, an approved request, and comps made before this column
+  /// existed. How a family paid is the Board's and finance's alone.
   /// @sensitivity:hardship
   /// @financeMark
   enrollmentBasis      EnrollmentBasis?

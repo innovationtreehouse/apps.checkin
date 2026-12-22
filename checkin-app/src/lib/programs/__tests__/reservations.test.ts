@@ -32,6 +32,17 @@ jest.mock('@/lib/program/capacity', () => {
     return { ...actual, lockProgramForClaim: jest.fn().mockResolvedValue(undefined), deleteAndReleaseHold: jest.fn().mockResolvedValue({ released: false, shopifyOk: true }) };
 });
 
+jest.mock('@/lib/shopify/stock', () => ({
+    ...jest.requireActual('@/lib/shopify/stock'),
+    changeProgramStockWith: jest.fn(async (_program: unknown, _reason: string, change: (t: unknown) => Promise<{ result: unknown; delta: number }>) => {
+        const { result, delta } = await change(mockTx());
+        mockStockDeltas.push(delta);
+        return { result, landed: true };
+    }),
+}));
+const mockStockDeltas: number[] = [];
+const mockTx = () => tx;
+
 const run = {
     id: 5, name: 'Robotics', phase: 'PLANNING', startAt: new Date('2099-10-01T00:00:00Z'), endAt: new Date('2099-12-01T00:00:00Z'),
     appliesToYear: 2099, minAge: 10, maxAge: 18, orgMemberOnly: false, maxParticipants: 10,
@@ -72,6 +83,7 @@ const db = prisma as unknown as {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockStockDeltas.length = 0;
     db.program.findUnique.mockResolvedValue(run);
     db.person.findUnique.mockResolvedValue(KID);
     db.person.findFirst.mockResolvedValue(LEAD);
@@ -112,6 +124,33 @@ describe('confirming', () => {
         const { data } = tx.programParticipant.updateMany.mock.calls[0][0];
         expect(data.status).toBe('PENDING');
         expect(data.pendingSince).toBeInstanceOf(Date);
+    });
+
+    describe('on a run with a $0 member price beside a full price', () => {
+        const freeToMembers = { ...run, orgMemberPriceCents: 0, nonOrgMemberPriceCents: 6000, shopifyVariantId: '1', claimantShopifyVariantId: '2' };
+        const written = () => tx.programParticipant.updateMany.mock.calls[0][0].data;
+
+        it('seats a covered member at once and takes the seat off sale', async () => {
+            db.program.findUnique.mockResolvedValue(freeToMembers);
+            await confirmReservation(run.id, KID.id, { id: LEAD.id });
+            expect(written()).toMatchObject({ status: 'ACTIVE', pendingSince: null, enrollmentBasis: 'COMP', seatTakenWithoutSaleAt: expect.any(Date) });
+            expect(mockStockDeltas).toEqual([-1]);
+        });
+
+        it('leaves a household whose membership does not cover the year to pay', async () => {
+            db.program.findUnique.mockResolvedValue(freeToMembers);
+            (isMembershipFeeSettledThrough as jest.Mock).mockResolvedValueOnce(false);
+            await confirmReservation(run.id, KID.id, { id: LEAD.id });
+            expect(written()).toMatchObject({ status: 'PENDING' });
+            expect(written()).not.toHaveProperty('enrollmentBasis');
+            expect(mockStockDeltas).toEqual([0]);
+        });
+
+        it('does not read a blank member price as $0', async () => {
+            db.program.findUnique.mockResolvedValue({ ...freeToMembers, orgMemberPriceCents: null });
+            await confirmReservation(run.id, KID.id, { id: LEAD.id });
+            expect(written().status).toBe('PENDING');
+        });
     });
 
     it('runs the emergency-contact check', async () => {

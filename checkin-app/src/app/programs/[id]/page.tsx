@@ -15,7 +15,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
   const { id } = use(params);
   const router = useRouter();
   const {
-    session, status, program, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, picker,
+    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, picker,
   } = useProgramEnrollment(id);
 
   if ((!program && (programLoad.loading || programLoad.retrying)) || status === "loading") {
@@ -134,6 +134,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
           deadline={program.confirmationDeadline ?? null}
           orgMemberPriceCents={program.orgMemberPriceCents}
           nonOrgMemberPriceCents={program.nonOrgMemberPriceCents}
+          memberPlaceFree={memberPlaceFree}
           onChanged={programLoad.reload}
         />
 
@@ -172,7 +173,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
             <EnrollmentPicker
               ageGated={program.minAge !== null || program.maxAge !== null}
               ageRange={ageRange}
-              hasPrice={hasPrice}
+              hasPrice={hasPrice && !memberPlaceFree}
               isClosed={isClosed && !canResume}
               seesPayment={seesPayment}
               controls={picker}

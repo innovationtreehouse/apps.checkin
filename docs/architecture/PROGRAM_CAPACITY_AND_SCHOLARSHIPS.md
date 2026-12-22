@@ -95,6 +95,22 @@ failure `DISCOUNT_UNAUTHORIZED` and do not activate the enrollment. Shopify cust
 segments would gate the discount at checkout instead, but only for a checkout attached to
 a signed-in Shopify customer, which would add a second sign-in for every member.
 
+### A $0 member price
+
+When the member price is exactly $0 (a blank price is not $0) and the full price is above
+zero, a claim is `ACTIVE` at once, with no checkout, if the household gets the member price:
+the same test the discount code uses, `getsMemberPrice` (`lib/programs/memberPrice.ts`).
+Everyone else pays the full price through the store. Every other enrollment check still
+applies. A family confirming a reserved place is judged the same way.
+
+No store sale takes the seat, so on a capped program the claim takes it off sale itself
+(`-1`) and stamps `seatTakenWithoutSaleAt`, exactly as a comp does; removal returns it
+(`+1`). The place records `enrollmentBasis: COMP`, so the match audit reads it as a place
+with no payment rather than a missing one.
+
+An unpaid claim made while the place still needed a checkout stays unpaid. The family
+finishes it through the store with a discount code for the whole price.
+
 ### Two store items
 
 A paid program has a public item (`shopifyVariantId`), whose stock is counted, and a
@@ -206,7 +222,7 @@ and seat stamp.
 
 **Withdrawing a comped place.** Both exits return the seat (`+1`) when the deleted
 row is `ACTIVE` with `seatTakenWithoutSaleAt` set. That stamp records a `-1` actually taken
-without a sale: a confirmed admin comp whose decrement succeeded, or approval of a request
+without a sale: a confirmed admin comp whose decrement succeeded, a $0 member place, or approval of a request
 whose hold was held (a request whose hold failed is approved without one). A paid place, a
 place enrolled while the program was free, and a comp or approval from before the stamp
 existed return nothing; the board restocks those by hand if it wants to.

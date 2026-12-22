@@ -18,8 +18,8 @@ type Columns = Prisma.ProgramParticipantUpdateManyMutationInput;
 /** The request kind a payment-plan request may carry; empty keeps the kind already stated. */
 export type RequestKindData = Pick<Columns, "scholarshipRequestKind">;
 
-/** What a hand enrollment records beside the move. */
-export type ByHandColumns = Pick<Columns, "pendingSince" | "enrollmentBasis" | "shopifyOrderId" | "seatTakenWithoutSaleAt">;
+/** What a place taken without a store payment records beside the move. */
+export type ByHandColumns = Partial<Pick<ProgramParticipant, "pendingSince" | "enrollmentBasis" | "shopifyOrderId" | "seatTakenWithoutSaleAt">>;
 
 /** Who an exit is audited as, and the audit row it writes for the row as the exit left it. */
 export type EnrollmentAudit = { actor: AuditActor; record: (row: ProgramParticipant) => AuditShape };
@@ -215,9 +215,9 @@ export async function removeEnrollment(
     return row;
 }
 
-/** Create a first claim and its audit row: ACTIVE on a free program, PENDING on a priced one. */
-export async function enrollPlace(tx: TxClient, key: EnrollmentKey, isFree: boolean, actorId: number): Promise<ProgramParticipant> {
-    const row = await createAs(tx, ENROLLMENT, isFree ? "enrollComp" : "enrollPaid", key);
+/** Create a first claim and its audit row: ACTIVE when nothing is owed, else PENDING. `columns` are recorded beside it. */
+export async function enrollPlace(tx: TxClient, key: EnrollmentKey, isFree: boolean, actorId: number, columns: ByHandColumns = {}): Promise<ProgramParticipant> {
+    const row = await createAs(tx, ENROLLMENT, isFree ? "enrollComp" : "enrollPaid", { ...key, ...columns });
     await recordAudit(tx, personActor(actorId), {
         action: "CREATE",
         tableName: "ProgramParticipant",
@@ -229,11 +229,11 @@ export async function enrollPlace(tx: TxClient, key: EnrollmentKey, isFree: bool
 }
 
 /**
- * Reactivate a withdrawn place: ACTIVE on a free program, PENDING on a priced one.
+ * Reactivate a withdrawn place: ACTIVE when nothing is owed, else PENDING.
  * It clears the last stint's fields, so its order, plan request and clocks never
- * join the new stint. Null when the place is no longer withdrawn.
+ * join the new stint; `columns` are then recorded. Null when the place is no longer withdrawn.
  */
-export async function reenrollPlace(tx: TxClient, key: EnrollmentKey, isFree: boolean, actorId: number): Promise<ProgramParticipant | null> {
+export async function reenrollPlace(tx: TxClient, key: EnrollmentKey, isFree: boolean, actorId: number, columns: ByHandColumns = {}): Promise<ProgramParticipant | null> {
     const { applied } = await applySteps(tx, ENROLLMENT, key, isFree ? "reenrollComp" : "reenrollPaid", {
         actor: personActor(actorId),
         with: {
@@ -244,6 +244,7 @@ export async function reenrollPlace(tx: TxClient, key: EnrollmentKey, isFree: bo
             shopifyOrderId: null,
             seatTakenWithoutSaleAt: null,
             enrollmentBasis: null,
+            ...columns,
         },
         record: (row) => ({ action: "EDIT", newData: row }),
     });
@@ -264,13 +265,13 @@ export async function reservePlace(tx: TxClient, key: EnrollmentKey, actorId: nu
 }
 
 /**
- * Turn a reservation into a claim: PENDING on a priced run, ACTIVE on a free one.
+ * Turn a reservation into a claim: ACTIVE when nothing is owed, else PENDING. `columns` are recorded beside it.
  * Null when the place is no longer reserved.
  */
-export async function confirmReservedPlace(tx: TxClient, key: EnrollmentKey, isFree: boolean, actorId: number): Promise<ProgramParticipant | null> {
+export async function confirmReservedPlace(tx: TxClient, key: EnrollmentKey, isFree: boolean, actorId: number, columns: ByHandColumns = {}): Promise<ProgramParticipant | null> {
     const { applied } = await applySteps(tx, ENROLLMENT, key, isFree ? "confirmComp" : "confirmPaid", {
         actor: personActor(actorId),
-        with: { pendingSince: isFree ? null : new Date() },
+        with: { pendingSince: isFree ? null : new Date(), ...columns },
         record: (row) => ({ action: "EDIT", newData: row }),
     });
     return applied ? tx.programParticipant.findUniqueOrThrow({ where: keyOf(key) }) : null;
