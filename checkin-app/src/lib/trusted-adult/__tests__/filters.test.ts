@@ -6,9 +6,8 @@ describe("expiringApprovals", () => {
     const now = new Date("2026-09-12T00:00:00.000Z");
     const day = 86400000;
     const at = (days: number) => new Date(now.getTime() + days * day);
-    const warnThreshold = at(30);
 
-    const run = (rows: ApprovalExpiry[]) => expiringApprovals(rows, now, warnThreshold, "America/Chicago");
+    const run = (rows: ApprovalExpiry[]) => expiringApprovals(rows, now, "America/Chicago");
 
     it("reports an adult whose only approval is inside the window", () => {
         expect(run([{ trustedAdultId: 1, reviewBy: at(10) }])).toHaveLength(1);
@@ -34,13 +33,11 @@ describe("expiringApprovals", () => {
         expect(run([{ trustedAdultId: 1, reviewBy: null }])).toHaveLength(0);
     });
 
-    it("excludes the boundaries the sweep excludes: an approval whose day ended is out, reviewBy == warnThreshold is in", () => {
+    it("excludes an approval whose day ended", () => {
         const chicagoDayStart = new Date("2026-09-11T05:00:00.000Z");
         expect(run([{ trustedAdultId: 1, reviewBy: chicagoDayStart }])).toHaveLength(1); // ends tonight
         expect(run([{ trustedAdultId: 1, reviewBy: new Date(chicagoDayStart.getTime() - 1) }])).toHaveLength(0); // ended last night
         expect(run([{ trustedAdultId: 2, reviewBy: at(-1) }])).toHaveLength(0); // already lapsed
-        expect(run([{ trustedAdultId: 3, reviewBy: warnThreshold }])).toHaveLength(1); // <= threshold
-        expect(run([{ trustedAdultId: 4, reviewBy: at(31) }])).toHaveLength(0); // past threshold
     });
 
     it("collapses per adult independently", () => {
@@ -58,7 +55,7 @@ describe("expiringApprovals", () => {
             { id: 7, trustedAdultId: 1, reviewBy: at(10) },
             { id: 9, trustedAdultId: 1, reviewBy: at(10) },
         ];
-        const out = expiringApprovals(rows, now, warnThreshold, "America/Chicago");
+        const out = expiringApprovals(rows, now, "America/Chicago");
         expect(out).toHaveLength(1);
         expect(out[0].id).toBe(7);
     });

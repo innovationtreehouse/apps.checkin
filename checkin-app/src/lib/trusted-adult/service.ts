@@ -8,7 +8,7 @@ import { deliverOutbox, enqueueToHouseholdLeads, enqueueToList } from "@/lib/ema
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
 import { trustedAdultConflictReason } from "@/lib/trusted-adult/conflict";
 import { recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
-import { authorizedReview, earliestLiveReviewBy, expiringApprovals, isAuthorizedApproval, reviewDay } from "@/lib/trusted-adult/filters";
+import { authorizedReview, earliestLiveReviewBy, expiringApprovals, isAuthorizedApproval, renewalOpenBefore, RENEWAL_LEAD_DAYS, reviewDay } from "@/lib/trusted-adult/filters";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
@@ -65,7 +65,6 @@ async function lockLiveHousehold(tx: TxClient, householdId: number) {
  */
 
 const APPROVAL_VALID_DAYS = 365;
-const WARN_LEAD_DAYS = 30;
 
 export class TrustedAdultError extends ServiceError {
     constructor(
@@ -201,10 +200,10 @@ export async function renewTrustedAdult(id: number, actorId: number) {
             _max: { reviewBy: true },
         });
         const end = current._max.reviewBy;
-        if (end && end > daysFromNow(now, WARN_LEAD_DAYS)) {
+        if (end && end >= renewalOpenBefore(now, timeZone)) {
             throw new TrustedAdultError(
                 "wrong_phase",
-                `This approval runs until ${reviewDay(end, timeZone)}. You can renew it from ${WARN_LEAD_DAYS} days before then.`,
+                `This approval runs until ${reviewDay(end, timeZone)}. You can renew it from ${RENEWAL_LEAD_DAYS} days before then.`,
             );
         }
         const created = await tx.trustedAdultReview.create({
@@ -888,7 +887,6 @@ export async function resetReview(reviewId: number, actorId: number, reason: str
  * throws is logged and counted in `failed`, and the sweep goes on.
  */
 export async function runExpirySweep(now: Date) {
-    const warnThreshold = daysFromNow(now, WARN_LEAD_DAYS);
     const timeZone = await resolveDisplayTimezone();
     const earliestLive = earliestLiveReviewBy(now, timeZone);
 
@@ -902,7 +900,7 @@ export async function runExpirySweep(now: Date) {
             (
                 await prisma.trustedAdultReview.findMany({
                     // An archived household gets no expiry warning.
-                    where: { status: "APPROVED", reviewBy: { not: null, lte: warnThreshold, gte: earliestLive }, trustedAdult: { household: { archivedAt: null } } },
+                    where: { status: "APPROVED", reviewBy: { not: null, lt: renewalOpenBefore(now, timeZone), gte: earliestLive }, trustedAdult: { household: { archivedAt: null } } },
                     select: { trustedAdultId: true },
                 })
             ).map((r) => r.trustedAdultId),
@@ -915,7 +913,7 @@ export async function runExpirySweep(now: Date) {
               orderBy: { id: "asc" },
           })
         : [];
-    const expiring = expiringApprovals(approvals, now, warnThreshold, timeZone).filter((r) => r.expiryWarningSentAt === null);
+    const expiring = expiringApprovals(approvals, now, timeZone).filter((r) => r.expiryWarningSentAt === null);
     let warned = 0;
     let failed = 0;
     for (const r of expiring) {
