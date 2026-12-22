@@ -1,4 +1,5 @@
 import { Prisma } from "../generated/prisma/client";
+import { apply, create } from "@checkin/lifecycle";
 import { db } from "../db";
 import { createProposalRepository } from "../repositories/proposal";
 import { createCatalogRepository } from "../repositories/catalog";
@@ -8,9 +9,11 @@ import { ItemReferenceProposalStatus, type ItemReferenceProposal } from "../db/s
 
 const proposalRepo = createProposalRepository(db);
 const catalogRepo = createCatalogRepository(db);
+
+const ALREADY_REVIEWED = "Proposal was already reviewed";
 import { ServiceError, settleCounts } from "@checkin/component-kit";
-import { reviewTransitionError } from "./categoryService";
-import { assertItemReferenceProposalTransition } from "../workflows/item-reference-proposal.machine";
+import { canMove, type MoveRecord } from "../workflows/engine";
+import { itemReferenceProposalMachine } from "../workflows/item-reference-proposal.machine";
 import { normalizeDescription } from "../lib/normalizeDescription";
 import { emitOrgEvent, recordTransition, transactionWithEvents } from "./orgEventService";
 import { assertNoReferenceConflict, isItemArchived } from "./referenceMatchingService";
@@ -45,17 +48,19 @@ export async function createItemReferenceProposal(
   const item = await catalogRepo.findItemByGtin13(params.gtin13);
   if (!item) throw new ServiceError(404, "Item not found");
 
-  return proposalRepo.createItemReferenceProposal({
-    gtin13: params.gtin13,
-    orgId: params.orgId,
-    orgName: params.orgName,
-    localUserId: params.localUserId,
-    partNumber: params.partNumber?.trim() || null,
-    description: params.description?.trim() || null,
-    retailer: params.retailer?.trim() || null,
-    manufacturer: params.manufacturer?.trim() || null,
-    conversionFactor: params.conversionFactor ?? 1.0,
-    status: ItemReferenceProposalStatus.pending,
+  return db.$transaction(async (tx) => {
+    const created = await create(tx, itemReferenceProposalMachine, {
+      gtin13: params.gtin13,
+      orgId: params.orgId,
+      orgName: params.orgName,
+      localUserId: params.localUserId,
+      partNumber: params.partNumber?.trim() || null,
+      description: params.description?.trim() || null,
+      retailer: params.retailer?.trim() || null,
+      manufacturer: params.manufacturer?.trim() || null,
+      conversionFactor: params.conversionFactor ?? 1.0,
+    });
+    return tx.itemReferenceProposal.findUniqueOrThrow({ where: created });
   });
 }
 
@@ -118,19 +123,18 @@ export function buildSupersessionMatchClause(
 export async function approveItemReferenceProposal(proposalId: number, userId: number, username?: string): Promise<void> {
   const proposal = await proposalRepo.findItemReferenceProposalById(proposalId);
   if (!proposal) throw new ServiceError(404, "Proposal not found");
-  let approvedStatus: ItemReferenceProposalStatus;
-  try {
-    approvedStatus = assertItemReferenceProposalTransition(proposal.status, "APPROVE");
-  } catch (err) {
-    throw reviewTransitionError(err, proposal.status !== ItemReferenceProposalStatus.pending, "Proposal was already reviewed");
-  }
+  if (!canMove(itemReferenceProposalMachine, proposal.status, "approve")) throw new ServiceError(409, ALREADY_REVIEWED);
 
   const matchClause = buildSupersessionMatchClause(proposal);
 
   await transactionWithEvents(async (tx) => {
     const reviewedAt = new Date();
-    const claimed = await proposalRepo.transitionItemReferenceProposal(tx, proposalId, proposal.status, { status: approvedStatus, reviewedByUserId: userId, reviewedAt });
-    if (claimed === 0) throw new ServiceError(409, "Proposal was already reviewed");
+    const approved = await apply(tx, itemReferenceProposalMachine, { id: proposalId }, "approve", {
+      actor: userId,
+      with: { reviewedByUserId: userId, reviewedAt },
+      record: (): MoveRecord => ({ orgId: proposal.orgId }),
+    });
+    if (!approved.applied) throw new ServiceError(409, ALREADY_REVIEWED);
 
     // An archived item's new reference is born archived: it holds no lookup key, so it can't conflict
     // and can't supersede another item's proposal for the same part.
@@ -156,7 +160,6 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
       },
     });
 
-    await recordTransition(tx, "item_reference_proposal", proposalId, proposal.orgId, proposal.status, approvedStatus, userId);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "item_reference_proposal_approved",
       version: 1,
@@ -167,27 +170,20 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
       retailer: proposal.retailer,
     });
 
-    if (supersededWhere) {
-      const supersededStatus = assertItemReferenceProposalTransition(ItemReferenceProposalStatus.pending, "SUPERSEDE");
-      const toSupersede = await proposalRepo.findManyItemReferenceProposalsToSupersede(tx, supersededWhere);
-      if (toSupersede.length > 0) {
-        await proposalRepo.updateManyItemReferenceProposals(tx, supersededWhere, {
-          status: supersededStatus,
-          reviewedByUserId: userId,
-          reviewedAt,
-          rejectionReason: `Superseded by approved proposal #${proposalId}`,
-          supersededByProposalId: proposalId,
-        });
-        for (const row of toSupersede) {
-          await recordTransition(tx, "item_reference_proposal", row.id, row.orgId, ItemReferenceProposalStatus.pending, supersededStatus, userId, `Superseded by approved proposal #${proposalId}`);
-          await emitOrgEvent(tx, row.orgId, {
-            eventType: "item_reference_proposal_superseded",
-            version: 1,
-            proposalId: row.id,
-            supersededByProposalId: proposalId,
-          });
-        }
-      }
+    const toSupersede = supersededWhere ? await proposalRepo.findManyItemReferenceProposalsToSupersede(tx, supersededWhere) : [];
+    const reason = `Superseded by approved proposal #${proposalId}`;
+    for (const row of toSupersede) {
+      await apply(tx, itemReferenceProposalMachine, { id: row.id }, "supersede", {
+        with: { reviewedByUserId: userId, reviewedAt, rejectionReason: reason, supersededByProposalId: proposalId },
+        record: "none",
+      });
+      await recordTransition(tx, "item_reference_proposal", row.id, row.orgId, ItemReferenceProposalStatus.pending, ItemReferenceProposalStatus.superseded, userId, reason);
+      await emitOrgEvent(tx, row.orgId, {
+        eventType: "item_reference_proposal_superseded",
+        version: 1,
+        proposalId: row.id,
+        supersededByProposalId: proposalId,
+      });
     }
   });
 }
@@ -199,17 +195,15 @@ export async function rejectItemReferenceProposal(
 ): Promise<void> {
   const proposal = await proposalRepo.findItemReferenceProposalById(proposalId);
   if (!proposal) throw new ServiceError(404, "Proposal not found");
-  let rejectedStatus: ItemReferenceProposalStatus;
-  try {
-    rejectedStatus = assertItemReferenceProposalTransition(proposal.status, "REJECT");
-  } catch (err) {
-    throw reviewTransitionError(err, proposal.status !== ItemReferenceProposalStatus.pending, "Proposal was already reviewed");
-  }
+  if (!canMove(itemReferenceProposalMachine, proposal.status, "reject")) throw new ServiceError(409, ALREADY_REVIEWED);
 
   await transactionWithEvents(async (tx) => {
-    const claimed = await proposalRepo.transitionItemReferenceProposal(tx, proposalId, proposal.status, { status: rejectedStatus, reviewedByUserId: userId, reviewedAt: new Date(), rejectionReason: reason });
-    if (claimed === 0) throw new ServiceError(409, "Proposal was already reviewed");
-    await recordTransition(tx, "item_reference_proposal", proposalId, proposal.orgId, proposal.status, rejectedStatus, userId, reason);
+    const rejected = await apply(tx, itemReferenceProposalMachine, { id: proposalId }, "reject", {
+      actor: userId,
+      with: { reviewedByUserId: userId, reviewedAt: new Date(), rejectionReason: reason },
+      record: (): MoveRecord => ({ orgId: proposal.orgId, note: reason }),
+    });
+    if (!rejected.applied) throw new ServiceError(409, ALREADY_REVIEWED);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "item_reference_proposal_rejected",
       version: 1,

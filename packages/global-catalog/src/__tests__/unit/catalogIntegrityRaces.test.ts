@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, expect, it } from "vitest";
 import { describeDb, racing, resetDb } from "../helpers/db";
-import { initDb, prisma } from "../../db";
+import { initDb, prisma, type Tx } from "../../db";
 import type { Prisma } from "../../generated/prisma/client";
 import { configureCatalog } from "../../runtime";
 import { create, unarchive, update } from "../../routes/itemReferences";
@@ -42,7 +42,7 @@ const activeRefs = () => prisma.itemReference.findMany({ where: { ...PART_ROW, a
 const post = (body: object) => ({ req: new Request("http://test/refs", { method: "POST", body: JSON.stringify(body) }), params: {} });
 
 /** Another writer that took the key's lock and is about to commit a reference to G1. */
-const competingReferenceOnG1 = async (tx: Prisma.TransactionClient) => {
+const competingReferenceOnG1 = async (tx: Tx) => {
   await lockReferenceKeys(tx, PART);
   await tx.itemReference.create({ data: { gtin13: G1, ...PART_ROW } });
 };
@@ -148,7 +148,7 @@ describeDb("a reference that changes while a write is on its way", () => {
     });
     return { ref, conflict };
   }
-  const movedToG2 = (id: number) => (tx: Prisma.TransactionClient) =>
+  const movedToG2 = (id: number) => (tx: Tx) =>
     tx.itemReference.update({ where: { id }, data: { gtin13: G2 } });
 
   it("an unarchive checks the item the reference was just moved to", async () => {
@@ -210,7 +210,7 @@ describeDb("conversion challenges", () => {
       async (tx) => {
         await lockChallengeSubmission(tx, ref.id, ORG.orgId);
         await tx.conversionChallenge.create({
-          data: { ...ORG, itemReferenceId: ref.id, currentFactor: 1, proposedFactor: 2, reason: "pack size", status: "pending" },
+          data: { ...ORG, itemReferenceId: ref.id, currentFactor: 1, proposedFactor: 2, reason: "pack size" },
         });
       },
       () => challenge(ref.id, 3),

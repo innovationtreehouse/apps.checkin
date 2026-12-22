@@ -1,6 +1,6 @@
-import { prisma } from "./index";
+import { db } from "./index";
 
 export async function nextProvisionalSequenceId(): Promise<number> {
-  const row = await prisma.provisionalPartSequence.create({ data: {} });
+  const row = await db.provisionalPartSequence.create({ data: {} });
   return row.id;
 }

@@ -1,6 +1,5 @@
 import { backendPid, describeDb as gate, waitersBehind } from "@checkin/pg-test-harness";
-import { prisma, initDb } from "../../db";
-import type { Prisma } from "../../generated/prisma/client";
+import { db, prisma, initDb, type Tx } from "../../db";
 
 export const describeDb = gate("CATALOG_DATABASE_URL");
 
@@ -24,12 +23,12 @@ export async function resetDb(): Promise<void> {
 }
 
 /** Runs `action` while another transaction holds `hold` uncommitted, committing once `action` waits on its locks. */
-export async function racing<T>(hold: (tx: Prisma.TransactionClient) => Promise<unknown>, action: () => Promise<T>): Promise<PromiseSettledResult<T>> {
+export async function racing<T>(hold: (tx: Tx) => Promise<unknown>, action: () => Promise<T>): Promise<PromiseSettledResult<T>> {
   let release!: () => void;
   const released = new Promise<void>((r) => (release = r));
   let held!: (pid: number) => void;
   const isHeld = new Promise<number>((r) => (held = r));
-  const holder = prisma.$transaction(
+  const holder = db.$transaction(
     async (tx) => {
       await hold(tx);
       held(await backendPid(tx));
