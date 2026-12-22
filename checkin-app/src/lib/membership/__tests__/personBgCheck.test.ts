@@ -17,9 +17,15 @@ describe("bgFreshThreshold", () => {
         expect(bgFreshThreshold(BOUNDARY, 12).toISOString()).toBe("2025-09-01T00:00:00.000Z");
     });
 
-    it("uses the last day of a target month too short for the boundary's day", () => {
-        expect(bgFreshThreshold(new Date("2027-05-31"), 27)).toEqual(new Date("2025-02-28"));
-        expect(bgFreshThreshold(new Date("2026-05-31"), 27)).toEqual(new Date("2024-02-29"));
+    it("uses the 1st of the next month when the target month is too short for the boundary's day", () => {
+        expect(bgFreshThreshold(new Date("2027-05-31"), 27)).toEqual(new Date("2025-03-01"));
+        expect(bgFreshThreshold(new Date("2026-05-31"), 27)).toEqual(new Date("2024-03-01"));
+    });
+
+    it("does not count a check past its recheck period at a month end", () => {
+        const boundary = new Date("2027-05-29");
+        const adult = { dateOfBirth: new Date("1980-01-01"), isDeclaredAdult: false, ageToCome: null };
+        expect(personBgVerdict({ ...adult, lastBackgroundCheck: new Date("2025-02-28") }, boundary, bgFreshThreshold(boundary, 27))).toBe("NEEDED");
     });
 
     it.each([27, 29])("never moves back from one day to the next over two years at %i months", (months) => {

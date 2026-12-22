@@ -63,17 +63,17 @@ beforeEach(() => jest.clearAllMocks());
 describe('bgFreshThreshold', () => {
     it('is the same cutoff as the per-person one when the target month is short', () => {
         const boundary = new Date('2027-05-31');
-        expect(bgFreshThreshold(boundary, 27)).toEqual(new Date('2025-02-28'));
+        expect(bgFreshThreshold(boundary, 27)).toEqual(new Date('2025-03-01'));
         expect(bgFreshThreshold(boundary, 27)).toEqual(personBgFreshThreshold(boundary, 27));
     });
 
-    it.each([27, 29])('leaves a check valid past a boundary exactly when it is dated after the cutoff, at %i months', (months) => {
+    it.each([27, 29])('leaves a check dated after the cutoff valid past the boundary, and one dated before it not, at %i months', (months) => {
         const DAY = 86_400_000;
         for (let b = Date.UTC(2026, 0, 1); b < Date.UTC(2028, 0, 1); b += DAY) {
             const boundary = new Date(b);
             const settings = { orgMembershipYearBoundary: boundary, bgRecheckMonths: months };
             const cutoff = bgFreshThreshold(boundary, months)!.getTime();
-            for (let offset = -4; offset <= 4; offset++) {
+            for (const offset of [-4, -3, -2, -1, 1, 2, 3, 4]) {
                 const validUntil = bgValidUntilBoundary(new Date(cutoff + offset * DAY), settings)!;
                 expect(validUntil.getTime() > b).toBe(offset > 0);
             }

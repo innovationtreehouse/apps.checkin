@@ -42,12 +42,13 @@ export type PersonBgVerdict = "NEEDED" | "FRESH" | "MINOR" | "DOB_MISSING";
 
 /**
  * Freshness cutoff: boundary minus recheckMonths, in UTC. A target month too short for
- * the boundary's day gives its last day, so a later boundary never has an earlier cutoff.
+ * the boundary's day gives the 1st of the next month, so a later boundary never has an
+ * earlier cutoff and no check counts past its recheck period.
  */
 export function bgFreshThreshold(boundary: Date, recheckMonths: number): Date {
     const d = new Date(boundary);
     d.setUTCMonth(d.getUTCMonth() - recheckMonths);
-    if (d.getUTCDate() !== boundary.getUTCDate()) d.setUTCDate(0);
+    if (d.getUTCDate() !== boundary.getUTCDate()) d.setUTCDate(1);
     return d;
 }
 

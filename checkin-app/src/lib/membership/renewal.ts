@@ -61,8 +61,8 @@ export class RenewalError extends ServiceError {
 
 
 // A target month too short for the date's day gives the 1st of the next month (Jan 31 + 1mo -> Mar 1).
-// That makes this the inverse of bgFreshThreshold: a check expires after a boundary exactly when
-// it is dated after that boundary's cutoff.
+// Must agree with bgFreshThreshold: a check dated after a boundary's cutoff expires after that
+// boundary, and one dated before the cutoff does not.
 function monthsAfter(date: Date, months: number): Date {
     const d = new Date(date);
     d.setUTCMonth(d.getUTCMonth() + months);
