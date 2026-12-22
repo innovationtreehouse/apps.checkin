@@ -22,7 +22,7 @@ const approveSchema = z
     usageBehavior: z.string().optional(),
   })
   .strict();
-const rejectSchema = z.object({ rejectionReason: z.string().min(1) });
+const rejectSchema = z.object({ rejectionReason: z.string().trim().min(1) });
 const mapSchema = z.object({ realGtin13: z.string().min(1) });
 
 export const list: CatalogRouteHandler = async ({ req }) => {
