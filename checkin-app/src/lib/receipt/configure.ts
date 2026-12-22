@@ -32,6 +32,7 @@ import { householdOf } from "@/lib/components/ports";
 import { householdWithMembership, IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { parsePersonName } from "@/lib/person/name";
 import { peopleWithoutAccount } from "@/lib/person/filters";
+import { sameAddress } from "@/lib/prismaEmailNormalize";
 import { config } from "@/lib/config";
 import { receiptFileStore } from "@/lib/receipt/fileStore";
 import { gmailAccessToken } from "@/lib/receipt/gmailToken";
@@ -125,7 +126,7 @@ async function submitterByEmail(rawAddress: string): Promise<ReceiptPrincipal | 
   const matches = await prisma.person.findMany({
     where: {
       ...SIGN_IN_VERIFIED_PERSON,
-      OR: [{ email: { equals: address, mode: "insensitive" } }, { mailAliases: { some: { address, approvedAt: { not: null } } } }],
+      OR: [{ email: sameAddress(address) }, { mailAliases: { some: { address, approvedAt: { not: null } } } }],
     },
     include: {
       mailAliases: { where: { address, approvedAt: { not: null } }, select: { id: true } },
