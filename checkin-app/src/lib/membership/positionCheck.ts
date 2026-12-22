@@ -39,6 +39,7 @@ export const POSITION_LABELS = {
     CORE_VOLUNTEER: "Core volunteer",
     BUDGET_OWNER: "Budget bucket owner",
     BUDGET_TREASURER: "Budget bucket treasurer",
+    TOOL_CERTIFIER: "Tool Certifier",
 } as const;
 
 export type Position = keyof typeof POSITION_LABELS;
@@ -160,10 +161,11 @@ async function stuckEmails(): Promise<Map<number, { ackIds: number[]; failedAt: 
     return failed;
 }
 
-/** The page a position is assigned on: its program, the budgets page for a bucket position, otherwise the roles page. */
+/** The page a position is assigned on: its program, the budgets page for a bucket position, the tools page for a certifier, otherwise the roles page. */
 export function positionPageHref({ position, programId }: AckData): string {
     if (programId !== undefined) return `/program-ops/programs/${programId}`;
     if (position === "BUDGET_OWNER" || position === "BUDGET_TREASURER") return "/budgets";
+    if (position === "TOOL_CERTIFIER") return "/shop-ops/manage";
     return "/membership-ops/roles";
 }
 

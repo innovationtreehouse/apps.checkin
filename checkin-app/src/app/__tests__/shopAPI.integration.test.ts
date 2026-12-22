@@ -315,7 +315,7 @@ describe('Shop API Integration Tests', () => {
         it('should allow an admin to grant MAY_CERTIFY_OTHERS', async () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
 
-             const req = createReq('POST', { body: { personId: commonId, toolId: mockToolId, level: 'MAY_CERTIFY_OTHERS' } });
+             const req = createReq('POST', { body: { personId: commonId, toolId: mockToolId, level: 'MAY_CERTIFY_OTHERS', acknowledgeCheck: true } });
              const res = await postCerts(req) as Response;
              expect(res.status).toBe(200);
 
