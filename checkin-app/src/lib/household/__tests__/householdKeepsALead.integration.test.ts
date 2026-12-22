@@ -7,12 +7,15 @@
  * The integration template runs with the trigger off for fixtures; this suite turns it on.
  */
 import { Client } from 'pg';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from '@/generated/prisma/client';
 import { waitersBehind } from '@checkin/pg-test-harness/lockGate';
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import prisma from '@/lib/prisma';
-import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { asFixtureClient, fixtureClient } from '@/lib/dev/fixtureClient';
 import { deletePerson } from '@/lib/person/householdCommands';
+import { includeArchivedHouseholds } from '@/lib/household/archived';
 import { addHouseholdLead, removeHouseholdLead } from '@/lib/household/leads';
 import { POST as mergePOST } from '@/app/api/membership-ops/people/merge/route';
 import { POST as movePOST } from '@/app/api/membership-ops/people/[id]/household/route';
@@ -39,6 +42,8 @@ const TRIGGER = '"Person_household_keeps_a_lead"';
 let seq = 0;
 const householdIds: number[] = [];
 let boardId: number;
+// Row security binds this role, as it does the app's; the superuser of DATABASE_URL skips it.
+const dmlClient = asFixtureClient(new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DML_DATABASE_URL }) }));
 
 const req = (url: string, body?: unknown) =>
     new Request(url, { method: 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }) }) as unknown as NextRequest;
@@ -60,12 +65,14 @@ async function household(members: { lead: boolean }[]) {
     });
 }
 
+const archive = (id: number) => fixtureClient.household.update({ where: { id }, data: { archivedAt: new Date() } });
+
 const leadIds = async (householdId: number) =>
     (await prisma.person.findMany({ where: { householdId, isHouseholdLead: true }, select: { id: true }, orderBy: { id: 'asc' } })).map((p) => p.id);
 
-/** Runs `sql` statements in one transaction on a raw connection and returns the error COMMIT raised, if any. */
+/** Runs `sql` statements in one transaction on a raw connection, as the DML role, and returns the error COMMIT raised, if any. */
 async function commitRaw(...sql: string[]): Promise<{ code?: string; message: string } | null> {
-    const client = new Client({ connectionString: process.env.DATABASE_URL });
+    const client = new Client({ connectionString: process.env.DML_DATABASE_URL });
     await client.connect();
     try {
         await client.query('BEGIN');
@@ -89,6 +96,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+    await dmlClient.$disconnect();
     await prisma.$executeRawUnsafe(`ALTER TABLE "Person" DISABLE TRIGGER ${TRIGGER}`);
     const people = await prisma.person.findMany({ where: { OR: [{ householdId: { in: householdIds } }, { email: { contains: TAG } }] }, select: { id: true, householdId: true } });
     const ids = people.map((p) => p.id);
@@ -174,8 +182,9 @@ describe('the database refuses, at commit, a household with members but no lead'
         expect(await prisma.person.count({ where: { householdId: id } })).toBe(0);
     });
 
-    it('two commits that each demote one of two leads take the household lock in turn, and the second fails', async () => {
+    it.each(['live', 'archived'])('two commits that each demote one of two leads of a household (%s) take its lock in turn, and the second fails', async (state) => {
         const { id, people: [a, b] } = await household([{ lead: true }, { lead: true }, { lead: false }]);
+        if (state === 'archived') await archive(id);
         const holder = new Client({ connectionString: process.env.DATABASE_URL });
         await holder.connect();
         try {
@@ -204,5 +213,17 @@ describe('the database refuses, at commit, a household with members but no lead'
         );
         expect(err).toBeNull();
         expect(await leadIds(id)).toEqual([next.id]);
+    });
+
+    it.each([false, true])('a check that runs mid-transaction leaves the archived-household opt-in as it was (%s)', async (optedIn) => {
+        const { id, people: [, member] } = await household([{ lead: true }, { lead: false }]);
+        await archive(id);
+        const visible = await dmlClient.$transaction(async (tx) => {
+            if (optedIn) await includeArchivedHouseholds(tx);
+            await tx.person.update({ where: { id: member.id }, data: { isHouseholdLead: true } });
+            await tx.$executeRawUnsafe(`SET CONSTRAINTS ${TRIGGER} IMMEDIATE`);
+            return tx.household.count({ where: { id } });
+        });
+        expect(visible).toBe(optedIn ? 1 : 0);
     });
 });

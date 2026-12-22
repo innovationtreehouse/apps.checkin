@@ -7,14 +7,16 @@ BEGIN;
 -- and with the app's FOR UPDATE household locks, so two commits cannot each count the
 -- other's lead. NO KEY UPDATE leaves the foreign-key KEY SHARE locks a Person write takes
 -- unblocked. app.include_archived lets the lock reach an archived household through its
--- row security.
+-- row security. The body sets it, because a SET clause on the function needs a superuser,
+-- and restores it, because set_config holds until the transaction ends.
 CREATE FUNCTION "household_keeps_a_lead"() RETURNS trigger
 LANGUAGE plpgsql
-SET app.include_archived = 'on'
 AS $$
 DECLARE
     h integer;
+    include_archived text := current_setting('app.include_archived', true);
 BEGIN
+    PERFORM set_config('app.include_archived', 'on', true);
     FOR h IN
         SELECT DISTINCT id FROM unnest(CASE TG_OP
             WHEN 'INSERT' THEN ARRAY[NEW."householdId"]
@@ -30,6 +32,7 @@ BEGIN
                       HINT = 'Make another member its lead in the same transaction.';
         END IF;
     END LOOP;
+    PERFORM set_config('app.include_archived', coalesce(include_archived, ''), true);
     RETURN NULL;
 END;
 $$;
