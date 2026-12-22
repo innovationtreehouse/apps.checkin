@@ -11,6 +11,8 @@
  * requirement; a reject after payment blocks (and would need a manual refund).
  */
 
+import { DELETE as DELETE_DESIGNATION } from '@/app/api/settings/membership/volunteer-designations/route';
+import { getServerSession } from 'next-auth/next';
 import { markContractSigned } from '@/lib/membership/external';
 import { markCheckStarted } from '@/lib/membership/checkStarted';
 import { markLeadCheckStarted } from '@/test-helpers/checkStarted';
@@ -32,6 +34,7 @@ import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 
+jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -382,6 +385,50 @@ describe('background check is non-blocking', () => {
         await prisma.$transaction((tx) => applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, systemActor('system:membership-external-advance')));
 
         expect(await isVolunteerOf(orgMembershipId)).toBe(false);
+    });
+
+    describe('the Board removes a designated address', () => {
+        /** An applicant with a sign-in-verified lead; `designate` lists the lead's address. */
+        async function designatableApplicant() {
+            const applicant = await makeApplicant('PENDING_EXTERNAL_ACTION');
+            const lead = await prisma.person.findUniqueOrThrow({ where: { id: applicant.leadId } });
+            await linkSignIn(applicant.leadId);
+            const designate = () => prisma.volunteerDesignation.create({ data: { email: lead.email! } });
+            return { ...applicant, designate };
+        }
+
+        async function boardRemoves(designationId: number) {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: board, isBoardMember: true } });
+            const res = await DELETE_DESIGNATION(new Request(`http://localhost:4000/api/settings/membership/volunteer-designations?id=${designationId}`, { method: 'DELETE' }) as unknown as import('next/server').NextRequest);
+            expect(res.status).toBe(200);
+        }
+
+        it('a household that reaches payment afterwards is not marked Volunteer Family', async () => {
+            const { processId, orgMembershipId, designate } = await designatableApplicant();
+            await boardRemoves((await designate()).id);
+
+            await markContractSigned(processId);
+            await markLeadCheckStarted(processId);
+
+            expect(await statusOf(processId)).toBe('PENDING_PAYMENT');
+            expect(await isVolunteerOf(orgMembershipId)).toBe(false);
+        });
+
+        it('a household already marked stays marked', async () => {
+            const { processId, orgMembershipId, householdId, designate } = await designatableApplicant();
+            await designate();
+            await markContractSigned(processId);
+            await markLeadCheckStarted(processId);
+            expect(await isVolunteerOf(orgMembershipId)).toBe(true);
+
+            // Marking used the designation up, so the address is listed again for the Board to remove.
+            await boardRemoves((await designate()).id);
+            expect(await isVolunteerOf(orgMembershipId)).toBe(true);
+
+            // The pass every later move to payment runs.
+            await prisma.$transaction((tx) => applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, systemActor('system:membership-external-advance')));
+            expect(await isVolunteerOf(orgMembershipId)).toBe(true);
+        });
     });
 
     it('the advance opens payment while the review runs in parallel', async () => {
