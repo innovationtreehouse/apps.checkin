@@ -918,20 +918,30 @@ describeDb("QB-2 posting — daily ceiling", () => {
     expect(await postExpenseToQb(ORG, id)).toBe("posted");
   });
 
-  it("creates from before UTC midnight do not count", async () => {
-    // One frozen clock seeds the rows and counts them, so the run cannot cross 00:00Z between the two.
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date() });
-    try {
-      const yesterday = new Date();
-      yesterday.setUTCHours(0, 0, 0, 0);
-      yesterday.setUTCMilliseconds(-1);
-      await createdAt(MAX_CREATES_PER_DAY, yesterday);
+  describe("counted from the org's midnight", () => {
+    /** Midnight on 1 June in Chicago. */
+    const midnight = new Date("2026-06-01T05:00:00Z");
+    beforeEach(() => bindPorts({ orgDay: chicagoDay, orgDayStart: async () => midnight, quickbooks: { posting: async () => posting() } }));
+    afterEach(() => void vi.useRealTimers());
+
+    it("creates from before the org's midnight do not count, though UTC is on the same day", async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-01T15:00:00Z") });
+      await createdAt(MAX_CREATES_PER_DAY, new Date(midnight.getTime() - 1));
       const { id } = await outboxed("2026-09-10");
 
       expect(await postExpenseToQb(ORG, id)).toBe("posted");
-    } finally {
-      vi.useRealTimers();
-    }
+    });
+
+    it("creates from earlier in the org's day still count in the evening, though UTC is on the next day", async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: CHICAGO_EVENING });
+      await createdAt(MAX_CREATES_PER_DAY, midnight);
+      const { id } = await outboxed("2026-09-10");
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      expect(await postExpenseToQb(ORG, id)).toBe("waiting");
+      expect(await drainExpenseOutbox()).toMatchObject({ posted: 0, capped: "day" });
+      expect(qbo.posts).toHaveLength(0);
+    });
   });
 
   it("the post right after sign-off respects the ceiling and leaves the expense for a later run", async () => {

@@ -84,15 +84,14 @@ export async function switchQbPostingOn(orgId: string, now = new Date()): Promis
 
 /**
  * How one post runs: `book` is finance's "book it"; `close` and `settings` are what the run already
- * read; `drain` marks the drain's own post, which may leave a transient failure for its next run.
+ * read, and `dayStart` the org's midnight the run counts the daily limit from; `drain` marks the
+ * drain's own post, which may leave a transient failure for its next run.
  */
-export type PostOptions = { book?: boolean; close?: CloseRead; settings?: ExpenseSettings; drain?: boolean };
+export type PostOptions = { book?: boolean; close?: CloseRead; settings?: ExpenseSettings; dayStart?: Date; drain?: boolean };
 
-/** The org's QuickBooks entries created since UTC midnight, counted from the audit rows settle() writes. */
-export async function qbCreatesToday(orgId: string, client: Db = db): Promise<number> {
-  const midnight = new Date();
-  midnight.setUTCHours(0, 0, 0, 0);
-  return client.expenseAuditLog.count({ where: { action: "qb_created", changedAt: { gte: midnight }, expense: { orgId } } });
+/** The org's QuickBooks entries created since `dayStart`, the org's midnight, counted from the audit rows settle() writes. */
+export async function qbCreatesToday(orgId: string, dayStart: Date, client: Db = db): Promise<number> {
+  return client.expenseAuditLog.count({ where: { action: "qb_created", changedAt: { gte: dayStart }, expense: { orgId } } });
 }
 
 /** QuickBooks ids are unique per entity type only, so claims are read for the entity being posted. */
@@ -239,7 +238,7 @@ async function settle(tx: Db, before: Expense, outcome: PostOutcome, data: Settl
  * at once with the reason, no attempt counted. A line whose bucket
  * has no QuickBooks Class → no_class, state unchanged (a stale claim goes back to POST_FAILED),
  * re-checked each run. At the daily create limit the
- * expense waits for the next UTC day, nothing recorded. With the closing date unread nothing is
+ * expense waits for the org's next day, nothing recorded. With the closing date unread nothing is
  * created, and a miss leaves the expense as it is.
  *
  * Claim, call, settle: the lines, sign-off seats and line approvals are re-read under the row lock
@@ -255,9 +254,14 @@ export async function postExpenseToQb(orgId: string, expenseId: string, opts: Po
 
   let claim: Claim | null = null;
   try {
-    const [close, onAt, settings] = await Promise.all([opts.close ?? readCloseDate(posting.client), qbPostingOnAt(orgId), opts.settings ?? readExpenseSettings(db, orgId)]);
+    const [close, onAt, settings, dayStart] = await Promise.all([
+      opts.close ?? readCloseDate(posting.client),
+      qbPostingOnAt(orgId),
+      opts.settings ?? readExpenseSettings(db, orgId),
+      opts.dayStart ?? getExpenseRuntime().orgDayStart(new Date()),
+    ]);
     const on = onAt && { at: onAt, day: await getExpenseRuntime().orgDay(onAt) };
-    const claimed = await claimForPost(orgId, expenseId, posting, { close, on, book, drain, settings });
+    const claimed = await claimForPost(orgId, expenseId, posting, { close, on, book, drain, settings, dayStart });
     if (typeof claimed === "string") return claimed;
     claim = claimed.claim;
     return await callAndSettle(orgId, expenseId, posting, claimed, close, settings.qbMatchWindowDays, drain);
@@ -285,7 +289,7 @@ type Claimed = {
   afterSwitchOn: boolean;
 };
 
-type ClaimInputs = { close: CloseRead; on: SwitchOn | null; book: boolean; drain: boolean; settings: ExpenseSettings };
+type ClaimInputs = { close: CloseRead; on: SwitchOn | null; book: boolean; drain: boolean; settings: ExpenseSettings; dayStart: Date };
 
 /**
  * Why an expense may not post: an unknown reimbursee, tax waiting on finance, an unfilled seat or
@@ -355,7 +359,7 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
     if ("noClass" in built) return release("no_class", "a line's bucket has no QuickBooks Class");
 
     // ponytail: concurrent posts can each see the count under the ceiling, so a day may overshoot by the in-flight posts.
-    if ((await qbCreatesToday(orgId, tx)) >= inputs.settings.qbMaxCreatesPerDay) return release("waiting", "the daily QuickBooks create limit is reached");
+    if ((await qbCreatesToday(orgId, inputs.dayStart, tx)) >= inputs.settings.qbMaxCreatesPerDay) return release("waiting", "the daily QuickBooks create limit is reached");
 
     const date = built.write.fields.txnDate;
     const gate = qbGate(date, inputs.close, inputs.on, current.submittedAt, inputs.book);
@@ -610,6 +614,7 @@ export async function drainExpenseOutbox(now = new Date(), turn?: PostingTurn): 
   const orgId = await getOrgId();
   await switchQbPostingOn(orgId, now);
   const settings = await readExpenseSettings(db, orgId);
+  const dayStart = await getExpenseRuntime().orgDayStart(new Date());
   const close = await readCloseDate(posting.client);
   if (!close.ok) logWarn("qb_drain_close_date_unread", { orgId, error: close.error.slice(0, 200) });
   const outboxed = new Set((await db.expenseEvent.findMany({ where: { orgId }, select: { expenseId: true } })).map((e) => e.expenseId));
@@ -628,12 +633,12 @@ export async function drainExpenseOutbox(now = new Date(), turn?: PostingTurn): 
     counts,
     maxCreatesPerRun: settings.qbMaxCreatesPerRun,
     maxCreatesPerDay: settings.qbMaxCreatesPerDay,
-    createdToday: await qbCreatesToday(orgId),
+    createdToday: await qbCreatesToday(orgId, dayStart),
     throttled: "throttled",
     turn,
     post: async (e) => {
       try {
-        const result = await postExpenseToQb(e.orgId, e.id, { close, settings, drain: true });
+        const result = await postExpenseToQb(e.orgId, e.id, { close, settings, dayStart, drain: true });
         return result === "unbound" ? null : result;
       } catch (err) {
         logError("qb_drain_failed", { expenseId: e.id, orgId: e.orgId }, err);

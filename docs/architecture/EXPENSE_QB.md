@@ -281,7 +281,7 @@ to the on-failure port.
 | Limit | Value | What happens |
 |---|---|---|
 | Entries created per drain | `qbMaxCreatesPerRun`, 25 by default | The run stops and logs; the rest wait |
-| Entries created per UTC day | `qbMaxCreatesPerDay`, 50 by default, counted from `qb_created` audit rows | Posts wait, finance's "book it" included |
+| Entries created per day, from midnight in the organization's time zone | `qbMaxCreatesPerDay`, 50 by default, counted from `qb_created` audit rows | Posts wait, finance's "book it" included |
 | Drift reads per run | 25 | The slice moves each UTC day, so every entry is checked in turn |
 
 The two create limits and the match window are org settings, read once per drain run;
