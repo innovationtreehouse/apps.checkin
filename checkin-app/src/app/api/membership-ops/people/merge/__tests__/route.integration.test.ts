@@ -261,6 +261,23 @@ describe("Merge Participants API", () => {
         await expectNotMerged(pMergeId);
     });
 
+    it("logs an unexpected failure where the Board can read it, keeps its details out of the response and merges nothing", async () => {
+        const message = "merge test: connection lost";
+        const spy = jest.spyOn(prisma, "$transaction").mockImplementation((async () => {
+            throw new Error(message);
+        }) as unknown as typeof prisma.$transaction);
+        try {
+            const res = await POST(mergeReq(pKeepId, pMergeId));
+            expect(res.status).toBe(500);
+            expect(await res.json()).toEqual({ error: "Failed to merge participants — check server logs for details." });
+        } finally {
+            spy.mockRestore();
+        }
+        const { count } = await prisma.errorLog.deleteMany({ where: { message, route: "POST /api/membership-ops/people/merge" } });
+        expect(count).toBe(1);
+        await expectNotMerged(pMergeId);
+    });
+
     it("refuses with 400 when the merged-away record's household is denied between the pre-check and the transaction", async () => {
         const otherHh = await makeHousehold("Merge Test Later Denied Household");
         await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherHh } });
