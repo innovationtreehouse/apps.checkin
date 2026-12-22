@@ -1621,16 +1621,21 @@ defineRoute({
 });
 
 // Membership audit: households with no valid emergency contact, with the
-// phone and email of the leads the board chases. Sysadmin and board.
+// phone and email of the leads the board chases (`pii`), and why each contact
+// on file isn't valid: its name and missing phone are `personal`, the household
+// member it matches `internal`. Sysadmin and board.
+const MISSING_CONTACT_TOKENS = ['everyones:pii', 'everyones:personal', 'everyones:internal', 'public'] as const;
+
 defineRoute({
     endpoint: 'GET /api/membership-audit/households-missing-contact',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
     envelope: 'households',
-    // Bag: { MissingContactHousehold } with leads (HouseholdContactPerson).
-    returns: ['MissingContactHousehold', 'HouseholdContactPerson'],
+    // Bag: { MissingContactHousehold } with leads (HouseholdContactPerson) and
+    // contacts (MissingContactReason).
+    returns: ['MissingContactHousehold', 'HouseholdContactPerson', 'MissingContactReason'],
     orderedView: [
-        ['isSysadmin',    ['everyones:pii', 'public']],
-        ['isBoardMember', ['everyones:pii', 'public']],
+        ['isSysadmin',    MISSING_CONTACT_TOKENS],
+        ['isBoardMember', MISSING_CONTACT_TOKENS],
     ],
 });
 
