@@ -18,6 +18,7 @@ import { householdCheckStandings } from "@/lib/membership/checkStanding";
 import { yearVariantId } from "@/lib/membership/payment";
 import { withArchivedHouseholds } from "@/lib/household/archived";
 import { logBackendError } from "@/lib/logger";
+import { refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
 
 // The archived-household guard has its own tests; here every household is live.
 jest.mock("@/lib/household/archiveGuard", () => ({
@@ -58,7 +59,9 @@ jest.mock("@/lib/prisma", () => {
         person: { update: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), findMany: jest.fn().mockResolvedValue([]), count: jest.fn() },
         auditLog: { create: jest.fn() },
         emergencyContact: { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
-        account: { deleteMany: jest.fn() },
+        account: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+        personMailAlias: { findMany: jest.fn().mockResolvedValue([]) },
+        emailOutbox: { updateMany: jest.fn() },
         $executeRaw: jest.fn(),
         $queryRaw: jest.fn().mockResolvedValue([]),
     };
@@ -336,6 +339,34 @@ describe("admin routes returning a Household row", () => {
         expect(res.status).toBe(200);
         const { participant } = await res.json();
         expect(participant.household.id).toBe(10);
+    });
+
+    it("PUT /api/membership-ops/people/[id] saves a Board member's name and phone change for their own household", async () => {
+        signIn({ isBoardMember: true });
+        db.person.findUnique.mockResolvedValue({ name: "Old", nickname: null, email: "kin@example.com", phone: null, dateOfBirth: null, isDeclaredAdult: true, ageToCome: null, householdId: 10 });
+        db.tx.person.update.mockResolvedValue({ id: 5, name: "New", household: HOUSEHOLD });
+        // The own-household check would refuse this edit if the route asked it.
+        jest.mocked(refuseSelfGrant).mockResolvedValue(true);
+        try {
+            const res = await participantPUT(request("http://localhost/api/membership-ops/people/5", "PUT", { name: "New", email: "kin@example.com", phone: "555-555-0100" }), { params: Promise.resolve({ id: "5" }) });
+            expect(res.status).toBe(200);
+        } finally {
+            jest.mocked(refuseSelfGrant).mockResolvedValue(false);
+        }
+        expect(db.tx.person.update.mock.calls[0][0]).toMatchObject({ where: { id: 5 }, data: { name: "New", phone: expect.stringContaining("0100") } });
+    });
+
+    it("PUT /api/membership-ops/people/[id] closes an adult's open household question when their email changes, and only then", async () => {
+        signIn({ isBoardMember: true });
+        db.person.findUnique.mockResolvedValue({ name: "Ana", nickname: null, email: "old@example.com", phone: null, dateOfBirth: null, isDeclaredAdult: true, ageToCome: null, householdId: 10 });
+        db.tx.person.update.mockResolvedValue({ id: 5, name: "Ana", email: "new@example.com", household: HOUSEHOLD });
+        const put = (body: unknown) => participantPUT(request("http://localhost/api/membership-ops/people/5", "PUT", body), { params: Promise.resolve({ id: "5" }) });
+
+        expect((await put({ name: "Ana B" })).status).toBe(200);
+        expect(db.tx.person.update.mock.calls[0][0].data).not.toHaveProperty("householdJoinPending");
+
+        expect((await put({ email: "new@example.com", emailChangeReason: "Asked by phone" })).status).toBe(200);
+        expect(db.tx.person.update.mock.calls[1][0].data).toMatchObject({ email: "new@example.com", householdJoinPending: false });
     });
 
     it("POST /api/membership-ops/people/[id]/household", async () => {
