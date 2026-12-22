@@ -5,7 +5,8 @@ import { cronScheduleProblems, getCronJobStatuses, unscheduledCronRoutes, type C
 import type { TxClient } from "@/lib/db-client";
 import { emailList } from "@/lib/emailRecipients";
 import { dismissOutboxEmail, OUTBOX_LIBRARY, outboxStuckItems, retryOutboxEmail } from "@/lib/emailOutbox";
-import { clearUndeliverableAddress, retryUndeliverableAddress, UNDELIVERABLE_LIBRARY, undeliverableAddressItems } from "@/lib/emailUndeliverable";
+import { clearUndeliverableAddress, retryUndeliverableAddress, undeliverableAddressItems } from "@/lib/emailUndeliverable";
+import { UNDELIVERABLE_LIBRARY } from "@/lib/emailUndeliverableLabel";
 import { EMAIL_FAILURE_SOURCES, logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { shopifyReadErrorText, unreadLine } from "@/lib/problemsLines";
