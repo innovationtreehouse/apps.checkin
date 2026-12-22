@@ -11,7 +11,7 @@ import { BOARD, FINANCE, MEMBER, releaseLibraries, type Undo } from "./support/s
 import { signIn } from "./support/session";
 
 const SEED_PAYOUT_PREFIX = "gid://shopify/ShopifyPaymentsPayout/s1";
-const REASON_FIELD = "Reason (dismiss, exclude, or match a deposit whose amount differs)";
+const REASON_FIELD = "Reason (skip, exclude, or match a deposit whose amount differs)";
 
 const undo: Undo[] = [];
 test.beforeAll(async () => {
@@ -51,7 +51,7 @@ test.describe("income in the browser", () => {
     const row = page.getByRole("row").filter({ hasText: SEED_PAYOUT_PREFIX });
     await row.getByText("Resolve", { exact: true }).click();
     await page.getByLabel(REASON_FIELD).fill("E2E: deposited by hand");
-    await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await page.getByRole("button", { name: "Skip", exact: true }).click();
     await expect(row).toHaveCount(0);
     await page.reload();
     await expect(page.getByRole("row").filter({ hasText: SEED_PAYOUT_PREFIX })).toHaveCount(0);
