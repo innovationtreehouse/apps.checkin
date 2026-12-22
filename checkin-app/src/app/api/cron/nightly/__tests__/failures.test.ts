@@ -11,7 +11,7 @@ import { checkAgreementFiles } from '@/lib/membership/agreementFileCheck';
 import { unsignedRequestLines } from '@/lib/membership/signingExpiry';
 import { processPostEventEmails } from '@/lib/postEventEmails';
 import { inRun, newRun } from '@/lib/finishRun';
-import { retryDueEmails } from '@/lib/emailOutbox';
+import { retryDueEmails, sweepEmailOutbox } from '@/lib/emailOutbox';
 import {
     releaseExpiredReservations,
     remindOngoingWithoutNextRun,
@@ -132,6 +132,22 @@ describe('nightly cron failures', () => {
         await GET(new Request('http://localhost/api/cron/nightly'));
 
         expect(order).toEqual(['retry', 'digest']);
+    });
+
+    it("counts an email outbox sweep and a Board report that throw, and still runs the steps after them", async () => {
+        jest.mocked(prisma.$transaction).mockImplementation(((fn: (t: ReturnType<typeof makeTx>) => unknown) => fn({ ...makeTx(), visit: { findMany: jest.fn().mockResolvedValue([]) } })) as never);
+        jest.mocked(runPersonAgreementSweep).mockResolvedValue({ opened: 0, failed: 0, closedAtYearEnd: 0, closeFailed: 0, yearStart: '' });
+        jest.mocked(sweepEmailOutbox).mockRejectedValueOnce(new Error('outbox unreadable'));
+        jest.mocked(sendBoardMonthlyReport).mockRejectedValueOnce(new Error('report failed'));
+        jest.mocked(checkAgreementFiles).mockClear();
+        jest.mocked(sendProblemsDigest).mockClear();
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        const res = await GET(new Request('http://localhost/api/cron/nightly'));
+
+        expect(await res.json()).toMatchObject({ success: true, failed: 2, emailOutbox: null, boardMonthlyReport: null });
+        expect(checkAgreementFiles).toHaveBeenCalledTimes(1);
+        expect(sendProblemsDigest).toHaveBeenCalledTimes(1);
     });
 
     it('counts a failed post-event send', async () => {
