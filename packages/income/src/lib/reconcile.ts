@@ -279,6 +279,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
             status: PayoutReconciliationStatus.OPEN,
             kind: RECON_KIND.DRIFT,
             qbFaultText: null,
+            qbFirstFailedAt: null,
             resolution: null,
             origin: null,
             depositId: null,
@@ -345,6 +346,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
               status: PayoutReconciliationStatus.OPEN,
               kind: RECON_KIND.AMBIGUOUS_DEPOSIT,
               qbFaultText: null,
+              qbFirstFailedAt: null,
               payoutNetCents: fact.netCents,
               qbNote: nextNote(row.qbNote, null, ATTEMPTED_MATCH_NOTE),
             },
@@ -370,6 +372,7 @@ export async function runReconcile(orgId: string, now: Date = new Date()): Promi
             postClaimedAt: null,
             reason: null,
             qbFaultText: null,
+            qbFirstFailedAt: null,
             qbTransientFailures: 0,
             qbNote: nextNote(row?.qbNote ?? null, d.id, null),
           };
