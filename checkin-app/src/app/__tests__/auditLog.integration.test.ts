@@ -53,6 +53,7 @@ describe('AuditLog Integration Tests', () => {
     let testAdminId: number;
     let testParticipantId: number;
     let testLeadId: number;
+    let targetLeadId: number;
     let testProgramId: number;
     let testEventId: number;
     let testVisitId: number;
@@ -135,7 +136,8 @@ describe('AuditLog Integration Tests', () => {
             await prisma.program.deleteMany({ where: { id: testProgramId } });
         }
 
-        const actorIds = [testAdminId, testParticipantId, testLeadId].filter(id => id !== undefined);
+        // The target lead goes in the same delete as the participant moved into their household.
+        const actorIds = [testAdminId, testParticipantId, testLeadId, targetLeadId].filter(id => id !== undefined);
         if (actorIds.length > 0) {
             await prisma.auditLog.deleteMany({
                 where: { actorId: { in: actorIds } }
@@ -332,7 +334,7 @@ describe('AuditLog Integration Tests', () => {
             data: { email: `${TAG}-target-lead-audit-test@example.com`, name: `${TAG} target lead`, isDeclaredAdult: true, isHouseholdLead: true, householdId: newHousehold.id },
             select: { id: true },
         });
-        createdParticipantIds.push(targetLead.id);
+        targetLeadId = targetLead.id;
 
         const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {
             method: 'POST',
