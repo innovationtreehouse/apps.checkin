@@ -64,7 +64,7 @@ beforeAll(async () => {
     prevEnv = process.env.CHECKIN_ENV;
     process.env.CHECKIN_ENV = 'local';
     await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
-    actorId = (await fixtureClient.person.create({ data: { name: 'Board', email: 'board-store-switch-test@example.com', isBoardMember: true, household: { create: { name: `${TAG} HH` } } } })).id;
+    actorId = (await fixtureClient.person.create({ data: { name: 'Board', email: 'board-store-switch-test@example.com', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `${TAG} HH` } } } })).id;
 });
 
 afterAll(async () => {
@@ -167,7 +167,7 @@ describe('reopening the store', () => {
     it('clears the switch and re-counts each open sale as capacity minus seats taken, clearing its hidden mark', async () => {
         const [open, ended] = await closedWith('reopen', 'ended');
         await prisma.program.update({ where: { id: ended.id }, data: { saleEndedAt: new Date('2026-01-02'), offSaleAt: new Date('2026-01-01') } });
-        const kid = await fixtureClient.person.create({ data: { name: 'Kid', email: 'kid-store-switch-test@example.com', household: { create: { name: `${TAG} HH` } } } });
+        const kid = await fixtureClient.person.create({ data: { name: 'Kid', email: 'kid-store-switch-test@example.com', isHouseholdLead: true, household: { create: { name: `${TAG} HH` } } } });
         await fixtureClient.programParticipant.create({ data: { programId: open.id, personId: kid.id, status: 'ACTIVE' } });
 
         const result = await openProgramStore(actorId);

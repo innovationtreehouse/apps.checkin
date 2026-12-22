@@ -141,7 +141,7 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         nonMemberPersonId = nonMember.id;
 
         leaderId = (await fixtureClient.person.create({
-            data: { email: `leader-${TAG}@example.com`, name: 'Leader', household: { create: { name: `Leader HH ${TAG}` } } },
+            data: { email: `leader-${TAG}@example.com`, name: 'Leader', isHouseholdLead: true, household: { create: { name: `Leader HH ${TAG}` } } },
             select: { id: true },
         })).id;
 

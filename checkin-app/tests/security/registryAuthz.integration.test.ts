@@ -38,6 +38,7 @@ import libraries from '../../libraries.json';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // This tier has no library databases; the qbo-posting and bucket-archive admission cases assert only the gate.
 jest.mock('@checkin/expense', () => ({
@@ -182,7 +183,7 @@ describe('Registry route admission gates', () => {
             data: {
                 name: 'Authz Plain',
                 email: `plain-${TAG}@example.com`,
-                household: { create: { name: `Plain ${TAG}` } },
+                householdId: await householdWithLead(fixtureClient, { name: `Plain ${TAG}` }),
             },
         });
         participantIds.push(plain.id);
@@ -236,13 +237,13 @@ describe('Registry route admission gates', () => {
                 email: `other-${TAG}@example.com`,
                 // An adult, so person-or-household-lead routes admit them acting for themself.
                 isDeclaredAdult: true,
-                household: { create: { name: `Other ${TAG}` } },
+                householdId: await householdWithLead(fixtureClient, { name: `Other ${TAG}` }),
             },
         });
         participantIds.push(other.id);
         householdIds.push(other.householdId);
         otherPersonId = other.id;
-        const programLeader = await fixtureClient.person.create({ data: { name: 'Authz Program Leader', email: `program-leader-${TAG}@example.com`, household: { create: { name: `Program Leader ${TAG}` } } } });
+        const programLeader = await fixtureClient.person.create({ data: { name: 'Authz Program Leader', email: `program-leader-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `Program Leader ${TAG}` }) } });
         participantIds.push(programLeader.id);
         householdIds.push(programLeader.householdId);
         programLeaderId = programLeader.id;
@@ -286,7 +287,7 @@ describe('Registry route admission gates', () => {
         await prisma.program.deleteMany({ where: { id: programId } });
         await prisma.orgMembershipProcess.deleteMany({ where: { orgMembershipId: payingMembershipId } });
         await prisma.orgMembership.deleteMany({ where: { id: payingMembershipId } });
-        await prisma.person.deleteMany({ where: { id: { in: participantIds } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: participantIds } } } } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
     });
 
@@ -500,7 +501,7 @@ describe('Registry route admission gates', () => {
 
     // The move gate needs reservation staff on run [id] AND on the body's fromProgramId.
     it('POST /api/programs/[id]/reservations/[personId]/move rejects a leader of run [id] only with 403', async () => {
-        const leader = await fixtureClient.person.create({ data: { name: 'Authz Move Leader', email: `move-leader-${TAG}@example.com`, household: { create: { name: `Move ${TAG}` } } } });
+        const leader = await fixtureClient.person.create({ data: { name: 'Authz Move Leader', email: `move-leader-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `Move ${TAG}` }) } });
         participantIds.push(leader.id);
         householdIds.push(leader.householdId);
         const run = { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31') };

@@ -62,13 +62,14 @@ describe('notifyNewProgramAnnounced recipient set (covered-member audience)', ()
         await fixtureClient.person.create({
             data: {
                 email: `covered-${TAG}@example.com`, name: 'Covered',
+                isHouseholdLead: true,
                 household: { create: { name: `Covered HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE', memberSince: new Date() } } } },
             },
         });
 
         // Uncovered: no orgMembership at all -> fails ACTIVE_ORG_MEMBER_PERSON_WHERE.
         await fixtureClient.person.create({
-            data: { email: `uncovered-${TAG}@example.com`, name: 'Uncovered', household: { create: { name: `Uncovered HH ${TAG}` } } },
+            data: { email: `uncovered-${TAG}@example.com`, name: 'Uncovered', isHouseholdLead: true, household: { create: { name: `Uncovered HH ${TAG}` } } },
         });
 
         // Opted-out: covered household, but notifyNewPrograms:false.
@@ -76,6 +77,7 @@ describe('notifyNewProgramAnnounced recipient set (covered-member audience)', ()
             data: {
                 email: `optedout-${TAG}@example.com`, name: 'OptedOut',
                 notificationSettings: { notifyNewPrograms: false },
+                isHouseholdLead: true,
                 household: { create: { name: `OptedOut HH ${TAG}`, orgMembership: { create: { status: 'ACTIVE', memberSince: new Date() } } } },
             },
         });

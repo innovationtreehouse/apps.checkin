@@ -17,6 +17,7 @@ import { ORG_DOMAIN } from '@/lib/config';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 const savedProgram = (id: number) => prisma.program.findUniqueOrThrow({ where: { id } });
 
@@ -79,24 +80,24 @@ describe('Individual Program API Integration Tests', () => {
         });
         
         await prisma.person.deleteMany({
-            where: { id: { in: existingUserIds } }
+            where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
         });
 
         // Create Admin
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-prog-id-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-prog-id-api-test@example.com', name: 'Admin', isSysadmin: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         adminId = admin.id;
 
         // Create Lead
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-prog-id-api-test@example.com', name: 'Lead', household: { create: { name: "Test HH" } } }
+            data: { email: 'lead-prog-id-api-test@example.com', name: 'Lead', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         leadId = lead.id;
 
         // Create Common User (no membership)
         const commonUser = await fixtureClient.person.create({
-            data: { email: 'common-prog-id-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
+            data: { email: 'common-prog-id-api-test@example.com', name: 'Common', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         commonId = commonUser.id;
 
@@ -105,6 +106,7 @@ describe('Individual Program API Integration Tests', () => {
             data: {
                 email: 'member-prog-id-api-test@example.com',
                 name: 'Member',
+                isHouseholdLead: true,
                 household: {
                     create: {
                         name: "Test HH",
@@ -138,10 +140,22 @@ describe('Individual Program API Integration Tests', () => {
         });
         publicMemberOnlyProgramId = publicMemberOnlyProgram.id;
 
+        // The enrolled kid's parent, the household's lead, so the roster's parent
+        // band has something to deliver.
+        const parent = await fixtureClient.person.create({
+            data: {
+                email: PARENT_EMAIL,
+                name: PARENT_NAME,
+                phone: PARENT_PHONE,
+                isHouseholdLead: true,
+                household: { create: { name: "Test HH" } },
+            }
+        });
+        parentId = parent.id;
         // Enroll a participant with a recognizable name into the public program so
         // the leak tests have a roster identity to look for.
         const enrolled = await fixtureClient.person.create({
-            data: { email: 'enrolled-prog-id-api-test@example.com', name: ENROLLED_NAME, household: { create: { name: "Test HH" } } },
+            data: { email: 'enrolled-prog-id-api-test@example.com', name: ENROLLED_NAME, householdId: parent.householdId },
             select: { id: true, householdId: true }
         });
         enrolledId = enrolled.id;
@@ -149,18 +163,6 @@ describe('Individual Program API Integration Tests', () => {
             data: { programId: publicProgramId, personId: enrolledId, status: 'ACTIVE' }
         });
 
-        // The enrolled kid's parent — a lead of the same household, so the roster's
-        // parent band has something to deliver.
-        const parent = await fixtureClient.person.create({
-            data: {
-                email: PARENT_EMAIL,
-                name: PARENT_NAME,
-                phone: PARENT_PHONE,
-                isHouseholdLead: true,
-                householdId: enrolled.householdId,
-            }
-        });
-        parentId = parent.id;
         // A second member of the same household who is NOT a lead — the roster must
         // not list them as a parent.
         const sibling = await fixtureClient.person.create({
@@ -203,7 +205,7 @@ describe('Individual Program API Integration Tests', () => {
         });
         
         await prisma.person.deleteMany({
-            where: { id: { in: existingUserIds } }
+            where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
         });
     });
 
@@ -643,6 +645,7 @@ describe('Individual Program API Integration Tests', () => {
                     data: {
                         email: 'paid-pending-prog-id-api-test@example.com',
                         name: 'Paid Pending',
+                        isHouseholdLead: true,
                         household: {
                             create: {
                                 name: 'Test HH',
@@ -866,7 +869,7 @@ describe('Individual Program API Integration Tests', () => {
 
         beforeAll(async () => {
             const newLead = await fixtureClient.person.create({
-                data: { email: 'newlead-prog-id-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
+                data: { email: 'newlead-prog-id-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
             });
             newLeadId = newLead.id;
 
@@ -1459,7 +1462,7 @@ describe('Individual Program API Integration Tests', () => {
                 },
             });
             const people = await Promise.all(['active', 'held', 'unpaid'].map((k) => fixtureClient.person.create({
-                data: { name: `Reopen ${k}`, email: `reopen-${k}-${ended.id}@example.com`, household: { create: { name: 'Reopen HH' } } },
+                data: { name: `Reopen ${k}`, email: `reopen-${k}-${ended.id}@example.com`, isHouseholdLead: true, household: { create: { name: 'Reopen HH' } } },
             })));
             await fixtureClient.programParticipant.createMany({
                 data: [

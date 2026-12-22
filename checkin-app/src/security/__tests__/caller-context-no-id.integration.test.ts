@@ -52,7 +52,7 @@ describe('buildCallerContext with a session lacking a numeric id', () => {
 
     beforeAll(async () => {
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: 'Lead', household: { create: { name: TAG } } },
+            data: { email: `lead-${TAG}@example.com`, name: 'Lead', isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         leadId = lead.id;
         const program = await prisma.program.create({

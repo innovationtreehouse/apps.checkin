@@ -41,7 +41,7 @@ describe('Enroll into a CLOSED program is rejected', () => {
         await cleanup();
         const user = await fixtureClient.person.create({ data: { email: `user-${TAG}@example.com`, name: 'Self Enroller', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } } });
         userId = user.id;
-        leaderId = (await fixtureClient.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'Leader', household: { create: { name: "Leader HH" } } } })).id;
+        leaderId = (await fixtureClient.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'Leader', isHouseholdLead: true, household: { create: { name: "Leader HH" } } } })).id;
         const program = await prisma.program.create({
             data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Closed ${TAG}`), phase: 'RUNNING', enrollmentStatus: 'CLOSED', orgMemberPriceCents: null, nonOrgMemberPriceCents: null },
         });

@@ -71,7 +71,7 @@ describe('GET /api/membership-audit/turning-18', () => {
 
         const household = await prisma.household.create({ data: { name: `${TAG} household` } });
         householdId = household.id;
-        const leader = await fixtureClient.person.create({ data: { name: `${TAG} leader`, dateOfBirth: new Date('1980-01-01'), household: { create: { name: `${TAG} leader household` } } } });
+        const leader = await fixtureClient.person.create({ data: { name: `${TAG} leader`, dateOfBirth: new Date('1980-01-01'), isHouseholdLead: true, household: { create: { name: `${TAG} leader household` } } } });
         const program = await prisma.program.create({ data: { leadMentorId: leader.id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`${TAG} program`), phase: 'RUNNING' } });
         programId = program.id;
 

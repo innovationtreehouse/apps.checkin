@@ -92,7 +92,7 @@ describe('Multi-select household enrollment (integration)', () => {
         });
 
         programLeadId = (await fixtureClient.person.create({
-            data: { email: `programlead-${TAG}@example.com`, name: 'Program Lead', household: { create: { name: 'Program Lead HH' } } }
+            data: { email: `programlead-${TAG}@example.com`, name: 'Program Lead', isHouseholdLead: true, household: { create: { name: 'Program Lead HH' } } }
         })).id;
         const free = await prisma.program.create({
             data: { leadMentorId: programLeadId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Household Enroll Test Free'), phase: 'RUNNING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), orgMemberPriceCents: null, nonOrgMemberPriceCents: null }

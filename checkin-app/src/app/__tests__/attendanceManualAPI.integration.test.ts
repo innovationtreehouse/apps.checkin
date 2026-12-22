@@ -42,7 +42,7 @@ describe('Manual Attendance API Integration Tests', () => {
 
         // Setup mock database records
         const user = await fixtureClient.person.create({
-            data: { email: 'user-manual-attendance-test@example.com', name: 'User Manual Attendance Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'user-manual-attendance-test@example.com', name: 'User Manual Attendance Test', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
         testHouseholdId = user.householdId;
@@ -239,7 +239,7 @@ describe('Manual Attendance API closed entry into an empty building', () => {
         await prisma.person.deleteMany({ where: { id: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: leaked.map(p => p.householdId) } } });
 
-        const nk = await fixtureClient.person.create({ data: { email: `nk-${TAG}@example.com`, name: 'Guard NK', household: { create: { name: "Test HH" } } } });
+        const nk = await fixtureClient.person.create({ data: { email: `nk-${TAG}@example.com`, name: 'Guard NK', isHouseholdLead: true, household: { create: { name: "Test HH" } } } });
         nkId = nk.id;
         householdId = nk.householdId;
     });
@@ -300,7 +300,7 @@ describe('Manual Attendance API — household-lead insert for a member', () => {
         });
         childId = child.id;
         const outsider = await fixtureClient.person.create({
-            data: { email: `outsider-${TAG}@example.com`, name: 'Other HH', household: { create: { name: 'Other HH' } } },
+            data: { email: `outsider-${TAG}@example.com`, name: 'Other HH', isHouseholdLead: true, household: { create: { name: 'Other HH' } } },
         });
         outsiderId = outsider.id;
         householdIds = [lead.householdId!, outsider.householdId!];

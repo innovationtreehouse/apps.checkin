@@ -108,7 +108,7 @@ describe('compliance report — person BG buckets', () => {
         });
 
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, household: { create: { name: `${TAG} board` } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `${TAG} board` } } },
         });
         boardId = board.id;
 

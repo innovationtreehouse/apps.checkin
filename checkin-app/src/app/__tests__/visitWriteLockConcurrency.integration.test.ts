@@ -99,11 +99,11 @@ describe('visit-write advisory locks', () => {
         await prisma.household.deleteMany({ where: { id: { in: leaked.map(p => p.householdId) } } });
 
         const admin = await fixtureClient.person.create({
-            data: { name: 'Lock Admin', email: `admin-${TAG}@example.com`, isSysadmin: true, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Lock Admin', email: `admin-${TAG}@example.com`, isSysadmin: true, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         adminId = admin.id;
         const subject = await fixtureClient.person.create({
-            data: { name: 'Lock Subject', email: `subject-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Lock Subject', email: `subject-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         subjectId = subject.id;
         householdIds = [admin.householdId, subject.householdId];

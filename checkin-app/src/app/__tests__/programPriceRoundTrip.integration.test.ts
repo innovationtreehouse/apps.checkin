@@ -67,12 +67,12 @@ describe('Program price round-trip (dollars -> cents) Integration Tests', () => 
         await prisma.person.deleteMany({ where: { id: { in: existingUserIds } } });
 
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-price-roundtrip-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
+            data: { email: 'admin-price-roundtrip-test@example.com', name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
 
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-price-roundtrip-test@example.com', name: 'Lead', isDeclaredAdult: true, household: { create: { name: "Test HH" } } },
+            data: { email: 'lead-price-roundtrip-test@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         leadId = lead.id;
     });

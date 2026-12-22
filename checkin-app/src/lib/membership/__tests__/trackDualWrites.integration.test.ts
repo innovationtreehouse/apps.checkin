@@ -51,7 +51,7 @@ async function setCheckPolicy() {
 async function outsider(label: string, flags: { isBackgroundCheckReviewer?: boolean; isBoardMember?: boolean }) {
     const n = seq++;
     const p = await fixtureClient.person.create({
-        data: { email: `${label}-${n}-${TAG}@example.com`, name: label, ...flags, roles: roleRows(flags), household: { create: { name: `${label} ${n} ${TAG}` } } },
+        data: { email: `${label}-${n}-${TAG}@example.com`, name: label, ...flags, roles: roleRows(flags), isHouseholdLead: true, household: { create: { name: `${label} ${n} ${TAG}` } } },
     });
     return p.id;
 }

@@ -37,7 +37,7 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
 
     beforeAll(async () => {
         const person = await fixtureClient.person.create({
-            data: { name: 'Redelivery Self', email: `self-${TAG}@example.com`, household: { create: { name: 'HH' } } },
+            data: { name: 'Redelivery Self', email: `self-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'HH' } } },
         });
         personId = person.id;
         // Single-pool (shopifyVariantId present).

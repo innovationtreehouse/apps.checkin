@@ -54,10 +54,9 @@ describe("Emergency Contacts API — removal prohibition", () => {
     beforeAll(async () => {
         await wipe();
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: "Lead Person", household: { create: { name: `HH ${TAG}` } } },
+            data: { email: `lead-${TAG}@example.com`, name: "Lead Person", isHouseholdLead: true, household: { create: { name: `HH ${TAG}` } } },
         });
         leadId = lead.id;
-        await prisma.person.update({ where: { id: leadId }, data: { isHouseholdLead: true } });
     });
 
     afterAll(async () => {
@@ -112,9 +111,8 @@ describe("Emergency Contacts API — removal prohibition", () => {
     async function makeHouseholdWithLead(label: string) {
         const hh = await prisma.household.create({ data: { name: `HH ${label} ${TAG}` } });
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${label}-${TAG}@example.com`, name: `Lead ${label}`, householdId: hh.id },
+            data: { email: `lead-${label}-${TAG}@example.com`, name: `Lead ${label}`, isHouseholdLead: true, householdId: hh.id },
         });
-        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         return { hhId: hh.id, leadId: lead.id };
     }
 

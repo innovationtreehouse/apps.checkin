@@ -58,10 +58,10 @@ describe('program name is unique per membership year', () => {
     beforeAll(async () => {
         restoreBoundary = await setMembershipYearBoundary();
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isDeclaredAdult: true, household: { create: { name: TAG } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, household: { create: { name: TAG } } },
+            data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         boardId = board.id;
         leadId = lead.id;

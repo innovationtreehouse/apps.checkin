@@ -69,7 +69,7 @@ describe('compliance report: positionHolders', () => {
             update: { bgRecheckMonths: RECHECK_MONTHS, orgMembershipYearBoundary: BOUNDARY },
         });
         householdId = (await prisma.household.create({ data: { name: `${TAG} household` } })).id;
-        boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, household: { create: { name: `${TAG} board` } } } })).id;
+        boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board Actor', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `${TAG} board` } } } })).id;
 
         const startAt = new Date(Date.now() - 30 * DAY);
         const endAt = new Date(Date.now() + 365 * DAY);
