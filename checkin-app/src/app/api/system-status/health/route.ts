@@ -19,7 +19,7 @@ export const GET = withAuth(
     async () => {
         try {
             const thirtyDaysAgo = new Date();
-            thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+            thirtyDaysAgo.setUTCDate(thirtyDaysAgo.getUTCDate() - 30);
 
             const timeZone = await resolveDisplayTimezone();
             // "timestamp" is a naive UTC timestamp: read it as UTC, then take its day in the org's zone.

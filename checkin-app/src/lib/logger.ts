@@ -30,7 +30,7 @@ export async function logBackendError(error: unknown, route?: string, context?: 
 
         // 2. Enforce 30-day TTL: Delete logs older than 30 days
         const thirtyDaysAgo = new Date();
-        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+        thirtyDaysAgo.setUTCDate(thirtyDaysAgo.getUTCDate() - 30);
 
         await prisma.errorLog.deleteMany({
             where: {
@@ -55,7 +55,7 @@ export const EMAIL_FAILURE_SOURCES = ["email", "post-event-email"] as const;
  */
 export async function purgeOldIntegrationErrors(now = new Date()): Promise<void> {
     const ninetyDaysAgo = new Date(now);
-    ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
+    ninetyDaysAgo.setUTCDate(ninetyDaysAgo.getUTCDate() - 90);
     await prisma.integrationErrorLog.deleteMany({
         where: {
             timestamp: { lt: ninetyDaysAgo },
