@@ -1,6 +1,8 @@
 /** @jest-environment node */
+import type { DbClient } from "@/lib/db-client";
 import { bgStatus } from "@/lib/membership/bgStatus";
 import { checkStanding } from "@/lib/membership/checkStanding";
+import { positionCheckThreshold } from "@/lib/membership/positionCheck";
 import { bgFreshThreshold, bgThresholdForYear, bgValidUntilBoundary } from "@/lib/membership/renewal";
 import { membershipYearOf, membershipYearStart } from "@/lib/programYear";
 import { isSupervisingAdult } from "@/lib/supervision";
@@ -16,6 +18,11 @@ const countsAtCheckIn = (check: Date | null, settings: Settings, today: Date) =>
 
 const countsForMembership = (check: Date | null, { orgMembershipYearBoundary: boundary, bgRecheckMonths }: Settings, today: Date) =>
     checkStanding(check, [], bgThresholdForYear(boundary, bgRecheckMonths, boundary && membershipYearOf(boundary, today))) === "CLEARED";
+
+const passesPositionGate = async (check: Date, settings: Settings, today: Date) => {
+    const db = { boardSettings: { findUnique: async () => settings } } as unknown as DbClient;
+    return checkStanding(check, [], await positionCheckThreshold(db, today)) === "CLEARED";
+};
 
 describe("the days a background check counts", () => {
     const settings = { orgMembershipYearBoundary: new Date("2000-09-01"), bgRecheckMonths: 12 };
@@ -34,6 +41,20 @@ describe("the days a background check counts", () => {
         expect(countsAtCheckIn(check, settings, new Date("2026-08-31"))).toBe(true);
         expect(countsAtCheckIn(check, settings, new Date("2026-09-01"))).toBe(false);
         expect(countsForMembership(check, settings, new Date("2026-09-01"))).toBe(false);
+    });
+
+    it.each([
+        // The renewal window opens on July 1, two months before the boundary.
+        ["2025-08-31", "2026-06-30", true, true],
+        ["2025-08-31", "2026-07-01", true, false],
+        ["2025-08-31", "2026-08-31", true, false],
+        ["2025-08-31", "2026-09-01", false, false],
+        ["2025-09-01", "2026-07-01", true, true],
+        ["2025-09-01", "2026-09-01", true, true],
+        ["2025-09-01", "2027-06-30", true, true],
+    ])("check-in reads the year in progress and the position gate the live year: a check dated %s on %s", async (check, today, checkIn, gate) => {
+        expect(countsAtCheckIn(new Date(check), settings, new Date(today))).toBe(checkIn);
+        expect(await passesPositionGate(new Date(check), settings, new Date(today))).toBe(gate);
     });
 
     it.each([1, 6, 12, 24, 27, 29, 36])("are the same at check-in, for membership and up to the shown date, at %i months", (months) => {

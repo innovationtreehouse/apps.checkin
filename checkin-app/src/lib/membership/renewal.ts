@@ -66,6 +66,8 @@ type BgSettings = { orgMembershipYearBoundary: Date | null; bgRecheckMonths: num
  * Whether a background check counts on `day`, an org calendar day: it is valid at the start
  * of the membership year `day` falls in, and then counts for that whole year. False when
  * there's no check on file, the recheck policy isn't set, or no boundary is configured.
+ * A gate on taking on a position reads the live year instead, so inside the renewal window
+ * it already asks for a check valid for the coming year.
  */
 export function bgCheckCountsOn(lastBackgroundCheck: Date | null, settings: BgSettings, day: Date): boolean {
     const boundary = settings.orgMembershipYearBoundary;
