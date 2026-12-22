@@ -989,11 +989,12 @@ describe("ProgramDetailsPage", () => {
   });
 
   it("shows past-confirmed and future events distinctly, and can schedule a new session", async () => {
+    const futureStart = Date.now() + 7 * 86400000;
     const eventsProgram = {
       ...programData,
       events: [
         { id: 301, name: "Old Confirmed", startAt: "2026-01-01T18:00:00.000Z", endAt: "2026-01-01T20:00:00.000Z", attendanceConfirmedAt: "2026-01-02T00:00:00.000Z" },
-        { id: 302, name: "Future Session", startAt: "2027-01-01T18:00:00.000Z", endAt: "2027-01-01T20:00:00.000Z", attendanceConfirmedAt: null },
+        { id: 302, name: "Future Session", startAt: new Date(futureStart).toISOString(), endAt: new Date(futureStart + 2 * 3600000).toISOString(), attendanceConfirmedAt: null },
       ],
     };
     setSession({ id: 1, isSysadmin: true });
