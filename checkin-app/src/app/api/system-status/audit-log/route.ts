@@ -12,7 +12,8 @@ import type { Prisma } from "@/generated/prisma/client";
 import { apiError } from "@/lib/api-response";
 import { withoutIntakeNoteKeys } from "@/lib/household/intakeNotes";
 import { personNamesById } from "@/lib/person/archivedPeople";
-import { parseDayAt } from "@/lib/time";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
+import { dayFilterBound } from "@/lib/time";
 
 const PAGE_SIZE = 50;
 const ACTIONS = ["CREATE", "EDIT", "DELETE", "BECOME_ADMIN"] as const;
@@ -53,15 +54,15 @@ export const GET = withAuth(
                 where.OR = [{ affectedEntityId: entityId }, { secondaryAffectedEntity: entityId }];
             }
 
-            // from/to are yyyy-mm-dd. Inclusive day range, parsed in server TZ.
-            // ponytail: server-local day boundaries; revisit if multi-TZ forensics matter.
+            // from/to are yyyy-mm-dd, an inclusive range of the organization's days.
             const from = sp.get("from");
             const to = sp.get("to");
-            const fromDay = from ? parseDayAt(from, "00:00:00.000") : undefined;
-            const toDay = to ? parseDayAt(to, "23:59:59.999") : undefined;
+            const timeZone = await resolveDisplayTimezone();
+            const fromDay = from ? dayFilterBound(from, "from", timeZone) : undefined;
+            const toDay = to ? dayFilterBound(to, "to", timeZone) : undefined;
             if (fromDay === null) return apiError("Invalid from date.", 400);
             if (toDay === null) return apiError("Invalid to date.", 400);
-            if (fromDay || toDay) where.timestamp = { gte: fromDay, lte: toDay };
+            if (fromDay || toDay) where.timestamp = { gte: fromDay, lt: toDay };
 
             const [total, rows, tableRows, actorIdRows, systemRows] = await Promise.all([
                 prisma.auditLog.count({ where }),
