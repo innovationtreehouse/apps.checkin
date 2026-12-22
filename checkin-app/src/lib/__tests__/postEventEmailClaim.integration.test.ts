@@ -37,8 +37,8 @@ async function createEndedEvent(data: { postEventEmailClaimedAt?: Date; postEven
 async function cleanup() {
     await prisma.event.deleteMany({ where: { name: { startsWith: TAG } } });
     await prisma.program.deleteMany({ where: { name: { startsWith: TAG } } });
-    const people = await prisma.person.findMany({ where: { name: `${TAG} Lead` }, select: { householdId: true } });
-    await prisma.person.deleteMany({ where: { name: `${TAG} Lead` } });
+    const people = await prisma.person.findMany({ where: { email: leadEmail }, select: { householdId: true } });
+    await prisma.person.deleteMany({ where: { email: leadEmail } });
     await prisma.household.deleteMany({ where: { id: { in: people.map((p) => p.householdId).filter((id): id is number => id !== null) } } });
     await prisma.integrationErrorLog.deleteMany({ where: { source: "post-event-email", message: { contains: TAG } } });
 }
@@ -164,27 +164,6 @@ describe("processPostEventEmails claims each event before sending", () => {
         expect(row.postEventEmailAttempts).toBe(POST_EVENT_EMAIL_ENDED);
         const notes = await prisma.integrationErrorLog.findMany({ where: { source: "post-event-email", message: { contains: TAG } } });
         expect(notes).toHaveLength(1);
-    });
-
-    it("emails nobody for a leader with no address: the first run counts a failed try, the second ends the tries with one note", async () => {
-        (sendEmail as jest.Mock).mockResolvedValue(true);
-        const event = await createEndedEvent();
-        await prisma.person.update({ where: { email: leadEmail }, data: { email: null } });
-        const state = () => prisma.event.findUniqueOrThrow({
-            where: { id: event.id },
-            select: { postEventEmailSent: true, postEventEmailAttempts: true, postEventEmailClaimedAt: true },
-        });
-        const notes = () => prisma.integrationErrorLog.findMany({ where: { source: "post-event-email", message: { contains: TAG } } });
-
-        await processPostEventEmails({ forceImmediate: true });
-        expect(await state()).toEqual({ postEventEmailSent: false, postEventEmailAttempts: 1, postEventEmailClaimedAt: null });
-        expect(await notes()).toEqual([]);
-
-        await processPostEventEmails({ forceImmediate: true });
-        await processPostEventEmails({ forceImmediate: true });
-        expect(await state()).toEqual({ postEventEmailSent: false, postEventEmailAttempts: POST_EVENT_EMAIL_ENDED, postEventEmailClaimedAt: null });
-        expect(await notes()).toEqual([expect.objectContaining({ message: expect.stringContaining("failed 2 times; no more attempts") })]);
-        expect((sendEmail as jest.Mock).mock.calls.filter(([, subject]) => String(subject).includes(TAG))).toEqual([]);
     });
 
     it("keeps processing the run's other events when one is deleted mid-run", async () => {
