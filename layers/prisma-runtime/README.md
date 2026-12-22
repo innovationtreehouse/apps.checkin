@@ -19,14 +19,14 @@ external:
 The runtime lives once in this layer instead of being copied into each function zip.
 The *generated client* is per schema and stays in each function bundle.
 
-## Runtime: nodejs22.x + CJS handler (not negotiable)
+## Runtime: nodejs24.x + CJS handler (not negotiable)
 
 Lambda exposes a layer **only via `NODE_PATH`**, and Node's **ESM loader ignores
 `NODE_PATH`** — so the function bundle is emitted as **CommonJS** (`dist/handler.js`,
 handler ref `handler.handler`) whose `require()` *does* honour `NODE_PATH`. The
 externalized WASM query compiler is shipped as `.mjs`, so that `require()` is a
 require-of-ESM — unflagged only from **Node 22**. Deploy these functions on
-**`nodejs22.x`**; `nodejs20.x` throws `ERR_REQUIRE_ESM` at cold start.
+**`nodejs24.x`**; `nodejs20.x` throws `ERR_REQUIRE_ESM` at cold start.
 
 ## Contents are pure JS + WASM
 

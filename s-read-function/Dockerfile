@@ -17,10 +17,10 @@
 # (CMD, not ENTRYPOINT, on purpose: ECS containerOverrides replace the command wholesale,
 # and the migrate task-def's command — plus the shell that expands SYNC_MODE — would be
 # mangled by an ENTRYPOINT prefix.)
-FROM public.ecr.aws/docker/library/node:22-slim
+FROM public.ecr.aws/docker/library/node:24-slim
 WORKDIR /app
 
-# Prisma's migrate engine links libssl, which node:22-slim doesn't ship — without it
+# Prisma's migrate engine links libssl, which node:24-slim doesn't ship — without it
 # prisma falls back to a guessed openssl version with a "may not work" warning.
 RUN apt-get update -y && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 
