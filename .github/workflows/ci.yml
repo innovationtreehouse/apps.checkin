@@ -112,6 +112,13 @@ jobs:
           node scripts/test-check-env-literals.mjs
           node scripts/check-env-literals.mjs
 
+      # Here and not in package-tests, which skips a PR that changes only
+      # checkin-app/src. Reads source text, so it needs no install.
+      - name: Library boundary check
+        run: |
+          npm run check:library-boundaries
+          bash scripts/test-check-library-boundaries.sh
+
       # Under pipefail, piping into `grep -q` fails when grep exits early and the
       # producer takes SIGPIPE, so a match reads as no match. Use a here-string.
       - name: Check for piped grep -q
@@ -193,12 +200,10 @@ jobs:
           # from re-running the package's own vitest suite. Root package.json /
           # package-lock.json is included: a shared dep bump (vitest, prisma,
           # testcontainers) can break these suites without touching a workspace.
-          # The library boundary check also reads its own script and checkin's
-          # schema (a new checkin model can collide with a library's). Package
-          # lint reads the root eslint.config.mjs; its plugins resolve through
+          # Package lint reads the root eslint.config.mjs; its plugins resolve through
           # package-lock.json, already listed. Every package and function
           # tsconfig extends the root tsconfig.base.json.
-          if grep -qE '^(packages/|[^/]+-function/|package(-lock)?\.json$|eslint\.config\.mjs$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$|\.github/actions/ecr-public-login/|scripts/(test-)?check-library-boundaries\.(mjs|sh)$|scripts/check-prisma-layer-versions\.mjs$|scripts/vitest-junit-reporter\.mjs$|layers/prisma-runtime/nodejs/package(-lock)?\.json$|checkin-app/prisma/schema\.prisma$)' <<<"$changed"; then
+          if grep -qE '^(packages/|[^/]+-function/|package(-lock)?\.json$|eslint\.config\.mjs$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$|\.github/actions/ecr-public-login/|scripts/check-prisma-layer-versions\.mjs$|scripts/vitest-junit-reporter\.mjs$|layers/prisma-runtime/nodejs/package(-lock)?\.json$)' <<<"$changed"; then
             echo "A package/function workspace (or this workflow) changed — running the Vitest tier."
             echo "packages=true" >> "$GITHUB_OUTPUT"
           else
@@ -816,12 +821,6 @@ jobs:
       - name: Lint packages
         if: needs.changes.outputs.packages == 'true'
         run: npm run lint:packages
-
-      - name: Library boundary check
-        if: needs.changes.outputs.packages == 'true'
-        run: |
-          npm run check:library-boundaries
-          bash scripts/test-check-library-boundaries.sh
 
       # The functions' tests load the root tree's Prisma runtime; Lambda loads the layer's.
       - name: Prisma layer versions match the root tree
