@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
-import { addDays, parseISO, isBefore, isEqual, getDay, setHours, setMinutes } from 'date-fns';
+import { parseISO, isBefore, isEqual } from 'date-fns';
 import { fromZonedTime } from 'date-fns-tz';
 import { getAppSettings } from "@/lib/appSettings";
 import { apiError } from "@/lib/api-response";
@@ -62,8 +62,8 @@ export const POST = withAuth({}, async (req, auth) => {
         // Parse baseline dates
         const baseDateString = startDate.includes("T") ? startDate.split("T")[0] : startDate; // YYYY-MM-DD
 
-        // Use fromZonedTime so that "15:00" maps to the org timezone precisely rather than rolling to UTC
-        let currentIterDate = parseISO(baseDateString);
+        // Days are held at UTC midnight, so the server's own zone never enters the arithmetic.
+        let currentIterDate = parseISO(`${baseDateString}T00:00:00Z`);
 
         const [startHr, startMin] = startTime.split(':').map(Number);
         const [endHr, endMin] = endTime.split(':').map(Number);
@@ -78,16 +78,18 @@ export const POST = withAuth({}, async (req, auth) => {
             return apiError("Event end time must be after start time", 400);
         }
 
+        // The instant a wall-clock time on a day (UTC midnight) falls at in the org timezone.
+        const instantAt = (day: Date, hours: number, minutes: number) => {
+            const wallClock = new Date(day.getTime() + (hours * 60 + minutes) * 60_000);
+            return fromZonedTime(wallClock.toISOString().slice(0, -1), timezone);
+        };
+
         const eventsToCreate: NewEvent[] = [];
 
         if (!recurrence || !recurrence.daysOfWeek || recurrence.daysOfWeek.length === 0 || !recurrence.until) {
             // Single event
-            // Create naive local date then cast it as the org timezone so node uses that offset before converting to UTC.
-            const startLocal = setMinutes(setHours(currentIterDate, startHr), startMin);
-            const endLocal = setMinutes(setHours(currentIterDate, endHr), endMin);
-
-            const startD = fromZonedTime(startLocal, timezone);
-            const endD = fromZonedTime(endLocal, timezone);
+            const startD = instantAt(currentIterDate, startHr, startMin);
+            const endD = instantAt(currentIterDate, endHr, endMin);
 
             eventsToCreate.push({
                 name,
@@ -98,20 +100,17 @@ export const POST = withAuth({}, async (req, auth) => {
             });
         } else {
             // Recurring events
-            const untilDate = parseISO(recurrence.until.includes("T") ? recurrence.until.split("T")[0] : recurrence.until);
+            const untilDate = parseISO(`${recurrence.until.split("T")[0]}T00:00:00Z`);
             // Limit recurrence to 365 days maximum to prevent infinite loop errors
             let loopGuard = 0;
             const recurringGroupId = crypto.randomUUID();
 
             while ((isBefore(currentIterDate, untilDate) || isEqual(currentIterDate, untilDate)) && loopGuard < 365) {
-                const dayOfWeek = getDay(currentIterDate); // 0 = Sun, 1 = Mon ...
+                const dayOfWeek = currentIterDate.getUTCDay(); // 0 = Sun, 1 = Mon ...
 
                 if (recurrence.daysOfWeek.includes(dayOfWeek)) {
-                    const startLocal = setMinutes(setHours(currentIterDate, startHr), startMin);
-                    const endLocal = setMinutes(setHours(currentIterDate, endHr), endMin);
-
-                    const startD = fromZonedTime(startLocal, timezone);
-                    const endD = fromZonedTime(endLocal, timezone);
+                    const startD = instantAt(currentIterDate, startHr, startMin);
+                    const endD = instantAt(currentIterDate, endHr, endMin);
 
                     eventsToCreate.push({
                         name,
@@ -123,7 +122,7 @@ export const POST = withAuth({}, async (req, auth) => {
                     });
                 }
 
-                currentIterDate = addDays(currentIterDate, 1);
+                currentIterDate = new Date(currentIterDate.getTime() + 24 * 60 * 60_000);
                 loopGuard++;
             }
         }
