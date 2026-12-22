@@ -16,6 +16,17 @@ describe("bgFreshThreshold", () => {
     it("subtracts recheckMonths from the boundary", () => {
         expect(bgFreshThreshold(BOUNDARY, 12).toISOString()).toBe("2025-09-01T00:00:00.000Z");
     });
+
+    it("uses the last day of a target month too short for the boundary's day", () => {
+        expect(bgFreshThreshold(new Date("2027-05-31"), 27)).toEqual(new Date("2025-02-28"));
+        expect(bgFreshThreshold(new Date("2026-05-31"), 27)).toEqual(new Date("2024-02-29"));
+    });
+
+    it.each([27, 29])("never moves back from one day to the next over two years at %i months", (months) => {
+        const start = Date.UTC(2026, 0, 1);
+        const cutoffs = Array.from({ length: 731 }, (_, i) => bgFreshThreshold(new Date(start + i * 86_400_000), months).getTime());
+        expect(cutoffs).toEqual([...cutoffs].sort((a, b) => a - b));
+    });
 });
 
 describe("personBgVerdict age gate (inclusive boundary)", () => {

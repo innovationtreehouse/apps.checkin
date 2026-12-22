@@ -41,12 +41,13 @@ import { type AgeFacts, ageBand } from "@/lib/programAge";
 export type PersonBgVerdict = "NEEDED" | "FRESH" | "MINOR" | "DOB_MISSING";
 
 /**
- * Freshness cutoff: boundary minus recheckMonths. Mirrors monthsBefore() in
- * renewal.ts (UTC month math) so per-person freshness matches the household's check standing.
+ * Freshness cutoff: boundary minus recheckMonths, in UTC. A target month too short for
+ * the boundary's day gives its last day, so a later boundary never has an earlier cutoff.
  */
 export function bgFreshThreshold(boundary: Date, recheckMonths: number): Date {
     const d = new Date(boundary);
     d.setUTCMonth(d.getUTCMonth() - recheckMonths);
+    if (d.getUTCDate() !== boundary.getUTCDate()) d.setUTCDate(0);
     return d;
 }
 
