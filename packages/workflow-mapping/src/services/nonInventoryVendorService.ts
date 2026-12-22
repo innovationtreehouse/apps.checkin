@@ -1,6 +1,6 @@
 import { httpError } from "@checkin/component-kit";
 import { db, isUniqueConstraintError } from "../db";
-import { EDITABLE_RECEIPT_WHERE } from "../db/schema";
+import { EDITABLE_RECEIPT_WHERE, type ReceivedReceipt } from "../db/schema";
 import { insertAuditEvent } from "../lib/audit";
 import { tryAutoProceedApply } from "../lib/auto-proceed";
 import { parseStoredReceipt } from "../lib/parse-receipt";
@@ -23,7 +23,7 @@ export async function isNonInventoryVendor(orgId: string, vendorName: string | n
 }
 
 /** Marks every line of one editable receipt non-inventory, then sends the receipt on. */
-async function markReceiptLines(receipt: { id: number; orgId: string; state: string; receiptJson: string }, actor: Actor): Promise<void> {
+async function markReceiptLines(receipt: Pick<ReceivedReceipt, "id" | "orgId" | "state" | "receiptJson">, actor: Actor): Promise<void> {
   const lines = await db.receivedReceiptLineStatus.findMany({
     where: { receivedReceiptId: receipt.id, recognitionStatus: { not: "non_inventory" } },
     select: { id: true },

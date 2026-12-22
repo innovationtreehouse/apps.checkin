@@ -80,7 +80,7 @@ export async function ingestReceipt(input: z.input<typeof CompletedReceiptSchema
   const orgId = await getOrgId();
 
   const existing = await db.receivedReceipt.findUnique({ where: { receiptId: receipt.receiptId } });
-  if (existing) return { id: existing.id, state: existing.state as ReceivedReceiptState, created: false };
+  if (existing) return { id: existing.id, state: existing.state, created: false };
 
   // A listed vendor's receipt is never inventory: no catalog lookup, every line non-inventory.
   const nonInventory = await isNonInventoryVendor(orgId, receipt.vendorName);
@@ -140,7 +140,7 @@ export async function ingestReceipt(input: z.input<typeof CompletedReceiptSchema
     if (!isUniqueConstraintError(err)) throw err;
     const winner = await db.receivedReceipt.findUnique({ where: { receiptId: receipt.receiptId } });
     if (!winner) throw err;
-    return { id: winner.id, state: winner.state as ReceivedReceiptState, created: false };
+    return { id: winner.id, state: winner.state, created: false };
   }
 
   if (initialState === "applying") {

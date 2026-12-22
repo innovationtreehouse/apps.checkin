@@ -1,4 +1,4 @@
-/** The received-receipt machine on the lifecycle engine, against Postgres: its scope, its audit row, and the retry that moves nothing. */
+/** The received-receipt machine on the lifecycle engine, against Postgres: its scope, its audit row, its column's enum, and the retry that moves nothing. */
 import { apply } from "@checkin/lifecycle";
 import { beforeEach, expect, it } from "vitest";
 import { db } from "../../db";
@@ -37,6 +37,13 @@ describeDb("received-receipt machine on the engine", () => {
   it("refuses a move the machine has no edge for", async () => {
     const { id } = await makeReceipt({ state: "resolved" });
     expect(await apply(db, receivedReceiptMachine, { id, orgId: TEST_ORG_ID }, "retry", { actor: ACTOR, record: "none" })).toEqual({ applied: false, at: "resolved" });
+  });
+});
+
+describeDb("the state column's enum", () => {
+  it("holds exactly the machine's states", async () => {
+    const [{ states }] = await db.$queryRaw<{ states: string[] }[]>`SELECT enum_range(NULL::"ReceivedReceiptState")::text[] AS states`;
+    expect(states).toEqual([...receivedReceiptMachine.states]);
   });
 });
 

@@ -55,7 +55,7 @@ model ReceivedReceipt {
   /// @sensitivity:internal
   receiptId       String   @unique @map("receipt_id")
   /// @sensitivity:public
-  state           String   @default("pending_review")
+  state           ReceivedReceiptState @default(pending_review)
   /// @sensitivity:personal
   /// @financeMark
   receiptJson     String   @map("receipt_json")
@@ -95,6 +95,14 @@ model ReceivedReceipt {
   lineStatuses ReceivedReceiptLineStatus[]
 
   @@map("received_receipts")
+}
+
+enum ReceivedReceiptState {
+  pending_review
+  applying
+  apply_failed
+  resolved
+  closed_by_hand
 }
 
 model ReceivedReceiptLineStatus {

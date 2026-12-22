@@ -7,7 +7,7 @@
  */
 import type * as lifecycle from "@checkin/lifecycle";
 import type { Equal, Expect } from "@checkin/lifecycle";
-import type { Prisma } from "../generated/prisma/client";
+import type { $Enums, Prisma } from "../generated/prisma/client";
 import type { Tx } from "../db";
 import { receivedReceiptStateEnum, type ReceivedReceiptState, type WorkflowAuditEventType } from "../db/schema";
 import { insertAuditEvent } from "../lib/audit";
@@ -57,7 +57,7 @@ export const receivedReceiptMachine: lifecycle.Machine<ReceivedReceiptEngine, "R
   audit: writeMoveAudit,
 };
 
-export type _StatesAreTheSharedType = Expect<Equal<(typeof declaration.states)[number], ReceivedReceiptState>>;
+export type _StatesAreTheEnum = Expect<Equal<(typeof declaration.states)[number], $Enums.ReceivedReceiptState>>;
 
 /** The final states: a receipt never leaves them. */
 export const FINAL_STATES = ["resolved", "closed_by_hand"] as const satisfies readonly ReceivedReceiptState[];

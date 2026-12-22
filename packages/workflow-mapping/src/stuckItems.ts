@@ -1,5 +1,6 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { db } from "./db";
+import type { Prisma } from "./generated/prisma/client";
 import { MATCHING_PENDING_REASON, type MatchingPendingReason } from "./db/schema";
 import { executePushAndSettle } from "./lib/apply-receipt";
 import { getOrgId, requireActor } from "./runtime";
@@ -12,7 +13,7 @@ const CATALOG_EVENT = "catalog event";
 const FAILED_AGAIN = "The retry failed again; the item stays stuck";
 
 /** A receipt whose apply failed, or one left applying with a recorded failure (a lost stamp, a push that threw). */
-const STUCK_RECEIPT = { OR: [{ state: "apply_failed" }, { state: "applying", applyFirstFailedAt: { not: null } }] };
+const STUCK_RECEIPT = { OR: [{ state: "apply_failed" }, { state: "applying", applyFirstFailedAt: { not: null } }] } satisfies Prisma.ReceivedReceiptWhereInput;
 
 /** Stuck receipts and catalog events whose reaction failed, each timed by its first failure. */
 export async function stuckItems(): Promise<StuckItem[]> {
