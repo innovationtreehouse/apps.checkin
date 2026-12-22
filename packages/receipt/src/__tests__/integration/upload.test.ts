@@ -83,13 +83,14 @@ describeDb("manual upload", () => {
       search: async () => [],
       byId: async (id: number) => people.get(id) ?? null,
       withoutAccount: async () => [],
-      named: async (name: string) => (name.toLowerCase() === "bob baker" ? [{ id: BOB.id, name: "Bob Baker" }] : []),
+      named: async (name: string) => namesakes.filter((p) => p.name.toLowerCase() === name.toLowerCase()),
       addNonMemberAdult: async (name: string) => {
         added.push(name);
         return { id: 555, name };
       },
     };
     let added: string[] = [];
+    const namesakes = [{ id: BOB.id, name: "Bob Baker", isAdult: true }, { id: 77, name: "Una Known", isAdult: false }];
     beforeEach(() => {
       added = [];
       configure({ receiptSink: ports.receiptSink, reimbursees });
@@ -151,6 +152,18 @@ describeDb("manual upload", () => {
 
       expect(await upload({ acknowledgeSameName: true })).toMatchObject({ reimburseePersonId: 555 });
       expect(added).toEqual(["bob baker"]);
+    });
+
+    it("warns about someone with no age on file, who can't be picked, and stores nothing until acknowledged", async () => {
+      actAs({ ...ALICE, addsPeople: true });
+      const upload = (extra: Record<string, unknown> = {}) =>
+        uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true, newReimbursee: { name: "Una Known", isAdult: true, ...extra } });
+      await expect(upload()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("can't be picked until their age is recorded") });
+      expect(await receiptService.reimburseesNamed("Una Known")).toEqual([]);
+      expect(added).toEqual([]);
+      expect(await db.receipt.count()).toBe(0);
+      await upload({ acknowledgeSameName: true });
+      expect(added).toEqual(["Una Known"]);
     });
 
     it("refuses to add a non-member for an uploader without finance, operations or the board, and adds nobody", async () => {

@@ -222,7 +222,7 @@ describe("Naming who is reimbursed", () => {
 
     async function uploadDana(people: { id: number; name: string }[]) {
       mockUser = { id: 7, ageBand: "adult", isFinance: true };
-      uploadMock.mockRejectedValueOnce(new HttpError("On file", 409, [], "SAME_NAME_ACKNOWLEDGEMENT_REQUIRED"));
+      uploadMock.mockRejectedValueOnce(new HttpError("Someone on file is already named dana field.", 409, [], "SAME_NAME_ACKNOWLEDGEMENT_REQUIRED"));
       uploadMock.mockResolvedValue({ id: "r7" });
       apiMock.mockResolvedValue(people);
       renderManual();
@@ -257,6 +257,12 @@ describe("Naming who is reimbursed", () => {
       await waitFor(() => expect(push).toHaveBeenCalledWith("/receipts/r7"));
       const { newReimbursee, reimburseePersonId } = sent(1).data;
       expect({ newReimbursee, reimburseePersonId }).toEqual({ newReimbursee: undefined, reimburseePersonId: undefined, ...expected });
+    });
+
+    it("offers only adding them anyway when no match can be picked", async () => {
+      await uploadDana([]);
+      expect(screen.queryByRole("button", { name: /^Use / })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Add a new person anyway" })).toBeEnabled();
     });
 
     it("hides the warning once they are no longer said to be an adult, or another name is typed", async () => {

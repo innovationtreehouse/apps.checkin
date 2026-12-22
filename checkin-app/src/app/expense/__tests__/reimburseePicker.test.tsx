@@ -69,10 +69,10 @@ describe("setting the reimbursee", () => {
   });
 
   describe("when someone on file has the new person's name", () => {
-    async function addDana() {
-      mockLoads["/expenses/e1/reimbursee/options?sameName=dana%20field"] = [{ personId: 42, name: "Dana Field" }];
+    async function addDana(people = [{ personId: 42, name: "Dana Field" }]) {
+      mockLoads["/expenses/e1/reimbursee/options?sameName=dana%20field"] = people;
       mockSend.mockImplementationOnce(async (...args: unknown[]) => {
-        (args[4] as Record<string, () => void>).SAME_NAME_ACKNOWLEDGEMENT_REQUIRED();
+        (args[4] as Record<string, (message: string) => void>).SAME_NAME_ACKNOWLEDGEMENT_REQUIRED("Someone on file is already named dana field.");
         return false;
       });
       wrap();
@@ -91,6 +91,12 @@ describe("setting the reimbursee", () => {
       await waitFor(() =>
         expect(mockSend).toHaveBeenLastCalledWith("/expenses/e1/reimbursee", "PUT", { newPerson: { name: "dana field", isAdult: true, acknowledgeSameName: true } }, "Reimbursee set", expect.anything()),
       );
+    });
+
+    it("offers only adding them anyway when no match can be picked", async () => {
+      await addDana([]);
+      expect(screen.queryByRole("button", { name: /^Use / })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Add a new person anyway" })).toBeEnabled();
     });
 
     it("picks the match instead, saved only by Set reimbursee", async () => {

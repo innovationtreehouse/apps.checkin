@@ -361,6 +361,35 @@ describeDb("sign-off seats", () => {
       expect(added).toEqual(["dana field"]);
     });
 
+    describe("a name whose match can't be picked", () => {
+      const DANA = [{ personId: 7, name: "Dana Field" }];
+      const add = (id: string, acknowledgeSameName?: boolean) => setReimbursee(ORG, id, { newPerson: { name: "Dana Field", acknowledgeSameName } }, FINANCE);
+
+      it.each([
+        { who: "in FINANCE's own household", facts: { households: [[FINANCE.id, 7]] }, words: "in your household" },
+        { who: "with no age on file", facts: { ageUnknown: [7] }, words: "can't be picked until their age is recorded" },
+      ])("warns about someone $who, offers nobody, and adds once acknowledged", async ({ facts, words }) => {
+        const { id } = await unknownReimbursee();
+        const added: string[] = [];
+        bindPorts({ signoff: directory({ finance: [3], nonMembers: [900], added, adults: DANA, ...facts }) });
+        await expect(add(id)).rejects.toMatchObject({ status: 409, code: "SAME_NAME_ACKNOWLEDGEMENT_REQUIRED", message: expect.stringContaining(words) });
+        await expect(add(id)).rejects.toMatchObject({ message: expect.not.stringContaining("Pick them") });
+        expect(await reimburseesNamed(ORG, id, "Dana Field", FINANCE)).toEqual([]);
+        expect(added).toEqual([]);
+
+        await add(id, true);
+        expect(added).toEqual(["Dana Field"]);
+      });
+
+      it("adds someone with a known child's name without a warning", async () => {
+        const { id } = await unknownReimbursee();
+        const added: string[] = [];
+        bindPorts({ signoff: directory({ finance: [3], nonMembers: [900], added, adults: DANA, minors: [7] }) });
+        await add(id);
+        expect(added).toEqual(["Dana Field"]);
+      });
+    });
+
     it("answers who has a name to FINANCE only, without anyone in their own household", async () => {
       const { id } = await unknownReimbursee();
       const adults = [{ personId: 7, name: "Ann Ray" }, { personId: 10, name: "Ann Ray" }];

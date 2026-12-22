@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 import type { DbClient } from '@/lib/db-client';
-import { adultsNamed, peopleNamed } from '@/lib/person/sameName';
+import { peopleNamed, possibleAdultsNamed } from '@/lib/person/sameName';
 
 jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn().mockResolvedValue(new Date('2026-12-12')) }));
 
@@ -27,7 +27,7 @@ it('matches nobody for a blank name, without a query', async () => {
     expect(findMany).not.toHaveBeenCalled();
 });
 
-it('offers only known adults as reimbursees, as id and name', async () => {
-    findMany.mockResolvedValue([row(1, 'Dana Field'), row(2, 'Dana Field', { dateOfBirth: new Date('2015-01-01') }), row(3, 'Dana Field', {})]);
-    expect(await adultsNamed(db, 'Dana Field')).toEqual([{ id: 1, name: 'Dana Field' }]);
+it('tells known adults from people with no age on file, and leaves out known children', async () => {
+    findMany.mockResolvedValue([row(1, 'Dana Field'), row(2, 'Dana Field', { dateOfBirth: new Date('2015-01-01') }), row(3, 'Dana Field', { ageToCome: 'CHILD' }), row(4, 'Dana Field', {})]);
+    expect(await possibleAdultsNamed(db, 'Dana Field')).toEqual([{ id: 1, name: 'Dana Field', isAdult: true }, { id: 4, name: 'Dana Field', isAdult: false }]);
 });

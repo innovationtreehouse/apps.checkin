@@ -725,7 +725,7 @@ const sameReading = (a: ReceiptRow, b: ReceiptRow) => a.receiptTotalCents === b.
 /**
  * The person the uploader names as reimbursee: themselves unless they picked a live adult, or
  * added a non-member, which only finance, operations or the board may do. A new person whose name
- * an adult on file has is refused until the uploader acknowledges it.
+ * someone on file has, unless that is a known child, is refused until the uploader acknowledges it.
  */
 async function namedReimbursee(
   actor: ReceiptPrincipal,
@@ -733,8 +733,10 @@ async function namedReimbursee(
 ): Promise<ReimburseeOption> {
   if (newReimbursee) {
     if (!actor.addsPeople) throw new ServiceError(403, "Only finance, operations or the board may add someone who is not on file");
-    if (!newReimbursee.acknowledgeSameName && (await ports().reimbursees.named(newReimbursee.name)).length > 0) {
-      throw new ServiceError(409, sameNameMessage(newReimbursee.name), SAME_NAME_CODE);
+    const sameName = newReimbursee.acknowledgeSameName ? [] : await ports().reimbursees.named(newReimbursee.name);
+    if (sameName.length > 0) {
+      const found = { canPick: sameName.some((p) => p.isAdult), ageMissing: sameName.some((p) => !p.isAdult) };
+      throw new ServiceError(409, sameNameMessage(newReimbursee.name, found), SAME_NAME_CODE);
     }
     return ports().reimbursees.addNonMemberAdult(newReimbursee.name, actor.id);
   }
@@ -1440,7 +1442,7 @@ export const receiptService = {
   /** Adults on file whose whole name is `name`, to pick in place of adding a new person. */
   async reimburseesNamed(name: string): Promise<ReimburseeOption[]> {
     await requireActor();
-    return ports().reimbursees.named(name);
+    return (await ports().reimbursees.named(name)).filter((p) => p.isAdult).map((p) => ({ id: p.id, name: p.name }));
   },
 
   async resubmit(id: string, access: Access) {

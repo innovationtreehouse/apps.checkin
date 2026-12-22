@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { SAME_NAME_CODE, sameNameMessage } from "@checkin/component-kit/sameName";
+import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
 import { HttpError, SameNameWarning, showError, useViewer } from "@checkin/component-ui";
 import {
   ActionIcon,
@@ -93,8 +93,8 @@ export default function UploadPage() {
   const pickedLabel = reimbursee ? reimbursee.name : SELF_LABEL;
   const found = useReimburseeSearch(reimburseeSearch === pickedLabel ? "" : reimburseeSearch);
   const [newPerson, setNewPerson] = useState<{ name: string; isAdult: boolean } | null>(null);
-  // Who on file has the name just refused; typing another name hides the warning.
-  const [sameName, setSameName] = useState<{ name: string; people: Person[] } | null>(null);
+  // The name just refused, with the server's words and the matches that can be picked; typing another name hides the warning.
+  const [sameName, setSameName] = useState<{ name: string; message: string; people: Person[] } | null>(null);
   const [donation, setDonation] = useState(NO_DONATION);
   const [busy, setBusy] = useState(false);
 
@@ -152,7 +152,7 @@ export default function UploadPage() {
       const receipt = await upload<{ id: string }>(form).catch(async (err: unknown) => {
         if (!(err instanceof HttpError && err.code === SAME_NAME_CODE && newPerson)) throw err;
         const name = newPerson.name.trim();
-        setSameName({ name, people: await api<Person[]>(`/reimbursee-options?sameName=${encodeURIComponent(name)}`) });
+        setSameName({ name, message: err.message, people: await api<Person[]>(`/reimbursee-options?sameName=${encodeURIComponent(name)}`) });
         return null;
       });
       if (receipt) router.push(`/receipts/${receipt.id}`);
@@ -259,7 +259,7 @@ export default function UploadPage() {
               />
               <Checkbox label="They are an adult (18 or over)" checked={newPerson.isAdult} onChange={(e) => setNewPerson({ ...newPerson, isAdult: e.currentTarget.checked })} />
               {!newPersonIncomplete && sameName?.name === newPerson.name.trim() && (
-                <SameNameWarning message={sameNameMessage(sameName.name)} people={sameName.people} onPick={pickSameName} onAddAnyway={() => void submit(true)} busy={busy} />
+                <SameNameWarning message={sameName.message} people={sameName.people} onPick={pickSameName} onAddAnyway={() => void submit(true)} busy={busy} />
               )}
             </>
           )}

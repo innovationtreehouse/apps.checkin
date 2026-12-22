@@ -185,9 +185,9 @@ async function reimburseeById(personId: number): Promise<(ReimburseeOption & { i
   return person && { id: person.id, name: person.name, isAdult: isKnownAdult(person, await orgToday()) };
 }
 
-async function reimburseesNamed(name: string): Promise<ReimburseeOption[]> {
-  const [{ default: prisma }, { adultsNamed }] = await Promise.all([import("@/lib/prisma"), import("@/lib/person/sameName")]);
-  return adultsNamed(prisma, name);
+async function reimburseesNamed(name: string): Promise<(ReimburseeOption & { isAdult: boolean })[]> {
+  const [{ default: prisma }, { possibleAdultsNamed }] = await Promise.all([import("@/lib/prisma"), import("@/lib/person/sameName")]);
+  return possibleAdultsNamed(prisma, name);
 }
 
 async function addNonMemberReimbursee(name: string, actorId: number): Promise<ReimburseeOption> {

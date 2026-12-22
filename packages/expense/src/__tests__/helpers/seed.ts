@@ -233,6 +233,8 @@ export function directory(d: {
   addedBy?: number[];
   /** Adults the name search finds, whatever the query. */
   adults?: Array<{ personId: number; name: string }>;
+  /** Those of `adults` with no age on file, as the whole-name match answers them. */
+  ageUnknown?: number[];
 }): SignoffDirectory {
   const households = d.households ?? [];
   // A merged-away person stays in their household, but householdOf, like checkin's, returns only live members.
@@ -252,7 +254,10 @@ export function directory(d: {
     withoutAccount: async (ids) => ids.filter((id) => !(d.withAccount ?? []).includes(id)),
     isAdult: async (id) => !(d.minors ?? []).includes(id),
     searchAdults: async (_query, limit) => (d.adults ?? []).slice(0, limit),
-    adultsNamed: async (name) => (d.adults ?? []).filter((p) => p.name.toLowerCase() === name.trim().toLowerCase()),
+    possibleAdultsNamed: async (name) =>
+      (d.adults ?? [])
+        .filter((p) => p.name.toLowerCase() === name.trim().toLowerCase() && !(d.minors ?? []).includes(p.personId))
+        .map((p) => ({ ...p, isAdult: !(d.ageUnknown ?? []).includes(p.personId) })),
     addNonMemberAdult: async (name, actorId) => {
       if (!d.added) throw new Error("this directory adds nobody");
       d.addedBy?.push(actorId);

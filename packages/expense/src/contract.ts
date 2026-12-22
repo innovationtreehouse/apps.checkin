@@ -78,8 +78,11 @@ export interface SignoffDirectory {
   isAdult(personId: number): Promise<boolean>;
   /** Live known adults whose name contains `query`, by name, at most `limit` of them. */
   searchAdults(query: string, limit: number): Promise<Array<{ personId: number; name: string }>>;
-  /** Live known adults whose whole name is `name`, ignoring case and extra spaces. */
-  adultsNamed(name: string): Promise<Array<{ personId: number; name: string }>>;
+  /**
+   * Live people whose whole name is `name`, ignoring case and extra spaces. `isAdult` is false
+   * when no age is on file; a known child is left out.
+   */
+  possibleAdultsNamed(name: string): Promise<Array<{ personId: number; name: string; isAdult: boolean }>>;
   /** Adds a non-member adult known only by name, in a household of their own, audited as added by `actorId`; returns their Person.id. */
   addNonMemberAdult(name: string, actorId: number): Promise<number>;
 }
@@ -100,7 +103,7 @@ export const inertSignoffDirectory: SignoffDirectory = {
   withoutAccount: async () => [],
   isAdult: async () => false,
   searchAdults: async () => [],
-  adultsNamed: async () => [],
+  possibleAdultsNamed: async () => [],
   addNonMemberAdult: async () => {
     throw new Error("No people directory is bound to add a person");
   },
