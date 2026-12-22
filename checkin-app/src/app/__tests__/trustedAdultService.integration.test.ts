@@ -21,6 +21,8 @@ import {
     revokeReview,
     runExpirySweep,
 } from '@/lib/trusted-adult/service';
+import { earliestLiveReviewBy } from '@/lib/trusted-adult/filters';
+import { resolveDisplayTimezone } from '@/lib/appSettings';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { GET as BOARD_QUEUE } from '@/app/api/safety/trusted-adults/route';
@@ -927,19 +929,26 @@ describe('runExpirySweep edge cases', () => {
         expect(sendEmail).toHaveBeenCalledWith(`sweeplead-${SWEEP_TAG}@ex.com`, expect.stringContaining('expiring'), expect.any(String));
     });
 
-    it('expires at the boundary: reviewBy == now and reviewBy in the past both EXPIRE, never warn', async () => {
+    it('keeps an approval through its last day: one ending today is warned and stays, one that ended yesterday EXPIRES', async () => {
         const now = new Date();
-        const atNow = await seedReview('APPROVED', new Date(now.getTime())); // reviewBy === now → lte:now, not gt:now
+        const dayStart = earliestLiveReviewBy(now, await resolveDisplayTimezone());
+        const endsToday = await seedReview('APPROVED', dayStart);
+
+        expect(await runExpirySweep(now)).toMatchObject({ warned: 1, expired: 0 });
+        expect((await prisma.trustedAdultReview.findUnique({ where: { id: endsToday.id } }))!.status).toBe('APPROVED');
+        sendEmail.mockClear();
+
+        const endedLastNight = await seedReview('APPROVED', new Date(dayStart.getTime() - 1));
         const past = await seedReview('APPROVED', new Date(now.getTime() - 1 * DAY)); // already lapsed
 
         const run = await runExpirySweep(now);
-        expect(run.warned).toBe(0); // boundary row expires, it does not get a fresh warning
+        expect(run.warned).toBe(0); // an ended row expires, it does not get a fresh warning
         expect(run.expired).toBe(2);
         // Each expiry emails the family; neither row gets the 30-days-out warning.
         expect(sendEmail).toHaveBeenCalledTimes(2);
         expect(sendEmail).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining('expiring'), expect.anything());
 
-        for (const r of [atNow, past]) {
+        for (const r of [endedLastNight, past]) {
             const after = await prisma.trustedAdultReview.findUnique({ where: { id: r.id } });
             expect(after!.status).toBe('EXPIRED');
             expect(after!.expiryWarningSentAt).toBeNull(); // expired, never warned

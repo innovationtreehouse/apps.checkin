@@ -22,7 +22,7 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { expiringApprovals } from "@/lib/trusted-adult/filters";
 import { buildingLink } from "@/lib/kioskSeen";
 import { collectLibraryCounts, type LibraryCounts } from "@/lib/navLibraryCounts";
-import { orgToday } from "@/lib/appSettings";
+import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
@@ -318,7 +318,7 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
     for (let i = 0; i < trustedAdultAction; i++) {
         householdTodos.push({ key: `trusted-adult-action-${i}`, label: "Respond to the board's request on a trusted adult", href: "/trusted-adults" });
     }
-    const trustedAdultExpiring = expiringApprovals(trustedAdultApprovals, now, warnThreshold).length;
+    const trustedAdultExpiring = expiringApprovals(trustedAdultApprovals, now, warnThreshold, await resolveDisplayTimezone()).length;
     for (let i = 0; i < trustedAdultExpiring; i++) {
         householdTodos.push({ key: `trusted-adult-expiring-${i}`, label: "Renew an expiring trusted adult", href: "/trusted-adults" });
     }

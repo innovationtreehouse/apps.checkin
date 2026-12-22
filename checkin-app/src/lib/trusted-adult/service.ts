@@ -8,7 +8,8 @@ import { deliverOutbox, enqueueToHouseholdLeads, enqueueToList } from "@/lib/ema
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
 import { trustedAdultConflictReason } from "@/lib/trusted-adult/conflict";
 import { recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
-import { authorizedReview, expiringApprovals, isAuthorizedApproval } from "@/lib/trusted-adult/filters";
+import { authorizedReview, earliestLiveReviewBy, expiringApprovals, isAuthorizedApproval, reviewDay } from "@/lib/trusted-adult/filters";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
 import { validateContact } from "@/lib/trusted-adult/contact";
@@ -56,7 +57,7 @@ async function lockLiveHousehold(tx: TxClient, householdId: number) {
  *   PENDING_BOARD_REVIEW ──► APPROVED | DENIED
  *                        └─► PENDING_SUBJECT_ACTION (board asked for info)
  *   PENDING_SUBJECT_ACTION ──(household answers)──► PENDING_BOARD_REVIEW (same review)
- *   APPROVED ──(reviewBy passes)──► EXPIRED ──(renew)──► new PENDING_BOARD_REVIEW
+ *   APPROVED ──(the day of reviewBy ends)──► EXPIRED ──(renew)──► new PENDING_BOARD_REVIEW
  *   APPROVED ──(a later review on the adult is approved)──► SUPERSEDED
  *   APPROVED (in force) | DENIED ──(board reset)──► PENDING_BOARD_REVIEW
  *   SUPERSEDED ──(the approval that replaced it is reset)──► APPROVED
@@ -194,15 +195,16 @@ export async function renewTrustedAdult(id: number, actorId: number) {
         }
         // A renewal adds a year to the current end, so it opens only once the expiry warning window does.
         const now = new Date();
+        const timeZone = await resolveDisplayTimezone(tx);
         const current = await tx.trustedAdultReview.aggregate({
-            where: { trustedAdultId: ta.id, ...authorizedReview(now) },
+            where: { trustedAdultId: ta.id, ...authorizedReview(now, timeZone) },
             _max: { reviewBy: true },
         });
         const end = current._max.reviewBy;
         if (end && end > daysFromNow(now, WARN_LEAD_DAYS)) {
             throw new TrustedAdultError(
                 "wrong_phase",
-                `This approval runs until ${end.toISOString().slice(0, 10)}. You can renew it from ${WARN_LEAD_DAYS} days before then.`,
+                `This approval runs until ${reviewDay(end, timeZone)}. You can renew it from ${WARN_LEAD_DAYS} days before then.`,
             );
         }
         const created = await tx.trustedAdultReview.create({
@@ -592,7 +594,7 @@ export interface DecideInput {
  * When an approval of this review ends. It reads only stored dates, so a reset and a
  * fresh approval land on the same day and no board action extends it.
  *   - No earlier approval or expiry on the adult: a year from the family's submission.
- *   - A change (MODIFIED) while the earlier approval still runs past its submission: that end.
+ *   - A change (MODIFIED) submitted while the earlier approval is in force: that end.
  *   - Otherwise a year from the later of the earlier end and the submission.
  */
 async function approvalEnd(tx: TxClient, review: { id: number; trustedAdultId: number; kind: string; createdAt: Date }) {
@@ -601,7 +603,8 @@ async function approvalEnd(tx: TxClient, review: { id: number; trustedAdultId: n
         _max: { reviewBy: true },
     });
     const previousEnd = earlier._max.reviewBy;
-    if (!previousEnd || previousEnd <= review.createdAt) return daysFromNow(review.createdAt, APPROVAL_VALID_DAYS);
+    const earliest = earliestLiveReviewBy(review.createdAt, await resolveDisplayTimezone(tx));
+    if (!previousEnd || previousEnd < earliest) return daysFromNow(review.createdAt, APPROVAL_VALID_DAYS);
     return review.kind === "MODIFIED" ? previousEnd : daysFromNow(previousEnd, APPROVAL_VALID_DAYS);
 }
 
@@ -659,7 +662,7 @@ export async function decideReview(reviewId: number, boardMemberId: number, inpu
                     throw new TrustedAdultError("wrong_phase", "This household has been denied membership, so its trusted-adult review cannot be approved.");
                 }
                 const end = await approvalEnd(tx, review);
-                if (end <= now) {
+                if (end < earliestLiveReviewBy(now, await resolveDisplayTimezone(tx))) {
                     throw new TrustedAdultError("wrong_phase", "This approval would already have lapsed — deny it and the family renews.");
                 }
                 status = "APPROVED";
@@ -727,12 +730,13 @@ async function decisionEmail(
         return notifyHouseholdFamily(tx, review.householdId, "trustedAdult.deniedRevoked", { adultName: name, actionLink: trustedAdultsUrl() });
     }
     // Mirror /operational's rule: a surviving authorized review keeps the adult listed.
+    const timeZone = await resolveDisplayTimezone(tx);
     const live = await tx.trustedAdultReview.findFirst({
-        where: { trustedAdultId: head.trustedAdultId, ...authorizedReview(new Date()) },
+        where: { trustedAdultId: head.trustedAdultId, ...authorizedReview(new Date(), timeZone) },
         orderBy: { reviewBy: "desc" },
     });
     if (live) {
-        const until = live.reviewBy ? ` (valid until ${live.reviewBy.toISOString().slice(0, 10)})` : "";
+        const until = live.reviewBy ? ` (valid until ${reviewDay(live.reviewBy, timeZone)})` : "";
         return notifyHouseholdFamily(tx, review.householdId, "trustedAdult.changeNotApproved", { adultName: name, until, actionLink: trustedAdultsUrl() });
     }
     return notifyHouseholdFamily(tx, review.householdId, "trustedAdult.notApproved", { adultName: name, actionLink: trustedAdultsUrl() });
@@ -826,7 +830,7 @@ export async function resetReview(reviewId: number, actorId: number, reason: str
             throw new TrustedAdultError("wrong_phase", "This trusted adult was withdrawn or revoked — the household has to resubmit them.");
         }
         // A lapsed approval counts as expired before the sweep flips it.
-        if (review.status === "EXPIRED" || (review.status === "APPROVED" && !isAuthorizedApproval(review, new Date()))) {
+        if (review.status === "EXPIRED" || (review.status === "APPROVED" && !isAuthorizedApproval(review, new Date(), await resolveDisplayTimezone(tx)))) {
             throw new TrustedAdultError("wrong_phase", "This approval has expired — the family renews it, and the renewal comes to the Board as a new review.");
         }
         if (review.status !== "APPROVED" && review.status !== "DENIED") {
@@ -878,13 +882,15 @@ export async function resetReview(reviewId: number, actorId: number, reason: str
 
 /**
  * Nightly sweep: (1) warn the household 30 days before an approval lapses, once;
- * (2) flip approvals whose reviewBy has passed to EXPIRED so they re-enter the board
+ * (2) flip approvals whose last day has ended to EXPIRED so they re-enter the board
  * queue via a renewal, and tell the family. The pickup list already dropped them when
- * reviewBy passed; this run only cleans up and notifies. Each row stands alone: one that
+ * that day ended; this run only cleans up and notifies. Each row stands alone: one that
  * throws is logged and counted in `failed`, and the sweep goes on.
  */
 export async function runExpirySweep(now: Date) {
     const warnThreshold = daysFromNow(now, WARN_LEAD_DAYS);
+    const timeZone = await resolveDisplayTimezone();
+    const earliestLive = earliestLiveReviewBy(now, timeZone);
 
     // "Expiring" is per adult, not per review: an adult who renewed early carries a
     // stale APPROVED row inside the window plus a live renewal that outlives it. Scope
@@ -896,7 +902,7 @@ export async function runExpirySweep(now: Date) {
             (
                 await prisma.trustedAdultReview.findMany({
                     // An archived household gets no expiry warning.
-                    where: { status: "APPROVED", reviewBy: { not: null, lte: warnThreshold, gt: now }, trustedAdult: { household: { archivedAt: null } } },
+                    where: { status: "APPROVED", reviewBy: { not: null, lte: warnThreshold, gte: earliestLive }, trustedAdult: { household: { archivedAt: null } } },
                     select: { trustedAdultId: true },
                 })
             ).map((r) => r.trustedAdultId),
@@ -909,11 +915,11 @@ export async function runExpirySweep(now: Date) {
               orderBy: { id: "asc" },
           })
         : [];
-    const expiring = expiringApprovals(approvals, now, warnThreshold).filter((r) => r.expiryWarningSentAt === null);
+    const expiring = expiringApprovals(approvals, now, warnThreshold, timeZone).filter((r) => r.expiryWarningSentAt === null);
     let warned = 0;
     let failed = 0;
     for (const r of expiring) {
-        const due = r.reviewBy ? r.reviewBy.toISOString().slice(0, 10) : "soon";
+        const due = r.reviewBy ? reviewDay(r.reviewBy, timeZone) : "soon";
         try {
             // The stamp and the email commit together; a send that fails is the outbox's stuck item.
             const emails = await prisma.$transaction(async (tx) => {
@@ -931,7 +937,7 @@ export async function runExpirySweep(now: Date) {
     }
 
     const lapsed = await prisma.trustedAdultReview.findMany({
-        where: { status: "APPROVED", reviewBy: { not: null, lte: now } },
+        where: { status: "APPROVED", reviewBy: { not: null, lt: earliestLive } },
         select: { id: true, trustedAdultId: true, status: true, householdId: true, trustedAdult: { select: { trustedAdultName: true, household: { select: { id: true } } } } },
     });
     let expired = 0;
@@ -941,7 +947,7 @@ export async function runExpirySweep(now: Date) {
             const flipped = await prisma.$transaction(async (tx) => {
                 await lockTrustedAdult(tx, r.trustedAdultId);
                 const { count } = await tx.trustedAdultReview.updateMany({
-                    where: { id: r.id, status: "APPROVED", reviewBy: { lte: now } },
+                    where: { id: r.id, status: "APPROVED", reviewBy: { lt: earliestLive } },
                     data: { status: "EXPIRED" },
                 });
                 if (count === 0) return null;
