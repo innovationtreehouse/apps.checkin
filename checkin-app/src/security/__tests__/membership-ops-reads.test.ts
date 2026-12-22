@@ -166,6 +166,7 @@ const householdDetail = {
         orgMembership: { id: 11, status: 'ACTIVE', memberSince: '2024-09-01T00:00:00.000Z', isVolunteerFamily: false },
         emergencyContactName: 'Ana Rivera',
         emergencyContactPhone: '555-0101',
+        emergencyContactEmail: 'ana@x.test',
         householdLeads: [{ personId: 20 }],
         bgValidUntil: '2027-09-01T00:00:00.000Z',
     },
@@ -346,6 +347,7 @@ describe('mirrored fields keep their schema tiers', () => {
         expectMirrored('OpsEnrollmentProgram', 'Program', ['id', 'name']);
         expect(tierOf('OpsHousehold', 'emergencyContactName')).toBe(tierOf('EmergencyContact', 'name'));
         expect(tierOf('OpsHousehold', 'emergencyContactPhone')).toBe(tierOf('EmergencyContact', 'phone'));
+        expect(tierOf('OpsHousehold', 'emergencyContactEmail')).toBe(tierOf('EmergencyContact', 'email'));
         expect(tierOf('OpsHousehold', 'notRenewing')).toBe(tierOf('OrgMembership', 'notRenewingYear'));
         expect(tierOf('OpsHousehold', 'awaitingPayment')).toBe(tierOf('OrgMembershipProcess', 'status'));
         expect(tierOf('OpsHousehold', 'awaitingPaymentYear')).toBe(tierOf('OrgMembershipProcess', 'appliesToYear'));
