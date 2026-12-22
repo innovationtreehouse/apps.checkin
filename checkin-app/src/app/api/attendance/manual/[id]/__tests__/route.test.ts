@@ -21,12 +21,13 @@ import prisma from "@/lib/prisma";
 import { OPEN_VISIT_REFUSAL } from "@/lib/visitTimes";
 import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
 import { visitSubject } from "@/lib/visit/scope";
+import { twoDeepProbe } from "@/lib/supervisionHistory";
 import { correctCloseTime } from "@/lib/attendance/close";
 import { lockFacility } from "@/lib/facilityLock";
 import { logBackendError } from "@/lib/logger";
 import { PATCH, DELETE } from "@/app/api/attendance/manual/[id]/route";
 
-jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
+jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: jest.fn(async () => ({ after: async () => ({}) })) }));
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/verify-kiosk", () => ({
@@ -414,6 +415,36 @@ describe("DELETE /api/attendance/manual/[id]", () => {
         expect(auditCreate).not.toHaveBeenCalled();
         expect(enqueueToList).not.toHaveBeenCalled();
         expect(deliverOutbox).not.toHaveBeenCalled();
+    });
+});
+
+describe("a correction that leaves a youth short of two-deep", () => {
+    const shortAt = "2026-07-20T14:00:00.000Z";
+    beforeEach(() => {
+        jest.mocked(twoDeepProbe).mockResolvedValueOnce({ after: async () => ({ twoDeepShortAt: shortAt }) });
+        visitFindUnique.mockResolvedValue(baseVisit);
+    });
+
+    it("only records the shortfall on a small edit's audit row: no email, nothing in the response", async () => {
+        const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-20T14:05:00Z" }), ctx as never);
+
+        expect(res.status).toBe(200);
+        expect(auditCreate.mock.calls[0][0].data.newData.twoDeepShortAt).toBe(shortAt);
+        expect(enqueueToList).not.toHaveBeenCalled();
+        expect(deliverOutbox).not.toHaveBeenCalled();
+        expect(JSON.stringify(await res.json())).not.toContain("twoDeep");
+    });
+
+    it("only records the shortfall on a removal's audit row: the board gets the usual removal email and no other", async () => {
+        const res = await DELETE(req("DELETE"), ctx as never);
+
+        expect(res.status).toBe(200);
+        expect(auditCreate.mock.calls[0][0].data.newData.twoDeepShortAt).toBe(shortAt);
+        expect(enqueueToList).toHaveBeenCalledTimes(1);
+        const [, , template, values] = jest.mocked(enqueueToList).mock.calls[0];
+        expect(template).toBe("attendance.selfCorrectionFlag");
+        expect(Object.keys(values).sort()).toEqual(["actorName", "change", "detail", "scope", "score", "verb", "visitId", "whose"]);
+        expect(await res.json()).toEqual({});
     });
 });
 
