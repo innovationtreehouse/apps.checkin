@@ -7,6 +7,7 @@ import { Alert, Box, Button, Card, Checkbox, Group, NumberInput, SimpleGrid, Sta
 import { errorMessage, HttpError, LoadError, showError, showWarning } from '@checkin/component-ui';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { api, useLoad } from '@/lib/api';
+import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { EntityPicker } from '@/components/admin/EntityPicker';
@@ -204,11 +205,12 @@ function CreateProgramForm({ isBoardMember, source }: { isBoardMember: boolean; 
               placeholder="Search by name, email, or ID..."
               selectedId={leadMentorId || null}
               selectedLabel={mentorSearch}
-              search={(q) => api<{ people?: ParticipantOption[] }>(`/api/people/search?q=${encodeURIComponent(q)}&filter=adults`)
+              search={(q) => api<{ people?: ParticipantOption[] }>(peoplePickerUrl(q, { filter: 'adults' }))
                 .then((data) => data.people ?? [], () => [])}
               getOptionLabel={(p) => p.name || 'Unnamed'}
               getOptionDescription={(p) => p.email}
               getOptionDisabledReason={(p) => p.leaderIneligibility ?? null}
+              limit={PEOPLE_PICKER_LIMIT}
               onSelect={(p) => { setLeadMentorId(p.id.toString()); setMentorSearch(`${p.name || 'Unnamed'} (${p.email})`); }}
               onClear={() => { setLeadMentorId(""); setMentorSearch(""); }}
             />

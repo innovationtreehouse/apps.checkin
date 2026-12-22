@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitForElementToBeRemoved } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { EntityPicker } from "../EntityPicker";
 
@@ -53,6 +53,18 @@ describe("EntityPicker", () => {
 
     fireEvent.click(screen.getByText("Beta"));
     expect(onSelect).toHaveBeenCalledWith({ id: 6, name: "Beta" });
+  });
+
+  it("says more may match only when the list is as long as its limit", async () => {
+    const search = jest.fn().mockResolvedValue([{ id: 5, name: "Acme" }, { id: 6, name: "Beta" }]);
+    renderPicker({ search, limit: 2 });
+    fireEvent.change(screen.getByPlaceholderText("Search..."), { target: { value: "a" } });
+    expect(await screen.findByText(/Showing 2 matches. More may match/)).toBeTruthy();
+
+    search.mockResolvedValue([{ id: 5, name: "Acme" }]);
+    fireEvent.change(screen.getByPlaceholderText("Search..."), { target: { value: "ac" } });
+    await waitForElementToBeRemoved(() => screen.queryByText("Beta"));
+    expect(screen.queryByText(/More may match/)).toBeNull();
   });
 
   it("searches on input and selects a clicked option", async () => {

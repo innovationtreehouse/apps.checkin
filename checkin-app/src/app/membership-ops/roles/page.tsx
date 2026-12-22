@@ -7,6 +7,7 @@ import { api, useLoad } from "@/lib/api";
 import { EntityPicker } from "@/components/admin/EntityPicker";
 import { RoleBadge, roleLabel } from "@/components/ui/RoleBadge";
 import { RolesEditModal, type RolesEditTarget } from "@/components/roles/RolesEditModal";
+import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from "@/lib/peopleSearch";
 import { ROLE_FLAGS } from "@/lib/roles";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { useOrgTime } from "@/components/TimezoneProvider";
@@ -49,12 +50,13 @@ export default function RolesPage() {
           label="Add or edit a person's roles"
           placeholder="Search people by name, email, or ID..."
           selectedId={null}
-          search={(q) => api<{ people?: PersonRow[] }>(`/api/people/search?q=${encodeURIComponent(q)}`)
+          search={(q) => api<{ people?: PersonRow[] }>(peoplePickerUrl(q))
             .then((data) => data.people ?? [], () => [])}
           getOptionLabel={(p) => p.name || p.email || `Person #${p.id}`}
           getOptionDescription={(p) => p.email}
           onSelect={(p) => setTarget(people.find((row) => row.id === p.id) ?? p)}
           onClear={() => {}}
+          limit={PEOPLE_PICKER_LIMIT}
         />
       </Card>
 

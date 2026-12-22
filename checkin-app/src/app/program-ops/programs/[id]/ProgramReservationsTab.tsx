@@ -5,6 +5,7 @@ import { Badge, Box, Button, Card, Checkbox, Group, Select, Stack, Switch, Text,
 import { modals } from '@mantine/modals';
 import { errorMessage, HttpError, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
+import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { EntityPicker } from '@/components/admin/EntityPicker';
 import { formatDateOnly } from '@/lib/time';
 import { useOrgTime } from '@/components/TimezoneProvider';
@@ -155,7 +156,7 @@ function Administrators({ programId, appliesToYear, lapsed, reloadProgram }: {
   const administrators = data?.administrators ?? [];
 
   const searchAdults = useCallback((query: string): Promise<ParticipantOption[]> =>
-    api<{ people?: ParticipantOption[] }>(`/api/people/search?q=${encodeURIComponent(query)}&filter=adults&year=${appliesToYear}`)
+    api<{ people?: ParticipantOption[] }>(peoplePickerUrl(query, { filter: 'adults', year: String(appliesToYear) }))
       .then((d) => d.people ?? [], () => []), [appliesToYear]);
 
   const run = async (work: () => Promise<unknown>, done: string) => {
@@ -200,6 +201,7 @@ function Administrators({ programId, appliesToYear, lapsed, reloadProgram }: {
             selectedId={picked?.id ?? null}
             selectedLabel={picked?.name || 'Unnamed'}
             search={searchAdults}
+            limit={PEOPLE_PICKER_LIMIT}
             getOptionLabel={(p) => p.name || 'Unnamed'}
             getOptionDisabledReason={(p) => p.leaderIneligibility ?? null}
             onSelect={setPicked}

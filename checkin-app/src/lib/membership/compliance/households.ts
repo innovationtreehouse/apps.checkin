@@ -1,6 +1,6 @@
 import type { DbClient } from "@/lib/db-client";
 import { leadMembersWhere } from "@/lib/household/leads";
-import { householdCheckStandings, householdQualifies } from "@/lib/membership/checkStanding";
+import { checkStandingsByHousehold, householdQualifies } from "@/lib/membership/checkStanding";
 import { bgThresholdForYear } from "@/lib/membership/renewal";
 import type { CompliancePolicy } from "./policy";
 
@@ -30,12 +30,11 @@ export async function staleCheckHouseholds(db: DbClient, policy: CompliancePolic
             },
         },
     });
-    const stale: number[] = [];
-    for (const m of active) {
-        const threshold = bgThresholdForYear(policy.boundary, policy.bgRecheckMonths, m.processes[0]?.appliesToYear ?? policy.liveYear);
-        if (!householdQualifies(await householdCheckStandings(db, m.householdId, threshold))) stale.push(m.householdId);
-    }
-    return stale;
+    const thresholds = new Map(
+        active.map((m) => [m.householdId, bgThresholdForYear(policy.boundary, policy.bgRecheckMonths, m.processes[0]?.appliesToYear ?? policy.liveYear)]),
+    );
+    const standings = await checkStandingsByHousehold(db, thresholds);
+    return [...standings].filter(([, standing]) => !householdQualifies(standing)).map(([householdId]) => householdId);
 }
 
 const isRevokedOrDenied = (status: string): status is "REVOKED" | "DENIED" => status === "REVOKED" || status === "DENIED";

@@ -6,6 +6,7 @@ import { errorMessage, showError, showSuccess, showWarning } from '@checkin/comp
 import { shallowEqual } from '@/components/UnsavedChangesProvider';
 import { useSeedForm } from '@/hooks/useSeedForm';
 import { api } from '@/lib/api';
+import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { EntityPicker } from '@/components/admin/EntityPicker';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { membershipYearLabel } from '@/lib/programYear';
@@ -92,7 +93,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   // Lead-mentor picker searches adult members, judged for this program's membership year.
   const programYear = program.appliesToYear;
   const searchAdults = useCallback((query: string): Promise<ParticipantOption[]> =>
-    api<{ people?: ParticipantOption[] }>(`/api/people/search?q=${encodeURIComponent(query)}&filter=adults${programYear ? `&year=${programYear}` : ''}`)
+    api<{ people?: ParticipantOption[] }>(peoplePickerUrl(query, { filter: 'adults', ...(programYear ? { year: String(programYear) } : {}) }))
       .then((data) => data.people ?? [], () => []), [programYear]);
 
   const canStateYear = isBoardMember;
@@ -198,6 +199,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
                     selectedId={leadMentorIdInput || null}
                     selectedLabel={mentorSearch}
                     search={searchAdults}
+                    limit={PEOPLE_PICKER_LIMIT}
                     getOptionLabel={(p) => p.name || 'Unnamed'}
                     getOptionDescription={(p) => p.email}
                     getOptionDisabledReason={(p) => p.id === program.leadMentorId ? null : p.leaderIneligibility ?? null}
