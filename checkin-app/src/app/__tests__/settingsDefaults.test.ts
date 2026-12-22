@@ -26,13 +26,13 @@ jest.mock('@/lib/prisma', () => ({
 
 const schema = readFileSync(path.join(process.cwd(), 'prisma/schema.prisma'), 'utf8');
 
-/** What a row created with nothing but its id holds, read from the model in schema.prisma; `@updatedAt` columns are left out. */
+/** What a row created with nothing but its id holds, read from the model in schema.prisma; `@updatedAt` and `@ignore` columns are left out. */
 function columnDefaults(model: string): Record<string, unknown> {
     const body = schema.match(new RegExp(`^model ${model} \\{$([\\s\\S]*?)^\\}$`, 'm'))?.[1] ?? '';
     const defaults: Record<string, unknown> = {};
     for (const line of body.split('\n')) {
         const [, field, optional, attributes] = line.match(/^\s+(\w+)\s+\w+(?:\[\])?(\?)?(.*)$/) ?? [];
-        if (!field || attributes.includes('@updatedAt')) continue;
+        if (!field || /@(updatedAt|ignore)\b/.test(attributes)) continue;
         const value = attributes.match(/@default\((.*?)\)/)?.[1];
         if (value === undefined && !optional) throw new Error(`${model}.${field} has no default`);
         defaults[field] = value === undefined ? null : JSON.parse(value);
@@ -71,7 +71,7 @@ describe('a settings read with no row', () => {
     it('answers every email setting as unset', async () => {
         const settings = await get(EMAIL_GET);
         expect(Object.keys(settings).sort()).toEqual([
-            'bgReviewerEmailAddress', 'bgReviewerEmailBouncedAt', 'boardEmailAddress', 'boardEmailBouncedAt', 'emailFromAddress', 'emailReplyToAddress',
+            'bgReviewerEmailAddress', 'bgReviewerEmailBouncedAt', 'boardEmailAddress', 'boardEmailBouncedAt', 'donorLetterOrgName', 'emailFromAddress', 'emailReplyToAddress',
             'financeAlertEmailAddress', 'financeAlertEmailBouncedAt', 'financeContactEmail', 'sysadminEmailAddress', 'sysadminEmailBouncedAt', 'taxIdNumber',
         ]);
         expect(new Set(Object.values(settings))).toEqual(new Set([null]));

@@ -23,7 +23,6 @@ export const BOARD_SETTINGS_DEFAULTS: Omit<BoardSettings, "updatedAt"> = {
     boardEmailBouncedAt: null,
     sysadminEmailBouncedAt: null,
     bgReviewerEmailBouncedAt: null,
-    shopifyOrgMembershipProductId: null,
     shopifyPriceSyncedAt: null,
     shopifyReconcileCursorAt: null,
     shopifyReconcileCursorGid: null,
