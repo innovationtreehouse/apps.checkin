@@ -13,7 +13,7 @@ A year is named by the calendar year its boundary opens in: 2026 is 2026-2027.
 | Field | Meaning | Written |
 |---|---|---|
 | `membershipYear` | The year the application, renewal or agreement is for | Once, in the same `create` that opens the row |
-| `appliesToYear` | The year a payment bought | By the payment step: the Shopify line's year, or the Board's year on a manual payment |
+| `appliesToYear` | The year a payment bought | By the payment step: the Shopify line's year, or the Board's year on a manual payment. A payment that names no year records the application's `membershipYear` |
 
 They usually match. They differ when the Board records a payment for a
 different year than the application's, which needs an explicit acknowledgement

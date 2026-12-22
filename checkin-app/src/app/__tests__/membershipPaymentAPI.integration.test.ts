@@ -336,6 +336,7 @@ describe('Membership payment API', () => {
 
         const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: p.id } });
         expect(proc?.status).toBe('ACTIVE');
+        expect(proc?.appliesToYear).toBe(TEST_MEMBERSHIP_YEAR);
     });
 
     it('activate() is a no-op once already ACTIVE', async () => {
