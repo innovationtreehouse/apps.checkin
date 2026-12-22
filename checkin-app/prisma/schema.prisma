@@ -797,6 +797,7 @@ model OrgMembershipProcess {
 
   @@index([orgMembershipId])
   @@index([requestedForHouseholdId])
+  @@index([shopifyOrderId])
   @@index([status])
   @@index([signingRequestId])  // CHECKs in raw SQL, by kind: "process_household_owner" (household kinds name the
   // household, not a person), "process_check_review_owner" (a check review names its person
@@ -1617,6 +1618,7 @@ model Program {
   instances    ProgramInstance[]
 
   @@unique([nameKey, appliesToYear])
+  @@index([leadMentorId])
 }
 
 // Program → Instance → Event: an additive tier with a 1:1 id-aliased backfill that
@@ -1679,6 +1681,7 @@ model ProgramVolunteer {
   person  Person @relation(fields: [personId], references: [id])
 
   @@id([programId, personId])
+  @@index([personId])
 }
 
 model ProgramParticipant {
@@ -1772,6 +1775,8 @@ model ProgramParticipant {
   reservedBy Person? @relation("ProgramParticipantReservedBy", fields: [reservedById], references: [id])
 
   @@id([programId, personId])
+  @@index([personId])
+  @@index([shopifyOrderId])
 }
 
 /// One seat a Shopify order has spent: the order seated this person in this program.
@@ -1876,6 +1881,8 @@ model Event {
   instance ProgramInstance? @relation(fields: [instanceId], references: [id])
   rsvps    RSVP[]
   visits   Visit[]
+
+  @@index([programId])
 }
 
 model RSVP {
@@ -2023,6 +2030,8 @@ model Visit {
 
   @@index([personId, departedAt]) // Active visits lookup in /api/scan
   @@index([facilityCloseId])
+  @@index([associatedEventId])
+  @@index([arrivedAt])
   // Partial unique index "Visit_one_open_per_participant" — at most one open,
   // live visit (departedAt IS NULL AND deletedAt IS NULL) per person.
   // Prisma's DSL can't express a partial unique index, so it lives in raw SQL
