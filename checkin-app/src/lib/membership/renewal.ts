@@ -74,7 +74,7 @@ export function bgCheckCountsOn(lastBackgroundCheck: Date | null, settings: BgSe
 }
 
 /**
- * Background-check "valid until": the first membership-year boundary the check doesn't
+ * Background-check lapse date: the first membership-year boundary the check doesn't
  * count at ({@link bgCheckCountsOn}), so the first day it no longer counts. Null when
  * there's no check on file, the recheck policy isn't set, or no boundary is configured.
  */
