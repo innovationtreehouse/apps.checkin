@@ -119,11 +119,14 @@ async function classesOf(processId: number): Promise<string[]> {
     return (await scanSigningDrift(prisma)).filter((f) => f.processId === processId).map((f) => f.cls);
 }
 
+const stepOf = async (processId: number) => (await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } })).status;
+
 /**
- * Runs the sweep and checks the row's request was healed and audited once; runs it again
- * and checks nothing more was written. Returns the healed request.
+ * Runs the sweep and checks the row's request was healed and audited once, and the row kept
+ * its step; runs it again and checks nothing more was written. Returns the healed request.
  */
 async function healOnce(processId: number, requestId: () => Promise<number>) {
+    const step = await stepOf(processId);
     const summary = await runLifecycleReconcile();
     expect(summary.signingHealed['signing-request-disagrees']).toBeGreaterThanOrEqual(1);
     const id = await requestId();
@@ -136,6 +139,7 @@ async function healOnce(processId: number, requestId: () => Promise<number>) {
     await runLifecycleReconcile();
     expect(await healAudits(id)).toHaveLength(1);
     expect(await request(id)).toEqual(healed);
+    expect(await stepOf(processId)).toBe(step);
     return healed;
 }
 
