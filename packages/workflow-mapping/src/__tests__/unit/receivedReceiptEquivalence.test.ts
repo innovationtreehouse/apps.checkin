@@ -8,7 +8,6 @@ import { startsOf, transitionsOf } from "@checkin/lifecycle";
 import { describe, expect, it } from "vitest";
 import { receivedReceiptStateEnum, type ReceivedReceiptState } from "../../db/schema";
 import { canMove, initialReceiptState, receivedReceiptMachine, type ReceivedReceiptMove } from "../../workflows/received-receipt.machine";
-import { assertWorkflowMappingTransition, initialReceiptState as oldInitialReceiptState, isWorkflowMappingTransitionLegal } from "../../workflows/workflow-mapping.machine";
 
 type OldEvent = "PROCEED" | "PUSH_SUCCEEDED" | "PUSH_FAILED" | "RETRY" | "CLOSE_OUT";
 
@@ -43,12 +42,6 @@ describe("received-receipt machine equivalence", () => {
     expect(PAIRS).toHaveLength(25);
   });
 
-  it.each(PAIRS)("$state + $event lands where the xstate machine sent it", ({ state, event }) => {
-    const legal = isWorkflowMappingTransitionLegal(state, event);
-    expect(legal).toBe(OLD_MACHINE[state][event] !== undefined);
-    if (legal) expect(assertWorkflowMappingTransition(state, event)).toBe(OLD_MACHINE[state][event]);
-  });
-
   it.each(PAIRS)("$state + $event lands where the old table says, and is refused only where it was", ({ state, event }) => {
     expect(newNext(state, event)).toBe(OLD_MACHINE[state][event] ?? state);
     expect(canMove(state, RENAMED[event])).toBe(OLD_MACHINE[state][event] !== undefined && !staysPut(state, event));
@@ -56,8 +49,11 @@ describe("received-receipt machine equivalence", () => {
 
   it.each([true, false])("a receipt arriving with an unrecognized line: %s starts where the old machine put it", (hasUnrecognized) => {
     expect(initialReceiptState(hasUnrecognized)).toBe(hasUnrecognized ? "pending_review" : "applying");
-    expect(initialReceiptState(hasUnrecognized)).toBe(oldInitialReceiptState(hasUnrecognized));
     expect(startsOf(receivedReceiptMachine)).toContain(initialReceiptState(hasUnrecognized));
+  });
+
+  it("refuses a state the machine does not name", () => {
+    expect(canMove("nonexistent", "proceed")).toBe(false);
   });
 
   it("has exactly the old machine's edges, less the one that stays put", () => {
