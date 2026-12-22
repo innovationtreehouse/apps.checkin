@@ -39,7 +39,7 @@ const tx = {
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
-        $transaction: (fn: (t: unknown) => unknown) => fn(tx),
+        $transaction: jest.fn((fn: (t: unknown) => unknown) => fn(tx)),
         reservationNotice: { findMany: jest.fn() },
         program: { findMany: jest.fn() },
         programParticipant: { findMany: jest.fn() },
@@ -59,6 +59,19 @@ beforeEach(() => {
     jest.clearAllMocks();
     jest.spyOn(console, 'error').mockImplementation(() => {});
 });
+
+/** Makes the next transaction undo its writes to `row` when it rejects, as Postgres does. */
+function rollBackOnFailure(row: object) {
+    jest.mocked(prisma.$transaction).mockImplementationOnce((async (fn: (t: unknown) => Promise<unknown>) => {
+        const before = { ...row };
+        try {
+            return await fn(tx);
+        } catch (err) {
+            Object.assign(row, before);
+            throw err;
+        }
+    }) as never);
+}
 
 describe('priceText', () => {
     it('reads free when both prices are empty or zero', () => {
@@ -210,6 +223,25 @@ describe('sendReservationReminders', () => {
         expect(result.sent).toBe(1);
     });
 
+    it('records no day when the reminder cannot be written, counts the failure, and sends it the next night', async () => {
+        const stored = { ...run };
+        jest.mocked(prisma.program.findMany).mockImplementation((async () => [{ ...stored }]) as never);
+        tx.program.updateMany.mockImplementation(async ({ data }: { data: { confirmationRemindersSent: { push: number[] } } }) => {
+            stored.confirmationRemindersSent = [...stored.confirmationRemindersSent, ...data.confirmationRemindersSent.push];
+            return { count: 1 };
+        });
+        tx.programParticipant.findMany.mockResolvedValue([{ person: { name: 'Kim', householdId: 5 } }]);
+        jest.mocked(enqueueToHouseholdLeads).mockRejectedValueOnce(new Error('outbox down'));
+        rollBackOnFailure(stored);
+
+        expect(await sendReservationReminders(TODAY)).toEqual({ sent: 0, failed: 1 });
+        expect(stored.confirmationRemindersSent).toEqual([]);
+        expect(deliverOutbox).not.toHaveBeenCalled();
+
+        expect(await sendReservationReminders(day('2027-09-02'))).toEqual({ sent: 1, failed: 0 });
+        expect(stored.confirmationRemindersSent).toEqual([14]);
+    });
+
     it('looks only at runs whose deadline is still ahead', async () => {
         jest.mocked(prisma.program.findMany).mockResolvedValue([]);
 
@@ -343,6 +375,25 @@ describe('remindOngoingWithoutNextRun', () => {
         expect(await remindOngoingWithoutNextRun(day('2027-08-02'), now)).toEqual({ sent: 1, failed: 0 });
         expect(enqueueToList).toHaveBeenCalledTimes(1);
         expect(enqueueTemplated).not.toHaveBeenCalled();
+    });
+
+    it('records nothing when the reminder cannot be written, counts the failure, and sends it the next night', async () => {
+        const stored: { ongoingReminderSentAt: Date | null } = { ongoingReminderSentAt: null };
+        jest.mocked(prisma.program.findMany).mockImplementation((async () => [{ ...ending, ...stored }]) as never);
+        tx.program.updateMany.mockImplementation(async ({ data }: { data: typeof stored }) => {
+            Object.assign(stored, data);
+            return { count: 1 };
+        });
+        jest.mocked(enqueueToList).mockRejectedValueOnce(new Error('outbox down'));
+        rollBackOnFailure(stored);
+
+        expect(await remindOngoingWithoutNextRun(day('2027-08-02'), now)).toEqual({ sent: 0, failed: 1 });
+        expect(stored.ongoingReminderSentAt).toBeNull();
+        expect(deliverOutbox).not.toHaveBeenCalled();
+
+        const nextNight = new Date('2027-08-03T08:00:00Z');
+        expect(await remindOngoingWithoutNextRun(day('2027-08-03'), nextNight)).toEqual({ sent: 2, failed: 0 });
+        expect(stored.ongoingReminderSentAt).toEqual(nextNight);
     });
 
     it('sends nothing when another run recorded the reminder first', async () => {
