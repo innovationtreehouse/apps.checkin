@@ -20,7 +20,7 @@ import { GrantModal } from './GrantModal';
 import { yearMismatchUnacknowledged } from '@/app/membership-ops/applications/CertifyDialog';
 
 const fallbackSuccess = ({ effect, year }: PendingGrant) =>
-  effect === "grant" ? `Granted ${year.label}.` : effect === "openRenewal" ? "Renewal opened." : "Application opened.";
+  effect === "reactivate" ? `Reactivated ${year.label}.` : effect === "grant" ? `Granted ${year.label}.` : effect === "openRenewal" ? "Renewal opened." : "Application opened.";
 
 const LAPSED_REVOKE_REASON = "payment lapsed";
 
@@ -100,7 +100,7 @@ export default function AdminHouseholdsPage() {
     try {
       const data = await api<{ message?: string }>('/api/membership-ops/households', {
         method: 'POST',
-        body: JSON.stringify({ householdId, year: pending.year.year, expectedStatus: pending.expectedStatus, reason, acknowledgeYearMismatch })
+        body: JSON.stringify({ householdId, year: pending.year.year, expectedStatus: pending.expectedStatus, reason, acknowledgeYearMismatch, ...(pending.effect === "reactivate" && { reactivate: true }) })
       });
       showSuccess(data?.message || fallbackSuccess(pending));
     } catch (e) {

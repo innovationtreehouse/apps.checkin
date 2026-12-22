@@ -63,10 +63,15 @@ export function HouseholdRow({
   // Unpaid for the live year, which the grant opens a renewal for. Inside the renewal
   // window the live year is the coming one, which the coming-year control handles.
   const unpaidForLiveYear = !comingYear && lapsed;
-  const showGrantInProgress = !!yearInProgress && (isBoard || !awaitingPayment) &&
+  // Only the Board reactivates; the server refuses anyone else.
+  const reactivatesInProgress = !!yearInProgress && household.reactivatesYear === yearInProgress.year;
+  const reactivatesComing = !!comingYear && household.reactivatesYear === comingYear.year;
+  const showGrantInProgress = !!yearInProgress && !reactivatesComing && (isBoard || (!awaitingPayment && !reactivatesInProgress)) &&
     (!hasActiveMembership || (!isStaffHousehold && (awaitingPayment || unpaidForLiveYear)));
-  const inProgressEffect = effectFor(awaitingPayment, status);
+  const inProgressEffect = reactivatesInProgress ? "reactivate" : effectFor(awaitingPayment, status);
   const inProgressRefusal = refusalFor(inProgressEffect, household.applicationStep, renewalProductMissing);
+
+  const comingRefusal = refusalFor("reactivate", household.applicationStep, null);
 
   return (
     <Table.Tr>
@@ -219,16 +224,17 @@ export function HouseholdRow({
           )}
         </Group>
         {/* Inside the renewal window only. A settled live year shows as a disabled
-            confirmation; an application awaiting payment shows it live. */}
-        {comingYear && isBoard && !isDenied && !isStaffHousehold && !ownHouseholdConflict && (awaitingPayment || settledForComingYear) && (
+            confirmation; an application awaiting payment, or a revoked household that
+            completed only that year, shows it live. */}
+        {comingYear && isBoard && !isDenied && !isStaffHousehold && !ownHouseholdConflict && (awaitingPayment || settledForComingYear || reactivatesComing) && (
           <Button
             size="xs" fz={15}
             variant="light"
-            disabled={settledForComingYear}
-            title={settledForComingYear ? "This household is already set for this year." : undefined}
-            onClick={() => onOpenGrant(household.id, { effect: "grant", year: comingYear, expectedStatus, appliedFor: household.awaitingPaymentYear })}
+            disabled={reactivatesComing ? comingRefusal !== null : settledForComingYear}
+            title={reactivatesComing ? comingRefusal ?? undefined : settledForComingYear ? "This household is already set for this year." : undefined}
+            onClick={() => onOpenGrant(household.id, { effect: reactivatesComing ? "reactivate" : "grant", year: comingYear, expectedStatus, appliedFor: household.awaitingPaymentYear })}
           >
-            {settledForComingYear ? "Granted" : "Grant"} {comingYear.label}
+            {reactivatesComing ? EFFECT_VERB.reactivate : settledForComingYear ? "Granted" : "Grant"} {comingYear.label}
           </Button>
         )}
         </Stack>

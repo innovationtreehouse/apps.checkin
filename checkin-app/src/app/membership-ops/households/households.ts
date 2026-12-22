@@ -3,14 +3,16 @@ import type { HouseholdStatus } from '@/lib/membership/householdStatus';
 export type GrantYear = { year: number; label: string };
 
 // What a click on the year's control does: map a payment to the application
-// awaiting it, or open a renewal or joining application for the family to complete.
-export type GrantEffect = "grant" | "openRenewal" | "openApplication";
+// awaiting it, open a renewal or joining application for the family to complete, or
+// make a revoked household that already completed the year active again.
+export type GrantEffect = "grant" | "reactivate" | "openRenewal" | "openApplication";
 // `appliedFor` is the year the application a grant pays was opened for;
 // `expectedStatus` is the household status the row showed, which the grant applies to.
 export type PendingGrant = { effect: GrantEffect; year: GrantYear; expectedStatus: HouseholdStatus; appliedFor?: number | null };
 
 export const EFFECT_VERB: Record<GrantEffect, string> = {
   grant: "Grant",
+  reactivate: "Reactivate",
   openRenewal: "Open renewal",
   openApplication: "Open application",
 };
@@ -31,6 +33,8 @@ export type Household = {
   awaitingPaymentYear?: number | null;
   // The step of an application still before payment, which no grant can pay yet.
   applicationStep?: string | null;
+  // The year this revoked household already completed, which a grant reactivates.
+  reactivatesYear?: number | null;
   bgValidUntil?: string | null;
   // The household has said it won't renew into `year`, on `since`.
   notRenewing?: { year: number; since: string } | null;

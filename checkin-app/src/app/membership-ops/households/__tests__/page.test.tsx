@@ -518,6 +518,73 @@ describe("membership-ops/households page", () => {
     });
   });
 
+  describe("a revoked household that already completed a year", () => {
+    const YEARS = [{ year: 2026, label: "2026-2027" }, { year: 2027, label: "2027-2028" }];
+    const revoked = { ...households.households[1], orgMembership: { status: "REVOKED" }, reactivatesYear: 2026 };
+    const board = { id: 1, isBoardMember: true, householdId: 500 };
+    const show = async (household: object, { grantYears = YEARS.slice(0, 1), session = board }: { grantYears?: typeof YEARS; session?: Parameters<typeof setSession>[0] } = {}) => {
+      setSession(session);
+      mockFetchJson({ "/api/membership-ops/households": { households: [household], grantYears } });
+      renderWithProviders(<AdminHouseholdsPage />);
+      await screen.findByText("The Joneses");
+    };
+    const controls = () => screen.queryAllByRole("button", { name: /^(Grant|Granted|Reactivate|Open application) / }).map((b) => b.textContent);
+
+    it("says Reactivate, explains it, and asks the server for exactly that", async () => {
+      setSession(board);
+      const fetchMock = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Response(JSON.stringify(init?.method === "POST" ? {} : { households: [revoked], grantYears: YEARS.slice(0, 1) })),
+      );
+      global.fetch = fetchMock as unknown as typeof fetch;
+      renderWithProviders(<AdminHouseholdsPage />);
+
+      fireEvent.click(await screen.findByRole("button", { name: "Reactivate 2026-2027" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(/active again now.*no new application and no payment/)).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Reactivate" })).toBeDisabled();
+      fireEvent.change(within(dialog).getByLabelText(/^Reason/), { target: { value: "revoked by mistake" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Reactivate" }));
+
+      await waitFor(() => expect(notificationsStore.getState().notifications).toHaveLength(1));
+      expect(notificationsStore.getState().notifications[0]).toMatchObject({ message: "Reactivated 2026-2027.", color: "green" });
+      const posted = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(posted?.[1]?.body))).toMatchObject({ householdId: 2, year: 2026, expectedStatus: "REVOKED", reactivate: true, reason: "revoked by mistake" });
+    });
+
+    it("says Open application where no year is completed", async () => {
+      await show({ ...revoked, reactivatesYear: null });
+      expect(controls()).toEqual(["Open application 2026-2027"]);
+    });
+
+    it("in the renewal window, reactivates the year in progress and grants the coming year's payable renewal", async () => {
+      await show({ ...revoked, awaitingPayment: true, awaitingPaymentYear: 2027 }, { grantYears: YEARS });
+      expect(controls()).toEqual(["Reactivate 2026-2027", "Grant 2027-2028"]);
+    });
+
+    it("offers only the coming year when that is the one completed", async () => {
+      await show({ ...revoked, reactivatesYear: 2027, settledForComingYear: true }, { grantYears: YEARS });
+      expect(controls()).toEqual(["Reactivate 2027-2028"]);
+      expect(screen.getByRole("button", { name: "Reactivate 2027-2028" })).toBeEnabled();
+    });
+
+    it("is disabled with the reason while an application is before payment", async () => {
+      await show({ ...revoked, applicationStep: "PENDING_RENEWAL" });
+      const button = screen.getByRole("button", { name: "Reactivate 2026-2027" });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute("title", expect.stringContaining("is at PENDING_RENEWAL"));
+    });
+
+    it("is disabled for the Board member's own household", async () => {
+      await show(revoked, { session: { ...board, householdId: 2 } });
+      expect(screen.getByRole("button", { name: "Reactivate 2026-2027" })).toBeDisabled();
+    });
+
+    it("is not offered to a sysadmin who is not on the Board", async () => {
+      await show(revoked, { session: { id: 1, isSysadmin: true, householdId: 500 } });
+      expect(controls()).toEqual([]);
+    });
+  });
+
   describe("disables the control where the server would refuse it", () => {
     const grantYears = [{ year: 2026, label: "2026-2027" }];
     const lapsed = { ...households.households[0], validUntil: "2026-08-01T00:00:00.000Z" };

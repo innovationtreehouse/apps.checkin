@@ -3,7 +3,7 @@ import { refreshCheckGates } from "@/lib/membership/checkGate";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import type { Prisma, OrgMembershipProcess } from "@/generated/prisma/client";
 import { certifyPaymentPlan, yearVariantId, PaymentError } from "@/lib/membership/payment";
-import { applicationStepRefusal, HOUSEHOLD_CHANGED, renewalProductMissingMessage } from "@/lib/membership/grantRefusals";
+import { applicationStepRefusal, BLOCKED_APPLICATION, HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED, renewalProductMissingMessage } from "@/lib/membership/grantRefusals";
 import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import type { DbClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
@@ -39,6 +39,9 @@ import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
  * - The household is no longer in `expectedStatus`, the status the Board saw:
  *   refused and nothing changes. Each write path re-checks it under the
  *   membership row lock.
+ *
+ * A REVOKED household that already completed the year needs neither: the page
+ * asks for `reactivateMembership` instead.
  */
 export type GrantResult =
     | { paid: true; process: OrgMembershipProcess }
@@ -62,7 +65,7 @@ export const grantInFlightWhere: Prisma.OrgMembershipProcessWhereInput = {
 };
 
 function refuseDenied(): never {
-    throw new PaymentError("wrong_phase", "This household is denied. Restore it before granting membership.");
+    throw new PaymentError("wrong_phase", HOUSEHOLD_DENIED);
 }
 
 function refuseChanged(): never {
@@ -104,7 +107,7 @@ export async function grantMembership(
     const opened = await openInitial(membership.id, householdId, actor, liveYear, expectedStatus);
     if (opened === "changed") refuseChanged();
     if (opened === "blocked") {
-        throw new PaymentError("wrong_phase", "This household has a blocked application. Reset or override it before granting membership.");
+        throw new PaymentError("wrong_phase", BLOCKED_APPLICATION);
     }
     return { paid: false, ...opened };
 }
