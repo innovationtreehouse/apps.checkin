@@ -48,6 +48,7 @@ concurrency:
 env:
   AWS_REGION: us-east-2
   WINDOW_MINUTES: 30
+  MAX_FAILURES: 3  # failed deploys of one commit before its retries stop
   IMAGE_REPO: ghcr.io/innovationtreehouse/checkin-dev
   ECS_CLUSTER: checkin-dev
   ECS_SERVICE: checkin-dev
@@ -302,6 +303,18 @@ jobs:
             -f state=success -f context=dev-deploy \
             -f description="Deployed to dev" -f target_url="$RUN_URL"
 
+      # The gate counts these to stop retrying a commit. A timeout reads as cancelled.
+      - name: Mark the deploy failed
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ needs.gate.outputs.target }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
+            -f state=failure -f context=dev-deploy \
+            -f description="Dev deploy failed" -f target_url="$RUN_URL"
+
       - name: Report result on each PR
         if: always()
         env:
@@ -333,7 +346,8 @@ jobs:
           ### ❌ Dev deploy failed
           Commit \`$SHORT_SHA\` did **not** deploy to dev (status: \`$STATUS\`).
           - [Deploy run]($RUN_URL) — check the logs.
-          - The next scheduled run tries again. Further failures are not posted here.
+          - Scheduled runs try again until this commit has failed $MAX_FAILURES times. After that, a new merge or a manual run of Deploy dev tries again.
+          - Further failures are not posted here.
 
           In this deploy:
           $SHIPPED"
