@@ -1,4 +1,5 @@
 import { isNotWired, kindOf } from "@checkin/component-kit";
+import { create } from "@checkin/lifecycle";
 import { CompletedReceiptSchema, type CompletedReceiptLineItem } from "@checkin/receipt-types";
 import type { z } from "zod";
 import { db, isUniqueConstraintError } from "../db";
@@ -7,7 +8,7 @@ import { executePushAndSettle } from "../lib/apply-receipt";
 import { insertAuditEvent } from "../lib/audit";
 import { catalogLookupResultSchema, type CatalogLookupResult } from "../contract";
 import { assertOrg, getOrgId, ports } from "../runtime";
-import { initialReceiptState } from "../workflows/workflow-mapping.machine";
+import { initialReceiptState, receivedReceiptMachine } from "../workflows/received-receipt.machine";
 import { isNonInventoryVendor } from "./nonInventoryVendorService";
 
 export type Recognized = Map<number, { gtin13: string; conversionFactor: number; conversionVersion: number }>;
@@ -91,20 +92,17 @@ export async function ingestReceipt(input: z.input<typeof CompletedReceiptSchema
   const hasUnrecognized = !nonInventory && receipt.lineItems.some((li) => !newlyRecognized.has(li.receiptLineItemId));
   const initialState = initialReceiptState(hasUnrecognized);
 
-  let inserted: ReceivedReceipt;
+  const stored = { orgId, receiptJson: JSON.stringify(receipt) };
+  let inserted: Pick<ReceivedReceipt, "id" | "orgId" | "receiptJson">;
   try {
     // One transaction, so a failed write leaves no line-less receipt for a retry to "replay".
     inserted = await db.$transaction(async (tx) => {
-      const row = await tx.receivedReceipt.create({
-        data: {
-          orgId,
-          receiptId: receipt.receiptId,
-          state: initialState,
-          receiptJson: JSON.stringify(receipt),
-          matchingPendingSince: matching.ran ? null : new Date(),
-          matchingPendingReason: matching.ran ? null : matching.reason,
-        },
-      });
+      const row = await create(tx, receivedReceiptMachine, {
+        ...stored,
+        receiptId: receipt.receiptId,
+        matchingPendingSince: matching.ran ? null : new Date(),
+        matchingPendingReason: matching.ran ? null : matching.reason,
+      }, initialState);
       await tx.receivedReceiptLineStatus.createMany({
         data: receipt.lineItems.map((li) => {
           const resolved = newlyRecognized.get(li.receiptLineItemId);
@@ -135,7 +133,7 @@ export async function ingestReceipt(input: z.input<typeof CompletedReceiptSchema
           details: JSON.stringify({ reason: matching.reason }),
         });
       }
-      return row;
+      return { ...stored, id: row.id };
     });
   } catch (err) {
     // A concurrent first delivery won the unique receiptId: answer as a replay.

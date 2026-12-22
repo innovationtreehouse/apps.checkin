@@ -1,0 +1,83 @@
+/**
+ * The received-receipt machine on `@checkin/lifecycle`'s engine: a receipt from catalog mapping
+ * through its push to the money and inventory sides. `apply` moves a receipt by one of these
+ * events, scoped to its organisation.
+ *
+ * A receipt whose lines are all recognized on arrival is created `applying` and skips mapping.
+ */
+import type * as lifecycle from "@checkin/lifecycle";
+import type { Equal, Expect } from "@checkin/lifecycle";
+import type { Prisma } from "../generated/prisma/client";
+import type { Tx } from "../db";
+import { receivedReceiptStateEnum, type ReceivedReceiptState, type WorkflowAuditEventType } from "../db/schema";
+import { insertAuditEvent } from "../lib/audit";
+
+/** Who moved a receipt; both null for the system. */
+export interface MoveActor {
+  actorUserId: number | null;
+  actorUsername: string | null;
+}
+
+/** A receipt move's audit row, as its caller words it; the engine fills in the states it left and entered. */
+export interface MoveAudit {
+  orgId: string;
+  eventType: WorkflowAuditEventType;
+  details?: string;
+}
+
+export type ReceivedReceiptEngine = { typeMap: Prisma.TypeMap; tx: Tx; actor: MoveActor; audit: never; record: MoveAudit };
+
+async function writeMoveAudit(tx: Tx, move: lifecycle.Move<ReceivedReceiptEngine>): Promise<void> {
+  if (typeof move.entity !== "number") throw new Error(`A received receipt is keyed by its integer id, not ${move.entity}.`);
+  if (!move.record) throw new Error(`A received receipt's ${move.event} needs its caller's audit row.`);
+  await insertAuditEvent(tx, { ...move.record, ...move.actor, receivedReceiptId: move.entity, fromState: move.from, toState: move.to });
+}
+
+const declaration = {
+  model: "ReceivedReceipt",
+  column: "state",
+  key: ["id"],
+  scope: "orgId",
+  states: receivedReceiptStateEnum,
+  create: { to: ["pending_review", "applying"], actor: "system" },
+  events: {
+    proceed:       { from: ["pending_review"], to: "applying", actor: "manager" },
+    pushSucceeded: { from: ["applying"], to: "resolved", actor: "system" },
+    pushFailed:    { from: ["applying"], to: "apply_failed", actor: "system" },
+    // A retry of a receipt left `applying` moves nothing: retryApply writes its audit row itself.
+    retry:         { from: ["apply_failed"], to: "applying", actor: "manager" },
+    closeOut:      { from: ["apply_failed"], to: "closed_by_hand", actor: "manager" },
+  },
+} as const;
+
+export type ReceivedReceiptMove = keyof typeof declaration.events;
+
+export const receivedReceiptMachine: lifecycle.Machine<ReceivedReceiptEngine, "ReceivedReceipt", ReceivedReceiptState, ReceivedReceiptMove, never, "state", "id", "orgId"> = {
+  ...declaration,
+  audit: writeMoveAudit,
+};
+
+export type _StatesAreTheSharedType = Expect<Equal<(typeof declaration.states)[number], ReceivedReceiptState>>;
+
+/** The final states: a receipt never leaves them. */
+export const FINAL_STATES = ["resolved", "closed_by_hand"] as const satisfies readonly ReceivedReceiptState[];
+
+/** Whether a receipt in `state` can take `event`. */
+export function canMove(state: string, event: ReceivedReceiptMove): boolean {
+  return receivedReceiptMachine.events[event].from.some((from) => from === state);
+}
+
+/** Where a receipt starts: in mapping while any line is unrecognized, else straight to apply. */
+export function initialReceiptState(hasUnrecognized: boolean): ReceivedReceiptState {
+  return hasUnrecognized ? "pending_review" : "applying";
+}
+
+/** Whether every line is decided, so the receipt can go to apply. */
+export function areAllLinesResolved(lineStatuses: { recognitionStatus: string }[]): boolean {
+  return lineStatuses.every(
+    (ls) =>
+      ls.recognitionStatus === "recognized" ||
+      ls.recognitionStatus === "non_inventory" ||
+      ls.recognitionStatus === "provisional",
+  );
+}

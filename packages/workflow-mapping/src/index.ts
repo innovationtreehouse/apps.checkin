@@ -6,7 +6,6 @@ export * from "./db";
 export * from "./db/schema";
 export * from "./lib/apply-receipt";
 export * from "./lib/parse-receipt";
-export * from "./workflows";
 export { ingestReceipt, type IngestResult } from "./services/receiptIntakeService";
 export * from "./services/receiptService";
 export * from "./services/lineItemService";
