@@ -343,14 +343,16 @@ no one is emailed one by one instead.
 **4. Membership deny — parity closed, still silent.** The membership side now has both approve and deny (`POST /api/finance-ops/membership-payment-plans/refuse`). Denial clears `isPaymentPlanRequested` back to `false`; the process stays `PENDING_PAYMENT` and the household returns to normal pay-to-activate (membership holds no seat, so denial state is the cleared flag plus the audit row). Like every other request decision it sends **no automatic email** — the Scholarship Review Team communicates the denial manually.
 
 **5. The pending-participants cron never removes anyone — reviewer decision (core customer
-service, not a job for a computer).** Day-1/3/6 household warnings send to leads ∪
-participant, ungated (previously `[EMAIL DISPATCH]` log stubs while the kick really fired —
+service, not a job for a computer).** Each run sends a household the latest of its day-1/3/6
+warnings that is due and not yet sent, so a late or skipped run delays a warning instead of
+dropping it, and never sends two at once. Warnings go to leads ∪ participant, ungated (previously `[EMAIL DISPATCH]` log stubs while the kick really fired —
 now real sends). Day-7+ rows are classified `overdue`, not deleted; removal is a manual
 board action via `DELETE /api/programs/[id]/participants` (§3(a)), which routes through
 `deleteAndReleaseHold` or `withdrawParticipant` for the hold-ledger release. Any accompanying communication is
 manual too (§5.2) — no automatic "you've been removed" email. The cron also sends **one
 leadership digest per run** (to the Board list, subject `Non-payment digest: <a>
-approaching deadline, <b> overdue`) whenever there's ≥1 day-3 ("approaching deadline") or
+approaching deadline, <b> overdue`) whenever there's ≥1 row that passed day 3 since the last
+completed run ("approaching deadline") or
 day-7+ ("overdue") row, listing each by person/program/day-count so the board can decide to
 remove or reach out. Nothing sends when both lists are empty.
 
