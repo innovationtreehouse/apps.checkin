@@ -31,7 +31,7 @@ let tokenFile: string;
 let exit: ReturnType<typeof vi.fn>;
 
 /** Sends one browser redirect to the CLI and returns the status it answered with. */
-async function redirect(query: string): Promise<number> {
+async function redirect(query: string, path = "/callback"): Promise<number> {
   let status = 0;
   const res: FakeResponse = {
     writeHead(s) {
@@ -41,7 +41,7 @@ async function redirect(query: string): Promise<number> {
     end: () => res,
   };
   if (!mocks.onRequest) throw new Error("the CLI created no server");
-  await mocks.onRequest({ url: `/callback?${query}` }, res);
+  await mocks.onRequest({ url: `${path}?${query}` }, res);
   vi.runAllTimers();
   return status;
 }
@@ -107,6 +107,22 @@ describe("consent CLI", () => {
     const state = await startConsent();
     expect(await redirect(`state=${state}`)).toBe(400);
     expect(mocks.exchangeCode).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it("keeps waiting after a request for another path, and spends no code on it", async () => {
+    const state = await startConsent();
+    expect(await redirect(`state=${state}&code=fake-code`, "/favicon.ico")).toBe(404);
+    expect(mocks.exchangeCode).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+    expect(await redirect(`state=${state}&code=fake-code`)).toBe(200);
+  });
+
+  it("writes no token file when the grant can't open the named mailbox", async () => {
+    mocks.listRecent.mockRejectedValue(new Error("Delegation denied"));
+    const state = await startConsent();
+    expect(await redirect(`state=${state}&code=fake-code`)).toBe(500);
+    expect(existsSync(tokenFile)).toBe(false);
     expect(exit).toHaveBeenCalledWith(1);
   });
 
