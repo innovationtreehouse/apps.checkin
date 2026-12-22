@@ -13,7 +13,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import type { NextRequest } from 'next/server';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
-import { COPY_PRICE_REQUIRED } from '@/lib/programs/copy';
+import { PROGRAM_PRICE_REQUIRED } from '@/lib/programs/copy';
 import { SELF_GRANT_REFUSAL_MESSAGE } from '@/lib/membership/selfGrantGuard';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -112,9 +112,9 @@ describe('copying a program', () => {
     });
 
     it('refuses a copy that is neither free nor priced', async () => {
-        const res = await copy({});
+        const res = await copy({ free: false });
         expect(res.status).toBe(400);
-        expect((await res.json()).error).toBe(COPY_PRICE_REQUIRED);
+        expect((await res.json()).error).toBe(PROGRAM_PRICE_REQUIRED);
         expect(await prisma.program.count({ where: { name: `${TAG} next` } })).toBe(0);
     });
 
@@ -132,7 +132,7 @@ describe('copying a program', () => {
     });
 
     it('copies the form, the announce opt-in and the volunteers, and nothing of the old run', async () => {
-        const res = await copy({ orgMemberPrice: '175', acknowledgeCheck: true });
+        const res = await copy({ free: false, orgMemberPrice: '175', acknowledgeCheck: true });
         expect(res.status).toBe(200);
         const { program, copyNotice } = await res.json();
         expect(copyNotice).toMatch(/1 core volunteer was copied as a plain volunteer/);

@@ -32,7 +32,7 @@ import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTri
 import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
-import { copyPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
+import { programPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 import { parseDateOnly } from "@/lib/time";
 
@@ -158,7 +158,7 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
     return { ...prg, enrollmentClosedBy: enrollmentClosedBy({ ...prg, saleEndedAt: null }, prg._count?.participants, today) };
 }
 
-const STALE_PRICE_KEYS_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
+const STALE_PRICE_PAGE_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
 
 const CREATED_BUT_UNFINISHED = "Program created, but finishing its setup failed. Run Sync to Shopify to link its store products.";
 // Sync to Shopify refuses a program whose store products are already linked.
@@ -177,7 +177,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         // A create page from an older build sends bare memberPrice/nonMemberPrice; reading
         // neither would save a paid program as free, so ask that page to reload.
         if ('memberPrice' in body || 'nonMemberPrice' in body) {
-            return apiError(STALE_PRICE_KEYS_MESSAGE, 400);
+            return apiError(STALE_PRICE_PAGE_MESSAGE, 400);
         }
         const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, orgMemberPrice, nonOrgMemberPrice, maxParticipants } = body;
 
@@ -266,9 +266,14 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
             orgMemberPriceCents: orgMemberCents,
             nonOrgMemberPriceCents: dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined),
         });
+        // A create page from an older build sends no Free choice, so its unpriced program
+        // could be free or a paid one missing its price; ask that page to reload.
+        if (typeof body.free !== 'boolean' && orgMemberCents == null && nonOrgMemberCents == null) {
+            return apiError(STALE_PRICE_PAGE_MESSAGE, 400);
+        }
+        const priceRefusal = programPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: Boolean(orgMemberOnly) });
+        if (priceRefusal) return apiError(priceRefusal, 400);
         if (copySource) {
-            const priceRefusal = copyPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: orgMemberOnly === true });
-            if (priceRefusal) return apiError(priceRefusal, 400);
             if (await refuseCopiedVolunteers(auth.user.id, copySource)) return apiError(SELF_GRANT_REFUSAL_MESSAGE, 403);
             const lapsed = await countLapsedChecks(copySource.volunteers, today);
             if (lapsed > 0 && body.acknowledgeCheck !== true) {

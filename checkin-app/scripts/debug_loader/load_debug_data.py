@@ -124,6 +124,8 @@ def _load_one_program(api, entry, actor):
     name = prog.pop("leadMentorName", None)
     if not prog.get("leadMentorId"):
         prog["leadMentorId"] = _participant_id_by_name(api, name) if name else actor["id"]
+    # The route refuses an unpriced program that does not say it is free.
+    prog.setdefault("free", prog.get("orgMemberPrice") is None and prog.get("nonOrgMemberPrice") is None)
     res = api.post_json("/api/programs", prog)
     program = res.get("program", {})
     pid = program.get("id")

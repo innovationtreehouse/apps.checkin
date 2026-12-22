@@ -153,6 +153,7 @@ describe("CreateProgramPage", () => {
         expect.objectContaining({
           method: "POST",
           body: JSON.stringify({
+            free: true,
             name: "FRC Robotics 2026",
             startAt: "2026-01-15",
             endAt: "2026-06-15",
@@ -169,6 +170,47 @@ describe("CreateProgramPage", () => {
       ),
     );
     expect(router.push).toHaveBeenCalledWith("/program-ops/programs/42");
+  });
+
+  it("needs every price its audience pays, or Free, and sends the Free choice", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const fetchMock = mockFetchJson({
+      "/api/people/search": { people: [mentor] },
+      "/api/programs": { program: { id: 42 } },
+    });
+    renderWithProviders(<CreateProgramPage />);
+    fireEvent.change(await screen.findByLabelText("Program Name", { exact: false }), { target: { value: "FRC Robotics 2026" } });
+    await pickMentor();
+    fireEvent.change(screen.getByLabelText("Start Date", { exact: false }), { target: { value: "2026-01-15" } });
+    fireEvent.change(screen.getByLabelText("End Date", { exact: false }), { target: { value: "2026-06-15" } });
+    const submit = screen.getByRole("button", { name: "Create Program" });
+    const needsBoth = "Set the Treehouse Member and full price, or mark the program free.";
+    const needsMember = "Set the Treehouse Member price, or mark the program free.";
+    expect(submit).toBeEnabled();
+
+    fireEvent.click(screen.getByLabelText("This is a free program"));
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(needsBoth)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText("Treehouse Members-Only Program"));
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(needsMember)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Treehouse Member Price ($)"), { target: { value: "0" } });
+    expect(submit).toBeEnabled();
+    expect(screen.queryByText(needsMember)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText("Treehouse Members-Only Program"));
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(needsBoth)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Full Price ($)"), { target: { value: "50" } });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/program-ops/programs/42"));
+    const create = fetchMock.mock.calls.find(([url]) => String(url) === "/api/programs");
+    expect(JSON.parse(String(create?.[1]?.body))).toMatchObject({ free: false, orgMemberPrice: "0", nonOrgMemberPrice: "50" });
   });
 
   it("reveals 'Show to everyone' only for a members-only program and sends publiclyVisible", async () => {
