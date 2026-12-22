@@ -22,8 +22,8 @@ export async function resetDb(): Promise<void> {
   await initDb();
 }
 
-/** Runs `action` while another transaction holds `hold` uncommitted, committing once `action` waits on its locks. */
-export async function racing<T>(hold: (tx: Tx) => Promise<unknown>, action: () => Promise<T>): Promise<PromiseSettledResult<T>> {
+/** Runs `action` while another transaction holds `hold` uncommitted, committing once `waiters` of its transactions wait on its locks. */
+export async function racing<T>(hold: (tx: Tx) => Promise<unknown>, action: () => Promise<T>, waiters = 1): Promise<PromiseSettledResult<T>> {
   let release!: () => void;
   const released = new Promise<void>((r) => (release = r));
   let held!: (pid: number) => void;
@@ -39,7 +39,7 @@ export async function racing<T>(hold: (tx: Tx) => Promise<unknown>, action: () =
   const holderPid = await isHeld;
   const result = Promise.allSettled([action()]).then(([r]) => r);
   try {
-    await waitersBehind(prisma, holderPid);
+    await waitersBehind(prisma, holderPid, waiters);
   } finally {
     release();
     await holder;

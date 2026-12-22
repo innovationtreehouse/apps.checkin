@@ -138,6 +138,34 @@ describeDb("one lookup key points at one item", () => {
   });
 });
 
+describeDb("two proposals for one part approved at once", () => {
+  it.each([
+    { name: "the same manufacturer and part number", first: PART_ROW, second: PART_ROW, archivedAt: null },
+    { name: "the same description under two part numbers", first: { ...PART_ROW, description: "Widget" }, second: { ...PART_ROW, partNumber: "P-2", description: "Widget" }, archivedAt: null },
+    { name: "the same part on an archived item", first: PART_ROW, second: PART_ROW, archivedAt: new Date() },
+  ])("one is approved and the other is a 409: $name", async ({ first, second, archivedAt }) => {
+    const ids = [
+      (await createItemReferenceProposal({ gtin13: G1, ...ORG, ...first })).id,
+      (await createItemReferenceProposal({ gtin13: G1, ...ORG, ...second })).id,
+    ];
+
+    // Both approvals stop at the item's row, so each is past its first locks when the other goes on.
+    const result = await racing(
+      (tx) => tx.item.update({ where: { gtin13: G1 }, data: { archivedAt } }),
+      () => Promise.allSettled(ids.map((id) => approveItemReferenceProposal(id, 1))),
+      2,
+    );
+
+    if (result.status === "rejected") throw result.reason;
+    expect(result.value.filter((r) => r.status === "rejected")).toEqual([
+      { status: "rejected", reason: expect.objectContaining({ status: 409, message: "Proposal was already reviewed" }) },
+    ]);
+    const rows = await prisma.itemReferenceProposal.findMany({ where: { id: { in: ids } } });
+    expect(rows.map((r) => r.status).sort()).toEqual(["approved", "superseded"]);
+    expect(await prisma.itemReference.count({ where: { gtin13: G1 } })).toBe(1);
+  });
+});
+
 describeDb("a reference that changes while a write is on its way", () => {
   /** An active reference holding the key on G1, plus `own` on G1 and an open conflict moving `own` to G2. */
   async function seed(own: Prisma.ItemReferenceUncheckedCreateInput) {

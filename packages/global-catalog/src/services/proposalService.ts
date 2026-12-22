@@ -129,20 +129,22 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
 
   await transactionWithEvents(async (tx) => {
     const reviewedAt = new Date();
+    // An archived item's new reference is born archived: it holds no lookup key, so it can't conflict
+    // and can't supersede another item's proposal for the same part.
+    const itemArchived = await isItemArchived(tx, proposal.gtin13);
+    const supersededWhere: Prisma.ItemReferenceProposalWhereInput | undefined = matchClause
+      ? { status: ItemReferenceProposalStatus.pending, id: { not: proposalId }, ...(itemArchived ? { gtin13: proposal.gtin13 } : {}), ...matchClause }
+      : undefined;
+    const toSupersede = supersededWhere ? await proposalRepo.findManyItemReferenceProposalsToSupersede(tx, supersededWhere) : [];
+    await proposalRepo.lockItemReferenceProposals(tx, [proposalId, ...toSupersede.map((row) => row.id)]);
+
     const approved = await apply(tx, itemReferenceProposalMachine, { id: proposalId }, "approve", {
       actor: userId,
       with: { reviewedByUserId: userId, reviewedAt },
       record: (): MoveRecord => ({ orgId: proposal.orgId }),
     });
     if (!approved.applied) throw new ServiceError(409, ALREADY_REVIEWED);
-
-    // An archived item's new reference is born archived: it holds no lookup key, so it can't conflict
-    // and can't supersede another item's proposal for the same part.
-    const itemArchived = await isItemArchived(tx, proposal.gtin13);
     if (!itemArchived) await assertNoReferenceConflict(tx, proposal.gtin13, proposal);
-    const supersededWhere: Prisma.ItemReferenceProposalWhereInput | undefined = matchClause
-      ? { status: ItemReferenceProposalStatus.pending, id: { not: proposalId }, ...(itemArchived ? { gtin13: proposal.gtin13 } : {}), ...matchClause }
-      : undefined;
 
     await tx.itemReference.create({
       data: {
@@ -170,7 +172,6 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
       retailer: proposal.retailer,
     });
 
-    const toSupersede = supersededWhere ? await proposalRepo.findManyItemReferenceProposalsToSupersede(tx, supersededWhere) : [];
     const reason = `Superseded by approved proposal #${proposalId}`;
     for (const row of toSupersede) {
       const superseded = await apply(tx, itemReferenceProposalMachine, { id: row.id }, "supersede", {

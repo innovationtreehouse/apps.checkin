@@ -13,6 +13,13 @@ export function createProposalRepository(db: Client) {
     findManyItemReferenceProposalsToSupersede: (tx: Tx, where: Prisma.ItemReferenceProposalWhereInput) =>
       tx.itemReferenceProposal.findMany({ where, select: { id: true, orgId: true }, orderBy: { id: "asc" } }),
 
+    /**
+     * Holds these proposals' rows until `tx` ends. Approving a proposal writes its rivals' rows too, so it
+     * locks them all first, in id order: two approvals that supersede each other then queue, not deadlock.
+     */
+    lockItemReferenceProposals: (tx: Tx, ids: number[]) =>
+      tx.$queryRaw`SELECT 1 FROM item_reference_proposals WHERE id = ANY(${ids}) ORDER BY id FOR UPDATE`,
+
     countPendingItemReferenceProposals: () =>
       db.itemReferenceProposal.count({ where: { status: ItemReferenceProposalStatus.pending } }),
 
