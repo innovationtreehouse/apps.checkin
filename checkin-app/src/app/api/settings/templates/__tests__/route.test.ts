@@ -143,6 +143,19 @@ describe('PUT /api/settings/templates/[key]', () => {
         expect(upsert).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['subject', { subject: 'x'.repeat(5001), body: 'Hi' }],
+        ['body', { subject: 'Hi', body: 'x'.repeat(5001) }],
+    ])('refuses a %s over 5,000 characters, naming the field and saving nothing', async (field, draft) => {
+        as({ isBoardMember: true });
+        const res = await call(PUT, 'PUT', 'enrollment.confirm', draft);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe(`The ${field} must be 5000 characters or fewer`);
+        expect(upsert).not.toHaveBeenCalled();
+        expect(deleteMany).not.toHaveBeenCalled();
+        expect(audit).not.toHaveBeenCalled();
+    });
+
     it('404s a key the registry does not have', async () => {
         as({ isBoardMember: true });
         expect((await call(PUT, 'PUT', 'no.such', { subject: 'a', body: 'b' })).status).toBe(404);
