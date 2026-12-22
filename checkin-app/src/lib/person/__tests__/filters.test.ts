@@ -37,12 +37,12 @@ describe("positionHeldWhere", () => {
 });
 
 describe("peopleWithoutAccount", () => {
-    type Args = { where: { id: { in: number[] }; accounts?: { some: object } } };
+    type Args = { where: { id: { in: number[] }; accounts?: { some?: object } } };
     const LINKED = [2, 9];
 
     it("names only the asked-about people with no linked sign-in", async () => {
         prisma.person.findMany = jest.fn(async ({ where }: Args) =>
-            where.id.in.filter((id) => !where.accounts || LINKED.includes(id)).map((id) => ({ id }))) as unknown as typeof prisma.person.findMany;
+            where.id.in.filter((id) => !where.accounts?.some || LINKED.includes(id)).map((id) => ({ id }))) as unknown as typeof prisma.person.findMany;
         expect(await peopleWithoutAccount([1, 2, 3])).toEqual([1, 3]);
     });
 });

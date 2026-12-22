@@ -517,9 +517,10 @@ describe("Merge Participants API", () => {
                     });
                 },
             });
-            const realTransaction = prisma.$transaction.bind(prisma) as (fn: (tx: TxClient) => Promise<unknown>) => Promise<unknown>;
-            return jest.spyOn(prisma, "$transaction").mockImplementation((async (fn: (tx: TxClient) => Promise<unknown>) =>
-                realTransaction((tx) => fn(withHooks(tx)))) as unknown as typeof prisma.$transaction);
+            const realTransaction = prisma.$transaction.bind(prisma) as (fn: (tx: TxClient) => Promise<unknown>, options?: unknown) => Promise<unknown>;
+            // Once: the transaction client inherits this spy, and its savepoints must stay inside the merge's transaction.
+            return jest.spyOn(prisma, "$transaction").mockImplementationOnce((async (fn: (tx: TxClient) => Promise<unknown>, options?: unknown) =>
+                realTransaction((tx) => fn(withHooks(tx)), options)) as unknown as typeof prisma.$transaction);
         }
 
         // A level change between the in-lock recheck and the dedupe leaves the row behind.
