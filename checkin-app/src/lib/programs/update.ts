@@ -22,6 +22,7 @@ import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { ServiceError } from "@checkin/component-kit";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { assertMayTakePosition } from "@/lib/person/positionEligibility";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { deadlineMoveWarnings, parseReminderDays, passedReminderDays, REMINDERS_FIRST } from "@/lib/programs/reservationRules";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
@@ -452,7 +453,10 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
             // Locked so the audit's "before" is the row this update replaces. Program before
             // households, the order enrollment takes them in (changeProgramStockWith).
             await tx.$queryRaw`SELECT id FROM "Program" WHERE id = ${programId} FOR UPDATE`;
-            if (newLeader !== null) await lockLiveHouseholdsOf(tx, [newLeader]);
+            if (newLeader !== null) {
+                await lockLiveHouseholdsOf(tx, [newLeader]);
+                await assertMayTakePosition(tx, newLeader);
+            }
             const before = await tx.program.findUnique({ where: { id: programId } });
             // The refusals, re-arm and variant reset above were decided on the caller's read.
             if (before && decisionInputsDrifted(currentProgram, before)) {

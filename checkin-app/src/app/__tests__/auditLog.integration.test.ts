@@ -23,6 +23,7 @@ import { PATCH as updateHousehold } from '@/app/api/membership-ops/households/[i
 import { PATCH as updateVisit } from '@/app/api/facility/visits/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { getServerSession } from 'next-auth/next';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
@@ -67,7 +68,7 @@ describe('AuditLog Integration Tests', () => {
     async function makeParticipant(suffix: string) {
         const p = await fixtureClient.person.create({
             // 'audit-test' substring also matches the beforeAll backstop sweep.
-            data: { email: `${TAG}-${suffix}-audit-test@example.com`, name: `${TAG} ${suffix}`, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
+            data: { ...signedIn(), email: `${TAG}-${suffix}-audit-test@example.com`, name: `${TAG} ${suffix}`, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } },
             select: { id: true, householdId: true },
         });
         createdParticipantIds.push(p.id);
@@ -101,7 +102,7 @@ describe('AuditLog Integration Tests', () => {
         testParticipantId = participant.id;
 
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-audit-test@example.com', name: 'Lead Test', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
+            data: { ...signedIn(), email: 'lead-audit-test@example.com', name: 'Lead Test', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } } }
         });
         testLeadId = lead.id;
     });

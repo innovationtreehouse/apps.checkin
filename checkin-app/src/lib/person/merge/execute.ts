@@ -24,6 +24,7 @@ import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { applyKeeperUpdate, type KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
 import { deletePerson } from "@/lib/person/householdCommands";
 import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
+import { positionMergeBlock } from "./positionBlock";
 import {
     KEEP_INCLUDE,
     MERGE_INCLUDE,
@@ -157,6 +158,9 @@ export async function prepareMerge(
 
     const leaderBlock = await leaderEmailMergeRefusal(prisma, keep, merge, keeperUpdate.data);
     if (leaderBlock) return { refused: leaderBlock };
+
+    const positionBlock = await positionMergeBlock(prisma, keepId, mergeId);
+    if (positionBlock) return { refused: { status: 409, error: positionBlock } };
 
     return { plan: { keep, merge, choices: parsed.choices, emailChangeReason: reason } };
 }
@@ -397,6 +401,8 @@ async function recheckSubjects(tx: TxClient, plan: MergePlan, actor: Authenticat
     if (trustBlock) throw new MergeRefusedError(trustBlock);
     const leaderBlock = await leaderEmailMergeRefusal(tx, keep, merge, keeperUpdate.data);
     if (leaderBlock) throw new MergeRefusedError(leaderBlock);
+    const positionBlock = await positionMergeBlock(tx, keep.id, merge.id);
+    if (positionBlock) throw new MergeRefusedError({ status: 409, error: positionBlock });
     return { keep, merge, keeperUpdate: keeperUpdate.data };
 }
 

@@ -24,6 +24,7 @@ import { withAuroraResumeRetry } from "@/lib/auroraResumeRetry";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { createPersonInHousehold, deletePerson } from "@/lib/person/householdCommands";
 import { nameWrite } from "@/lib/person/name";
+import { positionRefusalFor } from "@/lib/person/positionEligibility";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { systemActor } from "@/lib/auditActor";
 import { asksHouseholdQuestion } from "@/lib/household/joinQuestion";
@@ -203,9 +204,11 @@ const BOOTSTRAP_SYSADMINS = (process.env.BOOTSTRAP_SYSADMINS || "")
 /**
  * First-run bootstrap is open only while no sysadmin exists, and never for a person whose
  * isSysadmin was revoked before (setRoleFlag audits every revocation), so a revoke sticks.
+ * Someone with an open household question waits for a sign-in after they answer: setRoleFlag
+ * would refuse them, and its refusal here would fail the sign-in.
  */
 async function isBootstrapOpen(personId: number): Promise<boolean> {
-    const [sysadmins, revocations] = await Promise.all([
+    const [sysadmins, revocations, refusal] = await Promise.all([
         prisma.personRole.count({ where: { role: "SYSADMIN" } }),
         prisma.auditLog.count({
             where: {
@@ -214,8 +217,9 @@ async function isBootstrapOpen(personId: number): Promise<boolean> {
                 newData: { path: ["isSysadmin"], equals: false },
             },
         }),
+        positionRefusalFor(prisma, personId),
     ]);
-    return sysadmins === 0 && revocations === 0;
+    return sysadmins === 0 && revocations === 0 && refusal === null;
 }
 
 /** Absolute session lifetime from sign-in; the 15-minute refresh never extends past it. */

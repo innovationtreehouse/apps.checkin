@@ -11,6 +11,7 @@ import { GET as getMine } from '@/app/api/programs/mine/route';
 import { enqueueToList } from '@/lib/emailOutbox';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { snapshotBoardSettings, setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { ORG_DOMAIN } from '@/lib/config';
@@ -869,7 +870,7 @@ describe('Individual Program API Integration Tests', () => {
 
         beforeAll(async () => {
             const newLead = await fixtureClient.person.create({
-                data: { email: 'newlead-prog-id-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
+                data: { ...signedIn(), email: 'newlead-prog-id-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
             });
             newLeadId = newLead.id;
 

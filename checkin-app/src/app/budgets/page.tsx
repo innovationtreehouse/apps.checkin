@@ -344,7 +344,7 @@ function ApproversModal({ bucket, canEdit, onClose }: {
                   placeholder="No owner"
                   clearable
                   searchable
-                  data={options}
+                  data={owner && !nameOf(savedOwner) ? [{ value: String(owner.personId), label: owner.name }, ...options] : options}
                   clearButtonProps={{ "aria-label": "Clear owner" }}
                   value={ownerPick}
                   onChange={setPick}

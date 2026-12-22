@@ -26,6 +26,7 @@ import { enrollmentClosedBy } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
 import { isLiveHousehold } from "@/lib/household/archived";
 import { ARCHIVED_HOUSEHOLD_REFUSAL, lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
+import { assertMayTakePosition } from "@/lib/person/positionEligibility";
 import { ServiceError } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
@@ -291,6 +292,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         // The row commits before any store product exists, so a create refused as a duplicate name leaves nothing in Shopify.
         const { created: createdProgram, ackIds: copyAckIds, emails } = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholdsOf(tx, [mentorId, ...copiedVolunteers.map((v) => v.personId)]);
+            await assertMayTakePosition(tx, mentorId);
             const created = await tx.program.create({
                 data: {
                     ...programNameFields(name),

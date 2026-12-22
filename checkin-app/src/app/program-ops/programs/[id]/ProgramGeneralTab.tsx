@@ -94,7 +94,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   // Lead-mentor picker searches adult members, judged for this program's membership year.
   const programYear = program.appliesToYear;
   const searchAdults = useCallback((query: string): Promise<ParticipantOption[]> =>
-    api<{ people?: ParticipantOption[] }>(peoplePickerUrl(query, { filter: 'adults', ...(programYear ? { year: String(programYear) } : {}) }))
+    api<{ people?: ParticipantOption[] }>(peoplePickerUrl(query, { filter: 'adults', position: 'leader', ...(programYear ? { year: String(programYear) } : {}) }))
       .then((data) => data.people ?? []), [programYear]);
 
   const canStateYear = isBoardMember;

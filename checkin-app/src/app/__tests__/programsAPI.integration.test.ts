@@ -9,6 +9,7 @@
 import { GET, POST } from '@/app/api/programs/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { getServerSession } from 'next-auth/next';
 import { classifications } from '@/security/generated/classifications';
 import { ORG_DOMAIN } from '@/lib/config';
@@ -74,7 +75,7 @@ describe('Programs API Integration Tests', () => {
 
         // Create Lead
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-programs-api-test@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
+            data: { ...signedIn(), email: 'lead-programs-api-test@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         leadId = lead.id;
 
