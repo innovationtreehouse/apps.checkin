@@ -180,8 +180,8 @@ describe('Household Visits API Integration Tests', () => {
         it('should shift the visit window correctly when filter date is provided', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testUserId } });
 
-            // Look at exactly 9 days ago, window should be +/- 7 days from there (day -16 to day -2)
-            const searchWindow = new Date(Date.now() - (9 * 86400000)).toISOString();
+            // Look at 10 days ago: the window is that day and seven whole days each side (day -17 to day -3)
+            const searchWindow = new Date(Date.now() - (10 * 86400000)).toISOString();
             
             const req = new Request(`http://localhost:4000/api/household/visits?date=${encodeURIComponent(searchWindow)}`, { method: 'GET' });
             const res = await GET(req as unknown as import("next/server").NextRequest);
