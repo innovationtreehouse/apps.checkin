@@ -396,8 +396,12 @@ describeDb("drainIncomeOutbox — closed books", () => {
     payout(3, "2026-06-28", 300);
     qbo.hand("H3", "2026-06-28", 300);
     qbo.closeDateFails = true;
+    const reports: FailureReport[] = [];
+    bind({ onFailure: (r) => void reports.push(r) });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
 
     expect(await drain()).toMatchObject({ reconcile: { matched: 1 }, post: "unreadable" });
+    expect(reports).toEqual([{ lane: "deposit-build", kind: "data", status: 400, faultCodes: ["3100"], requestId: "tid", detail: "books closing date" }]);
     expect(await rowFor(p)).toMatchObject({ status: "WAITING" });
     expect(qbo.posts).toHaveLength(0);
   });

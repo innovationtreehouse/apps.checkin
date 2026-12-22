@@ -27,6 +27,8 @@ const { NextRequest } = jest.requireActual<{ NextRequest: typeof NextRequestType
 const SECRET = 'qbo-posting-secret-under-test';
 const EXPENSE_DRAIN = { posted: 0, matched: 0, queued: 0, failed: 0, throttled: 0, waiting: 0, not_sent: 0, needs_finance: 0, no_class: 0, unpostable: 0, capped: null, closeDateRead: true, sweep: { entries: 0, flagged: 0, full: false } };
 const IN_KIND_DRAIN = { posted: 0, matched: 0, unbooked: 0, needs_finance: 0, held: 0, failed: 0, throttled: 0, waiting: 0, capped: false, closeDateRead: true, sweep: { entries: 0, flagged: 0, full: false }, drift: { checked: 0, drifted: 0 }, capital: { registered: 0, failed: 0 } };
+const INCOME_RECONCILE = { status: 'ran' as const, matched: 0, opened: 0, drifted: 0 };
+const INCOME_POST = { posted: 1, matched: 0, queued: 0, failed: 0, throttled: 0, waiting: 0, over_cap: 0, held: 0, capped: null };
 const expensePosting = (qbPost: Awaited<ReturnType<typeof runExpenseQbPosting>>['qbPost']) =>
     ({ stranded: { checked: 0, failed: 0 }, qbPost, qbDrift: 'unbound' as const, outcomeNotices: { handedOver: 0, failed: 0 }, failedParts: [] });
 const req = (secret = SECRET) =>
@@ -182,6 +184,27 @@ describe('GET /api/cron/qbo-posting', () => {
         await GET(req());
 
         expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: in-kind drift check' });
+    });
+
+    it('records an income run that could not read the books closing date as one failure', async () => {
+        jest.mocked(drainIncomeOutbox).mockImplementation(async () => {
+            reportTo('income')({ lane: 'deposit-build', kind: 'system', detail: 'books closing date' });
+            return { reconcile: INCOME_RECONCILE, post: 'unreadable' };
+        });
+
+        await GET(req());
+
+        expect(runIncomeOrphanSweep).toHaveBeenCalledWith('org-1');
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: income closing date' });
+        expect(create.mock.calls[0][0].data.failuresByKind).toEqual({ system: 1 });
+    });
+
+    it.each([INCOME_POST, 'busy' as const])('records no failure when income posts or leaves the work to another holder (%j)', async (post) => {
+        jest.mocked(drainIncomeOutbox).mockResolvedValue({ reconcile: INCOME_RECONCILE, post });
+
+        await GET(req());
+
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: null });
     });
 
     it('records a donation hand-over that income would not take', async () => {

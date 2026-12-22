@@ -33,7 +33,7 @@ async function inSlot<L extends PostingLane>(lane: L) {
  * The expense, in-kind and income steps each take the posting slot, so a finance catch-up queued meanwhile runs between them. Answers only to QBO_POSTING_CRON_SECRET (registry `cronSecret`).
  *
  * Each step is isolated, so one failing never stops the other; a failed step is recorded on the
- * run as its error. So is a duplicate check or in-kind drift check that could not read QuickBooks, a
+ * run as its error. So is a duplicate check, in-kind drift check or income closing date that could not be read from QuickBooks, a
  * disbursement whose deposit income would not take, and an in-kind lane missing a books-map role while gifts wait. The run ends in finishRun, which records it
  * with the lanes' failures by kind. Counts go to the log only; the
  * response body is `{}`.
@@ -90,6 +90,7 @@ async function postAll(): Promise<string[]> {
     try {
         const income = await inSlot("income");
         if (income) logger.info(`[qbo-posting] income ${JSON.stringify(income)}`);
+        if (income?.post === "unreadable") failed.push("income closing date");
     } catch (err) {
         logger.error("[qbo-posting] income QuickBooks posting failed:", err);
         stepCrashed(JOB, "income", err, ["income deposit-build"]);
