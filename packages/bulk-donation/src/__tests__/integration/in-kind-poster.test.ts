@@ -882,18 +882,19 @@ describeDb("finance skips a gift whose create may have landed", () => {
   });
 
   it("never posts a skipped gift, and the daily sweep still flags an app entry that turns up after a confirmed skip", async () => {
-    const id = await attemptedGift(true);
+    const id = await attemptedGift(false);
     qbo.sinceReadStatus = 503;
     await resolve(id, CONFIRMED);
     expect(await settled()).toMatchObject({ answeredEntries: [] });
     qbo.sinceReadStatus = null;
+    keyedEntry(id, "9100");
 
     await expect(resolve(id, { action: "book" })).rejects.toMatchObject({ status: 409 });
     await expect(retryStuckItem({ id: `receipt ${id}`, step: "QuickBooks posting" })).rejects.toMatchObject({ status: 404 });
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 0, sweep: { flagged: 1 } });
 
-    expect(qbo.posts).toHaveLength(1);
-    expect(await posting(id)).toMatchObject({ matchState: "DISMISSED", qbNote: expect.stringMatching(/JournalEntry 9000 carries this gift's key but is not linked/) });
+    expect(qbo.posts).toHaveLength(0);
+    expect(await posting(id)).toMatchObject({ matchState: "DISMISSED", qbNote: expect.stringMatching(/JournalEntry 9100 carries this gift's key but is not linked/) });
     expect(await inKindAcceptService.listQueue(orgId, FINANCE)).toMatchObject([{ id, qbState: "DISMISSED" }]);
   });
 });
