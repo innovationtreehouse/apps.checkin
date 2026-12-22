@@ -6,7 +6,7 @@
 import type { Equal, Expect, SealedModels, SealedWriteArgs, WrittenOnlyByItsMachine } from "@checkin/lifecycle";
 import { describe, expect, it } from "vitest";
 import type { Db as Client, Governed, Tx } from "../../db";
-import type { Prisma, PrismaClient, ReceiptDetail } from "../../generated/prisma/client";
+import type { Prisma, PrismaClient } from "../../generated/prisma/client";
 import type { receiptMachine } from "../../workflows/receipt.machine";
 
 type TM = Prisma.TypeMap;
@@ -18,10 +18,6 @@ type ReceiptArgs = SealedWriteArgs<TM, "Receipt", Governed>;
 // Every column the receipt machine writes is sealed.
 type MachineColumns = NonNullable<(typeof receiptMachine)["column"] | (typeof receiptMachine)["mirror"]>;
 export type _MachineColumnsGoverned = Expect<Equal<MachineColumns, Governed["ReceiptDetail"]>>;
-
-// The text column is out of the client: no write takes it and no read returns it.
-type TextColumn<Row> = "state" extends keyof Row ? true : false;
-export type _TextColumnHidden = Expect<Equal<[TextColumn<Prisma.ReceiptDetailUncheckedCreateInput>, TextColumn<Prisma.ReceiptDetailUncheckedUpdateInput>, TextColumn<ReceiptDetail>], [false, false, false]>>;
 
 // The governed model, and the receipt that writes it through a nested relation, are sealed.
 export type _ModelsSealed = Expect<Equal<Assignable<"ReceiptDetail" | "Receipt", SealedModels<TM, Governed>>, true>>;

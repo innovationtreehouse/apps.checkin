@@ -178,9 +178,6 @@ model ReceiptDetail {
   /// @sensitivity:internal
   /// @financeMark
   receiptTotalCents          Int?      @map("receipt_total_cents")
-  // Unused text column awaiting its drop; `stage` holds the state. Hidden from the client so no code reads or writes it before the column goes.
-  /// @sensitivity:internal
-  state                      String?   @ignore
   /// The receipt machine's state, which its moves read and compare-and-set.
   /// @sensitivity:internal
   stage                      ReceiptState @default(uploaded)
@@ -218,7 +215,6 @@ model ReceiptDetail {
   receipt Receipt @relation(fields: [id], references: [id], onDelete: Cascade)
 
   @@unique([orgId, importSourceId], name: "receipt_details_org_import_source_unique")
-  @@index([orgId, state])
   @@index([orgId, stage])
   @@map("receipt_details")
 }
