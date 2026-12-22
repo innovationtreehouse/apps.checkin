@@ -1042,14 +1042,14 @@ describe('Program Participants API Integration Tests', () => {
             it("refuses the program leader removing another family's paid place", async () => {
                 const res = await removeAs({ id: boardNonLeadId }, commonId, 'Family request');
                 expect(res.status).toBe(403);
-                expect((await res.json()).error).toBe('Only the Board removes a paid place.');
+                expect((await res.json()).error).toBe('Only the Board removes this place.');
                 expect(await placeOf(commonId)).not.toBeNull();
             });
 
             it("refuses a sysadmin who is not on the Board removing a paid place", async () => {
                 const res = await removeAs({ id: adminId, isSysadmin: true }, commonId, 'Family request');
                 expect(res.status).toBe(403);
-                expect((await res.json()).error).toBe('Only the Board removes a paid place.');
+                expect((await res.json()).error).toBe('Only the Board removes this place.');
                 expect(await placeOf(commonId)).not.toBeNull();
             });
 
@@ -1276,7 +1276,7 @@ describe('Program Participants API Integration Tests', () => {
                  for (const user of [{ id: leadId }, { id: adminId, isSysadmin: true }]) {
                      const res = await removeAs(user);
                      expect(res.status).toBe(403);
-                     expect((await res.json()).error).toBe('Only the Board removes a paid place.');
+                     expect((await res.json()).error).toBe('Only the Board removes this place.');
                  }
                  const row = await prisma.programParticipant.findUnique({
                      where: { programId_personId: { programId: freeProgramId, personId: commonId } },

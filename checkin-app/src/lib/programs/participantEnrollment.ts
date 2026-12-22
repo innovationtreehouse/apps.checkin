@@ -29,7 +29,7 @@ import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergenc
 import { enrollByHandIn, readMatchedOrder, type MatchedOrder } from "@/lib/programs/enrollByHand";
 import { enrollPlace, reenrollPlace } from "@/lib/programs/enrollmentCommands";
 import { isFreeProgram } from "@/lib/programs/freePlace";
-import { isMemberPlaceFree, memberPlaceSeat, ZERO_PRICE_PLACE } from "@/lib/programs/memberPrice";
+import { isMemberPlaceFree, memberPlaceSeat, NEVER_PAID_PLACE, ZERO_PRICE_PLACE } from "@/lib/programs/memberPrice";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 
@@ -318,10 +318,10 @@ export async function exitParticipant(programId: number, personId: number, reque
     const isLeadMentor = currentProgram.leadMentorId === currentUserId;
     const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
 
-    // A household lead may withdraw only an unpaid enrollment or a $0 member place: a paid
-    // withdrawal (refund, restock) is the board's call. Enforced by the
-    // conditional exit below, not a separate read, so a payment landing
-    // mid-request cannot slip through.
+    // A household lead may withdraw only an unpaid enrollment, a $0 member place or a free
+    // program's never-paid place: a paid withdrawal (refund, restock) is the board's
+    // call. Enforced by the conditional exit below, not a separate read, so a payment
+    // landing mid-request cannot slip through.
     const isHouseholdLeadPath = !isSelfRemoval && !isLeadMentor && !isSysAdminOrBoard;
     // Same for an adult removing themselves: a paid place is not the household's
     // to withdraw — only the Board removes it.
@@ -345,9 +345,9 @@ export async function exitParticipant(programId: number, personId: number, reque
     const isBoardRemoval = isLeaderOrSysAdminOrBoard && !isConflictedStaff
         && !!(await prisma.person.findUnique({ where: { id: currentUserId }, select: { isBoardMember: true } }))?.isBoardMember;
     const unpaidOnly = !(isBoardRemoval && reason);
-    const unpaidWhere: Prisma.ProgramParticipantWhereInput = isHouseholdLeadPath || !isFree
+    const unpaidWhere: Prisma.ProgramParticipantWhereInput = !isFree
         ? { status: 'PENDING' }
-        : { OR: [{ status: 'PENDING' }, { shopifyOrderId: null, wasOrgMemberAtApproval: null, OR: [{ enrollmentBasis: null }, { enrollmentBasis: 'COMP' }] }] };
+        : { OR: [{ status: 'PENDING' }, NEVER_PAID_PLACE] };
     if (isHouseholdLeadPath && !(await isLeadOfParticipant(currentUserId, personId))) {
         return refuse(403, "Forbidden: Not authorized to remove this participant");
     }
@@ -417,22 +417,23 @@ export async function exitParticipant(programId: number, personId: number, reque
             where: { programId_personId: { programId, personId } },
             select: { status: true, claimedAtZeroPrice: true },
         });
+        // The place may be comped or approved rather than paid for, so no refusal here says which.
         if (unpaidOnly && row?.status === 'ACTIVE') {
             if (isSelfRemoval && row.claimedAtZeroPrice) {
                 return refuse(403, "A lead of your household must give up this place.");
             }
             if (isConflictedStaff) {
-                return refuse(403, "This place is paid and is in your own household; someone outside your household must remove it.");
+                return refuse(403, "This place is in your own household; someone outside your household must remove it.");
             }
             if (isBoardRemoval) {
-                return refuse(400, "A written reason is required to remove a paid place.");
+                return refuse(400, "A written reason is required to remove this place.");
             }
             if (isLeaderOrSysAdminOrBoard) {
-                return refuse(403, "Only the Board removes a paid place.");
+                return refuse(403, "Only the Board removes this place.");
             }
             return refuse(403, isSelfRemoval
-                ? "Your place is paid; ask the board to withdraw you."
-                : "This child has paid; ask the board to withdraw them.");
+                ? "Only the Board can withdraw you from this program; ask them."
+                : "Only the Board can withdraw this person from this program; ask them.");
         }
         if (row && row.status !== 'WITHDRAWN') {
             return refuse(409, "This place changed while it was being removed. Reload and try again.");

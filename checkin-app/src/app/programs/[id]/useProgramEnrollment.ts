@@ -48,7 +48,7 @@ export type ProgramDetail = {
   viewerMemberPricingEligible?: boolean;
   // False while no lead of the viewer's household is a known adult: nobody in it enrolls.
   viewerHasAdultLead?: boolean;
-  // The viewer's household members whose place cost nothing at the member price, for an adult lead to give up.
+  // The viewer's household members whose place cost nothing, for an adult lead to give up.
   viewerZeroPricePlaces?: number[];
   // The one date every reservation on this run must be confirmed by.
   confirmationDeadline?: string | null;

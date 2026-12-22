@@ -441,6 +441,16 @@ describe('exitParticipant', () => {
         }, expect.anything());
     });
 
+    it('lets a household lead end a never-paid ACTIVE place in a free program', async () => {
+        mockDb.program.findUnique.mockResolvedValue(program({ orgMemberPriceCents: 0, nonOrgMemberPriceCents: null }));
+        mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'ACTIVE' });
+        expect(await exit(parent)).toEqual({});
+        const neverPaid = { shopifyOrderId: null, wasOrgMemberAtApproval: null, OR: [{ enrollmentBasis: null }, { enrollmentBasis: 'COMP' }] };
+        expect(jest.mocked(withdrawParticipant).mock.lastCall?.[3]).toEqual({
+            AND: [{ status: 'ACTIVE' }, { OR: [{ OR: [{ status: 'PENDING' }, neverPaid] }, expect.objectContaining({ claimedAtZeroPrice: true })] }],
+        });
+    });
+
     describe('a $0 member place', () => {
         const zeroPrice = expect.objectContaining({ claimedAtZeroPrice: true, shopifyOrderId: null, wasOrgMemberAtApproval: null });
         const allowed = { AND: [{ status: 'ACTIVE' }, { OR: [{ status: 'PENDING' }, zeroPrice] }] };
@@ -467,7 +477,7 @@ describe('exitParticipant', () => {
             jest.mocked(householdLeadship).mockResolvedValue({ householdId: 5, isLead: true });
             mockDb.program.findUnique.mockResolvedValue(program({ leadMentorId: 55 }));
             jest.mocked(withdrawParticipant).mockResolvedValueOnce(null);
-            expect(await exit({ ...stranger, id: 55 })).toEqual({ refused: { status: 403, error: 'Only the Board removes a paid place.' } });
+            expect(await exit({ ...stranger, id: 55 })).toEqual({ refused: { status: 403, error: 'Only the Board removes this place.' } });
             expect(filter()).toEqual(refused);
         });
 
@@ -481,9 +491,9 @@ describe('exitParticipant', () => {
     });
 
     it.each([
-        ['a household lead', parent, '', 403, 'This child has paid; ask the board to withdraw them.'],
-        ['the Board without a reason', board, '', 400, 'A written reason is required to remove a paid place.'],
-        ['an administrator', { ...stranger, isSysadmin: true }, 'why', 403, 'Only the Board removes a paid place.'],
+        ['a household lead', parent, '', 403, 'Only the Board can withdraw this person from this program; ask them.'],
+        ['the Board without a reason', board, '', 400, 'A written reason is required to remove this place.'],
+        ['an administrator', { ...stranger, isSysadmin: true }, 'why', 403, 'Only the Board removes this place.'],
     ])('refuses %s a paid place', async (_label, actor, reason, status, error) => {
         mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'ACTIVE' });
         jest.mocked(withdrawParticipant).mockResolvedValueOnce(null);
