@@ -221,3 +221,32 @@ describe(RENEWAL, () => {
         expect(tierOf('RenewalStatus', 'notRenewing')).toBe(tierOf('OrgMembership', 'notRenewingYear'));
     });
 });
+
+describe('program administrators and run leaders on the Students 18+ roster', () => {
+    const endpoint = 'GET /api/membership-audit/turning-18';
+    const program = { id: 3, name: 'Robotics' };
+    const person = { id: 20, name: 'Lee Rivera', programsAdministered: [{ program }], instancesLed: [{ program }] };
+    const bag = {
+        BoardSettings: { orgMembershipYearBoundary: '2000-09-01' },
+        Person: [{ ...person, email: 'lee@example.com', lastBackgroundCheck: '2025-01-01' }],
+    };
+
+    it('are declared', () => {
+        expect(getRoute(endpoint)?.returns).toEqual(expect.arrayContaining(['ProgramAdministrator', 'ProgramInstance']));
+    });
+
+    it.each([
+        ['a sysadmin', { isSysadmin: true }],
+        ['BOARD', { isBoardMember: true }],
+    ] as const)('reach %s without contact details', async (_who, claims) => {
+        const { res } = await call(endpoint, claims, bag);
+        expect(res.status).toBe(200);
+        expect((await res.json()).Person).toEqual([person]);
+    });
+
+    it('are refused to an operations volunteer without running the impl', async () => {
+        const { res, impl } = await call(endpoint, { isOperations: true }, bag);
+        expect(res.status).toBe(403);
+        expect(impl).not.toHaveBeenCalled();
+    });
+});

@@ -890,18 +890,21 @@ defineRoute({
 // lastBackgroundCheck, so no ':internal'. A later widening has to show up here.
 //
 // ProgramParticipant and ProgramVolunteer ride along to mark which of these people
-// have a place in a program or volunteer on one. Row EXISTENCE is the sensitive
-// part of both edges, so admission is the real boundary, and this view is
-// board/sysadmin only. The route selects only each edge's program.
+// have a place in a program or volunteer on one; ProgramAdministrator and
+// ProgramInstance, who administers a program or leads one of its runs. Row
+// EXISTENCE is the sensitive part of every edge, so admission is the real
+// boundary, and this view is board/sysadmin only. The route selects only each
+// edge's program.
 defineRoute({
     endpoint: 'GET /api/membership-audit/turning-18',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
     envelope: null,
     // Bag: { Person } with household (Household), programParticipants
     // (ProgramParticipant → program Program), programVolunteers
-    // (ProgramVolunteer → program Program) and programsLed (Program), plus
-    // { BoardSettings }.
-    returns: ['Person', 'Household', 'ProgramParticipant', 'ProgramVolunteer', 'Program', 'BoardSettings'],
+    // (ProgramVolunteer → program Program), programsLed (Program),
+    // programsAdministered (ProgramAdministrator → program Program) and
+    // instancesLed (ProgramInstance → program Program), plus { BoardSettings }.
+    returns: ['Person', 'Household', 'ProgramParticipant', 'ProgramVolunteer', 'ProgramAdministrator', 'ProgramInstance', 'Program', 'BoardSettings'],
     orderedView: [
         ['isSysadmin',    ['everyones:personal', 'member', 'public']],
         ['isBoardMember', ['everyones:personal', 'member', 'public']],
