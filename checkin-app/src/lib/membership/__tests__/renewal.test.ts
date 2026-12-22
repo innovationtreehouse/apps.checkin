@@ -9,7 +9,8 @@
  *     signed each cycle), then the household is settled on its people's checks
  *     and the external advance is re-run.
  */
-import { beginRenewal, householdApplicationOpenOrBlockedWhere, grantableYears, RenewalError, bgValidUntilBoundary, membershipYearCycle, membershipYearCycleForLabel, coveredThrough, validThroughShown, runRenewalSweep } from '@/lib/membership/renewal';
+import { beginRenewal, householdApplicationOpenOrBlockedWhere, grantableYears, RenewalError, bgFreshThreshold, bgValidUntilBoundary, membershipYearCycle, membershipYearCycleForLabel, coveredThrough, validThroughShown, runRenewalSweep } from '@/lib/membership/renewal';
+import { bgFreshThreshold as personBgFreshThreshold } from '@/lib/membership/personBgCheck';
 import { IN_FLIGHT_RENEWAL, handledThisCycleWhere } from '@/lib/membership/lifecycle';
 import { logger } from '@/lib/logger';
 
@@ -58,6 +59,27 @@ const { settleAfterEvent } = require('@/lib/membership/settleHouseholdBg');
 const { yearVariantId } = require('@/lib/membership/payment');
 
 beforeEach(() => jest.clearAllMocks());
+
+describe('bgFreshThreshold', () => {
+    it('is the same cutoff as the per-person one when the target month is short', () => {
+        const boundary = new Date('2027-05-31');
+        expect(bgFreshThreshold(boundary, 27)).toEqual(new Date('2025-03-01'));
+        expect(bgFreshThreshold(boundary, 27)).toEqual(personBgFreshThreshold(boundary, 27));
+    });
+
+    it.each([27, 29])('leaves a check dated after the cutoff valid past the boundary, and one dated before it not, at %i months', (months) => {
+        const DAY = 86_400_000;
+        for (let b = Date.UTC(2026, 0, 1); b < Date.UTC(2028, 0, 1); b += DAY) {
+            const boundary = new Date(b);
+            const settings = { orgMembershipYearBoundary: boundary, bgRecheckMonths: months };
+            const cutoff = bgFreshThreshold(boundary, months)!.getTime();
+            for (const offset of [-4, -3, -2, -1, 1, 2, 3, 4]) {
+                const validUntil = bgValidUntilBoundary(new Date(cutoff + offset * DAY), settings)!;
+                expect(validUntil.getTime() > b).toBe(offset > 0);
+            }
+        }
+    });
+});
 
 describe('bgValidUntilBoundary', () => {
     const boundary = new Date(Date.UTC(2000, 7, 1)); // Aug 1 (year ignored — month/day only)

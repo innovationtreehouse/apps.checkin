@@ -8,6 +8,7 @@ import { IN_FLIGHT_INITIAL, IN_FLIGHT_RENEWAL, asHouseholdProcess, handledThisCy
 import { raiseDeniedHouseholdActivity } from "@/lib/membership/householdStatus";
 import { personActor, systemActor } from "@/lib/auditActor";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
+import { bgFreshThreshold as personBgFreshThreshold } from "@/lib/membership/personBgCheck";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
 import { membershipYearLabel, membershipYearStart, nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear, grantableYears, RENEWAL_LEAD_MONTHS } from "@/lib/programYear";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
@@ -59,13 +60,13 @@ export class RenewalError extends ServiceError {
 }
 
 
-// Mirrors monthsBefore exactly — raw JS month arithmetic, UTC, no end-of-month
-// clamping (JS rolls over: Jan 31 + 1mo -> Mar 2/3). Consistency with
-// bgFreshThreshold's math matters more than calendar prettiness, and
-// the boundary is an admin-set day (e.g. Aug 1) in practice.
+// A target month too short for the date's day gives the 1st of the next month (Jan 31 + 1mo -> Mar 1).
+// Must agree with bgFreshThreshold: a check dated after a boundary's cutoff expires after that
+// boundary, and one dated before the cutoff does not.
 function monthsAfter(date: Date, months: number): Date {
     const d = new Date(date);
     d.setUTCMonth(d.getUTCMonth() + months);
+    if (d.getUTCDate() !== date.getUTCDate()) d.setUTCDate(1);
     return d;
 }
 
@@ -396,7 +397,7 @@ export async function beginRenewalForUser(userId: number) {
 /** The earliest check date still valid at the boundary, or null under an unset policy. */
 export function bgFreshThreshold(boundary: Date | null, recheckMonths: number | null | undefined): Date | null {
     if (!isRecheckPolicySet(recheckMonths) || !boundary) return null;
-    return monthsBefore(boundary, recheckMonths);
+    return personBgFreshThreshold(boundary, recheckMonths);
 }
 
 /** The earliest check date still valid at the start of membership year `year`, or null when any input is unset. */

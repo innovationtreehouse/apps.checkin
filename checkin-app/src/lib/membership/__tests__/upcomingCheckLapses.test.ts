@@ -63,6 +63,13 @@ describe("checkLapseDay", () => {
         expect(checkLapseDay(adult(day("2025-06-14")), today, next, 24)).toBeNull();
     });
 
+    it("counts a check through the whole end of a month whose cutoff month is shorter", () => {
+        const check = adult(day("2025-03-01"));
+        for (const today of ["2027-05-29", "2027-05-30", "2027-05-31", "2027-06-01"]) {
+            expect(checkLapseDay(check, day(today), next, 27)).toEqual(day("2027-06-02"));
+        }
+    });
+
     it("is null for someone with no check, a minor, or an unknown age", () => {
         expect(checkLapseDay(adult(null), today, next, 24)).toBeNull();
         expect(checkLapseDay({ dateOfBirth: day("2015-01-01"), isDeclaredAdult: false, ageToCome: null, lastBackgroundCheck: day("2025-07-10") }, today, next, 24)).toBeNull();
