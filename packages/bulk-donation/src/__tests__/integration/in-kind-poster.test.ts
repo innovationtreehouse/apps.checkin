@@ -5,7 +5,7 @@
  * Finance books, skips or matches by id what the drain hands over.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { MAX_DRIFT_CHECKS_PER_RUN, Pacer, QboThrottledError, QuickBooksClient, STALE_CLAIM_MS, appKeyOf, type BooksMapRole, type QboAccount, type QboDeposit, type QboJournalEntry, type QboPurchase } from "@checkin/quickbooks";
+import { MAX_DRIFT_CHECKS_PER_RUN, Pacer, QUICKBOOKS_UNSURE, QboThrottledError, QuickBooksClient, STALE_CLAIM_MS, appKeyOf, type BooksMapRole, type QboAccount, type QboDeposit, type QboJournalEntry, type QboPurchase } from "@checkin/quickbooks";
 import type { FailureReport } from "@checkin/component-kit";
 import type { CompletedReceipt } from "@checkin/receipt-types";
 import { describeDb } from "../helpers/db";
@@ -146,8 +146,10 @@ let alerts: number;
 let rulesThrow: Error | null;
 let failures: FailureReport[];
 
-function configure() {
-  const client = new QuickBooksClient({ current: async () => "tok" }, { env: "sandbox", realmId: "123" }, new Pacer({ perSecond: 1e6, maxInFlight: 1e6 }));
+const fakeClient = () => new QuickBooksClient({ current: async () => "tok" }, { env: "sandbox", realmId: "123" }, new Pacer({ perSecond: 1e6, maxInFlight: 1e6 }));
+
+/** Binds the library to the in-memory company; pass null for QuickBooks not connected. */
+function configure(client: QuickBooksClient | null = fakeClient()) {
   const notCalled = async (): Promise<never> => {
     throw new Error("the drain reads capital from the gift's lines");
   };
@@ -686,7 +688,7 @@ describeDb("in-kind drain", () => {
       await expect(retryStuckItem({ id: `receipt ${id}`, step: "QuickBooks posting" })).rejects.toMatchObject({ status: 503 });
       expect(await posting(id)).toMatchObject({ matchState: "NEEDS_FINANCE", qbFirstFailedAt, qbLastError: expect.stringMatching(/may already have booked this gift/) });
       expect(qbo.posts).toHaveLength(1);
-      await expect(resolve(id, { action: "skip", reason: "looks unbooked" })).rejects.toMatchObject({ status: 503 });
+      await expect(resolve(id, { action: "skip", basis: "not_to_book", reason: "looks unbooked" })).rejects.toMatchObject({ status: 503 });
 
       qbo.sinceReadStatus = null;
       await retryStuckItem({ id: `receipt ${id}`, step: "QuickBooks posting" });
@@ -823,8 +825,76 @@ describeDb("in-kind drain — a journal entry finance voided", () => {
     const { id, first } = await landed();
     voidEntry(first);
 
-    expect(await resolveInKindQb(orgId, "receipt", id, { action: "skip", reason: "booked by hand" }, ACTOR)).toMatchObject({ qbState: "DISMISSED" });
+    expect(await resolveInKindQb(orgId, "receipt", id, { action: "skip", basis: "booked_by_hand", reason: "booked by hand" }, ACTOR)).toMatchObject({ qbState: "DISMISSED" });
     expect(await bookings(id)).toEqual([]);
+  });
+});
+
+describeDb("finance skips a gift whose create may have landed", () => {
+  const SKIP = { action: "skip", basis: "not_to_book", reason: "Given back to the donor" } as const;
+  const CONFIRMED = { ...SKIP, checkedQuickBooks: true };
+  const settled = async () => JSON.parse((await events("IN_KIND_QB_SETTLED")).at(-1)?.payload ?? "{}");
+  const keyedEntry = (id: number, entryId: string) => {
+    qbo.journals.push({ Id: entryId, TxnDate: "2026-10-20", TotalAmt: 33, PrivateNote: `[checkin-test] [checkin:${inKindKey("receipt", id)}]` });
+    qbo.createTimes.set(entryId, new Date());
+  };
+  /** A gift stuck after its create went unanswered; `landed` says whether QuickBooks holds the entry. */
+  async function attemptedGift(landed: boolean) {
+    await switchOn();
+    const id = await acceptedGift();
+    await retrySpent(id);
+    if (landed) qbo.dropAfterCreate = true;
+    else qbo.refuseCreate = true;
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ failed: 1 });
+    qbo.dropAfterCreate = qbo.refuseCreate = false;
+    return id;
+  }
+
+  it.each([
+    ["the read fails", 503, () => void (qbo.sinceReadStatus = 503), /check for the app's own entry failed/],
+    ["QuickBooks throttles the read", 503, () => void (qbo.sinceReadStatus = 429), /asked the app to slow down/],
+    ["QuickBooks is not connected", 503, () => configure(null), /not connected/],
+    ["two entries carry the gift's key", 409, (id: number) => { keyedEntry(id, "9100"); keyedEntry(id, "9101"); }, /9100, 9101 carry its key/],
+  ])("when %s, refuses until finance confirms they checked QuickBooks, then skips and records why the app couldn't tell", async (_name, status, arrange, why) => {
+    const id = await attemptedGift(false);
+    arrange(id);
+
+    await expect(resolve(id, SKIP)).rejects.toMatchObject({ status, code: QUICKBOOKS_UNSURE });
+    await expect(resolve(id, { ...SKIP, checkedQuickBooks: false })).rejects.toMatchObject({ status, code: QUICKBOOKS_UNSURE });
+    expect((await posting(id)).matchState).toBe("NEEDS_FINANCE");
+
+    expect(await resolve(id, CONFIRMED)).toMatchObject({ qbState: "DISMISSED" });
+    expect(await settled()).toMatchObject({ to: "DISMISSED", basis: "not_to_book", reason: SKIP.reason, checkedQuickBooks: true, unsureWhy: expect.stringMatching(why) });
+  });
+
+  it("links the app's own entry when the look finds it, even with the confirmation", async () => {
+    const id = await attemptedGift(true);
+    expect(await resolve(id, CONFIRMED)).toMatchObject({ qbState: "CREATED" });
+    expect(await bookings(id)).toMatchObject([{ side: "journal", qbTxnId: "9000" }]);
+  });
+
+  it("is refused while a post holds the gift's claim, even with the confirmation", async () => {
+    const id = await attemptedGift(false);
+    qbo.sinceReadStatus = 503;
+    await db.inKindPosting.updateMany({ where: { orgId, giftId: id }, data: { matchState: "POSTING", claimedAt: new Date() } });
+    await expect(resolve(id, CONFIRMED)).rejects.toMatchObject({ status: 409, code: undefined });
+    expect((await posting(id)).matchState).toBe("POSTING");
+  });
+
+  it("never posts a skipped gift, and the daily sweep still flags an app entry that turns up after a confirmed skip", async () => {
+    const id = await attemptedGift(true);
+    qbo.sinceReadStatus = 503;
+    await resolve(id, CONFIRMED);
+    expect(await settled()).toMatchObject({ answeredEntries: [] });
+    qbo.sinceReadStatus = null;
+
+    await expect(resolve(id, { action: "book" })).rejects.toMatchObject({ status: 409 });
+    await expect(retryStuckItem({ id: `receipt ${id}`, step: "QuickBooks posting" })).rejects.toMatchObject({ status: 404 });
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 0, sweep: { flagged: 1 } });
+
+    expect(qbo.posts).toHaveLength(1);
+    expect(await posting(id)).toMatchObject({ matchState: "DISMISSED", qbNote: expect.stringMatching(/JournalEntry 9000 carries this gift's key but is not linked/) });
+    expect(await inKindAcceptService.listQueue(orgId, FINANCE)).toMatchObject([{ id, qbState: "DISMISSED" }]);
   });
 });
 
@@ -850,9 +920,11 @@ describeDb("finance's QuickBooks actions on an in-kind gift", () => {
   it("takes book, skip with a reason, or match by journal entry id or by a deposit and a purchase", () => {
     const ok = (v: unknown) => InKindQbResolveInputSchema.safeParse(v).success;
     expect(ok({ action: "book" })).toBe(true);
-    expect(ok({ action: "skip", reason: "Booked by hand" })).toBe(true);
-    expect(ok({ action: "skip", reason: "  " })).toBe(false);
-    expect(ok({ action: "skip" })).toBe(false);
+    expect(ok({ action: "skip", basis: "booked_by_hand", reason: "Booked by hand" })).toBe(true);
+    expect(ok({ action: "skip", basis: "not_to_book", reason: "  " })).toBe(false);
+    expect(ok({ action: "skip", basis: "not_to_book" })).toBe(false);
+    expect(ok({ action: "skip", reason: "Booked by hand" })).toBe(false);
+    expect(ok({ action: "skip", basis: "other", reason: "Booked by hand" })).toBe(false);
     expect(ok({ action: "match", journalEntryId: "88" })).toBe(true);
     expect(ok({ action: "match", depositId: "51", purchaseId: "52" })).toBe(true);
     expect(ok({ action: "match", depositId: "51" })).toBe(false);
@@ -863,24 +935,25 @@ describeDb("finance's QuickBooks actions on an in-kind gift", () => {
 
   it("skip settles the gift with the reason audited, and it leaves the queue and the drain for good", async () => {
     const id = await unbookedGift();
-    const row = await resolve(id, { action: "skip", reason: "Booked by hand in 2025" });
+    const row = await resolve(id, { action: "skip", basis: "booked_by_hand", reason: "Booked by hand in 2025" });
     expect(row).toMatchObject({ id, qbState: "DISMISSED", waitingOn: [] });
     expect(JSON.stringify(row)).not.toMatch(/Jane|Doe/);
     const [event] = await events("IN_KIND_QB_SETTLED").then((e) => e.filter((x) => x.actorUserId === FINANCE));
-    expect(JSON.parse(event.payload ?? "{}")).toMatchObject({ from: "UNBOOKED", to: "DISMISSED", manual: true, reason: "Booked by hand in 2025" });
+    expect(JSON.parse(event.payload ?? "{}")).toMatchObject({ from: "UNBOOKED", to: "DISMISSED", manual: true, basis: "booked_by_hand", reason: "Booked by hand in 2025" });
+    expect(event.payload).not.toMatch(/checkedQuickBooks/);
     expect(await inKindAcceptService.listQueue(orgId, FINANCE)).toEqual([]);
 
     await switchOn();
     await runInKindQbPosting(orgId);
     expect(qbo.posts).toHaveLength(0);
-    await expect(resolve(id, { action: "skip", reason: "again" })).rejects.toMatchObject({ status: 409 });
+    await expect(resolve(id, { action: "skip", basis: "not_to_book", reason: "again" })).rejects.toMatchObject({ status: 409 });
   });
 
   it("skip needs a reason and a gift the drain handed over", async () => {
     const id = await acceptedGift();
-    await expect(resolve(id, { action: "skip", reason: " " })).rejects.toMatchObject({ status: 400 });
-    await expect(resolve(id, { action: "skip", reason: "x" })).rejects.toMatchObject({ status: 409 });
-    await expect(resolve(999_999, { action: "skip", reason: "x" })).rejects.toMatchObject({ status: 404 });
+    await expect(resolve(id, { action: "skip", basis: "not_to_book", reason: " " })).rejects.toMatchObject({ status: 400 });
+    await expect(resolve(id, { action: "skip", basis: "not_to_book", reason: "x" })).rejects.toMatchObject({ status: 409 });
+    await expect(resolve(999_999, { action: "skip", basis: "not_to_book", reason: "x" })).rejects.toMatchObject({ status: 404 });
   });
 
   it("book creates the journal entry for a gift recorded before switch-on, audited as finance", async () => {
@@ -974,12 +1047,12 @@ describeDb("finance's QuickBooks actions on an in-kind gift", () => {
     it("refuses a skip, which then links the landed entry", async () => {
       const { id, attemptedAt, retry } = await failedGiftAndRetry();
       qbo.afterSinceRead = retry;
-      await expect(resolve(id, { action: "skip", reason: "looks unbooked" })).rejects.toMatchObject({ status: 409 });
+      await expect(resolve(id, { action: "skip", basis: "not_to_book", reason: "looks unbooked" })).rejects.toMatchObject({ status: 409 });
       expect(qbo.posts).toHaveLength(1);
       expect(await posting(id)).toMatchObject({ matchState: "NEEDS_FINANCE", qbCreateAttemptedAt: attemptedAt });
       expect(await bookings(id)).toEqual([]);
 
-      expect(await resolve(id, { action: "skip", reason: "looks unbooked" })).toMatchObject({ qbState: "CREATED" });
+      expect(await resolve(id, { action: "skip", basis: "not_to_book", reason: "looks unbooked" })).toMatchObject({ qbState: "CREATED" });
       expect(await bookings(id)).toMatchObject([{ side: "journal", qbTxnId: "9000" }]);
     });
 
@@ -997,7 +1070,7 @@ describeDb("finance's QuickBooks actions on an in-kind gift", () => {
 
   it("a skipped gift stays in the queue while it carries a note, such as the sweep's stray entry", async () => {
     const id = await unbookedGift();
-    await resolve(id, { action: "skip", reason: "Booked by hand" });
+    await resolve(id, { action: "skip", basis: "booked_by_hand", reason: "Booked by hand" });
     expect(await inKindAcceptService.listQueue(orgId, FINANCE)).toEqual([]);
     const qbNote = "QuickBooks JournalEntry 9100 carries this gift's key but is not linked to it; void it or link it";
     await db.inKindPosting.update({ where: { orgId_source_giftId: { orgId, source: "receipt", giftId: id } }, data: { qbNote } });
@@ -1034,7 +1107,7 @@ describeDb("finance's QuickBooks actions on an in-kind gift", () => {
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ failed: 1 });
     qbo.dropAfterCreate = false;
 
-    expect(await resolve(id, { action: "skip", reason: "looks unbooked" })).toMatchObject({ qbState: "CREATED" });
+    expect(await resolve(id, { action: "skip", basis: "not_to_book", reason: "looks unbooked" })).toMatchObject({ qbState: "CREATED" });
     expect(await bookings(id)).toMatchObject([{ side: "journal", qbTxnId: "9000", matchState: "CREATED" }]);
     expect(qbo.posts).toHaveLength(1);
   });
@@ -1359,7 +1432,7 @@ describeDb("in-kind QuickBooks drift", () => {
     const id = await booked();
     qbo.journals[0].TotalAmt = 30;
     await runInKindQbPosting(orgId);
-    await expect(resolve(id, { action: "skip", reason: "Finance corrected the value" })).resolves.toMatchObject({ qbState: "DISMISSED", qbNote: null });
+    await expect(resolve(id, { action: "skip", basis: "not_to_book", reason: "Finance corrected the value" })).resolves.toMatchObject({ qbState: "DISMISSED", qbNote: null });
     expect(await inKindAcceptService.listQueue(orgId, FINANCE)).toEqual([]);
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ drift: { checked: 0 } });
   });
@@ -1387,7 +1460,7 @@ describeDb("in-kind QuickBooks drift", () => {
     qbo.journals[0].TotalAmt = 30;
     strayEntry(id, "9100");
     await runInKindQbPosting(orgId);
-    await expect(resolve(id, { action: "skip", reason: "Voided 9100 and corrected the value" })).resolves.toMatchObject({ qbState: "DISMISSED", qbNote: null });
+    await expect(resolve(id, { action: "skip", basis: "not_to_book", reason: "Voided 9100 and corrected the value" })).resolves.toMatchObject({ qbState: "DISMISSED", qbNote: null });
     const settled = (await events("IN_KIND_QB_SETTLED")).at(-1);
     expect(JSON.parse(settled?.payload ?? "{}")).toMatchObject({ manual: true, answeredEntries: ["JournalEntry:9100"] });
 

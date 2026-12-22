@@ -63,6 +63,9 @@ export function accountTypeRefusal(accounts: readonly QboAccountSummary[], id: s
 /** The error code of a save refused because the app's QuickBooks list lacks the pick, shows it inactive, or holds it under another type. */
 export const QUICKBOOKS_LIST_STALE = "quickbooks-list-stale";
 
+/** The error code of an action refused because the app can't tell whether it already created the record's QuickBooks entry; finance may check QuickBooks and confirm. */
+export const QUICKBOOKS_UNSURE = "quickbooks-unsure";
+
 /** What a save refused against the app's QuickBooks list tells finance to do next. */
 export const UPDATE_NOW_HINT = "If you changed it in QuickBooks, press Update now, then save again.";
 
