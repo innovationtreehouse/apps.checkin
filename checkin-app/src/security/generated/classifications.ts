@@ -248,6 +248,7 @@ export const classifications = {
         emailFromAddress: 'public',
         emailReplyToAddress: 'public',
         taxIdNumber: 'public',
+        donorLetterOrgName: 'public',
         boardEmailAddress: 'internal',
         financeContactEmail: 'public',
         financeAlertEmailAddress: 'internal',

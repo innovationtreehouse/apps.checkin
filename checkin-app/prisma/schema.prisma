@@ -1181,6 +1181,9 @@ model BoardSettings {
   /// The org's Employer Identification Number, stated in the donor letter for a gift of goods.
   /// Null = unset: no donor letter is handed over until it is set. @sensitivity:public
   taxIdNumber                String?
+  /// The organization's name as stated in the donor letter for a gift of goods.
+  /// Null = unset: the letter states Org.name. @sensitivity:public
+  donorLetterOrgName         String?
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public

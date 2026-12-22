@@ -242,3 +242,4 @@ POST /api/settings/membership/agreement-minimum
 GET /api/membership-audit/agreement-resign
 
 GET /api/quickbooks/fault-codes
+GET /api/settings/email/org-name
