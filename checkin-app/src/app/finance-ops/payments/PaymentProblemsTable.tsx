@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Anchor, Badge, Button, Group, Stack, Table, Text, Tooltip } from '@mantine/core';
 import { formatCents } from '@checkin/money';
-import { DataTable, type DataTableColumn } from '@/components/admin/DataTable';
+import { DataTable, type DataTableColumn, type DataTableProps } from '@/components/admin/DataTable';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { useShopifyStoreDomain } from '@/components/EnvProvider';
 import { kindTitle, shopifyOrderUrl, type OrderPanel, type PaymentException } from './payments';
@@ -104,8 +104,9 @@ function OrderDetails({ order }: { order: OrderPanel }) {
 }
 
 /** `actions` is null for a viewer who may read the problems but not act on them. */
-export function PaymentProblemsTable({ rows, busyId, actions }: {
+export function PaymentProblemsTable({ rows, error, busyId, actions }: {
   rows: PaymentException[];
+  error?: DataTableProps<PaymentException>['error'];
   busyId: number | null;
   actions: ProblemActions | null;
 }) {
@@ -230,6 +231,7 @@ export function PaymentProblemsTable({ rows, busyId, actions }: {
     <DataTable
       columns={columns}
       rows={rows}
+      error={error}
       getRowKey={(row) => row.id}
       emptyMessage="No open payment problems."
       renderExpanded={(row) => (row.order && open.has(row.id) ? <OrderDetails order={row.order} /> : null)}

@@ -13,7 +13,7 @@ import { sharesHousehold } from '@/lib/conflictOfInterest';
 import { scholarshipRequestKindLabel } from '@/lib/scholarshipRequestKind';
 import { endedPaymentPlanYearRefusal, membershipYearLabel } from '@/lib/programYear';
 
-import { errorMessage, HttpError, LoadError, showError, showSuccess, useUrlChoice } from '@checkin/component-ui';
+import { errorMessage, HttpError, showError, showSuccess, useUrlChoice } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { PageLoader } from "@/components/ui/PageLoader";
 
@@ -222,14 +222,13 @@ export default function MembershipPaymentPlansPage() {
 
       {view === 'past' ? (
         <PastPaymentPlanDecisions<PastMembershipDecision> endpoint="/api/finance-ops/membership-payment-plans/past" identityColumns={PAST_IDENTITY_COLUMNS} />
-      ) : loadError ? (
-        <LoadError what="membership payment plan requests" message={loadError} onRetry={reload} />
-      ) : !requests ? (
+      ) : !requests && !loadError ? (
         <PageLoader />
       ) : (
         <DataTable
           columns={columns}
-          rows={requests}
+          rows={requests ?? []}
+          error={loadError ? { what: 'membership payment plan requests', message: loadError, onRetry: reload } : null}
           getRowKey={(req) => `${req.id}`}
           emptyMessage="No pending membership scholarship or payment plan requests."
         />

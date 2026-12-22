@@ -157,7 +157,7 @@ function Administrators({ programId, appliesToYear, lapsed, reloadProgram }: {
 
   const searchAdults = useCallback((query: string): Promise<ParticipantOption[]> =>
     api<{ people?: ParticipantOption[] }>(peoplePickerUrl(query, { filter: 'adults', year: String(appliesToYear) }))
-      .then((d) => d.people ?? [], () => []), [appliesToYear]);
+      .then((d) => d.people ?? []), [appliesToYear]);
 
   const run = async (work: () => Promise<unknown>, done: string) => {
     setSaving(true);
@@ -224,7 +224,7 @@ function ReservePlaces({ programId, program, reload }: { programId: string; prog
 
   const searchEligible = useCallback((query: string): Promise<EligibleOption[]> =>
     api<{ members?: EligibleOption[] }>(`/api/programs/${programId}/eligible-participants?q=${encodeURIComponent(query)}`)
-      .then((d) => d.members ?? [], () => []), [programId]);
+      .then((d) => d.members ?? []), [programId]);
 
   const reserve = async (personIds: number[]): Promise<boolean> => {
     setSaving(true);

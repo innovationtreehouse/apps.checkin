@@ -141,7 +141,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   // Volunteer + participant pickers both search this program's eligible members.
   const searchEligible = useCallback((query: string): Promise<EligibleOption[]> =>
     api<{ members?: EligibleOption[] }>(`/api/programs/${programId}/eligible-participants?q=${encodeURIComponent(query)}`)
-      .then((data) => data.members ?? [], () => []), [programId]);
+      .then((data) => data.members ?? []), [programId]);
 
   const handleAddVolunteer = async (e: React.FormEvent) => {
     e.preventDefault();

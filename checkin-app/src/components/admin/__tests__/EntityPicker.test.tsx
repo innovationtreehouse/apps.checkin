@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitForElementToBeRemoved } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, waitForElementToBeRemoved } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { EntityPicker } from "../EntityPicker";
 
@@ -112,5 +112,59 @@ describe("EntityPicker", () => {
 
     fireEvent.change(input, { target: { value: "a" } });
     expect(screen.queryByText("Acme")).toBeNull();
+  });
+
+  it("says so when a search finds nothing", async () => {
+    renderPicker();
+    expect(screen.queryByText("No results found.")).toBeNull();
+
+    fireEvent.change(screen.getByPlaceholderText("Search..."), { target: { value: "zz" } });
+    expect(await screen.findByText("No results found.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("announces a failed search, not an empty one, and Retry runs it again", async () => {
+    const search = jest.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue([{ id: 5, name: "Acme" }]);
+    renderPicker({ search });
+    const input = screen.getByPlaceholderText("Search...");
+
+    fireEvent.change(input, { target: { value: "ac" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the search results");
+    expect(screen.queryByText("No results found.")).toBeNull();
+    expect(screen.queryByText("Searching...")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(input).toHaveFocus();
+    expect(await screen.findByText("Acme")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(search).toHaveBeenLastCalledWith("ac");
+  });
+
+  it("ignores the failure of an out-of-date search", async () => {
+    let failFirst: (e: Error) => void = () => {};
+    const search = jest.fn()
+      .mockImplementationOnce(() => new Promise<Opt[]>((_, reject) => { failFirst = reject; }))
+      .mockResolvedValue([{ id: 5, name: "Acme" }]);
+    renderPicker({ search });
+    const input = screen.getByPlaceholderText("Search...");
+
+    fireEvent.change(input, { target: { value: "a" } });
+    await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
+    fireEvent.change(input, { target: { value: "ac" } });
+    expect(await screen.findByText("Acme")).toBeTruthy();
+
+    await act(async () => failFirst(new Error("offline")));
+    expect(screen.getByText("Acme")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("clears a failed search once the query is emptied", async () => {
+    renderPicker({ search: jest.fn().mockRejectedValue(new Error("offline")) });
+    const input = screen.getByPlaceholderText("Search...");
+
+    fireEvent.change(input, { target: { value: "ac" } });
+    await screen.findByRole("alert");
+    fireEvent.change(input, { target: { value: "" } });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
