@@ -4,7 +4,8 @@
 /**
  * Bulk-donation's no-receipt in-kind entry driven into the real
  * local-inventory apply, each library on its own throwaway database migrated
- * from its committed migrations.
+ * from its committed migrations. Also shows the Board's finance view log reads
+ * nothing from the donation database.
  */
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -16,7 +17,13 @@ import {
     recordInKindWithoutReceipt,
 } from '@checkin/bulk-donation';
 import { getPrisma as getInventoryPrisma } from '@checkin/local-inventory';
+import { getServerSession } from 'next-auth/next';
+import type { NextRequest } from 'next/server';
+import { GET as FINANCE_VIEWS } from '@/app/api/system-status/finance-views/route';
+import prisma from '@/lib/prisma';
 import { createLocalInventoryApply } from '../inventoryApply';
+
+jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
 // The integration global setup's database helpers (CommonJS, untyped).
 const { adminClient, withDb } = jest.requireActual<{
@@ -111,5 +118,33 @@ describe('X11 InventoryApply → local-inventory apply', () => {
 
         await loadInKindInventory(id);
         expect(await stock()).toBe(before + 3);
+    });
+});
+
+describe("a look at a donor kept in the donation records' own history", () => {
+    const VIEWER = 900041;
+    const clean = () => prisma.financeViewLog.deleteMany({ where: { actorId: VIEWER } });
+    beforeEach(clean);
+    afterAll(clean);
+
+    it("is not in the Board's finance view log, which shows that person's logged view, and stays in the history", async () => {
+        const { id } = await recordInKindWithoutReceipt(donation);
+        const look = await bd.workflowEvent.create({
+            data: {
+                orgId: ORG.id, entityType: 'manual_in_kind', entityId: String(id), eventType: 'DONOR_DATA_READ',
+                actorUserId: VIEWER, payload: JSON.stringify({ route: 'GET /api/donations' }), occurredAt: new Date('2026-10-02T12:00:00Z'),
+            },
+        });
+        const viewedAt = new Date('2026-11-06T12:00:00Z');
+        const logged = await prisma.financeViewLog.create({
+            data: { viewedAt, window: viewedAt, actorId: VIEWER, role: 'isFinance', recordIds: ['Expense:e_1'], records: [], calls: [], recordCount: 1, pagePath: '/finance/review', viewKey: `donor-look-${VIEWER}` },
+        });
+
+        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: 1, isSysadmin: false, isBoardMember: true } });
+        const res = await FINANCE_VIEWS(new Request(`http://localhost:4000/api/system-status/finance-views?person=${VIEWER}`) as unknown as NextRequest);
+        expect(res.status).toBe(200);
+        expect((await res.json()).FinanceViewLog.map((r: { id: number }) => r.id)).toEqual([logged.id]);
+
+        expect(await bd.workflowEvent.findUnique({ where: { id: look.id } })).toEqual(look);
     });
 });
