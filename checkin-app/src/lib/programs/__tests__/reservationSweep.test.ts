@@ -119,6 +119,20 @@ describe('sendReservationSummaries', () => {
         expect(result).toEqual({ sent: 1, failed: 0 });
     });
 
+    it('counts a household whose summary fails, and still sends the next one', async () => {
+        jest.mocked(prisma.reservationNotice.findMany).mockResolvedValue([
+            notice(1, 20, 11, 'RESERVED', 'Alex', 4),
+            notice(2, 21, 11, 'RESERVED', 'Kim', 5),
+        ] as never);
+        jest.mocked(prisma.program.findMany).mockResolvedValue([FALL] as never);
+        tx.reservationNotice.updateMany.mockResolvedValue({ count: 1 });
+        jest.mocked(enqueueToHouseholdLeads).mockRejectedValueOnce(new Error('outbox down'));
+
+        expect(await sendReservationSummaries()).toEqual({ sent: 1, failed: 1 });
+        expect(jest.mocked(enqueueToHouseholdLeads).mock.calls.map(([, householdId]) => householdId)).toEqual([4, 5]);
+        expect(deliverOutbox).toHaveBeenCalledTimes(1);
+    });
+
     it('stamps notices that net to nothing and sends no email', async () => {
         jest.mocked(prisma.reservationNotice.findMany).mockResolvedValue([
             notice(1, 20, 11, 'RESERVED', 'Alex', 4),
@@ -175,6 +189,15 @@ describe('sendReservationReminders', () => {
             .toEqual([[4, 'program.reservation.reminder', 'Alex, Sam'], [5, 'program.reservation.reminder', 'Kim']]);
         expect(jest.mocked(enqueueToHouseholdLeads).mock.calls[0][3]).toMatchObject({ daysLeft: '14', price: '$250.00 for Treehouse Members, $300.00 full price' });
         expect(result.sent).toBe(2);
+    });
+
+    it('counts a run whose reminder fails, and still reminds the next run', async () => {
+        jest.mocked(prisma.program.findMany).mockResolvedValue([run, { ...run, id: 12, name: 'Woodshop' }] as never);
+        tx.program.updateMany.mockRejectedValueOnce(new Error('lock timeout')).mockResolvedValue({ count: 1 });
+        tx.programParticipant.findMany.mockResolvedValue([{ person: { name: 'Kim', householdId: 5 } }]);
+
+        expect(await sendReservationReminders(TODAY)).toEqual({ sent: 1, failed: 1 });
+        expect(jest.mocked(enqueueToHouseholdLeads).mock.calls.map(([, , , ctx]) => (ctx as { programName: string }).programName)).toEqual(['Woodshop']);
     });
 
     it('sends nothing before the first scheduled day', async () => {
@@ -369,6 +392,14 @@ describe('remindOngoingWithoutNextRun', () => {
         expect(enqueueTemplated).toHaveBeenCalledWith(tx, 'program.ongoingNoNextRun', 'lead@example.org', ctx, expect.stringContaining(SUMMER.name));
         expect(deliverOutbox).toHaveBeenCalledWith([60, 70]);
         expect(result).toEqual({ sent: 2, failed: 0 });
+    });
+
+    it('counts a run whose reminder fails, and still reminds the next run', async () => {
+        jest.mocked(prisma.program.findMany).mockResolvedValue([ending, { ...ending, id: 12, name: 'Woodshop' }] as never);
+        tx.program.updateMany.mockRejectedValueOnce(new Error('lock timeout')).mockResolvedValue({ count: 1 });
+
+        expect(await remindOngoingWithoutNextRun(day('2027-08-02'), now)).toEqual({ sent: 2, failed: 1 });
+        expect(jest.mocked(enqueueToList).mock.calls.map(([, , , sent]) => (sent as { programName: string }).programName)).toEqual(['Woodshop']);
     });
 
     it('sends one copy when the leader\'s address is the Board list\'s', async () => {

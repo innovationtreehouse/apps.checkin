@@ -201,6 +201,16 @@ describe("GET /api/programs", () => {
         expect(body[0].enrollmentClosedBy).toBeNull();
     });
 
+    it("drops ended programs only when asked for active ones", async () => {
+        const stillRunning = expect.objectContaining({ endAt: { gte: expect.any(Date) } });
+        await catalog({ id: 5 });
+        expect(whereOf(0)).not.toEqual({ AND: expect.arrayContaining([stillRunning]) });
+        findMany.mockClear();
+
+        await GET(new NextRequest("http://localhost/api/programs?active=true"));
+        expect(whereOf(0)).toEqual({ AND: expect.arrayContaining([stillRunning]) });
+    });
+
     it("answers a failed read with its own message", async () => {
         findMany.mockRejectedValue(new Error("db down"));
         const { status, body } = await catalog({ id: 5 });

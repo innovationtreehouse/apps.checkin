@@ -231,6 +231,14 @@ describe('enrollParticipant: limits and the override', () => {
         expect(await enroll(board, { override: true })).toEqual({ refused: { status: 409, error: PROGRAM_ENDED_NO_CLAIMS } });
     });
 
+    it('refuses an adult with no date of birth on a program with a maximum age, and the Board overrides it', async () => {
+        mockDb.program.findUnique.mockResolvedValue(program({ maxAge: 18 }));
+        mockDb.person.findUnique.mockResolvedValue({ ...child, dateOfBirth: null, isDeclaredAdult: true });
+        expect(await enroll(parent)).toEqual({ refused: { status: 400, error: "Participant is outside this program's age range.", requiresOverride: true } });
+        expect(enrollPlace).not.toHaveBeenCalled();
+        expect(await enroll(board, { override: true })).toEqual({ enrollment: { status: 'PENDING' } });
+    });
+
     it.each([
         ['closed enrollment', { enrollmentStatus: 'CLOSED' }, ENROLLMENT_CLOSED],
         ['an ended sale', { saleEndedAt: new Date('2026-12-01T00:00:00Z') }, SALE_ENDED],
