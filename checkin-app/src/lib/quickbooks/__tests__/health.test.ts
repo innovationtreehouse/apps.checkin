@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 import { KindedError } from "@checkin/component-kit";
-import type { ConfigCheck } from "@/lib/configHealth";
+import type { ConfigCheck } from "@/lib/healthCheck";
 
 const tryBuildQuickBooks = jest.fn();
 jest.mock("@/lib/quickbooks/client", () => ({ tryBuildQuickBooks }));

@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useSession } from "next-auth/react";
 import { Anchor, Badge, Button, Card, Center, Code, Group, List, Loader, Stack, Text, TextInput, Title } from "@mantine/core";
-import type { ConfigCheck } from "@/lib/configHealth";
+import type { ConfigCheck } from "@/lib/healthCheck";
 import { LoadError, showError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
 import { notifyNavRefresh } from "@/lib/nav-refresh";

@@ -1,5 +1,5 @@
 import prisma from "@/lib/prisma";
-import { message, withTimeout, type ConfigCheck } from "@/lib/configHealth";
+import { message, withTimeout, type ConfigCheck } from "@/lib/healthCheck";
 import type { Prisma } from "@/generated/prisma/client";
 import { leadMembersWhere } from "@/lib/household/leads";
 

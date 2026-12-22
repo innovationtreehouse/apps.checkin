@@ -1,4 +1,4 @@
-import { message, withTimeout, type ConfigCheck } from "@/lib/configHealth";
+import { message, withTimeout, type ConfigCheck } from "@/lib/healthCheck";
 
 const id = "quickbooks-pick-types";
 const label = "QuickBooks picks: account types";
