@@ -11,6 +11,8 @@ import { POST as BOARD_EXTERNAL } from '@/app/api/membership-ops/applications/ex
 import { POST as BOARD_MARK_STARTED } from '@/app/api/membership-audit/person-bg/route';
 import { GET as ADMIN_LIST } from '@/app/api/membership-ops/applications/route';
 import { GET as MEMBERSHIP_GET } from '@/app/api/membership/route';
+import { POST as CONTRACT_SIGN } from '@/app/api/membership/contract/sign/route';
+import { POST as CONTRACT_SYNC } from '@/app/api/membership/contract/sync/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows } from '@/lib/dev/fixtureRoles';
@@ -250,6 +252,34 @@ describe('Membership EXTERNAL phase API', () => {
         expect(afterSecond?.contractSignedAt?.getTime()).toBe(afterFirst?.contractSignedAt?.getTime());
         expect(afterSecond?.status).toBe(afterFirst?.status);
         expect(await auditCount()).toBe(1);
+    });
+
+    it.each<[string, (requestId: string) => Promise<Response>]>([
+        ["the signing service's notice", (requestId) => ZOHO_WEBHOOK(zohoReq({ requests: { request_id: requestId, request_status: 'completed' } }, SECRET))],
+        ["the lead's return from signing", () => CONTRACT_SYNC(new Request('http://localhost:4000/api/membership/contract/sync', { method: 'POST' }))],
+    ])('the recorded signature names the lead the request was addressed to, through %s', async (label, recordSignature) => {
+        const hh = await prisma.household.create({ data: { name: `Signer ${label} ${TAG}` } });
+        const makeLead = (n: number) => fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `signer-${n}-${hh.id}-${TAG}@example.com`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
+        await makeLead(1);
+        const signer = await makeLead(2);
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
+        const { id: processId } = await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION') },
+        });
+        const stored = () => prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId }, include: { signingRequest: { select: { claimedById: true, signedById: true } } } });
+
+        asUser(signer.id);
+        expect((await CONTRACT_SIGN(new Request('http://localhost:4000/api/membership/contract/sign', { method: 'POST' }))).status).toBe(200);
+        const sent = await stored();
+        expect(sent.contractSignedAt).toBeNull();
+        expect(sent.signingRequest).toEqual({ claimedById: signer.id, signedById: null }); // addressed, not yet signed
+
+        expect((await recordSignature(sent.zohoEnvelopeId!)).status).toBe(200);
+
+        const signed = await stored();
+        expect(signed.contractSignedAt).not.toBeNull();
+        expect(signed.zohoSignerPersonId).toBe(signer.id);
+        expect(signed.signingRequest?.signedById).toBe(signer.id);
     });
 
     it('ignores a non-completed Zoho event without changing state', async () => {
