@@ -30,7 +30,7 @@ export const fulfill: InventoryRouteHandler = async ({ params }) => {
   const principal = await getPrincipal();
   return {
     ReceiveQueue: await mapServiceErrors(() =>
-      getServices().receiveQueueService.fulfill(id, orgId, principal.id, principal.name ?? undefined),
+      getServices().receiveQueueService.fulfill(id, orgId, principal.id),
     ),
   };
 };

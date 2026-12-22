@@ -76,11 +76,11 @@ export const list: CatalogRouteHandler = async ({ req }) => {
   if (!showArchived) where.archivedAt = null;
   if (q) {
     where.OR = [
-      { manufacturer: { contains: q, mode: "insensitive" } },
-      { retailer: { contains: q, mode: "insensitive" } },
-      { partNumber: { contains: q, mode: "insensitive" } },
-      { descriptionNormalized: { contains: q, mode: "insensitive" } },
-      { item: { name: { contains: q, mode: "insensitive" } } },
+      { manufacturer: { contains: q } },
+      { retailer: { contains: q } },
+      { partNumber: { contains: q } },
+      { descriptionNormalized: { contains: q } },
+      { item: { name: { contains: q } } },
       { gtin13: { contains: q } },
     ];
   }

@@ -44,7 +44,7 @@ export function createReceiveQueueService({
      * Receive a queued line into stock. The open→fulfilled claim and the stock add commit in one
      * transaction, and the claim is conditional, so two concurrent fulfils add the stock once.
      */
-    async fulfill(id: number, orgId: string, userId: number, username?: string) {
+    async fulfill(id: number, orgId: string, userId: number) {
       const open = { id, orgId, fulfilledAt: null, cancelledAt: null };
       return db.$transaction(async (tx) => {
         const claimed = await tx.receiveQueue.updateMany({ where: open, data: { fulfilledAt: new Date() } });
@@ -53,7 +53,6 @@ export function createReceiveQueueService({
 
         await applyQtyChangeIn(tx, orgId, await receivingGtin13(tx, orgId, item.gtin13), item.quantity, {
           userId,
-          username,
           changeType: "received",
           receiptId: item.receiptId,
           conversionFactor: item.conversionFactor,

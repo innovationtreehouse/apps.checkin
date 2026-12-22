@@ -34,7 +34,7 @@ export const create: CatalogRouteHandler = async ({ req }) => {
 export const accept: CatalogRouteHandler = async ({ params }) => {
   const id = parseId(params.id);
   const principal = await getPrincipal();
-  await mapServiceErrors(() => acceptChallenge(id, principal.id, principal.name ?? undefined));
+  await mapServiceErrors(() => acceptChallenge(id, principal.id));
   return {};
 };
 

@@ -87,17 +87,15 @@ export async function createProvisionalItem(
 export function approveProvisionalProposal(
   proposalId: number,
   userId: number,
-  overrides: ApproveProvisionalProposalOverrides,
-  username?: string
+  overrides: ApproveProvisionalProposalOverrides
 ): Promise<{ realGtin13: string }> {
-  return conflictOnUniqueRace(() => approveOnce(proposalId, userId, overrides, username), ITEM_NAME_TAKEN);
+  return conflictOnUniqueRace(() => approveOnce(proposalId, userId, overrides), ITEM_NAME_TAKEN);
 }
 
 async function approveOnce(
   proposalId: number,
   userId: number,
-  overrides: ApproveProvisionalProposalOverrides,
-  username?: string
+  overrides: ApproveProvisionalProposalOverrides
 ): Promise<{ realGtin13: string }> {
   const proposal = await proposalRepo.findProvisionalItemById(proposalId);
   if (!proposal) throw new ServiceError(404, "Proposal not found");
@@ -139,7 +137,7 @@ async function approveOnce(
     const claimed = await proposalRepo.transitionProvisionalItem(tx, proposalId, proposal.status, { status: approvedStatus, reviewedByUserId: userId, reviewedAt: now });
     if (claimed === 0) throw new ServiceError(409, ALREADY_REVIEWED);
 
-    const created = await allocateAndInsertItem(itemCtx, tx, userId, username);
+    const created = await allocateAndInsertItem(itemCtx, tx, userId);
     await tx.provisionalItem.update({ where: { id: proposalId }, data: { resultGtin13: created.gtin13 } });
 
     await proposalRepo.createProvisionalItemMappingLog(tx, {
