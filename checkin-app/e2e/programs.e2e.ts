@@ -252,6 +252,9 @@ test.describe("programs in the browser", () => {
       await page.getByRole("button", { name: "Enroll", exact: true }).click();
       await dialog(page).getByRole("radio", { name: "No payment (comp)" }).check();
       await dialog(page).getByRole("button", { name: "Enroll", exact: true }).click();
+      const question = page.getByRole("dialog", { name: `Add ${youth.name} anyway?` });
+      await expect(question.getByText(full)).toBeVisible();
+      await question.getByRole("button", { name: "Add anyway" }).click();
       await expect(page.getByRole("heading", { name: "Active Participants (3)" })).toBeVisible();
       await expect(place(page, youth.name)).toBeVisible();
     });
