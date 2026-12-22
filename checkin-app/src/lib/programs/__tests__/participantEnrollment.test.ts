@@ -4,7 +4,7 @@
  * Enrollment rules: who may enroll or take a place away, the limits and the
  * Board's override, free against paid, and the paid-place exit refusals.
  */
-import { enrollParticipant, exitParticipant, ALREADY_ENROLLED, RESERVED_PLACE, STOCK_WARNING, type EnrollmentActor, type EnrollRequest } from '@/lib/programs/participantEnrollment';
+import { enrollParticipant, exitParticipant, ALREADY_ENROLLED, PRICE_JUST_CHANGED, RESERVED_PLACE, STOCK_WARNING, type EnrollmentActor, type EnrollRequest } from '@/lib/programs/participantEnrollment';
 import { enrollPlace, reenrollPlace } from '@/lib/programs/enrollmentCommands';
 import { deleteAndReleaseHold, ENROLLMENT_CLOSED, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, ProgramCapacityError, SALE_ENDED, withdrawParticipant } from '@/lib/program/capacity';
 import { hasHouseholdConflict } from '@/lib/conflictOfInterest';
@@ -17,7 +17,7 @@ import { enrollByHandIn } from '@/lib/programs/enrollByHand';
 import { sendHandEnrollmentConfirmation, sendNotification } from '@/lib/notifications';
 import { PROGRAM_ENDED_PAYMENT } from '@/lib/programs/checkoutSignature';
 
-const mockTx = { auditLog: { create: jest.fn() } };
+const mockTx = { auditLog: { create: jest.fn() }, program: { findUniqueOrThrow: jest.fn() } };
 const mockDb = {
     program: { findUnique: jest.fn() },
     person: { findUnique: jest.fn(), findFirst: jest.fn() },
@@ -96,9 +96,23 @@ beforeEach(() => {
     mockState.stockLanded = true;
     mockState.exit = { enrollment: { status: 'ACTIVE' }, released: false, shopifyOk: true };
     mockDb.program.findUnique.mockResolvedValue(program());
+    mockTx.program.findUniqueOrThrow.mockImplementation(() => mockDb.program.findUnique());
     mockDb.person.findUnique.mockResolvedValue(child);
     mockDb.person.findFirst.mockImplementation(async ({ where }: { where: { id: number } }) => (where.id === LEAD ? adult : null));
     mockDb.programParticipant.findUnique.mockResolvedValue(null);
+});
+
+describe('enrollParticipant: a price changed while the claim waited', () => {
+    it.each([
+        ['the member price', { orgMemberPriceCents: 4000 }],
+        ['the full price', { nonOrgMemberPriceCents: 9000 }],
+        ['members-only', { orgMemberOnly: true }],
+        ['a paid program made free', { orgMemberPriceCents: null, nonOrgMemberPriceCents: null }],
+    ])('refuses when the locked row differs in %s, and claims nothing', async (_label, over) => {
+        mockTx.program.findUniqueOrThrow.mockResolvedValue(program(over));
+        await expect(enroll(parent)).rejects.toMatchObject({ message: PRICE_JUST_CHANGED, status: 400 });
+        expect(enrollPlace).not.toHaveBeenCalled();
+    });
 });
 
 describe('enrollParticipant: who may enroll', () => {

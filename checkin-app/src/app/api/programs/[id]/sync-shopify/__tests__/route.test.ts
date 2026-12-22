@@ -142,7 +142,7 @@ describe('POST /api/programs/[id]/sync-shopify claim', () => {
             expect(createClaimantProduct).toHaveBeenCalledWith('Robotics', 5000, 'checkin-program-5-robotics-reserved-seat');
             expect(tx.program.updateMany.mock.calls[0][0].data).toMatchObject({ nonOrgMemberPriceCents: 5000, shopifyVariantId: 'v1', claimantShopifyVariantId: 'cv1' });
             expect(tx.auditLog.create.mock.calls[0][0].data).toMatchObject({ actorId: 7, action: 'EDIT', oldData: stuck, newData: saved });
-            expect(syncProgramPrice).not.toHaveBeenCalled();
+            expect(syncProgramPrice).toHaveBeenCalledWith(saved, 5000);
         });
 
         it('saves no price when Shopify fails, so the program still reads as broken', async () => {
@@ -179,6 +179,33 @@ describe('POST /api/programs/[id]/sync-shopify claim', () => {
         expect((await post()).status).toBe(200);
         expect(createShopifySingleVariantProgram).toHaveBeenCalledWith('Robotics', 7500, null, 'checkin-program-5-robotics', true);
         expect(tx.program.updateMany.mock.calls[0][0].data).not.toHaveProperty('nonOrgMemberPriceCents');
+    });
+
+    describe('a program made free and priced again', () => {
+        const hidden = new Date('2026-06-01');
+        const madeFree = {
+            ...program, phase: 'UPCOMING', startAt: new Date('2099-01-01'), offSaleAt: null, saleEndedAt: null,
+            shopifyProductId: 'p1', claimantShopifyProductId: 'cp1', productHiddenAt: hidden, claimantProductHiddenAt: hidden,
+        };
+        const { syncProgramPrice } = jest.requireMock('@/lib/shopify/stock');
+        beforeEach(() => db.program.findUniqueOrThrow.mockResolvedValue(madeFree));
+
+        it('sends the new price to the store, and says the old public product stays hidden', async () => {
+            const res = await post();
+            expect(res.status).toBe(200);
+            expect(syncProgramPrice).toHaveBeenCalledWith(expect.objectContaining({ shopifyVariantId: 'v1' }), 7500);
+            const { data } = tx.program.updateMany.mock.calls[0][0];
+            expect(data).not.toHaveProperty('productHiddenAt');
+            expect(data).toHaveProperty('claimantProductHiddenAt', null);
+            expect((await res.json()).warning).toMatch(/stays hidden/);
+        });
+
+        it('clears the hidden mark for a new public product', async () => {
+            (createShopifySingleVariantProgram as jest.Mock).mockResolvedValue({ shopifyProductId: 'p2', shopifyVariantId: 'v2' });
+            const res = await post();
+            expect(tx.program.updateMany.mock.calls[0][0].data).toHaveProperty('productHiddenAt', null);
+            expect((await res.json()).warning).toBeUndefined();
+        });
     });
 
     it('releases its claim when recording fails', async () => {

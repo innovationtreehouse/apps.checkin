@@ -4,6 +4,7 @@
  * paid places an exit refuses. A refusal comes back as a value for the route to
  * send; anything unexpected throws.
  */
+import { ServiceError } from "@checkin/component-kit";
 import prisma from "@/lib/prisma";
 import type { EnrollmentBasis, Prisma, ProgramParticipant } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
@@ -50,6 +51,7 @@ export type ExitOutcome = Refusal | { idempotent: true } | { warning?: string; n
 
 export const RESERVED_PLACE = "This place is reserved. The family confirms or declines it; its leader, an administrator or the Board unreserves it.";
 export const STOCK_WARNING = "Participant enrolled, but the Shopify inventory change failed. Capacity may be out of sync — check System Status > Link Status.";
+export const PRICE_JUST_CHANGED = "This program's price just changed. Reload the page to see it, then enroll again.";
 export const ALREADY_ENROLLED = "Participant is already enrolled in this program.";
 
 const refuse = (status: number, error: string): Refusal => ({ refused: { status, error } });
@@ -260,6 +262,13 @@ export async function enrollParticipant(programId: number, personId: number, req
         // Phase, sale state and capacity are judged under the row lock right before insert, so
         // neither a concurrent end, a close, a cap cut nor another enroller can be raced past.
         await lockProgramForClaim(tx, programId, 1, enforceLimits, enforceLimits ? today : undefined);
+        // What the family owes was decided on the prices read above. A 400, because the page reads a 409 as already enrolled.
+        const locked = await tx.program.findUniqueOrThrow({ where: { id: programId }, select: { orgMemberOnly: true, orgMemberPriceCents: true, nonOrgMemberPriceCents: true } });
+        if (locked.orgMemberOnly !== currentProgram.orgMemberOnly
+            || locked.orgMemberPriceCents !== currentProgram.orgMemberPriceCents
+            || locked.nonOrgMemberPriceCents !== currentProgram.nonOrgMemberPriceCents) {
+            throw new ServiceError(400, PRICE_JUST_CHANGED);
+        }
         // One row per (person, program): a withdrawn place is reactivated, never created again.
         const seat = memberPlaceFree ? memberPlaceSeat(currentProgram) : { columns: {}, delta: 0 };
         const row = existingClaim?.status !== 'WITHDRAWN'

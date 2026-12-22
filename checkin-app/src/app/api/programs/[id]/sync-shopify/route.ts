@@ -8,14 +8,12 @@ import { countStockTakenSeats } from "@/lib/program/capacity";
 import { fullPriceToSave, isProgramCheckoutBroken } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { isSaleEnded } from "@/lib/programs/saleState";
+import { SYNC_CLAIM_STALE_MS } from "@/lib/programs/syncClaim";
 import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { isComponentHttpError, parseId } from "@checkin/component-kit";
 import { orgToday } from "@/lib/appSettings";
 import { REMINDERS_FIRST } from "@/lib/programs/reservationRules";
-
-/** A sync claim this old belongs to a run that died; the next run may take it over. Well past the creation calls' 20s-per-request deadlines. */
-const SYNC_CLAIM_STALE_MS = 10 * 60_000;
 
 // Board repair/backfill: mints whichever of the program's two Shopify products is
 // missing — the public variant (a program priced after create, since PATCH never
@@ -83,6 +81,8 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
             return apiError("Shopify reserved-seat product creation failed or is not configured. Check Shopify credentials.", 502);
         }
 
+        // A program made free and priced again gets its old public product back, which is still hidden.
+        const stillHidden = !!publicData && !!program.productHiddenAt && publicData.shopifyProductId === program.shopifyProductId;
         const updated = await prisma.$transaction(async (tx) => {
             const { count } = await tx.program.updateMany({
                 where: { id: programId, shopifySyncToken: token },
@@ -91,6 +91,8 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                     ...(priceFilled && { nonOrgMemberPriceCents: basePriceCents }),
                     ...publicData, ...claimantData, ...(publicData && STOCK_BOOKKEEPING_RESET),
                     ...(publicData && ended && { productHiddenAt: new Date() }),
+                    ...(publicData && !ended && program.productHiddenAt && !stillHidden && { productHiddenAt: null }),
+                    ...(claimantData && program.claimantProductHiddenAt && { claimantProductHiddenAt: null }),
                     shopifySyncStartedAt: null, shopifySyncToken: null,
                 },
             });
@@ -120,16 +122,18 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
         const stockOk = !publicCreated || max === null || ended
             || await setProgramInventory(updated, async (db) => max - await countStockTakenSeats(programId, db), "initial-stock");
 
-        // A public variant linked by hand before the full price was filled may carry another price.
-        const priceOk = !priceFilled || publicCreated || await syncProgramPrice(updated, basePriceCents);
+        // A variant linked by hand, or a product found under its handle, may carry another price.
+        const priceOk = await syncProgramPrice(updated, basePriceCents);
 
         const warning = claimantFailed
             ? "Public product created, but the reserved-seat product failed; checkout uses the public variant until you retry."
             : !stockOk
                 ? "Public product created, but setting its Shopify stock failed, so it may show as sold out. Check System Status > Link Status."
                 : !priceOk
-                    ? "Reserved-seat product created, but the Shopify price is out of date — the sysadmin list has been emailed. Set the price by hand in Shopify on both the public and reserved-seat products."
-                    : undefined;
+                    ? "Shopify checkout is set up, but the Shopify price is out of date — the sysadmin list has been emailed. Set the price by hand in Shopify on both the public and reserved-seat products."
+                    : stillHidden && !ended
+                        ? "Shopify checkout is set up. The public store product stays hidden: re-list it in Shopify by hand if it should sell there."
+                        : undefined;
         return NextResponse.json({ success: true, program: updated, ...(warning && { warning }) });
     } catch (error) {
         await logBackendError(error, "POST /api/programs/[id]/sync-shopify");

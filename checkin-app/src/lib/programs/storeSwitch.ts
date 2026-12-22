@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { runMatchAudit } from "@/lib/finance/matchAudit";
 import { countStockTakenSeats } from "@/lib/program/capacity";
-import { hideEndedProducts } from "@/lib/programs/saleSweep";
+import { hideEndedProducts, MADE_FREE } from "@/lib/programs/saleSweep";
 import { isSaleEnded } from "@/lib/programs/saleState";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { setProgramInventory } from "@/lib/shopify/stock";
@@ -66,7 +66,7 @@ async function setSwitch(actorId: number, closedAt: Date | null): Promise<boolea
  */
 export async function closeProgramStore(actorId: number, now: Date = new Date()): Promise<StoreSwitchRefusal | { zeroed: ProgramStockResult[]; hidden: number; unhidden: string[] }> {
     const noReservedSeat = await prisma.program.findMany({
-        where: { ...PUBLIC_ITEM, claimantShopifyVariantId: null },
+        where: { ...PUBLIC_ITEM, claimantShopifyVariantId: null, NOT: MADE_FREE },
         select: { name: true },
         orderBy: { id: "asc" },
     });
