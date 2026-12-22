@@ -5,6 +5,7 @@ import type { TxClient } from "@/lib/db-client";
 import type { SealedClient } from "@/lib/lifecycle/sealed";
 import { personActor, systemActor } from "@/lib/auditActor";
 import { config } from "@/lib/config";
+import { ensureBoardSettingsRow } from "@/lib/boardSettings";
 import { AgreementUnavailableError, readAgreementObject } from "@/lib/membership/contract/agreementDocument";
 import { copySigningToRequests } from "@/lib/membership/signingRequestCopy";
 
@@ -142,7 +143,8 @@ export async function adoptAgreementVersions(
 ): Promise<AdoptionResult> {
     const { files, adoptedById, production } = input;
 
-    // Serialises against a concurrent run.
+    // Serialises against a concurrent run; a missing row would lock nothing.
+    await ensureBoardSettingsRow(tx);
     await tx.$queryRaw`SELECT 1 FROM "BoardSettings" WHERE id = 1 FOR UPDATE`;
 
     const existing = await tx.agreementDocumentVersion.findMany({

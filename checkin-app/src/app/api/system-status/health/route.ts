@@ -50,16 +50,6 @@ export const GET = withAuth(
                 };
             });
 
-            prisma.systemMetricLog
-                .deleteMany({
-                    where: {
-                        timestamp: {
-                            lt: thirtyDaysAgo,
-                        },
-                    },
-                })
-                .catch((err: unknown) => logger.error("Failed to delete old system metrics:", err));
-
             return NextResponse.json({
                 days: dailyStats
             });

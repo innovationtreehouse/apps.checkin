@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
+import type { BoardSettings } from "@/generated/prisma/client";
 import { apiError } from "@/lib/api-response";
+import { BOARD_SETTINGS_DEFAULTS } from "@/lib/boardSettings";
 import { isValidEmailHeader, parseEmailHeaderList } from "@/lib/emailHeader";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { handler } from "@/security/handler";
@@ -45,8 +47,21 @@ const ACK_TARGETS: FieldTargets<AckField> = {
     scholarshipAckProgramBody: [{ key: "scholarship.ackProgram", part: "body" }],
 };
 
-function readSettings() {
-    return prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {}, select: SELECT });
+type EmailSettings = Pick<BoardSettings, keyof typeof SELECT>;
+
+function defaultSettings(): EmailSettings {
+    const {
+        emailFromAddress, emailReplyToAddress, financeAlertEmailAddress, boardEmailAddress, sysadminEmailAddress, bgReviewerEmailAddress,
+        financeContactEmail, taxIdNumber, financeAlertEmailBouncedAt, boardEmailBouncedAt, sysadminEmailBouncedAt, bgReviewerEmailBouncedAt,
+    } = BOARD_SETTINGS_DEFAULTS;
+    return {
+        emailFromAddress, emailReplyToAddress, financeAlertEmailAddress, boardEmailAddress, sysadminEmailAddress, bgReviewerEmailAddress,
+        financeContactEmail, taxIdNumber, financeAlertEmailBouncedAt, boardEmailBouncedAt, sysadminEmailBouncedAt, bgReviewerEmailBouncedAt,
+    };
+}
+
+async function readSettings(): Promise<EmailSettings> {
+    return (await prisma.boardSettings.findUnique({ where: { id: 1 }, select: SELECT })) ?? defaultSettings();
 }
 
 /** GET /api/settings/email — outbound-email sender identity (BoardSettings singleton).
