@@ -110,6 +110,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The deployed commit can be older than this workflow file, so the image push
+      # and ECS task scripts come from the workflow's own commit. They are moved
+      # out of the workspace to keep the deployed checkout clean.
+      - name: Checkout this workflow's scripts
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow-scripts
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Move the scripts out of the workspace
+        run: |
+          set -euo pipefail
+          mv .workflow-scripts/scripts "$RUNNER_TEMP/workflow-scripts"
+          rm -rf .workflow-scripts
+
       - name: Build and push image
         id: build
         env:
@@ -124,25 +141,8 @@ jobs:
             --build-arg NEXT_PUBLIC_GIT_BRANCH="main" \
             -f checkin-app/Dockerfile \
             -t "$IMAGE" .
-          docker push "$IMAGE"
+          "$RUNNER_TEMP/workflow-scripts/ci-push-image.sh" "$IMAGE"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-
-      # The deployed commit can be older than this workflow file, so the ECS task
-      # script comes from the workflow's own commit. It is moved out of the
-      # workspace to keep the deployed checkout clean.
-      - name: Checkout this workflow's scripts
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .workflow-scripts
-          sparse-checkout: scripts
-          persist-credentials: false
-
-      - name: Move the scripts out of the workspace
-        run: |
-          set -euo pipefail
-          mv .workflow-scripts/scripts "$RUNNER_TEMP/workflow-scripts"
-          rm -rf .workflow-scripts
 
       - name: Run database migrations
         env:

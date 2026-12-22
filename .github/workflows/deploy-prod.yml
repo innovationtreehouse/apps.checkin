@@ -212,8 +212,7 @@ jobs:
             --build-arg NEXT_PUBLIC_RELEASE_TAG="${{ steps.vars.outputs.tag }}" \
             -f checkin-app/Dockerfile \
             -t "$IMAGE" -t "$IMAGE_TAGGED" .
-          docker push "$IMAGE"
-          docker push "$IMAGE_TAGGED"
+          ./scripts/ci-push-image.sh "$IMAGE" "$IMAGE_TAGGED"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
 
       - name: Run database migrations
