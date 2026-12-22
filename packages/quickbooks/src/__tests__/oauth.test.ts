@@ -47,4 +47,27 @@ describe.each(calls)("$name", ({ run }) => {
     expect(err.message).toContain("intuit_tid=tid-9");
     expect(err.message).not.toMatch(/new-access|new-refresh/);
   });
+
+  const fail = async (body: string): Promise<string> => {
+    fetchMock.mockResolvedValueOnce(new Response(body, { status: 400, headers: { intuit_tid: "tid-9" } }));
+    const err: unknown = await run().catch((e: unknown) => e);
+    if (!(err instanceof Error)) throw new Error("expected the call to reject with an Error");
+    return err.message;
+  };
+
+  it("reports a failed request by status, intuit_tid and error code alone", async () => {
+    const body = JSON.stringify({ error: "invalid_grant", error_description: "leaked-detail" });
+    await expect(fail(body)).resolves.toBe("QBO token request failed 400 (intuit_tid=tid-9): invalid_grant");
+  });
+
+  it.each([
+    ["HTML", "<html>leaked-detail</html>"],
+    ["a JSON string", JSON.stringify("leaked-detail")],
+    ["another shape", JSON.stringify({ message: "leaked-detail" })],
+    ["a non-string code", JSON.stringify({ error: { detail: "leaked-detail" } })],
+    ["a free-text code", JSON.stringify({ error: "leaked-detail, with spaces" })],
+    ["an overlong code", JSON.stringify({ error: "x".repeat(41) })],
+  ])("never quotes a failed response that is %s", async (_shape, body) => {
+    await expect(fail(body)).resolves.toBe("QBO token request failed 400 (intuit_tid=tid-9): unreadable response body");
+  });
 });
