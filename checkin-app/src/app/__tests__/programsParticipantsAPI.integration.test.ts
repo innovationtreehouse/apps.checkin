@@ -1042,14 +1042,14 @@ describe('Program Participants API Integration Tests', () => {
             it("refuses the program leader removing another family's paid place", async () => {
                 const res = await removeAs({ id: boardNonLeadId }, commonId, 'Family request');
                 expect(res.status).toBe(403);
-                expect((await res.json()).error).toBe('Only the Board removes a paid place.');
+                expect((await res.json()).error).toBe('Only the Board removes this place.');
                 expect(await placeOf(commonId)).not.toBeNull();
             });
 
             it("refuses a sysadmin who is not on the Board removing a paid place", async () => {
                 const res = await removeAs({ id: adminId, isSysadmin: true }, commonId, 'Family request');
                 expect(res.status).toBe(403);
-                expect((await res.json()).error).toBe('Only the Board removes a paid place.');
+                expect((await res.json()).error).toBe('Only the Board removes this place.');
                 expect(await placeOf(commonId)).not.toBeNull();
             });
 
@@ -1276,7 +1276,7 @@ describe('Program Participants API Integration Tests', () => {
                  for (const user of [{ id: leadId }, { id: adminId, isSysadmin: true }]) {
                      const res = await removeAs(user);
                      expect(res.status).toBe(403);
-                     expect((await res.json()).error).toBe('Only the Board removes a paid place.');
+                     expect((await res.json()).error).toBe('Only the Board removes this place.');
                  }
                  const row = await prisma.programParticipant.findUnique({
                      where: { programId_personId: { programId: freeProgramId, personId: commonId } },
@@ -1661,32 +1661,35 @@ describe('Program Participants API Integration Tests', () => {
         it.each([
             ['PENDING', 200],
             ['ACTIVE', 403],
-        ] as const)('lets a household lead withdraw their own %s child only while unpaid (%i)', async (status, expected) => {
-            await fixtureClient.programParticipant.upsert({
-                where: { programId_personId: { programId: freeProgramId, personId: youthDepId } },
-                create: { programId: freeProgramId, personId: youthDepId, status },
-                update: { status },
+        ] as const)('lets a household lead withdraw their own %s child from a priced program only while unpaid (%i)', async (status, expected) => {
+            const priced = await prisma.program.create({
+                data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Lead Withdraw Priced ${status} Partic API Test`), enrollmentStatus: 'OPEN', nonOrgMemberPriceCents: 5000 },
             });
-            // No board flag on the session: the household-lead path alone decides it.
-            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId } });
+            try {
+                await fixtureClient.programParticipant.create({ data: { programId: priced.id, personId: youthDepId, status } });
+                // No board flag on the session: the household-lead path alone decides it.
+                (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId } });
 
-            const res = await DELETE(
-                new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
-                    method: 'DELETE',
-                    body: JSON.stringify({ personId: youthDepId }),
-                }) as unknown as import("next/server").NextRequest,
-                createParams(freeProgramId) as unknown as never,
-            );
-            expect(res.status).toBe(expected);
-            const row = await prisma.programParticipant.findUnique({
-                where: { programId_personId: { programId: freeProgramId, personId: youthDepId } },
-            });
-            if (expected === 403) {
-                expect((await res.json()).error).toMatch(/ask the board/i);
-                expect(row).not.toBeNull();
-                await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId: freeProgramId, personId: youthDepId } } });
-            } else {
-                expect(row).toBeNull();
+                const res = await DELETE(
+                    new Request(`http://localhost:4000/api/programs/${priced.id}/participants`, {
+                        method: 'DELETE',
+                        body: JSON.stringify({ personId: youthDepId }),
+                    }) as unknown as import("next/server").NextRequest,
+                    createParams(priced.id) as unknown as never,
+                );
+                expect(res.status).toBe(expected);
+                const row = await prisma.programParticipant.findUnique({
+                    where: { programId_personId: { programId: priced.id, personId: youthDepId } },
+                });
+                if (expected === 403) {
+                    expect((await res.json()).error).toMatch(/only the board can withdraw/i);
+                    expect(row).not.toBeNull();
+                } else {
+                    expect(row).toBeNull();
+                }
+            } finally {
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: priced.id } });
+                await prisma.program.delete({ where: { id: priced.id } });
             }
         });
 
@@ -1713,7 +1716,7 @@ describe('Program Participants API Integration Tests', () => {
                     where: { programId_personId: { programId: priced.id, personId: commonId } },
                 });
                 if (expected === 403) {
-                    expect((await res.json()).error).toMatch(/ask the board/i);
+                    expect((await res.json()).error).toMatch(/only the board can withdraw/i);
                     expect(row).not.toBeNull();
                 } else {
                     expect(row).toBeNull();

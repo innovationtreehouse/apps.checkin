@@ -115,6 +115,10 @@ the Board's to end, and the program's leader gains nothing. Paying for a place, 
 by hand, approving a request on it and re-enrolling it at a price all clear the mark. The
 program page offers "Give up this place" to an adult lead of the household only.
 
+In a program free for everyone, a lead may end any household member's active place that was
+never paid for or approved (`NEVER_PAID_FREE_PLACE`), a comp included. A place paid for or
+approved before the Board zeroed the price stays the Board's to end.
+
 An unpaid claim made while the place still needed a checkout stays unpaid. The family
 finishes it through the store with a discount code for the whole price.
 
