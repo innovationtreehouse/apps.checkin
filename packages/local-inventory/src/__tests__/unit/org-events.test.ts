@@ -3,14 +3,16 @@
  * sweep reads every catalog event not yet in the ledger, whatever ids have been received since.
  * Real Postgres; describeDb skips without one.
  */
+import { apply } from "@checkin/lifecycle";
 import { backendPid, waitersBehind } from "@checkin/pg-test-harness";
 import { beforeEach, expect, it, vi } from "vitest";
-import { describeDb } from "../helpers/db";
+import { describeDb, unsealed } from "../helpers/db";
 import { db } from "../../lib/db/index";
 import { InventoryProvisionalItemStatus } from "../../lib/db/schema";
 import type { CatalogEventSource, OrgEventRecord } from "../../contract";
 import { configureLocalInventory, getServices } from "../../runtime";
 import { catchUpOrgEvents, orgEventConsumer } from "../../lib/services/orgEventConsumer";
+import { provisionalItemMachine } from "../../workflows/provisional-item.machine";
 import { setupIntegrationDb } from "../helpers/setup";
 import { TEST_ORG_ID, TEST_ORG_ID_2 } from "../helpers/seed";
 
@@ -87,7 +89,7 @@ describeDb("S5 handler", () => {
 
 describeDb("S5 reject racing a reconcile", () => {
   it("records the reject as processed when a reconcile claimed the provisional first", async () => {
-    await db.inventoryProvisionalItem.create({
+    const { id } = await db.inventoryProvisionalItem.create({
       data: { orgId: TEST_ORG_ID, provisionalGtin13: PROV_2, name: "Widget", usageBehavior: "Unknown" },
     });
 
@@ -97,7 +99,7 @@ describeDb("S5 reject racing a reconcile", () => {
     let claimed!: (pid: number) => void;
     const isClaimed = new Promise<number>((r) => (claimed = r));
     const reconcile = db.$transaction(async (tx) => {
-      await tx.inventoryProvisionalItem.updateMany({ where: { orgId: TEST_ORG_ID, provisionalGtin13: PROV_2, status: "pending" }, data: { status: "rejected" } });
+      await apply(tx, provisionalItemMachine, { id, orgId: TEST_ORG_ID }, "reject", { record: "none" });
       claimed(await backendPid(tx));
       await gate;
     });
@@ -140,7 +142,7 @@ function pagedSource(events: OrgEventRecord[], pageSize = 2): CatalogEventSource
 
 describeDb("S5 catch-up: a verdict far behind the newest received id", () => {
   it("applies it however many later ids were received, across pages", async () => {
-    await db.inventoryProvisionalItem.create({
+    await unsealed().inventoryProvisionalItem.create({
       data: { provisionalGtin13: PROV, name: "Widget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status: "pending" },
     });
     await orgEventConsumer.onOrgEvents([rejected(1000)]);
@@ -173,7 +175,7 @@ describeDb("S5 catch-up: first run over an empty ledger", () => {
     const reviewed = (provisionalGtin13: string, status: InventoryProvisionalItemStatus, resolvedToGtin13: string | null) => ({
       provisionalGtin13, name: "Widget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status, resolvedToGtin13,
     });
-    await db.inventoryProvisionalItem.createMany({
+    await unsealed().inventoryProvisionalItem.createMany({
       data: [
         reviewed(P_APPROVED, InventoryProvisionalItemStatus.approved, REAL),
         reviewed(P_MAPPED_RESOLVED, InventoryProvisionalItemStatus.mapped_to_existing, REAL_2),
@@ -190,7 +192,7 @@ describeDb("S5 catch-up: first run over an empty ledger", () => {
         { orgId: TEST_ORG_ID, gtin13: P_REJECTED, existingQuantity: 2 },
       ],
     });
-    await db.inventoryMergeConflict.createMany({
+    await unsealed().inventoryMergeConflict.createMany({
       data: [
         { orgId: TEST_ORG_ID, provisionalGtin13: P_MAPPED_RESOLVED, realGtin13: REAL_2, conflictType: "uom_mismatch", sourceEventId: 2, status: "resolved" },
         { orgId: TEST_ORG_ID, provisionalGtin13: P_MAPPED_OPEN, realGtin13: REAL_3, conflictType: "uom_mismatch", sourceEventId: 3 },
@@ -219,7 +221,7 @@ describeDb("S5 catch-up: what it leaves", () => {
 
   it("still reconciles when the catalog can't be read", async () => {
     await orgEventConsumer.onOrgEvents([approved(5)]);
-    await db.inventoryProvisionalItem.create({
+    await unsealed().inventoryProvisionalItem.create({
       data: { provisionalGtin13: PROV, name: "Widget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status: "pending" },
     });
     configure({ eventsSince: async () => { throw new Error("catalog down"); } });
@@ -265,7 +267,7 @@ describeDb("S5 catch-up: what it leaves", () => {
 
 describeDb("S5 catch-up: stored resolutions", () => {
   async function pendingProvisionalWithStock(quantity: number) {
-    await db.inventoryProvisionalItem.create({
+    await unsealed().inventoryProvisionalItem.create({
       data: { provisionalGtin13: PROV, name: "Widget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status: "pending" },
     });
     await db.orgItem.create({ data: { orgId: TEST_ORG_ID, gtin13: PROV, existingQuantity: quantity, desiredQuantity: 0 } });
@@ -368,7 +370,7 @@ describeDb("S5 catch-up: stored resolutions", () => {
   it("goes on past a failure it can't record, and tries that provisional again next run", async () => {
     await orgEventConsumer.onOrgEvents([approved(5), rejected(6)]);
     await pendingProvisionalWithStock(3);
-    await db.inventoryProvisionalItem.create({ data: { provisionalGtin13: PROV_2, name: "Gadget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status: "pending" } });
+    await unsealed().inventoryProvisionalItem.create({ data: { provisionalGtin13: PROV_2, name: "Gadget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status: "pending" } });
     const status = async (gtin: string) => (await db.inventoryProvisionalItem.findFirst({ where: { provisionalGtin13: gtin } }))?.status;
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(getServices().provisionalItemService, "reconcileProvisionalOnCreate").mockRejectedValueOnce(new Error("boom"));

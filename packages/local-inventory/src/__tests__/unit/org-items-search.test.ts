@@ -1,7 +1,7 @@
 /** The org-items search finds items by catalog name and provisional name, and the count matches the rows. Real Postgres; describeDb skips without one. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProvisionalGtin13 } from "@checkin/gtin";
-import { describeDb } from "../helpers/db";
+import { describeDb, unsealed } from "../helpers/db";
 import { db } from "../../lib/db/index";
 import { CATALOG_NAME_MATCHES, count, list } from "../../routes/orgItems";
 import { configureLocalInventory } from "../../runtime";
@@ -51,7 +51,7 @@ describeDb("org-items search by name", () => {
         { orgId: TEST_ORG_ID_2, gtin13: DRILL },
       ],
     });
-    await db.inventoryProvisionalItem.create({
+    await unsealed().inventoryProvisionalItem.create({
       data: { orgId: TEST_ORG_ID, provisionalGtin13: PROVISIONAL, name: "Brass Hinge", usageBehavior: "consumable", status: "pending" },
     });
   });

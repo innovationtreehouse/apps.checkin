@@ -1,5 +1,5 @@
-import type { OrgItem, Prisma } from "../../generated/prisma/client";
-import { isRecordNotFoundError, isUniqueConstraintError, type Db } from "../db/index";
+import type { OrgItem } from "../../generated/prisma/client";
+import { isRecordNotFoundError, isUniqueConstraintError, type Db, type Tx } from "../db/index";
 import type { InventoryChangeType } from "../db/schema";
 import type { InventoryRepository } from "../repositories/inventoryRepository";
 import { ServiceError } from "@checkin/component-kit";
@@ -28,7 +28,7 @@ const ALREADY_ADDED = "Organization entry already exists for this GTIN-13. Use P
 
 /** Refuse a location id that names no location of this org; null and undefined pass. */
 async function assertOwnLocations(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   orgId: string,
   ids: Array<number | null | undefined>,
 ): Promise<void> {
@@ -41,7 +41,7 @@ async function assertOwnLocations(
 
 /** Add a quantity to an org item and log it, inside the caller's transaction. Returns the new total. */
 export async function applyQtyChangeIn(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   orgId: string,
   gtin13: string,
   rawQuantity: number,
@@ -83,7 +83,7 @@ export async function applyQtyChangeIn(
 
 /** Log a copy of a removed org item, inside the transaction that removed it, so its count can be recovered. */
 export async function logRemovedOrgItem(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   removed: OrgItem,
   userId: number | null,
   username?: string,

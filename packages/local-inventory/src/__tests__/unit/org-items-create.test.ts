@@ -1,7 +1,7 @@
 /** Adding an org item takes only a checked GTIN-13 of an active catalog item, or a pending or catalog-rejected provisional part of the org. Real Postgres; describeDb skips without one. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProvisionalGtin13 } from "@checkin/gtin";
-import { describeDb } from "../helpers/db";
+import { describeDb, unsealed } from "../helpers/db";
 import { db } from "../../lib/db/index";
 import { InventoryProvisionalItemStatus } from "../../lib/db/schema";
 import { create, update } from "../../routes/orgItems";
@@ -22,7 +22,7 @@ const post = (gtin13: string) =>
   create({ req: new Request("http://test/api/inventory/org-items", { method: "POST", body: JSON.stringify({ gtin13 }) }), params: {} });
 
 function provisional(gtin13: string, status: InventoryProvisionalItemStatus, { orgId = TEST_ORG_ID, resolvedToGtin13 = null as string | null } = {}) {
-  return db.inventoryProvisionalItem.create({ data: { orgId, provisionalGtin13: gtin13, name: "Widget", usageBehavior: "consumable", status, resolvedToGtin13 } });
+  return unsealed().inventoryProvisionalItem.create({ data: { orgId, provisionalGtin13: gtin13, name: "Widget", usageBehavior: "consumable", status, resolvedToGtin13 } });
 }
 
 describeDb("POST org-items", () => {

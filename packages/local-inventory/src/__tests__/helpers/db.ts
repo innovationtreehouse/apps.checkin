@@ -1,7 +1,10 @@
 import { describeDb as gate } from "@checkin/pg-test-harness";
-import { db } from "../../lib/db/index";
+import { db, getPrisma } from "../../lib/db/index";
 
 export const describeDb = gate("LOCAL_INVENTORY_DATABASE_URL");
+
+/** The local-inventory client unsealed, for fixtures that put a row in a given status: outside tests only its machine moves one. */
+export const unsealed = () => getPrisma();
 
 // Delete all data in FK-safe order (children before parents).
 // Using deleteMany avoids raw SQL and works regardless of connection pool behavior.

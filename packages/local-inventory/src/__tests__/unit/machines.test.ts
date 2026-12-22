@@ -1,50 +1,48 @@
+/**
+ * The two inventory machines on the lifecycle engine, exhaustively: every state by every event,
+ * against the table each must have. No event has a guard.
+ */
+import { startsOf, transitionsOf } from "@checkin/lifecycle";
 import { describe, expect, it } from "vitest";
-import {
-  assertProvisionalTransition,
-  assertMergeConflictTransition,
-  WorkflowTransitionError,
-} from "../../workflows/index";
+import { InventoryMergeConflictStatus, InventoryProvisionalItemStatus } from "../../lib/db/schema";
+import { canMove } from "../../workflows/engine";
+import { mergeConflictMachine } from "../../workflows/merge-conflict.machine";
+import { provisionalItemMachine, type ProvisionalItemMove } from "../../workflows/provisional-item.machine";
 
-// ── ProvisionalItem machine ──────────────────────────────────────────────────
+const PROVISIONAL: Record<InventoryProvisionalItemStatus, Partial<Record<ProvisionalItemMove, InventoryProvisionalItemStatus>>> = {
+  pending: { approve: "approved", reject: "rejected", mapToExisting: "mapped_to_existing" },
+  approved: {},
+  rejected: {},
+  mapped_to_existing: {},
+};
+const CONFLICT: Record<InventoryMergeConflictStatus, { resolve?: InventoryMergeConflictStatus }> = {
+  pending: { resolve: "resolved" },
+  resolved: {},
+};
 
-describe("assertProvisionalTransition", () => {
-  it("pending → approved via APPROVE", () => {
-    expect(assertProvisionalTransition("pending", "APPROVE")).toBe("approved");
+describe("provisional item machine", () => {
+  const events = ["approve", "reject", "mapToExisting"] as const;
+  const pairs = Object.values(InventoryProvisionalItemStatus).flatMap((state) => events.map((event) => ({ state, event })));
+
+  it.each(pairs)("$state + $event", ({ state, event }) => {
+    const to = canMove(provisionalItemMachine, state, event) ? provisionalItemMachine.events[event].to : undefined;
+    expect(to).toBe(PROVISIONAL[state][event]);
   });
 
-  it("pending → rejected via REJECT", () => {
-    expect(assertProvisionalTransition("pending", "REJECT")).toBe("rejected");
-  });
-
-  it("pending → mapped_to_existing via MAP_TO_EXISTING", () => {
-    expect(assertProvisionalTransition("pending", "MAP_TO_EXISTING")).toBe("mapped_to_existing");
-  });
-
-  it("throws WorkflowTransitionError for approved → APPROVE (already final)", () => {
-    expect(() => assertProvisionalTransition("approved", "APPROVE")).toThrow(WorkflowTransitionError);
-  });
-
-  it("throws WorkflowTransitionError for rejected → REJECT (already final)", () => {
-    expect(() => assertProvisionalTransition("rejected", "REJECT")).toThrow(WorkflowTransitionError);
-  });
-
-  it("throws WorkflowTransitionError for rejected → APPROVE (no back-transition)", () => {
-    expect(() => assertProvisionalTransition("rejected", "APPROVE")).toThrow(WorkflowTransitionError);
-  });
-
-  it("throws WorkflowTransitionError for mapped_to_existing → REJECT", () => {
-    expect(() => assertProvisionalTransition("mapped_to_existing", "REJECT")).toThrow(WorkflowTransitionError);
+  it("starts pending and has three edges", () => {
+    expect(startsOf(provisionalItemMachine)).toEqual(["pending"]);
+    expect(transitionsOf(provisionalItemMachine).filter((t) => t.from !== "∅")).toHaveLength(3);
   });
 });
 
-// ── MergeConflict machine ────────────────────────────────────────────────────
-
-describe("assertMergeConflictTransition", () => {
-  it("pending → resolved via RESOLVE", () => {
-    expect(assertMergeConflictTransition("pending", "RESOLVE")).toBe("resolved");
+describe("merge conflict machine", () => {
+  it.each(Object.values(InventoryMergeConflictStatus))("%s + resolve", (state) => {
+    const to = canMove(mergeConflictMachine, state, "resolve") ? mergeConflictMachine.events.resolve.to : undefined;
+    expect(to).toBe(CONFLICT[state].resolve);
   });
 
-  it("throws WorkflowTransitionError for resolved → RESOLVE (already final)", () => {
-    expect(() => assertMergeConflictTransition("resolved", "RESOLVE")).toThrow(WorkflowTransitionError);
+  it("starts pending and has one edge", () => {
+    expect(startsOf(mergeConflictMachine)).toEqual(["pending"]);
+    expect(transitionsOf(mergeConflictMachine).filter((t) => t.from !== "∅")).toHaveLength(1);
   });
 });

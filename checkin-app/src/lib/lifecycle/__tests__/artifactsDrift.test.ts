@@ -34,7 +34,7 @@ describe('lifecycle artifact drift guard', () => {
     );
 
     // Machines in the packages, whose artifacts each package's own drift test checks.
-    const PACKAGE_MACHINES = ['catalog-conflict-resolution', 'catalog-conversion-challenge', 'catalog-item-reference-proposal', 'catalog-provisional-proposal', 'expense', 'receipt', 'workflow-mapping'];
+    const PACKAGE_MACHINES = ['catalog-conflict-resolution', 'catalog-conversion-challenge', 'catalog-item-reference-proposal', 'catalog-provisional-proposal', 'expense', 'inventory-merge-conflict', 'inventory-provisional-item', 'receipt', 'workflow-mapping'];
 
     it('every checked-in artifact corresponds to a registered machine', () => {
         // Guards the reverse direction: a machine removed from machineSpecs.ts

@@ -1,14 +1,16 @@
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client";
 import { isRecordNotFoundError, isUniqueConstraintError, type Db } from "../db/index";
-import { InventoryProvisionalItemStatus, ReceivedInventoryDeltaStatus } from "../db/schema";
+import { ReceivedInventoryDeltaStatus } from "../db/schema";
 import type { InventoryRepository } from "../repositories/inventoryRepository";
 import { formatGtinDisplay, isProvisionalGtin13 } from "../gtin";
 import { applyQtyChangeIn } from "./inventoryService";
 import { receivingGtin13, reconcileRecorded, type ProvisionalItemService } from "./provisionalItemService";
 import { ServiceError } from "@checkin/component-kit";
 import { NEEDS_STOCK_COUNT, stockCountSchema, stockUnits } from "@checkin/receipt-types";
+import { create } from "@checkin/lifecycle";
 import { FAILED_AGAIN } from "../retry";
+import { provisionalItemMachine } from "../../workflows/provisional-item.machine";
 
 export type ApplyLineItem = {
   gtin13: string;
@@ -247,18 +249,15 @@ export function createReceiptService({
               where: { provisionalGtin13: li.gtin13, orgId },
             });
             if (!existing) {
-              await tx.inventoryProvisionalItem.create({
-                data: {
-                  provisionalGtin13: li.gtin13,
-                  name: provisionalItemName(li.gtin13, li.provisionalName),
-                  usageBehavior: "Unknown",
-                  orgId,
-                  status: InventoryProvisionalItemStatus.pending,
-                  proposedAt: new Date(),
-                  // Remember the factor this provisional's stock was counted under,
-                  // so a later map-to-existing can detect a unit mismatch.
-                  conversionFactor: li.conversionFactor ?? 1,
-                },
+              await create(tx, provisionalItemMachine, {
+                provisionalGtin13: li.gtin13,
+                name: provisionalItemName(li.gtin13, li.provisionalName),
+                usageBehavior: "Unknown",
+                orgId,
+                proposedAt: new Date(),
+                // Remember the factor this provisional's stock was counted under,
+                // so a later map-to-existing can detect a unit mismatch.
+                conversionFactor: li.conversionFactor ?? 1,
               });
               createdProvisionals.push(li.gtin13);
             }
