@@ -38,7 +38,7 @@ export const approve: CatalogRouteHandler = async ({ req, params }) => {
   const id = parseId(params.id);
   const overrides = await parseBody(req, approveSchema);
   const principal = await getPrincipal();
-  const result = await mapServiceErrors(() => approveProvisionalProposal(id, principal.id, overrides));
+  const result = await mapServiceErrors(() => approveProvisionalProposal(id, principal.id, overrides, principal.name ?? undefined));
   return { Item: await catalogRepo().findItemByGtin13WithIncludes(result.realGtin13) };
 };
 
