@@ -6,9 +6,6 @@ export function createItemReferenceRepository(db: Prisma.TransactionClient) {
   return {
     // ── Item References ───────────────────────────────────────────────────────
 
-    findById: (id: number) =>
-      db.itemReference.findFirst({ where: { id } }),
-
     /** Holds the row until the transaction ends, so its item and archived state can't change under a conflict check. */
     async findByIdForUpdate(id: number) {
       await db.$queryRaw`SELECT 1 FROM item_references WHERE id = ${id} FOR UPDATE`;
