@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CompletedReceiptSchema } from "@checkin/receipt-types";
 import { db } from "../../db";
+import { sha256Hex } from "../../lib/fileStorage";
 import { pushReceipt } from "../../lib/receipt-flow";
 import { receiptService } from "../../services/receiptService";
 import { drainOcrQueue } from "../../services/ocrDrain";
 import { OCR_INTERRUPTED_AFTER_MS, sweepInterruptedOcr } from "../../services/catchUp";
 import { describeDb, placeIn } from "../helpers/db";
-import { ALICE, BOB, FINANCE, MINOR, actAs, actions, clearAll, configure, failingOcr, manualDetails, okOcr, recordingPorts, settleReads, stateOf, textFile, uploadRead, retryRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, MINOR, actAs, actions, clearAll, configure, failingOcr, manualDetails, okOcr, recordingPorts, settleReads, stateOf, TEST_ORG_ID, textFile, uploadRead, retryRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
@@ -24,6 +25,16 @@ describeDb("manual upload", () => {
     expect(ports.calls.pushes).toHaveLength(1);
     const payload = CompletedReceiptSchema.parse(ports.calls.pushes[0]);
     expect(payload).toMatchObject({ receiptId: r.id, submitterId: ALICE.id, receiptTotalCents: 2000, isInKind: false, backfill: false });
+  });
+
+  it("takes a file on the mailbox ignore list like any other", async () => {
+    const file = textFile();
+    const fileHash = sha256Hex(file);
+    await db.receiptIgnoredFile.create({ data: { orgId: TEST_ORG_ID, fileHash, reason: "newsletter logo", addedByUserId: FINANCE.id } });
+    const r = await uploadRead(file, "text/plain", { details: manualDetails() });
+    expect(r.state).toBe("receipt_finalized");
+    expect(await db.receipt.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ fileHash });
+    expect(ports.calls.pushes).toEqual([expect.objectContaining({ receiptId: r.id })]);
   });
 
   it("records a failed push instead of dropping it: pushedAt stays null, audited", async () => {
@@ -164,6 +175,18 @@ describeDb("manual upload", () => {
       expect(await db.receipt.count()).toBe(0);
       await upload({ acknowledgeSameName: true });
       expect(added).toEqual(["Una Known"]);
+    });
+
+    it("keeps the added non-member when the daily limit then refuses the upload, with no receipt naming them", async () => {
+      configure({ receiptSink: ports.receiptSink, reimbursees, limits: { uploadsPerPersonPerDay: 1 } });
+      actAs({ ...ALICE, addsPeople: true });
+      const first = await uploadRead(textFile(), "text/plain", { details: manualDetails() });
+      await expect(
+        uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true, newReimbursee: { name: "Dana Field", isAdult: true } }),
+      ).rejects.toMatchObject({ status: 429 });
+      expect(added).toEqual(["Dana Field"]);
+      expect(await db.receipt.findMany({ select: { id: true } })).toEqual([{ id: first.id }]);
+      expect(ports.calls.pushes.map((p) => p.receiptId)).toEqual([first.id]);
     });
 
     it("refuses to add a non-member for an uploader without finance, operations or the board, and adds nobody", async () => {

@@ -93,6 +93,11 @@ describe("mail aliases", () => {
             await expect(add(pat.email ?? "")).rejects.toMatchObject({ status: 409 });
         });
 
+        it("refuses a sign-in email nobody has, and adds nothing", async () => {
+            await expect(add("work@example.com", `${TAG}.nobody@example.com`)).rejects.toMatchObject({ status: 404, message: "Nobody signs in with that email" });
+            expect(await prisma.personMailAlias.count({ where: { address: "work@example.com" } })).toBe(0);
+        });
+
         it("refuses the receipt mailbox's own address", async () => {
             process.env.RECEIPT_MAILBOX_ADDRESS = "receipts@example.com";
             await expect(add("Receipts+x@example.com")).rejects.toMatchObject({ status: 409, message: expect.stringContaining("mailbox") });
@@ -329,6 +334,17 @@ describe("mail aliases", () => {
             await removeMailAlias(actor.id, alias.id);
             expect(await resolve("gone@example.com")).toBeNull();
             expect(await prisma.auditLog.count({ where: { tableName: "PersonMailAlias", affectedEntityId: alias.id, action: "DELETE" } })).toBe(1);
+        });
+    });
+
+    describe("finance removing an address", () => {
+        it("removes their own and one of their household's, with no self-grant refusal", async () => {
+            const spouse = await fixtureClient.person.create({ data: { id: pat.id + 100_000, name: `${TAG} spouse`, email: `${TAG}.spouse@example.com`, householdId: actor.householdId } });
+            const own = await addOwnMailAlias(actor.id, { address: "actor.home@example.com" });
+            const spouses = await addOwnMailAlias(spouse.id, { address: "spouse.home@example.com" });
+            for (const { id } of [own, spouses]) await expect(removeMailAlias(actor.id, id)).resolves.toMatchObject({ id });
+            expect(await prisma.personMailAlias.count({ where: { id: { in: [own.id, spouses.id] } } })).toBe(0);
+            expect(await prisma.auditLog.count({ where: { tableName: SELF_GRANT_REFUSAL_TABLE, actorId: actor.id, newData: { path: ["table"], equals: "PersonMailAlias" } } })).toBe(0);
         });
     });
 

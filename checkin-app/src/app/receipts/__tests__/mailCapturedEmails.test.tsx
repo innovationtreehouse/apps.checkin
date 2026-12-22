@@ -7,6 +7,7 @@ import ReceiptMailQueuePage from "@checkin/receipt/pages/mail";
 const mockReload = jest.fn();
 const mockReloads: Record<string, jest.Mock> = {};
 const mockApi = jest.fn();
+const mockQueue: Record<string, unknown[]> = {};
 
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 jest.mock("@checkin/receipt/components/MailCatchUp", () => ({
@@ -18,7 +19,7 @@ jest.mock("@checkin/receipt/components/api", () => ({
   api: (...args: unknown[]) => mockApi(...args),
   useLoad: (path: string) => {
     mockReloads[path] ??= jest.fn(() => mockReload());
-    return { data: path === "/mail-messages" ? EMAILS : [], error: null, reload: mockReloads[path] };
+    return { data: path === "/mail-messages" ? EMAILS : (mockQueue[path] ?? []), error: null, reload: mockReloads[path] };
   },
 }));
 
@@ -38,6 +39,7 @@ beforeEach(() => {
   mockReload.mockClear();
   Object.values(mockReloads).forEach((reload) => reload.mockClear());
   mockApi.mockReset();
+  Object.keys(mockQueue).forEach((path) => delete mockQueue[path]);
   show.mockClear();
 });
 
@@ -110,5 +112,20 @@ describe("captured emails not yet processed on the mail page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mail run finished" }));
     expect(mockReloads["/mail-messages"]).toHaveBeenCalled();
     expect(mockReloads["/mail-items"]).toHaveBeenCalled();
+  });
+});
+
+describe("held mail from an address a person added as theirs", () => {
+  const held = (id: number, senderAddress: string) => ({
+    id, senderAddress, receivedAt: "2026-11-20T09:00:00.000Z", status: "held", holdReason: "not_a_submitter", dmarcVerdict: "pass", mimeType: null, refusal: null, heldAt: null,
+  });
+
+  it("names the person who added it, only on mail from that address", () => {
+    mockQueue["/mail-items"] = [held(1, "Pat.Home@example.com"), held(2, "stranger@example.com")];
+    mockQueue["/mail-items/claims"] = [{ address: "pat.home@example.com", person: { id: 5, name: "Pat Example" } }];
+    page();
+    const claim = screen.getByText("Pat Example added this address as theirs");
+    const card = screen.getByText("Pat.Home@example.com").closest(".mantine-Paper-root");
+    expect(card?.contains(claim)).toBe(true);
   });
 });
