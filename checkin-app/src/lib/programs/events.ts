@@ -1,3 +1,4 @@
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import prisma from "@/lib/prisma";
 import { Prisma, type Event, type Visit } from "@/generated/prisma/client";
 import { parseVisitTime, visitSpanError } from "@/lib/visitTimes";
@@ -87,6 +88,21 @@ async function attendedSeriesRefusal(session: Pick<Event, "startAt">): Promise<s
     return `The ${date} session has attendance; only the Board or a sysadmin can cancel it. Nothing in the series was cancelled.`;
 }
 
+/** An instant's wall-clock reading in `timeZone`, as milliseconds on a scale with no clock changes. */
+function wallClockMs(instant: Date, timeZone: string): number {
+    return Date.parse(formatInTimeZone(instant, timeZone, "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"));
+}
+
+/**
+ * Move an instant by a wall-clock amount in `timeZone`, so 18:00 stays 18:00 across a clock change.
+ * A result in the hour skipped in spring lands one hour earlier.
+ */
+function shiftWallClock(instant: Date, shiftMs: number, timeZone: string): Date {
+    if (shiftMs === 0) return instant;
+    const shifted = new Date(wallClockMs(instant, timeZone) + shiftMs);
+    return fromZonedTime(shifted.toISOString().slice(0, -1), timeZone);
+}
+
 /** Reschedule or cancel an event, alone or with the rest of its series. */
 export async function editEventTime(
     ctx: EventEditContext,
@@ -112,13 +128,10 @@ export async function editEventTime(
         return refuse("invalid", "Invalid start or end time");
     }
 
-    const timeShiftStartMs = newStartAt ? newStartAt.getTime() - event.startAt.getTime() : 0;
-    const timeShiftEndMs = newEndAt ? newEndAt.getTime() - event.endAt.getTime() : 0;
-    // A series shift moves each session by the same amounts, so every shifted session is checked.
-    const endsBeforeStart = (e: Pick<Event, "startAt" | "endAt">) =>
-        action === 'editTime' && e.endAt.getTime() + timeShiftEndMs <= e.startAt.getTime() + timeShiftStartMs;
+    const edited = { id: event.id, startAt: newStartAt ?? event.startAt, endAt: newEndAt ?? event.endAt };
+    const endsBeforeStart = (e: Pick<Event, "startAt" | "endAt">) => e.endAt.getTime() <= e.startAt.getTime();
     const endBeforeStartRefusal = () => refuse("invalid", "Event end time must be after start time");
-    if (endsBeforeStart(event)) return endBeforeStartRefusal();
+    if (action === 'editTime' && endsBeforeStart(edited)) return endBeforeStartRefusal();
 
     if (applyToFuture && event.recurringGroupId) {
         const futureEvents = await prisma.event.findMany({
@@ -135,17 +148,20 @@ export async function editEventTime(
             return { ok: true, value: { count: futureEvents.length } };
         }
 
-        if (futureEvents.some(endsBeforeStart)) return endBeforeStartRefusal();
-
-        const ops: Prisma.PrismaPromise<unknown>[] = futureEvents.map(fe => {
-            return prisma.event.update({
-                where: { id: fe.id },
-                data: {
-                    startAt: new Date(fe.startAt.getTime() + timeShiftStartMs),
-                    endAt: new Date(fe.endAt.getTime() + timeShiftEndMs)
-                }
-            });
+        const timeZone = await resolveDisplayTimezone();
+        const startShiftMs = wallClockMs(edited.startAt, timeZone) - wallClockMs(event.startAt, timeZone);
+        const endShiftMs = wallClockMs(edited.endAt, timeZone) - wallClockMs(event.endAt, timeZone);
+        // The edited session takes the submitted instants as they are.
+        const moved = futureEvents.map(fe => fe.id === event.id ? edited : {
+            id: fe.id,
+            startAt: shiftWallClock(fe.startAt, startShiftMs, timeZone),
+            endAt: shiftWallClock(fe.endAt, endShiftMs, timeZone),
         });
+        // A series shift can invert a later session even when the edited one is valid.
+        if (moved.some(endsBeforeStart)) return endBeforeStartRefusal();
+
+        const ops: Prisma.PrismaPromise<unknown>[] = moved.map(({ id, startAt, endAt }) =>
+            prisma.event.update({ where: { id }, data: { startAt, endAt } }));
         await prisma.$transaction(ops);
         return { ok: true, value: { count: futureEvents.length } };
     }
@@ -161,10 +177,7 @@ export async function editEventTime(
 
     const updatedEvent = await prisma.event.update({
         where: { id: event.id },
-        data: {
-            startAt: newStartAt ?? event.startAt,
-            endAt: newEndAt ?? event.endAt
-        }
+        data: { startAt: edited.startAt, endAt: edited.endAt }
     });
     return { ok: true, value: { event: updatedEvent } };
 }
