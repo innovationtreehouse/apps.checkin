@@ -25,6 +25,7 @@ import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { liveMembershipYear } from '@/lib/programYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { spendFixtureSeat } from '@/test-helpers/programOrderSeat';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 
@@ -115,6 +116,8 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         jest.clearAllMocks();
         process.env.SHOPIFY_WEBHOOK_SECRET = SECRET;
         await prisma.boardSettings.update({ where: { id: 1 }, data: { orgMembershipYearBoundary: null } });
+        // Most tests pay with order 555, so each starts with none of its seats spent.
+        await prisma.programOrderSeat.deleteMany({ where: { programId } });
     });
 
     afterAll(async () => {
@@ -296,7 +299,7 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
         const clearExceptions = () => prisma.paymentException.deleteMany({ where: { programId } });
         beforeEach(clearExceptions);
         afterEach(clearExceptions);
-        // Each case starts with nobody enrolled: a row left holding order 555 would count as a seat that order spent.
+        // Each case starts with nobody enrolled.
         beforeEach(() => fixtureClient.programParticipant.deleteMany({ where: { programId } }));
 
         const orderBody = (id: number, accountIds: string, quantity: number) => JSON.stringify({
@@ -309,11 +312,14 @@ describe('POST /api/webhooks/shopify — negatives & idempotency', () => {
                 { name: 'CheckMeIn_Checkout_Sig', value: checkoutSig(programId, accountIds) },
             ],
         });
-        const setActive = (personId: number, shopifyOrderId: string | null) => fixtureClient.programParticipant.upsert({
-            where: { programId_personId: { programId, personId } },
-            update: { status: 'ACTIVE', pendingSince: null, shopifyOrderId },
-            create: { programId, personId, status: 'ACTIVE', shopifyOrderId },
-        });
+        const setActive = async (personId: number, shopifyOrderId: string | null) => {
+            await fixtureClient.programParticipant.upsert({
+                where: { programId_personId: { programId, personId } },
+                update: { status: 'ACTIVE', pendingSince: null, shopifyOrderId },
+                create: { programId, personId, status: 'ACTIVE', shopifyOrderId },
+            });
+            if (shopifyOrderId) await spendFixtureSeat(programId, personId, shopifyOrderId);
+        };
         const exceptionsOn = async (orderId: string) =>
             (await prisma.paymentException.findMany({ where: { shopifyOrderId: orderId } })).map((e) => [e.kind, e.personId]);
 

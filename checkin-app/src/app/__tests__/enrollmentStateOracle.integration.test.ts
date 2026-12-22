@@ -36,6 +36,7 @@ import { classify, validate, toRow, enumerateEnrollmentRows, type EnrollmentStat
 import type { FeeHelpRequest } from '@/generated/prisma/client';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { spendFixtureSeat } from '@/test-helpers/programOrderSeat';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
@@ -348,6 +349,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
             where: { programId_personId: { programId, personId: selfId } },
             data: { shopifyOrderId: 'order-old-stint' },
         });
+        await spendFixtureSeat(programId, selfId, 'order-old-stint');
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
         await withdrawParticipant(programId, selfId, program);
         // Priced and on sale, so a self-enrolment owes a payment.
@@ -380,6 +382,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
             where: { programId_personId: { programId, personId: selfId } },
             data: { shopifyOrderId: 'order-old-stint', wasOrgMemberAtApproval: true },
         });
+        await spendFixtureSeat(programId, selfId, 'order-old-stint');
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
         await withdrawParticipant(programId, selfId, program);
         mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });

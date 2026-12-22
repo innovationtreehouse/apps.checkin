@@ -204,6 +204,10 @@ Re-enrolling a withdrawn person reactivates the same row (the key is one row per
 per program) and clears the last stint's order, plan request, denial, approval snapshot
 and seat stamp.
 
+The seats an order has spent are its `ProgramOrderSeat` rows, one per person it seated in
+the program. Each is written in the transaction that seats the person and stays through
+exits and re-enrollment, so an order never seats the same person twice.
+
 **Withdrawing a comped place.** Both exits return the seat (`+1`) when the deleted
 row is `ACTIVE` with `seatTakenWithoutSaleAt` set. That stamp records a `-1` actually taken
 without a sale: a confirmed admin comp whose decrement succeeded, or approval of a request

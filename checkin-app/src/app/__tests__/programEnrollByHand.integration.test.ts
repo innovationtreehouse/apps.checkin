@@ -306,9 +306,8 @@ describe('enroll by hand', () => {
         await claim(b.id);
         const oid = newOrderId();
         await activateProgramEnrollment({ programId, personIds: [a.id], shopifyOrderId: oid, lines: [{ ...LINE, quantity: 2, currentQuantity: 2 }] });
-        // a is removed (the audit keeps the order) and enrolls again.
+        // a is removed and enrolls again; the order's seat stays spent on them.
         await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId, personId: a.id } } });
-        await prisma.auditLog.create({ data: { actorId: boardId, action: 'DELETE', tableName: 'ProgramParticipant', affectedEntityId: a.id, secondaryAffectedEntity: programId, oldData: { programId, personId: a.id, status: 'ACTIVE', shopifyOrderId: oid } } });
         await claim(a.id);
         orderLines.mockResolvedValue([{ ...LINE, quantity: 2, currentQuantity: 2 }]);
 

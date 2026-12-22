@@ -2,10 +2,10 @@
  * @jest-environment node
  */
 /**
- * The ProgramOrderSeat backfill records every seat peopleSpentBy counts: a place
- * still carrying its order (held or not), a removed place's DELETE audit, a
- * withdrawn place's EDIT audit, and an audited person since merged away, who is
- * followed to the record that survives.
+ * The ProgramOrderSeat backfill records every seat an order spent without a row
+ * of its own: a place still carrying its order (held or not), a removed place's
+ * DELETE audit, a withdrawn place's EDIT audit, and an audited person since merged
+ * away, who is followed to the record that survives.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,9 +14,9 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
 
 const TAG = 'program-order-seat-backfill-test';
-const MIGRATION = join(__dirname, '..', '..', '..', 'prisma', 'migrations', '20261210120000_program_order_seat', 'migration.sql');
+const MIGRATION = join(__dirname, '..', '..', '..', 'prisma', 'migrations', '20261221150000_program_order_seat_backfill_rerun', 'migration.sql');
 
-/** The migration's backfill statement alone, as release 2 reruns it. */
+/** The migration's backfill statement alone, without its transaction. */
 function backfillSql(): string {
     const sql = readFileSync(MIGRATION, 'utf8');
     const start = sql.indexOf('WITH RECURSIVE');

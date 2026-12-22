@@ -374,7 +374,7 @@ export async function exitParticipant(programId: number, personId: number, reque
     // A seat taken out of Shopify without a payment — a scholarship hold, or
     // a comped/approved place — goes back on sale (+1) with the exit, exactly
     // once (see deleteAndReleaseHold / withdrawParticipant). The audit commits
-    // with the exit: a removal's audit is the only record that its order spent a seat.
+    // with the exit, so no exit goes unrecorded.
     const exitOptions: ExitOptions = {
         inRequest: true,
         audit: {

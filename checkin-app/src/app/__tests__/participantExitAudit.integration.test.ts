@@ -2,9 +2,8 @@
  * @jest-environment node
  */
 /**
- * A participant exit and its audit row commit together. A removal's audit is the
- * only record that its order spent a seat (seatsSpentBy), so a failed audit
- * write rolls the exit back rather than leaving a removal nobody can count.
+ * A participant exit and its audit row commit together: a failed audit write
+ * rolls the exit back rather than leaving an exit with no record of who made it.
  */
 
 import { deleteAndReleaseHold, withdrawParticipant } from '@/lib/program/capacity';
