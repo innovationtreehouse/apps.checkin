@@ -37,6 +37,7 @@ describe("EmailSettingsPage", () => {
       bgReviewerEmailAddress: null,
       financeContactEmail: null,
       taxIdNumber: null,
+      donorLetterOrgName: null,
       scholarshipAckSubject: null,
       scholarshipAckMembershipBody: null,
       scholarshipAckProgramBody: null,
@@ -130,6 +131,7 @@ describe("EmailSettingsPage", () => {
       bgReviewerEmailAddress: null,
       financeContactEmail: null,
       taxIdNumber: null,
+      donorLetterOrgName: null,
       scholarshipAckSubject: null,
       scholarshipAckMembershipBody: null,
       scholarshipAckProgramBody: null,
@@ -184,6 +186,7 @@ describe("EmailSettingsPage", () => {
       bgReviewerEmailAddress: null,
       financeContactEmail: null,
       taxIdNumber: null,
+      donorLetterOrgName: null,
       scholarshipAckSubject: "Custom subject",
       scholarshipAckMembershipBody: null,
       scholarshipAckProgramBody: "Thanks for applying to {{programName}}!",
@@ -346,5 +349,42 @@ describe("EmailSettingsPage", () => {
       expect(screen.getByLabelText(label)).toHaveAccessibleDescription(/Must be set\./);
     }
     expect(screen.queryByLabelText(/^Alert address/i)).not.toBeInTheDocument();
+  });
+
+  describe("Organization name", () => {
+    const load = (donorLetterOrgName: string | null) => {
+      setSession({ id: 1, isBoardMember: true });
+      return mockFetchJson({
+        "/api/settings/templates": { templates: [] },
+        "/api/settings/email/org-name": { org: { name: "Example Makerspace" } },
+        "/api/settings/email": { settings: { emailFromAddress: null, emailReplyToAddress: null, donorLetterOrgName } },
+      });
+    };
+    const putBody = async (fetchMock: jest.Mock) => {
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/settings/email", expect.objectContaining({ method: "PUT" })));
+      return JSON.parse(fetchMock.mock.calls.find(([, opts]) => opts?.method === "PUT")![1].body as string);
+    };
+
+    it("while unset, shows the name letters use and no Not set pill; saves an entered name", async () => {
+      const fetchMock = load(null);
+      renderWithProviders(<EmailSettingsPage />);
+
+      const field = await screen.findByLabelText("Organization name");
+      await waitFor(() => expect(field).toHaveAccessibleDescription(/Blank = "Example Makerspace"/));
+      expect(field).toHaveValue("");
+
+      fireEvent.change(field, { target: { value: " Example Makerspace Inc. " } });
+      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      expect(await putBody(fetchMock)).toMatchObject({ donorLetterOrgName: "Example Makerspace Inc." });
+    });
+
+    it("clears a saved name", async () => {
+      const fetchMock = load("Example Makerspace Inc.");
+      renderWithProviders(<EmailSettingsPage />);
+
+      fireEvent.change(await screen.findByDisplayValue("Example Makerspace Inc."), { target: { value: " " } });
+      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      expect(await putBody(fetchMock)).toMatchObject({ donorLetterOrgName: null });
+    });
   });
 });
