@@ -10,8 +10,7 @@ import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { correctCloseTime } from '@/lib/attendance/close';
 import { lockFacility } from '@/lib/facilityLock';
-import { Prisma } from '@/generated/prisma/client';
-import { DELETE, GET, PATCH } from '../route';
+import { GET, PATCH } from '../route';
 
 jest.mock('@/lib/supervisionHistory', () => ({ correctionSpan: () => null, twoDeepProbe: async () => ({ after: async () => ({}) }) }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -157,61 +156,6 @@ describe('PATCH', () => {
         expect(findClose).not.toHaveBeenCalled();
         expect(lockFacility).not.toHaveBeenCalled();
         expect(correctCloseTime).not.toHaveBeenCalled();
-    });
-
-    describe('force-close fields', () => {
-        const FORCE_CLOSE = ['forceCloseToken', 'forceCloseWarnedAt', 'forceCloseActorId'];
-        const row = {
-            ...stored, arrivedVia: 'SCAN', departedVia: 'SCAN', arrivedLive: true, associatedEventId: null,
-            deletedById: null, supervisionWarnedAt: null, facilityCloseId: null,
-            forceCloseToken: 'stale-token', forceCloseWarnedAt: new Date('2026-11-01T15:30:00Z'), forceCloseActorId: 7,
-        };
-        const pick = (r: Record<string, unknown>, select: Record<string, boolean>) =>
-            Object.fromEntries(Object.keys(select).map((k) => [k, r[k]]));
-
-        beforeEach(() => {
-            findVisit.mockImplementation(async (args: { select?: Record<string, boolean> }) => (args.select ? pick(row, args.select) : row));
-            updateVisit.mockImplementation(async (args: { data: Record<string, unknown>; select?: Record<string, boolean> }) =>
-                (args.select ? pick({ ...row, ...args.data }, args.select) : { ...row, ...args.data }));
-            findClose.mockResolvedValue(null);
-        });
-
-        it('selects every Visit column but the force-close ones', async () => {
-            expect((await patch('2026-11-01T15:00:00Z')).status).toBe(200);
-
-            const expected = Object.keys(Prisma.VisitScalarFieldEnum).filter((k) => !FORCE_CLOSE.includes(k)).sort();
-            expect(Object.keys(updateVisit.mock.calls[0][0].select).sort()).toEqual(expected);
-        });
-
-        it('never returns or audits them, and still returns the corrected visit', async () => {
-            const res = await patch('2026-11-01T15:00:00Z');
-
-            expect(res.status).toBe(200);
-            const { visit } = await res.json();
-            expect(visit).toMatchObject({ id: 4, departedAt: '2026-11-01T15:00:00.000Z', departedVia: 'TYPED' });
-            const { oldData, newData } = audit.mock.calls[0][0].data;
-            expect(oldData).toMatchObject({ id: 4, departedAt: '2026-11-01T16:00:00.000Z' });
-            expect(newData).toMatchObject({ id: 4, type: 'staff_correction' });
-            for (const shape of [visit, oldData, newData]) {
-                for (const field of FORCE_CLOSE) expect(shape).not.toHaveProperty(field);
-            }
-            expect(JSON.stringify([visit, oldData, newData])).not.toContain('stale-token');
-        });
-
-        it('DELETE audits the visit without them', async () => {
-            const res = await DELETE(new Request('http://localhost/api/facility/visits', {
-                method: 'DELETE',
-                body: JSON.stringify({ visitId: 4 }),
-            }) as unknown as NextRequest);
-
-            expect(res.status).toBe(200);
-            const { oldData, newData } = audit.mock.calls[0][0].data;
-            expect(oldData).toMatchObject({ id: 4, departedAt: '2026-11-01T16:00:00.000Z' });
-            for (const shape of [oldData, newData]) {
-                for (const field of FORCE_CLOSE) expect(shape).not.toHaveProperty(field);
-            }
-            expect(JSON.stringify([oldData, newData])).not.toContain('stale-token');
-        });
     });
 });
 

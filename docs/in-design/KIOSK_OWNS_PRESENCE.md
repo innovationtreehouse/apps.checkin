@@ -450,7 +450,6 @@ code no longer has to answer.
 | "Unseen check-in" hold on a kiosk close | `lib/attendance/close.ts` `processCloseRequest` (`rosterAsOf`, `unseen_checkins` offer and review flag) | Whether a one-badge close should wait for a check-in the kiosk did not show |
 | Kiosk leave audit | `lib/attendance/close.ts` `auditKioskLeave` (the "leave" twin of the web handover) | None the visit record does not already show; optional, see below |
 | Old-protocol paths | `app/api/scan/route.ts`: `legacyKiosk` (below 6), the toggle path (below 5), the server debounce (below 3), the untrusted-replay parking (below 5); constants in `lib/scanProtocol.ts` | Two ways to decide a direction and a close |
-| Visit columns for the web dialog | `Visit.forceCloseWarnedAt`, `forceCloseToken`, `forceCloseActorId` (`prisma/schema.prisma`) | State only the web dialog read |
 
 **What the remaining write paths gain** rather than lose: the overlap check
 (refuse against an open visit, flag against a closed one) on the member,
