@@ -5,7 +5,7 @@ import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { handler, notFound, unauthorized } from "@/security/handler";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, InvalidDobError, leavesAgeUnknown, normalizeAdultDob } from "@/lib/person/adultDob";
 import { setsHouseholdAges } from "@/lib/household/leads";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
@@ -43,10 +43,10 @@ export const PATCH = withAuth(
 
             const me = await prisma.person.findUnique({
                 where: { id: userId },
-                select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true },
+                select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
             });
             const today = await orgToday();
-            if (isYouth(me?.dateOfBirth, today)) {
+            if (me && isYouthPerson(me, today)) {
                 return apiError("Youth profiles are read-only.", 403);
             }
 

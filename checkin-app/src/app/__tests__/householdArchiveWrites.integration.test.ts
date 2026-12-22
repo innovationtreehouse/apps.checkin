@@ -105,7 +105,7 @@ beforeAll(async () => {
     ({ ArchivedHouseholdError } = await import('@/lib/household/archiveGuard'));
     restoreBoardSettings = await (await import('@/test-helpers/boardSettings')).setMembershipYearBoundary();
     const board = await fixtureClient.person.create({
-        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
+        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
     await prisma.personRole.create({ data: { personId: board.id, role: 'BOARD' } });
     boardId = board.id;
@@ -304,7 +304,7 @@ describe('writes an archived household still takes', () => {
         const { POST } = await import('@/app/api/membership/reviews/route');
         const { householdId, personId } = await archivedHousehold();
         const reviewer = await fixtureClient.person.create({
-            data: { email: `reviewer-${TAG}@example.com`, name: 'Reviewer', isBackgroundCheckReviewer: true, roles: { create: { role: 'BG_REVIEWER' } }, household: { create: { name: `Reviewer HH ${TAG}` } } },
+            data: { email: `reviewer-${TAG}@example.com`, name: 'Reviewer', isBackgroundCheckReviewer: true, roles: { create: { role: 'BG_REVIEWER' } }, isHouseholdLead: true, household: { create: { name: `Reviewer HH ${TAG}` } } },
         });
         householdIds.push(reviewer.householdId);
         const review = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: personId, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: new Date() } });

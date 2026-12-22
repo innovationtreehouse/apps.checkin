@@ -182,7 +182,7 @@ describeDb("duplicate detection", () => {
 
     await receiptService.discard(copy.id, "submitter");
     const row = await db.receiptDetail.findUniqueOrThrow({ where: { id: copy.id } });
-    expect(receiptStateLabel(row, { viewerIsSubmitter: true })).toBe("Discarded as a duplicate");
+    expect(receiptStateLabel({ ...row, state: row.stage }, { viewerIsSubmitter: true })).toBe("Discarded as a duplicate");
   });
 });
 

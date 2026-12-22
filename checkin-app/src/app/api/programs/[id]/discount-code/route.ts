@@ -9,7 +9,7 @@ import { mintMemberDiscountCode } from "@/lib/shopify/discounts";
 import { checkoutVariantId } from "@/lib/programs/variants";
 import { fromWhere } from "@/lib/programs/enrollmentState";
 import { householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
-import { isKnownAdult } from "@/lib/programAge";
+import { ageBand, isKnownAdult } from "@/lib/programAge";
 import { orgToday } from "@/lib/appSettings";
 import { PROGRAM_ENDED_PAYMENT, signCheckout } from "@/lib/programs/checkoutSignature";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
@@ -54,10 +54,11 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
     // Paying takes on the places' payment, so the same known-adult rule as enrolling applies.
     const leadAge = await prisma.person.findFirst({
         where: { id: auth.user.id, ...householdLeadsWhere(caller.householdId) },
-        select: { dateOfBirth: true, isDeclaredAdult: true },
+        select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
     });
-    if (!leadAge || !isKnownAdult(leadAge, await orgToday())) {
-        return apiError(leadAge?.dateOfBirth
+    const today = await orgToday();
+    if (!leadAge || !isKnownAdult(leadAge, today)) {
+        return apiError(leadAge && ageBand(leadAge, today) === "youth"
             ? "A household lead under 18 can't enroll a participant."
             : "Add your date of birth (or confirm you are over 25) before enrolling someone.", 403);
     }

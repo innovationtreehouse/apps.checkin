@@ -111,6 +111,8 @@ it('returns the queue with live mirror amounts for a board member, and no buyer 
             programId: 3,
             personId: 4,
             detectedAt: detectedAt.toISOString(),
+            claimedByName: null,
+            claimedAt: null,
             familyName: 'Pat',
             familyEmail: 'pat@example.com',
             programName: 'Robotics',
@@ -133,6 +135,19 @@ it('returns the same queue to finance', async () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(board);
     expect(board[0].familyEmail).toBe('pat@example.com');
+});
+
+it('names who claimed a claimed problem, and no one on an open one', async () => {
+    mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
+    const claimedAt = new Date('2026-10-02T12:00:00Z');
+    const claimed = { id: 1, kind: 'REFUND', severity: 'WARN', status: 'ACKNOWLEDGED', shopifyOrderId: null, processId: null, programId: null, personId: null, detectedAt, evidence: null, reason: 'Refunded.', claimedById: 8, claimedAt };
+    prismaMock.paymentException.findMany.mockResolvedValue([claimed, { ...claimed, id: 2, status: 'OPEN' }]);
+    prismaMock.person.findMany.mockResolvedValue([{ id: 8, name: 'Sam Lee' }]);
+    const rows = await (await GET(req())).json();
+    expect(rows.map((r: { claimedByName: string | null; claimedAt: string | null }) => [r.claimedByName, r.claimedAt])).toEqual([
+        ['Sam Lee', claimedAt.toISOString()],
+        [null, null],
+    ]);
 });
 
 it('works out a reason, labelled as of now, only for a row stored without one, and never sends the evidence', async () => {

@@ -5,12 +5,12 @@ import { useOrgTime } from "@/components/TimezoneProvider";
 import { errorMessage, showError, showSuccess } from '@checkin/component-ui';
 import { Badge, Button, Card, Checkbox, Group, SimpleGrid, Stack, Text, TextInput, Title } from '@mantine/core';
 import { api } from '@/lib/api';
-import { calculateAge, isYouth } from '@/lib/time';
-import { isKnownAdult } from '@/lib/programAge';
+import { calculateAge } from '@/lib/time';
+import { isKnownAdult, isYouthPerson } from '@/lib/programAge';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { formatPhone } from '@/lib/phone';
 import { lockedEmailHelp } from '@/lib/person/signInEmail';
-import { AGE_LEAD_ONLY_REFUSAL, UNDER_18_DECLARATION_REFUSAL } from '@/lib/person/adultDob';
+import { AGE_LEAD_ONLY_REFUSAL, over25Refusal } from '@/lib/person/adultDob';
 import ReceiptAddresses from './ReceiptAddresses';
 import {
   ageBadge, BG_STATUS_BADGE, validateHouseholdMemberFields,
@@ -89,7 +89,9 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
       <SimpleGrid cols={{ base: 1, sm: 2 }} mb="lg">
         {sortedHouseholdMembers.map((p) => {
           const householdMemberIsLead = isLead(p.id);
-          const isAdult = isKnownAdult({ dateOfBirth: p.dateOfBirth ?? null, isDeclaredAdult: p.isDeclaredAdult }, today);
+          const age = { dateOfBirth: p.dateOfBirth ?? null, isDeclaredAdult: p.isDeclaredAdult, ageToCome: p.ageToCome };
+          const isAdult = isKnownAdult(age, today);
+          const declarationRefusal = over25Refusal(null, true, age, today);
           // A household lead needs a phone on file — flag the box so the
           // lead can see exactly which member to fix (mirrors the nav todo).
           const leadMissingPhone = viewerIsLead && householdMemberIsLead && !p.phone;
@@ -103,7 +105,7 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
                     <TextInput size="xs" label="Name" description="Printed on name badges exactly as typed — please double-check the spelling." value={editForm.name} error={editErrors.name} onChange={(e) => { setEditForm({ ...editForm, name: e.currentTarget.value }); setEditErrors({ ...editErrors, name: undefined }); }} />
                     <TextInput size="xs" label="Nickname (optional)" description="Printed on the name badge in place of the first name." value={editForm.nickname} onChange={(e) => setEditForm({ ...editForm, nickname: e.currentTarget.value })} />
                     <TextInput size="xs" inputMode="email" label="Email" value={editForm.email} disabled={p.emailLocked} description={p.emailLocked ? lockedEmailHelp(boardReplyTo) : undefined} error={editErrors.email} onChange={(e) => { setEditForm({ ...editForm, email: e.currentTarget.value }); setEditErrors({ ...editErrors, email: undefined }); }} />
-                    <Checkbox size="xs" label="Individual is over 25" disabled={agesLocked || isYouth(p.dateOfBirth, today)} description={agesLocked ? AGE_LEAD_ONLY_REFUSAL : isYouth(p.dateOfBirth, today) ? UNDER_18_DECLARATION_REFUSAL : undefined} checked={editForm.over25} onChange={(e) => { setEditForm({ ...editForm, over25: e.currentTarget.checked, dob: e.currentTarget.checked ? "" : editForm.dob }); setEditErrors({ ...editErrors, dob: undefined }); }} />
+                    <Checkbox size="xs" label="Individual is over 25" disabled={agesLocked || declarationRefusal !== null} description={agesLocked ? AGE_LEAD_ONLY_REFUSAL : declarationRefusal ?? undefined} checked={editForm.over25} onChange={(e) => { setEditForm({ ...editForm, over25: e.currentTarget.checked, dob: e.currentTarget.checked ? "" : editForm.dob }); setEditErrors({ ...editErrors, dob: undefined }); }} />
                     {!editForm.over25 && (
                       <TextInput size="xs" type="date" label="Date of Birth" value={editForm.dob} disabled={agesLocked} error={editErrors.dob} onChange={(e) => { setEditForm({ ...editForm, dob: e.currentTarget.value }); setEditErrors({ ...editErrors, dob: undefined }); }} />
                     )}
@@ -135,7 +137,7 @@ export default function HouseholdMembersSection({ members, userId, viewerIsLead,
                     {!householdMemberIsLead && isAdult && viewerIsLead && (
                       <Button size="compact-xs" variant="light" onClick={() => handleMakeLead(p.id)}>Make Lead</Button>
                     )}
-                    {(p.id === userId ? !isYouth(p.dateOfBirth, today) : viewerIsLead) && (
+                    {(p.id === userId ? !isYouthPerson(age, today) : viewerIsLead) && (
                       <Button size="compact-xs" variant="subtle" color="gray" onClick={() => {
                         setEditingHouseholdMemberId(p.id);
                         setEditErrors({});

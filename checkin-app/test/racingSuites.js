@@ -36,6 +36,7 @@ const RACING_SUITES = [
     'shopToolNameUnique',
     'activationReversalFacts',
     'householdKeepsALead',
+    'certifierWarnings',
 ]
 
 const RACING_SUITE = new RegExp(`(Concurrency|${RACING_SUITES.join('|')})\\.integration\\.test\\.[jt]sx?$`)

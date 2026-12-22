@@ -4,7 +4,7 @@ import { Button, Checkbox, Group, Modal, Stack, Text, TextInput } from "@mantine
 
 type FieldErrors = { email?: string; dob?: string };
 
-export function AddContactModal({ opened, onClose, onSubmit, name, setName, email, setEmail, dob, setDob, over25, setOver25, fieldErrors, setFieldErrors, saving }: {
+export function AddContactModal({ opened, onClose, onSubmit, name, setName, email, setEmail, dob, setDob, over25, setOver25, adultToCome, setAdultToCome, fieldErrors, setFieldErrors, saving }: {
   opened: boolean;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
@@ -16,6 +16,8 @@ export function AddContactModal({ opened, onClose, onSubmit, name, setName, emai
   setDob: (value: string) => void;
   over25: boolean;
   setOver25: (value: boolean) => void;
+  adultToCome: boolean;
+  setAdultToCome: (value: boolean) => void;
   fieldErrors: FieldErrors;
   setFieldErrors: (errors: FieldErrors) => void;
   saving: boolean;
@@ -42,9 +44,15 @@ export function AddContactModal({ opened, onClose, onSubmit, name, setName, emai
           <Checkbox
             label="Over 25"
             checked={over25}
-            onChange={(e) => { const checked = e.currentTarget.checked; setOver25(checked); if (checked) setDob(""); setFieldErrors({}); }}
+            onChange={(e) => { const checked = e.currentTarget.checked; setOver25(checked); if (checked) { setDob(""); setAdultToCome(false); } setFieldErrors({}); }}
           />
-          {!over25 && (
+          <Checkbox
+            label="Adult, exact age to come"
+            description="They give it at their next sign-in, before they can use the app."
+            checked={adultToCome}
+            onChange={(e) => { const checked = e.currentTarget.checked; setAdultToCome(checked); if (checked) { setDob(""); setOver25(false); } setFieldErrors({}); }}
+          />
+          {!over25 && !adultToCome && (
             <TextInput
               type="date"
               label="Date of birth"

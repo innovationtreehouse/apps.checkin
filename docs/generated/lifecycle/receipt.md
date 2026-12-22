@@ -3,7 +3,7 @@
      Regenerate: npm run generate:lifecycle-artifacts -w @checkin/receipt
      Drift-checked by packages/receipt/src/__tests__/unit/lifecycleArtifacts.test.ts. -->
 
-# Receipt (ReceiptDetail.state) — lifecycle artifacts
+# Receipt (ReceiptDetail.stage) — lifecycle artifacts
 
 Generated from the machine’s `TRANSITIONS`. Do not hand-edit.
 

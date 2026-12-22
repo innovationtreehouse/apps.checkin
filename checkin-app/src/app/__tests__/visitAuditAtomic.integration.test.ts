@@ -59,6 +59,7 @@ describe('visit writes roll back when their audit row is refused', () => {
                 isSysadmin: true,
                 isBoardMember: true,
                 isKeyholder: true,
+                isHouseholdLead: true,
                 household: { create: { name: 'Test HH' } },
             },
         });

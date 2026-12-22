@@ -7,6 +7,7 @@ import prisma from "@/lib/prisma";
 import { enqueueNewProgramLeader } from "@/lib/changeNotices";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { createClaimantProduct, createShopifySingleVariantProgram, programProductHandle } from "@/lib/shopify/products";
+import { fullPriceToSave } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
 import { logBackendError } from "@/lib/logger";
@@ -260,7 +261,11 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
 
         // Client sends a raw dollar string; tolerate a number too. Convert to cents here.
         const orgMemberCents = dollarsToCentsOrNull(orgMemberPrice != null ? String(orgMemberPrice) : undefined);
-        const nonOrgMemberCents = dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined);
+        const nonOrgMemberCents = fullPriceToSave({
+            orgMemberOnly: Boolean(orgMemberOnly),
+            orgMemberPriceCents: orgMemberCents,
+            nonOrgMemberPriceCents: dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined),
+        });
         if (copySource) {
             const priceRefusal = copyPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: orgMemberOnly === true });
             if (priceRefusal) return apiError(priceRefusal, 400);

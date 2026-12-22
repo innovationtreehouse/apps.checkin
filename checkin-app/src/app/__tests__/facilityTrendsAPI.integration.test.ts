@@ -76,7 +76,7 @@ describe('Facility trends API', () => {
         BUCKET_START = monthStart(ANCHOR);
 
         const admin = await fixtureClient.person.create({
-            data: { email: `admin-${TAG}@example.com`, name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
+            data: { email: `admin-${TAG}@example.com`, name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
         householdId = admin.householdId;

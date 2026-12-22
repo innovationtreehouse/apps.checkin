@@ -50,10 +50,10 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
         await prisma.person.deleteMany({ where: { id: { in: staleIds } } });
 
         adminId = (await fixtureClient.person.create({
-            data: { email: 'admin-price-shopify-sync-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: 'Test HH' } } },
+            data: { email: 'admin-price-shopify-sync-test@example.com', name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         })).id;
         leadId = (await fixtureClient.person.create({
-            data: { email: 'lead-price-shopify-sync-test@example.com', name: 'Lead', isDeclaredAdult: true, household: { create: { name: 'Test HH' } } },
+            data: { email: 'lead-price-shopify-sync-test@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         })).id;
     });
 

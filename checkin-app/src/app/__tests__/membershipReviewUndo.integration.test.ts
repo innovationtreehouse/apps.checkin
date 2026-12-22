@@ -33,6 +33,7 @@ async function makeReviewer(label: string): Promise<number> {
             name: label,
             isBackgroundCheckReviewer: true,
             roles: roleRows({ isBackgroundCheckReviewer: true }),
+            isHouseholdLead: true,
             household: { create: { name: `${label} HH ${TAG}` } },
         },
     });

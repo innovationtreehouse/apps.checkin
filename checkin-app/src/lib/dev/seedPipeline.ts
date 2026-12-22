@@ -23,7 +23,7 @@ let acting: Actor | null = null;
 async function actAs(prisma: Db, email: string): Promise<Actor> {
     const p = await prisma.person.findUniqueOrThrow({
         where: { email },
-        select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, isBoardMember: true, roles: { select: { role: true } } },
+        select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, isBoardMember: true, roles: { select: { role: true } } },
     });
     const { given, surname } = parsePersonName(p.name);
     const roles = new Set(p.roles.map((r) => r.role));
@@ -323,7 +323,7 @@ async function moveExpenses(prisma: Db, orgId: string, ids: Map<string, string>)
     for (const a of await approvals("exception")) await raiseException(owner, ids.get("exception")!, a.id, "Team dinner was paid from the parents' fund, not the program");
 
     const drill = await expenseDb.expense.findUniqueOrThrow({ where: { id: ids.get("capital-period")! }, include: { lineItems: true } });
-    if (drill.state === "capital_review") {
+    if (drill.stage === "capital_review") {
         await submitCapitalReview(finance, drill.id, { lineItems: drill.lineItems.map((li) => ({ lineItemId: li.id, isCapital: true })) });
     }
     // The Treasurer signs the two org-level expenses; account matching then holds the
@@ -343,8 +343,8 @@ async function moveExpenses(prisma: Db, orgId: string, ids: Map<string, string>)
         .then(() => checkAndProcessExpense(orgId, errorId))
         .finally(() => configureExpense(bound));
     for (const [key, id] of ids) {
-        const e = await expenseDb.expense.findUnique({ where: { id }, select: { state: true } });
-        if (e) console.log(`expense ${key}: ${e.state}`);
+        const e = await expenseDb.expense.findUnique({ where: { id }, select: { stage: true } });
+        if (e) console.log(`expense ${key}: ${e.stage}`);
     }
 }
 

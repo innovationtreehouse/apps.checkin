@@ -18,6 +18,7 @@ import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -68,7 +69,7 @@ describe('Admin Households API Integration Tests', () => {
         });
         await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
-            where: { email: { contains: 'households-api-test' } }
+            where: { household: { householdMembers: { some: { email: { contains: 'households-api-test' } } } } }
         });
         await prisma.household.deleteMany({
             where: { name: { contains: 'Households API Test' } }
@@ -94,7 +95,7 @@ describe('Admin Households API Integration Tests', () => {
 
         // Setup mock database records
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-households-api-test@example.com', name: 'Admin Households Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-households-api-test@example.com', name: 'Admin Households Test', isSysadmin: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testAdminId = admin.id;
 
@@ -149,7 +150,7 @@ describe('Admin Households API Integration Tests', () => {
         });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: [testHousehold1Id, testHousehold2Id] } });
         await prisma.person.deleteMany({
-            where: { id: { in: [testAdminId, testUserId, testLead1Id] } }
+            where: { household: { householdMembers: { some: { id: { in: [testAdminId, testUserId, testLead1Id] } } } } }
         });
         await prisma.household.deleteMany({
             where: { id: { in: [testHousehold1Id, testHousehold2Id] } }
@@ -209,6 +210,21 @@ describe('Admin Households API Integration Tests', () => {
             
             expect(h2).toBeDefined();
             expect(h1).toBeUndefined(); // Should be filtered out
+        });
+
+        // Neither this household's name nor its members' names and emails hold a digit, so only the id can match.
+        it.each([
+            ["the household's own id", () => bgHouseholdId],
+            ["a member's id", () => memberDId],
+        ])('finds a household by %s', async (_label, id) => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testAdminId, isSysadmin: true } });
+
+            const req = new Request(`http://localhost:4000/api/membership-ops/households?q=${id()}`, { method: 'GET' });
+            const res = await GET(req as unknown as import("next/server").NextRequest);
+            expect(res.status).toBe(200);
+
+            const data = await res.json();
+            expect(data.households.map((h: { id: number }) => h.id)).toContain(bgHouseholdId);
         });
 
         it("the seeded household's row bgValidUntil matches the detail household-level value (leads-only, later date)", async () => {

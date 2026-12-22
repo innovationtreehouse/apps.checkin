@@ -6,6 +6,7 @@ import { errorMessage, showError, showSuccess, showWarning } from '@checkin/comp
 import { shallowEqual } from '@/components/UnsavedChangesProvider';
 import { useSeedForm } from '@/hooks/useSeedForm';
 import { api } from '@/lib/api';
+import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { EntityPicker } from '@/components/admin/EntityPicker';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { membershipYearLabel } from '@/lib/programYear';
@@ -41,8 +42,9 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   const [publiclyVisible, setPubliclyVisible] = useState(false);
   const [announceOnOpen, setAnnounceOnOpen] = useState(false);
   const [leadMentorIdInput, setLeadMentorIdInput] = useState("");
-  const [orgMemberPrice, setOrgMemberPrice] = useState("");
-  const [nonOrgMemberPrice, setNonOrgMemberPrice] = useState("");
+  // Read-only here, so they follow the program even while the form has unsaved edits.
+  const orgMemberPrice = program.orgMemberPriceCents !== null ? String(program.orgMemberPriceCents / 100) : "";
+  const nonOrgMemberPrice = program.nonOrgMemberPriceCents !== null ? String(program.nonOrgMemberPriceCents / 100) : "";
 
   // EntityPicker owns the transient query/results/loading; we keep only the selected id + its display label.
   const [mentorSearch, setMentorSearch] = useState("");
@@ -84,8 +86,6 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
     setAnnounceOnOpen(form.announceOnOpen);
     setLeadMentorIdInput(form.leadMentorIdInput);
     setSeededGeneral(form);
-    setOrgMemberPrice(data.orgMemberPriceCents !== null ? String(data.orgMemberPriceCents / 100) : "");
-    setNonOrgMemberPrice(data.nonOrgMemberPriceCents !== null ? String(data.nonOrgMemberPriceCents / 100) : "");
     setMentorSearch(data.leadMentor ? mentorLabel(data.leadMentor.name, data.leadMentor.email) : "");
     setIsEditingMentor(false);
   });
@@ -93,7 +93,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   // Lead-mentor picker searches adult members, judged for this program's membership year.
   const programYear = program.appliesToYear;
   const searchAdults = useCallback((query: string): Promise<ParticipantOption[]> =>
-    api<{ people?: ParticipantOption[] }>(`/api/people/search?q=${encodeURIComponent(query)}&filter=adults${programYear ? `&year=${programYear}` : ''}`)
+    api<{ people?: ParticipantOption[] }>(peoplePickerUrl(query, { filter: 'adults', ...(programYear ? { year: String(programYear) } : {}) }))
       .then((data) => data.people ?? [], () => []), [programYear]);
 
   const canStateYear = isBoardMember;
@@ -199,6 +199,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
                     selectedId={leadMentorIdInput || null}
                     selectedLabel={mentorSearch}
                     search={searchAdults}
+                    limit={PEOPLE_PICKER_LIMIT}
                     getOptionLabel={(p) => p.name || 'Unnamed'}
                     getOptionDescription={(p) => p.email}
                     getOptionDisabledReason={(p) => p.id === program.leadMentorId ? null : p.leaderIneligibility ?? null}

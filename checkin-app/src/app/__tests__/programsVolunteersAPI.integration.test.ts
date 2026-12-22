@@ -12,6 +12,7 @@ import { getServerSession } from 'next-auth/next';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -50,17 +51,17 @@ describe('Program Volunteers API Integration Tests', () => {
         });
         
         await prisma.person.deleteMany({
-            where: { id: { in: existingUserIds } }
+            where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
         });
 
         // Create Roles
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-volun-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-volun-api-test@example.com', name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         adminId = admin.id;
 
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-volun-api-test@example.com', name: 'Lead', household: { create: { name: "Test HH" } } }
+            data: { email: 'lead-volun-api-test@example.com', name: 'Lead', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         leadId = lead.id;
 
@@ -70,27 +71,27 @@ describe('Program Volunteers API Integration Tests', () => {
         leadSpouseId = leadSpouse.id;
 
         const commonUser = await fixtureClient.person.create({
-            data: { email: 'common-volun-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
+            data: { email: 'common-volun-api-test@example.com', name: 'Common', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         commonId = commonUser.id;
 
         const candidate = await fixtureClient.person.create({
-            data: { email: 'candidate-volun-api-test@example.com', name: 'Candidate', household: { create: { name: "Test HH" } } }
+            data: { email: 'candidate-volun-api-test@example.com', name: 'Candidate', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         candidateId = candidate.id;
 
         const existingVol = await fixtureClient.person.create({
-            data: { email: 'existing-volun-api-test@example.com', name: 'Existing Volunteer', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'existing-volun-api-test@example.com', name: 'Existing Volunteer', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         existingVolunteerId = existingVol.id;
 
         const youthVol = await fixtureClient.person.create({
-            data: { email: 'youth-volun-api-test@example.com', name: 'Youth Volunteer', dateOfBirth: new Date('2014-01-01'), household: { create: { name: "Test HH" } } }
+            data: { email: 'youth-volun-api-test@example.com', name: 'Youth Volunteer', dateOfBirth: new Date('2014-01-01'), householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         youthVolunteerId = youthVol.id;
 
         const treasurer = await fixtureClient.person.create({
-            data: { email: 'treasurer-volun-api-test@example.com', name: 'Treasurer', household: { create: { name: "Test HH" } } }
+            data: { email: 'treasurer-volun-api-test@example.com', name: 'Treasurer', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         treasurerId = treasurer.id;
 
@@ -137,7 +138,7 @@ describe('Program Volunteers API Integration Tests', () => {
             });
             
             await prisma.person.deleteMany({
-                where: { id: { in: existingUserIds } }
+                where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
             });
         }
     });

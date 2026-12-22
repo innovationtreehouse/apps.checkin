@@ -49,17 +49,17 @@ describe('Cron Nightly API Integration Tests', () => {
 
         // Setup Users
         const board = await fixtureClient.person.create({
-            data: { email: 'board-nightly@example.com', name: 'Board Member', isBoardMember: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'board-nightly@example.com', name: 'Board Member', isBoardMember: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         boardMemberId = board.id;
 
         const isKeyholder = await fixtureClient.person.create({
-            data: { email: 'keyholder-nightly@example.com', name: 'Forgetful Keyholder', isKeyholder: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'keyholder-nightly@example.com', name: 'Forgetful Keyholder', isKeyholder: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         keyholderId = isKeyholder.id;
 
         const normalUser = await fixtureClient.person.create({
-            data: { email: 'user-nightly@example.com', name: 'Normal User', household: { create: { name: "Test HH" } } }
+            data: { email: 'user-nightly@example.com', name: 'Normal User', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         normalUserId = normalUser.id;
 
@@ -241,7 +241,7 @@ describe('Cron Nightly API Integration Tests', () => {
             // An extra plain participant (no program enrollment -> simple close path)
             // so we have two GOOD visits whose `departedAt` we can assert by id.
             const extra = await fixtureClient.person.create({
-                data: { email: 'extra-nightly@example.com', name: 'Extra User', household: { create: { name: "Test HH" } } }
+                data: { email: 'extra-nightly@example.com', name: 'Extra User', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
             });
 
             const badVisit = await prisma.visit.create({
@@ -378,7 +378,7 @@ describe('Cron Nightly API Integration Tests', () => {
             mockBadVisitIds.clear();
 
             const otherKeyholder = await fixtureClient.person.create({
-                data: { email: 'keyholder2-nightly@example.com', name: 'Departed Keyholder', isKeyholder: true, household: { create: { name: "Test HH" } } }
+                data: { email: 'keyholder2-nightly@example.com', name: 'Departed Keyholder', isKeyholder: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
             });
             const arrivedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
             await prisma.visit.create({ data: { personId: keyholderId, arrivedAt } });
@@ -429,6 +429,7 @@ describe('Cron Nightly API Integration Tests', () => {
                     email: 'agedout-kept-nightly@example.com',
                     name: 'Aged Out Kept',
                     dateOfBirth: dob,
+                    isHouseholdLead: true,
                     household: { create: { name: 'Test HH' } }
                 }
             });
@@ -468,7 +469,7 @@ describe('Cron Nightly API Integration Tests', () => {
             const dob = new Date(Date.UTC(1990, 3, 17));
             const agedOut = await Promise.all(['agedout-nightly@example.com', 'agedout2-nightly@example.com'].map((email) =>
                 fixtureClient.person.create({
-                    data: { email, name: 'Aged Out', dateOfBirth: dob, household: { create: { name: 'Test HH' } } }
+                    data: { email, name: 'Aged Out', dateOfBirth: dob, isHouseholdLead: true, household: { create: { name: 'Test HH' } } }
                 })
             ));
 

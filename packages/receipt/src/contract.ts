@@ -25,6 +25,8 @@ export interface ReceiptPrincipal {
   isBoardMember?: boolean;
   /** Holds finance, operations or the board, and so may add a non-member as reimbursee. */
   addsPeople?: boolean;
+  /** May not submit receipts, so the uploader's screens are closed to them and they confirm their own uploads as the person reimbursed. */
+  cannotSubmit?: boolean;
 }
 
 export interface ReceiptAuth {

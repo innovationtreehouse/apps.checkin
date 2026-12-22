@@ -32,7 +32,7 @@ async function make(r: Made): Promise<string> {
       mimeType: "text/plain",
       uploadedAt: r.uploadedAt,
       intakeSource: r.intakeSource ?? "upload",
-      details: { create: { orgId, state, stage: state, retailer: r.retailer, receiptDate: r.receiptDate, receiptTotalCents: r.cents } },
+      details: { create: { orgId, stage: state, retailer: r.retailer, receiptDate: r.receiptDate, receiptTotalCents: r.cents } },
     },
   });
   return id;

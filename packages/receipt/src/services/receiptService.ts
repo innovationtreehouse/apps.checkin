@@ -847,6 +847,16 @@ async function inReviewFor(personId: number): Promise<Prisma.ReceiptWhereInput> 
   return { orgId, needsReimbursement: true, reimburseePersonId: { in: ids }, uploadedByUserId: { notIn: ids }, details: { stage: "submitter_review" } };
 }
 
+/**
+ * Reimbursements in submitter review that this person both uploaded and is reimbursed for, less any
+ * whose missing details would refuse the confirmation.
+ */
+async function ownUploadsInReview(personId: number): Promise<Array<ReceiptRow & { reimburseePersonId: number }>> {
+  const [orgId, ids] = await Promise.all([getOrgId(), ports().personIds.storedIdsOf(personId)]);
+  const rows = await receiptRepo.list({ orgId, needsReimbursement: true, reimburseePersonId: { in: ids }, uploadedByUserId: { in: ids }, details: { stage: "submitter_review" } });
+  return rows.filter((r): r is typeof r & { reimburseePersonId: number } => r.reimburseePersonId !== null && missingDetails(r).length === 0);
+}
+
 /** What waits on expense for this person's confirmation, with the fields finance changed. */
 async function sentFor(personId: number): Promise<Map<string, string[]>> {
   const awaited = await awaitedConfirmations(await ports().personIds.storedIdsOf(personId));
@@ -1448,15 +1458,18 @@ export const receiptService = {
 
   /**
    * Reimbursements waiting for the caller's confirmation: as the person reimbursed, and, for a
-   * Board member, those whose reimbursee has no account and that the caller is no party to.
+   * Board member, those whose reimbursee has no account and that the caller is no party to. The
+   * caller's own uploads are among them only when they cannot submit receipts; a submitter
+   * confirms those on the receipt.
    */
   async listConfirmations() {
     const actor = await requireActor();
-    const mine = await awaitingConfirmation(actor.id);
+    const [mine, ownUploads] = await Promise.all([awaitingConfirmation(actor.id), actor.cannotSubmit ? ownUploadsInReview(actor.id) : []]);
     const orgId = await getOrgId();
     const sent = await receiptRepo.list({ orgId, id: { in: [...mine.sent.keys()] } });
     const views = [
       ...mine.inReview.filter(reimburseeConfirms).map((r) => confirmationView(r, false, [])),
+      ...ownUploads.map((r) => confirmationView(r, false, [])),
       ...sent.map((r) => confirmationView({ ...r, reimburseePersonId: actor.id }, false, mine.sent.get(r.id) ?? [])),
     ];
     const onBehalf = await onBehalfConfirmations(actor);
@@ -1858,15 +1871,16 @@ export const receiptService = {
   /**
    * How many reimbursements wait for this person's confirmation, for the host's nav pill: as the
    * person reimbursed, and, for a Board member, those only the Board can confirm, for a reimbursee
-   * with no account.
+   * with no account. `cannotSubmit` adds their own uploads, as `listConfirmations` does.
    */
-  async countToConfirm(personId: number, isBoardMember = false): Promise<number> {
-    const [inReview, sent, onBehalf] = await Promise.all([
+  async countToConfirm(personId: number, isBoardMember = false, cannotSubmit = false): Promise<number> {
+    const [inReview, ownUploads, sent, onBehalf] = await Promise.all([
       inReviewFor(personId).then((where) => receiptRepo.count(where)),
+      cannotSubmit ? ownUploadsInReview(personId) : [],
       sentFor(personId),
       onBehalfConfirmations({ id: personId, name: null, firstName: "", lastName: "", isAdult: true, isBoardMember }),
     ]);
-    return inReview + sent.size + onBehalf.rows.length;
+    return inReview + ownUploads.length + sent.size + onBehalf.rows.length;
   },
 
   async listAuditLogs(id: string) {

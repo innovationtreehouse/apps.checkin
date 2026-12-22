@@ -1,7 +1,7 @@
 import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import type { Prisma } from "../generated/prisma/client";
 import type { Db, SealedData } from "../db";
-import type { NewExpenseAuditLog } from "../db/schema";
+import type { ExpenseState, NewExpenseAuditLog } from "../db/schema";
 
 const EXPENSE_SUMMARY_SELECT = {
   id: true,
@@ -14,7 +14,7 @@ const EXPENSE_SUMMARY_SELECT = {
   discountCents: true,
   receiptTotalCents: true,
   receiptDate: true,
-  state: true,
+  stage: true,
   submittedAt: true,
   needsReimbursement: true,
 } as const;
@@ -36,18 +36,18 @@ export function createExpenseRepository(db: Db) {
     listExpenseStates: (orgId: string) =>
       db.expense.findMany({
         where: { orgId },
-        select: { id: true, state: true },
+        select: { id: true, stage: true },
       }),
 
-    listExpenseIdsByOrgAndState: (orgId: string, state: string) =>
+    listExpenseIdsByOrgAndState: (orgId: string, stage: ExpenseState) =>
       db.expense.findMany({
-        where: { orgId, state },
+        where: { orgId, stage },
         select: { id: true },
       }),
 
     listOwnerApprovalExpenseIds: (orgId: string) =>
       db.expense.findMany({
-        where: { orgId, state: "owner_approval" },
+        where: { orgId, stage: "owner_approval" },
         select: { id: true },
       }),
 

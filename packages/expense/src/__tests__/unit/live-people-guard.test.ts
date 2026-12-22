@@ -11,13 +11,12 @@ const RESOLVED_FILES = new Set(["lib/livePeople.ts", "lib/signoff-facts.ts", "li
 
 /** Each line is reviewed: it hands the id to the resolver, or cannot clear anyone by reading it stored. */
 const REVIEWED = [
-  // Passed to withLiveParties on the next lines.
+  // Passed to withLiveParties on the next lines, or through sentExpenses.
   "lib/outcome-notices.ts: select: { submitterId: true, reimburseePersonId: true, vendorName: true, receiptDate: true },",
   "routes/expenses.ts: submitterId: true,",
   // Passed to the resolver on the same line.
   "services/reimburseeVendorService.ts: const personId = await liveIdOf(expense.reimburseePersonId);",
   "services/reimburseeVendorService.ts: const personId = await liveIdOf(expense.reimburseePersonId);",
-  'services/reimburseeVendorService.ts: if (await sameHousehold(await liveIdOf(holder.reimburseePersonId), actor.userId)) await refuse("That QuickBooks Vendor is linked to you or your household");',
   // The Vendor lookups resolve inside reimburseeVendorLink.
   "lib/expense-qb-poster.ts: expense.needsReimbursement && expense.reimburseePersonId !== null",
   "lib/expense-qb-poster.ts: ? await reimburseeVendorLink(client, orgId, expense.reimburseePersonId)",
@@ -46,7 +45,7 @@ const REVIEWED = [
   "services/submitterSeatService.ts: return expenses.map((e) => ({ receiptId: e.id, reimburseePersonId: e.reimburseePersonId!, changedFields: latest.get(e.id) ?? [] }));",
   // Handed to signoffFactsForExpenses, which resolves them; reimburseeUnknown reads only whether one is set.
   // A prefilter that only excludes; the resolved facts decide on what stays.
-  'services/badgeCounts.ts: where: { orgId: await getOrgId(), state: "qb_pending", backfill: false, submitterId: { not: me } },',
+  'services/badgeCounts.ts: where: { orgId: await getOrgId(), stage: "qb_pending", backfill: false, submitterId: { not: me } },',
   // Skips redoing one's own approval; a merged approver's line falls through to approveLocked, which refuses it.
   'services/approvalService.ts: const todo = approvals.filter((a) => a.status !== LineItemOwnerApprovalStatus.approved || a.decidedByUserId !== actor.userId);',
   // A system approval names nobody; a null approver is null whoever was merged.

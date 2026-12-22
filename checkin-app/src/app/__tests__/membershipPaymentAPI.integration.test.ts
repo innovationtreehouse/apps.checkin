@@ -130,7 +130,7 @@ describe('Membership payment API', () => {
         volProc = (await makeProc('Vol', true)).processId;
         certProc = (await makeProc('Cert', false)).processId;
         // Only a Board member certifies a payment (certifyPaymentPlan reads the DB flag).
-        boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board ${TAG}` } } } })).id;
+        boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board ${TAG}` } } } })).id;
 
         // A household awaiting payment with both a lead and a non-lead member, for
         // the GET /api/membership/payment lead gate below.

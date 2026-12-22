@@ -36,7 +36,7 @@ describe('GET /api/cron/nightly lock', () => {
 
     beforeAll(async () => {
         const p = await fixtureClient.person.create({
-            data: { name: 'Racer', email: `racer-${TAG}@example.com`, household: { create: { name: 'HH' } } },
+            data: { name: 'Racer', email: `racer-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'HH' } } },
         });
         personId = p.id;
         householdId = p.householdId;

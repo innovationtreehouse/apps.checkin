@@ -8,6 +8,7 @@ import { api, useLoad } from '@/lib/api';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { isValidEmail } from '@/lib/emergencyContacts/identity';
 import { isValidPhone, PHONE_ERROR } from '@/lib/phone';
+import type { OwedAge } from '@/lib/authClaims';
 import EmergencyContactNotice from '@/components/ui/EmergencyContactNotice';
 import {
   Alert,
@@ -77,7 +78,16 @@ export function needsAgeStep(user: { ageStepPending?: boolean; denied?: boolean;
   return user?.ageStepPending === true && !user.denied && !user.householdJoinPending;
 }
 
-function AgeStep() {
+/** The first age a lead must give for their household before any page, or null. A denied lead, or one yet to join, owes none. */
+export function nextOwedAge(user: { agesToCome?: OwedAge[]; denied?: boolean; householdJoinPending?: boolean } | undefined): OwedAge | null {
+  return user && !user.denied && !user.householdJoinPending ? user.agesToCome?.[0] ?? null : null;
+}
+
+/** Asks for the signed-in person's own missing age or, given `owed`, for the exact age of someone in the household they lead. */
+function AgeStep({ owed, isSelf = true }: { owed?: OwedAge; isSelf?: boolean }) {
+  const over25Label = isSelf ? 'I am over 25' : `${owed?.name} is over 25`;
+  // Someone recorded as a child is not over 25, so only a date of birth answers for them.
+  const offersOver25 = owed?.ageToCome !== 'CHILD';
   const [dob, setDob] = useState('');
   const [over25, setOver25] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,13 +96,16 @@ function AgeStep() {
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!over25 && !dob) {
-      setError('Enter your date of birth, or tick "I am over 25".');
+      setError(`Enter ${isSelf ? 'your' : 'their'} date of birth${offersOver25 ? `, or tick "${over25Label}"` : ''}.`);
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      await api('/api/profile', { method: 'PATCH', body: JSON.stringify({ dob: over25 ? null : dob, over25 }) });
+      const age = { dob: over25 ? null : dob, over25 };
+      await (owed
+        ? api('/api/household/member', { method: 'PATCH', body: JSON.stringify({ personId: owed.id, ...age }) })
+        : api('/api/profile', { method: 'PATCH', body: JSON.stringify(age) }));
       window.location.reload();
     } catch (err) {
       setError(errorMessage(err));
@@ -105,13 +118,15 @@ function AgeStep() {
       <Paper withBorder p="lg" maw={520} mx="auto">
         <form onSubmit={save}>
           <Stack>
-            <Title order={3}>Your date of birth</Title>
-            <Text>We need your age on file before you carry on.</Text>
-            <Checkbox
-              label="I am over 25"
-              checked={over25}
-              onChange={(e) => { setOver25(e.currentTarget.checked); setError(null); }}
-            />
+            <Title order={3}>{isSelf ? 'Your date of birth' : `Date of birth for ${owed?.name}`}</Title>
+            <Text>We need {isSelf ? 'your' : 'their'} age on file before you carry on.</Text>
+            {offersOver25 && (
+              <Checkbox
+                label={over25Label}
+                checked={over25}
+                onChange={(e) => { setOver25(e.currentTarget.checked); setError(null); }}
+              />
+            )}
             {!over25 && (
               <TextInput
                 type="date"
@@ -233,6 +248,8 @@ export default function OnboardingGate({ children }: { children: React.ReactNode
 
   if (joinPending) return <HouseholdQuestion />;
   if (needsAgeStep(session?.user)) return <AgeStep />;
+  const owed = nextOwedAge(session?.user);
+  if (owed) return <AgeStep key={owed.id} owed={owed} isSelf={owed.id === session?.user?.id} />;
 
   const isBlocked = !loading && (needsPhone || needsEmergencyContact);
 

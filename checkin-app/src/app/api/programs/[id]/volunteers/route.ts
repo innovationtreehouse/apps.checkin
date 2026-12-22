@@ -198,7 +198,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             if (refused) return refused;
             const person = await prisma.person.findUnique({
                 where: { id: personId },
-                select: { dateOfBirth: true, isDeclaredAdult: true }
+                select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }
             });
             if (!person || !isKnownAdult(person, today)) {
                 return apiError("A core volunteer must be an adult.", 400);

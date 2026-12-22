@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useDisclosure } from '@mantine/hooks';
 import { errorMessage, HttpError, invalidateLoads, showError, showSuccess } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
-import { checkProgramAge } from '@/lib/programAge';
+import { type AgeFacts, checkProgramAge } from '@/lib/programAge';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { aggregateEnrollOutcomes, buildShopifyCheckoutUrl, findRepeatPayments, type EnrollOutcome, type RepeatPayment } from './enroll';
 import { checkoutVariantId } from '@/lib/programs/variants';
@@ -48,13 +48,15 @@ export type ProgramDetail = {
   viewerMemberPricingEligible?: boolean;
   // False while no lead of the viewer's household is a known adult: nobody in it enrolls.
   viewerHasAdultLead?: boolean;
+  // The viewer's household members whose place cost nothing at the member price, for an adult lead to give up.
+  viewerZeroPricePlaces?: number[];
   // The one date every reservation on this run must be confirmed by.
   confirmationDeadline?: string | null;
   // Server-computed for a session caller: the viewer is one of the program's administrators.
   viewerAdministers?: boolean;
 };
 
-type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean; isHouseholdLead?: boolean };
+type HouseholdMember = { id: number; name: string | null; dateOfBirth: string | null; isDeclaredAdult?: boolean; ageToCome?: AgeFacts['ageToCome']; isHouseholdLead?: boolean };
 type HouseholdAnswer = { household: { householdMembers?: HouseholdMember[] } | null };
 type CheckoutPlan = { enrolledIds: number[]; variantId: string; storeDomain: string | undefined; mockPay: boolean };
 /** Who was refused and why, and the checkout for the rest (null when nobody was accepted). */
@@ -130,7 +132,7 @@ export function useProgramEnrollment(id: string) {
     if (member.id !== viewer?.id && !viewerIsLead) return { reason: 'lead', label: 'A household lead must enroll them' };
     // Same eligibility rule as the enroll route: a declared over-25 adult clears
     // a youth minimum like "16 and up" without a DOB on file.
-    const check = checkProgramAge(member, { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt ?? today() });
+    const check = checkProgramAge({ ...member, ageToCome: member.ageToCome }, { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt ?? today() });
     if (!check.ok) return { reason: check.reason, label: check.label };
     // An unverifiable age keeps the 'dob' reason so the row still routes into the
     // intake panel, where a DOB or "over 25" can be set.
@@ -360,9 +362,13 @@ export function useProgramEnrollment(id: string) {
           (personId) => householdMembers.find((m) => m.id === personId)?.name,
         );
         alreadyActive = repeats.map((r) => r.personId);
-        // A place that costs nothing is never paid for again.
-        if (repeats.length > 0 && !memberPlaceFree) {
-          setRepeatPayments(repeats);
+        // A place that costs nothing is never paid for again, even once the price has changed.
+        const free = (fresh ?? program)?.viewerZeroPricePlaces ?? [];
+        const paid = repeats.filter((r) => !free.includes(r.personId));
+        if (paid.length > 0 && !memberPlaceFree) {
+          setRepeatPayments(paid);
+          // "Pay again" checks out everyone still selected.
+          setSelectedParticipantIds((ids) => ids.filter((personId) => !free.includes(personId)));
           return; // the warning modal re-enters with confirmedRepeat
         }
       }

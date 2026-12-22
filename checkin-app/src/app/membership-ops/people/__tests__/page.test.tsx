@@ -405,6 +405,24 @@ describe("AdminParticipantsIndex", () => {
             expect(await screen.findByText("Assign Household to Ada Lovelace")).toBeInTheDocument();
         }, 15000);
 
+        it("sends an adult whose exact age is to come, and offers no child choice", async () => {
+            const fetchMock = mockFetchJson({
+                "/api/people/search": { people: [] },
+                "/api/membership-ops/contacts": { participant: { id: 50, name: "Ada", email: "ada@example.com", phone: null, household: { id: 77, name: "Ada", householdMembers: [] } } },
+            });
+            renderWithProviders(<AdminParticipantsIndex />);
+            fireEvent.click(await screen.findByRole("button", { name: "+ Add contact" }));
+            fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "Ada" } });
+            fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "ada@example.com" } });
+            expect(screen.queryByLabelText(/^Child/)).not.toBeInTheDocument();
+            fireEvent.click(screen.getByLabelText("Adult, exact age to come"));
+            expect(screen.queryByLabelText("Date of birth")).not.toBeInTheDocument();
+            fireEvent.click(screen.getByRole("button", { name: "Add" }));
+            await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/membership-ops/contacts", expect.objectContaining({
+                body: JSON.stringify({ name: "Ada", email: "ada@example.com", dob: null, over25: false, ageToCome: "ADULT" }),
+            })));
+        });
+
         it("shows the endpoint's owner-named message inline on the email field for a 409 duplicate", async () => {
             const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
                 const url = typeof input === "string" ? input : input.toString();

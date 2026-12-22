@@ -890,18 +890,21 @@ defineRoute({
 // lastBackgroundCheck, so no ':internal'. A later widening has to show up here.
 //
 // ProgramParticipant and ProgramVolunteer ride along to mark which of these people
-// have a place in a program or volunteer on one. Row EXISTENCE is the sensitive
-// part of both edges, so admission is the real boundary, and this view is
-// board/sysadmin only. The route selects only each edge's program.
+// have a place in a program or volunteer on one; ProgramAdministrator and
+// ProgramInstance, who administers a program or leads one of its runs. Row
+// EXISTENCE is the sensitive part of every edge, so admission is the real
+// boundary, and this view is board/sysadmin only. The route selects only each
+// edge's program.
 defineRoute({
     endpoint: 'GET /api/membership-audit/turning-18',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
     envelope: null,
     // Bag: { Person } with household (Household), programParticipants
     // (ProgramParticipant → program Program), programVolunteers
-    // (ProgramVolunteer → program Program) and programsLed (Program), plus
-    // { BoardSettings }.
-    returns: ['Person', 'Household', 'ProgramParticipant', 'ProgramVolunteer', 'Program', 'BoardSettings'],
+    // (ProgramVolunteer → program Program), programsLed (Program),
+    // programsAdministered (ProgramAdministrator → program Program) and
+    // instancesLed (ProgramInstance → program Program), plus { BoardSettings }.
+    returns: ['Person', 'Household', 'ProgramParticipant', 'ProgramVolunteer', 'ProgramAdministrator', 'ProgramInstance', 'Program', 'BoardSettings'],
     orderedView: [
         ['isSysadmin',    ['everyones:personal', 'member', 'public']],
         ['isBoardMember', ['everyones:personal', 'member', 'public']],
@@ -1113,7 +1116,7 @@ defineRoute({
     ],
 });
 
-// Facility visit log (latest 50, all people) — admin surface. Nested person carries email
+// Facility visit log (50 at a time, all people) — admin surface. Nested person carries email
 // (pii) + role flags; the admin everyones band covers them, and the near-raw
 // response makes the declared view exact.
 defineRoute({
@@ -1127,6 +1130,20 @@ defineRoute({
     orderedView: [
         ['isSysadmin',    ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
         ['isBoardMember', ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
+    ],
+});
+
+// How many visits match the visit log's search, dates and view, for its pager.
+// Admits the log's own readers: a count under a name search says how often that
+// person came.
+defineRoute({
+    endpoint: 'GET /api/facility/visits/count',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: null,
+    returns: ['VisitCount'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:internal']],
+        ['isBoardMember', ['everyones:internal']],
     ],
 });
 
@@ -1476,6 +1493,19 @@ defineRoute({
     ],
 });
 
+// The org registry row's name, which the donor letter states while no name is
+// set on Settings → Email.
+defineRoute({
+    endpoint: 'GET /api/settings/email/org-name',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: 'org',
+    returns: ['Org'],
+    orderedView: [
+        ['isSysadmin',    ['public']],
+        ['isBoardMember', ['public']],
+    ],
+});
+
 // Membership settings singleton (dues, year boundary, Shopify variant ids —
 // internal tier) and the per-year variant rows — admin surface, full rows.
 defineRoute({
@@ -1618,16 +1648,21 @@ defineRoute({
 });
 
 // Membership audit: households with no valid emergency contact, with the
-// phone and email of the leads the board chases. Sysadmin and board.
+// phone and email of the leads the board chases (`pii`), and why each contact
+// on file isn't valid: its name and missing phone are `personal`, the household
+// member it matches `internal`. Sysadmin and board.
+const MISSING_CONTACT_TOKENS = ['everyones:pii', 'everyones:personal', 'everyones:internal', 'public'] as const;
+
 defineRoute({
     endpoint: 'GET /api/membership-audit/households-missing-contact',
     authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
     envelope: 'households',
-    // Bag: { MissingContactHousehold } with leads (HouseholdContactPerson).
-    returns: ['MissingContactHousehold', 'HouseholdContactPerson'],
+    // Bag: { MissingContactHousehold } with leads (HouseholdContactPerson) and
+    // contacts (MissingContactReason).
+    returns: ['MissingContactHousehold', 'HouseholdContactPerson', 'MissingContactReason'],
     orderedView: [
-        ['isSysadmin',    ['everyones:pii', 'public']],
-        ['isBoardMember', ['everyones:pii', 'public']],
+        ['isSysadmin',    MISSING_CONTACT_TOKENS],
+        ['isBoardMember', MISSING_CONTACT_TOKENS],
     ],
 });
 

@@ -65,7 +65,7 @@ export const GET = handler(
                             select: {
                                 id: true, name: true, email: true, isHouseholdLead: true, lastBackgroundCheck: true,
                                 // The Edit Info modal offers "Make lead" only to a known adult (isKnownAdult).
-                                dateOfBirth: true, isDeclaredAdult: true,
+                                dateOfBirth: true, isDeclaredAdult: true, ageToCome: true,
                                 // Program enrollments for the household detail view. Extra field the
                                 // Edit Info modal (same endpoint) simply ignores.
                                 programParticipants: {

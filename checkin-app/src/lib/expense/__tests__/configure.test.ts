@@ -258,8 +258,10 @@ describe("expense posting binding", () => {
     return configureExpense.mock.calls.at(-1)![0].quickbooks;
   }
 
+  /** QuickBooks holding account 41 of the given type; with no type, it holds no such account. */
   function clientWith(env: string, accountType: string | undefined) {
-    return { env, accounts: jest.fn(async () => [{ Id: "41", Name: "Card", FullyQualifiedName: "Card", AccountType: accountType }]) };
+    const account = accountType && { Id: "41", Name: "Card", FullyQualifiedName: "Card", AccountType: accountType };
+    return { env, accounts: jest.fn(), accountById: jest.fn(async (id: string) => (account && id === account.Id ? account : null)) };
   }
 
   beforeEach(() => booksMapAccounts.mockResolvedValue({ EXPENSE_PAYMENT: "41" }));
@@ -282,6 +284,23 @@ describe("expense posting binding", () => {
   it("takes prod from the client's own environment, not a separate flag", async () => {
     getQuickBooks.mockResolvedValue(clientWith("production", "Bank"));
     await expect((await ports()).posting()).resolves.toMatchObject({ prod: true });
+  });
+
+  it("checks the account's type for each expense with one single-account read, never the whole list", async () => {
+    const client = clientWith("sandbox", "Bank");
+    getQuickBooks.mockResolvedValue(client);
+    const { posting } = await ports();
+    for (let i = 0; i < 3; i++) await expect(posting()).resolves.not.toBeNull();
+    expect(client.accountById.mock.calls).toEqual([["41"], ["41"], ["41"]]);
+    expect(client.accounts).not.toHaveBeenCalled();
+  });
+
+  it("takes a changed payment account, and its type, on the next read", async () => {
+    getQuickBooks.mockResolvedValue(clientWith("sandbox", "Bank"));
+    const { posting } = await ports();
+    await expect(posting()).resolves.toMatchObject({ paymentAccountId: "41" });
+    booksMapAccounts.mockResolvedValue({ EXPENSE_PAYMENT: "42" });
+    await expect(posting()).resolves.toBeNull();
   });
 
   it("is unbound while the books map has no payment account", async () => {

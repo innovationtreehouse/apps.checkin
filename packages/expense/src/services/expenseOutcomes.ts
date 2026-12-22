@@ -45,13 +45,13 @@ export const expenseOutcomes: ExpenseOutcomes = {
       where: { orgId: await getOrgId(), id: { in: ids } },
       select: {
         id: true,
-        state: true,
+        stage: true,
         backfill: true,
         needsReimbursement: true,
         approvals: { select: { status: true, notes: true }, orderBy: { id: "asc" } },
         _count: { select: { lineItems: { where: { signoffs: { none: { seat: "SUBMITTER" } } } } } },
       },
     });
-    return new Map(expenses.map((e) => [e.id, expenseOutcomeOf({ ...e, unconfirmedLines: e._count.lineItems })]));
+    return new Map(expenses.map((e) => [e.id, expenseOutcomeOf({ ...e, state: e.stage, unconfirmedLines: e._count.lineItems })]));
   },
 };

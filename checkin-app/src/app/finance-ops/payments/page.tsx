@@ -16,6 +16,13 @@ import { PaymentProblemsTable } from './PaymentProblemsTable';
 import { PaymentsSyncHeader } from './PaymentsSyncHeader';
 import { ResolveProblemModal } from './ResolveProblemModal';
 
+const DONE_MESSAGES = {
+  claim: "Claimed. It stays on this list until it's marked as handled.",
+  unclaim: 'Unclaimed. Anyone on the Board can claim it.',
+  resolve: 'Marked as handled and removed from this list.',
+  dispute_won: 'Dispute recorded as won.',
+} as const;
+
 // Mirrors POST /api/finance-ops/payments/reconcile.
 type ReconcileRun = { configured: boolean; ordersScanned: number; reversalsRaised: number; failed: number };
 
@@ -123,13 +130,13 @@ export default function PaymentProblemsPage() {
     }
   }, [ready, fetchRows, fetchSyncStatus]);
 
-  const patch = async (id: number, action: 'acknowledge' | 'resolve' | 'dispute_won', noteText?: string) => {
+  const patch = async (id: number, action: keyof typeof DONE_MESSAGES, noteText?: string) => {
     setBusyId(id);
     try {
       await api(`/api/finance-ops/payments/${id}`, { method: 'PATCH', body: JSON.stringify({ action, note: noteText }) });
       await fetchRows();
       notifyNavRefresh();
-      showSuccess(action === 'acknowledge' ? 'Payment problem acknowledged.' : action === 'dispute_won' ? 'Dispute recorded as won.' : 'Payment problem resolved.');
+      showSuccess(DONE_MESSAGES[action]);
     } catch (e) {
       showError(errorMessage(e));
       if (e instanceof HttpError && e.status === 409) fetchRows();
@@ -277,7 +284,7 @@ export default function PaymentProblemsPage() {
         <PaymentProblemsTable
           rows={rows}
           busyId={busyId}
-          actions={isBoard ? { onAcknowledge: (id) => patch(id, 'acknowledge'), onResolve: (row) => handleResolve(row), onDisputeWon: (row) => handleResolve(row, true) } : null}
+          actions={isBoard ? { onClaim: (id) => patch(id, 'claim'), onUnclaim: (id) => patch(id, 'unclaim'), onResolve: (row) => handleResolve(row), onDisputeWon: (row) => handleResolve(row, true) } : null}
         />
       )}
 

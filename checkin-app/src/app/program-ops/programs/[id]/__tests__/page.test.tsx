@@ -1137,6 +1137,24 @@ describe("a load that lands while the Board is editing", () => {
     await waitFor(() => expect(patchBody(fetchMock)).toEqual(expect.objectContaining({ offSaleAt: "2026-01-03" })));
   });
 
+  it("saves the full price Sync to Shopify filled in while the form had unsaved edits", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const stuck = { ...programData, orgMemberOnly: true, orgMemberPriceCents: 5000, nonOrgMemberPriceCents: null, shopifyVariantId: null };
+    let synced = false;
+    const fetchMock = routedFetch([
+      { url: "/api/programs/1/sync-shopify", method: "POST", result: () => { synced = true; return { ok: true, body: {} }; } },
+      { url: "/api/programs/1", method: "PATCH", result: { ok: true, body: {} } },
+      { url: "/api/programs/1", method: "GET", result: () => ({ ok: true, body: synced ? { ...stuck, nonOrgMemberPriceCents: 5000, shopifyVariantId: "v1" } : stuck }) },
+    ]);
+    renderPage();
+    fireEvent.change(await screen.findByLabelText("Off-Sale Date"), { target: { value: "2026-01-03" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sync to Shopify" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Sync to Shopify" })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
+    await waitFor(() => expect(patchBody(fetchMock)).toEqual(expect.objectContaining({ offSaleAt: "2026-01-03", orgMemberPrice: "50", nonOrgMemberPrice: "50" })));
+  });
+
   it("keeps typed Shopify identifiers when a re-read with changed data answers after them", async () => {
     setSession({ id: 1, isBoardMember: true });
     let reads = 0;

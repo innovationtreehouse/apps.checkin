@@ -5,11 +5,11 @@ const at = (hhmm: string) => new Date(`2026-11-08T${hhmm}:00Z`);
 const settings = { orgMembershipYearBoundary: new Date("2026-08-01T00:00:00Z"), bgRecheckMonths: 24 };
 
 const clearedAdult = (householdId: number) => ({
-    householdId, dateOfBirth: null, isDeclaredAdult: true, lastBackgroundCheck: new Date("2026-01-01T00:00:00Z"),
+    householdId, dateOfBirth: null, isDeclaredAdult: true, ageToCome: null, lastBackgroundCheck: new Date("2026-01-01T00:00:00Z"),
     household: { orgMembership: { status: "ACTIVE" as const } },
 });
 const youth = (householdId: number) => ({
-    householdId, dateOfBirth: new Date("2014-05-01T00:00:00Z"), isDeclaredAdult: false, lastBackgroundCheck: null,
+    householdId, dateOfBirth: new Date("2014-05-01T00:00:00Z"), isDeclaredAdult: false, ageToCome: null, lastBackgroundCheck: null,
     household: { orgMembership: { status: "ACTIVE" as const } },
 });
 

@@ -38,7 +38,7 @@ function patch(body: Record<string, unknown>) {
 async function person(fields: { lastBackgroundCheck?: Date | null; dateOfBirth?: Date } = {}) {
     seq += 1;
     return fixtureClient.person.create({
-        data: { email: `p${seq}-${TAG}@example.com`, name: `Grantee ${seq}`, dateOfBirth: fields.dateOfBirth ?? new Date('1985-04-01'), lastBackgroundCheck: fields.lastBackgroundCheck ?? null, household: { create: { name: `${TAG} HH ${seq}` } } },
+        data: { email: `p${seq}-${TAG}@example.com`, name: `Grantee ${seq}`, dateOfBirth: fields.dateOfBirth ?? new Date('1985-04-01'), lastBackgroundCheck: fields.lastBackgroundCheck ?? null, isHouseholdLead: true, household: { create: { name: `${TAG} HH ${seq}` } } },
     });
 }
 

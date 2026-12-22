@@ -970,6 +970,43 @@ describe("ProgramEnrollmentPage", () => {
             expect(checkouts()).toEqual([]);
         });
 
+        it("never calls a $0 place paid once the price has changed, and pays again only for the paid child", async () => {
+            const row = (personId: number) => ({ personId, status: "ACTIVE" });
+            let reads = 0;
+            const checkouts = claims(() => freeToMembers({
+                orgMemberPriceCents: 4000,
+                ...(reads++ > 0 && { participants: [row(101), row(102)], viewerZeroPricePlaces: [101] }),
+            }), { 101: 409, 102: 409 });
+            await enrollAs("Pay on Shopify", "Kid One", "Too Young");
+            expect(await screen.findByText("Too Young is already paid.")).toBeInTheDocument();
+            expect(screen.queryByText("Kid One is already paid.")).not.toBeInTheDocument();
+            fireEvent.click(screen.getByRole("button", { name: "Pay again anyway" }));
+            expect(await screen.findByText("Redirecting to Shopify for secure payment...")).toBeInTheDocument();
+            expect(checkouts()).toEqual([[102]]);
+        });
+
+        it.each([
+            ["Never took part: remove", "remove"],
+            ["Withdrew: keep history", "withdraw"],
+        ])("lets a lead give up a $0 place: %s", async (button, mode) => {
+            const person = (name: string) => ({ name, householdId: 7 });
+            claims(freeToMembers({
+                participants: [
+                    { personId: 101, status: "ACTIVE", person: person("Kid One") },
+                    { personId: 102, status: "ACTIVE", person: person("Too Young") },
+                ],
+                viewerZeroPricePlaces: [101],
+            }), {});
+            setSession({ id: 100, ageBand: 'adult', householdId: 7 });
+            renderPage();
+            fireEvent.click(await screen.findByRole("button", { name: "Give up Kid One's place" }));
+            expect(screen.queryByRole("button", { name: "Give up Too Young's place" })).not.toBeInTheDocument();
+            fireEvent.click(await screen.findByRole("button", { name: button }));
+            await successShown("Kid One's place is given up.");
+            const sent = (global.fetch as jest.Mock).mock.calls.filter(([, init]) => init?.method === "DELETE");
+            expect(sent.map(([url, init]) => [String(url), JSON.parse(init.body)])).toEqual([["/api/programs/10/participants", { personId: 101, mode }]]);
+        });
+
         it("still sends a household without the member price to checkout", async () => {
             const checkouts = claims(freeToMembers({ viewerMemberPricingEligible: false }), { 101: "PENDING" });
             await enrollAs("Pay on Shopify", "Kid One");

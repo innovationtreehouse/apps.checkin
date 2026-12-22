@@ -105,7 +105,7 @@ _Extraction adds (2026-07-22):_
 
 ### A8. Tool certifier  [bucket Tools]  — validated V4
 1. ✅ Certifier status (`ToolStatus.level = MAY_CERTIFY_OTHERS`; cert reads public-by-design)
-2. ✅ Grant/change tool level — a level below certifier is set only by a certifier on that tool, whatever other roles the caller holds; ladder ceiling enforced (a tool-certifier may NOT mint `MAY_CERTIFY_OTHERS`; only board/sysadmin can; only the Board changes a certifier's level); audit row on every upsert
+2. ✅ Grant/change tool level — a level below certifier is set only by a certifier on that tool, whatever other roles the caller holds; ladder ceiling enforced (a tool-certifier may NOT mint `MAY_CERTIFY_OTHERS`; only board/sysadmin can; only the Board changes a certifier's level); audit row on every upsert. Two warnings, neither a refusal: naming a certifier whose background check isn't current (`gatePositionCheck`), and lowering the last certifier who can act on the tool
 3. ✅ Certifier ∈ member-family (`M15`, built) — `POST /api/shop/certifications` refuses unless the **certifier** belongs to an active member family (sysadmin/board exempt), and refuses raising or setting a first level unless the **target** does too; lowering a target's level is allowed whatever their household's standing (`isActiveOrgMember`, `route.ts`). Unit and flow tests cover both refusals and the lowering
 4. ✅ Cert display in shop
 5. 🟡 Oversight: no revoke/expiry review surface — downgrade is just a lower-level POST + audit; certs never expire (**deliberate** — Q72)
@@ -171,7 +171,7 @@ _**But payment-reconciliation is NOT a gap** — V5 found checkin already ships 
 _Exists as membership/program **payment** reconciliation, not generic income/GL._
 1. ✅ Shopify **order** import ✅ (`shopifyRead/client.ts` read-mirror + `finance-ops/s-read/sync` + cron `reconcile-shopify`); **payout import ✅** (#1283) — `packages/income/src/lib/outbox.ts:353`; `/income/payouts`
 2. ✅ Order matching + **unmatched queue** — `finance/reconcile.ts:530 runReconcile()` (forward+reversal, cursor-driven, idempotent) → `UNMATCHED_ORDER`/`NO_ITEM`/`AMOUNT_MISMATCH` PaymentException; completeness audit `matchAudit.ts` (MATCHED / TRACKED_EXCEPTION / UNCLAIMED_PAID / ACTIVE_WITHOUT_PAYMENT)
-3. ✅ Conflict-resolution **screen exists** (`finance-ops/payments` — OPEN/ACKNOWLEDGED/RESOLVED); **QuickBooks reconciliation ✅** (#1283) — payouts matched to QuickBooks deposits, `packages/income/src/services/reconciliationService.ts:57`; `/income/reconciliation`
+3. ✅ Conflict-resolution **screen exists** (`finance-ops/payments` — OPEN/ACKNOWLEDGED (claimed)/RESOLVED); **QuickBooks reconciliation ✅** (#1283) — payouts matched to QuickBooks deposits, `packages/income/src/services/reconciliationService.ts:57`; `/income/reconciliation`
 
 ### A16. Program-hours finance + orchestration glue  [`GC-PROGRAM-FINANCE` + workflow-mapping-app]
 1. ❌ Volunteer/program hours → QB expense allocation (allocation only, not payroll). Concretized (`FE7`): base per-hour shop fee (+surplus for shop-users) → each program's P&L as **monthly QB inter-class journals**; checkin has the hours, needs rates + rules

@@ -9,7 +9,8 @@ import {
     type ClearanceSettings,
     type SupervisionPerson,
 } from "@/lib/supervision";
-import { calendarDayIn, isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
+import { calendarDayIn } from "@/lib/time";
 
 /**
  * Two-deep over a past stretch of time, for corrections. A person's age, clearance
@@ -72,7 +73,7 @@ function shortAt(room: Room, t: Date): boolean {
     const present = room.visits.filter(v => v.arrivedAt <= t && (v.departedAt === null || v.departedAt > t));
     const rows = present.map(v => ({
         householdId: v.person.householdId,
-        youth: !v.person.isDeclaredAdult && isYouth(v.person.dateOfBirth, today, { unknownIs: "youth" }),
+        youth: !v.person.isDeclaredAdult && isYouthPerson(v.person, today, { unknownIs: "youth" }),
     }));
     if (uncoveredYouth(rows).length === 0) return false;
     const supervising = new Set(present

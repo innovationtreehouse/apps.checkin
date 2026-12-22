@@ -61,15 +61,16 @@ async function purchaseOutcomes(receiptIds: string[]): Promise<Map<string, Purch
 async function getPrincipal(): Promise<ReceiptPrincipal | null> {
   const user = await sessionUser();
   if (!user) return null;
-  const [{ default: prisma }, { isKnownAdult }, { orgToday }, { isSignInVerified }] = await Promise.all([
+  const [{ default: prisma }, { isKnownAdult }, { orgToday }, { isSignInVerified }, { canSubmitReceipts }] = await Promise.all([
     import("@/lib/prisma"),
     import("@/lib/programAge"),
     import("@/lib/appSettings"),
     import("@/lib/person/filters"),
+    import("@/lib/volunteer"),
   ]);
   const person = await prisma.person.findFirst({
     where: { id: user.id },
-    select: { name: true, dateOfBirth: true, isDeclaredAdult: true, email: true, _count: { select: { accounts: true } } },
+    select: { name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, email: true, _count: { select: { accounts: true } } },
   });
   if (!person) return null;
   return {
@@ -77,6 +78,7 @@ async function getPrincipal(): Promise<ReceiptPrincipal | null> {
     email: isSignInVerified(person) ? person.email : null,
     isBoardMember: user.isBoardMember === true,
     addsPeople: user.isFinance === true || user.isOperations === true || user.isBoardMember === true,
+    cannotSubmit: !canSubmitReceipts(user),
   };
 }
 
@@ -151,7 +153,7 @@ async function submitterByEmail(rawAddress: string): Promise<ReceiptPrincipal | 
 }
 
 /** Live people whose name contains the query, by name. */
-const AGE_FIELDS = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true } as const;
+const AGE_FIELDS = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } as const;
 /** The most name matches read before the adult filter. */
 const REIMBURSEE_SCAN_CAP = 500;
 

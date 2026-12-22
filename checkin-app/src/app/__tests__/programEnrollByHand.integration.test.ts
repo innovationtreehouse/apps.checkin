@@ -36,6 +36,7 @@ jest.mock('@/lib/shopify/stock', () => ({
 }));
 import { adjustProgramInventory } from '@/lib/shopify/stock';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
 
@@ -96,9 +97,9 @@ describe('enroll by hand', () => {
     beforeAll(async () => {
         financeHouseholdId = (await prisma.household.create({ data: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } })).id;
         financeId = (await fixtureClient.person.create({ data: { name: `Finance ${TAG}`, email: `finance-${TAG}@example.com`, householdId: financeHouseholdId } })).id;
-        sysadminId = (await fixtureClient.person.create({ data: { name: `Sysadmin ${TAG}`, email: `sysadmin-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isSysadmin: true } })).id;
-        boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;
-        const leaderId = (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, email: `leader-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } } } })).id;
+        sysadminId = (await fixtureClient.person.create({ data: { name: `Sysadmin ${TAG}`, email: `sysadmin-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `HH ${TAG}` }), isSysadmin: true } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;
+        const leaderId = (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, email: `leader-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: `HH ${TAG}` } } } })).id;
         programId = (await prisma.program.create({
             data: {
                 leadMentorId: leaderId,
@@ -122,7 +123,7 @@ describe('enroll by hand', () => {
         await prisma.program.delete({ where: { id: programId } });
         const people = await prisma.person.findMany({ where: { email: { endsWith: `${TAG}@example.com` } }, select: { id: true, householdId: true } });
         await prisma.emergencyContact.deleteMany({ where: { householdId: { in: people.map((p) => p.householdId) } } });
-        await prisma.person.deleteMany({ where: { id: { in: people.map((p) => p.id) } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: people.map((p) => p.id) } } } } } });
         await prisma.household.deleteMany({ where: { id: { in: [...new Set(people.map((p) => p.householdId))] } } });
         await prisma.$disconnect();
     });

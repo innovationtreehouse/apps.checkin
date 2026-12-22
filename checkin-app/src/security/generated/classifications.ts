@@ -13,6 +13,7 @@ export const classifications = {
         image: 'public',
         dateOfBirth: 'personal',
         isDeclaredAdult: 'internal',
+        ageToCome: 'personal',
         lastWaiverSign: 'internal',
         waiverSignedBy: 'internal',
         lastBackgroundCheck: 'internal',
@@ -415,6 +416,7 @@ export const classifications = {
         shopifyOrderId: 'internal',
         seatTakenWithoutSaleAt: 'hardship',
         enrollmentBasis: 'hardship',
+        claimedAtZeroPrice: 'hardship',
         endedAt: 'personal',
         reservedById: 'personal',
         reservedAt: 'personal',
@@ -679,6 +681,8 @@ export const classifications = {
         processId: 'internal',
         programId: 'internal',
         personId: 'internal',
+        claimedById: 'internal',
+        claimedAt: 'internal',
         resolvedById: 'internal',
         resolvedAt: 'internal',
         resolutionNote: 'personal',
@@ -1076,7 +1080,7 @@ export const marks = {
     OrgMembershipProcess: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'paymentPlanYear'],
     MembershipPayment: ['planRequestId'],
     PaymentPlanRequest: ['processId', 'kind', 'year', 'requestedById', 'requestedAt', 'outcome', 'decidedAt', 'reason', 'state'],
-    ProgramParticipant: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'inventoryHeldAt', 'paymentPlanDeniedAt', 'feeHelpRequest', 'seatTakenWithoutSaleAt', 'enrollmentBasis'],
+    ProgramParticipant: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'inventoryHeldAt', 'paymentPlanDeniedAt', 'feeHelpRequest', 'seatTakenWithoutSaleAt', 'enrollmentBasis', 'claimedAtZeroPrice'],
 } as const;
 
 export type Models = keyof typeof classifications;

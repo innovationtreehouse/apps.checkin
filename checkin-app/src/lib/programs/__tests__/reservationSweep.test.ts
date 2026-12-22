@@ -62,7 +62,7 @@ beforeEach(() => {
 
 describe('priceText', () => {
     it('reads free when both prices are empty or zero', () => {
-        expect(priceText({ orgMemberPriceCents: null, nonOrgMemberPriceCents: 0 })).toBe('free');
+        expect(priceText({ orgMemberOnly: false, orgMemberPriceCents: null, nonOrgMemberPriceCents: 0 })).toBe('free');
     });
 
     it('names each price set', () => {
@@ -70,7 +70,11 @@ describe('priceText', () => {
     });
 
     it('reads a zero member price as free', () => {
-        expect(priceText({ orgMemberPriceCents: 0, nonOrgMemberPriceCents: 5000 })).toBe('free for Treehouse Members, $50.00 full price');
+        expect(priceText({ orgMemberOnly: false, orgMemberPriceCents: 0, nonOrgMemberPriceCents: 5000 })).toBe('free for Treehouse Members, $50.00 full price');
+    });
+
+    it('names a members-only price once when the full price repeats it', () => {
+        expect(priceText({ orgMemberOnly: true, orgMemberPriceCents: 25000, nonOrgMemberPriceCents: 25000 })).toBe('$250.00 for Treehouse Members');
     });
 });
 

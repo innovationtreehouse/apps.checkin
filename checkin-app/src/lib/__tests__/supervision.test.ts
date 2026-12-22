@@ -74,6 +74,12 @@ describe("who counts as a supervising adult", () => {
         expect(await count([unknown, declared])).toBe(1);
     });
 
+    it("counts an adult whose exact age is to come, and no child whose birthdate is", async () => {
+        const adultOwed = visit(1, 10, { dateOfBirth: null, ageToCome: "ADULT" });
+        const childOwed = visit(2, 20, { dateOfBirth: null, ageToCome: "CHILD" });
+        expect(await count([adultOwed, childOwed])).toBe(1);
+    });
+
     it("excludes an adult whose household is not an ACTIVE member — ACTIVE encodes cleared", async () => {
         const revoked = visit(2, 20, { household: { orgMembership: { status: "REVOKED" } } });
         const noMembership = visit(3, 30, { household: { orgMembership: null } });

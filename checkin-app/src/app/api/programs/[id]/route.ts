@@ -11,6 +11,7 @@ import { toApiResponseError } from "@/lib/components/route";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { adultPhoneOnly, emailWithheldParticipants, rosterHousehold, rosterPerson, withholdEmail } from "@/lib/person/leaderEmail";
 import { householdPaymentViewer } from "@/lib/programs/paymentVisibility";
+import { zeroPricePlacesFor } from "@/lib/programs/memberPrice";
 import { authorizeProgramEdit, updateProgram, type ProgramPatch, type ProgramRefusal } from "@/lib/programs/update";
 import { DEADLINE_ACKNOWLEDGEMENT_CODE } from "@/lib/programs/reservationRules";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
@@ -27,7 +28,7 @@ import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 // generated from /// @sensitivity comments) — it has no channel for a
 // viewer-computed scalar that isn't a real Program column, and adding one
 // would mean a schema change this feature doesn't get. So viewerIsMember /
-// viewerMemberPricingEligible / viewerHasAdultLead are computed AFTER the registry response comes
+// viewerMemberPricingEligible / viewerHasAdultLead / viewerZeroPricePlaces are computed AFTER the registry response comes
 // back and merged on top, session callers only, as is enrollmentClosedBy for
 // every caller — the registry envelope above
 // (roster shaping, per-tier stripping) runs completely untouched first.
@@ -53,15 +54,18 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     // viewerMemberPricingEligible answers the pricing question, which also covers a
     // paid household still awaiting background clearance. viewerHasAdultLead is false
     // while no lead of the viewer's household is a known adult, so nobody in it enrolls.
-    const [viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead] = await Promise.all([
+    // viewerZeroPricePlaces names the viewer's own household only, whatever role they hold here.
+    const [viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead, viewerZeroPricePlaces] = await Promise.all([
         isActiveOrgMember(auth.user.id),
         isMembershipFeeSettledThrough(auth.user.id, coverageDate),
         personHouseholdHasAdultLead(prisma, auth.user.id, today),
+        zeroPricePlacesFor(body.id, auth.user.id),
     ]);
-    return NextResponse.json({ ...body, ...closure, viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead });
+    return NextResponse.json({ ...body, ...closure, viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead, viewerZeroPricePlaces });
 }
 
 type ProgramBody = {
+    id: number;
     startAt: string; endAt: string; appliesToYear: number; offSaleAt: string | null;
     enrollmentStatus: 'OPEN' | 'CLOSED'; maxParticipants: number | null; _count?: { participants?: number };
 };
@@ -201,6 +205,7 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
                                       phone: true,
                                       dateOfBirth: true,
                                       isDeclaredAdult: true,
+                                      ageToCome: true,
                                       householdId: true,
                                       household: {
                                           select: {

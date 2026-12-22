@@ -24,6 +24,7 @@ jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/
 jest.mock('@/lib/membership/positionCheck', () => ({ ...jest.requireActual('@/lib/membership/positionCheck'), emailAfterAssignment: jest.fn() }));
 jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/shopify/products', () => ({ ...jest.requireActual('@/lib/shopify/products'), createShopifySingleVariantProgram: jest.fn().mockResolvedValue(null) }));
 
 const TAG = 'program-copy-test';
 
@@ -42,7 +43,7 @@ describe('copying a program', () => {
 
     const adult = async (label: string, extra: { isBoardMember?: boolean; isDeclaredAdult?: boolean; dateOfBirth?: Date } = {}) => {
         const p = await fixtureClient.person.create({
-            data: { email: `${label}-${TAG}@example.com`, name: label, isDeclaredAdult: true, ...extra, household: { create: { name: `${TAG} ${label}` } } },
+            data: { email: `${label}-${TAG}@example.com`, name: label, isDeclaredAdult: true, ...extra, isHouseholdLead: true, household: { create: { name: `${TAG} ${label}` } } },
         });
         householdIds.push(p.householdId);
         return p.id;
@@ -151,7 +152,7 @@ describe('copying a program', () => {
             maxAge: 14,
             maxParticipants: 12,
             orgMemberPriceCents: 17500,
-            nonOrgMemberPriceCents: null,
+            nonOrgMemberPriceCents: 17500,
             shopifyProductId: null,
             offSaleAt: null,
         });

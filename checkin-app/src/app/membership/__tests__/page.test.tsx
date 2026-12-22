@@ -774,6 +774,33 @@ describe("membership page", () => {
   });
 
   // ── PENDING_PAYMENT membership fee fetch branches ──────────────────────
+  it("leaves the amount out, and keeps the pay link, when the fee is unset", async () => {
+    setSession({ id: 1 });
+    mockFetchJson({
+      "/api/membership/payment": { amountCents: 0, checkoutUrl: "https://shop.example/checkout", unavailable: null },
+      "/api/membership": state({ process: { id: 1, kind: "INITIAL", status: "PENDING_PAYMENT" } }),
+    });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByRole("link", { name: /Pay here with Shopify/ })).toBeInTheDocument();
+    expect(screen.queryByText(/membership fee is/)).not.toBeInTheDocument();
+    expect(screen.queryByText("$0.00", { exact: false })).not.toBeInTheDocument();
+  });
+
+  it("shows why there is no pay link and still offers the scholarship request", async () => {
+    setSession({ id: 1 });
+    const unavailable = "Online payment at the volunteer price isn't set up yet. Please contact the Board.";
+    mockFetchJson({
+      "/api/membership/payment": { amountCents: 2500, checkoutUrl: null, unavailable },
+      "/api/membership": state({ process: { id: 1, kind: "INITIAL", status: "PENDING_PAYMENT" } }),
+    });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText(unavailable)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Pay here with Shopify/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Request a scholarship or payment plan/ })).toBeEnabled();
+  });
+
   it("hides the bg-check alert once cleared and shows a not-yet-available checkout link", async () => {
     setSession({ id: 1 });
     mockFetchJson({

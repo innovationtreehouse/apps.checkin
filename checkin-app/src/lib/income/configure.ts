@@ -62,7 +62,7 @@ import {
   isConfigured as mirrorConfigured,
   type IncomeMirrorPayoutRow,
 } from "@/lib/shopifyRead/client";
-import { buildQuickBooks, getQuickBooks } from "@/lib/quickbooks/client";
+import { buildQuickBooks, getQuickBooks, quickBooksMissing } from "@/lib/quickbooks/client";
 import { config } from "@/lib/config";
 import { BOOKS_MAP_ROLE_LABELS } from "@/lib/finance/booksMapLabels";
 import { BOOKS_MAP_ROLES } from "@checkin/quickbooks";
@@ -155,7 +155,7 @@ export async function incomePostingMissing(): Promise<string[]> {
   const accounts = await roleAccounts();
   const unpicked = [BANK_ROLE.shopify, ...Object.values(SHOPIFY_LINE_ROLES)].filter((r) => !accounts[r]);
   return [
-    ...(process.env.QBO_REALM_ID ? [] : ["QuickBooks company (QBO_REALM_ID)"]),
+    ...quickBooksMissing(),
     ...(mirrorConfigured() ? [] : ["Shopify mirror"]),
     ...(process.env.INCOME_MIRROR_NEWEST_WINS === "true" ? [] : ["the switch INCOME_MIRROR_NEWEST_WINS=true"]),
     ...(unpicked.length ? [`no account picked for: ${unpicked.map((r) => BOOKS_MAP_ROLE_LABELS[r]).join(", ")}`] : []),
@@ -167,7 +167,7 @@ export async function benevityPostingMissing(): Promise<string[]> {
   const accounts = await roleAccounts();
   const unpicked = BOOKS_MAP_ROLES.filter((r) => r.startsWith("BENEVITY_") && !accounts[r]);
   return [
-    ...(process.env.QBO_REALM_ID ? [] : ["QuickBooks company (QBO_REALM_ID)"]),
+    ...quickBooksMissing(),
     ...(unpicked.length ? [`no account picked for: ${unpicked.map((r) => BOOKS_MAP_ROLE_LABELS[r]).join(", ")}`] : []),
   ];
 }

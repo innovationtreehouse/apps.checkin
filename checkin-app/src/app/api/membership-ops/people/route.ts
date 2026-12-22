@@ -7,7 +7,7 @@ import { HouseholdLeadLimitError, HouseholdLeadYouthError, householdLeadsWhere }
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { type EmergencyContactWarning, reconcileAndWarn } from "@/lib/emergencyContacts/service";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
-import { AGE_REQUIRED_REFUSAL, InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
+import { acceptedAgeToCome, AGE_REQUIRED_REFUSAL, InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
 import { nameWrite } from "@/lib/person/name";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 import { createPersonInHousehold } from "@/lib/person/householdCommands";
@@ -63,8 +63,10 @@ type AddPersonBody = {
     parentName?: string;
     parentDob?: string;
     parentOver25?: boolean;
+    parentAgeToCome?: unknown;
     dob?: string;
     over25?: boolean;
+    ageToCome?: unknown;
     householdId?: number;
     alreadyMember?: unknown;
 };
@@ -108,7 +110,10 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
             }
         }
 
-        if (!dob && !over25) {
+        // Only the Board records an age group with the age still owed; a sysadmin off the Board gives an age.
+        const isBoard = auth.user.isBoardMember === true;
+        const ageToCome = dob || over25 ? null : acceptedAgeToCome(body.ageToCome, isBoard ? ["ADULT", "CHILD"] : []);
+        if (!dob && !over25 && !ageToCome) {
             return NextResponse.json({ error: AGE_REQUIRED_REFUSAL, fields: ["dob"] }, { status: 400 });
         }
 
@@ -131,7 +136,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
 
         const today = await orgToday();
         // Read before anything is written, so a bad date can't leave a new parent behind.
-        const age = normalizeAdultDob(dob, today, !!over25);
+        const age = ageToCome ? { ageToCome } : normalizeAdultDob(dob, today, !!over25);
         if (parentEmail) {
             // Reads are not normalized by the client extension, so a case variant of a
             // stored address must still find that parent and their household.
@@ -145,10 +150,11 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
                 if (!parentName?.trim()) {
                     return apiError("Parent name is required when creating a new parent", 400);
                 }
-                if (!parentDob && !parentOver25) {
+                const parentToCome = parentDob || parentOver25 ? null : acceptedAgeToCome(body.parentAgeToCome, isBoard ? ["ADULT"] : []);
+                if (!parentDob && !parentOver25 && !parentToCome) {
                     return NextResponse.json({ error: AGE_REQUIRED_REFUSAL, fields: ["parentDob"] }, { status: 400 });
                 }
-                const parentAge = normalizeAdultDob(parentDob, today, !!parentOver25);
+                const parentAge = parentToCome ? { ageToCome: parentToCome } : normalizeAdultDob(parentDob, today, !!parentOver25);
                 parent = await withTx(prisma, async (tx) => {
                     await removeAliasesForSignInEmail(tx, parentEmail, personActor(auth.user.id), "participant_add");
                     return auditAdd(tx, auth.user.id, await createInOwnHousehold(tx, { email: parentEmail, name: parentName.trim(), ...parentAge }));

@@ -98,6 +98,7 @@ Shopify call.
 | QBO-17 | QuickBooks may shift an entry's date by a day or two. | `packages/quickbooks/src/match.ts` (date grace) | unchecked: no way to provoke it |
 | QBO-18 | With the books never closed, `BookCloseDate` is absent. | `packages/quickbooks/src/client.ts` `bookCloseDate` | unchecked: the sandbox books are closed, and a closed sandbox never reads `BookCloseDate` as absent again |
 | QBO-19 | The sandbox keeps the records the checks set up until Intuit resets it, and a reset removes the Customer `TEST-Vendorcheck Customer` with them. | the checks themselves | `reset.qbo-live.ts` |
+| QBO-20 | An `Account` query can filter on `Id` and `Active` together, and returns the type the whole list gives. | `packages/quickbooks/src/client.ts` `accountById` | `sandbox.qbo-live.ts` |
 
 **Evidence by hand.** On 2026-12-19 the owner ran `sandbox-checks.ts` against
 the sandbox, whose books were already closed at 2026-09-30 with a password.
