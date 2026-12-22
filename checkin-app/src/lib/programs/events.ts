@@ -13,7 +13,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import type { TxClient } from "@/lib/db-client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
-import { formatDate, parseDateOnly } from "@/lib/time";
+import { formatDate, parseDateOnly, shiftWallClock } from "@/lib/time";
 import { PAST_EVENT_CODE } from "@/lib/programs/eventRefusalCodes";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
@@ -112,13 +112,10 @@ export async function editEventTime(
         return refuse("invalid", "Invalid start or end time");
     }
 
-    const timeShiftStartMs = newStartAt ? newStartAt.getTime() - event.startAt.getTime() : 0;
-    const timeShiftEndMs = newEndAt ? newEndAt.getTime() - event.endAt.getTime() : 0;
-    // A series shift moves each session by the same amounts, so every shifted session is checked.
-    const endsBeforeStart = (e: Pick<Event, "startAt" | "endAt">) =>
-        action === 'editTime' && e.endAt.getTime() + timeShiftEndMs <= e.startAt.getTime() + timeShiftStartMs;
+    const edited = { startAt: newStartAt ?? event.startAt, endAt: newEndAt ?? event.endAt };
+    const endsBeforeStart = (e: Pick<Event, "startAt" | "endAt">) => e.endAt.getTime() <= e.startAt.getTime();
     const endBeforeStartRefusal = () => refuse("invalid", "Event end time must be after start time");
-    if (endsBeforeStart(event)) return endBeforeStartRefusal();
+    if (action === 'editTime' && endsBeforeStart(edited)) return endBeforeStartRefusal();
 
     if (applyToFuture && event.recurringGroupId) {
         const futureEvents = await prisma.event.findMany({
@@ -135,18 +132,18 @@ export async function editEventTime(
             return { ok: true, value: { count: futureEvents.length } };
         }
 
-        if (futureEvents.some(endsBeforeStart)) return endBeforeStartRefusal();
+        // Sessions are created at org-local times, so the rest of the series moves by local days and clock time.
+        const timeZone = await resolveDisplayTimezone();
+        const moved = futureEvents.map(fe => ({
+            id: fe.id,
+            data: fe.id === event.id ? edited : {
+                startAt: shiftWallClock(fe.startAt, event.startAt, edited.startAt, timeZone),
+                endAt: shiftWallClock(fe.endAt, event.endAt, edited.endAt, timeZone),
+            },
+        }));
+        if (moved.some(m => endsBeforeStart(m.data))) return endBeforeStartRefusal();
 
-        const ops: Prisma.PrismaPromise<unknown>[] = futureEvents.map(fe => {
-            return prisma.event.update({
-                where: { id: fe.id },
-                data: {
-                    startAt: new Date(fe.startAt.getTime() + timeShiftStartMs),
-                    endAt: new Date(fe.endAt.getTime() + timeShiftEndMs)
-                }
-            });
-        });
-        await prisma.$transaction(ops);
+        await prisma.$transaction(moved.map(({ id, data }) => prisma.event.update({ where: { id }, data })));
         return { ok: true, value: { count: futureEvents.length } };
     }
 
@@ -161,10 +158,7 @@ export async function editEventTime(
 
     const updatedEvent = await prisma.event.update({
         where: { id: event.id },
-        data: {
-            startAt: newStartAt ?? event.startAt,
-            endAt: newEndAt ?? event.endAt
-        }
+        data: edited
     });
     return { ok: true, value: { event: updatedEvent } };
 }

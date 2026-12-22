@@ -1,4 +1,4 @@
-import { fromZonedTime } from "date-fns-tz";
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 
 /**
  * Seed default and offline fallback only — NOT the display zone. The organisation's
@@ -172,6 +172,21 @@ export function calendarDayIn(instant: Date | string | number, timeZone: string)
 /** The instant a calendar day (UTC midnight, the `@db.Date` shape) begins in `timeZone`: its local midnight. */
 export function dayStartIn(day: Date, timeZone: string): Date {
     return fromZonedTime(`${day.toISOString().slice(0, 10)}T00:00:00`, timeZone);
+}
+
+/** An instant's wall-clock reading in `timeZone`, as if it were UTC, so readings subtract without clock changes. */
+function wallClockMs(instant: Date, timeZone: string): number {
+    return Date.parse(formatInTimeZone(instant, timeZone, "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"));
+}
+
+/**
+ * Move `instant` by the days and wall-clock time between `from` and `to` in `timeZone`,
+ * so a move across a daylight-saving change keeps its local time.
+ */
+export function shiftWallClock(instant: Date, from: Date, to: Date, timeZone: string): Date {
+    const shiftMs = wallClockMs(to, timeZone) - wallClockMs(from, timeZone);
+    if (shiftMs === 0) return instant;
+    return fromZonedTime(new Date(wallClockMs(instant, timeZone) + shiftMs).toISOString().slice(0, -1), timeZone);
 }
 
 /**
