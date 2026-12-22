@@ -1116,7 +1116,7 @@ defineRoute({
     ],
 });
 
-// Facility visit log (latest 50, all people) — admin surface. Nested person carries email
+// Facility visit log (50 at a time, all people) — admin surface. Nested person carries email
 // (pii) + role flags; the admin everyones band covers them, and the near-raw
 // response makes the declared view exact.
 defineRoute({
@@ -1130,6 +1130,20 @@ defineRoute({
     orderedView: [
         ['isSysadmin',    ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
         ['isBoardMember', ['everyones:pii', 'everyones:personal', 'everyones:internal', 'member', 'public']],
+    ],
+});
+
+// How many visits match the visit log's search, dates and view, for its pager.
+// Admits the log's own readers: a count under a name search says how often that
+// person came.
+defineRoute({
+    endpoint: 'GET /api/facility/visits/count',
+    authorize: { anyRole: ['isSysadmin', 'isBoardMember'] },
+    envelope: null,
+    returns: ['VisitCount'],
+    orderedView: [
+        ['isSysadmin',    ['everyones:internal']],
+        ['isBoardMember', ['everyones:internal']],
     ],
 });
 
