@@ -394,6 +394,18 @@ describe("PATCH /api/membership-ops/households/[id] — emergency contact", () =
         expect(db.tx.auditLog.create).not.toHaveBeenCalled();
     });
 
+    it.each(["", "   "])("refuses a blank household name (%j) and saves no contact sent with it", async (name) => {
+        signIn({ isBoardMember: true });
+        db.household.findUnique.mockResolvedValue(HOUSEHOLD);
+        const res = await householdPATCH(
+            request("http://localhost/api/membership-ops/households/10", "PATCH", { name, emergencyContactName: "Uncle Ben", emergencyContactPhone: "555-555-3000" }),
+            { params: Promise.resolve({ id: "10" }) },
+        );
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("Household name cannot be empty");
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
     it("saves the other fields when the contact fields stay blank", async () => {
         const res = await patch({ name: "Renamed", emergencyContactName: "", emergencyContactPhone: "" });
         expect(res.status).toBe(200);
