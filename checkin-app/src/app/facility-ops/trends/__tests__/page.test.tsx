@@ -7,6 +7,11 @@ import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
 import ParticipationTrendsPage from "../page";
 
+beforeAll(() => {
+  // jsdom has no scrollIntoView, which Mantine's combobox calls on open with a value picked.
+  window.HTMLElement.prototype.scrollIntoView = jest.fn();
+});
+
 beforeEach(() => resetRtl());
 
 const trendsData = {
