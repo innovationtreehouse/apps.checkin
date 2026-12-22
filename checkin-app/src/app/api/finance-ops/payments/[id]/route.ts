@@ -3,7 +3,7 @@ import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
-import type { Prisma } from "@/generated/prisma/client";
+import type { PaymentExceptionStatus, Prisma } from "@/generated/prisma/client";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type GrantSubject } from "@/lib/membership/selfGrantGuard";
 import { orderAttr, ordersByLegacyIds, type MirrorOrder } from "@/lib/shopifyRead/client";
 import { parseCheckinAccountIds } from "@/lib/shopify/accountIds";
@@ -13,9 +13,10 @@ import { ServiceError } from "@checkin/component-kit";
 import { clearWonDispute } from "@/lib/finance/reconcile/wonDispute";
 
 /**
- * PATCH /api/finance-ops/payments/[id] — the board acknowledges or resolves one
- * reconciler-detected payment problem.
- *   acknowledge → status ACKNOWLEDGED (seen, not yet cleared).
+ * PATCH /api/finance-ops/payments/[id] — the board claims, releases or resolves
+ * one reconciler-detected payment problem.
+ *   claim       → an OPEN problem becomes ACKNOWLEDGED, stamped with who is handling it.
+ *   unclaim     → an ACKNOWLEDGED problem goes back to OPEN, whoever claimed it.
  *   resolve     → status RESOLVED, stamped with who/when + a note.
  *   dispute_won → a CHARGEBACK the Board records as won (note required): resolves
  *                 it and clears the order's reversal (`clearWonDispute`).
@@ -38,8 +39,8 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
             }
             const action = 'action' in body ? body.action : undefined;
             const note = 'note' in body ? body.note : undefined;
-            if (action !== 'acknowledge' && action !== 'resolve' && action !== 'dispute_won') {
-                return apiError("action must be 'acknowledge', 'resolve' or 'dispute_won'", 400);
+            if (action !== 'claim' && action !== 'unclaim' && action !== 'resolve' && action !== 'dispute_won') {
+                return apiError("action must be 'claim', 'unclaim', 'resolve' or 'dispute_won'", 400);
             }
             if (note !== undefined && note !== null && typeof note !== 'string') {
                 return apiError("note must be a string", 400);
@@ -62,21 +63,13 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
                 return NextResponse.json({ success: true });
             }
 
-            const data =
-                action === 'acknowledge'
-                    ? { status: 'ACKNOWLEDGED' as const }
-                    : {
-                          status: 'RESOLVED' as const,
-                          resolvedById: auth.user.id,
-                          resolvedAt: new Date(),
-                          resolutionNote: typeof note === 'string' ? note : null,
-                      };
+            const { from, data, refusal } = transition(action, auth.user.id, typeof note === 'string' ? note : null);
 
             const updated = await prisma.$transaction(async (tx) => {
                 const { count } = await tx.paymentException.updateMany({
-                    // Scope to the still-actionable states so acting twice (or on a
-                    // resolved row) is a no-op error, not a silent re-write.
-                    where: { id, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+                    // Scope to the states the action applies to, so a second click or a
+                    // second claimer is refused, not a silent re-write.
+                    where: { id, status: { in: from } },
                     data,
                 });
                 if (count === 0) return false;
@@ -90,7 +83,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
             });
 
             if (!updated) {
-                return apiError("No open payment exception with that ID", 409);
+                return apiError(refusal, 409);
             }
 
             return NextResponse.json({ success: true });
@@ -101,6 +94,37 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
         }
     }
 );
+
+type Transition = {
+    from: PaymentExceptionStatus[];
+    data: Prisma.PaymentExceptionUncheckedUpdateManyInput;
+    /** Shown when the row is in none of the `from` states. */
+    refusal: string;
+};
+
+/** The states an action applies to and what it writes. */
+function transition(action: 'claim' | 'unclaim' | 'resolve', actorId: number, note: string | null): Transition {
+    switch (action) {
+        case 'claim':
+            return {
+                from: ['OPEN'],
+                data: { status: 'ACKNOWLEDGED', claimedById: actorId, claimedAt: new Date() },
+                refusal: "This payment problem is already claimed or handled.",
+            };
+        case 'unclaim':
+            return {
+                from: ['ACKNOWLEDGED'],
+                data: { status: 'OPEN', claimedById: null, claimedAt: null },
+                refusal: "This payment problem is not claimed.",
+            };
+        case 'resolve':
+            return {
+                from: ['OPEN', 'ACKNOWLEDGED'],
+                data: { status: 'RESOLVED', resolvedById: actorId, resolvedAt: new Date(), resolutionNote: note },
+                refusal: "This payment problem is already handled.",
+            };
+    }
+}
 
 /**
  * Whether the actor is, or shares a household with, anyone the exception is

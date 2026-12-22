@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from 'react';
-import { Anchor, Badge, Button, Group, Stack, Table, Text } from '@mantine/core';
+import { Anchor, Badge, Button, Group, Stack, Table, Text, Tooltip } from '@mantine/core';
 import { formatCents } from '@checkin/money';
 import { DataTable, type DataTableColumn } from '@/components/admin/DataTable';
 import { useOrgTime } from '@/components/TimezoneProvider';
@@ -9,7 +9,8 @@ import { useShopifyStoreDomain } from '@/components/EnvProvider';
 import { kindTitle, shopifyOrderUrl, type OrderPanel, type PaymentException } from './payments';
 
 export type ProblemActions = {
-  onAcknowledge: (id: number) => void;
+  onClaim: (id: number) => void;
+  onUnclaim: (id: number) => void;
   onResolve: (row: PaymentException) => void;
   onDisputeWon: (row: PaymentException) => void;
 };
@@ -181,6 +182,19 @@ export function PaymentProblemsTable({ rows, busyId, actions }: {
       sortBy: (row) => row.detectedAt,
       render: (row) => <Text size="sm" c="dimmed">{formatDateTime(row.detectedAt)}</Text>,
     },
+    {
+      header: 'Status',
+      sortBy: (row) => (row.status === 'ACKNOWLEDGED' ? `claimed ${row.claimedByName?.toLowerCase() ?? ''}` : ''),
+      render: (row) =>
+        row.status === 'ACKNOWLEDGED' ? (
+          <>
+            <Text size="sm">{row.claimedByName ? `Claimed by ${row.claimedByName}` : 'Claimed'}</Text>
+            {row.claimedAt && <Text size="sm" c="dimmed">{formatDateTime(row.claimedAt)}</Text>}
+          </>
+        ) : (
+          <Text size="sm" c="dimmed">Not claimed</Text>
+        ),
+    },
   ];
   if (actions) {
     columns.push({
@@ -188,17 +202,23 @@ export function PaymentProblemsTable({ rows, busyId, actions }: {
       align: 'right',
       render: (row) => (
         <Group justify="flex-end" gap="xs" wrap="nowrap">
-          {row.status === 'OPEN' && (
-            <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onAcknowledge(row.id)}>
-              Acknowledge
+          {row.status === 'OPEN' ? (
+            <Tooltip label="Tell others you're handling this. Fix it outside this page, then mark it as handled." multiline w={260} events={{ hover: true, focus: true, touch: true }}>
+              <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onClaim(row.id)}>
+                Claim
+              </Button>
+            </Tooltip>
+          ) : (
+            <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onUnclaim(row.id)}>
+              Unclaim
             </Button>
           )}
           <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onResolve(row)}>
-            Resolve
+            Mark as handled
           </Button>
           {row.kind === 'CHARGEBACK' && (
             <Button size="xs" fz={15} variant="light" disabled={busyId === row.id} onClick={() => actions.onDisputeWon(row)}>
-              Dispute won
+              Record dispute won
             </Button>
           )}
         </Group>
