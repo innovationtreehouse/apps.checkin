@@ -226,7 +226,7 @@ async function alertSweepIncomplete({ since }: { since: Date }): Promise<void> {
   const { postToList } = await import("@/lib/emailOutbox");
   const { config } = await import("@/lib/config");
   await postToList("finance", "finance.expenseSweepIncomplete", {
-    since: since.toISOString().slice(0, 10),
+    since: await orgDay(since),
     actionLink: `${config.baseUrl()}/expense/expenses`,
   });
 }

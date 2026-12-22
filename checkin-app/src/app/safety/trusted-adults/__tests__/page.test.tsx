@@ -8,6 +8,7 @@ import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { notifications } from "@mantine/notifications";
 import { ModalsProvider } from "@mantine/modals";
 import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSession, resetRtl, router } from "@/test-helpers/rtl";
+import { TimezoneProvider } from "@/components/TimezoneProvider";
 import AdminTrustedAdultsPage from "../page";
 
 beforeEach(() => { resetRtl(); (notifications.show as jest.Mock).mockClear(); });
@@ -54,6 +55,14 @@ describe("safety/trusted-adults page", () => {
     expect(await screen.findByText("Guardian House")).toBeInTheDocument();
     expect(screen.getByText("Gary Guardian")).toBeInTheDocument();
     expect(screen.getByText("PENDING BOARD REVIEW")).toBeInTheDocument();
+  });
+
+  it("dates an evening disclosure by the organization's day, not the UTC day", async () => {
+    setSession({ id: 1, isBoardMember: true, householdId: 1 });
+    mockFetchJson({ ...CHECKED, "/api/safety/trusted-adults": { trustedAdults: [{ ...trustedAdults[0], createdAt: "2026-12-23T01:30:00.000Z" }] } });
+    renderWithProviders(<TimezoneProvider value="America/Chicago"><ModalsProvider><AdminTrustedAdultsPage /></ModalsProvider></TimezoneProvider>);
+
+    expect(await screen.findByText("Disclosed 2026-12-22")).toBeInTheDocument();
   });
 
   it("shows the empty state with no pending reviews", async () => {

@@ -438,6 +438,8 @@ export interface ReceiptOrgDates {
   day(at: Date): Promise<string>;
   /** Today in the org's time zone, as YYYY-MM-DD. */
   today(): Promise<string>;
+  /** The org's IANA time zone, for a date the library words itself. */
+  timeZone(): Promise<string>;
 }
 
 /** A stuck item a person took off the host's Problems list, keyed by its step, id and the failure time it was listed with. */

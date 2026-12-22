@@ -146,7 +146,7 @@ export function TrustedAdultCard({
                 </Text>
             )}
             <Text size="xs" c="dimmed" mt={2}>
-                Disclosed {ta.createdAt.slice(0, 10)}
+                Disclosed {reviewDay(ta.createdAt, timeZone)}
             </Text>
 
             {pending && latest && (

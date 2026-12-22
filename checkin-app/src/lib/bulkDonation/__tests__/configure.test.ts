@@ -43,6 +43,7 @@ const booksMap = { accounts: jest.fn(), classes: jest.fn() };
 jest.mock("@/lib/finance/booksMap", () => ({ booksMap }));
 const postToList = jest.fn().mockResolvedValue(undefined);
 jest.mock("@/lib/emailOutbox", () => ({ postToList }));
+jest.mock("@/lib/appSettings", () => ({ ...jest.requireActual("@/lib/appSettings"), resolveDisplayTimezone: async () => "America/Chicago" }));
 
 async function config(): Promise<BulkDonationConfig> {
   await jest.isolateModulesAsync(async () => {
@@ -235,6 +236,12 @@ describe("bulk-donation wiring", () => {
     await inKindQb!.sweepIncomplete({ orgId: ORG.id, since: new Date("2026-10-01T08:00:00Z") });
     expect(postToList.mock.calls[0].slice(0, 2)).toEqual(["finance", "finance.inKindSweepIncomplete"]);
     expect(postToList.mock.calls[0][2].since).toBe("2026-10-01");
+  });
+
+  it("dates the sweep email by the organization's day when UTC is already on the next one", async () => {
+    process.env.QBO_REALM_ID = "123";
+    await (await config()).inKindQb!.sweepIncomplete({ orgId: ORG.id, since: new Date("2026-12-23T01:30:00Z") });
+    expect(postToList.mock.calls[0][2].since).toBe("2026-12-22");
   });
 
   it("binds a gift's capital review to the expense library's one review module", async () => {

@@ -12,6 +12,7 @@ import { tryBuildQuickBooks } from "@/lib/quickbooks/client";
 import { quickBooksPicksCheck } from "@/lib/quickbooks/picksHealth";
 import { bucketClassesCheck } from "@/lib/finance/bucketClassCheck";
 import type { LastRun, PostingLane } from "@/lib/finance/postingRuns";
+import { orgDay } from "@/lib/components/ports";
 import type { PostingSlotStatus } from "@/lib/finance/quickBooksPosting";
 import { formatDateTime } from "@/lib/time";
 import { clearSignInFailure, recordSignInFailure } from "@/lib/signInFailures";
@@ -151,7 +152,7 @@ async function laneCheck(lane: Lane, orgId: string | null): Promise<ConfigCheck>
     if (orgId) {
         try {
             const at = await withTimeout(lane.switchedOnAt(orgId), "The switch-on read");
-            if (at) parts.push(`Posting switched on ${at.toISOString().slice(0, 10)}.`);
+            if (at) parts.push(`Posting switched on ${await orgDay(at)}.`);
         } catch (err) {
             parts.push(`Switch-on date unreadable (${message(err)}).`);
         }

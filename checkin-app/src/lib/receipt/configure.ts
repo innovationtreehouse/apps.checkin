@@ -283,6 +283,10 @@ async function orgDay(at: Date): Promise<string> {
   return formatDate(at, { timeZone: await resolveDisplayTimezone(), dateStyle: "medium" });
 }
 
+async function orgTimeZone(): Promise<string> {
+  return (await import("@/lib/appSettings")).resolveDisplayTimezone();
+}
+
 /** Today in the org's display time zone, as YYYY-MM-DD. */
 async function orgTodayIso(): Promise<string> {
   const { orgToday } = await import("@/lib/appSettings");
@@ -298,7 +302,7 @@ export function configureRuntime(): void {
     people: { submitterByEmail, rememberMailAlias, mailClaimant, dropMailClaim },
     personNames: { namesOf: personNames },
     problemDismissals: { withoutDismissed },
-    orgDates: { day: orgDay, today: orgTodayIso },
+    orgDates: { day: orgDay, today: orgTodayIso, timeZone: orgTimeZone },
     reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: peopleWithoutAccount, named: reimburseesNamed, addNonMemberAdult: addNonMemberReimbursee },
     alerts,
     mailbox: receiptMailbox(),
