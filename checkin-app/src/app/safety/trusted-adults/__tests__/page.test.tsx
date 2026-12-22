@@ -270,7 +270,7 @@ describe("safety/trusted-adults page", () => {
       {
         ...trustedAdults[0],
         household: { id: 1, name: "Guardian House", householdMembers: [{ id: 1, name: "Lead Lucy", email: "lucy@example.com" }] },
-        reviews: [{ ...trustedAdults[0].reviews[0], sharedNote: "Already shared.", reviewBy: "2026-02-01T00:00:00.000Z" }],
+        reviews: [{ ...trustedAdults[0].reviews[0], sharedNote: "Already shared.", reviewBy: "2026-02-02T02:00:00.000Z" }],
       },
     ];
     setSession({ id: 1, isBoardMember: true, householdId: 1 }); // same householdId as ta.household.id -> conflict
@@ -280,6 +280,7 @@ describe("safety/trusted-adults page", () => {
 
     expect(screen.getByText(/Already shared\./)).toBeInTheDocument();
     expect(screen.getByText(/Lead Lucy/)).toBeInTheDocument();
+    // 20:00 on 1 February in Chicago.
     expect(screen.getByText(/Review by 2026-02-01/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
