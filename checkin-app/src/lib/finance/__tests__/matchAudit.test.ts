@@ -176,6 +176,22 @@ describe('order buckets (Shopify → activation)', () => {
         expect(r.orders[0].expected).toEqual(['program: Robotics']);
     });
 
+    it('tracked program + untracked membership → UNCLAIMED_PAID naming the membership', async () => {
+        mirrorMock.ordersForVariants.mockResolvedValue([paidOrder('912', { matchedVariantIds: ['111', '222'] })]);
+        prismaMock.paymentException.findMany.mockResolvedValue([{ shopifyOrderId: '912', processId: null, programId: 7 }]);
+        const r = await runMatchAudit();
+        expect(r.orders[0].bucket).toBe('UNCLAIMED_PAID');
+        expect(r.orders[0].expected).toEqual(['membership']);
+    });
+
+    it("an exception on another program does not cover this program's half", async () => {
+        mirrorMock.ordersForVariants.mockResolvedValue([paidOrder('913', { matchedVariantIds: ['222'] })]);
+        prismaMock.paymentException.findMany.mockResolvedValue([{ shopifyOrderId: '913', processId: null, programId: 8 }]);
+        const r = await runMatchAudit();
+        expect(r.orders[0].bucket).toBe('UNCLAIMED_PAID');
+        expect(r.orders[0].expected).toEqual(['program: Robotics']);
+    });
+
     it('an order-level exception (no process/program attribution) covers the whole order → TRACKED_EXCEPTION', async () => {
         mirrorMock.ordersForVariants.mockResolvedValue([paidOrder('909', { matchedVariantIds: ['111', '222'] })]);
         prismaMock.paymentException.findMany.mockResolvedValue([{ shopifyOrderId: '909', processId: null, programId: null }]);
@@ -329,6 +345,16 @@ describe('enrollment buckets', () => {
 
         const r = await runMatchAudit();
         expect(r.enrollments[0].bucket).toBe('ORDER_REVERSED');
+    });
+
+    it('an order older than the mirror is history; one the mirror should hold and does not is a gap', async () => {
+        prismaMock.programParticipant.findMany
+            .mockResolvedValueOnce([]) // claim lookup
+            .mockResolvedValueOnce([enroll(1, { shopifyOrderId: '50' }), enroll(2, { shopifyOrderId: '200' })]);
+        mirrorMock.minRealOrderLegacyId.mockResolvedValue(BigInt(100));
+
+        const r = await runMatchAudit();
+        expect(r.enrollments.map((e) => e.bucket)).toEqual(['PRE_MIRROR', 'ORDER_NOT_IN_MIRROR']);
     });
 
     it('sweeps only payment-bearing programs — a free program never floods NO_PAYMENT_BASIS', async () => {
