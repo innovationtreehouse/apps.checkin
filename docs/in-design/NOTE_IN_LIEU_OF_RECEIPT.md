@@ -16,7 +16,7 @@ A person with no receipt can say what they bought, sign that statement, and have
 
 - **The person who made the purchase** picks "I don't have a receipt" on the upload page, types the details and how they paid, says why there is no receipt, and signs.
 - **Program approvers, finance and the Board** see a "No receipt: signed note" mark and the reason on the expense.
-- **Reimbursements:** below $50 in a program budget, the usual people sign. Any other note needs the Board's approval.
+- **Reimbursements:** below $50 in a program budget, the usual people sign. Any other note also waits until a majority of the Board has agreed and the decision is recorded.
 - **Card charges:** the $50 limit doesn't apply. The usual people sign, and finance decides whether to accept the missing receipt. If the purchase is neither Everyday nor Board-authorized, the expense waits until the Board's action is recorded.
 - **QuickBooks** gets the same Bill or Purchase as today, with "note in lieu of receipt" in the memo. The note itself stays in the app.
 - **Unchanged:** the receipt's states, line matching, buckets, capital review, the $2,000 Board approval, posting, and every household and one-step-per-person rule.
@@ -24,9 +24,9 @@ A person with no receipt can say what they bought, sign that statement, and have
 
 The main choice is that a note is a receipt record with a reason and no file. It is not a new kind of expense. Everything after the receipt already works from typed details, so only the start, the signature and the approval rules for a missing receipt are new.
 
-**Decided by the owner:** the app will take notes. That replaces the written rule that notes are handled outside the app, which is retired when the form ships.
+**Decided by the owner:** the app will take notes. That replaces the written rule that notes are handled outside the app, which is retired when the form ships. Board approval of a reimbursement on a note takes a majority of the Board, not one member's signature.
 
-Five questions for the owner are [below](#questions-for-the-owner). Question 1 blocks PR 3 and question 2 blocks PR 5.
+Four questions for the owner are still open [below](#questions-for-the-owner). Question 2 blocks PR 5.
 
 ## What the person does
 
@@ -85,12 +85,23 @@ The policy has separate rules for the two kinds of expense, so the design does t
 | Note | Approves the line | Then | Also needed |
 |---|---|---|---|
 | Program bucket, under the limit | The bucket's approver | Finance | |
-| Program bucket, at or over | The bucket's approver | Finance | Board approval |
-| Org-level bucket, any amount | A Board member, as today | Finance | Board approval |
+| Program bucket, at or over | The bucket's approver | Finance | The Board's decision, recorded in words |
+| Org-level bucket, any amount | A Board member, as today | Finance | The Board's decision, recorded in words |
 
-What "Board approval" takes is question 1. If one Board member's signature is enough, the last row needs nothing more than today's approval, and the middle row is one more reason in `takesBoardSeat` (`packages/expense/src/lib/signoff.ts`). If the Board must decide as a body, both rows are held until its decision is recorded in words, through `needsBoardApproval` in the same file.
+**The Board's decision.** A majority of the Board agrees, by email or at a meeting, and someone records the decision in the app. The bylaws make that an act of the Board: a majority vote at a meeting with a quorum (§II.06), or written consent by a majority of Directors without one (§II.07). The owner decided this for notes only. A non-member's reimbursement with a receipt keeps its one Board signature.
 
-**The limit is read live**, as the $2,000 amount is. Lowering it adds the Board's approval to open notes; closed expenses are left alone.
+The app already has the hold and the record, for purchases of $2,000 or more. In code this is one more reason in `needsBoardApproval` (`packages/expense/src/lib/signoff.ts`): the expense is a reimbursement on a note, and its total reaches the limit or a line is in an org-level bucket. `takesBoardSeat` doesn't change. Who may record is unchanged too: a finance holder with no conflict who hasn't signed another step, or a Board member if there is none.
+
+One thing differs from the $2,000 record. That one may name the approved budget line that covers the purchase. On a note it may not, because a budget line doesn't show that the Board accepted a missing receipt. The form for a note therefore asks for the Board's decision, its date, and whether it was made by email or at a meeting. The app stores what is typed and can't check the vote.
+
+**The §IX.3 signatures still apply.** The decision is added to them and replaces none:
+
+- the person reimbursed, by signing the note;
+- the bucket's approver in a program bucket, or one Board member who isn't the Treasurer and has no conflict in an org-level one;
+- the Treasurer, by finance's signature;
+- the extra Board signature the app already asks for in some cases, such as a non-member's reimbursement.
+
+**The limit is read live**, as the $2,000 amount is. Lowering it holds more open notes for the Board's decision; closed expenses are left alone.
 
 ### Card charges
 
@@ -105,7 +116,7 @@ The $50 limit doesn't apply. The approvals of §XII.4 stay as they are, and §XI
 
 A program bucket counts as Board-authorized because the app already reads an approved program budget that way for card charges.
 
-The last row is stricter than a card charge with a receipt, which needs one Board member's signature there. §XII.6 asks for "a board action", which may also be to challenge the charge. So the expense is held until someone records what the Board decided, and no signature replaces it. The app already has this record and this hold, for purchases of $2,000 or more. In code it is one more reason in `needsBoardApproval`: the expense is a note and a line on it takes the Board seat of `needsBoardSeat`. Recording the action clears both, as recording an authorization does today.
+The last row is stricter than a card charge with a receipt, which needs one Board member's signature there. §XII.6 asks for "a board action", which may also be to challenge the charge. So the expense is held until someone records what the Board decided, and no signature replaces it. This is the same hold and record as for reimbursements. In code it is a second reason in `needsBoardApproval`: the expense is a note and a line on it takes the Board seat of `needsBoardSeat`. Recording the action clears both, as recording an authorization does today.
 
 §XII.6 applies once 15 days have passed without a receipt. The design applies it to every card-charge note, however early, because the person filing one is saying that no receipt is coming.
 
@@ -116,8 +127,8 @@ Existing rules apply with no change:
 - The submitter, the person reimbursed and their households can't approve or sign.
 - One person signs one step of an expense, and nobody signs while someone in their household holds another step.
 - The Board signs after finance. If nobody independent is left, the expense is held for the Board to resolve.
-- A reimbursement to a non-member takes a Board seat anyway. If question 1 settles on one signature, the same one covers both reasons.
-- At $2,000 or more the Board's approval must also be recorded in words.
+- A reimbursement to a non-member takes one Board member's signature after finance's. On a note that needs the Board's decision, it takes both.
+- At $2,000 or more the Board's approval must be recorded in words. On a note that needs the Board's decision, one record covers both.
 - A note over the capital thresholds goes to capital review.
 
 **What approvers see.** A bucket approver reads only `internal` fields, so the reason is stored at that tier. Otherwise the person asked to approve the note couldn't read why there is no receipt. Finance reads it too, which is how the written reason reaches the Treasurer as §XII.6 requires. The form says that approvers will read it. The signer's name stays `pii`, seen by finance and the Board, as for every expense today.
@@ -151,7 +162,7 @@ The app keeps, for audit:
 
 **One person files many notes.** Finance and the Board see, on the expense, how many notes the same person had approved in the last 12 months and their total. It is counted from the expenses, so there is no second record, and it blocks nothing: a person decides. Splitting one purchase into two notes under the limit shows up here too.
 
-**The right to skip the Board is withdrawn.** Under §IX.4 the Treasurer or the Board may withdraw it from a program, from everything under a program leader, or from named people. They can still file notes, but every one, whatever its size, then needs the Board's approval to be reimbursed. Whether the app enforces this is question 3.
+**The right to skip the Board is withdrawn.** Under §IX.4 the Treasurer or the Board may withdraw it from a program, from everything under a program leader, or from named people. They can still file notes, but every one, whatever its size, then needs the Board's decision to be reimbursed. Whether the app enforces this is question 3.
 
 **Someone uploads a paper note as a receipt.** The app can't detect this. Finance rejects it and asks for a note, and the upload page points to "I don't have a receipt".
 
@@ -176,14 +187,14 @@ The form ships last, and in a later release than PRs 2 and 3. `CompletedReceiptS
 |---|---|---|
 | 1. Boundary | The classifications for `noteReason` and `notePaymentType` on the receipt view and for finance's count of earlier notes, and that count in the expense detail's `returns` | Strip tests: an uploader sees the reason and payment type of their own notes only; a bucket approver sees neither the count nor the signer |
 | 2. Expense intake | The `CompletedReceipt` field, the `note_in_lieu_reason` migration, and intake writing both columns | Integration: a payload with a reason builds a flagged expense through workflow-mapping; one without builds an unflagged one; the `CHECK` refuses a mismatch |
-| 3. Sign-off and limit | The reimbursement rule, the card-charge rule in `needsBoardApproval`, the setting, the settings field, and the note's mark, reason and count on the expense page | Unit: every row of both approval tables, reimbursements at $49.99 and $50.00, and a card charge whose rule is the same at both. Integration: neither a $50 reimbursement without the Board's approval nor an unauthorized card charge with only a Board member's signature reaches the outbox |
+| 3. Sign-off and limit | The reimbursement and card-charge rules in `needsBoardApproval`, the note's wording on the form that records the Board's decision, the setting, the settings field, and the note's mark, reason and count on the expense page | Unit: every row of both approval tables, reimbursements at $49.99 and $50.00, and a card charge whose rule is the same at both. A non-member's reimbursement with a receipt is unchanged. Integration: a $50 reimbursement note and an unauthorized card-charge note, each with every signature but no recorded decision, never reach the outbox; recording it releases them |
 | 4. QuickBooks memo | The memo text | Unit on `composeWrite`: a note's memo is marked, a receipt's is unchanged |
 | 5. The note as a receipt | The migration for the two note columns, input schema, signing, clearing the signature on edit, and the wider duplicate test. The upload route refuses a note until PR 6 | Integration: an unsigned card-charge note doesn't finalize; each kind of edit clears the signature; a Board member can't sign for the purchaser; a note and a receipt with one total and different stores are held |
-| 6. The form | "I don't have a receipt", the signing page, the note in place of the file, and the upload route accepting it | Flow test: a $50 reimbursement note is filed, signed, approved, signed by finance and approved by the Board, and is ready to post; without the Board it isn't. An Everyday card-charge note is ready once finance signs |
+| 6. The form | "I don't have a receipt", the signing page, the note in place of the file, and the upload route accepting it | Flow test: a $50 reimbursement note is filed, signed, approved, signed by finance, and is ready to post once the Board's decision is recorded, not before. An Everyday card-charge note is ready once finance signs |
 | 7. Boundary | The route entry for attaching a late receipt | Permission test: only the note's uploader, the person reimbursed and finance are admitted |
 | 8. Attach a late receipt | The route and the button | Integration: attaching to an approved note keeps its signatures and adds the file; a second attach is refused |
 
-PRs 3, 4 and 5 each need PR 2, and PR 6 needs all of them. PR 3 waits for question 1, PR 5 for question 2, and PRs 7 and 8 for question 4. The rule that notes are handled outside the app is retired when PR 6 ships. The lasting parts of this doc move into `RECEIPT.md`, `RECEIPT_PIPELINE.md` and `EXPENSE_QB.md` with the PRs that build them, and the last PR deletes this file.
+PRs 3, 4 and 5 each need PR 2, and PR 6 needs all of them. PR 5 waits for question 2, and PRs 7 and 8 for question 4. The rule that notes are handled outside the app is retired when PR 6 ships. The lasting parts of this doc move into `RECEIPT.md`, `RECEIPT_PIPELINE.md` and `EXPENSE_QB.md` with the PRs that build them, and the last PR deletes this file.
 
 ## Rules this relies on
 
@@ -196,6 +207,8 @@ PRs 3, 4 and 5 each need PR 2, and PR 6 needs all of them. PR 3 waits for questi
 | A non-member is reimbursed with Board of Directors approval only. | Financial Policy, Art. IX §IX.2 |
 | A card charge is approved by the program approver if it is in a program budget, and by the Treasurer. If it is neither Everyday nor authorized by the Board in writing, another Board member approves too. | Financial Policy, Art. XII §XII.4 |
 | A card charge with no receipt after 15 days is paid at the Treasurer's discretion if it is Everyday or Board-authorized. Otherwise it needs a Board action. The purchaser always gives the Treasurer a written reason. | Financial Policy, Art. XII §XII.6 |
+| An act of the Board is a majority vote at a meeting with a quorum, or written consent by a majority of Directors without a meeting. | Bylaws §§II.06, II.07 |
+| "Board of Directors approval" of a reimbursement on a note is a majority of the Board, recorded in the app. | Owner decision |
 | Nobody decides a matter for themselves or their household. | Ethics Policy, Art. III §III.5 |
 | Purchases of $2,000 or more are reviewed by the Board. | Procurement Policy, Art. III |
 | The person reimbursed signs by confirming the receipt as read. Submitting it is not the signature. | Owner decision |
@@ -208,11 +221,13 @@ PRs 3, 4 and 5 each need PR 2, and PR 6 needs all of them. PR 3 waits for questi
 
 ## Questions for the owner
 
-1. **When a reimbursement on a note needs "Board of Directors approval", what counts as that approval?** One Board member's signature, or a decision by the Board, recorded in words? The policy doesn't say. For a note, §IX.2 says "Board of Directors approval". For an ordinary reimbursement outside a program budget, §IX.3 asks for "any Board Member". The different words may mean that a note needs more than one member. Or §IX.3 may simply be how the Board's approval is signed. *Recommendation: one Board member who isn't the Treasurer and has no conflict, once the Board confirms that reading.* The app already treats §IX.2's same words that way for a non-member's reimbursement, and a decision by the whole Board over a $60 purchase could wait for its next meeting. If the Board means a decision, the app can already hold an expense until one is recorded, so the change is small. **This is Board policy, and it blocks PR 3.** Card charges don't depend on it.
+Question 1 is decided. The others keep their numbers.
+
+1. **When a reimbursement on a note needs "Board of Directors approval", what counts as that approval?** *Decided by the owner: a majority of the Board, by email or at a meeting, recorded in the app as for $2,000 purchases.* It applies to notes only. See [Reimbursements](#reimbursements).
 
 2. **May a purchaser with no account use a note?** §IX.2 requires the purchaser's own signature, so a Board member can't confirm for them as they can for a receipt. *Recommendation: only by signing in and signing it themselves.* The other choice is a paper note signed by the purchaser and attached by a Board member. That meets the policy too, but it needs a file on the note and a second way of signing, for what should be a rare case. **This blocks PR 5.**
 
-3. **Should the app enforce a withdrawal under §IX.4?** It would send every note from a named program or person to the Board, whatever its size. *Recommendation: not at first.* Finance sees the count of earlier notes and must sign every one, so finance can hold a note until the Board has approved it. Enforcement is worth building once a withdrawal has actually been made.
+3. **Should the app enforce a withdrawal under §IX.4?** It would send every note from a named program or person to the Board, whatever its size. *Recommendation: not at first.* Finance sees the count of earlier notes and must sign every one, so finance can hold a note until the Board has decided. Enforcement is worth building once a withdrawal has actually been made.
 
 4. **May a receipt that turns up be attached to a note that is already approved?** Today an approved receipt is read-only. *Recommendation: yes, once, adding the file and changing nothing else.* Otherwise the best evidence has to be uploaded as a duplicate and rejected, and a rejected receipt's file is deleted after a year, while an approved one's is kept for at least seven. **This blocks PRs 7 and 8 only.**
 
