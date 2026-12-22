@@ -8,8 +8,6 @@ import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 
 export const dynamic = "force-dynamic";
 
-const UNFINISHED = { phase: { not: "FINISHED" as const } };
-
 /**
  * Board-only, read-only roster of the org's non-lead household members who are 18
  * or older as of a member-year start — the current one and the next, so the board
@@ -17,11 +15,11 @@ const UNFINISHED = { phase: { not: "FINISHED" as const } };
  * boundary. Age is judged as-of each boundary, never as-of today.
  *
  * Household leads are excluded: this is the "child of the signer turns 18" list,
- * and a lead is the signer. The unfinished programs a person has a place in,
- * volunteers on or leads ride along per row rather than scoping the query —
- * students in non-member households belong on the roster too, and the view
- * differentiates them instead of dropping them. So do the programs they administer
- * or lead a run of, current by the compliance page's definition.
+ * and a lead is the signer. A person's programs ride along per row rather than
+ * scoping the query — students in non-member households belong on the roster too,
+ * and the view differentiates them instead of dropping them. A place counts until
+ * its program is marked finished; a job (volunteer, leader, administrator or run
+ * leader) counts until the end date, by the compliance page's definition.
  *
  * People with no DOB and no 25+ declaration ride along with a null dateOfBirth:
  * their age is unknown, so the page names them in a note instead of placing them
@@ -38,6 +36,7 @@ export const GET = handler('GET /api/membership-audit/turning-18', async () => {
     if (!settings?.orgMembershipYearBoundary) return { BoardSettings: settings, Person: [] };
 
     const today = await orgToday();
+    const runningProgram = runningProgramWhere(today);
     const { next } = memberYearStarts(settings.orgMembershipYearBoundary, today);
 
     const people = await prisma.person.findMany({
@@ -61,16 +60,16 @@ export const GET = handler('GET /api/membership-audit/turning-18', async () => {
             dateOfBirth: true,
             household: { select: { id: true, name: true } },
             programParticipants: {
-                where: { program: UNFINISHED, ...ENROLLED_PARTICIPANT },
+                where: { program: { phase: { not: "FINISHED" } }, ...ENROLLED_PARTICIPANT },
                 select: { program: { select: { id: true, name: true } } },
             },
             programVolunteers: {
-                where: { program: UNFINISHED },
+                where: { program: runningProgram },
                 select: { program: { select: { id: true, name: true } } },
             },
-            programsLed: { where: UNFINISHED, select: { id: true, name: true } },
+            programsLed: { where: runningProgram, select: { id: true, name: true } },
             programsAdministered: {
-                where: { program: runningProgramWhere(today) },
+                where: { program: runningProgram },
                 select: { program: { select: { id: true, name: true } } },
             },
             instancesLed: {
