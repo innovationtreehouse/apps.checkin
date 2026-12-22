@@ -9,6 +9,7 @@ import type { PostingTurn } from '@checkin/quickbooks';
 import { runExpenseQbPosting } from '@checkin/expense';
 import { runInKindQbPosting } from '@checkin/bulk-donation';
 import { drainIncomeOutbox } from '@checkin/income';
+import prisma from '@/lib/prisma';
 import { catchUpPosting, postingCatchUpState, postingSlotStatus, requestPostingRun, runPostingQueue } from '../quickBooksPosting';
 
 interface SlotRow { orgId: string; holder: string | null; runId: string | null; until: Date; lastRuns: Record<string, unknown> | null }
@@ -168,6 +169,18 @@ it("a crashed run frees the slot; a stranded queue restarts with finance's catch
     expect(audits).toEqual([expect.objectContaining({ actorId: 7, tableName: 'QuickBooksPostingQueue', newData: { lane: 'expense', request: 'catch-up' } })]);
     expect(order).toEqual(['expense', 'income']);
     expect(queue).toEqual([]);
+});
+
+it('a catch-up whose audit row cannot be written asks for nothing', async () => {
+    const audit = jest.spyOn(prisma.auditLog, 'create').mockRejectedValueOnce(new Error('audit down'));
+
+    await expect(catchUpPosting('expense', 7)).rejects.toThrow('audit down');
+    await settle();
+    audit.mockRestore();
+
+    expect(expense).not.toHaveBeenCalled();
+    expect(queue).toEqual([]);
+    expect(slots.size).toBe(0);
 });
 
 it('the daily run starts lanes still queued while the slot is free', async () => {
