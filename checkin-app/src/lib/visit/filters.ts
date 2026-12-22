@@ -1,5 +1,6 @@
 import type { OrgMembershipStatus, Person, Prisma } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
+import { dayStartIn } from "@/lib/time";
 
 /**
  * A live (non-tombstoned) Visit. A deleted visit keeps its row (deletedAt +
@@ -10,6 +11,16 @@ import type { DbClient } from "@/lib/db-client";
  * without this filter and isn't an explicitly justified exception.
  */
 export const LIVE_VISIT: Prisma.VisitWhereInput = { deletedAt: null };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Arrivals on `day` (a UTC-midnight calendar day) and the seven whole days each side, as days in `timeZone`. */
+export function arrivedWithinWeekOf(day: Date, timeZone: string): Prisma.DateTimeFilter {
+    return {
+        gte: dayStartIn(new Date(day.getTime() - 7 * DAY_MS), timeZone),
+        lt: dayStartIn(new Date(day.getTime() + 8 * DAY_MS), timeZone),
+    };
+}
 
 /** Household statuses whose keyholders hold no keyholder authority. */
 export const KEYHOLDER_VOID_STATUSES: OrgMembershipStatus[] = ["DENIED", "REVOKED"];

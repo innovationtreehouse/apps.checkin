@@ -1,7 +1,8 @@
+import type { Prisma } from "@/generated/prisma/client";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
+import { arrivedWithinWeekOf } from "@/lib/visit/filters";
 import { handler, unauthorized } from "@/security/handler";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Registry-governed (GET /api/profile/visits): admission 'authenticated';
 // view grants their_own:personal only — arrivedAt/departedAt (personal tier)
@@ -17,32 +18,25 @@ export const GET = handler('GET /api/profile/visits', async ({ req, auth }) => {
     const { searchParams } = new URL(req.url);
     const filterDateStr = searchParams.get('date');
 
-    let startDate: Date;
-    let endDate: Date;
+    let arrivedAt: Prisma.DateTimeFilter;
 
     if (filterDateStr) {
-        // The date-only filter parses to UTC midnight, so shift the window in UTC
-        // too — getDate/setDate read local fields and skew the bounds by the
-        // server's DST offset across a transition.
-        const baseMs = new Date(filterDateStr).getTime();
-        startDate = new Date(baseMs - 7 * DAY_MS);
-        endDate = new Date(baseMs + 7 * DAY_MS);
+        const day = new Date(filterDateStr);
+        arrivedAt = arrivedWithinWeekOf(day, await resolveDisplayTimezone());
     } else {
-        endDate = new Date();
-        startDate = new Date();
-        startDate.setDate(endDate.getDate() - 7);
+        const endDate = new Date();
+        const startDate = new Date(endDate);
+        startDate.setDate(endDate.getDate() - 14);
+        arrivedAt = { gte: startDate, lte: endDate };
     }
 
     // Row filter (security-critical, enforced in the query): own rows
-    // only, not-deleted, ±7-day window.
+    // only, not-deleted, within the date window.
     const visits = await prisma.visit.findMany({
         where: {
             personId: userId,
             deletedAt: null,
-            arrivedAt: {
-                gte: startDate,
-                lte: endDate
-            }
+            arrivedAt
         },
         orderBy: { arrivedAt: 'desc' },
         select: {
