@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
 import { isSafetyGuideUrl, SAFETY_GUIDE_URL_ERROR } from "@/lib/safetyGuide";
 import { isToolName, isToolNameTaken, TOOL_NAME_REQUIRED, TOOL_SELECT, TOOL_UNNAMED, toolNameFields, toolNameTakenResponse } from "@/lib/shop/toolName";
@@ -60,6 +61,7 @@ export const PATCH = withAuth(
         return NextResponse.json({ success: true, tool });
     } catch (error) {
         if (isToolNameTaken(error)) return toolNameTakenResponse(prisma, name);
+        if (isPrismaError(error, "P2025")) return apiError("Tool not found", 404);
         await logBackendError(error, "PATCH /api/shop/tools/[id]");
         return apiError("Failed to update tool", 500);
     }
