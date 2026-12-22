@@ -19,6 +19,7 @@ jest.mock("@/lib/emergencyContacts/service", () => ({
 
 const householdFindMany = jest.fn();
 const revokedFindMany = jest.fn();
+const personFindMany = jest.fn();
 // Every other query answers empty: the compliance route reaches its household read
 // with one REVOKED household and nothing else.
 jest.mock("@/lib/prisma", () => {
@@ -26,6 +27,7 @@ jest.mock("@/lib/prisma", () => {
     const models: Record<string, unknown> = {
         household: { findMany: (...a: unknown[]) => householdFindMany(...a) },
         orgMembership: { findMany: (...a: unknown[]) => revokedFindMany(...a) },
+        person: { findMany: (...a: unknown[]) => personFindMany(...a) },
     };
     return { __esModule: true, default: new Proxy(models, { get: (t, model: string) => t[model] ?? emptyModel }) };
 });
@@ -40,7 +42,8 @@ beforeEach(() => {
     jest.mocked(getServerSession).mockResolvedValue({ user: { id: 99, isBoardMember: true } });
     revokedFindMany.mockImplementation(async (args: { where: { status: unknown } }) =>
         typeof args.where.status === "object" ? [{ householdId: 10, status: "REVOKED" }] : []);
-    householdFindMany.mockResolvedValue([{ id: 10, name: "Smith", householdMembers: [LEAD] }]);
+    personFindMany.mockResolvedValue([]);
+    householdFindMany.mockResolvedValue([{ id: 10, name: "Smith", householdMembers: [LEAD], emergencyContacts: [] }]);
 });
 
 describe("GET /api/membership-audit/compliance", () => {
@@ -62,15 +65,36 @@ describe("GET /api/membership-audit/compliance", () => {
 });
 
 describe("GET /api/membership-audit/households-missing-contact", () => {
-    it("selects the household's id, name and lead contact columns", async () => {
+    it("selects the household's id, name, lead contact columns and what makes a contact invalid", async () => {
         const res = await missingContactGET(req("/api/membership-audit/households-missing-contact"));
         expect(res.status).toBe(200);
 
         const args = householdFindMany.mock.calls[0][0];
         expect(args).not.toHaveProperty("include");
-        expect(sortedKeys(args.select)).toEqual(["householdMembers", "id", "name"]);
+        expect(sortedKeys(args.select)).toEqual(["emergencyContacts", "householdMembers", "id", "name"]);
         expect(sortedKeys(args.select.householdMembers.select)).toEqual(["email", "id", "name", "phone"]);
-        expect(sortedKeys((await res.json()).households[0])).toEqual(["id", "leads", "name"]);
+        expect(sortedKeys(args.select.emergencyContacts.select)).toEqual(["conflictParticipantId", "id", "name", "phone"]);
+        expect(sortedKeys((await res.json()).households[0])).toEqual(["contacts", "id", "leads", "name"]);
+    });
+
+    it("ships why each contact isn't valid, without its phone number", async () => {
+        personFindMany.mockResolvedValue([{ id: 2, name: "Lead" }]);
+        householdFindMany.mockResolvedValue([{
+            id: 10, name: "Smith", householdMembers: [LEAD],
+            emergencyContacts: [
+                { id: 1, name: "Aunt May", phone: "", conflictParticipantId: null },
+                { id: 3, name: "", phone: "555-0101", conflictParticipantId: null },
+                { id: 4, name: "Leah", phone: "555-0000", conflictParticipantId: 2 },
+            ],
+        }]);
+
+        const res = await missingContactGET(req("/api/membership-audit/households-missing-contact"));
+
+        expect((await res.json()).households[0].contacts).toEqual([
+            { id: 1, name: "Aunt May", isPhoneMissing: true, memberName: null },
+            { id: 3, name: "", isPhoneMissing: false, memberName: null },
+            { id: 4, name: "Leah", isPhoneMissing: false, memberName: "Lead" },
+        ]);
     });
 });
 

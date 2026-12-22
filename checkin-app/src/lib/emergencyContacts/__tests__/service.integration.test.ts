@@ -24,6 +24,9 @@ import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { withArchivedHouseholds } from '@/lib/household/archived';
+import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
+import { fixtureProgramName } from '@/test-helpers/programName';
 
 const TAG = "ec-service-test";
 
@@ -291,18 +294,18 @@ describe("updateContact + deleteContact", () => {
 });
 
 describe("countHouseholdsMissingValidContact — admin alarm", () => {
-    it("counts only member/in-intake households lacking a valid contact", async () => {
+    it("counts a household with a submitted application until it has a valid contact", async () => {
         const baseline = await countHouseholdsMissingValidContact(prisma);
 
-        // In-intake household with a flagged (invalid) contact -> should count.
+        // Submitted application and a flagged (invalid) contact -> should count.
         const hh = await makeHousehold("alarm-intake");
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh, status: "NONE" } });
-        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'INTAKE') } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION') } });
         await createContact(prisma, hh, { name: "Aunt May", phone: "555-555-2000" });
         await addMember(hh, { name: "Aunt May", phone: "555-555-2000" });
         await reconcileHouseholdConflicts(prisma, hh);
 
-        // A non-member household with no contact -> should NOT count.
+        // A non-member household with no contact and no program -> should NOT count.
         await makeHousehold("alarm-nonmember");
 
         expect(await countHouseholdsMissingValidContact(prisma)).toBe(baseline + 1);
@@ -319,6 +322,99 @@ describe("countHouseholdsMissingValidContact — admin alarm", () => {
         const after = await findHouseholdsMissingValidContact(prisma);
         expect(after.length).toBe(before.length + 1);
         expect(after).toContain(hh);
+    });
+
+    /** Whether the list has the household. The count must agree with the list. */
+    async function listed(hh: number) {
+        const ids = await findHouseholdsMissingValidContact(prisma);
+        expect(await countHouseholdsMissingValidContact(prisma)).toBe(ids.length);
+        return ids.includes(hh);
+    }
+
+    async function apply(hh: number, membership: "NONE" | "DENIED", tracks: ReturnType<typeof applicationTracks>) {
+        const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh, status: membership } });
+        await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...tracks } });
+    }
+
+    it("leaves out an application the family is still filling in, blocked or not", async () => {
+        const filling = await makeHousehold("alarm-filling");
+        await apply(filling, "NONE", applicationTracks("INITIAL", "INTAKE"));
+        const blocked = await makeHousehold("alarm-blocked-early");
+        await apply(blocked, "NONE", { ...applicationTracks("INITIAL", "BLOCKED"), submittedAt: null });
+        expect(await listed(filling)).toBe(false);
+        expect(await listed(blocked)).toBe(false);
+    });
+
+    it("lists a submitted application that is blocked", async () => {
+        const hh = await makeHousehold("alarm-blocked");
+        await apply(hh, "NONE", { ...applicationTracks("INITIAL", "BLOCKED"), submittedAt: new Date() });
+        expect(await listed(hh)).toBe(true);
+    });
+
+    it("leaves out a denied household, even while a refund is owed", async () => {
+        const hh = await makeHousehold("alarm-denied");
+        await apply(hh, "DENIED", { ...applicationTracks("INITIAL", "PENDING_BG_CLEARANCE"), refundOwedAt: new Date() });
+        expect(await listed(hh)).toBe(false);
+    });
+
+    describe("with someone in a program", () => {
+        let leaderId: number;
+        let programId: number;
+
+        beforeAll(async () => {
+            leaderId = await createFixtureLeader(fixtureClient, `${TAG}-leader`);
+            programId = (await fixtureClient.program.create({
+                data: { ...fixtureProgramName(TAG), leadMentorId: leaderId, appliesToYear: 2099, startAt: new Date("2099-01-01"), endAt: new Date("2099-12-31"), phase: "RUNNING" },
+            })).id;
+        });
+
+        afterEach(async () => {
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
+            await fixtureClient.program.update({ where: { id: programId }, data: { phase: "RUNNING" } });
+        });
+
+        afterAll(async () => {
+            await fixtureClient.program.delete({ where: { id: programId } });
+            await deleteFixtureLeader(fixtureClient, leaderId);
+        });
+
+        async function enrolled(suffix: string, status: "ACTIVE" | "PENDING" | "WITHDRAWN") {
+            const hh = await makeHousehold(suffix);
+            const { id: personId } = await addMember(hh, { name: "Kid" });
+            await fixtureClient.programParticipant.create({ data: { programId, personId, status, ...(status === "WITHDRAWN" && { endedAt: new Date() }) } });
+            return hh;
+        }
+
+        it.each(["ACTIVE", "PENDING"] as const)("lists a non-member household with a %s place until it has a valid contact", async (status) => {
+            const hh = await enrolled(`alarm-place-${status}`, status);
+            expect(await listed(hh)).toBe(true);
+            await createContact(prisma, hh, { name: "Neighbor Bob", phone: "555-555-4000" });
+            expect(await listed(hh)).toBe(false);
+        });
+
+        it("leaves out a withdrawn place", async () => {
+            expect(await listed(await enrolled("alarm-withdrawn", "WITHDRAWN"))).toBe(false);
+        });
+
+        it("leaves out a finished program", async () => {
+            const hh = await enrolled("alarm-finished", "ACTIVE");
+            await fixtureClient.program.update({ where: { id: programId }, data: { phase: "FINISHED" } });
+            expect(await listed(hh)).toBe(false);
+        });
+
+        it("leaves out a denied household and an archived one", async () => {
+            const denied = await enrolled("alarm-denied-place", "ACTIVE");
+            await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: denied, status: "DENIED" } });
+            const archived = await enrolled("alarm-archived-place", "ACTIVE");
+            await withArchivedHouseholds((tx) => tx.household.update({ where: { id: archived }, data: { archivedAt: new Date() } }));
+            try {
+                expect(await listed(denied)).toBe(false);
+                expect(await listed(archived)).toBe(false);
+            } finally {
+                // Row security hides an archived household from the suite's cleanup.
+                await withArchivedHouseholds((tx) => tx.household.update({ where: { id: archived }, data: { archivedAt: null } }));
+            }
+        });
     });
 
     it("leaves out a household whose only application the board closed", async () => {
