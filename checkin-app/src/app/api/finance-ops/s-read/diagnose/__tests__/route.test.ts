@@ -12,6 +12,7 @@
 import type { NextRequest } from 'next/server';
 import { GET } from '../route';
 import type { DiagStep } from '../route';
+import { logger } from '@/lib/logger';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -39,8 +40,11 @@ const req = () => new Request('http://localhost/api/finance-ops/s-read/diagnose'
 const asBoard = () => mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
 
 async function stepsOf(res: Response): Promise<Map<string, DiagStep>> {
-    const { steps } = await res.json();
-    return new Map((steps as DiagStep[]).map((s) => [s.id, s]));
+    const { steps } = (await res.json()) as { steps: DiagStep[] };
+    const byId = new Map(steps.map((s) => [s.id, s]));
+    // The page keys its list on the id, and a Map would hide a repeat.
+    expect(steps).toHaveLength(byId.size);
+    return byId;
 }
 
 const pgError = (code: string) => Object.assign(new Error(`probe failed (${code})`), { code });
@@ -226,6 +230,33 @@ describe('latest-run + clock steps', () => {
         expect(steps.get('clock')!.ok).toBe(false);
         expect(steps.get('clock')!.detail).toMatch(/future/i);
         expect(steps.get('clock')!.detail).toMatch(/timezone/i);
+    });
+
+    it('a failed status read fails latest-run, skips clock and is logged', async () => {
+        const logged = jest.spyOn(logger, 'error').mockImplementation(() => {});
+        const failure = new Error('status read down');
+        syncStatusMock.mockRejectedValue(failure);
+        asBoard();
+        const steps = await stepsOf(await GET(req()));
+        expect(steps.get('latest-run')!.ok).toBe(false);
+        expect(steps.get('latest-run')!.detail).toMatch(/reading the latest failed/i);
+        expect(steps.get('clock')!.ok).toBeNull();
+        expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
+        logged.mockRestore();
+    });
+
+    it('a failed latest-run read fails only the clock step and is logged', async () => {
+        const logged = jest.spyOn(logger, 'error').mockImplementation(() => {});
+        const failure = new Error('latest read down');
+        latestSyncRunMock.mockRejectedValue(failure);
+        asBoard();
+        const steps = await stepsOf(await GET(req()));
+        expect(steps.get('latest-run')!.ok).toBe(true);
+        expect(steps.get('latest-run')!.detail).toContain('INCREMENTAL COMPLETED');
+        expect(steps.get('clock')!.ok).toBe(false);
+        expect(steps.get('clock')!.detail).toMatch(/start time failed/i);
+        expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
+        logged.mockRestore();
     });
 });
 
