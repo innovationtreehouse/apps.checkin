@@ -7,7 +7,7 @@
  */
 import type { AccessTokenSource, QboAccount } from "@checkin/quickbooks";
 import { kindOf } from "@checkin/component-kit";
-import { message, withTimeout, type ConfigCheck } from "@/lib/configHealth";
+import { message, withTimeout, type ConfigCheck } from "@/lib/healthCheck";
 import { tryBuildQuickBooks } from "@/lib/quickbooks/client";
 import { quickBooksPicksCheck } from "@/lib/quickbooks/picksHealth";
 import { bucketClassesCheck } from "@/lib/finance/bucketClassCheck";
