@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
-import { disconnectMirror, lineVariantStats, minRealOrderLegacyId } from "@/lib/shopifyRead/client";
+import { disconnectMirror, lineVariantStats, minRealOrderLegacyId, ordersByCustomerEmails } from "@/lib/shopifyRead/client";
 
 const TAG = "mirror-client-sql-test";
 const MIRROR_DB = `${new URL(process.env.DATABASE_URL!).pathname.slice(1)}_mirror_client_sql`;
@@ -126,5 +126,30 @@ describe("lineVariantStats against a real mirror", () => {
         await mirrorLine(testLoaded, { variantId: "v-6" });
 
         expect(await lineVariantStats()).toEqual({ lines: 4, withVariant: 2 });
+    });
+});
+
+describe("ordersByCustomerEmails against a real mirror", () => {
+    async function orderFrom(legacyId: string, email: string | null, opts: { source?: Source; test?: boolean } = {}) {
+        const gid = await mirrorOrder(legacyId, opts);
+        await mirror.query(`UPDATE shop_order SET customer_email = $1 WHERE shopify_gid = $2`, [email, gid]);
+    }
+    const found = async (emails: string[]) => (await ordersByCustomerEmails(emails)).map((o) => o.legacyId);
+
+    it("finds a buyer's real orders whatever the case or spaces asked with, and nobody else's", async () => {
+        await orderFrom("101", "Pat@Example.com");
+        await orderFrom("102", "pat@example.com", { source: "BACKFILL" });
+        await orderFrom("103", "sam@example.com");
+        await orderFrom("104", "pat@example.com", { test: true });
+        await orderFrom("105", "pat@example.com", { source: "HAND_LOADED" });
+
+        expect(await found([" PAT@example.com ", "pat@example.com"])).toEqual(["101", "102"]);
+    });
+
+    it("finds nothing for blank addresses, not every order without an email", async () => {
+        await orderFrom("101", null);
+        await orderFrom("102", "");
+
+        expect(await found(["", "  "])).toEqual([]);
     });
 });
