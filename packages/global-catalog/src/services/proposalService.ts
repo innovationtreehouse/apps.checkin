@@ -15,7 +15,7 @@ import { ServiceError, settleCounts } from "@checkin/component-kit";
 import { canMove, type MoveRecord } from "../workflows/engine";
 import { itemReferenceProposalMachine } from "../workflows/item-reference-proposal.machine";
 import { normalizeDescription } from "../lib/normalizeDescription";
-import { emitOrgEvent, recordTransition, transactionWithEvents } from "./orgEventService";
+import { emitOrgEvent, transactionWithEvents } from "./orgEventService";
 import { assertNoReferenceConflict, isItemArchived } from "./referenceMatchingService";
 
 /** The host nav's pill counts: every org's open items in the queues a catalog manager reviews. A failed count is left out. */
@@ -173,11 +173,13 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
     const toSupersede = supersededWhere ? await proposalRepo.findManyItemReferenceProposalsToSupersede(tx, supersededWhere) : [];
     const reason = `Superseded by approved proposal #${proposalId}`;
     for (const row of toSupersede) {
-      await apply(tx, itemReferenceProposalMachine, { id: row.id }, "supersede", {
+      const superseded = await apply(tx, itemReferenceProposalMachine, { id: row.id }, "supersede", {
+        actor: userId,
         with: { reviewedByUserId: userId, reviewedAt, rejectionReason: reason, supersededByProposalId: proposalId },
-        record: "none",
+        record: (): MoveRecord => ({ orgId: row.orgId, note: reason }),
       });
-      await recordTransition(tx, "item_reference_proposal", row.id, row.orgId, ItemReferenceProposalStatus.pending, ItemReferenceProposalStatus.superseded, userId, reason);
+      // Another reviewer decided this one first: it keeps that decision, and has no supersession to announce.
+      if (!superseded.applied) continue;
       await emitOrgEvent(tx, row.orgId, {
         eventType: "item_reference_proposal_superseded",
         version: 1,
