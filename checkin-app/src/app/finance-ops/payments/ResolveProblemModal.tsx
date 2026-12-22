@@ -3,7 +3,7 @@
 import { Button, Group, Modal, Text, Textarea } from '@mantine/core';
 import { kindTitle } from './payments';
 
-/** `disputeWon`: the Board records a chargeback as won, which needs a note and clears the order's reversal. */
+/** Both forms need a note. `disputeWon`: the Board records a chargeback as won, which clears the order's reversal. */
 export function ResolveProblemModal({ opened, onClose, problemKind, note, onNoteChange, onConfirm, disputeWon = false }: {
   opened: boolean;
   disputeWon?: boolean;
@@ -29,20 +29,22 @@ export function ResolveProblemModal({ opened, onClose, problemKind, note, onNote
       ) : (
         <Text mb="sm">
           This takes the problem{problemKind && <> (<b>{kindTitle(problemKind)}</b>)</>} off the list. It
-          doesn&apos;t refund or change the payment, so only mark it once you&apos;ve dealt with it.
+          doesn&apos;t refund or change the payment, so only mark it once you&apos;ve dealt with it. Say what
+          was done about it, for example &quot;refunded in the store&quot;.
         </Text>
       )}
       <Textarea
+        label={disputeWon ? 'How do you know the dispute was won?' : 'What was done about it?'}
+        required
         value={note}
         onChange={(e) => onNoteChange(e.currentTarget.value)}
-        placeholder={disputeWon ? 'How do you know the dispute was won? (required)' : 'What did you do? (optional)'}
         autosize
         minRows={3}
         mb="lg"
       />
       <Group justify="flex-end">
         <Button variant="default" onClick={onClose}>Cancel</Button>
-        <Button onClick={onConfirm} disabled={disputeWon && note.trim() === ''}>{disputeWon ? 'Record dispute won' : 'Mark as handled'}</Button>
+        <Button onClick={onConfirm} disabled={note.trim() === ''}>{disputeWon ? 'Record dispute won' : 'Mark as handled'}</Button>
       </Group>
     </Modal>
   );

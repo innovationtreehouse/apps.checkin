@@ -17,7 +17,7 @@ import { clearWonDispute } from "@/lib/finance/reconcile/wonDispute";
  * one reconciler-detected payment problem.
  *   claim       → an OPEN problem becomes ACKNOWLEDGED, stamped with who is handling it.
  *   unclaim     → an ACKNOWLEDGED problem goes back to OPEN, whoever claimed it.
- *   resolve     → status RESOLVED, stamped with who/when + a note.
+ *   resolve     → status RESOLVED, stamped with who/when + a note (required).
  *   dispute_won → a CHARGEBACK the Board records as won (note required): resolves
  *                 it and clears the order's reversal (`clearWonDispute`).
  * Only a real session may act (mirrors the payment-plans route), never on their
@@ -45,9 +45,12 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
             if (note !== undefined && note !== null && typeof note !== 'string') {
                 return apiError("note must be a string", 400);
             }
-            const disputeNote = typeof note === 'string' ? note.trim() : '';
-            if (action === 'dispute_won' && !disputeNote) {
+            const trimmedNote = typeof note === 'string' ? note.trim() : '';
+            if (action === 'dispute_won' && !trimmedNote) {
                 return apiError("A won dispute needs a note saying how you know it was won", 400);
+            }
+            if (action === 'resolve' && !trimmedNote) {
+                return apiError('Marking a payment problem as handled needs a note saying what was done about it, for example "refunded in the store"', 400);
             }
 
             const conflict = await exceptionConflict(id, auth.user.id, { action });
@@ -59,11 +62,11 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
             }
 
             if (action === 'dispute_won') {
-                await clearWonDispute(id, auth.user.id, disputeNote);
+                await clearWonDispute(id, auth.user.id, trimmedNote);
                 return NextResponse.json({ success: true });
             }
 
-            const { from, data, refusal } = transition(action, auth.user.id, typeof note === 'string' ? note : null);
+            const { from, data, refusal } = transition(action, auth.user.id, trimmedNote);
 
             const updated = await prisma.$transaction(async (tx) => {
                 const { count } = await tx.paymentException.updateMany({
@@ -103,7 +106,7 @@ type Transition = {
 };
 
 /** The states an action applies to and what it writes. */
-function transition(action: 'claim' | 'unclaim' | 'resolve', actorId: number, note: string | null): Transition {
+function transition(action: 'claim' | 'unclaim' | 'resolve', actorId: number, note: string): Transition {
     switch (action) {
         case 'claim':
             return {

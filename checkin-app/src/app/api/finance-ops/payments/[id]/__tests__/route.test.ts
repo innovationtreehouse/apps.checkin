@@ -170,6 +170,8 @@ describe('PATCH /api/finance-ops/payments/[id] — own-household guard', () => {
 });
 
 describe('PATCH /api/finance-ops/payments/[id] — request body', () => {
+    const RESOLVE_NEEDS_NOTE = 'Marking a payment problem as handled needs a note saying what was done about it, for example "refunded in the store"';
+
     it.each([
         ['malformed JSON', '{"action": "resolve"', 'Request body must be a JSON object'],
         ['a JSON null', 'null', 'Request body must be a JSON object'],
@@ -177,6 +179,10 @@ describe('PATCH /api/finance-ops/payments/[id] — request body', () => {
         ['an unknown action', JSON.stringify({ action: 'delete' }), "action must be 'claim', 'unclaim', 'resolve' or 'dispute_won'"],
         ['a won dispute with no note', JSON.stringify({ action: 'dispute_won' }), 'A won dispute needs a note saying how you know it was won'],
         ['a won dispute with a blank note', JSON.stringify({ action: 'dispute_won', note: '  ' }), 'A won dispute needs a note saying how you know it was won'],
+        ['a resolve with no note', JSON.stringify({ action: 'resolve' }), RESOLVE_NEEDS_NOTE],
+        ['a resolve with a null note', JSON.stringify({ action: 'resolve', note: null }), RESOLVE_NEEDS_NOTE],
+        ['a resolve with an empty note', JSON.stringify({ action: 'resolve', note: '' }), RESOLVE_NEEDS_NOTE],
+        ['a resolve with a note of only spaces', JSON.stringify({ action: 'resolve', note: '   ' }), RESOLVE_NEEDS_NOTE],
         ['a non-string note', JSON.stringify({ action: 'resolve', note: 42 }), 'note must be a string'],
     ])('refuses %s with a 400 and writes nothing', async (_label, body, message) => {
         const res = await callWithBody(body);
@@ -186,11 +192,25 @@ describe('PATCH /api/finance-ops/payments/[id] — request body', () => {
         expect(prisma.auditLog.create).not.toHaveBeenCalled();
     });
 
-    it('takes an explicit null note as no note', async () => {
+    it('resolves with the trimmed note', async () => {
         exception.personId = 20;
-        const res = await callWithBody(JSON.stringify({ action: 'resolve', note: null }));
+        const res = await callWithBody(JSON.stringify({ action: 'resolve', note: ' Refunded in the store ' }));
         expect(res.status).toBe(200);
-        expect((prisma.paymentException.updateMany as jest.Mock).mock.calls[0][0].data).toMatchObject({ resolutionNote: null });
+        expect((prisma.paymentException.updateMany as jest.Mock).mock.calls[0][0].data).toMatchObject({
+            status: 'RESOLVED',
+            resolutionNote: 'Refunded in the store',
+        });
+    });
+
+    it.each([
+        [{ action: 'claim' }, 'ACKNOWLEDGED'],
+        [{ action: 'claim', note: null }, 'ACKNOWLEDGED'],
+        [{ action: 'unclaim' }, 'OPEN'],
+    ])('needs no note for %j', async (body, status) => {
+        exception.personId = 20;
+        const res = await callWithBody(JSON.stringify(body));
+        expect(res.status).toBe(200);
+        expect((prisma.paymentException.updateMany as jest.Mock).mock.calls[0][0].data).toMatchObject({ status });
     });
 });
 
