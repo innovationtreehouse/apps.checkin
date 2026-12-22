@@ -11,6 +11,7 @@ import { membershipYearCycle, bgValidUntilBoundary, grantableYears, lastSettledY
 import { grantableApplicationWhere, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import { yearVariantId, PaymentError } from "@/lib/membership/payment";
 import { grantInFlightWhere, grantMembership, grantMessage } from "@/lib/membership/grant";
+import { lastRevokes, reactivateMembership, reactivationYears } from "@/lib/membership/reactivate";
 import { liveMembershipYear, membershipYearLabel } from "@/lib/programYear";
 import { ensureHouseholdMembership, HOUSEHOLD, isHouseholdStatus } from "@/lib/membership/householdStatus";
 import { apply } from "@/lib/lifecycle/machine";
@@ -247,6 +248,14 @@ export const GET = handler(
             const lapsedYears = await lastSettledYears(households.flatMap((h) =>
                 h.orgMembership?.status === "ACTIVE" && !h.orgMembership.processes.some((p) => p.status !== "PENDING_PAYMENT") ? [h.orgMembership.id] : []));
 
+            const years = grantableYears(settings?.orgMembershipYearBoundary, today);
+            const reactivatable = await reactivationYears(
+                households.flatMap((h) => (h.orgMembership?.status === "REVOKED" ? [{ id: h.orgMembership.id, householdId: h.id }] : [])),
+                years.map((y) => y.year),
+            );
+
+            const revokes = await lastRevokes([...reactivatable.keys()]);
+
             const withGrantable = households.map((h) => {
                 // Split the single OR probe by status: PENDING_PAYMENT awaits a grant;
                 // any other row is a fee-paid process, so the live year is settled.
@@ -269,6 +278,9 @@ export const GET = handler(
                     awaitingPaymentYear: awaiting?.membershipYear ?? null,
                     applicationStep: (membershipId !== undefined && applicationStep.get(membershipId)) || null,
                     settledForComingYear,
+                    // The year a grant makes this revoked household active again for.
+                    reactivatesYear: (membershipId !== undefined && reactivatable.get(membershipId)) || null,
+                    lastRevoke: (membershipId !== undefined && revokes.get(membershipId)) || null,
                     bgValidUntil,
                     notRenewing: notRenewingYear != null && notRenewingAt ? { year: notRenewingYear, since: notRenewingAt } : null,
                     validUntil: h.orgMembership?.status === "ACTIVE" && cycle && settings?.orgMembershipYearBoundary
@@ -288,7 +300,7 @@ export const GET = handler(
 
             return { OpsHouseholdsPage: {
                 households: withGrantable,
-                grantYears: grantableYears(settings?.orgMembershipYearBoundary, today),
+                grantYears: years,
                 renewalProductMissing,
             } };
         } catch (error) {
@@ -334,7 +346,7 @@ export const POST = withAuth(
     async (req, auth) => {
         try {
             const body = await req.json();
-            const { householdId, active, deny, year, reason, acknowledgeYearMismatch, expectedStatus } = body;
+            const { householdId, active, deny, year, reason, acknowledgeYearMismatch, expectedStatus, reactivate } = body;
 
             if (!householdId) {
                 return apiError("Household ID is required", 400);
@@ -404,7 +416,8 @@ export const POST = withAuth(
                 return NextResponse.json({ success: true, membership: await prisma.orgMembership.findUnique({ where: { id: outcome } }) });
             }
 
-            // The year's control: pays an application awaiting payment, or opens a renewal or joining application.
+            // The year's control: pays an application awaiting payment, opens a renewal or joining application,
+            // or, when the page offered it, reactivates a revoked household that already completed the year.
             if (year !== undefined) {
                 if (!trimmedReason) return apiError("A reason is required to grant a year or open an application.", 400);
                 // The grant applies only to the status the Board saw, so a page that doesn't send it is refused.
@@ -414,6 +427,10 @@ export const POST = withAuth(
                     return apiError("That membership year can't be granted now. Reload the page and try again.", 400);
                 }
                 try {
+                    if (reactivate === true) {
+                        await reactivateMembership(householdId, { actorId: auth.user.id, reason: trimmedReason }, year);
+                        return NextResponse.json({ success: true, message: `Reactivated: the household is a member again for ${membershipYearLabel(year)}.` });
+                    }
                     const result = await grantMembership(householdId, { actorId: auth.user.id, reason: trimmedReason }, year, expectedStatus, acknowledgeYearMismatch === true);
                     return NextResponse.json({
                         success: true,

@@ -374,7 +374,7 @@ describe('Admin Households API Integration Tests', () => {
 
             const req = new Request('http://localhost:4000/api/membership-ops/households', {
                 method: 'POST',
-                body: JSON.stringify({ householdId: testHousehold1Id, year: membershipYearOf(bgBoundary, new Date()), expectedStatus: 'NONE', reason: 'Paid by check' })
+                body: JSON.stringify({ householdId: testHousehold1Id, year: testMembershipYear(bgBoundary), expectedStatus: 'NONE', reason: 'Paid by check' })
             });
 
             const res = await POST(req as unknown as import("next/server").NextRequest);
