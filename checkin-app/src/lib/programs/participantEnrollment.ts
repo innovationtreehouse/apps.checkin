@@ -30,7 +30,7 @@ import { enrollPlace, reenrollPlace } from "@/lib/programs/enrollmentCommands";
 import { isFreeProgram } from "@/lib/programs/freePlace";
 import { isMemberPlaceFree, memberPlaceSeat, ZERO_PRICE_PLACE } from "@/lib/programs/memberPrice";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
-import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 
 /** The session roles these rules read. */
 export type EnrollmentActor = Pick<AuthenticatedUser, "id" | "isSysadmin" | "isBoardMember" | "isFinance">;

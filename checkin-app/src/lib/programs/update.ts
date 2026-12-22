@@ -24,7 +24,7 @@ import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { deadlineMoveWarnings, parseReminderDays, passedReminderDays, REMINDERS_FIRST } from "@/lib/programs/reservationRules";
-import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 
 export interface ProgramEditor {
     id: number;
