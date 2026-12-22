@@ -1,7 +1,7 @@
 /**
  * The expense machine on `@checkin/lifecycle`'s engine. `apply` moves an expense by one of these
- * events, scoped to its organisation, and writes the state to both `state` and its enum copy
- * `stage`. The three choices made from facts are the routers in `expense.routing.ts`.
+ * events, scoped to its organisation, compare-and-sets the enum column `stage`, and writes its text
+ * copy `state` beside it. The three choices made from facts are the routers in `expense.routing.ts`.
  */
 import type * as lifecycle from "@checkin/lifecycle";
 import type { Equal, Expect } from "@checkin/lifecycle";
@@ -54,10 +54,10 @@ async function writeExpenseAudit(tx: Tx, move: lifecycle.Move<ExpenseEngine>): P
 
 const declaration = {
   model: "Expense",
-  column: "state",
+  column: "stage",
   key: ["id"],
   scope: "orgId",
-  mirror: "stage",
+  mirror: "state",
   states: EXPENSE_STATES,
   create: { to: "pending", actor: "submitter" },
   events: {
@@ -90,7 +90,7 @@ const declaration = {
 
 export type ExpenseMove = keyof typeof declaration.events;
 
-export const expenseMachine: lifecycle.Machine<ExpenseEngine, "Expense", ExpenseState, ExpenseMove, never, "state", "id", "orgId", "stage"> = {
+export const expenseMachine: lifecycle.Machine<ExpenseEngine, "Expense", ExpenseState, ExpenseMove, never, "stage", "id", "orgId", "state"> = {
   ...declaration,
   audit: writeExpenseAudit,
 };

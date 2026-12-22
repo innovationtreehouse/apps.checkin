@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { approvalWaitsOnBoard, lineActions, mayRecordBoardAuthorization, signatureTab, type LineActionsInput } from "../../lib/line-actions";
 import { lineHolds } from "../../lib/signoff-facts";
+import type { ExpenseState } from "../../db/schema";
 import type { FilledSeat, SignoffFacts } from "../../lib/signoff";
 import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 
@@ -34,7 +35,7 @@ interface Case {
   isFinance?: boolean;
   facts?: Partial<SignoffFacts>;
   filled?: FilledSeat[];
-  state?: string;
+  state?: ExpenseState;
   backfill?: boolean;
   reimburseeUnknown?: boolean;
   approval?: { status: LineItemOwnerApprovalStatus; budgetOwnerId: number | null; bucketFinal?: boolean } | null;
@@ -43,7 +44,7 @@ interface Case {
   boardApproval?: boolean;
 }
 
-const APPROVED = { state: "qb_pending", approval: { status: "approved" as const, budgetOwnerId: 7 } };
+const APPROVED = { state: "qb_pending" as const, approval: { status: "approved" as const, budgetOwnerId: 7 } };
 
 function run(c: Case) {
   const approval = c.approval === undefined ? { status: "pending" as const, budgetOwnerId: 7 } : c.approval;
@@ -287,7 +288,7 @@ describe("holds", () => {
 });
 
 describe("mayRecordBoardAuthorization", () => {
-  const expense = { state: "qb_pending", backfill: false, reimburseeUnknown: false, boardAuthorization: null };
+  const expense = { state: "qb_pending" as const, backfill: false, reimburseeUnknown: false, boardAuthorization: null };
   const cardFacts = { ...base, kind: "card_charge" as const, boardSeat: true };
   const may = (callerId: number, over: Partial<Parameters<typeof mayRecordBoardAuthorization>[0]> = {}) =>
     mayRecordBoardAuthorization({ callerId, expense, factsByLine: [cardFacts], boardApprovalNeeded: false, ...over });
@@ -343,7 +344,7 @@ describe("signatureTab", () => {
 });
 
 describe("approvalWaitsOnBoard", () => {
-  const input = (c: { facts?: Partial<SignoffFacts>; filled?: FilledSeat[]; state?: string; approval?: { status: LineItemOwnerApprovalStatus; budgetOwnerId: number | null } }): LineActionsInput => {
+  const input = (c: { facts?: Partial<SignoffFacts>; filled?: FilledSeat[]; state?: ExpenseState; approval?: { status: LineItemOwnerApprovalStatus; budgetOwnerId: number | null } }): LineActionsInput => {
     const facts = { ...base, ...c.facts };
     const filled = c.filled ?? CONFIRMED;
     return {

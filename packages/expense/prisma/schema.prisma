@@ -175,12 +175,12 @@ model Expense {
   reimburseePersonId Int?      @map("reimbursee_person_id")
   /// @sensitivity:internal
   submittedAt        DateTime  @map("submitted_at")
-  /// The expense machine's state. Its CHECK names the machine's states; `stage` takes its place over the next releases.
+  /// The expense machine's state as text, written beside `stage` until its column is dropped. Its CHECK names the machine's states.
   /// @sensitivity:internal
   state              String    @default("pending")
-  /// The same state as an enum, written beside `state` until reads move onto it.
+  /// The expense machine's state, which its moves read and compare-and-set.
   /// @sensitivity:internal
-  stage              ExpenseState?
+  stage              ExpenseState @default(pending)
   // Historical QB-linked backfill: already booked in QuickBooks. Owner re-signoff is auto-approved
   // and the QB posting step is skipped (lands terminal `qb_skipped`); capital review + depreciation
   // still run so the capital register is built.
@@ -268,6 +268,7 @@ model Expense {
 
   @@unique([qbTxnEntity, qbTxnId])
   @@index([orgId, state, submittedAt(sort: Desc)])
+  @@index([orgId, stage, submittedAt(sort: Desc)])
   @@map("expenses")
 }
 

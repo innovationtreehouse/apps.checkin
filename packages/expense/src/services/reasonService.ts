@@ -61,7 +61,7 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
     },
   });
   if (!expense) return [];
-  const open = !CLOSED_STATES.has(expense.state);
+  const open = !CLOSED_STATES.has(expense.stage);
 
   const [boardNeeded, facts, filled] = open
     ? await Promise.all([boardApprovalNeeded(db, expense), signoffFactsByLine(db, expense, { readOnly }), filledSeatsByLine(db, expense.id)])
@@ -74,9 +74,9 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
       : null;
 
   const derived = deriveReasons({
-    expense,
+    expense: { ...expense, state: expense.stage },
     receiptReview: expense.receiptReview,
-    capitalThresholdsUnset: expense.state === "capital_review" && capitalThresholdsUnset(await readExpenseSettings(db, expense.orgId)),
+    capitalThresholdsUnset: expense.stage === "capital_review" && capitalThresholdsUnset(await readExpenseSettings(db, expense.orgId)),
     approvedTaxCents: expense.taxApproval?.taxCents ?? null,
     approvals: expense.approvals,
     heldLines: new Set(expense.holds.map((h) => h.lineItemId)).size,
