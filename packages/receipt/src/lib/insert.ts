@@ -166,7 +166,7 @@ async function checkUploadLimits(
            coalesce(sum(file_size) FILTER (WHERE uploaded_by_user_id = ${personId}), 0)::float8 AS "mineBytes",
            coalesce(sum(file_size), 0)::float8 AS "allBytes"
     FROM receipts
-    WHERE org_id = ${orgId} AND uploaded_at > now() - interval '24 hours'`;
+    WHERE org_id = ${orgId} AND uploaded_at > (now() AT TIME ZONE 'UTC') - interval '24 hours'`;
   if (used.mineCount + 1 > (mailLimit ?? limits.uploadsPerPersonPerDay)) {
     throw new ServiceError(429, "You have reached today's receipt upload limit. Try again tomorrow.");
   }

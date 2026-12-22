@@ -51,7 +51,7 @@ export interface ReceiptMove {
 /** Marks the receipt stuck: keeps its first failure's time, and records this failure's error. */
 export async function recordFailure(client: Client, receiptId: string, err: unknown): Promise<void> {
   const lastError = err instanceof Error ? err.message : String(err);
-  await client.$executeRaw`UPDATE "receipts" SET "first_failed_at" = COALESCE("first_failed_at", NOW()), "last_error" = ${lastError} WHERE "id" = ${receiptId}`;
+  await client.$executeRaw`UPDATE "receipts" SET "first_failed_at" = COALESCE("first_failed_at", NOW() AT TIME ZONE 'UTC'), "last_error" = ${lastError} WHERE "id" = ${receiptId}`;
 }
 
 /** A discarded or rejected receipt drops its donor as a cleared in-kind mark does; `sendDonorSync` then withdraws it from donations. */
