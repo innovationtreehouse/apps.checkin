@@ -87,4 +87,10 @@ describe("name lookups", () => {
     if (!nested) return ctx.skip();
     expect((await client.accountNamed(nested.FullyQualifiedName))?.Id).toBe(nested.Id);
   });
+
+  it("reads one account by id with the type the whole list gives", async (ctx) => {
+    const [first] = await client.accounts();
+    if (!first) return ctx.skip();
+    expect(await client.accountById(first.Id)).toMatchObject({ Id: first.Id, AccountType: first.AccountType });
+  });
 });

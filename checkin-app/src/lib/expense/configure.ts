@@ -234,7 +234,7 @@ async function resolvePosting(): Promise<PostingResolution> {
   if (!accountId) return { missing: `no account picked for: ${BOOKS_MAP_ROLE_LABELS.EXPENSE_PAYMENT}` };
   const client = await getQuickBooks();
   if (!client) return { missing: "a QuickBooks connection" };
-  const accountType = (await client.accounts()).find((a) => a.Id === accountId)?.AccountType;
+  const accountType = (await client.accountById(accountId))?.AccountType;
   const paymentType = paymentTypeOf(accountType);
   if (!paymentType) {
     const is = accountType ? `a ${accountType} account` : "not in QuickBooks";

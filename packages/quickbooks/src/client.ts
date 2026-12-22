@@ -511,6 +511,13 @@ export class QuickBooksClient {
     return a ?? null;
   }
 
+  /** The active account with this id, or null. The query names Active, so an inactive account reads as missing, as in accounts(). */
+  async accountById(id: string): Promise<QboAccount | null> {
+    if (!isQuickBooksId(id)) return null;
+    const [a] = await this.query<QboAccount>(`SELECT * FROM Account WHERE Id = ${qboString(id)} AND Active = true`);
+    return a ?? null;
+  }
+
   async classNamed(fullyQualifiedName: string): Promise<QboClass | null> {
     const [c] = await this.query<QboClass>(`SELECT * FROM Class WHERE FullyQualifiedName = ${qboString(fullyQualifiedName)}`);
     return c ?? null;
