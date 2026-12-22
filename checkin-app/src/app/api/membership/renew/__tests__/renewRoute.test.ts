@@ -9,6 +9,7 @@
  */
 import { POST } from '../route';
 import { openRenewalForUser } from '@/lib/membership/leadRenewal';
+import { ArchivedHouseholdError } from '@/lib/household/archiveGuard';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -99,5 +100,13 @@ describe('POST /api/membership/renew', () => {
         const res = await POST(renewReq({ open: true }));
         expect(res.status).toBe(403);
         expect((await res.json()).code).toBe('not_lead');
+    });
+
+    it('409 with the reason when the household is archived', async () => {
+        mockSession.mockResolvedValue({ user: { id: 7 } });
+        jest.mocked(openRenewalForUser).mockRejectedValue(new ArchivedHouseholdError());
+        const res = await POST(renewReq({ open: true }));
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: expect.stringMatching(/household is archived/), code: 'household_archived' });
     });
 });

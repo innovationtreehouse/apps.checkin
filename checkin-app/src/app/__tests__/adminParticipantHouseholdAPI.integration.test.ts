@@ -439,6 +439,21 @@ describe('Admin Participant Household API Integration Tests', () => {
             expect(await prisma.household.count({ where: { name: "Subject Test's Household" } })).toBe(0);
         });
 
+        it('refuses createNew on a person with no age on file, says what to add, and creates no household', async () => {
+            (getServerSession as jest.Mock).mockResolvedValue({
+                user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
+            });
+            const before = await prisma.person.update({ where: { id: testParticipantId }, data: { isDeclaredAdult: false, dateOfBirth: null } });
+
+            const res = await POST(moveRequest(testParticipantId, { createNew: true }), { params: Promise.resolve({ id: String(testParticipantId) }) });
+            expect(res.status).toBe(400);
+            expect((await res.json()).error).toMatch(/Add this person's date of birth, or confirm they are over 25/);
+
+            const unmoved = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId } });
+            expect(unmoved.householdId).toBe(before.householdId);
+            expect(await prisma.household.count({ where: { name: "Subject Test's Household" } })).toBe(0);
+        });
+
         it('refuses createNew on a youth already flagged a lead, leaving the flag as it was', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }

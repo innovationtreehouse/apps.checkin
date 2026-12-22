@@ -102,18 +102,18 @@ async function waitForBlocked(holder: Client) {
 }
 
 /**
- * Holds `householdId`'s row on an outside connection and moves `actorId` into it,
- * uncommitted, until `act` waits on the row: `act`'s first check passes, and only its
- * re-check under the lock sees the move.
+ * Holds `householdId`'s row on an outside connection and moves `personId` into it, or into
+ * `toHouseholdId`, uncommitted, until `act` waits on the row: `act`'s first check passes, and
+ * only its re-check under the lock sees the move.
  */
-async function joinWhileWaiting<T>(householdId: number, actorId: number, act: () => Promise<T>): Promise<T> {
+async function moveWhileWaiting<T>(householdId: number, personId: number, act: () => Promise<T>, toHouseholdId = householdId): Promise<T> {
     const holder = new Client({ connectionString: process.env.DATABASE_URL });
     await holder.connect();
     let result!: Promise<T>;
     try {
         await holder.query('BEGIN');
         await holder.query('SELECT id FROM "Household" WHERE id = $1 FOR UPDATE', [householdId]);
-        await holder.query('UPDATE "Person" SET "householdId" = $1 WHERE id = $2', [householdId, actorId]);
+        await holder.query('UPDATE "Person" SET "householdId" = $1 WHERE id = $2', [toHouseholdId, personId]);
         result = act();
         result.catch(() => {});
         await waitForBlocked(holder);
@@ -543,9 +543,17 @@ describe('releaseDepartedRejection', () => {
         ["the departed person's current household", (d: Awaited<ReturnType<typeof departed>>) => d.elsewhereId],
     ])('is refused for an actor who joins %s while the release waits on its lock, with a refusal row', async (_label, joined) => {
         const d = await departed();
-        await expect(joinWhileWaiting(joined(d), d.actorId, () => releaseDepartedRejection(d.id, d.actorId, 'moved out')))
+        await expect(moveWhileWaiting(joined(d), d.actorId, () => releaseDepartedRejection(d.id, d.actorId, 'moved out')))
             .rejects.toMatchObject({ code: 'same_household_applicant' });
         expect(await prisma.auditLog.count({ where: { tableName: SELF_GRANT_REFUSAL_TABLE, actorId: d.actorId } })).toBe(1);
+        expect((await row(d.id)).status).toBe('BLOCKED');
+    });
+
+    it('is refused when the departed person moves on to a third household while the release waits on its lock', async () => {
+        const d = await departed();
+        const third = await prisma.household.create({ data: { name: `${TAG} third ${seq++}` } });
+        await expect(moveWhileWaiting(d.householdId, d.otherId, () => releaseDepartedRejection(d.id, d.actorId, 'moved out'), third.id))
+            .rejects.toMatchObject({ code: 'wrong_phase', message: expect.stringMatching(/moved household while you were working/) });
         expect((await row(d.id)).status).toBe('BLOCKED');
     });
 
