@@ -3,7 +3,7 @@ import { describeDb, resetDb } from "../helpers/db";
 import { buildGtin13, buildProvisionalGtin13 } from "@checkin/gtin";
 import { initDb, prisma } from "../../db";
 import { createCatalogRepository } from "../../repositories/catalog";
-import { count, list } from "../../routes/items";
+import { count, get, list } from "../../routes/items";
 
 beforeAll(async () => { await initDb(); });
 
@@ -65,5 +65,25 @@ describeDb("GET /api/catalog/items search", () => {
 
   it("counts the same rows the list returns", async () => {
     expect(await count(search("power"))).toEqual({ CatalogItemCount: { total: 1 } });
+  });
+});
+
+describeDb("GET /api/catalog/items/[gtin13]", () => {
+  beforeEach(resetDb);
+
+  it("returns the item, archived or not, with its category and subcategory", async () => {
+    const category = await prisma.category.create({ data: { name: "Electrical", letter: "E" } });
+    const sub = await prisma.subcategory.create({ data: { name: "Distribution", number: 4, categoryId: category.id } });
+    await prisma.item.create({
+      data: { gtin13: "0011111111116", name: "Old hub", categoryId: category.id, subcategoryId: sub.id, sequence: 1, usageBehavior: "Durable", archivedAt: new Date() },
+    });
+    const { Item } = await get({ req: new Request("http://test/"), params: { gtin13: "0011111111116" } });
+    expect(Item).toMatchObject({
+      name: "Old hub", archivedAt: expect.any(Date), category: { name: "Electrical", letter: "E" }, subcategory: { name: "Distribution", number: 4 },
+    });
+  });
+
+  it("answers 404 for an unknown GTIN", async () => {
+    await expect(get({ req: new Request("http://test/"), params: { gtin13: "0099999999997" } })).rejects.toMatchObject({ status: 404 });
   });
 });
