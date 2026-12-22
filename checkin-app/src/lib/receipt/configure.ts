@@ -61,11 +61,12 @@ async function purchaseOutcomes(receiptIds: string[]): Promise<Map<string, Purch
 async function getPrincipal(): Promise<ReceiptPrincipal | null> {
   const user = await sessionUser();
   if (!user) return null;
-  const [{ default: prisma }, { isKnownAdult }, { orgToday }, { isSignInVerified }] = await Promise.all([
+  const [{ default: prisma }, { isKnownAdult }, { orgToday }, { isSignInVerified }, { canSubmitReceipts }] = await Promise.all([
     import("@/lib/prisma"),
     import("@/lib/programAge"),
     import("@/lib/appSettings"),
     import("@/lib/person/filters"),
+    import("@/lib/volunteer"),
   ]);
   const person = await prisma.person.findFirst({
     where: { id: user.id },
@@ -77,6 +78,7 @@ async function getPrincipal(): Promise<ReceiptPrincipal | null> {
     email: isSignInVerified(person) ? person.email : null,
     isBoardMember: user.isBoardMember === true,
     addsPeople: user.isFinance === true || user.isOperations === true || user.isBoardMember === true,
+    cannotSubmit: !canSubmitReceipts(user),
   };
 }
 

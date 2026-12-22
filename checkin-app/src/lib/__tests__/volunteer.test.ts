@@ -1,5 +1,7 @@
 import { canSeeCatalog, canSubmitReceipts, isTreehouseVolunteer } from '@/lib/volunteer';
 import { ROLE_FLAGS } from '@/lib/roles';
+import { resolveAccess } from '@/security/access-resolvers';
+import type { AuthResult } from '@/types/auth';
 import { ORG_DOMAIN } from '@/lib/config';
 import { ageBand } from '@/lib/programAge';
 import { APP_TIMEZONE, calendarDayIn } from '@/lib/time';
@@ -102,5 +104,18 @@ describe('canSubmitReceipts', () => {
         const youth = ageBand({ dateOfBirth: new Date(Date.now() - 10 * 365 * 86_400_000) }, today);
         expect(youth).toBe('youth');
         expect(canSubmitReceipts({ ageBand: youth, isBoardMember: true })).toBe(true);
+    });
+
+    it.each([
+        ['an active adult', activeAdult],
+        ['a lapsed adult', { ...activeAdult, isActiveOrgMember: false }],
+        ['an active youth', { isActiveOrgMember: true, ageBand: 'youth' as const }],
+        ['a lapsed program volunteer', { ...activeAdult, isActiveOrgMember: false, isProgramVolunteer: true }],
+        ['a lapsed finance holder', { ageBand: 'adult' as const, isFinance: true }],
+        ['a staff account', { ageBand: 'unknown' as const, hd: ORG_DOMAIN, emailVerified: true, email: `ops@${ORG_DOMAIN}` }],
+    ])("answers as the 'receipt-submitter' gate does for %s", async (_who, claims) => {
+        const auth = { type: 'session', user: { id: 7, ...claims } } as AuthResult;
+        const callerContext = { selfId: 7 } as Parameters<typeof resolveAccess>[1]['callerContext'];
+        expect(canSubmitReceipts(claims)).toBe((await resolveAccess('receipt-submitter', { auth, params: {}, callerContext })).allowed);
     });
 });
