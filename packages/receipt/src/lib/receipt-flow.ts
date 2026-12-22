@@ -16,10 +16,6 @@ import { disagreementText, receiptMath, type ReceiptCharges, type StoredLine } f
 import { missingDetails, missingDetailsNote } from "./missingDetails";
 import { describeCorrection, submitterCorrections } from "./submitterCorrections";
 
-export function validateLineItemMath(lineItems: StoredLine[], charges: ReceiptCharges, receiptTotalCents: number): boolean {
-  return receiptMath(lineItems, charges, receiptTotalCents).balanced;
-}
-
 type ReviewSettings = Pick<ReceiptOrgSettings, "taxExempt" | "requireFinanceReviewWithTax" | "enforceReceiptAgeLimit" | "receiptAgeLimitDays">;
 
 /** `today` is the org's day (YYYY-MM-DD), so a receipt's age is counted in days, never from a moment. */

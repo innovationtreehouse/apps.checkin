@@ -1,4 +1,4 @@
-// Manual Jest mock for @/lib/email (sibling of __mocks__/auth-options.ts). Records every send
+// Manual Jest mock for @/lib/email. Records every send
 // in-memory and reports success, so same-process unit tests can assert "an email with link X was
 // sent to Y" without a real key or DB. For cross-process integration tests (where the app runs in
 // a separate process) query the DevSentEmail table / GET /dev/sent-mail instead. See EMAIL_DEV_MOCK.md §7.

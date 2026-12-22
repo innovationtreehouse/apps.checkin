@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { disagreementText, lineTotalAfterEdit, receiptMath } from "../../lib/lineMath";
-import { validateLineItemMath } from "../../lib/receipt-flow";
 
 // Printed as 3 × $3.33 = $10.00: 3 × $3.333…, the unit price rounded on the receipt.
 const printed = { quantity: 3, unitPriceCents: 333, totalPriceCents: 1000 };
@@ -33,17 +32,10 @@ describe("receipt math", () => {
 
   it("adds the tip", () => {
     expect(receiptMath([printed], { ...none, tipCents: 250 }, 1250).balanced).toBe(true);
-    expect(validateLineItemMath([printed], { ...none, tipCents: 250 }, 1000)).toBe(false);
   });
 
   it("adds the fee", () => {
     expect(receiptMath([printed], { ...none, feeCents: 125 }, 1125).balanced).toBe(true);
-    expect(validateLineItemMath([printed], { ...none, feeCents: 125 }, 1000)).toBe(false);
-  });
-
-  it("is the check the server's intake flow runs", () => {
-    expect(validateLineItemMath([printed], none, 1000)).toBe(true);
-    expect(validateLineItemMath([calculated], none, 1000)).toBe(false);
   });
 });
 
