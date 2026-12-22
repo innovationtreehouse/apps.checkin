@@ -476,7 +476,10 @@ size. The decision covers workflow-mapping only: receipt and expense still finis
 the four releases below, and it changes nothing for disbursement.
 
 **The catalog and inventory status columns were converted in place before their
-machines moved**, by #4521 and #4530, with the same old-client tests. Step 4
+machines moved**, with the same old-client tests. #4521 converted the catalog's
+item-reference proposal, conversion challenge and provisional item. #4530 converted
+local-inventory's provisional item and merge conflict, and two columns no machine
+moves: the received org event and the received inventory delta. Step 4
 therefore adds no `CHECK`, no `mirror` and no migration. Catalog conflict
 resolution has no status column, so its states are checked against the package's
 own list of resolutions, and the database does not constrain `resolution`.
@@ -584,7 +587,12 @@ its smallest features. The convergence costs more once and nothing after.
 - Every stage column has a database constraint naming its legal values.
 - Every machine has generated, drift-tested artifacts.
 - Every stage write goes through the engine, enforced by the compiler where the
-  sealed client reaches and by a scan where it does not.
+  sealed client reaches and by a scan where it does not. Two creates are the
+  exception: local-inventory's merge conflict and the catalog's reference conflict
+  are upserts, because a repeat of the same event or report must leave the existing
+  row alone, and the engine's `create` would fail on it. Neither upsert names a
+  stage column; a new row starts in the machine's start state through the column
+  defaults. Every later move of both goes through the engine.
 - `xstate` and `@checkin/workflows` are removed.
 
 **Non-goals**
