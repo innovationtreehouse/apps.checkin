@@ -1751,6 +1751,12 @@ model ProgramParticipant {
   /// @sensitivity:hardship
   /// @financeMark
   enrollmentBasis      EnrollmentBasis?
+  /// The place became active with no checkout because the member price was $0. False
+  /// for every other place, a comp by hand included, whose basis is COMP too. A lead of
+  /// the household may end such a place; any other active place on a priced program is the Board's.
+  /// @sensitivity:hardship
+  /// @financeMark
+  claimedAtZeroPrice   Boolean                  @default(false)
   /// When the person withdrew: set with status WITHDRAWN, null otherwise.
   /// Same tier as pendingSince — a workflow timestamp lead mentors need.
   /// @sensitivity:personal

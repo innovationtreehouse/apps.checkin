@@ -317,7 +317,7 @@ describe('enrollParticipant: a $0 member price beside a full price', () => {
     it('seats a covered member at once, takes the seat off sale, and confirms it by email', async () => {
         await enroll(parent);
         expect(isMembershipFeeSettledThrough).toHaveBeenCalledWith(KID, mockCoverage);
-        expect(enrollPlace).toHaveBeenCalledWith(mockTx, KEY, true, LEAD, { pendingSince: null, enrollmentBasis: 'COMP', seatTakenWithoutSaleAt: expect.any(Date) });
+        expect(enrollPlace).toHaveBeenCalledWith(mockTx, KEY, true, LEAD, { pendingSince: null, enrollmentBasis: 'COMP', claimedAtZeroPrice: true, seatTakenWithoutSaleAt: expect.any(Date) });
         expect(sendNotification).toHaveBeenCalledWith(KID, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' });
         expect(await stockDelta()).toBe(-1);
     });
@@ -325,7 +325,7 @@ describe('enrollParticipant: a $0 member price beside a full price', () => {
     it('takes no seat off sale on a program without a capacity', async () => {
         mockDb.program.findUnique.mockResolvedValue(freeToMembers({ maxParticipants: null }));
         await enroll(parent);
-        expect(enrollPlace).toHaveBeenCalledWith(mockTx, KEY, true, LEAD, { pendingSince: null, enrollmentBasis: 'COMP' });
+        expect(enrollPlace).toHaveBeenCalledWith(mockTx, KEY, true, LEAD, { pendingSince: null, enrollmentBasis: 'COMP', claimedAtZeroPrice: true });
         expect(await stockDelta()).toBe(0);
     });
 
@@ -425,6 +425,45 @@ describe('exitParticipant', () => {
         expect(deleteAndReleaseHold).toHaveBeenLastCalledWith(PROGRAM_ID, KID, expect.anything(), {
             AND: [{ status: 'PENDING' }, { OR: [{ status: 'PENDING' }, { shopifyOrderId: null, wasOrgMemberAtApproval: null, OR: [{ enrollmentBasis: null }, { enrollmentBasis: 'COMP' }] }] }],
         }, expect.anything());
+    });
+
+    describe('a $0 member place', () => {
+        const zeroPrice = expect.objectContaining({ claimedAtZeroPrice: true, shopifyOrderId: null, wasOrgMemberAtApproval: null });
+        const allowed = { AND: [{ status: 'ACTIVE' }, { OR: [{ status: 'PENDING' }, zeroPrice] }] };
+        const refused = { AND: [{ status: 'ACTIVE' }, { status: 'PENDING' }] };
+        const filter = () => jest.mocked(withdrawParticipant).mock.lastCall?.[3];
+
+        beforeEach(() => mockDb.programParticipant.findUnique.mockResolvedValue({ status: 'ACTIVE', claimedAtZeroPrice: true }));
+
+        it('may be ended by a lead of its household, by either exit', async () => {
+            expect(await exit(parent)).toEqual({});
+            expect(filter()).toEqual(allowed);
+            await exit(parent, { mode: 'remove' });
+            expect(jest.mocked(deleteAndReleaseHold).mock.lastCall?.[3]).toEqual(allowed);
+        });
+
+        it('may be ended by a lead who also leads the program or sits on the Board', async () => {
+            mockDb.program.findUnique.mockResolvedValue(program({ leadMentorId: LEAD }));
+            jest.mocked(hasHouseholdConflict).mockResolvedValueOnce(true);
+            await exit({ ...parent, isBoardMember: true });
+            expect(filter()).toEqual(allowed);
+        });
+
+        it('gives the program\'s leader nothing new', async () => {
+            jest.mocked(householdLeadship).mockResolvedValue({ householdId: 5, isLead: true });
+            mockDb.program.findUnique.mockResolvedValue(program({ leadMentorId: 55 }));
+            jest.mocked(withdrawParticipant).mockResolvedValueOnce(null);
+            expect(await exit({ ...stranger, id: 55 })).toEqual({ refused: { status: 403, error: 'Only the Board removes a paid place.' } });
+            expect(filter()).toEqual(refused);
+        });
+
+        it('sends an adult who is not a lead to one, and never calls the place paid', async () => {
+            jest.mocked(householdLeadship).mockResolvedValue({ householdId: 4, isLead: false });
+            jest.mocked(withdrawParticipant).mockResolvedValueOnce(null);
+            expect(await exitParticipant(PROGRAM_ID, LEAD, { reason: '', mode: undefined }, parent))
+                .toEqual({ refused: { status: 403, error: 'A lead of your household must give up this place.' } });
+            expect(filter()).toEqual(refused);
+        });
     });
 
     it.each([

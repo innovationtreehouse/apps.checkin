@@ -28,7 +28,7 @@ import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergenc
 import { enrollByHandIn, readMatchedOrder, type MatchedOrder } from "@/lib/programs/enrollByHand";
 import { enrollPlace, reenrollPlace } from "@/lib/programs/enrollmentCommands";
 import { isFreeProgram } from "@/lib/programs/freePlace";
-import { isMemberPlaceFree, memberPlaceSeat } from "@/lib/programs/memberPrice";
+import { isMemberPlaceFree, memberPlaceSeat, ZERO_PRICE_PLACE } from "@/lib/programs/memberPrice";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
@@ -309,7 +309,7 @@ export async function exitParticipant(programId: number, personId: number, reque
     const isLeadMentor = currentProgram.leadMentorId === currentUserId;
     const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
 
-    // A household lead may withdraw only an unpaid enrollment: a paid
+    // A household lead may withdraw only an unpaid enrollment or a $0 member place: a paid
     // withdrawal (refund, restock) is the board's call. Enforced by the
     // conditional exit below, not a separate read, so a payment landing
     // mid-request cannot slip through.
@@ -373,8 +373,12 @@ export async function exitParticipant(programId: number, personId: number, reque
     // withdrawn. Either exit is pinned to the status read here, so a payment
     // landing mid-request gets a 409 instead of an exit chosen for the old status.
     const mode = request.mode ?? (current.status === 'ACTIVE' ? 'withdraw' : 'remove');
+    // A $0 member place was never paid for, so a lead of its household may end it, whatever
+    // else they are on this program. Nobody else gains it: not its leader, nor another member.
+    const mayEndZeroPrice = unpaidOnly && current.status === 'ACTIVE' && await isLeadOfParticipant(currentUserId, personId);
+    const endable = mayEndZeroPrice ? { OR: [unpaidWhere, ZERO_PRICE_PLACE] } : unpaidWhere;
     const only: Prisma.ProgramParticipantWhereInput = {
-        AND: [{ status: current.status }, unpaidOnly ? unpaidWhere : {}],
+        AND: [{ status: current.status }, unpaidOnly ? endable : {}],
     };
 
     // A seat taken out of Shopify without a payment — a scholarship hold, or
@@ -402,9 +406,12 @@ export async function exitParticipant(programId: number, personId: number, reque
     if (!exit) {
         const row = await prisma.programParticipant.findUnique({
             where: { programId_personId: { programId, personId } },
-            select: { status: true },
+            select: { status: true, claimedAtZeroPrice: true },
         });
         if (unpaidOnly && row?.status === 'ACTIVE') {
+            if (isSelfRemoval && row.claimedAtZeroPrice) {
+                return refuse(403, "A lead of your household must give up this place.");
+            }
             if (isConflictedStaff) {
                 return refuse(403, "This place is paid and is in your own household; someone outside your household must remove it.");
             }
