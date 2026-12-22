@@ -11,6 +11,7 @@ import { GET as REVIEW_QUEUE, POST as ATTEST } from '@/app/api/membership/review
 import { normalizeAuditData } from '@/lib/auditPayload';
 import { POST as OVERRIDE } from '@/app/api/membership-ops/applications/review-override/route';
 import prisma from '@/lib/prisma';
+import { reviewQueueCounts } from '@/lib/membership/review';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows, type FixtureRoles } from '@/lib/dev/fixtureRoles';
 import { setBgRecheckPolicy } from '@/test-helpers/boardSettings';
@@ -370,6 +371,22 @@ describe('Membership BG review API', () => {
         await ATTEST(req({ processId: proc.processId, result: 'APPROVE' }) as never);
         as(rev1, { isBackgroundCheckReviewer: true });
         expect(ids(await get('http://localhost:4000/api/membership/reviews?mine=1'))).not.toContain(proc.processId);
+    });
+
+    it("a reviewer's approval moves the review from their to-do count to their waiting count until it clears", async () => {
+        const proc = await makeApplicantProcess('Counted');
+        const before = await reviewQueueCounts(rev1);
+        const beforeRev2 = await reviewQueueCounts(rev2);
+
+        as(rev1, { isBackgroundCheckReviewer: true });
+        await ATTEST(req({ processId: proc.processId, result: 'APPROVE', subjectPersonIds: [proc.leadId] }) as never);
+        expect(await reviewQueueCounts(rev1)).toEqual({ canActOn: before.canActOn - 1, approvedAwaitingSecond: before.approvedAwaitingSecond + 1 });
+        expect(await reviewQueueCounts(rev2)).toEqual(beforeRev2);
+
+        as(rev2, { isBackgroundCheckReviewer: true });
+        await ATTEST(req({ processId: proc.processId, result: 'APPROVE' }) as never);
+        expect((await reviewQueueCounts(rev1)).approvedAwaitingSecond).toBe(before.approvedAwaitingSecond);
+        expect(await reviewQueueCounts(nonReviewer)).toEqual({ canActOn: 0, approvedAwaitingSecond: 0 });
     });
 
     it('queue returns only parents (leads) and never exposes children', async () => {

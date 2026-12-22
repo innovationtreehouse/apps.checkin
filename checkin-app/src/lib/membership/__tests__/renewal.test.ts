@@ -9,7 +9,7 @@
  *     signed each cycle), then the household is settled on its people's checks
  *     and the external advance is re-run.
  */
-import { beginRenewal, householdApplicationOpenOrBlockedWhere, grantableYears, RenewalError, bgFreshThreshold, bgValidUntilBoundary, membershipYearCycle, membershipYearCycleForLabel, coveredThrough, validThroughShown, runRenewalSweep } from '@/lib/membership/renewal';
+import { beginRenewal, createRenewalProcess, householdApplicationOpenOrBlockedWhere, grantableYears, RenewalError, bgFreshThreshold, bgValidUntilBoundary, membershipYearCycle, membershipYearCycleForLabel, coveredThrough, validThroughShown, runRenewalSweep } from '@/lib/membership/renewal';
 import { bgFreshThreshold as personBgFreshThreshold } from '@/lib/membership/personBgCheck';
 import { IN_FLIGHT_RENEWAL, handledThisCycleWhere } from '@/lib/membership/lifecycle';
 import { logger } from '@/lib/logger';
@@ -426,6 +426,24 @@ describe("runRenewalSweep and an earlier year's renewal", () => {
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('payment recorded'), 3, 21);
         expect(mockTx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
         expect(mockTx.orgMembershipProcess.create).not.toHaveBeenCalled();
+    });
+});
+
+describe('createRenewalProcess when the insert fails', () => {
+    beforeEach(() => {
+        mockTx.$queryRaw.mockResolvedValueOnce([{ status: 'ACTIVE', householdId: 5 }]);
+        mockTx.orgMembershipProcess.findFirst.mockResolvedValueOnce(null);
+    });
+
+    it('opens nothing and audits nothing when another open won the insert', async () => {
+        mockTx.orgMembershipProcess.create.mockRejectedValueOnce(Object.assign(new Error('unique'), { code: 'P2002' }));
+        await expect(createRenewalProcess(3, 2026)).resolves.toBeNull();
+        expect(mockTx.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('passes any other failure on, rather than reading it as a renewal already open', async () => {
+        mockTx.orgMembershipProcess.create.mockRejectedValueOnce(new Error('connection lost'));
+        await expect(createRenewalProcess(3, 2026)).rejects.toThrow('connection lost');
     });
 });
 
