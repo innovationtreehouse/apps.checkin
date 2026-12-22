@@ -95,10 +95,11 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
     const isSysAdminOrBoard = hasAnyRole(user, SYSADMIN_OR_BOARD);
     const canSeeMembersOnly = isSysAdminOrBoard || (user ? await isMembershipFeeSettled(user.id) : false);
 
+    const today = await orgToday();
     const andClauses: Record<string, unknown>[] = [];
 
     if (activeOnly) {
-        andClauses.push({ endAt: { gte: new Date() } });
+        andClauses.push({ endAt: { gte: today } });
     }
 
     // A members-only program is hidden from non-members unless its leader opted
@@ -114,7 +115,6 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
     }
 
     const where = andClauses.length > 0 ? { AND: andClauses } : undefined;
-    const today = await orgToday();
 
     // ANONYMOUS-ONLY cache (lib/staleCache): the where-clause is identical for
     // every signed-out caller, so one entry serves them all — and a session
