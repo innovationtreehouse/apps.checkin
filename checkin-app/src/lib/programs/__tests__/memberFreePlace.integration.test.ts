@@ -67,7 +67,7 @@ describe('a place at a $0 member price', () => {
         // No year boundary, so an active membership covers the program.
         await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: { orgMembershipYearBoundary: null, programStoreClosedAt: null } });
         const board = await fixtureClient.person.create({
-            data: { name: 'Free Place Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `board ${TAG}` } } },
+            data: { name: 'Free Place Board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `board ${TAG}` } } },
         });
         boardId = board.id;
         householdIds.push(board.householdId);
