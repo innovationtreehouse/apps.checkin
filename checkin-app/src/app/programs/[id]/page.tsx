@@ -50,6 +50,8 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
   const myEnrolled = (program.participants ?? [])
     .filter(p => p.person && (p.personId === user?.id || (user?.householdId != null && p.person.householdId === user.householdId)))
     .map(p => ({
+      personId: p.personId,
+      canGiveUp: !!program.viewerZeroPricePlaces?.includes(p.personId),
       name: p.personId === user?.id ? (p.person?.name || 'You') : (p.person?.name || 'Household member'),
       // Only a household lead receives status (lib/programs/paymentVisibility).
       unpaid: p.status === 'PENDING',
@@ -117,6 +119,7 @@ export default function ProgramEnrollmentPage({ params }: { params: Promise<{ id
           isClosed={isClosed}
           hasEnded={hasEnded}
           onPayNow={startEnrollmentProcess}
+          onChanged={programLoad.reload}
         />
 
         {/* A current member whose membership doesn't cover this program's whole
