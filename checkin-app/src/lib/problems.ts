@@ -332,9 +332,9 @@ type ProblemDismisser = { userId: number };
 
 /**
  * Takes one listed item off the Problems list, kept against the item's current `failedAt`, with its PROBLEM_DISMISS
- * audit row in the same transaction. A failed step goes until it fails again and needs a note saying how it was
- * handled (400 without one); an alert is acknowledged until the next daily check, its note optional. An item not
- * listed now, already dismissed included, answers 404.
+ * audit row in the same transaction. A failed step stays off when a later retry fails, is listed again only if it
+ * succeeds and later fails, and needs a note saying how it was handled (400 without one); an alert is acknowledged
+ * until the next daily check, its note optional. An item not listed now, already dismissed included, answers 404.
  */
 export async function dismissProblem({ library, step, id }: { library: string; step: string; id: string }, by: ProblemDismisser, note?: string): Promise<void> {
     const source = SOURCES.find((s) => s.library === library && isWired(s));

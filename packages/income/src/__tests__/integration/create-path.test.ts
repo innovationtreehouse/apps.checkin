@@ -14,6 +14,7 @@ import { itemCategoryService } from "../../services/itemCategoryService";
 import { openBucketIssues } from "../../lib/buckets";
 import type { MirrorBalanceTxn, MirrorOrderLine, MirrorOrderSubtotal, MirrorPayout, OwnerInfo, PayoutMirror } from "../../contract";
 import { clearAll, ORG_A } from "../helpers/fixtures";
+import { stuckItems } from "../../stuckItems";
 import { depositStatus, expectDeposit, type ExpectedDeposit } from "../../lib/intake";
 import type { BooksMap, BooksMapRole } from "@checkin/quickbooks";
 
@@ -2116,6 +2117,109 @@ describeDb("a second source: Benevity deposits handed over through expectDeposit
     expect(await drain()).toMatchObject({ post: { posted: 0, held: 1 } });
     expect(qbo.posts).toHaveLength(0);
     expect(await rowFor("D1")).toMatchObject({ status: "OPEN", kind: "NEEDS_MAPPING", reason: expect.stringMatching(/book it by hand or dismiss it/) });
+  });
+});
+
+describeDb("a stuck payout's first-failure time", () => {
+  beforeEach(async () => {
+    bind({ org: async () => ({ id: ORG_A, name: "A" }) });
+    await switchOn();
+  });
+
+  const FIRST = new Date("2026-06-01T00:00:00Z");
+  /** Back-dates the first failure, so a time kept is told from one set again. */
+  const backdate = (g: string) =>
+    db.payoutReconciliation.update({ where: { orgId_source_payoutGid: { orgId: ORG_A, source: "shopify", payoutGid: g } }, data: { qbFirstFailedAt: FIRST } });
+  async function failedPayout() {
+    const p = payout(2, "2026-06-28", 500);
+    qbo.mode = "reject";
+    await drain();
+    expect(await rowFor(p)).toMatchObject({ kind: "POST_FAILED", qbFirstFailedAt: expect.any(Date) });
+    await backdate(p);
+    return p;
+  }
+  async function overCapPayout() {
+    await updateIncomeSettings(ORG_A, { maxCreateCentsPerRun: 1000 }, { userId: 9, isFinance: true, isBoard: false });
+    const p = payout(2, "2026-06-28", 5000);
+    await drain();
+    expect(await rowFor(p)).toMatchObject({ kind: "OVER_CAP", qbFirstFailedAt: expect.any(Date) });
+    await backdate(p);
+    return p;
+  }
+
+  it("a failed retry keeps it, on the row and on the Problems list", async () => {
+    const p = await failedPayout();
+    await resolve(p, { action: "retry" });
+    expect(await rowFor(p)).toMatchObject({ kind: "POST_FAILED", qbFirstFailedAt: FIRST });
+    expect(await stuckItems()).toEqual([expect.objectContaining({ step: "QuickBooks posting", failedAt: FIRST })]);
+  });
+
+  it("an over-cap payout has one, and a retry that fails keeps it", async () => {
+    const p = await overCapPayout();
+    expect(await stuckItems()).toEqual([expect.objectContaining({ step: "QuickBooks posting over cap", failedAt: FIRST })]);
+    qbo.mode = "reject";
+    await resolve(p, { action: "retry" });
+    expect(await rowFor(p)).toMatchObject({ kind: "POST_FAILED", qbFirstFailedAt: FIRST });
+  });
+
+  it("a retry of a stuck row with none keeps the time it was listed with", async () => {
+    const p = await failedPayout();
+    const { id } = await rowFor(p);
+    const { updatedAt } = await db.payoutReconciliation.update({ where: { id }, data: { qbFirstFailedAt: null } });
+    expect(await stuckItems()).toEqual([expect.objectContaining({ failedAt: updatedAt })]);
+    await resolve(p, { action: "retry" });
+    expect(await rowFor(p)).toMatchObject({ kind: "POST_FAILED", qbFirstFailedAt: updatedAt });
+  });
+
+  it("a post clears it, and a failure after that gets a new one", async () => {
+    const p = await failedPayout();
+    qbo.mode = "ok";
+    await resolve(p, { action: "retry" });
+    const posted = await rowFor(p);
+    expect(posted).toMatchObject({ status: "POSTED", qbFirstFailedAt: null });
+
+    qbo.deposits = [];
+    await db.payoutReconciliation.update({ where: { id: posted.id }, data: { status: "WAITING", resolution: null, origin: null, depositId: null, depositTxnDate: null, depositTotalCents: null } });
+    qbo.mode = "reject";
+    const before = Date.now();
+    await drain();
+    const again = await rowFor(p);
+    expect(again.kind).toBe("POST_FAILED");
+    expect(again.qbFirstFailedAt?.getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  it("a skip clears it", async () => {
+    const p = await failedPayout();
+    await resolve(p, { action: "dismiss", reason: "booked by hand" });
+    expect(await rowFor(p)).toMatchObject({ status: "RESOLVED", qbFirstFailedAt: null });
+  });
+
+  it("finance's match clears it", async () => {
+    const p = await failedPayout();
+    qbo.hand("H2", "2026-06-28", 500);
+    await resolve(p, { action: "match", depositId: "H2" });
+    expect(await rowFor(p)).toMatchObject({ status: "RESOLVED", depositId: "H2", qbFirstFailedAt: null });
+  });
+
+  it("reconcile clears it when an over-cap payout's deposit turns up", async () => {
+    const p = await overCapPayout();
+    qbo.hand("H2", "2026-06-28", 5000);
+    await runReconcile(ORG_A, NOW);
+    expect(await rowFor(p)).toMatchObject({ status: "MATCHED", qbFirstFailedAt: null });
+  });
+
+  it("reopening for another reason clears it", async () => {
+    const p = await failedPayout();
+    qbo.hand("H2", "2026-06-28", 500);
+    await runReconcile(ORG_A, NOW);
+    expect(await rowFor(p)).toMatchObject({ kind: "AMBIGUOUS_DEPOSIT", qbFirstFailedAt: null });
+  });
+
+  it("a retry that finds an undecided item holds the payout and clears it", async () => {
+    const p = await failedPayout();
+    orderLines = orderLines.map((l) => ({ ...l, variantId: "v-new" }));
+    await expect(resolve(p, { action: "retry" })).rejects.toMatchObject({ status: 409 });
+    expect(await rowFor(p)).toMatchObject({ kind: "NEEDS_MAPPING", qbFirstFailedAt: null });
   });
 });
 

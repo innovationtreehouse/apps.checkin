@@ -14,18 +14,19 @@ const NOT_POSTED = "Retried, and it was not posted; the reconciliation queue sho
 
 /**
  * Open payouts whose deposit create failed (POST_FAILED) or that are over the per-run cap (OVER_CAP),
- * timed by the row's last write, so a payout that fails again after a dismissal is listed again.
+ * timed from when each became stuck, so a failed retry never lists a dismissed payout again. A row the
+ * previous release's code failed during a deploy has no such time and uses its last write.
  */
 export async function stuckItems(): Promise<StuckItem[]> {
   const rows = await db.payoutReconciliation.findMany({
     where: { orgId: await getOrgId(), status: PayoutReconciliationStatus.OPEN, kind: { in: [RECON_KIND.POST_FAILED, RECON_KIND.OVER_CAP] } },
-    select: { id: true, kind: true, updatedAt: true },
+    select: { id: true, kind: true, qbFirstFailedAt: true, updatedAt: true },
   });
   return rows.map((r) => ({
     id: String(r.id),
     step: r.kind === RECON_KIND.OVER_CAP ? QB_POSTING_OVER_CAP : QB_POSTING,
     href: QUEUE_HREF,
-    failedAt: r.updatedAt,
+    failedAt: r.qbFirstFailedAt ?? r.updatedAt,
   }));
 }
 
