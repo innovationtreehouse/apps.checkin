@@ -9,6 +9,7 @@ export interface FinanceViewsFilter {
   /** Rows naming any of these `recordIds` values (`recordSearchRefs`). */
   records?: readonly string[];
   from?: Date;
+  /** Exclusive: the midnight after the last day. */
   to?: Date;
   /** Only rows older than this one, newest first. */
   before?: FinanceViewCursor;
@@ -27,7 +28,7 @@ export function financeViewsPageQuery(filter: FinanceViewsFilter, limit: number)
     conditions.push(Prisma.sql`EXISTS (SELECT 1 FROM unnest("recordIds") AS ref WHERE starts_with(ref, ${`${filter.model}:`}))`);
   }
   if (filter.from) conditions.push(Prisma.sql`"viewedAt" >= ${filter.from}`);
-  if (filter.to) conditions.push(Prisma.sql`"viewedAt" <= ${filter.to}`);
+  if (filter.to) conditions.push(Prisma.sql`"viewedAt" < ${filter.to}`);
   if (filter.before) {
     const { viewedAt, id } = filter.before;
     conditions.push(Prisma.sql`("viewedAt" < ${viewedAt} OR ("viewedAt" = ${viewedAt} AND "id" < ${id}))`);

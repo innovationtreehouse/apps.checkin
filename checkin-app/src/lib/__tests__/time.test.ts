@@ -1,27 +1,4 @@
-import { formatDate, formatTime, formatDateTime, formatVisitRange, APP_TIMEZONE, toDatetimeLocal, fromDatetimeLocal, formatDateOnly, parseDateOnly, parseDayAt, isYouth, calculateAge, calendarDayIn, dayStartIn } from '../time';
-
-describe('parseDayAt', () => {
-  it.each(['2026-02-31', '2026-13-01', '2026-00-10', '2026-04-31'])('rejects %s, a day the calendar lacks', (value) => {
-    expect(parseDayAt(value, '00:00:00.000')).toBeNull();
-  });
-
-  it('accepts 29 February in a leap year only', () => {
-    expect(parseDayAt('2028-02-29', '00:00:00.000')).toEqual(new Date('2028-02-29T00:00:00.000'));
-    expect(parseDayAt('2026-02-29', '00:00:00.000')).toBeNull();
-  });
-
-  it('rejects a malformed value', () => {
-    for (const value of ['', 'x', '2026-1-2', '27-10-2026', '2026-01-02T00:00:00']) {
-      expect(parseDayAt(value, '00:00:00.000')).toBeNull();
-    }
-  });
-
-  it('keeps the time of day on a valid day', () => {
-    const d = parseDayAt('2026-10-31', '23:59:59.999')!;
-    expect([d.getFullYear(), d.getMonth() + 1, d.getDate()]).toEqual([2026, 10, 31]);
-    expect([d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()]).toEqual([23, 59, 59, 999]);
-  });
-});
+import { formatDate, formatTime, formatDateTime, formatVisitRange, APP_TIMEZONE, toDatetimeLocal, fromDatetimeLocal, formatDateOnly, parseDateOnly, isYouth, calculateAge, calendarDayIn, dayStartIn, dayFilterBound } from '../time';
 
 /** The instant formatters take the zone explicitly; these suites pass the org default. */
 const TZ = { timeZone: APP_TIMEZONE };
@@ -139,6 +116,32 @@ describe('dayStartIn', () => {
     expect(dayStartIn(new Date('2026-07-01T00:00:00.000Z'), 'America/Chicago').toISOString()).toBe('2026-07-01T05:00:00.000Z');
     expect(dayStartIn(new Date('2026-01-01T00:00:00.000Z'), 'America/Chicago').toISOString()).toBe('2026-01-01T06:00:00.000Z');
     expect(dayStartIn(new Date('2026-07-01T00:00:00.000Z'), 'UTC').toISOString()).toBe('2026-07-01T00:00:00.000Z');
+  });
+});
+
+describe('dayFilterBound', () => {
+  const bounds = (day: string, zone = 'America/Chicago') =>
+    [dayFilterBound(day, 'from', zone)?.toISOString(), dayFilterBound(day, 'to', zone)?.toISOString()];
+
+  it.each([
+    ['an ordinary day', '2026-12-22', '2026-12-22T06:00:00.000Z', '2026-12-23T06:00:00.000Z'],
+    ['the 23-hour day clocks go forward', '2026-03-08', '2026-03-08T06:00:00.000Z', '2026-03-09T05:00:00.000Z'],
+    ['the 25-hour day clocks go back', '2026-11-01', '2026-11-01T05:00:00.000Z', '2026-11-02T06:00:00.000Z'],
+    ['the last day of a year', '2026-12-31', '2026-12-31T06:00:00.000Z', '2027-01-01T06:00:00.000Z'],
+    ['29 February in a leap year', '2028-02-29', '2028-02-29T06:00:00.000Z', '2028-03-01T06:00:00.000Z'],
+  ])('spans %s from midnight to midnight in the zone', (_label, day, from, to) => {
+    expect(bounds(day)).toEqual([from, to]);
+  });
+
+  it('follows the zone it is given', () => {
+    expect(bounds('2026-12-22', 'Asia/Tokyo')).toEqual(['2026-12-21T15:00:00.000Z', '2026-12-22T15:00:00.000Z']);
+  });
+
+  it.each([
+    '2026-02-31', '2026-02-29', '2026-04-31', '2026-13-01', '2026-00-10',
+    '', 'x', '2026-1-2', '27-10-2026', '2026-01-02T00:00:00',
+  ])('rejects %p', (value) => {
+    expect(bounds(value)).toEqual([undefined, undefined]);
   });
 });
 
