@@ -513,6 +513,12 @@ describe('sendEmail send-failure contract (Resend configured)', () => {
         expect(result.outcome === 'failed' && result.transient === true).toBe(transient);
     });
 
+    it('answers body_mismatch when Resend says the idempotency key was used for a different email', async () => {
+        sendMock.mockResolvedValue({ data: null, error: { name: 'invalid_idempotent_request', statusCode: 409, message: 'Key reused' } });
+        const { deliverEmail } = await import('../emailTransport');
+        expect(await deliverEmail('to@test.com', 'Subject', '<p>hi</p>', { idempotencyKey: 'k1' })).toEqual({ outcome: 'body_mismatch', reason: 'Key reused' });
+    });
+
     it('reads a send that throws as not transient', async () => {
         sendMock.mockRejectedValue(new Error('boom'));
         const { deliverEmail } = await import('../emailTransport');
