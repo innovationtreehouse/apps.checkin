@@ -138,6 +138,16 @@ describe('bad body', () => {
         expect(recordPaymentExceptionMock).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['is not JSON', '{'],
+        ['is null', 'null'],
+        ['is a string', '"order"'],
+    ])('400 when the body %s', async (_what, body) => {
+        const request = new Request('http://localhost/api/finance-ops/s-read/match-audit/track', { method: 'POST', body }) as unknown as NextRequest;
+        expect((await POST(request)).status).toBe(400);
+        expect(recordPaymentExceptionMock).not.toHaveBeenCalled();
+    });
+
     it('400 when a membership processId is not numeric', async () => {
         const res = await POST(req({ kind: 'membership', processId: 'abc' }));
         expect(res.status).toBe(400);
