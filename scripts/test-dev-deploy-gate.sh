@@ -19,6 +19,7 @@ case "$2" in
   */ci.yml/runs*event=push*) f=green ;;
   */ci.yml/runs*event=merge_group*) f=queue ;;
   */commits/*/status) f=status-$(basename "$(dirname "$2")"); [ -f "$STUB/$f" ] || f=no-status ;;
+  */commits/*/statuses*) f=history-$(basename "$(dirname "$2")"); [ -f "$STUB/$f" ] || f=no-history ;;
   */commits/*/pulls) f=pulls-$(basename "$(dirname "$2")") ;;
   *) echo "unexpected gh call: $*" >&2; exit 99 ;;
 esac
@@ -35,7 +36,7 @@ esac
 EOF
 chmod +x "$T/bin/gh" "$T/bin/aws"
 export PATH="$T/bin:$PATH" STUB="$T" GITHUB_REPOSITORY=o/r GITHUB_OUTPUT="$T/out"
-export ECS_CLUSTER=c ECS_SERVICE=s WINDOW_MINUTES=30
+export ECS_CLUSTER=c ECS_SERVICE=s WINDOW_MINUTES=30 MAX_FAILURES=3
 
 # Ten commits on main: C1..C10, where commit N is PR N.
 cd "$T/repo" || exit 1
@@ -55,6 +56,10 @@ pull() {  # pull <n> [label]
   jq -n --argjson n "$1" --arg l "${2:-other}" \
     '[{number: $n, merged_at: "x", base: {ref: "main"}, labels: [{name: $l}]}]' > "$T/pulls-${C[$1]}"
 }
+failed() {  # failed <n> <times>: commit n's status history, with another check's failure in it
+  jq -n --argjson times "$2" '[range($times) | {context: "dev-deploy", state: "failure"}]
+    + [{context: "other", state: "failure"}, {context: "dev-deploy", state: "success"}]' > "$T/history-${C[$1]}"
+}
 finished() { echo '{"statuses":[{"context":"dev-deploy","state":"success"}]}' > "$T/status-$1"; }
 green() {  # green <n>...
   local n; for n in "$@"; do echo "${C[n]}"; done | jq -R '{head_sha: .}' | jq -s '{workflow_runs: .}' > "$T/green"
@@ -68,7 +73,8 @@ print(json.dumps({"taskDefinition": "td", "deployments": [
   {"status": "ACTIVE", "createdAt": old.isoformat()}, {"status": "PRIMARY", "createdAt": at.isoformat()}]}))' "$2" > "$T/service"
 }
 reset() {  # dev runs C2, which finished deploying 62 minutes ago; all of main is green
-  rm -f "$T"/status-* "$T"/pulls-*
+  rm -f "$T"/status-* "$T"/pulls-* "$T"/history-*
+  echo '[]' > "$T/no-history"
   echo '{"statuses":[]}' > "$T/no-status"
   echo '{"workflow_runs":[{"status":"completed"}]}' > "$T/rebuilds"
   local n; for n in 1 2 3 4 5 6 7 8 9 10; do pull "$n"; done
@@ -127,6 +133,15 @@ done
 reset; green 1 2 3 4; live "${C[4]}" 20
 gate schedule; ships 4 "4 3"
 gate workflow_run "${C[4]}"; stops "20 minutes ago"
+# Retries stop at the third failure of one commit, deploy-now or not.
+reset; green 1 2 3 4; failed 4 2; gate schedule; ships 4 "4 3"
+failed 4 3; gate schedule; stops "failed to deploy 3 times"
+pull 4 deploy-now
+gate schedule; stops "failed to deploy 3 times"
+gate workflow_run "${C[4]}"; stops "failed to deploy 3 times"
+# A manual run and a new commit still deploy.
+gate workflow_dispatch; ships 4 "4 3"
+green 1 2 3 4 5; gate schedule; ships 5 "5 4 3"
 # Rolled back by hand: main ships again.
 reset; finished "${C[4]}"; green 1 2 3 4; gate schedule; ships 4 "4 3"
 # No commit is marked yet: go by ECS alone.
@@ -139,7 +154,7 @@ done
 # Nothing green.
 reset; green; gate schedule; stops "passed CI"
 # A failed lookup fails the run; it never deploys on a guess.
-for f in rebuilds green service image "status-${C[2]}" "pulls-${C[4]}"; do
+for f in rebuilds green service image "status-${C[2]}" "pulls-${C[4]}" no-history; do
   reset; rm "$T/$f" "$T/no-status"; : > "$T/out"
   if EVENT=schedule CI_SHA="" bash "$GATE" > "$T/log" 2>&1; then fail "$f missing: gate should fail"; fi
   ! grep -q deploy=true "$T/out" || fail "$f missing: gate said deploy"

@@ -95,8 +95,10 @@ the dev database rebuild runs, or when dev already runs the newest passing commi
   run Deploy dev by hand instead.
 - **A manual run can show as cancelled.** One run waits behind a running deploy,
   and a newer run replaces it. Run it again, or leave it to the next scheduled run.
-- **A failed deploy is tried again** on every scheduled run until one finishes.
-  Each PR is told of a failure once, and again when it ships.
+- **A failed deploy is tried again** on the next scheduled runs, until the same
+  commit has failed three times. After that a new merge or a manual run tries
+  again; `deploy-now` does not. Each PR is told of a failure once, and again when
+  it ships.
 - **Rolling dev back by hand lasts until the next scheduled run**, which ships
   `main` again. Disable the workflow to hold dev on an older commit.
 

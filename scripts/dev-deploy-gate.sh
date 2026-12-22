@@ -6,6 +6,7 @@
 #   EVENT           workflow_run | schedule | workflow_dispatch
 #   CI_SHA          on workflow_run, the commit whose CI run just passed
 #   WINDOW_MINUTES  the least time between deploys that nobody asked for
+#   MAX_FAILURES    how many failed deploys of one commit end its retries
 #   ECS_CLUSTER, ECS_SERVICE, GITHUB_REPOSITORY, GITHUB_OUTPUT
 #
 # Writes deploy=true|false. With true, also: target (the commit to ship), prs
@@ -79,6 +80,14 @@ while read -r sha; do
   case "$prs " in *" ${pr% *} "*) ;; *) prs="$prs ${pr% *}" ;; esac
   [ "${pr#* }" = false ] || forced="$forced #${pr% *}"
 done < <(git rev-list --first-parent -n 100 "$base..$target")
+
+# A commit that keeps failing is left alone until something changes. This comes
+# before deploy-now, whose label stays on the PR and would force every retry.
+failures=$(gh api "$API/commits/$target/statuses?per_page=100" \
+  --jq '[.[] | select(.context == "dev-deploy" and .state == "failure")] | length')
+if [ "$EVENT" != workflow_dispatch ] && [ "$failures" -ge "$MAX_FAILURES" ]; then
+  stop "${target:0:7} failed to deploy $failures times; waiting for a new merge or a manual run."
+fi
 
 if [ "$EVENT" = workflow_dispatch ]; then why="started by hand"
 elif [ -n "$forced" ]; then why="deploy-now on$forced"
