@@ -19,6 +19,7 @@ const mockSession = getServerSession as jest.MockedFunction<typeof getServerSess
 
 const MISSING_CONTACT = 'GET /api/membership-audit/households-missing-contact';
 const UNCLAIMED = 'GET /api/membership-audit/unclaimed-households';
+const TURNING_18 = 'GET /api/membership-audit/turning-18';
 const RENEWAL = 'GET /api/membership/renewal-status';
 
 type Flag = 'isFinance' | 'isBoardMember' | 'isInventoryManager' | 'isSysadmin' | 'isOperations' | 'isKeyholder' | 'isBackgroundCheckReviewer';
@@ -135,6 +136,47 @@ describe('household contact rows', () => {
                 expect([model, field, tierOf(model, field)]).toEqual([model, field, tierOf('Household', field)]);
             }
         }
+    });
+});
+
+describe(TURNING_18, () => {
+    const program = { id: 3, name: 'Robotics' };
+    const person = {
+        id: 20,
+        name: 'Lee Rivera',
+        dateOfBirth: '2008-01-01',
+        household: { id: 7, name: 'Rivera' },
+        programParticipants: [{ program }],
+        programVolunteers: [{ program }],
+        programsLed: [program],
+    };
+
+    it('declares every model its rows carry', () => {
+        expect(getRoute(TURNING_18)?.returns).toEqual(
+            expect.arrayContaining(['Person', 'Household', 'ProgramParticipant', 'ProgramVolunteer', 'Program', 'BoardSettings']),
+        );
+    });
+
+    it.each([
+        ['a sysadmin', { isSysadmin: true }],
+        ['BOARD', { isBoardMember: true }],
+    ] as const)('lets %s read places, volunteering and led programs, without contact details', async (_who, claims) => {
+        const { res } = await call(TURNING_18, claims, {
+            BoardSettings: { orgMembershipYearBoundary: '2000-09-01' },
+            Person: [{ ...person, email: 'lee@example.com', phone: '555-0199', lastBackgroundCheck: '2025-01-01' }],
+        });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ BoardSettings: { orgMembershipYearBoundary: '2000-09-01' }, Person: [person] });
+    });
+
+    it.each([
+        ['an operations volunteer', { isOperations: true }],
+        ['a keyholder', { isKeyholder: true }],
+        ['a person with no role', {}],
+    ] as const)('403s %s without running the impl', async (_who, claims) => {
+        const { res, impl } = await call(TURNING_18, claims, { Person: [person] });
+        expect(res.status).toBe(403);
+        expect(impl).not.toHaveBeenCalled();
     });
 });
 
