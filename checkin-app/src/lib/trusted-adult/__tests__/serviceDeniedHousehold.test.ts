@@ -175,6 +175,16 @@ describe("trusted adult whose household is not denied", () => {
         expect(deliverOutbox).toHaveBeenCalledWith([41]);
     });
 
+    it.each([
+        ["a blank name", { trustedAdultName: "  " }, "The trusted adult's name is required."],
+        ["no phone or email", { trustedAdultEmail: "" }, "Enter a phone number or an email for the trusted adult."],
+        ["no word on what the adult may do", { familyContext: "  " }, "Tell the board what this adult may or may not do."],
+    ])("resubmitWithChanges refuses %s and sends the board nothing", async (_label, change, message) => {
+        await expect(resubmitWithChanges(3, 1, { ...resubmitInput, ...change })).rejects.toMatchObject({ code: "bad_input", message });
+        expect(tx.trustedAdultReview.create).not.toHaveBeenCalled();
+        expect(enqueueToList).not.toHaveBeenCalled();
+    });
+
     it("answerInfoRequest sends the answer to the board", async () => {
         tx.trustedAdultReview.findFirst.mockResolvedValue(awaitingInfo);
         await expect(answerInfoRequest(3, 1, answerInput)).resolves.toMatchObject({ id: 9 });
