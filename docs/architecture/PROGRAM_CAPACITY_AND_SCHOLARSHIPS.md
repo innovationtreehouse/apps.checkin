@@ -141,6 +141,26 @@ A paid members-only program created with only a member price saves that amount a
 full price too (`fullPriceToSave`, `lib/programCheckout.ts`), so the store has a price to
 sell at and no discount code is needed. Sync to Shopify does the same for one that has none.
 
+### Changing a price
+
+The Board or a sysadmin can change a program's prices while nobody holds a place in it.
+Any place that isn't withdrawn locks them: unpaid, active, comped, on a payment plan or
+reserved (`judgePriceEdit` and `heldPlacesLock`, `lib/programs/priceEdit.ts`). The save
+counts places under the Program row lock that a claim also takes, and a claim re-reads the
+prices under it, so a claim and a price change can't both succeed. On a members-only
+program a new member price moves the full price with it.
+
+Opening a paid members-only program to everyone needs a full price in the same save, and
+held places don't stop that. Each held place then keeps the full price it was claimed
+under (`ProgramParticipant.claimedFullPriceCents`): an unpaid one's checkout gets a discount
+code down to that price even when the household's membership doesn't cover the program.
+Places at different prices are paid for in separate checkouts.
+
+A program that becomes free drops both variants and sets both products to draft. The daily
+sale sweep retries a product Shopify didn't confirm. The product ids stay, so pricing the
+program again and running Sync to Shopify finds the same products, sends the new price and
+leaves the public one hidden until someone re-lists it by hand.
+
 ### Legacy two-variant shape (removed)
 
 An earlier design gave each program two variants with separate inventory pools kept in

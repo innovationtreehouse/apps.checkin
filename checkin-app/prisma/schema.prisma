@@ -1549,7 +1549,7 @@ model Program {
   /// @sensitivity:public
   claimantShopifyVariantId  String?
   /// Set once the sale sweep has taken the reserved-seat product off sale after
-  /// the program ended. Nothing clears it.
+  /// the program ended or was made free. Sync to Shopify clears it.
   /// @sensitivity:internal
   claimantProductHiddenAt   DateTime?
   /// Durable "Shopify stock needs a push" flag: set when a stock write could not
@@ -1763,6 +1763,11 @@ model ProgramParticipant {
   /// @sensitivity:hardship
   /// @financeMark
   claimedAtZeroPrice   Boolean                  @default(false)
+  /// The full price this place was claimed or reserved at, in integer cents, set when
+  /// its members-only program opened to everyone at another full price.
+  /// Null: the place pays the program's own full price.
+  /// @sensitivity:internal
+  claimedFullPriceCents Int?
   /// When the person withdrew: set with status WITHDRAWN, null otherwise.
   /// Same tier as pendingSince — a workflow timestamp lead mentors need.
   /// @sensitivity:personal
