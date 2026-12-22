@@ -48,6 +48,16 @@ describe("POST /api/events", () => {
         expect(mockCreateMany).not.toHaveBeenCalled();
     });
 
+    it("refuses a series whose weekday never falls in its range, creating nothing", async () => {
+        // 2099-02-27 is a Friday; the series asks for Mondays and stops the next day.
+        const res = await POST(new Request("http://localhost/api/events", {
+            method: "POST",
+            body: JSON.stringify({ name: "Session", startDate: "2099-02-27", startTime: "15:00", endTime: "17:00", recurrence: { daysOfWeek: [1], until: "2099-02-28" } }),
+        }) as never);
+        expect(res.status).toBe(400);
+        expect(mockCreateMany).not.toHaveBeenCalled();
+    });
+
     it("creates on a valid date", async () => {
         expect((await post("2099-02-27")).status).toBe(200);
         expect(mockCreateMany).toHaveBeenCalled();

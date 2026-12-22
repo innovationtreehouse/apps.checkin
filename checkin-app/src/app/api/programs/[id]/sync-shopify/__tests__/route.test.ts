@@ -208,6 +208,34 @@ describe('POST /api/programs/[id]/sync-shopify claim', () => {
         });
     });
 
+    it('is a 502 that saves nothing when only the reserved-seat product was missing and it fails', async () => {
+        db.program.findUniqueOrThrow.mockResolvedValue({ ...program, shopifyVariantId: 'v0' });
+        (createClaimantProduct as jest.Mock).mockResolvedValue(null);
+        expect((await post()).status).toBe(502);
+        expect(createShopifySingleVariantProgram).not.toHaveBeenCalled();
+        expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('saves the public product and warns when the reserved-seat product beside it fails', async () => {
+        (createClaimantProduct as jest.Mock).mockResolvedValue(null);
+        const res = await post();
+        expect(res.status).toBe(200);
+        expect((await res.json()).warning).toMatch(/reserved-seat product failed/);
+        const { data } = tx.program.updateMany.mock.calls[0][0];
+        expect(data).toMatchObject({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
+        expect(data).not.toHaveProperty('claimantShopifyVariantId');
+    });
+
+    it('warns when the new public product was saved but its stock could not be set', async () => {
+        const capped = { ...program, maxParticipants: 10, phase: 'UPCOMING', startAt: new Date('2099-01-01'), offSaleAt: null, saleEndedAt: null };
+        db.program.findUniqueOrThrow.mockResolvedValue(capped);
+        tx.program.findUniqueOrThrow.mockResolvedValue({ ...capped, shopifyVariantId: 'v1' });
+        jest.requireMock('@/lib/shopify/stock').setProgramInventory.mockResolvedValueOnce(false);
+        const res = await post();
+        expect(res.status).toBe(200);
+        expect((await res.json()).warning).toMatch(/setting its Shopify stock failed/);
+    });
+
     it('releases its claim when recording fails', async () => {
         db.$transaction.mockRejectedValueOnce(new Error('timeout'));
         expect((await post()).status).toBe(500);

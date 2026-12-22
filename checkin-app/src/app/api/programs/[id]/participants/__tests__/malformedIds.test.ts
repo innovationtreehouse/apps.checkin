@@ -60,3 +60,15 @@ describe.each(["POST", "DELETE"] as const)("%s /api/programs/[id]/participants m
         expect(prisma.program.findUnique).not.toHaveBeenCalled();
     });
 });
+
+it.each([
+    ["a basis it does not know", { basis: "GIFT" }],
+    ["a matched order with no order id", { basis: "MATCHED_ORDER" }],
+    ["a matched order whose id is not a number", { basis: "MATCHED_ORDER", shopifyOrderId: "#1001" }],
+    ["an order id on a complimentary place", { basis: "COMP", shopifyOrderId: "1001" }],
+    ["an order id with no basis", { shopifyOrderId: "1001" }],
+])("POST /api/programs/[id]/participants refuses %s with a 400 before reading anything", async (_label, fields) => {
+    const res = await call("POST", "1", { personId: 5, ...fields });
+    expect(res.status).toBe(400);
+    expect(prisma.program.findUnique).not.toHaveBeenCalled();
+});
