@@ -46,11 +46,14 @@ export const PATCH = withAuth(
                 select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
             });
             const today = await orgToday();
-            if (me && isYouthPerson(me, today)) {
+            const body = await req.json();
+            // A youth may choose their own optional emails and change nothing else.
+            const fields = Object.keys(body ?? {});
+            const onlyNotificationSettings = fields.length === 1 && fields[0] === "notificationSettings";
+            if (me && isYouthPerson(me, today) && !onlyNotificationSettings) {
                 return apiError("Youth profiles are read-only.", 403);
             }
 
-            const body = await req.json();
             const { name, nickname, phone, dob, over25, notificationSettings } = body;
 
             if (phone !== undefined && phone !== "" && !isValidPhone(phone)) {
