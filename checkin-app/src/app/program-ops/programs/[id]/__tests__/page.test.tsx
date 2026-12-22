@@ -1132,6 +1132,16 @@ describe("program prices", () => {
     expect(body).not.toHaveProperty("orgMemberPrice");
   });
 
+  it("keeps a typed $0 price after leaving the field, and saves it", async () => {
+    const save = await open(priced, board);
+    for (const label of [/^Treehouse Member Price/, /^Full Price/]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: "0" } });
+      fireEvent.blur(screen.getByLabelText(label));
+      expect(screen.getByLabelText(label)).toHaveValue("0");
+    }
+    expect(await save()).toMatchObject({ orgMemberPrice: "0", nonOrgMemberPrice: "0" });
+  });
+
   it("locks the prices, saying why, once people hold places", async () => {
     await open({ ...priced, participants: programData.participants }, board);
     expect(screen.getByLabelText(MEMBER)).toBeDisabled();

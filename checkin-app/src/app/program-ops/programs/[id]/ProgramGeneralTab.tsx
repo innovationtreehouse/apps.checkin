@@ -284,9 +284,10 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
         <Checkbox checked={isFree} onChange={e => setFreeEdit(e.currentTarget.checked === wasFree ? null : e.currentTarget.checked)} disabled={!canEditPrices} label="This is a free program" description={priceLockReason} />
 
         {!isFree && (
+          // Trimming leading zeros on blur would blank a typed 0, which is a price.
           <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
-            <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={v => setMemberPriceEdit(String(v))} min={0} decimalScale={2} disabled={!canEditPrices} required={pricesEdited} />
-            {!orgMemberOnly && <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={v => setFullPriceEdit(String(v))} min={0} decimalScale={2} disabled={!canEditPrices && !(isSysAdminOrBoard && opensToEveryone)} required={pricesEdited || opensToEveryone} description={opensToEveryone ? "What non-members pay. People who already hold a place keep the price they claimed at." : undefined} />}
+            <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={v => setMemberPriceEdit(String(v))} min={0} decimalScale={2} trimLeadingZeroesOnBlur={false} disabled={!canEditPrices} required={pricesEdited} />
+            {!orgMemberOnly && <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={v => setFullPriceEdit(String(v))} min={0} decimalScale={2} trimLeadingZeroesOnBlur={false} disabled={!canEditPrices && !(isSysAdminOrBoard && opensToEveryone)} required={pricesEdited || opensToEveryone} description={opensToEveryone ? "What non-members pay. People who already hold a place keep the price they claimed at." : undefined} />}
           </SimpleGrid>
         )}
 
