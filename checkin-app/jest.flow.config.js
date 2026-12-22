@@ -24,14 +24,8 @@ module.exports = createJestConfig({
     // The standalone build nests a package.json named "checkmein" under .next/,
     // which collides with the app's own in jest's haste map.
     modulePathIgnorePatterns: ['<rootDir>/.next/'],
-    // Jest's 5000ms default is too tight here: whichever file runs FIRST pays the
-    // full first-hit Turbopack compile cost for every route the journey touches
-    // (~10+ sequential requests against a `next dev` server that hasn't compiled
-    // any of them yet), and that cold-start tax alone can exceed 5s on a loaded CI
-    // runner — timing out mid-journey, which then races the abandoned in-flight
-    // request against afterAll's cleanup (e.g. #930's CI failure: a timed-out
-    // membership-activation-fanout run left its Shopify webhook call racing
-    // resetApplicantHousehold's DELETE, surfacing as a spurious 500). Later files
-    // reuse the now-warm routes and finish in a fraction of this.
-    testTimeout: 20000,
+    // The first request to each route waits for `next dev` to compile it, and any
+    // test or hook can be the one that pays. A timed-out test's in-flight request
+    // also races the cleanup in afterAll.
+    testTimeout: 60_000,
 });
