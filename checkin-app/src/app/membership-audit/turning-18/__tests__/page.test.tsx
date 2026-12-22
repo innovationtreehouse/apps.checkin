@@ -122,6 +122,32 @@ describe("membership-audit/turning-18 page", () => {
     expect(screen.queryByText(/Nobody with a birthdate/)).not.toBeInTheDocument();
   });
 
+  describe("with nobody to show", () => {
+    const NOBODY_TURNS_18 = "Nobody with a birthdate on file turns 18 by the next Membership Year.";
+    const NOBODY_IN_A_PROGRAM = "Nobody in this table is in a program.";
+    const hideCheckbox = () => screen.getByRole("checkbox", { name: "Hide those not in a program" });
+
+    it("says nobody turns 18, whatever the checkbox says", async () => {
+      await renderPeople();
+      expect(screen.getByText(NOBODY_TURNS_18)).toBeInTheDocument();
+
+      fireEvent.click(hideCheckbox());
+      expect(screen.getByText(NOBODY_TURNS_18)).toBeInTheDocument();
+      expect(screen.queryByText(NOBODY_IN_A_PROGRAM)).not.toBeInTheDocument();
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    });
+
+    it("says nobody listed is in a program when the checkbox hides everyone", async () => {
+      await renderPeople(person(4, "Nia None"));
+      expect(screen.queryByText(NOBODY_IN_A_PROGRAM)).not.toBeInTheDocument();
+
+      fireEvent.click(hideCheckbox());
+      expect(screen.getByText(NOBODY_IN_A_PROGRAM)).toBeInTheDocument();
+      expect(screen.queryByText(NOBODY_TURNS_18)).not.toBeInTheDocument();
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    });
+  });
+
   describe("the Turns 18 mark", () => {
     beforeEach(() => jest.useFakeTimers({ advanceTimers: true, now: new Date("2026-12-22T12:00:00Z") }));
     afterEach(() => jest.useRealTimers());

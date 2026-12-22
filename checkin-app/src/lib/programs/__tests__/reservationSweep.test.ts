@@ -392,7 +392,13 @@ describe('remindOngoingWithoutNextRun', () => {
 
     it('records nothing when the reminder cannot be written, counts the failure, and sends it the next night', async () => {
         const stored: { ongoingReminderSentAt: Date | null } = { ongoingReminderSentAt: null };
-        jest.mocked(prisma.program.findMany).mockImplementation((async () => [{ ...ending, ...stored }]) as never);
+        type SentFilter = { ongoingReminderSentAt: null | { lte: Date } };
+        const isDue = ({ ongoingReminderSentAt: asked }: SentFilter) => {
+            const sent = stored.ongoingReminderSentAt;
+            return asked === null ? sent === null : sent !== null && sent <= asked.lte;
+        };
+        jest.mocked(prisma.program.findMany).mockImplementation((async ({ where }: { where: { OR: SentFilter[] } }) =>
+            where.OR.some(isDue) ? [{ ...ending, ...stored }] : []) as never);
         tx.program.updateMany.mockImplementation(async ({ data }: { data: typeof stored }) => {
             Object.assign(stored, data);
             return { count: 1 };
