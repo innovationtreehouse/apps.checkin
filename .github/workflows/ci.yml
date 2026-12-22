@@ -206,8 +206,8 @@ jobs:
             echo "packages=false" >> "$GITHUB_OUTPUT"
           fi
           # The scripts' checks (dump-task-logs.sh, smoke-live-app.sh, run-ecs-task.sh,
-          # test-affected.mjs, check-release-drops.mjs, dev-deploy-gate.sh) run when a script, its test, or this workflow changes.
-          if grep -qE '^(scripts/(test-)?(dump-task-logs|smoke-live-app|run-ecs-task)\.sh|scripts/test-affected\.mjs|scripts/test-test-affected\.sh|scripts/check-release-drops\.mjs|scripts/test-check-release-drops\.sh|scripts/(test-)?dev-deploy-gate\.sh|scripts/merge-queue-passed\.sh|\.github/workflows/ci\.yml)$' <<<"$changed"; then
+          # test-affected.mjs, check-release-drops.mjs) run when a script, its test, or this workflow changes.
+          if grep -qE '^(scripts/(test-)?(dump-task-logs|smoke-live-app|run-ecs-task)\.sh|scripts/test-affected\.mjs|scripts/test-test-affected\.sh|scripts/check-release-drops\.mjs|scripts/test-check-release-drops\.sh|\.github/workflows/ci\.yml)$' <<<"$changed"; then
             echo "A deploy script (or this workflow) changed — running the script checks."
             echo "scripts=true" >> "$GITHUB_OUTPUT"
           else
@@ -218,6 +218,11 @@ jobs:
             echo "aireview=true" >> "$GITHUB_OUTPUT"
           else
             echo "aireview=false" >> "$GITHUB_OUTPUT"
+          fi
+          # The dev deploy gate's check is a script check too; a later value replaces the one above.
+          if grep -qE '^scripts/((test-)?dev-deploy-gate|merge-queue-passed)\.sh$' <<<"$changed"; then
+            echo "The dev deploy gate changed — running the script checks."
+            echo "scripts=true" >> "$GITHUB_OUTPUT"
           fi
 
   # ---------------------------------------------------------------------------
