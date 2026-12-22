@@ -20,13 +20,11 @@ A person with no receipt can say what they bought, sign that statement, and have
 - **Card charges:** the $50 limit doesn't apply. The usual people sign, and finance decides whether to accept the missing receipt. If the purchase is neither Everyday nor Board-authorized, the expense waits until the Board's action is recorded.
 - **QuickBooks** gets the same Bill or Purchase as today, with "note in lieu of receipt" in the memo. The note itself stays in the app.
 - **Unchanged:** the receipt's states, line matching, buckets, capital review, the $2,000 Board approval, posting, and every household and one-step-per-person rule.
-- **Cost:** eight small PRs, two of them security-boundary PRs, one additive migration in each of two databases, and no column drops.
+- **Cost:** five small PRs, one of them a security-boundary PR, one additive migration in each of two databases, and no column drops.
 
 The main choice is that a note is a receipt record with a reason and no file. It is not a new kind of expense. Everything after the receipt already works from typed details, so only the start, the signature and the approval rules for a missing receipt are new.
 
-**Decided by the owner:** the app will take notes. That replaces the written rule that notes are handled outside the app, which is retired when the form ships. Board approval of a reimbursement on a note takes a majority of the Board, not one member's signature.
-
-Four questions for the owner are still open [below](#questions-for-the-owner). Question 2 blocks PR 5.
+The owner has settled every open question. The answers are under [Owner decisions](#owner-decisions), and what the design leaves out on purpose is under [Accepted limitations](#accepted-limitations).
 
 ## What the person does
 
@@ -49,7 +47,7 @@ Together these are what §IX.2 requires of a note: date, purchaser, vendor, item
 
 **Who signs.** The purchaser, always. On a reimbursement that is the person reimbursed, because only the person who paid is reimbursed. Someone else may type the note but can't sign it. On a card charge it is the person who typed the note, who must be the one who made the purchase.
 
-**A purchaser with no account.** Today a Board member can confirm a receipt for someone who has no account. For a note that isn't enough, because §IX.2 requires the purchaser's own signature. This design refuses it, and the note waits until the purchaser signs in and signs. See question 2.
+**A purchaser with no account.** Today a Board member can confirm a receipt for someone who has no account. For a note that isn't enough, because §IX.2 requires the purchaser's own signature. The note waits until the purchaser signs in and signs it. A signed paper note can't be uploaded in its place.
 
 **What signing means.** Signing is the existing confirmation step, with the statement added. For a reimbursement it is already the submitter's signature. For a card charge it is a signature on the note only, because a card charge has no submitter seat. The signature records the signer, the time and the full text they saw.
 
@@ -101,7 +99,7 @@ One thing differs from the $2,000 record. That one may name the approved budget 
 - the Treasurer, by finance's signature;
 - the extra Board signature the app already asks for in some cases, such as a non-member's reimbursement.
 
-**The limit is read live**, as the $2,000 amount is. Lowering it holds more open notes for the Board's decision; closed expenses are left alone.
+**The limit is a setting**, `noteInLieuLimitCents`, on the Expenses settings page beside the others. It works exactly as the $2,000 amount does: an entry in `THRESHOLD_RULES` (`packages/expense/src/lib/threshold-rules.ts`) with $50 as its policy amount, read and saved by `settingsService.ts`. Finance may lower it, or raise it back up to $50. Only the Board may raise it above $50. It is read live, as the $2,000 amount is. Lowering it holds more open notes for the Board's decision; closed expenses are left alone.
 
 ### Card charges
 
@@ -150,19 +148,17 @@ The app keeps, for audit:
 
 **The receipt turns up before the note is approved as a receipt.** The person discards the note and uploads the receipt. Nothing has reached finance.
 
-**The receipt turns up later.** The uploader, the person reimbursed or finance attaches it to the note. The note stays a note, and its signatures stand, because they were given without the receipt and were enough. The note then has a file, kept for as long as any approved receipt's. If the receipt shows a different amount, finance rejects the expense while it is open and the person submits the receipt; once it is booked, finance corrects QuickBooks by hand, because the app only adds to the books. This needs question 4. If the receipt is uploaded as a new one instead, the duplicate check below holds it for finance.
+**A duplicate of a receipt.** The existing check applies unchanged: the same store with the same date and total, order number or receipt number. A match is held for finance to decide and is never refused automatically.
 
-**A duplicate of a receipt.** Today two receipts match on the same file, or the same store with the same date and total, order number or receipt number. Someone writing from memory may get the store's name or the date slightly wrong, so this design gives a note one wider test: the same exact total, dated within seven days, whatever the store. As now, a match is held for finance to decide and is never refused automatically.
+**A duplicate of a card charge.** A charge submitted with its receipt is caught by the same check. A charge finance booked by hand is found by the QuickBooks match, on exact amount and payment account within the match window, and is linked, not booked twice.
 
-**A duplicate of a card charge.** A charge submitted with its receipt is caught by the same test. A charge finance booked by hand is found by the QuickBooks match, on exact amount and payment account within the match window, and is linked, not booked twice.
-
-**A note is refused.** Finance rejects it as a receipt, with a reason, or an approver raises an exception on the expense and finance rejects it there, which closes the whole expense. Both exist today, with their emails. A second note for the same purchase matches the rejected one, and finance sees the earlier reason.
+**A note is refused.** Finance rejects it as a receipt, with a reason, or an approver raises an exception on the expense and finance rejects it there, which closes the whole expense. Both exist today, with their emails. A second note with the same store, date and total matches the rejected one, and finance sees the earlier reason.
 
 **A note is edited after signing.** Any change to the store, date, amounts, lines, payment type, reason or person reimbursed clears the signature, whoever makes it, and the note waits to be signed again. This is stricter than for a receipt in two ways. Today a person's own edits keep their confirmation, and finance may correct a card charge without its submitter. Neither can hold for a note, because the signed statement is the only evidence there is, and it has to be the purchaser's. Once the note is approved as a receipt it is read-only.
 
-**One person files many notes.** Finance and the Board see, on the expense, how many notes the same person had approved in the last 12 months and their total. It is counted from the expenses, so there is no second record, and it blocks nothing: a person decides. Splitting one purchase into two notes under the limit shows up here too.
+**One person files many notes.** Finance and the Board see, on the expense, how many notes the same person had approved in the last 12 months. It blocks nothing. It stays in the design because it is one count over existing expenses, and it is the only sign finance gets that §IX.4 may be needed.
 
-**The right to skip the Board is withdrawn.** Under §IX.4 the Treasurer or the Board may withdraw it from a program, from everything under a program leader, or from named people. They can still file notes, but every one, whatever its size, then needs the Board's decision to be reimbursed. Whether the app enforces this is question 3.
+**The right to skip the Board is withdrawn.** Under §IX.4 the Treasurer or the Board may withdraw it from a program, from everything under a program leader, or from named people. The app doesn't enforce this. Finance signs every note, so finance holds back its signature until the Board has agreed.
 
 **Someone uploads a paper note as a receipt.** The app can't detect this. Finance rejects it and asks for a note, and the upload page points to "I don't have a receipt".
 
@@ -173,11 +169,11 @@ There are two, both in the expense database, both added in one migration. The ru
 | Column | Decision |
 |---|---|
 | `expenses.note_in_lieu_of_receipt` (default false) | **Use as it is.** It is written once, when the expense is built. |
-| `org_settings.note_in_lieu_limit_cents` (default 5000) | **Use as it is.** It becomes a setting again, for reimbursements only. |
+| `org_settings.note_in_lieu_limit_cents` (default 5000) | **Use as it is.** It becomes the setting described under [Reimbursements](#reimbursements). |
 
 One column is added beside the flag: `note_in_lieu_reason`, nullable, `internal`. A `CHECK` keeps the two in step: the flag is true exactly when there is a reason. Every existing row passes it, and so does every row the previous release writes.
 
-The Expenses settings page doesn't show the limit today, although "note in lieu" is one of its search keywords. PR 3 adds the field, which makes the keyword true.
+The Expenses settings page doesn't show the limit today, although "note in lieu" is one of its search keywords. PR 3 adds it.
 
 ## Build order
 
@@ -186,15 +182,19 @@ The form ships last, and in a later release than PRs 2 and 3. `CompletedReceiptS
 | PR | Contents | Check that proves it |
 |---|---|---|
 | 1. Boundary | The classifications for `noteReason` and `notePaymentType` on the receipt view and for finance's count of earlier notes, and that count in the expense detail's `returns` | Strip tests: an uploader sees the reason and payment type of their own notes only; a bucket approver sees neither the count nor the signer |
-| 2. Expense intake | The `CompletedReceipt` field, the `note_in_lieu_reason` migration, and intake writing both columns | Integration: a payload with a reason builds a flagged expense through workflow-mapping; one without builds an unflagged one; the `CHECK` refuses a mismatch |
-| 3. Sign-off and limit | The reimbursement and card-charge rules in `needsBoardApproval`, the note's wording on the form that records the Board's decision, the setting, the settings field, and the note's mark, reason and count on the expense page | Unit: every row of both approval tables, reimbursements at $49.99 and $50.00, and a card charge whose rule is the same at both. A non-member's reimbursement with a receipt is unchanged. Integration: a $50 reimbursement note and an unauthorized card-charge note, each with every signature but no recorded decision, never reach the outbox; recording it releases them |
-| 4. QuickBooks memo | The memo text | Unit on `composeWrite`: a note's memo is marked, a receipt's is unchanged |
-| 5. The note as a receipt | The migration for the two note columns, input schema, signing, clearing the signature on edit, and the wider duplicate test. The upload route refuses a note until PR 6 | Integration: an unsigned card-charge note doesn't finalize; each kind of edit clears the signature; a Board member can't sign for the purchaser; a note and a receipt with one total and different stores are held |
-| 6. The form | "I don't have a receipt", the signing page, the note in place of the file, and the upload route accepting it | Flow test: a $50 reimbursement note is filed, signed, approved, signed by finance, and is ready to post once the Board's decision is recorded, not before. An Everyday card-charge note is ready once finance signs |
-| 7. Boundary | The route entry for attaching a late receipt | Permission test: only the note's uploader, the person reimbursed and finance are admitted |
-| 8. Attach a late receipt | The route and the button | Integration: attaching to an approved note keeps its signatures and adds the file; a second attach is refused |
+| 2. Expense intake and memo | The `CompletedReceipt` field, the `note_in_lieu_reason` migration, intake writing both columns, and the QuickBooks memo text | Integration: a payload with a reason builds a flagged expense through workflow-mapping; one without builds an unflagged one; the `CHECK` refuses a mismatch. Unit on `composeWrite`: a note's memo is marked, a receipt's is unchanged |
+| 3. Sign-off and limit | The reimbursement and card-charge rules in `needsBoardApproval`, the same rules in the finance queue's list of expenses waiting for the Board, the note's wording on the form that records the Board's decision, the `noteInLieuLimitCents` setting, and the note's mark, reason and count on the expense page | Unit: every row of both approval tables, reimbursements at $49.99 and $50.00, and a card charge whose rule is the same at both; finance can't raise the limit above $50 and the Board can. A non-member's reimbursement with a receipt is unchanged. Integration: a $50 reimbursement note and an unauthorized card-charge note, each with every signature but no recorded decision, show in the finance queue and never reach the outbox; recording it releases them |
+| 4. The note as a receipt | The migration for the two note columns, input schema, signing, and clearing the signature on edit. The upload route refuses a note until PR 5 | Integration: an unsigned card-charge note doesn't finalize; each kind of edit clears the signature; a Board member can't sign for the purchaser |
+| 5. The form | "I don't have a receipt", the signing page, the note in place of the file, and the upload route accepting it | Flow test: a $50 reimbursement note is filed, signed, approved, signed by finance, and is ready to post once the Board's decision is recorded, not before. An Everyday card-charge note is ready once finance signs |
 
-PRs 3, 4 and 5 each need PR 2, and PR 6 needs all of them. PR 5 waits for question 2, and PRs 7 and 8 for question 4. The rule that notes are handled outside the app is retired when PR 6 ships. The lasting parts of this doc move into `RECEIPT.md`, `RECEIPT_PIPELINE.md` and `EXPENSE_QB.md` with the PRs that build them, and the last PR deletes this file.
+PR 3 needs PRs 1 and 2, PR 4 needs the same two, and PR 5 needs all of them. The rule that notes are handled outside the app is retired when PR 5 ships. The lasting parts of this doc move into `RECEIPT.md`, `RECEIPT_PIPELINE.md` and `EXPENSE_QB.md` with the PRs that build them, and PR 5 deletes this file.
+
+## Accepted limitations
+
+- **A receipt that turns up after the note is approved can't be attached.** The note and its signatures stand. If the receipt shows a different amount, finance rejects the expense while it is open, or corrects QuickBooks by hand once it is booked.
+- **A note can miss a duplicate.** Someone writing from memory may get the store or date wrong, and the duplicate check then finds no match. The purchaser signs that they haven't submitted the purchase another way, and finance signs every note.
+- **Withdrawals under §IX.4 are finance's to apply by hand.**
+- **A purchaser who won't sign in can't use a note.**
 
 ## Rules this relies on
 
@@ -214,21 +214,16 @@ PRs 3, 4 and 5 each need PR 2, and PR 6 needs all of them. PR 5 waits for questi
 | The person reimbursed signs by confirming the receipt as read. Submitting it is not the signature. | Owner decision |
 | Only the person who paid is reimbursed. | Owner decision |
 | The app takes signed notes. This replaces the rule that notes are handled outside the app. | Owner decision |
-| A Board member confirms, with a reason, for someone who has no account. A note is an exception; see question 2. | Owner decision |
+| A Board member confirms, with a reason, for someone who has no account. A note is an exception: only the purchaser signs it. | Owner decision |
 | A finalized receipt is read-only. Possible duplicates go to finance and are never refused automatically. | Current behavior |
 | The app only adds to the books; corrections are finance's. | Standing principle |
 | Missing or ambiguous data takes the stricter reading. | Standing principle |
 
-## Questions for the owner
+## Owner decisions
 
-Question 1 is decided. The others keep their numbers.
-
-1. **When a reimbursement on a note needs "Board of Directors approval", what counts as that approval?** *Decided by the owner: a majority of the Board, by email or at a meeting, recorded in the app as for $2,000 purchases.* It applies to notes only. See [Reimbursements](#reimbursements).
-
-2. **May a purchaser with no account use a note?** §IX.2 requires the purchaser's own signature, so a Board member can't confirm for them as they can for a receipt. *Recommendation: only by signing in and signing it themselves.* The other choice is a paper note signed by the purchaser and attached by a Board member. That meets the policy too, but it needs a file on the note and a second way of signing, for what should be a rare case. **This blocks PR 5.**
-
-3. **Should the app enforce a withdrawal under §IX.4?** It would send every note from a named program or person to the Board, whatever its size. *Recommendation: not at first.* Finance sees the count of earlier notes and must sign every one, so finance can hold a note until the Board has decided. Enforcement is worth building once a withdrawal has actually been made.
-
-4. **May a receipt that turns up be attached to a note that is already approved?** Today an approved receipt is read-only. *Recommendation: yes, once, adding the file and changing nothing else.* Otherwise the best evidence has to be uploaded as a duplicate and rejected, and a rejected receipt's file is deleted after a year, while an approved one's is kept for at least seven. **This blocks PRs 7 and 8 only.**
-
-5. **Who may change the $50 limit in the app?** §IX.2 sets the amount, so going above it takes a policy change by the Board. *Recommendation: finance may lower it, and only the Board may raise it above $50.* That is how the $2,000 amount works. The other choice is the Board alone, as for the everyday card-charge limits.
+1. **Board approval of a reimbursement on a note** is a majority of the Board, by email or at a meeting, recorded in the app as for $2,000 purchases. This applies to notes only.
+2. **A purchaser with no account** signs in and signs the note themselves. There is no upload of a paper note.
+3. **A withdrawal under §IX.4** isn't enforced in the app. Finance handles it.
+4. **A late receipt** can't be attached to an approved note. It almost never happens, so this is an accepted limitation.
+5. **The $50 limit** is a setting, handled as the $2,000 amount is, and not a value fixed in code.
+6. **The app takes notes.** This replaces the written rule that notes are handled outside the app, which is retired when the form ships.
