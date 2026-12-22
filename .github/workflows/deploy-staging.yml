@@ -349,7 +349,17 @@ jobs:
             exit 1
           fi
 
-      - name: Run database migrations
+      # Credentials last one hour, and the copy and each migrate task can take 30
+      # minutes. A step keeps the credentials it started with, so each migrate task
+      # is its own step with a renewal before it.
+      - name: Renew AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Prepare database migrations
+        id: migrate
         env:
           IMAGE: ${{ steps.build.outputs.image }}
           # Same negated-condition idiom as RESEED above, for the same reason.
@@ -371,16 +381,17 @@ jobs:
             --cli-input-json "file://$RUNNER_TEMP/migrate-taskdef.json" \
             --query 'taskDefinition.taskDefinitionArn' --output text)
           echo "Registered migrate task def: $MIGRATE_ARN"
+          echo "taskdef_arn=$MIGRATE_ARN" >> "$GITHUB_OUTPUT"
 
-          # Runs one prisma subcommand as a one-off task, with the same
-          # DB-auto-pause retry loop deploy-dev.yml embeds in its migrate step
+          # Writes the overrides that run one prisma subcommand as a one-off task,
+          # with the same DB-auto-pause retry loop deploy-dev.yml embeds in its migrate step
           # (the shared Aurora cluster P1001s for ~30s on first connection after
           # idle). Used both for the optional "resolve --rolled-back" escape
           # hatch and for the real migrate deploy below — same task def (it
           # already resolves DATABASE_URL from the checkin-stg/database-url-ddl
           # secret; migrations are the one path allowed to touch schema, so
           # this step never needs the DML secret at all).
-          run_migrate_step () {
+          write_migrate_overrides () {
             local prisma_cmd="$1" label="$2"
             cat > "$RUNNER_TEMP/migrate-overrides-$label.json" <<EOF
           {
@@ -391,19 +402,63 @@ jobs:
             }]
           }
           EOF
-            ECS_SPOT=1 "$RUNNER_TEMP/workflow-scripts/run-ecs-task.sh" \
-              "$MIGRATE_ARN" "$RUNNER_TEMP/migrate-overrides-$label.json" "$label"
           }
 
           if [ -n "$RESOLVE_ROLLED_BACK" ]; then
-            echo "Escape hatch: resolving migration '$RESOLVE_ROLLED_BACK' as rolled back before migrate deploy."
-            run_migrate_step "npx prisma migrate resolve --rolled-back '$RESOLVE_ROLLED_BACK'" "migrate-resolve"
+            write_migrate_overrides "npx prisma migrate resolve --rolled-back '$RESOLVE_ROLLED_BACK'" "migrate-resolve"
           fi
 
-          # Checkin-hosted libraries first, each against its own database
-          # (checkin-app/libraries.json), then checkin's.
-          run_migrate_step "../scripts/each-library.sh exec --no -- prisma migrate deploy" "libraries-migrate-deploy"
-          run_migrate_step "npx prisma migrate deploy" "migrate-deploy"
+          write_migrate_overrides "../scripts/each-library.sh exec --no -- prisma migrate deploy" "libraries-migrate-deploy"
+          write_migrate_overrides "npx prisma migrate deploy" "migrate-deploy"
+
+      - name: Resolve a rolled-back migration
+        if: github.event_name == 'workflow_dispatch' && inputs.resolve_rolled_back != ''
+        env:
+          MIGRATE_ARN: ${{ steps.migrate.outputs.taskdef_arn }}
+          RESOLVE_ROLLED_BACK: ${{ inputs.resolve_rolled_back }}
+        run: |
+          set -euo pipefail
+          echo "Escape hatch: resolving migration '$RESOLVE_ROLLED_BACK' as rolled back before migrate deploy."
+          ECS_SPOT=1 "$RUNNER_TEMP/workflow-scripts/run-ecs-task.sh" \
+            "$MIGRATE_ARN" "$RUNNER_TEMP/migrate-overrides-migrate-resolve.json" "migrate-resolve"
+
+      - name: Renew AWS credentials (OIDC)
+        if: github.event_name == 'workflow_dispatch' && inputs.resolve_rolled_back != ''
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Checkin-hosted libraries first, each against its own database
+      # (checkin-app/libraries.json), then checkin's.
+      - name: Run library database migrations
+        env:
+          MIGRATE_ARN: ${{ steps.migrate.outputs.taskdef_arn }}
+        run: |
+          set -euo pipefail
+          ECS_SPOT=1 "$RUNNER_TEMP/workflow-scripts/run-ecs-task.sh" \
+            "$MIGRATE_ARN" "$RUNNER_TEMP/migrate-overrides-libraries-migrate-deploy.json" "libraries-migrate-deploy"
+
+      - name: Renew AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Run checkin database migrations
+        env:
+          MIGRATE_ARN: ${{ steps.migrate.outputs.taskdef_arn }}
+        run: |
+          set -euo pipefail
+          ECS_SPOT=1 "$RUNNER_TEMP/workflow-scripts/run-ecs-task.sh" \
+            "$MIGRATE_ARN" "$RUNNER_TEMP/migrate-overrides-migrate-deploy.json" "migrate-deploy"
+
+      # The repoint and the rollout start with a fresh hour.
+      - name: Renew AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
 
       # Deliberately LAST, after migrate has already succeeded against the DDL
       # secret: repointing the DML secret any earlier would let a crawler hit
