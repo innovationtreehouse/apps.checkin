@@ -354,6 +354,20 @@ describeDb("QB-2 posting — match before create", () => {
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "UNMATCHED", qbCreateAttemptedAt: null });
   });
 
+  it("a run that cannot read the closing date reports it to the on-failure port and leaves the expense waiting", async () => {
+    const { id } = await outboxed("2026-09-10");
+    const reports: FailureReport[] = [];
+    bindPorts({ quickbooks: { posting: async () => posting() }, onFailure: (r) => void reports.push(r) });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input).includes("Preferences") ? new Response("{}", { status: 500 }) : qbo.handle(input, init),
+    );
+
+    expect(await drainExpenseOutbox()).toMatchObject({ posted: 0, waiting: 1, failed: 0, closeDateRead: false });
+    expect(reports).toEqual([expect.objectContaining({ lane: "posting", kind: "system", detail: "books closing date" })]);
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "UNMATCHED", qbCreateAttemptedAt: null });
+  });
+
   it("sends an expense dated on or before the books closing date to finance as UNBOOKED, with a flag when submitted after switch-on", async () => {
     const { id } = await outboxed("2026-09-10");
     qbo.closeDate = "2026-09-10";

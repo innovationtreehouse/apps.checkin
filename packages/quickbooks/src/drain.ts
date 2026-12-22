@@ -37,13 +37,13 @@ export function todaysSlice<T>(ids: T[], cap: number, now = new Date()): T[] {
 }
 
 /** The books closing date as read for a run or an action: the date (null when none is set), or a failed read. */
-export type CloseRead = { ok: true; date: string | null } | { ok: false; error: string };
+export type CloseRead = { ok: true; date: string | null } | { ok: false; error: unknown };
 
 export async function readCloseDate(client: QuickBooksClient): Promise<CloseRead> {
   try {
     return { ok: true, date: await client.bookCloseDate() };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return { ok: false, error: err };
   }
 }
 

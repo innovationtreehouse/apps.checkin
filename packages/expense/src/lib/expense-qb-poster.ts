@@ -611,7 +611,10 @@ export async function drainExpenseOutbox(now = new Date(), turn?: PostingTurn): 
   await switchQbPostingOn(orgId, now);
   const settings = await readExpenseSettings(db, orgId);
   const close = await readCloseDate(posting.client);
-  if (!close.ok) logWarn("qb_drain_close_date_unread", { orgId, error: close.error.slice(0, 200) });
+  if (!close.ok) {
+    logError("qb_drain_close_date_unread", { orgId }, close.error);
+    expenseRuntime.failed("posting", close.error, "books closing date");
+  }
   const outboxed = new Set((await db.expenseEvent.findMany({ where: { orgId }, select: { expenseId: true } })).map((e) => e.expenseId));
   const due = (
     await db.expense.findMany({
