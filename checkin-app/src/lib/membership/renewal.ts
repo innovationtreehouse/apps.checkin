@@ -10,7 +10,7 @@ import { personActor, systemActor } from "@/lib/auditActor";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { bgFreshThreshold as personBgFreshThreshold } from "@/lib/membership/personBgCheck";
 import { clearNotRenewingInTx } from "@/lib/membership/notRenewing";
-import { membershipYearLabel, membershipYearStart, nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear, grantableYears, RENEWAL_LEAD_MONTHS } from "@/lib/programYear";
+import { membershipYearLabel, membershipYearOf, membershipYearStart, nextBoundary, upcomingBoundary, monthsBefore, renewalWindow, membershipYearCycle, liveMembershipYear, grantableYears, RENEWAL_LEAD_MONTHS } from "@/lib/programYear";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { calendarDayIn, dayStartIn } from "@/lib/time";
 import { lockProcessRows } from "@/lib/lockOrder";
@@ -60,41 +60,33 @@ export class RenewalError extends ServiceError {
 }
 
 
-// A target month too short for the date's day gives the 1st of the next month (Jan 31 + 1mo -> Mar 1).
-// Must agree with bgFreshThreshold: a check dated after a boundary's cutoff expires after that
-// boundary, and one dated before the cutoff does not.
-function monthsAfter(date: Date, months: number): Date {
-    const d = new Date(date);
-    d.setUTCMonth(d.getUTCMonth() + months);
-    if (d.getUTCDate() !== date.getUTCDate()) d.setUTCDate(1);
-    return d;
+type BgSettings = { orgMembershipYearBoundary: Date | null; bgRecheckMonths: number };
+
+/**
+ * Whether a background check counts on `day`, an org calendar day: it is valid at the start
+ * of the membership year `day` falls in, and then counts for that whole year. False when
+ * there's no check on file, the recheck policy isn't set, or no boundary is configured.
+ * A gate on taking on a position reads the live year instead, so inside the renewal window
+ * it already asks for a check valid for the coming year.
+ */
+export function bgCheckCountsOn(lastBackgroundCheck: Date | null, settings: BgSettings, day: Date): boolean {
+    const boundary = settings.orgMembershipYearBoundary;
+    const threshold = bgThresholdForYear(boundary, settings.bgRecheckMonths, boundary && membershipYearOf(boundary, day));
+    return threshold !== null && lastBackgroundCheck !== null && lastBackgroundCheck.getTime() >= threshold.getTime();
 }
 
 /**
- * Background-check "valid until": the boundary occurrence that follows raw expiry
- * (lastBackgroundCheck + bgRecheckMonths months). Null when there's no check on
- * file, the recheck policy isn't set, or no boundary is configured. Pure — no
- * prisma — so it composes over both a single member and a household's later lead.
+ * Background-check lapse date: the first membership-year boundary the check doesn't
+ * count at ({@link bgCheckCountsOn}), so the first day it no longer counts. Null when
+ * there's no check on file, the recheck policy isn't set, or no boundary is configured.
  */
-export function bgValidUntilBoundary(
-    lastBackgroundCheck: Date | null,
-    settings: { orgMembershipYearBoundary: Date | null; bgRecheckMonths: number },
-): Date | null {
-    if (!lastBackgroundCheck || !isRecheckPolicySet(settings.bgRecheckMonths) || !settings.orgMembershipYearBoundary) {
-        return null;
-    }
-    const rawExpiry = monthsAfter(lastBackgroundCheck, settings.bgRecheckMonths);
-    // Truncate to the raw expiry's UTC day before asking nextBoundary. nextBoundary
-    // compares full timestamps with a strict `<`; lastBackgroundCheck carries a
-    // time-of-day, so without truncation a raw expiry landing ON the boundary day
-    // (e.g. Aug 1 14:32) would skip to NEXT year's boundary. Policy (matches
-    // the check standing's `>=` threshold): a check expiring on the boundary day
-    // still covers that boundary → return that same occurrence.
-    const rawExpiryDay = new Date(Date.UTC(rawExpiry.getUTCFullYear(), rawExpiry.getUTCMonth(), rawExpiry.getUTCDate()));
-    return nextBoundary(settings.orgMembershipYearBoundary, rawExpiryDay);
+export function bgValidUntilBoundary(lastBackgroundCheck: Date | null, settings: BgSettings): Date | null {
+    const boundary = settings.orgMembershipYearBoundary;
+    if (!lastBackgroundCheck || !isRecheckPolicySet(settings.bgRecheckMonths) || !boundary) return null;
+    let year = lastBackgroundCheck.getUTCFullYear();
+    while (bgCheckCountsOn(lastBackgroundCheck, settings, membershipYearStart(boundary, year))) year++;
+    return membershipYearStart(boundary, year);
 }
-
-
 
 /**
  * How far a household's membership fee reaches in the live cycle: the boundary that closes it
