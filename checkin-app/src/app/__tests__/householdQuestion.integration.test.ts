@@ -217,7 +217,7 @@ describe('refusals', () => {
     });
 
     it('lets the Board close it for someone it marks a youth; a sysadmin off the Board cannot', async () => {
-        const { added } = await addedAdult();
+        const { householdId, added } = await addedAdult();
         await prisma.person.update({ where: { id: added.id }, data: { dateOfBirth: youthDob() } });
         const edit = () => boardEdit(new Request(`http://localhost/api/membership-ops/people/${added.id}`, {
             method: 'PUT', body: JSON.stringify({ name: 'Corrected' }),
@@ -231,6 +231,7 @@ describe('refusals', () => {
         signedInAs(outsider.id, { isBoardMember: true });
         expect((await edit()).status).toBe(200);
         expect(await pending(added.id)).toBe(false);
+        expect((await prisma.person.findUniqueOrThrow({ where: { id: added.id } })).householdId).toBe(householdId);
     });
 
     it('refuses someone with no open question', async () => {

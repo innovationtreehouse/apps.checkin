@@ -2,13 +2,14 @@
  * @jest-environment node
  *
  * A contact may be added as an adult whose exact age is to come, never as a child: they lead
- * a household of their own.
+ * a household of their own. Their address may be on the organization's own domain.
  */
 
 import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { createParticipantWithHousehold } from "@/lib/auth-options";
+import { ORG_DOMAIN } from "@/lib/config";
 import { AGE_REQUIRED_REFUSAL } from "@/lib/person/adultDob";
 import { POST } from "../route";
 
@@ -44,6 +45,12 @@ describe.each([
         expect((await post({ ageToCome: "ADULT" })).status).toBe(200);
         expect(create).toHaveBeenCalledWith({ name: "Ada", email: "ada@example.com", ageToCome: "ADULT" }, expect.anything());
         expect(prisma.person.findUnique).toHaveBeenLastCalledWith(expect.objectContaining({ omit: { dateOfBirth: true, ageToCome: true } }));
+    });
+
+    it("adds a contact whose address is on the organization's own domain", async () => {
+        const email = `front-desk@${ORG_DOMAIN}`;
+        expect((await post({ email, over25: true })).status).toBe(200);
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ email }), expect.anything());
     });
 
     it.each([["a child", { ageToCome: "CHILD" }], ["no age at all", {}]])("refuses %s, creating nothing", async (_case, body) => {
