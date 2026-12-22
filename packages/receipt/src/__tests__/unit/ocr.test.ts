@@ -301,7 +301,7 @@ describe("pure helpers", () => {
   });
 
   it("fixtureOcr answers deterministically without a network, dated the org's today", async () => {
-    configure({ orgDates: { day: async () => "", today: async () => "2026-12-17" } });
+    configure({ orgDates: { day: async () => "", today: async () => "2026-12-17", timeZone: async () => "UTC" } });
     const res = await fixtureOcr.extract(TXT, "text/plain");
     expect(res).toMatchObject({ success: true, data: { receiptDate: "2026-12-17" } });
   });

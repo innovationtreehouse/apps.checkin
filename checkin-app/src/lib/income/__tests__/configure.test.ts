@@ -42,6 +42,7 @@ jest.mock("@/lib/finance/budgetOwners", () => ({ listQuickBooksClasses: () => li
 const postToList = jest.fn().mockResolvedValue(undefined);
 const emailListDecision = jest.fn().mockResolvedValue(undefined);
 jest.mock("@/lib/emailOutbox", () => ({ postToList, emailListDecision }));
+jest.mock("@/lib/appSettings", () => ({ ...jest.requireActual("@/lib/appSettings"), resolveDisplayTimezone: async () => "America/Chicago" }));
 
 async function config(): Promise<IncomeConfig> {
   await jest.isolateModulesAsync(async () => {
@@ -246,6 +247,12 @@ describe("income alerts", () => {
     expect(emailListDecision.mock.calls[1][2].since).toBe("2026-10-01");
     expect(postToList.mock.calls[0].slice(0, 2)).toEqual(["finance", "finance.incomeBucketUnusable"]);
     expect(postToList.mock.calls[0][2]).toMatchObject({ bucketName: "#3", itemCount: "4" });
+  });
+
+  it("dates the sweep email by the organization's day when UTC is already on the next one", async () => {
+    const { alerts } = await config();
+    await alerts!.sweepIncomplete({ orgId: "org", since: new Date("2026-12-23T01:30:00Z") });
+    expect(emailListDecision.mock.calls[0][2].since).toBe("2026-12-22");
   });
 
   it("rejects the bucket alert when it could not be written, so the next run alerts again", async () => {
