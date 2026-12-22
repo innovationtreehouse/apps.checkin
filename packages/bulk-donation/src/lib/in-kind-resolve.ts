@@ -9,7 +9,7 @@ import { z } from "zod";
 import { db, isUniqueConstraintError } from "../db";
 import { readDonationSettings } from "../services/settingsService";
 import { recordEvent } from "../repositories/audit";
-import { getInKindQbPosting, getQuickBooksAccounts } from "../runtime";
+import { getInKindQbPosting, getQuickBooksAccounts, orgDay } from "../runtime";
 import { inKindAcceptService, inKindReadiness, type GiftToBook, type InKindSource } from "../services/inKindAcceptService";
 import type { AuditContext } from "../workflows/disbursement.actor";
 import {
@@ -65,7 +65,7 @@ export async function openRun(orgId: string, actor: AuditContext, mode: "book" |
   if (!inKindAccountsReady(accounts)) throw new ServiceError(409, "The books map does not name every in-kind account yet");
   const [close, onAt, ctx] = await Promise.all([readCloseDate(client), inKindPostingOnAt(orgId), inKindReadiness.readReadiness()]);
   const { open } = await inKindReadiness.giftsToBook(orgId, ctx);
-  return { orgId, book: mode === "book", retry: mode === "retry", actor, client, accounts, classes, close, onAt, ctx, open, settings: await readDonationSettings(db, orgId), qbAccounts: chartOfAccounts(client) };
+  return { orgId, book: mode === "book", retry: mode === "retry", actor, client, accounts, classes, close, on: onAt && { at: onAt, day: await orgDay(onAt) }, ctx, open, settings: await readDonationSettings(db, orgId), qbAccounts: chartOfAccounts(client) };
 }
 
 /** The gift as its booking would carry it, refused unless booking is all it waits on. */
@@ -200,7 +200,7 @@ async function book(orgId: string, source: InKindSource, id: number, actor: Acto
   await heldPosting(orgId, source, id, IN_KIND_HELD_STATES);
   const run = await openRun(orgId, actor);
   if (!run.close.ok) throw new ServiceError(503, "The QuickBooks books closing date could not be read");
-  if (run.close.date === null && run.onAt === null) {
+  if (run.close.date === null && run.on === null) {
     throw new ServiceError(409, "QuickBooks has no books closing date set and in-kind posting is not switched on; set the closing date in QuickBooks first");
   }
   await readyGift(run, source, id);

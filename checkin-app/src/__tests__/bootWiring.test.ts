@@ -97,6 +97,7 @@ const BULK_DONATION: Decided<bulkDonation.BulkDonationConfig> = {
   quickBooksAccounts: "port",
   partAccounts: "port",
   donorLetters: "port",
+  orgDay: "port",
 };
 const EXPENSE: Decided<expense.ExpenseConfig> = {
   org: "port",
@@ -109,6 +110,7 @@ const EXPENSE: Decided<expense.ExpenseConfig> = {
   quickbooks: "port",
   outbound: "port",
   outcomeMail: "port",
+  orgDay: "port",
 };
 const EXPENSE_QUICKBOOKS: Decided<expense.QuickBooksPorts> = { reader: "port", refs: "port", vendors: "port", accounts: "port", posting: "port" };
 const WORKFLOW_MAPPING: Decided<workflowMapping.WorkflowRuntimeConfig> = {

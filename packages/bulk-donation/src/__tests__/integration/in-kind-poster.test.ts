@@ -179,6 +179,7 @@ function configure() {
       largeValueCents: async () => 50_000,
     },
     capital,
+    orgDay: async (at) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(at),
     partAccounts: rules,
     quickBooksAccounts: async () => QB_ACCOUNTS.map((a) => ({ id: a.Id, name: a.FullyQualifiedName, accountType: a.AccountType ?? "", active: a.Active !== false })),
     inKindQb: {
@@ -407,6 +408,23 @@ describeDb("in-kind drain", () => {
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ needs_finance: 1 });
     expect(qbo.posts).toHaveLength(0);
     expect((await posting(id)).qbNote).toMatch(/Deposit 51/);
+  });
+
+  it("with no closing date, an evening switch-on books a gift dated that same org day, and none dated the day before", async () => {
+    qbo.closeDate = null;
+    // 20:00 on 1 June in Chicago, already 2 June in UTC.
+    await runInKindQbPosting(orgId, new Date("2026-06-02T01:00:00Z"));
+    const sameDay = await acceptedGift({ date: "2026-06-01" });
+    const dayBefore = await acceptedGift({ date: "2026-05-31", totalCents: 4300 });
+
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 1, unbooked: 1 });
+    expect(qbo.posts.map((p) => p.body.TxnDate)).toEqual(["2026-06-01"]);
+    expect((await posting(sameDay)).matchState).toBe("CREATED");
+    expect((await posting(dayBefore)).matchState).toBe("UNBOOKED");
+
+    // The drain leaves a refused gift for finance.
+    await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ posted: 0, unbooked: 0 });
+    expect(qbo.posts).toHaveLength(1);
   });
 
   it("nothing dated on or before the books closing date is booked", async () => {

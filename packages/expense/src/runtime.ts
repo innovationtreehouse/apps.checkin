@@ -51,6 +51,8 @@ export interface ExpenseConfig {
   outbound?: Outbound;
   /** Unset means outcome emails wait unsent. */
   outcomeMail?: OutcomeMail;
+  /** The YYYY-MM-DD day `at` falls on in the org's time zone. Unbound, the UTC day. */
+  orgDay?: (at: Date) => Promise<string>;
 }
 
 export interface ExpenseRuntime {
@@ -64,6 +66,7 @@ export interface ExpenseRuntime {
   quickbooks: QuickBooksPorts;
   outbound: Outbound;
   outcomeMail?: OutcomeMail;
+  orgDay: (at: Date) => Promise<string>;
 }
 
 export const expenseRuntime = defineRuntime<ExpenseRuntime, { id: number }>("expense");
@@ -87,6 +90,7 @@ export function configureExpense(config: ExpenseConfig): void {
     },
     outbound: config.outbound ?? inertOutbound,
     outcomeMail: config.outcomeMail,
+    orgDay: config.orgDay ?? (async (at) => at.toISOString().slice(0, 10)),
   });
 }
 

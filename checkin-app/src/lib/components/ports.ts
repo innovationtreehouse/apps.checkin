@@ -65,3 +65,9 @@ export const booksMap: BooksMap = {
     return (await import("@/lib/finance/booksMap")).booksMap.classes();
   },
 };
+
+/** The YYYY-MM-DD day `at` falls on in the org's display time zone. */
+export async function orgDay(at: Date): Promise<string> {
+  const [{ calendarDayIn }, { resolveDisplayTimezone }] = await Promise.all([import("@/lib/time"), import("@/lib/appSettings")]);
+  return calendarDayIn(at, await resolveDisplayTimezone()).toISOString().slice(0, 10);
+}
