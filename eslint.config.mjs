@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import time from "./scripts/eslint-plugin-time.mjs";
 
 // Bare error logs regress silently: console.error(err) and .catch(console.error)
 // emit a stack with no stable context prefix, so grepping prod logs for a
@@ -181,6 +182,16 @@ const eslintConfig = defineConfig([
     rules: {
       "no-restricted-imports": ["error", { paths: rawNotificationImport }],
     },
+  },
+  {
+    // A day, an hour or a wall-clock time comes from lib/time.ts, which names the zone;
+    // no other code reads the zone the process runs in. Hits that predate the rule are
+    // counted in scripts/time-baseline.json, whose entries only shrink. See
+    // docs/conventions.md, "A day is not a moment".
+    files: ["checkin-app/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
+    ignores: ["**/__tests__/**", "**/*.test.{ts,tsx}", "checkin-app/src/lib/time.ts"],
+    plugins: { time },
+    rules: { "time/no-server-zone": ["error", { baseline: "scripts/time-baseline.json" }] },
   },
   {
     // dangerouslySetInnerHTML skips React's escaping, so app and package code never render raw HTML.

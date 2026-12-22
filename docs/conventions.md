@@ -193,6 +193,16 @@ are already gone.
   (`lib/appSettings.ts`), client code from `useOrgTime().today()`, and every caller
   downstream of it works in days.
 
+- **The lint rule `time/no-server-zone` holds this outside `lib/time.ts`.** It
+  refuses a Date's local getters and setters, a date printed without a
+  `timeZone`, a Date built from parts or from a string with a time and no zone,
+  a timestamp cut to its first ten characters, date-fns's local-field functions,
+  and `now()`, `current_date` or `::date` in raw SQL. Code that predates the rule
+  is counted per file in `scripts/time-baseline.json`: a fix lowers a file's
+  entry, and no entry grows. A library package can't import `lib/time.ts`; it takes
+  the organisation's day and zone from its host. To recount, run
+  `TIME_BASELINE=off npx eslint -f json checkin-app/src packages | node scripts/time-baseline.mjs`.
+
 Nothing in the type system separates the two: both are a date object in the code,
 and in a UTC test environment both are right. The failure appears later as a
 birthday rendered a day early, an age gate that turns someone away on the morning
