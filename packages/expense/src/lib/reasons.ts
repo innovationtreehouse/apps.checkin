@@ -1,6 +1,7 @@
 // Why an expense waits on finance or the Board, read from the expense's own state. Fixing the
 // condition is what clears a reason; only the three reviews are stored rows.
 import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
+import type { ExpenseState } from "../db/schema";
 import { taxNeedsFinance, type ReviewKind, type StoredReceiptReview } from "./flags";
 import { CLOSED_STATES, reimburseeUnknown } from "./signoff";
 
@@ -44,7 +45,7 @@ export type DerivedReason = Omit<QueueReason, "actionable">;
 /** What the derivation reads, gathered by the reason service. */
 export interface ReasonFacts {
   expense: {
-    state: string;
+    state: ExpenseState;
     backfill: boolean;
     needsReimbursement: boolean;
     reimburseePersonId: number | null;

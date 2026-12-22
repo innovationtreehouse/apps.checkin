@@ -1,5 +1,6 @@
 import { apply } from "@checkin/lifecycle";
 import type { Client, Db } from "../db";
+import type { ExpenseState } from "../db/schema";
 import { expenseMachine, type ExpenseMove } from "../workflows/expense.machine";
 import { ServiceError } from "@checkin/component-kit";
 import { oweOutcomeNotice, owesOutcome, sendOutcomeNotices } from "./outcome-notices";
@@ -35,7 +36,7 @@ export interface TransitionOptions {
   expenseId: string;
   orgId: string;
   /** The state the expense was read in; the move is refused unless it leaves from it, and lost if the expense moved since. */
-  currentState: string;
+  currentState: ExpenseState;
   event: ExpenseMove;
   actor: Actor;
   action: string;
@@ -59,7 +60,7 @@ export async function advanceWorkflowInTx(tx: Db, opts: TransitionOptions): Prom
   if (!spec.from.some((state) => state === currentState)) throw new ExpenseMoveRefusedError(currentState, event);
 
   const record = { action, valueBefore: currentState, valueAfter: spec.to, lineItemId: auditLineItemId, notes: auditNotes };
-  const moved = await apply(tx, expenseMachine, { id: expenseId, orgId }, event, { actor, where: { state: currentState }, record: () => record });
+  const moved = await apply(tx, expenseMachine, { id: expenseId, orgId }, event, { actor, where: { stage: currentState }, record: () => record });
   if (!moved.applied || !moved.moved) throw new StaleStateError(expenseId, currentState);
   await oweOutcomeNotice(tx, expenseId, spec.to);
   return spec.to;

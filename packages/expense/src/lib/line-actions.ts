@@ -1,6 +1,7 @@
 // What the caller may do on each expense line, and what the line waits on otherwise. Pure: the
 // page draws only these acts, so every eligibility rule an act depends on lives here.
 import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
+import type { ExpenseState } from "../db/schema";
 import { APPROVABLE_STATUSES as APPROVABLE, CLOSED_STATES, SEATS, approvalRefusal, approvesAsStandIn, availableSigners, blockedSeats, boardAuthorizationRefusal, signoffRefusal, systemApproved, systemApproves, takesBoardSeat, type FilledSeat, type Seat, type SignoffFacts } from "./signoff";
 import type { LineHold } from "./signoff-facts";
 
@@ -25,7 +26,7 @@ export interface LineActionsCaller {
 }
 
 export interface LineActionsExpense {
-  state: string;
+  state: ExpenseState;
   backfill: boolean;
   /** A reimbursement whose reimbursee is not yet named. */
   reimburseeUnknown: boolean;
