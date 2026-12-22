@@ -189,10 +189,11 @@ describe("safety/trusted-adults page", () => {
   it("badges a renewal after a lapsed approval with the lapse", async () => {
     await renderQueue([
       { id: 52, kind: "RENEWAL", status: "PENDING_BOARD_REVIEW", decision: null, decisionNote: null, sharedNote: null, effectiveFrom: null, reviewBy: null, createdAt: "2026-03-01T00:00:00.000Z" },
-      { id: 51, kind: "INITIAL", status: "EXPIRED", decision: "APPROVE", decisionNote: null, sharedNote: "Grandma picks up.", effectiveFrom: "2025-01-01T00:00:00.000Z", reviewBy: "2026-01-01T00:00:00.000Z", createdAt: "2025-01-01T00:00:00.000Z" },
+      { id: 51, kind: "INITIAL", status: "EXPIRED", decision: "APPROVE", decisionNote: null, sharedNote: "Grandma picks up.", effectiveFrom: "2025-01-01T00:00:00.000Z", reviewBy: "2026-01-02T02:00:00.000Z", createdAt: "2025-01-01T00:00:00.000Z" },
     ]);
     expect(screen.getByText("Renewal")).toBeInTheDocument();
-    expect(screen.getByText(/expired 2026-01-01 · lapsed 59 days/)).toBeInTheDocument();
+    // 1 January and 28 February, both evenings in Chicago.
+    expect(screen.getByText(/expired 2026-01-01 · lapsed 58 days/)).toBeInTheDocument();
   });
 
   it("badges a renewal sent while still approved with no lapse line", async () => {

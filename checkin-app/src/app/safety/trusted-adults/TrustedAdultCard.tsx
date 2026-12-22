@@ -2,9 +2,10 @@
 
 import type { Dispatch, SetStateAction } from "react";
 import { Badge, Card, Group, Text } from "@mantine/core";
+import { useDisplayTimezone } from "@/components/TimezoneProvider";
 import { TrustedAdultContact } from "@/components/TrustedAdultContact";
 import type { RequireRoleResult } from "@/hooks/useRequireRole";
-import { isAuthorizedApproval } from "@/lib/trusted-adult/filters";
+import { isAuthorizedApproval, reviewDay } from "@/lib/trusted-adult/filters";
 import { cannotConfirmNoConflict, isTrustedAdultConflict, type TrustedAdultIdentity } from "@/lib/trusted-adult/conflict";
 import { OverrideControls } from "./OverrideControls";
 import { ReviewDecisionControls } from "./ReviewDecisionControls";
@@ -38,12 +39,13 @@ export function TrustedAdultCard({
 }) {
     const now = new Date();
     const adultName = ta.trustedAdultPerson?.name || ta.trustedAdultName || "trusted adult";
+    const timeZone = useDisplayTimezone();
     const latest = ta.reviews[0];
     const status = latest?.status ?? "PENDING_BOARD_REVIEW";
     const pending = status === "PENDING_BOARD_REVIEW";
     // Mirrors resetReview: a denial, or an approval in force that is not an approved change.
     const resettable = status === "DENIED"
-        || (latest?.status === "APPROVED" && latest.proposedName == null && isAuthorizedApproval(latest, now));
+        || (latest?.status === "APPROVED" && latest.proposedName == null && isAuthorizedApproval(latest, now, timeZone));
     const sharedVal = latest ? shared[latest.id] ?? "" : "";
     const prior = priorDecisionReview(ta.reviews);
     const priorMeta = prior?.decision ? PRIOR_DECISION_META[prior.decision] : null;
@@ -63,10 +65,10 @@ export function TrustedAdultCard({
     const needsChoice = pending && !!priorNote;
     // A renewal whose prior approval lapsed: how long it sat expired before
     // this resubmission. A long lapse means it's almost a fresh disclosure —
-    // reviewBy is the approval's expiry date; gap to the resubmit is the age.
+    // the days from the approval's last day to the resubmission are the age.
     const lapsedDays =
         prior?.decision === "APPROVE" && prior.reviewBy && latest
-            ? daysBetween(latest.createdAt, prior.reviewBy)
+            ? daysBetween(reviewDay(latest.createdAt, timeZone), reviewDay(prior.reviewBy, timeZone))
             : null;
     // Conflict of interest: the server's check against the viewer's household contacts,
     // and the household and identity legs of the same rule, which need no contacts.
@@ -95,7 +97,7 @@ export function TrustedAdultCard({
     // /operational: an unexpired approval = still authorized). Then denying is
     // ambiguous — reject just this submission, or the adult outright — so the
     // board gets both "Deny" (approval stands) and "Deny & Revoke".
-    const hasLivePriorApproval = ta.reviews.some((r) => isAuthorizedApproval(r, now));
+    const hasLivePriorApproval = ta.reviews.some((r) => isAuthorizedApproval(r, now, timeZone));
     // No decision until the server has checked this link against the viewer's household.
     const unchecked = serverConflict === undefined;
     return (
@@ -135,11 +137,11 @@ export function TrustedAdultCard({
                 </Text>
             ) : null}
             {latest?.reviewBy && (
-                <Text size="xs" c="dimmed" mt={2}>Review by {latest.reviewBy.slice(0, 10)}</Text>
+                <Text size="xs" c="dimmed" mt={2}>Review by {reviewDay(latest.reviewBy, timeZone)}</Text>
             )}
             {lapsedDays !== null && lapsedDays > 0 && (
                 <Text size="xs" c={lapsedDays > 365 ? "orange" : "dimmed"} mt={2}>
-                    Prior approval expired {prior!.reviewBy!.slice(0, 10)} · lapsed {lapsedDays} day{lapsedDays === 1 ? "" : "s"} before this resubmission
+                    Prior approval expired {reviewDay(prior!.reviewBy!, timeZone)} · lapsed {lapsedDays} day{lapsedDays === 1 ? "" : "s"} before this resubmission
                     {lapsedDays > 365 ? " — treat as near-new" : ""}
                 </Text>
             )}

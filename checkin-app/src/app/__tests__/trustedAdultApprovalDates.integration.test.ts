@@ -17,6 +17,8 @@ import {
     revokeReview,
     withdrawTrustedAdult,
 } from '@/lib/trusted-adult/service';
+import { earliestLiveReviewBy } from '@/lib/trusted-adult/filters';
+import { resolveDisplayTimezone } from '@/lib/appSettings';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
@@ -155,6 +157,19 @@ describe('trusted-adult approval dates', () => {
         const changed = await approve(change.id);
 
         expect(changed.reviewBy).toEqual(first.reviewBy);
+    });
+
+    it('a change submitted on the approval\'s last day keeps that end, and can still be approved that day', async () => {
+        const { taId, approved: first } = await discloseApprovedDaysAgo(100);
+        const endsToday = earliestLiveReviewBy(new Date(), await resolveDisplayTimezone());
+        await prisma.trustedAdultReview.update({ where: { id: first.id }, data: { reviewBy: endsToday } });
+        const change = await resubmitWithChanges(taId, leadId, {
+            trustedAdultName: 'Jane External',
+            trustedAdultEmail: 'jane.new@example.com',
+            familyContext: 'Our nanny; may collect the kids.',
+        });
+
+        expect((await approve(change.id)).reviewBy).toEqual(endsToday);
     });
 
     it('a change submitted after the approval lapsed runs a year from its own submission', async () => {

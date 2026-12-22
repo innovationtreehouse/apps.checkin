@@ -18,8 +18,9 @@ import { IconPlus } from "@tabler/icons-react";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { normalizePhone, isValidEmail } from "@/lib/emergencyContacts/identity";
+import { useDisplayTimezone } from "@/components/TimezoneProvider";
 import { TrustedAdultContact } from "@/components/TrustedAdultContact";
-import { isAuthorizedApproval } from "@/lib/trusted-adult/filters";
+import { isAuthorizedApproval, reviewDay } from "@/lib/trusted-adult/filters";
 
 const STATUS_META: Record<string, { label: string; color: string }> = {
     PENDING_BOARD_REVIEW: { label: "Awaiting board review", color: "yellow" },
@@ -59,6 +60,7 @@ export default function TrustedAdultPanel() {
     const { data, error, reload } = useLoad<{ trustedAdults: TrustedAdult[] }>("/api/trusted-adults/mine");
     const items = (!error && data?.trustedAdults) || [];
     const [now] = useState(() => Date.now());
+    const timeZone = useDisplayTimezone();
     const [opened, { open, close }] = useDisclosure(false);
     const [submitting, setSubmitting] = useState(false);
     const [attempted, setAttempted] = useState(false);
@@ -220,7 +222,7 @@ export default function TrustedAdultPanel() {
                 // Live approval wins: mirror /operational — while an unexpired approval stands
                 // the adult is still authorized, even if a newer change is pending or was denied.
                 // That newer review is a footnote, not the headline.
-                const liveApproval = ta.reviews.find((r) => isAuthorizedApproval(r, new Date())) ?? null;
+                const liveApproval = ta.reviews.find((r) => isAuthorizedApproval(r, new Date(), timeZone)) ?? null;
                 const latestPending = !!latest && (latest.status === "PENDING_BOARD_REVIEW" || latest.status === "PENDING_SUBJECT_ACTION");
                 const changePending = !!liveApproval && latestPending;
                 const needsAnswer = latest?.status === "PENDING_SUBJECT_ACTION";
@@ -275,7 +277,7 @@ export default function TrustedAdultPanel() {
                                 )}
                                 {reviewBy && effectiveStatus === "APPROVED" && (
                                     <Text size="xs" c={expiringSoon ? "orange" : "dimmed"} mt={4}>
-                                        Valid until {reviewBy.toISOString().slice(0, 10)}
+                                        Valid until {reviewDay(reviewBy, timeZone)}
                                         {expiringSoon ? " — expiring soon" : ""}
                                     </Text>
                                 )}
