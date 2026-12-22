@@ -13,7 +13,9 @@
  * HouseholdPeer — one member of the caller's household: the peer projection
  * (lib/household/participantProjection.ts) at Person's tiers, plus `householdId`
  * (the scope key) and `emailLocked`, the boolean computed from the email-lock
- * inputs, which are `internal` and so is it. No other Person field exists here,
+ * inputs, which are `internal` and so is it. `ageToCome`, the age group staff
+ * recorded while the exact age is owed, is `personal`, like the date of birth
+ * it stands in for. No other Person field exists here,
  * so a role flag or a background-check date cannot leave whatever the route selects.
  *
  * HouseholdPeerBgStatus — a peer's `bgStatus`: whether their background check
@@ -57,6 +59,7 @@ export const classifications = {
     phone: "pii",
     dateOfBirth: "personal",
     isDeclaredAdult: "internal",
+    ageToCome: "personal",
     allergies: "personal",
     isHouseholdLead: "public",
     emailLocked: "internal",

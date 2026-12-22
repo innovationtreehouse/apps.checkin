@@ -99,7 +99,7 @@ describe('/api/household registry entries', () => {
         const peerTiers: Record<string, string> = household.HouseholdPeer;
         const personTiers: Record<string, string> = generated.Person;
         for (const field of Object.keys(peerTiers)) {
-            if (field === 'emailLocked') continue;
+            if (field === 'emailLocked' || field === 'ageToCome') continue;
             expect([field, peerTiers[field]]).toEqual([field, personTiers[field]]);
         }
         const householdTiers: Record<string, string> = household.HouseholdPageHousehold;
@@ -108,6 +108,7 @@ describe('/api/household registry entries', () => {
             expect([field, householdTiers[field]]).toEqual([field, schemaHousehold[field]]);
         }
         expect(household.HouseholdPeer.emailLocked).toBe('internal');
+        expect(household.HouseholdPeer.ageToCome).toBe(personTiers.dateOfBirth);
         expect(classifications.HouseholdPage.boardReplyTo).toBe('member');
     });
 });
@@ -134,9 +135,14 @@ describe('GET /api/household', () => {
         expect(payload(GET, { HouseholdPage: page([raw]) }, ctx())).toEqual(page([peer(2)]));
     });
 
+    it("ships a peer's age group while their age is owed", () => {
+        const owing = { ...peer(2), dateOfBirth: null, ageToCome: 'CHILD' };
+        expect(payload(GET, { HouseholdPage: page([owing]) }, ctx())).toEqual(page([owing]));
+    });
+
     it("keeps nothing sensitive on another household's rows", () => {
         const stranger = ctx({ selfId: 50, householdId: 77 });
-        expect(payload(GET, { HouseholdPage: page([peer(2)]) }, stranger)).toEqual({
+        expect(payload(GET, { HouseholdPage: page([{ ...peer(2), ageToCome: 'CHILD' }]) }, stranger)).toEqual({
             household: {
                 id: HH,
                 name: 'The Example Household',

@@ -158,6 +158,7 @@ const householdDetail = {
             lastBackgroundCheck: '2025-02-01T00:00:00.000Z',
             dateOfBirth: '1980-01-01',
             isDeclaredAdult: false,
+            ageToCome: null,
             programParticipants: [{ status: 'ENROLLED', program: { id: 3, name: 'Robotics' } }],
             bgValidUntil: '2027-09-01T00:00:00.000Z',
             disputed: false,
@@ -339,6 +340,7 @@ describe('mirrored fields keep their schema tiers', () => {
     it('on the household ops models', () => {
         expectMirrored('OpsHousehold', 'Household', ['id', 'name', 'archivedAt', 'line1', 'line2', 'city', 'state', 'postalCode']);
         expectMirrored('OpsHouseholdMember', 'Person', ['id', 'name', 'email', 'isBoardMember', 'emailUndeliverableAt', 'isHouseholdLead', 'lastBackgroundCheck', 'dateOfBirth', 'isDeclaredAdult']);
+        expect(tierOf('OpsHouseholdMember', 'ageToCome')).toBe(tierOf('Person', 'dateOfBirth'));
         expectMirrored('OpsHouseholdMembership', 'OrgMembership', ['id', 'status', 'memberSince', 'isVolunteerFamily']);
         expectMirrored('OpsMemberEnrollment', 'ProgramParticipant', ['status']);
         expectMirrored('OpsEnrollmentProgram', 'Program', ['id', 'name']);
