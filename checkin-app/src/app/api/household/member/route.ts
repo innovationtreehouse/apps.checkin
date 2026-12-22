@@ -258,7 +258,7 @@ export const PATCH = withAuth(
             if (isEmailInUseError(error, requestedEmail)) {
                 return apiError(EMAIL_IN_USE_REFUSAL, 400);
             }
-            logger.error("Household Member PATCH Error:", error);
+            await logBackendError(error, "PATCH /api/household/member");
             return apiError("Internal Server Error", 500);
         }
     }

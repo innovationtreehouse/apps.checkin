@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
+import { logBackendError } from "@/lib/logger";
 import { getIntakeState, saveIntake } from "@/lib/membership/intake";
 import { intakeApiError, intakeErrorResponse } from "@/lib/membership/intakeResponse";
 import { handler, unauthorized } from "@/security/handler";
@@ -37,6 +38,8 @@ export const POST = withAuth({}, async (req, auth) => {
         const { state, rejections, warning } = await saveIntake(auth.user.id, body);
         return NextResponse.json({ state, rejections, warning });
     } catch (error) {
-        return intakeErrorResponse(error, "Household intake save error");
+        const response = intakeErrorResponse(error, "Household intake save error");
+        if (response.status === 500) await logBackendError(error, "POST /api/household/intake");
+        return response;
     }
 });

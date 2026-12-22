@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Prisma } from "@/generated/prisma/client";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
@@ -304,7 +304,7 @@ export const GET = handler(
                 renewalProductMissing,
             } };
         } catch (error) {
-            logger.error("Failed to fetch households:", error);
+            await logBackendError(error, "GET /api/membership-ops/households");
             throw new ApiResponseError(500, "Failed to fetch households");
         }
     }
@@ -459,7 +459,7 @@ export const POST = withAuth(
             return NextResponse.json({ success: true, message: "No change needed" });
         } catch (error) {
             if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
-            logger.error("Failed to update household membership:", error);
+            await logBackendError(error, "POST /api/membership-ops/households");
             return apiError("Failed to update membership", 500);
         }
     }
