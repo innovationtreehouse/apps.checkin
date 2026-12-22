@@ -172,6 +172,10 @@ are already gone.
   membership-year boundary. Days are stored as a database `date`, so the
   classification survives a writer who has never read this file.
 
+- **The name says which, too.** The `At` suffix is for a moment (`arrivedAt`); a
+  day never takes it (`startDate`, `dateOfBirth`). `Program.startAt`, `endAt` and
+  `offSaleAt` are days that break this; don't copy them.
+
 - **A day is read, rendered and aged without a zone.** Putting a wall-clock zone
   on one yields the day before for every reader west of it, and an age taken from
   its local fields flips on the person's own birthday.
