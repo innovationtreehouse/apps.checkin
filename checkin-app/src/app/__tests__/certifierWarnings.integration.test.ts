@@ -128,7 +128,8 @@ describe('lowering a certifier', () => {
     it.each<[string, Fields | null]>([
         ['nobody else holds a level', null],
         ['the only other holder is an instructor', { level: 'INSTRUCTOR' }],
-        ["the only other certifier's household is not active", { level: 'MAY_CERTIFY_OTHERS', status: 'REVOKED' }],
+        ["the only other certifier's household is a former member", { level: 'MAY_CERTIFY_OTHERS', status: 'REVOKED' }],
+        ["the only other certifier's household was never a member", { level: 'MAY_CERTIFY_OTHERS', status: 'NONE' }],
         ["the only other certifier is a sysadmin in a denied household", { level: 'MAY_CERTIFY_OTHERS', status: 'DENIED', role: 'SYSADMIN' }],
     ])('waits for the acknowledgement when %s', async (_label, other) => {
         const target = await person({ level: 'MAY_CERTIFY_OTHERS' });

@@ -266,9 +266,10 @@ def load_certifications(api, doc, actor):
             "personId": row["target"]["id"],
             "toolId": row["toolId"],
             "level": row["level"],
-            # Naming a certifier whose background check isn't current needs this.
-            "acknowledgeCheck": True,
         }
+        if row["level"] == CERTIFIER_LEVEL:
+            # Naming a certifier whose background check isn't current needs this.
+            body["acknowledgeCheck"] = True
         r = api.post_json("/api/shop/certifications", body)
         cert = r.get("certification", {})
         print(f"  {signed_in.get('email')}: cert person {cert.get('personId')}"
