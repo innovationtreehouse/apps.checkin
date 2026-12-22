@@ -77,9 +77,9 @@ export default function LearnedReferencesClient() {
                 <Table.Td><Text size="sm">{a.conversionFactor}x{a.conversionVersion > 1 ? ` (v${a.conversionVersion})` : ""}</Text></Table.Td>
                 <Table.Td>
                   {a.archivedAt ? (
-                    <Tooltip label="Unarchive"><ActionIcon variant="subtle" color="green" onClick={() => handleUnarchive(a.id)}><IconArchiveOff size={16} /></ActionIcon></Tooltip>
+                    <Tooltip label="Unarchive"><ActionIcon aria-label="Unarchive" variant="subtle" color="green" onClick={() => handleUnarchive(a.id)}><IconArchiveOff size={16} /></ActionIcon></Tooltip>
                   ) : (
-                    <Tooltip label="Archive"><ActionIcon variant="subtle" color="orange" onClick={() => handleArchive(a.id)}><IconArchive size={16} /></ActionIcon></Tooltip>
+                    <Tooltip label="Archive"><ActionIcon aria-label="Archive" variant="subtle" color="orange" onClick={() => handleArchive(a.id)}><IconArchive size={16} /></ActionIcon></Tooltip>
                   )}
                 </Table.Td>
               </Table.Tr>

@@ -163,10 +163,10 @@ export default function GlobalInventoryClient() {
                   {canEdit && (
                     <Table.Td>
                       <Group gap={4} wrap="nowrap">
-                        <Tooltip label="View references"><ActionIcon variant="subtle" color="gray" onClick={() => { setRefsTarget(item); openRefs(); }}><IconLink size={16} /></ActionIcon></Tooltip>
-                        <Tooltip label="Edit"><ActionIcon variant="subtle" onClick={() => openEdit(item)}><IconEdit size={16} /></ActionIcon></Tooltip>
-                        {!item.archivedAt && <Tooltip label="Archive"><ActionIcon variant="subtle" color="orange" onClick={() => { setArchiveTarget(item); openArchive(); }}><IconArchive size={16} /></ActionIcon></Tooltip>}
-                        {item.archivedAt && <Tooltip label="Unarchive"><ActionIcon variant="subtle" color="green" onClick={() => handleUnarchive(item.gtin13)}><IconArchiveOff size={16} /></ActionIcon></Tooltip>}
+                        <Tooltip label="View references"><ActionIcon aria-label="View references" variant="subtle" color="gray" onClick={() => { setRefsTarget(item); openRefs(); }}><IconLink size={16} /></ActionIcon></Tooltip>
+                        <Tooltip label="Edit"><ActionIcon aria-label="Edit" variant="subtle" onClick={() => openEdit(item)}><IconEdit size={16} /></ActionIcon></Tooltip>
+                        {!item.archivedAt && <Tooltip label="Archive"><ActionIcon aria-label="Archive" variant="subtle" color="orange" onClick={() => { setArchiveTarget(item); openArchive(); }}><IconArchive size={16} /></ActionIcon></Tooltip>}
+                        {item.archivedAt && <Tooltip label="Unarchive"><ActionIcon aria-label="Unarchive" variant="subtle" color="green" onClick={() => handleUnarchive(item.gtin13)}><IconArchiveOff size={16} /></ActionIcon></Tooltip>}
                       </Group>
                     </Table.Td>
                   )}
