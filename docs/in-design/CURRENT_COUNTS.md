@@ -18,8 +18,8 @@ copy.
 
 ## Objective
 
-- A count on a visible, in-use page is at most one minute old, whoever or
-  whatever changed it.
+- A count on a visible page is at most one minute old, whoever or whatever
+  changed it, until the page has gone 5 minutes untouched.
 - A person's own save shows in the counts at once.
 - No save has to ask for a refresh, so none can forget.
 
@@ -27,35 +27,34 @@ copy.
 
 | Who | What changes | What stays |
 |---|---|---|
-| Everyone signed in | Menu, tab and to-do counts refresh after any save, on every page change, on return to the tab, and once a minute while the page is in use | What each count means and who sees it |
+| Everyone signed in | Menu, tab and to-do counts refresh after any save, on every page change, on return to the tab, and once a minute, stopping when the tab is hidden or after 5 minutes untouched | What each count means and who sees it |
 | Keyholders and the kiosk | The building list is read fresh each time | The kiosk itself, its polling and its display |
 | People adding a screen or a save | Nothing to call. 53 refresh calls and 36 cache clears go away | The shared fetch helpers |
 | The database | A few more small reads while someone is working | It still sleeps when nobody is |
 
 The recommendation is to put the counts on the shared page loader, which already
 re-reads everything after a save, add a one-minute timer that stops when the
-page is hidden or idle, and delete the building list's cache. The work is six
+tab is hidden or after 5 idle minutes, and delete the building list's cache. The work is six
 small PRs with no new dependency, table or service. The first one fixes most of
 what people notice.
 
-## Questions for the owner
+## Decisions
 
-1. **How out of date may a count be while someone is looking at the page?**
-   Recommended: one minute. The home page and the building page already refresh
-   at that pace.
-2. **After ten minutes with no mouse, touch or keyboard, may the counts stop
-   updating until the person comes back?** Recommended: yes. They refresh on the
-   first movement. Without this, one forgotten tab keeps the database awake all
-   night.
-3. **On Programs I Lead, should "Total Enrolled" match the program's own page?**
-   Today it leaves out unpaid and reserved places, which the program page
-   counts, so the two disagree with nothing out of date. Recommended: show the
-   program page's number, and name the unpaid and reserved places beside it.
-4. **Should the menu's "active programs" number count only programs the viewer
-   can see?** Today it counts every running program, including members-only ones
-   hidden from that viewer. Recommended: yes.
+The owner settled these.
 
-Questions 1 and 2 set two constants in PR 1. Questions 3 and 4 affect only PR 6.
+1. **A count may be up to one minute out of date while someone is on the page.**
+   The home page and the building page already refresh at that pace.
+2. **The counts stop refreshing after 5 minutes with no mouse, touch, scroll or
+   keyboard, and refresh as soon as the person comes back.** Without this, one
+   forgotten tab keeps the database awake all night.
+3. **Programs I Lead shows the program page's total, with the unpaid and
+   reserved places listed beside it.** Today "Total Enrolled" leaves those
+   places out, so the two pages disagree with nothing out of date.
+4. **The menu's "active programs" number counts only programs the viewer can
+   see.** Today it counts every running program, including members-only ones
+   hidden from that viewer.
+
+Decisions 1 and 2 are built in PR 1, and decisions 3 and 4 in PR 6.
 
 ## Design
 
@@ -71,8 +70,11 @@ keeps its own copy, and listens for its own event.
    on every page.
 2. `AppFrame`, which is mounted once, re-reads the counts when the path changes
    and through the existing `usePolling` hook: every 60 seconds, paused while
-   the tab is hidden, stopped after 10 idle minutes, and fired at once on
-   return.
+   the tab is hidden, stopped after 5 idle minutes, and fired at once on
+   return. The app's shared idle limit (`POLL_IDLE_STOP_MS` in `usePolling.ts`)
+   is 10 minutes today; PR 1 changes it to 5. The building page and the
+   QuickBooks codes page use the same limit, so they stop at 5 minutes too. The
+   kiosk display has no idle stop and keeps none.
 3. The event, both functions that send it and all 53 calls are deleted.
 
 A failed read keeps the last number, as now, but the loader retries it and the
@@ -86,8 +88,9 @@ convention against paid checks on a timer holds.
 
 **Sleep.** The database pauses after about five minutes with no queries or
 connections. A hidden tab sends nothing. A visible, abandoned one keeps the
-database awake for ten more minutes, then stops. The home page already does
-exactly this. A slower timer would save nothing: any interval under five minutes
+database awake for 5 more minutes, then stops, so the database can pause about
+10 minutes after the last touch. The home page already works this way, with a
+10-minute stop. A slower timer would save nothing: any interval under five minutes
 keeps the database awake equally.
 
 ### The building list and certification grid
@@ -103,8 +106,8 @@ screens while the building is known empty. Reading fresh costs a handful of
 queries per roster request, and about 25 a minute for a grid on display.
 
 One gap must close in the same PR. The certifications page polls every 10
-seconds with no idle stop, even on an ordinary laptop, so it gets the 10-minute
-stop everywhere except the kiosk display.
+seconds with no idle stop, even on an ordinary laptop, so it gets the same
+5-minute stop everywhere except the kiosk display.
 
 ### Other server copies
 
@@ -173,8 +176,8 @@ things, and no refresh will make them agree:
 
 | Two places | Difference | Decision |
 |---|---|---|
-| "Total Enrolled" on Programs I Lead; the count on program pages | Paid places only; every place not withdrawn | Question 3 |
-| "Active programs" in the menu; the Programs page | All running programs; those the viewer may see | Question 4 |
+| "Total Enrolled" on Programs I Lead; the count on program pages | Paid places only; every place not withdrawn | Decision 3, PR 6 |
+| "Active programs" in the menu; the Programs page | All running programs; those the viewer may see | Decision 4, PR 6 |
 | Trusted adults in the menu; the Safety page's list | Waiting on the Board; also waiting on the family, and expired | Leave; the count is the Board's work |
 | System Status in the menu; the Problems card | Stuck over a day, plus setup and job faults; everything listed | Leave; deliberate |
 | "Blocked applications" on the home page; the menu | Same question, asked in two separate requests | PR 1 reads both from one |
@@ -186,12 +189,12 @@ Each PR stands alone and can stop there.
 
 | PR | Contents | Check that proves it |
 |---|---|---|
-| 1 | `useTodoCounts` on `useLoad`; page-change and timer refresh in `AppFrame`; the home page's blocked count read from the same data. Existing refresh calls keep working | A hook test where the server's count changes with no event sent: it shows after a save through `api()`, after a path change, and after 60 seconds, and nothing is requested while hidden or idle |
+| 1 | `useTodoCounts` on `useLoad`; page-change and timer refresh in `AppFrame`; the shared idle limit cut from 10 minutes to 5; the home page's blocked count read from the same data. Existing refresh calls keep working | A hook test where the server's count changes with no event sent: it shows after a save through `api()`, after a path change, and after 60 seconds, and nothing is requested while hidden or after 5 idle minutes |
 | 2 | Delete the event, both senders and all 53 calls. Move the membership and Problems saves from raw `fetch` to `api()`; a save that must stay raw calls `invalidateLoads()`. Loops that turn off the automatic refresh turn it back on or refresh once at the end | ESLint already bans raw `fetch`: `useTodoCounts` and `useMembershipPage` come off its exemption list and lint passes. A page test asks for a payment plan and sees the to-do go |
-| 3 | Delete the building and certification caches; idle stop on the certifications page; correct backlog row PL24, which suggests reusing the cache | An integration test that changes a present person directly in the database and sees it in the next read |
+| 3 | Delete the building and certification caches; the 5-minute idle stop on the certifications page, except on the kiosk display; correct backlog row PL24, which suggests reusing the cache | An integration test that changes a present person directly in the database and sees it in the next read |
 | 4 | Exact counts in the three guards | A second unfiltered read added to a listed file fails |
 | 5 | The public list's wait | An old copy is not served while the database answers, and is served when it doesn't |
-| 6 | The answers to questions 3 and 4 | The menu or lead page and the program page show the same number for one seeded program |
+| 6 | Decisions 3 and 4: the lead page's total with unpaid and reserved places beside it, and the menu's program number limited to what the viewer can see | The lead page and the program page show the same total for one seeded program, and a members-only program is not counted for a viewer who can't see it |
 
 PR 1 briefly reads the counts twice after some saves, once from the helper and
 once from the old event. PR 2 ends that.
