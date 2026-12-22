@@ -38,10 +38,11 @@ export const confirmations: ReceiptRouteHandler = async () => ({ ReceiptConfirma
 /** Reimbursements naming the caller that someone else uploaded, with what became of each. */
 export const reimbursements: ReceiptRouteHandler = async () => ({ ReceiptReimbursedView: await receiptService.listReimbursedToMe() });
 
-/** People matching `?q=`, for naming who is reimbursed on upload. */
-export const reimburseeOptions: ReceiptRouteHandler = async ({ req }) => ({
-  ReceiptReimburseeOption: await receiptService.reimburseeOptions(query(req).get("q")),
-});
+/** People matching `?q=`, or whose whole name is `?sameName=`, for naming who is reimbursed on upload. */
+export const reimburseeOptions: ReceiptRouteHandler = async ({ req }) => {
+  const sameName = query(req).get("sameName");
+  return { ReceiptReimburseeOption: sameName ? await receiptService.reimburseesNamed(sameName) : await receiptService.reimburseeOptions(query(req).get("q")) };
+};
 
 export const getSettings: ReceiptRouteHandler = async () => ({ ReceiptOrgSettings: await orgSettingsService.get() });
 

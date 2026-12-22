@@ -1,5 +1,5 @@
 "use client";
-import { createClient, notifyNavCounts, refusalMessage, showError, showSuccess, useViewer } from "@checkin/component-ui";
+import { createClient, HttpError, notifyNavCounts, refusalMessage, showError, showSuccess, useViewer } from "@checkin/component-ui";
 import { bucketChoices, type Bucket } from "../lib/buckets";
 
 /**
@@ -14,14 +14,20 @@ export const { api, useLoad } = createClient(BASE);
 /**
  * Sends a write, shows the outcome, and reports whether it succeeded. A success tells the
  * host nav to refetch its pills, since any write can change the holds, flags or sign-off counts.
+ * A refusal whose code is in `onCode` calls that in place of showing the refusal.
  */
-export async function send(path: string, method: string, body: unknown, success: string): Promise<boolean> {
+export async function send(path: string, method: string, body: unknown, success: string, onCode: Record<string, () => void> = {}): Promise<boolean> {
   try {
     await api(path, { method, body: JSON.stringify(body) });
     notifyNavCounts();
     showSuccess(success);
     return true;
   } catch (err) {
+    const handled = err instanceof HttpError && err.code !== null ? onCode[err.code] : undefined;
+    if (handled) {
+      handled();
+      return false;
+    }
     // A refusal stays on screen until dismissed.
     showError(refusalMessage(err));
     return false;

@@ -282,6 +282,11 @@ describe('receipt runtime: reimbursee bindings', () => {
         expect(await boundConfig().reimbursees?.search('sam', 1)).toEqual([{ id: 8, name: 'Sam Lee' }]);
     });
 
+    it('answers the known adults whose whole name is the one typed', async () => {
+        prisma.person.findMany = jest.fn().mockResolvedValue([adult, { ...minor, name: 'Sam Lee' }, { ...adult, id: 12, name: 'Sam Leeds' }]);
+        expect(await boundConfig().reimbursees?.named(' sam  lee ')).toEqual([{ id: 8, name: 'Sam Lee' }]);
+    });
+
     it.each([
         ['an adult', adult, true],
         ['a non-member declared adult', declaredNonMember, true],

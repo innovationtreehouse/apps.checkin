@@ -15,6 +15,7 @@
  */
 import { POST } from '@/app/api/membership-ops/contacts/route';
 import prisma from '@/lib/prisma';
+import { SAME_NAME_CODE } from '@checkin/component-kit/sameName';
 import { getServerSession } from 'next-auth/next';
 import { expectAuditRow } from '@/test-helpers/expectAuditRow';
 import { UNCLAIMED_HOUSEHOLD_WHERE } from '@/lib/household/filters';
@@ -183,6 +184,31 @@ describe('POST /api/membership-ops/contacts', () => {
         const data = await res.json();
         expect(data.error).toBe('This email already belongs to Jane Doe');
         expect(data.fields).toEqual(['email']);
+    });
+
+    it('warns that someone on file has the name, whatever its case and spacing, and adds no one until acknowledged', async () => {
+        asSession({ id: opsId, isOperations: true });
+        const email = `second-jane-${CREATED_TAG}@example.com`;
+        const add = (extra = {}) => POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: ' jane   DOE ', email, ...extra }));
+
+        for (const refused of [await add(), await add({ acknowledgeSameName: 'yes' })]) {
+            expect(refused.status).toBe(409);
+            const data = await refused.json();
+            expect(data.code).toBe(SAME_NAME_CODE);
+            expect(data.error).toContain('Jane Doe (#');
+            expect(data.error).toContain(`${ownerEmail}, Owner HH ${PERSISTENT_TAG}`);
+        }
+        expect(await prisma.person.findUnique({ where: { email } })).toBeNull();
+
+        expect((await add({ acknowledgeSameName: true })).status).toBe(200);
+        expect(await prisma.person.findUnique({ where: { email } })).not.toBeNull();
+    });
+
+    it('still refuses an email on file when the name is acknowledged', async () => {
+        asSession({ id: boardId, isBoardMember: true });
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Jane Doe', email: ownerEmail, acknowledgeSameName: true }));
+        expect(res.status).toBe(409);
+        expect((await res.json()).fields).toEqual(['email']);
     });
 
     it('stores a whitespace-padded email trimmed', async () => {

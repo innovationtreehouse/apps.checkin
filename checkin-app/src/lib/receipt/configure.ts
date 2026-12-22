@@ -185,6 +185,11 @@ async function reimburseeById(personId: number): Promise<(ReimburseeOption & { i
   return person && { id: person.id, name: person.name, isAdult: isKnownAdult(person, await orgToday()) };
 }
 
+async function reimburseesNamed(name: string): Promise<ReimburseeOption[]> {
+  const [{ default: prisma }, { adultsNamed }] = await Promise.all([import("@/lib/prisma"), import("@/lib/person/sameName")]);
+  return adultsNamed(prisma, name);
+}
+
 async function addNonMemberReimbursee(name: string, actorId: number): Promise<ReimburseeOption> {
   const [{ default: prisma }, { addNonMemberAdult }] = await Promise.all([import("@/lib/prisma"), import("@/lib/person/ownHousehold")]);
   return addNonMemberAdult(prisma, name, actorId);
@@ -294,7 +299,7 @@ export function configureRuntime(): void {
     personNames: { namesOf: personNames },
     problemDismissals: { withoutDismissed },
     orgDates: { day: orgDay, today: orgTodayIso },
-    reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: peopleWithoutAccount, addNonMemberAdult: addNonMemberReimbursee },
+    reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: peopleWithoutAccount, named: reimburseesNamed, addNonMemberAdult: addNonMemberReimbursee },
     alerts,
     mailbox: receiptMailbox(),
     // Matches the mail-raw/ lifecycle rule on each environment's receipt bucket: 90 days in prod, 30 in dev and staging.

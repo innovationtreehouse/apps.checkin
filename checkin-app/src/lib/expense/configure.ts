@@ -107,6 +107,11 @@ export const signoff: SignoffDirectory = {
     return matches.filter((p) => isKnownAdult(p, today)).slice(0, limit).map(({ id, name }) => ({ personId: id, name }));
   },
 
+  async adultsNamed(name) {
+    const { adultsNamed } = await import("@/lib/person/sameName");
+    return (await adultsNamed(await db(), name)).map(({ id, name }) => ({ personId: id, name }));
+  },
+
   async addNonMemberAdult(name, actorId) {
     const { addNonMemberAdult } = await import("@/lib/person/ownHousehold");
     return (await addNonMemberAdult(await db(), name, actorId)).id;

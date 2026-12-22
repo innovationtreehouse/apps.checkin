@@ -1,13 +1,17 @@
 "use client";
 
 import { Button, Checkbox, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
+import { SameNameWarning } from "@checkin/component-ui";
 
 type FieldErrors = { email?: string; dob?: string };
 
-export function AddContactModal({ opened, onClose, onSubmit, name, setName, email, setEmail, dob, setDob, over25, setOver25, adultToCome, setAdultToCome, fieldErrors, setFieldErrors, saving }: {
+export function AddContactModal({ opened, onClose, onSubmit, sameName, onAddAnyway, name, setName, email, setEmail, dob, setDob, over25, setOver25, adultToCome, setAdultToCome, fieldErrors, setFieldErrors, saving }: {
   opened: boolean;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
+  /** Who on file has the typed name, once the server has refused it. */
+  sameName: string | null;
+  onAddAnyway: () => void;
   name: string;
   setName: (value: string) => void;
   email: string;
@@ -62,6 +66,7 @@ export function AddContactModal({ opened, onClose, onSubmit, name, setName, emai
               onChange={(e) => { const value = e.currentTarget.value; setDob(value); setFieldErrors({}); }}
             />
           )}
+          {sameName && <SameNameWarning message={sameName} onAddAnyway={onAddAnyway} busy={saving} />}
         </Stack>
         <Group justify="flex-end" mt="lg">
           <Button type="button" variant="default" onClick={onClose} disabled={saving}>Cancel</Button>

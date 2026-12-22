@@ -41,6 +41,7 @@ const reimbursees: ReceiptReimbursees = {
     return name ? { id, name, isAdult: true } : null;
   },
   withoutAccount: async (ids) => ids.filter((id) => id === NO_ACCOUNT.id),
+  named: async () => [],
   addNonMemberAdult: async (name) => ({ id: 301, name, isAdult: true }),
 };
 

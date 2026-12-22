@@ -213,6 +213,63 @@ describe("Naming who is reimbursed", () => {
     expect(data).toMatchObject({ needsReimbursement: true, newReimbursee: { name: "Dana Field", isAdult: true } });
     expect(data).not.toHaveProperty("reimburseePersonId");
   });
+
+  describe("when someone on file has the new person's name", () => {
+    const sent = (call: number) => {
+      const form = uploadMock.mock.calls[call][0];
+      return { file: form.get("file"), data: JSON.parse(String(form.get("data"))) };
+    };
+
+    async function uploadDana(people: { id: number; name: string }[]) {
+      mockUser = { id: 7, ageBand: "adult", isFinance: true };
+      uploadMock.mockRejectedValueOnce(new HttpError("On file", 409, [], "SAME_NAME_ACKNOWLEDGEMENT_REQUIRED"));
+      uploadMock.mockResolvedValue({ id: "r7" });
+      apiMock.mockResolvedValue(people);
+      renderManual();
+      fireEvent.click(screen.getByLabelText("Someone needs to be reimbursed"));
+      fireEvent.click(screen.getByLabelText("Not a Treehouse Member / not in the list"));
+      type("Their full name", "dana field");
+      fireEvent.click(screen.getByLabelText("They are an adult (18 or over)"));
+      fireEvent.click(screen.getByRole("button", { name: "Upload" }));
+      await screen.findByText(/already named dana field/);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Upload" })).toBeEnabled());
+      expect(apiMock).toHaveBeenCalledWith("/reimbursee-options?sameName=dana%20field");
+      expect(uploadMock).toHaveBeenCalledTimes(1);
+      expect(push).not.toHaveBeenCalled();
+    }
+
+    it("adds them anyway, with the file already chosen", async () => {
+      await uploadDana([{ id: 42, name: "Dana Field" }]);
+      fireEvent.click(screen.getByRole("button", { name: "Add a new person anyway" }));
+      await waitFor(() => expect(push).toHaveBeenCalledWith("/receipts/r7"));
+      expect(sent(1).data.newReimbursee).toEqual({ name: "dana field", isAdult: true, acknowledgeSameName: true });
+      expect(sent(1).file).toBe(sent(0).file);
+    });
+
+    it.each([
+      ["the match", { id: 42, name: "Dana Field" }, "Dana Field", { reimburseePersonId: 42 }],
+      ["the uploader, who is the match", { id: 7, name: "Dana Field" }, "Me", {}],
+    ])("reimburses %s instead", async (_case, person, shown, expected) => {
+      await uploadDana([person]);
+      fireEvent.click(screen.getByRole("button", { name: `Use Dana Field (#${person.id})` }));
+      expect(screen.getByRole("textbox", { name: /^Reimburse/ })).toHaveValue(shown);
+      fireEvent.click(screen.getByRole("button", { name: "Upload" }));
+      await waitFor(() => expect(push).toHaveBeenCalledWith("/receipts/r7"));
+      const { newReimbursee, reimburseePersonId } = sent(1).data;
+      expect({ newReimbursee, reimburseePersonId }).toEqual({ newReimbursee: undefined, reimburseePersonId: undefined, ...expected });
+    });
+
+    it("hides the warning once they are no longer said to be an adult, or another name is typed", async () => {
+      await uploadDana([{ id: 42, name: "Dana Field" }]);
+      const adult = screen.getByLabelText("They are an adult (18 or over)");
+      fireEvent.click(adult);
+      expect(screen.queryByText(/already named/)).not.toBeInTheDocument();
+      fireEvent.click(adult);
+      expect(screen.getByText(/already named/)).toBeInTheDocument();
+      type("Their full name", "Dana Fields");
+      expect(screen.queryByText(/already named/)).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe("Marking a donation", () => {

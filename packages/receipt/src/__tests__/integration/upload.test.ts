@@ -83,6 +83,7 @@ describeDb("manual upload", () => {
       search: async () => [],
       byId: async (id: number) => people.get(id) ?? null,
       withoutAccount: async () => [],
+      named: async (name: string) => (name.toLowerCase() === "bob baker" ? [{ id: BOB.id, name: "Bob Baker" }] : []),
       addNonMemberAdult: async (name: string) => {
         added.push(name);
         return { id: 555, name };
@@ -137,6 +138,19 @@ describeDb("manual upload", () => {
       expect(added).toEqual(["Dana Field"]);
       expect(r).toMatchObject({ uploadedByUserId: ALICE.id, reimburseePersonId: 555, reimbursementFor: "Dana Field" });
       expect(await db.receiptAuditLog.findFirst({ where: { receiptId: r.id, action: "reimbursee_named" } })).toMatchObject({ valueAfter: "555" });
+    });
+
+    it("adds nobody and stores nothing for a name an adult on file has, until the uploader acknowledges it", async () => {
+      actAs({ ...ALICE, addsPeople: true });
+      const upload = (extra: Record<string, unknown> = {}) =>
+        uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true, newReimbursee: { name: "bob baker", isAdult: true, ...extra } });
+      await expect(upload()).rejects.toMatchObject({ status: 409, code: "SAME_NAME_ACKNOWLEDGEMENT_REQUIRED" });
+      expect(added).toEqual([]);
+      expect(await db.receipt.count()).toBe(0);
+      expect(await receiptService.reimburseesNamed("bob baker")).toEqual([{ id: BOB.id, name: "Bob Baker" }]);
+
+      expect(await upload({ acknowledgeSameName: true })).toMatchObject({ reimburseePersonId: 555 });
+      expect(added).toEqual(["bob baker"]);
     });
 
     it("refuses to add a non-member for an uploader without finance, operations or the board, and adds nobody", async () => {

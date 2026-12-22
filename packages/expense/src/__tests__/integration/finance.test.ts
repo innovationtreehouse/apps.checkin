@@ -6,7 +6,7 @@ import { beforeEach, describe, it, expect } from "vitest";
 import { describeDb, placeIn } from "../helpers/db";
 import { db } from "../../db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, signAllLines, seedOrgSettings, ORG, seedSubmitterSeat } from "../helpers/seed";
-import { reimburseeOptions, setReimbursee, signLine, signoffStatus } from "../../services/signoffService";
+import { reimburseeOptions, reimburseesNamed, setReimbursee, signLine, signoffStatus } from "../../services/signoffService";
 import { checkAndProcessExpense } from "../../lib/expense-qb-processor";
 import { checkApprovalAutoTransition } from "../../lib/financial-flow";
 import { setDepreciationCycle, seedCapitalAssets, submitCapitalReview } from "../../services/capitalService";
@@ -343,6 +343,32 @@ describeDb("sign-off seats", () => {
       await expect(setReimbursee(ORG, id, { newPerson: { name: "  " } }, FINANCE)).rejects.toMatchObject({ status: 400 });
       expect(added).toEqual([]);
       expect((await db.expense.findFirst({ where: { id } }))!.reimburseePersonId).toBeNull();
+    });
+
+    it("adds nobody whose name an adult on file has until FINANCE acknowledges it", async () => {
+      const { id } = await unknownReimbursee();
+      const added: string[] = [];
+      bindPorts({ signoff: directory({ finance: [3], nonMembers: [900], added, adults: [{ personId: 7, name: "Dana Field" }] }) });
+      const put = (newPerson: Record<string, unknown>) =>
+        expenses.reimbursee({ req: new Request("http://test/api/expense", { method: "PUT", body: JSON.stringify({ newPerson: { isAdult: true, ...newPerson } }) }), params: { id }, principal: FINANCE });
+
+      await expect(put({ name: "dana field" })).rejects.toMatchObject({ status: 409, code: "SAME_NAME_ACKNOWLEDGEMENT_REQUIRED" });
+      await expect(put({ name: "dana field", acknowledgeSameName: false })).rejects.toMatchObject({ status: 409 });
+      expect(added).toEqual([]);
+      expect((await db.expense.findFirst({ where: { id } }))!.reimburseePersonId).toBeNull();
+
+      await put({ name: "dana field", acknowledgeSameName: true });
+      expect(added).toEqual(["dana field"]);
+    });
+
+    it("answers who has a name to FINANCE only, without anyone in their own household", async () => {
+      const { id } = await unknownReimbursee();
+      const adults = [{ personId: 7, name: "Ann Ray" }, { personId: 10, name: "Ann Ray" }];
+      bindPorts({ signoff: directory({ finance: [3, 9, 10], households: [[9, 10]], adults }) });
+      expect(await reimburseesNamed(ORG, id, "ann ray", principal(9, { isFinance: true }))).toEqual([{ personId: 7, name: "Ann Ray" }]);
+      await expect(reimburseesNamed(ORG, id, "ann ray", principal(2))).rejects.toMatchObject({ status: 403 });
+      const req = new Request("http://test/api/expense?sameName=Ann%20Ray");
+      expect(await expenses.reimburseePeople({ req, params: { id }, principal: FINANCE })).toEqual({ ExpenseReimburseeView: adults });
     });
 
     it("the route adds nobody unless the adder says the new person is an adult", async () => {

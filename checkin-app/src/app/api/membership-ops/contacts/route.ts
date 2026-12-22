@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { withAuth } from "@/lib/auth";
@@ -10,6 +11,7 @@ import { apiError } from "@/lib/api-response";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { orgToday } from "@/lib/appSettings";
 import { acceptedAgeToCome, AGE_REQUIRED_REFUSAL, normalizeAdultDob } from "@/lib/person/adultDob";
+import { peopleNamed } from "@/lib/person/sameName";
 import { isYouth, parseDateOnly } from "@/lib/time";
 
 const CONTACT_YOUTH_REFUSAL = "A contact leads a household of their own, so they must be 18 or over. Add someone younger to their family's household instead.";
@@ -17,7 +19,7 @@ const CONTACT_YOUTH_REFUSAL = "A contact leads a household of their own, so they
 // Email-only contact creation for Board + Operations; do NOT add 'isSysadmin'.
 export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async (req, auth) => {
     try {
-        const { name, email, dob, over25, ageToCome } = await req.json();
+        const { name, email, dob, over25, ageToCome, acknowledgeSameName } = await req.json();
 
         if (!name || typeof name !== 'string' || !name.trim()) return apiError("Name is required", 400);
         if (!email || !isValidEmail(email)) return apiError("A valid email is required", 400);
@@ -54,6 +56,13 @@ export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async
                 { error: `This email already belongs to ${existing.name ?? 'an existing account'}`, fields: ["email"] },
                 { status: 409 },
             );
+        }
+
+        // Every caller's people search already shows these people's ids, emails and households.
+        const sameName = acknowledgeSameName === true ? [] : await peopleNamed(prisma, name);
+        if (sameName.length > 0) {
+            const who = sameName.map((p) => `${p.name} (${[`#${p.id}`, p.email, p.household?.name].filter(Boolean).join(", ")})`).join("; ");
+            return NextResponse.json({ error: `Already on file with this name: ${who}. Add a new person only if this is someone else.`, code: SAME_NAME_CODE }, { status: 409 });
         }
 
         const person = await prisma.$transaction(async (tx) => {

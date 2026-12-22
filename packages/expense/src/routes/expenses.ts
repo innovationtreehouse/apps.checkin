@@ -25,7 +25,7 @@ import {
 import { setDepreciationCycle, submitCapitalReview } from "../services/capitalService";
 import { CapitalReviewSchema, SetDepreciationCycleSchema } from "../services/capitalReview";
 import { linkReimburseeVendor, reimburseeVendorFor, vendorOptions } from "../services/reimburseeVendorService";
-import { recordBoardAuthorization, reimburseeOptions, setReimbursee, signLine, signLines, signoffStatusFor } from "../services/signoffService";
+import { recordBoardAuthorization, reimburseeOptions, reimburseesNamed, setReimbursee, signLine, signLines, signoffStatusFor } from "../services/signoffService";
 import { setTestData } from "../services/testDataService";
 import { allExpensesAwaitingMyApproval } from "../services/badgeCounts";
 import { EXPENSE_LIST_VIEWS, expenseViewsFor, type ExpenseListView, type ExpenseViewer } from "../nav";
@@ -298,7 +298,7 @@ export const depreciationCycle: ExpenseRouteHandler = async ({ req, params, prin
 // A new person is added only with the adder's word that they are an adult.
 const reimburseeChoiceSchema = z.union([
   z.object({ personId: z.number().int().positive() }).strict(),
-  z.object({ newPerson: z.object({ name: z.string().trim().min(1).max(200), isAdult: z.literal(true) }).strict() }).strict(),
+  z.object({ newPerson: z.object({ name: z.string().trim().min(1).max(200), isAdult: z.literal(true), acknowledgeSameName: z.boolean().optional() }).strict() }).strict(),
 ]);
 
 export const reimbursee: ExpenseRouteHandler = async ({ req, params, principal }) => {
@@ -308,9 +308,12 @@ export const reimbursee: ExpenseRouteHandler = async ({ req, params, principal }
   return { Expense: await sentExpense(await db.expense.findFirst({ where: { id: params.id, orgId } })) };
 };
 
+/** Adults matching `?q=`, or whose whole name is `?sameName=`, for FINANCE to name as reimbursee. */
 export const reimburseePeople: ExpenseRouteHandler = async ({ req, params, principal }) => {
   const orgId = await getOrgId();
   const people = await mapServiceErrors(async () => {
+    const sameName = query(req).get("sameName");
+    if (sameName) return reimburseesNamed(orgId, params.id, sameName, principal);
     const text = z.string().max(100).parse(query(req).get("q") ?? "");
     return reimburseeOptions(orgId, params.id, text, principal);
   });

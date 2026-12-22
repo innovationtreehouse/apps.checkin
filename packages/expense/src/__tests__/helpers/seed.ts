@@ -252,6 +252,7 @@ export function directory(d: {
     withoutAccount: async (ids) => ids.filter((id) => !(d.withAccount ?? []).includes(id)),
     isAdult: async (id) => !(d.minors ?? []).includes(id),
     searchAdults: async (_query, limit) => (d.adults ?? []).slice(0, limit),
+    adultsNamed: async (name) => (d.adults ?? []).filter((p) => p.name.toLowerCase() === name.trim().toLowerCase()),
     addNonMemberAdult: async (name, actorId) => {
       if (!d.added) throw new Error("this directory adds nobody");
       d.addedBy?.push(actorId);
