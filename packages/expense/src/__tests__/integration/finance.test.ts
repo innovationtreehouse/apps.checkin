@@ -400,6 +400,32 @@ describeDb("sign-off seats", () => {
       expect(await expenses.reimburseePeople({ req, params: { id }, principal: FINANCE })).toEqual({ ExpenseReimburseeView: adults });
     });
 
+    it.each([
+      { change: "the reimbursee becomes known", meanwhile: (id: string) => setReimbursee(ORG, id, { personId: 7 }, FINANCE), status: 409, reimburseePersonId: 7 },
+      { change: "the expense closes", meanwhile: (id: string) => placeIn(id, "rejected"), status: 400, reimburseePersonId: null },
+    ])("keeps the added non-member on file, named by no expense, when $change before the save", async ({ meanwhile, status, reimburseePersonId }) => {
+      const { id } = await unknownReimbursee();
+      const added: string[] = [];
+      const people = directory({ finance: [3], nonMembers: [900], added });
+      bindPorts({
+        signoff: {
+          ...people,
+          addNonMemberAdult: async (name, actorId) => {
+            const personId = await people.addNonMemberAdult(name, actorId);
+            await meanwhile(id);
+            return personId;
+          },
+        },
+      });
+
+      await expect(setReimbursee(ORG, id, { newPerson: { name: "Dana Field" } }, FINANCE)).rejects.toMatchObject({ status });
+
+      expect(added).toEqual(["Dana Field"]);
+      expect((await db.expense.findFirst({ where: { id } }))!.reimburseePersonId).toBe(reimburseePersonId);
+      expect(await db.expense.count({ where: { reimburseePersonId: 900 } })).toBe(0);
+      expect(await db.expenseAuditLog.count({ where: { expenseId: id, action: "reimbursee_set", valueAfter: "900" } })).toBe(0);
+    });
+
     it("the route adds nobody unless the adder says the new person is an adult", async () => {
       const { id } = await unknownReimbursee();
       const added: string[] = [];

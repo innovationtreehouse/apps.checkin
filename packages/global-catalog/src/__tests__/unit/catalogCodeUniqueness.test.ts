@@ -149,6 +149,12 @@ describeDb("a Part ID carries its category's current letter", () => {
   const widget = () => ({ name: "Widget", categoryId, subcategoryId, usageBehavior: "Durable" as const });
   const reletteredToK = (tx: Prisma.TransactionClient) => tx.category.update({ where: { id: categoryId }, data: { letter: "K" } });
 
+  it("a letter change on a category with no items is saved, and its first item takes the new letter", async () => {
+    await expect(categories.update(call("PUT", { name: "Cat", letter: "k" }, categoryId))).resolves.toMatchObject({ Category: { id: categoryId, letter: "K" } });
+    expect(await prisma.category.findUniqueOrThrow({ where: { id: categoryId } })).toMatchObject({ name: "Cat", letter: "K" });
+    expect(await createItem(widget())).toMatchObject({ gtin13: buildGtin13("K", 1, 1) });
+  });
+
   it("a create racing a letter change takes the new letter", async () => {
     const result = await racing(reletteredToK, () => createItem(widget()));
     expect(result).toMatchObject({ status: "fulfilled", value: { gtin13: buildGtin13("K", 1, 1) } });
