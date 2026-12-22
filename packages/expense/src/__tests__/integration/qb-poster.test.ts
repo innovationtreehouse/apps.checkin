@@ -116,6 +116,10 @@ async function switchedOn(at: Date | null) {
   await db.expenseOrgSettings.upsert({ where: { orgId: ORG }, create: { orgId: ORG, qbPostingOnAt: at }, update: { qbPostingOnAt: at } });
 }
 
+const chicagoDay = async (at: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(at);
+/** 20:00 on 1 June in Chicago, already 2 June in UTC. */
+const CHICAGO_EVENING = new Date("2026-06-02T01:00:00Z");
+
 /** A hand-booked match dated `day`. */
 async function handMatched(day: string) {
   const id = await seedExpense({ state: "qb_complete" });
@@ -325,6 +329,18 @@ describeDb("QB-2 posting — match before create", () => {
     expect(await postExpenseToQb(ORG, id)).toBe("queued");
     expect(qbo.posts).toHaveLength(0);
     expect((await expenseRow(id)).qbMatchState).toBe("UNBOOKED");
+  });
+
+  it("with no closing date, an evening switch-on creates an expense dated that same org day, and none dated the day before", async () => {
+    bindPorts({ orgDay: chicagoDay, quickbooks: { posting: async () => posting() } });
+    await switchedOn(CHICAGO_EVENING);
+    const sameDay = await outboxed("2026-06-01");
+    const dayBefore = await outboxed("2026-05-31", { amounts: [500, 100] });
+
+    expect(await postExpenseToQb(ORG, sameDay.id)).toBe("posted");
+    expect(await postExpenseToQb(ORG, dayBefore.id)).toBe("queued");
+    expect(qbo.posts.map((p) => p.body.TxnDate)).toEqual(["2026-06-01"]);
+    expect((await expenseRow(dayBefore.id)).qbMatchState).toBe("UNBOOKED");
   });
 
   it("an unreadable closing date creates nothing and leaves the expense as it was", async () => {
@@ -1459,6 +1475,21 @@ describeDb("QB closed books — book it", () => {
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "CREATED", qbTxnId: qbo.purchases[0].Id });
     expect((await expenseRow(id)).qbCreateAttemptedAt).not.toBeNull();
     expect(await db.expenseAuditLog.count({ where: { expenseId: id, action: "qb_book_requested", userId: 500 } })).toBe(1);
+  });
+
+  it("an UNBOOKED expense dated the org day of an evening switch-on waits for finance, then books once", async () => {
+    bindPorts({ orgDay: chicagoDay, quickbooks: { posting: async () => posting() } });
+    await switchedOn(CHICAGO_EVENING);
+    const { id } = await outboxed("2026-06-01");
+    await db.expense.update({ where: { id }, data: { qbMatchState: "UNBOOKED" } });
+
+    await drainExpenseOutbox();
+    expect(qbo.posts).toHaveLength(0);
+    await resubmitHeldExpense(finance, id);
+    await drainExpenseOutbox();
+
+    expect(qbo.posts).toHaveLength(1);
+    expect((await expenseRow(id)).qbMatchState).toBe("CREATED");
   });
 
   it("refuses to book into closed books, and the expense stays UNBOOKED", async () => {

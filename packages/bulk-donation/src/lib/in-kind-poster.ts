@@ -25,6 +25,7 @@ import {
   type FindOrCreateResult,
   type InKindJournalLine,
   type PostingTurn,
+  type SwitchOn,
   type QboAccount,
   type QboDeposit,
   type WaitingToPost,
@@ -33,7 +34,7 @@ import {
   type QuickBooksClient,
 } from "@checkin/quickbooks";
 import { db, isUniqueConstraintError, type DbOrTx } from "../db";
-import { bulkDonationRuntime, getInKindAccounts, getInKindQbPosting } from "../runtime";
+import { bulkDonationRuntime, getInKindAccounts, getInKindQbPosting, orgDay } from "../runtime";
 import type { InKindQbPosting } from "../contract";
 import { recordEvent } from "../repositories/audit";
 import { readDonationSettings, type DonationSettings } from "../services/settingsService";
@@ -125,7 +126,7 @@ export interface Run {
   classes: ReadonlyMap<number, string>;
   close: CloseRead;
   /** Null only for finance's "book it" before the lane is switched on. */
-  onAt: Date | null;
+  on: SwitchOn | null;
   /** Who the settle is audited as: the drain, or the finance holder who asked to book. */
   actor: AuditContext;
   ctx: ReadinessContext;
@@ -184,7 +185,7 @@ async function claim(run: Run, source: GiftToBook["source"], id: number, now: Da
     const posting = await lockPosting(tx, run.orgId, source, id);
     const stale = posting?.matchState === QB_MATCH_STATE.POSTING && (posting.claimedAt?.getTime() ?? 0) < now.getTime() - STALE_CLAIM_MS;
     if (!stale && !mayClaim(run, posting)) return "busy" as const;
-    const gate = qbGate(gift.txnDate, run.close, run.onAt, gift.createdAt, run.book);
+    const gate = qbGate(gift.txnDate, run.close, run.on, gift.createdAt, run.book);
     const attempt = gate.mayCreate && gift.txnDate > gate.closedThrough ? now : null;
     const data = { matchState: QB_MATCH_STATE.POSTING, claimedAt: now, qbCreateAttemptedAt: posting?.qbCreateAttemptedAt ?? attempt };
     await tx.inKindPosting.upsert({ where: { orgId_source_giftId: { orgId: run.orgId, source, giftId: id } }, create: { orgId: run.orgId, source, giftId: id, ...data }, update: data });
@@ -658,7 +659,7 @@ export async function runInKindQbPosting(orgId: string, now = new Date(), turn?:
   const ctx = await inKindReadiness.readReadiness();
   const { ready, open } = await inKindReadiness.giftsToBook(orgId, ctx);
   const settings = await readDonationSettings(db, orgId);
-  const run: Run = { orgId, book: false, actor: SYSTEM, client, accounts, classes, close, onAt, ctx, open, settings, qbAccounts: chartOfAccounts(client) };
+  const run: Run = { orgId, book: false, actor: SYSTEM, client, accounts, classes, close, on: { at: onAt, day: await orgDay(onAt) }, ctx, open, settings, qbAccounts: chartOfAccounts(client) };
 
   const counts: InKindDrainCounts = {
     posted: 0, matched: 0, unbooked: 0, needs_finance: 0, held: 0, failed: 0, throttled: 0, waiting: 0,

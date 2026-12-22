@@ -21,7 +21,7 @@ import { IN_KIND_ROLES, configureBulkDonation, inKindAccountsReady } from "@chec
 import type { DonorLetterMail, IncomeDeposits, InKindAccounts, InKindCapital, InKindDirectory, InKindQbPosting } from "@checkin/bulk-donation";
 import { CapitalReviewSchema, SetDepreciationCycleSchema, designate, setPeriod } from "@checkin/expense";
 import { getOrg, getPrincipal } from "@/lib/components/host";
-import { booksMap, budgetOwners, quickBooks, quickBooksAccounts } from "@/lib/components/ports";
+import { booksMap, budgetOwners, orgDay, quickBooks, quickBooksAccounts } from "@/lib/components/ports";
 import { catalogReader } from "@/lib/catalog/reader";
 import { createLocalInventoryApply } from "@/lib/bulkDonation/inventoryApply";
 import { householdMembersOf, householdsSharingSurname } from "@/lib/bulkDonation/donorSurname";
@@ -144,5 +144,6 @@ export function configureRuntime(): void {
     quickBooksAccounts,
     partAccounts,
     donorLetters,
+    orgDay,
   });
 }

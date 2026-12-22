@@ -143,9 +143,9 @@ Vendor. Entries already claimed or excluded are dropped.
 
 **The gate.** Nothing dated on or before `closedThrough` is created. `closedThrough`
 is the books closing date read from QuickBooks or, with none set, the day before
-`ExpenseOrgSettings.qbPostingOnAt`. Only an expense submitted after that switch-on,
-or one finance asked to book, may be created. The first drain with `posting` bound
-stamps the switch-on once and never moves it, so a post that runs before then can
+`ExpenseOrgSettings.qbPostingOnAt` in the organization's time zone. Only an expense
+submitted after that switch-on, or one finance asked to book, may be created. The
+first drain with `posting` bound stamps the switch-on once and never moves it, so a post that runs before then can
 only match. An unreadable closing date, or neither date, creates nothing. The client
 re-reads the closing date just before the create, and a create QuickBooks refuses
 with fault 6210 counts as closed.

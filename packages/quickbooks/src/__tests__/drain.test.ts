@@ -95,15 +95,22 @@ describe("runDrain", () => {
 });
 
 describe("qbGate", () => {
-  const onAt = new Date("2026-09-01T00:00:00Z");
+  const on = { at: new Date("2026-09-01T12:00:00Z"), day: "2026-09-01" };
   const after = new Date("2026-09-02T00:00:00Z");
 
   it("creates nothing on a failed closing-date read", () => {
-    expect(qbGate("2026-09-10", { ok: false, error: "x" }, onAt, after, true)).toEqual({ closedThrough: "2026-09-09", mayCreate: false });
+    expect(qbGate("2026-09-10", { ok: false, error: "x" }, on, after, true)).toEqual({ closedThrough: "2026-09-09", mayCreate: false });
   });
 
   it("falls back to the day before switch-on with no closing date", () => {
-    expect(qbGate("2026-09-10", { ok: true, date: null }, onAt, after, false)).toEqual({ closedThrough: "2026-08-31", mayCreate: true });
+    expect(qbGate("2026-09-10", { ok: true, date: null }, on, after, false)).toEqual({ closedThrough: "2026-08-31", mayCreate: true });
+  });
+
+  it("creates a record dated the org's day of an evening switch-on, and nothing dated the day before", () => {
+    // 19:30 on 22 December in Chicago, already 23 December in UTC.
+    const evening = { at: new Date("2026-12-23T01:30:00Z"), day: "2026-12-22" };
+    const gate = qbGate("2026-12-22", { ok: true, date: null }, evening, new Date("2026-12-23T02:00:00Z"), false);
+    expect(gate).toEqual({ closedThrough: "2026-12-21", mayCreate: true });
   });
 
   it("creates nothing with neither date", () => {
@@ -112,8 +119,8 @@ describe("qbGate", () => {
 
   it("lets only a record after switch-on, or finance's book-it, create", () => {
     const close = { ok: true as const, date: "2026-08-15" };
-    expect(qbGate("2026-09-10", close, onAt, onAt, false).mayCreate).toBe(false);
-    expect(qbGate("2026-09-10", close, onAt, onAt, true).mayCreate).toBe(true);
+    expect(qbGate("2026-09-10", close, on, on.at, false).mayCreate).toBe(false);
+    expect(qbGate("2026-09-10", close, on, on.at, true).mayCreate).toBe(true);
     expect(qbGate("2026-09-10", close, null, after, false).mayCreate).toBe(false);
   });
 });

@@ -5,7 +5,7 @@ import { ServiceError } from "@checkin/component-kit";
 import { sumCents } from "@checkin/money";
 import {
   STALE_CLAIM_MS, SWEEP_DAYS, TEST_PREFIX, THROTTLED_MESSAGE, appKeysOf, faultTextColumn, findOrCreate, postFailure, postFailureError, qbGate, qbKey, readCloseDate, retryNextRun, runDrain, shiftDate,
-  type CloseRead, type FindOrCreateResult, type WaitingToPost, type PostFailure, type PostGate, type PostingTurn, type QboPurchase, type TxnWrite,
+  type CloseRead, type FindOrCreateResult, type WaitingToPost, type PostFailure, type PostGate, type PostingTurn, type QboPurchase, type SwitchOn, type TxnWrite,
 } from "@checkin/quickbooks";
 import { db, type Db } from "../db";
 import type { ExpensePosting, OutboundBag } from "../contract";
@@ -256,7 +256,8 @@ export async function postExpenseToQb(orgId: string, expenseId: string, opts: Po
   let claim: Claim | null = null;
   try {
     const [close, onAt, settings] = await Promise.all([opts.close ?? readCloseDate(posting.client), qbPostingOnAt(orgId), opts.settings ?? readExpenseSettings(db, orgId)]);
-    const claimed = await claimForPost(orgId, expenseId, posting, { close, onAt, book, drain, settings });
+    const on = onAt && { at: onAt, day: await getExpenseRuntime().orgDay(onAt) };
+    const claimed = await claimForPost(orgId, expenseId, posting, { close, on, book, drain, settings });
     if (typeof claimed === "string") return claimed;
     claim = claimed.claim;
     return await callAndSettle(orgId, expenseId, posting, claimed, close, settings.qbMatchWindowDays, drain);
@@ -284,7 +285,7 @@ type Claimed = {
   afterSwitchOn: boolean;
 };
 
-type ClaimInputs = { close: CloseRead; onAt: Date | null; book: boolean; drain: boolean; settings: ExpenseSettings };
+type ClaimInputs = { close: CloseRead; on: SwitchOn | null; book: boolean; drain: boolean; settings: ExpenseSettings };
 
 /**
  * Why an expense may not post: an unknown reimbursee, tax waiting on finance, an unfilled seat or
@@ -357,7 +358,7 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
     if ((await qbCreatesToday(orgId, tx)) >= inputs.settings.qbMaxCreatesPerDay) return release("waiting", "the daily QuickBooks create limit is reached");
 
     const date = built.write.fields.txnDate;
-    const gate = qbGate(date, inputs.close, inputs.onAt, current.submittedAt, inputs.book);
+    const gate = qbGate(date, inputs.close, inputs.on, current.submittedAt, inputs.book);
     const at = new Date();
     // Only a post that may create marks the attempt: one that can only match leaves nothing to find later.
     const mayLand = gate.mayCreate && date > gate.closedThrough;
@@ -373,7 +374,7 @@ async function claimForPost(orgId: string, expenseId: string, posting: ExpensePo
       feeAccountId: built.feeAccountId,
       gate,
       attemptedAt: current.qbCreateAttemptedAt,
-      afterSwitchOn: inputs.onAt !== null && current.submittedAt > inputs.onAt,
+      afterSwitchOn: inputs.on !== null && current.submittedAt > inputs.on.at,
     };
   }, inputs.book);
 }
