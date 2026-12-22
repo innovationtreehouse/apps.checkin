@@ -3,7 +3,8 @@
  *
  * The compliance GET through handler(): sysadmin and board receive every field the
  * compliance page reads, a caller outside the gate is refused before the report runs,
- * a failed report is logged, and `bgClearedSince` reaches the report as a day or null.
+ * a failed report is logged, and `bgClearedSince` reaches the report as
+ * the moment that day begins in the org's zone, or null.
  */
 import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
@@ -18,6 +19,7 @@ jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() }, logBackendError
 jest.mock("@/lib/appSettings", () => ({
     ...jest.requireActual("@/lib/appSettings"),
     orgToday: jest.fn(async () => new Date("2026-11-30T00:00:00.000Z")),
+    resolveDisplayTimezone: jest.fn(async () => "America/Chicago"),
 }));
 jest.mock("@/lib/membership/compliance/report", () => ({ complianceReport: jest.fn() }));
 
@@ -106,7 +108,9 @@ describe.each([
 
 describe("GET /api/membership-audit/compliance bgClearedSince", () => {
     it.each([
-        ["a valid day", "?bgClearedSince=2025-01-15", new Date("2025-01-15")],
+        ["a winter day", "?bgClearedSince=2026-12-22", new Date("2026-12-22T06:00:00.000Z")],
+        ["a summer day", "?bgClearedSince=2026-07-01", new Date("2026-07-01T05:00:00.000Z")],
+        ["a day the calendar lacks", "?bgClearedSince=2026-02-31", null],
         ["a garbage value", "?bgClearedSince=not-a-day", null],
         ["an empty value", "?bgClearedSince=", null],
         ["no value", "", null],
