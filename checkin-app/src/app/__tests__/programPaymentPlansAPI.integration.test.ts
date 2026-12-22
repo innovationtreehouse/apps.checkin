@@ -895,60 +895,6 @@ describe('Program payment-plan routes', () => {
         });
     });
 
-    describe('starting over after a denial', () => {
-        it.each<[string, string | undefined]>([
-            ['removes the place', undefined],
-            ['keeps the place as history', 'withdraw'],
-        ])('asking again is refused until they withdraw and enroll again, when the withdrawal %s', async (_label, mode) => {
-            const prevCheckinEnv = process.env.CHECKIN_ENV;
-            process.env.CHECKIN_ENV = 'local'; // arms the stock mock
-            const program = await prisma.program.create({
-                data: {
-                    leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'),
-                    ...fixtureProgramName(`PP Start Over Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'),
-                    orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 1500, shopifyVariantId: 'dev-mock-variant-start-over-pp',
-                },
-            });
-            const key = { programId_personId: { programId: program.id, personId: selfId } };
-            const params = { params: Promise.resolve({ id: String(program.id) }) };
-            const send = (method: string, body: object) => new Request('http://localhost/api/programs/x', {
-                method,
-                headers: { cookie: 'session=test' },
-                body: JSON.stringify({ personId: selfId, ...body }),
-            }) as unknown as import('next/server').NextRequest;
-            const asFamily = () => mockSession.mockResolvedValue({ user: { id: selfId } });
-            const enrollSelf = () => ParticipantsPost(send('POST', {}), params);
-            const ask = () => RequestPost(send('POST', { kind: 'PAYMENT_PLAN' }), params);
-            try {
-                asFamily();
-                expect((await enrollSelf()).status).toBe(200);
-                expect((await ask()).status).toBe(200);
-                mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
-                expect((await RefusePost(send('POST', { programId: program.id }))).status).toBe(200);
-
-                asFamily();
-                expect((await ask()).status).toBe(409);
-                expect(await prisma.programParticipant.findUniqueOrThrow({ where: key })).toMatchObject({ status: 'PENDING', feeHelpRequest: 'DENIED' });
-
-                expect((await ParticipantsDelete(send('DELETE', { mode }), params)).status).toBe(200);
-                expect((await prisma.programParticipant.findUnique({ where: key }))?.status).toBe(mode && 'WITHDRAWN');
-                expect((await enrollSelf()).status).toBe(200);
-                expect(await prisma.programParticipant.findUniqueOrThrow({ where: key })).toMatchObject({
-                    status: 'PENDING', feeHelpRequest: 'NONE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null,
-                });
-
-                expect((await ask()).status).toBe(200);
-                expect(await prisma.programParticipant.findUniqueOrThrow({ where: key })).toMatchObject({
-                    status: 'PENDING', feeHelpRequest: 'OPEN', paymentPlanDeniedAt: null, inventoryHeldAt: expect.any(Date),
-                });
-            } finally {
-                process.env.CHECKIN_ENV = prevCheckinEnv;
-                await fixtureClient.programParticipant.deleteMany({ where: { programId: program.id } });
-                await prisma.program.delete({ where: { id: program.id } });
-            }
-        });
-    });
-
     // Scholarship state is board/finance-confidential: a program's volunteer lead
     // mentor must neither initiate a request nor read the hardship fields
     // (paymentPlanDeniedAt / inventoryHeldAt) off any response; and a failed

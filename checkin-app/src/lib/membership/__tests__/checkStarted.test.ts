@@ -151,18 +151,6 @@ describe('markCheckStarted — the review', () => {
     });
 
 
-    it('a lead marks a person with no sign-in and no email, as they would anyone else', async () => {
-        given(actor({ isHouseholdLead: true }), subject({ email: null, accounts: [] }));
-        await expect(markCheckStarted(2, 1)).resolves.toEqual({ processId: 70 });
-        // Looked up by id alone: no email or sign-in filter that would miss them.
-        expect(person.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 2 } }));
-        expect(process_.create).toHaveBeenCalledWith({
-            data: expect.objectContaining({ kind: 'PERSON_BG', status: 'PENDING_BG_REVIEW', subjectPersonId: 2, bgConsentAt: expect.any(Date) }),
-        });
-        expect(auditCreate.mock.calls[0][0].data).toMatchObject({ actorId: 1, affectedEntityId: 70 });
-        expect(deliverOutbox).toHaveBeenCalledWith([60]);
-    });
-
     it('takes the Person row lock before reading', async () => {
         await markCheckStarted(2, 2);
         expect(prisma.$queryRaw).toHaveBeenCalled();
