@@ -35,6 +35,11 @@ jest.mock('@/lib/prisma', () => ({
         person: { findMany: (...a: unknown[]) => findPeople(...a) },
         $transaction: (fn: (t: unknown) => unknown) => fn({
             $executeRaw: (...a: unknown[]) => personLock(...a),
+            $queryRaw: async () => [{ archivedAt: null }],
+            person: {
+                findMany: async () => [{ id: 2, householdId: 20 }],
+                findUnique: async ({ where }: { where: { id: number } }) => ({ householdId: where.id * 10 }),
+            },
             visit: {
                 findUnique: (...a: unknown[]) => findVisit(...a),
                 findMany: (...a: unknown[]) => findMany(...a),

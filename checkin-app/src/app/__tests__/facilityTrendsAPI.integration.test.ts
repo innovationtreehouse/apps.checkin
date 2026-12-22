@@ -38,6 +38,7 @@ const TAG = 'facility-trends-test';
 
 describe('Facility trends API', () => {
     let adminId: number;
+    let adminHouseholdId: number;
     let householdId: number;
     let volunteerId: number; // adult, not enrolled -> volunteer
     let enrolledAdultId: number; // adult, ACTIVE ProgramParticipant -> participant (proves age doesn't drive it)
@@ -79,12 +80,13 @@ describe('Facility trends API', () => {
             data: { email: `admin-${TAG}@example.com`, name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
-        householdId = admin.householdId;
+        adminHouseholdId = admin.householdId;
 
         const volunteer = await fixtureClient.person.create({
-            data: { email: `volunteer-${TAG}@example.com`, name: 'Volunteer', dateOfBirth: new Date('1980-01-01'), householdId },
+            data: { email: `volunteer-${TAG}@example.com`, name: 'Volunteer', dateOfBirth: new Date('1980-01-01'), isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         volunteerId = volunteer.id;
+        householdId = volunteer.householdId;
         const enrolledAdult = await fixtureClient.person.create({
             data: { email: `enrolled-${TAG}@example.com`, name: 'Enrolled Adult', dateOfBirth: new Date('1985-01-01'), householdId },
         });
@@ -174,7 +176,7 @@ describe('Facility trends API', () => {
         await prisma.event.deleteMany({ where: { id: { in: [eventId, untaggedEventId] } } });
         await prisma.program.deleteMany({ where: { id: { in: [programId, otherProgramId, untaggedProgramId] } } });
         await prisma.person.deleteMany({ where: { id: { in: [adminId, volunteerId, enrolledAdultId, youthId] } } });
-        await prisma.household.deleteMany({ where: { id: householdId } });
+        await prisma.household.deleteMany({ where: { id: { in: [adminHouseholdId, householdId] } } });
     });
 
     const callAs = async (user: object | null, query = '') => {
