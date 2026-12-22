@@ -84,7 +84,7 @@ describe("downloadBulkJsonl", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("rejects SSRF targets (http, metadata IP, arbitrary host, suffix-spoof) before any fetch", async () => {
+  it("rejects SSRF targets (http, metadata IP, arbitrary host, suffix-spoof) and a non-URL before any fetch", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     for (const url of [
@@ -92,6 +92,7 @@ describe("downloadBulkJsonl", () => {
       "https://169.254.169.254/latest/meta-data/", // cloud metadata service
       "https://evil.example.com/r.jsonl", // off-allowlist host
       "https://storage.googleapis.com.evil.com/r.jsonl", // suffix-spoof
+      "/shopify-bulk/r.jsonl", // not a URL
     ]) {
       await expect(downloadBulkJsonl(url, { backoffMs: () => 0 })).rejects.toThrow(/rejected/);
     }
