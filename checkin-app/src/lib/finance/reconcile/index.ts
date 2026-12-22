@@ -2,7 +2,6 @@ import crypto from "crypto";
 import prisma from "@/lib/prisma";
 import type { DbClient, TxClient } from "@/lib/db-client";
 import { logger } from "@/lib/logger";
-import { ensureBoardSettingsRow } from "@/lib/boardSettings";
 import * as mirror from "@/lib/shopifyRead/client";
 import { raisePaymentException } from "./exceptions";
 import { reconcileForwardMembership } from "./membership";
@@ -102,7 +101,6 @@ async function takeReconcileLease(recordStart?: RecordStart): Promise<string | n
     const token = crypto.randomUUID();
     const now = new Date();
     const claim = async (db: DbClient) => {
-        await ensureBoardSettingsRow(db);
         const { count } = await db.boardSettings.updateMany({
             where: { id: 1, OR: [{ shopifyReconcileLeaseUntil: null }, { shopifyReconcileLeaseUntil: { lt: now } }] },
             data: { shopifyReconcileLeaseUntil: new Date(now.getTime() + RECONCILE_LEASE_MS), shopifyReconcileLeaseToken: token },

@@ -8,7 +8,6 @@ import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { setProgramInventory } from "@/lib/shopify/stock";
 import { checkShopifyScopes, missingForStoreClose, missingScopeLine, uncheckedScopesLine } from "@/lib/shopify/accessScopes";
 import { orgToday } from "@/lib/appSettings";
-import { ensureBoardSettingsRow } from "@/lib/boardSettings";
 
 /** Why the Board's store switch did nothing. Each list names what a person must fix first. */
 export type StoreSwitchRefusal =
@@ -42,7 +41,6 @@ async function unhiddenPrograms(): Promise<string[]> {
 
 async function setSwitch(actorId: number, closedAt: Date | null): Promise<boolean> {
     return prisma.$transaction(async (tx) => {
-        await ensureBoardSettingsRow(tx);
         const { count } = await tx.boardSettings.updateMany({
             where: { id: 1, programStoreClosedAt: closedAt ? null : { not: null } },
             data: { programStoreClosedAt: closedAt },

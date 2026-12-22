@@ -6,12 +6,11 @@ jest.mock("@/lib/shopify/accessScopes", () => ({
     checkShopifyScopes: jest.fn(),
 }));
 const switchWrite = jest.fn();
-const createMany = jest.fn();
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
         program: { findMany: jest.fn(async () => []), updateMany: jest.fn(async () => ({ count: 0 })) },
-        $transaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => work({ boardSettings: { createMany, updateMany: switchWrite } })),
+        $transaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => work({ boardSettings: { updateMany: switchWrite } })),
     },
 }));
 jest.mock("@/lib/auditActor", () => ({ personActor: jest.fn(() => ({})), recordAudit: jest.fn() }));
@@ -39,9 +38,6 @@ describe("closeProgramStore: Shopify permissions", () => {
         const result = await closeProgramStore(7);
         expect("refused" in result).toBe(false);
         expect(switchWrite).toHaveBeenCalledWith(expect.objectContaining({ data: { programStoreClosedAt: expect.any(Date) } }));
-        // The switch updates the row on a condition, so a missing row is created first.
-        expect(createMany).toHaveBeenCalledWith({ data: [{ id: 1 }], skipDuplicates: true });
-        expect(createMany.mock.invocationCallOrder[0]).toBeLessThan(switchWrite.mock.invocationCallOrder[0]);
     });
 
     it("closes the store when only a permission the close does not use is missing", async () => {

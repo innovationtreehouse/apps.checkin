@@ -6,7 +6,6 @@
  * only the lease holder moves the cursor, in the statement that frees the lease. The
  * cursor stays behind the mirror's clock, and before the order that stops the check.
  */
-const createMany = jest.fn();
 const updateMany = jest.fn();
 const findUnique = jest.fn();
 const ordersSyncedAfter = jest.fn();
@@ -17,7 +16,6 @@ const checkFailedRows = jest.fn();
 
 jest.mock("@/lib/prisma", () => {
     const boardSettings = {
-        createMany: (...a: unknown[]) => createMany(...a),
         updateMany: (...a: unknown[]) => updateMany(...a),
         findUnique: (...a: unknown[]) => findUnique(...a),
     };
@@ -81,14 +79,6 @@ describe("runReconcile lease", () => {
                 shopifyReconcileCursorGid: "gid://shopify/Order/1",
             },
         });
-    });
-
-    it("creates a missing settings row before taking the lease on it", async () => {
-        updateMany.mockResolvedValue({ count: 1 });
-
-        await runReconcile();
-        expect(createMany).toHaveBeenCalledWith({ data: [{ id: 1 }], skipDuplicates: true });
-        expect(createMany.mock.invocationCallOrder[0]).toBeLessThan(updateMany.mock.invocationCallOrder[0]);
     });
 
     it("frees the lease without moving the cursor when the pass throws", async () => {

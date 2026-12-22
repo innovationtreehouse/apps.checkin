@@ -131,11 +131,8 @@ describe("runAgreementVersionAdoption", () => {
 describe("adoptAgreementVersions", () => {
     it("writes nothing when both versions are already adopted with the same fingerprints", async () => {
         const write = jest.fn();
-        const createMany = jest.fn();
-        const lock = jest.fn(async () => []);
         const tx = {
-            boardSettings: { createMany },
-            $queryRaw: lock,
+            $queryRaw: jest.fn(async () => []),
             agreementDocumentVersion: {
                 findMany: jest.fn(async () => FILES.map((f) => ({ document: f.document, version: f.version, sha256: f.sha256 }))),
                 create: write,
@@ -148,8 +145,5 @@ describe("adoptAgreementVersions", () => {
             adoptAgreementVersions(tx as unknown as TxClient, { files: FILES, adoptedById: 5, production: true }),
         ).resolves.toEqual({ outcome: "already-adopted" });
         expect(write).not.toHaveBeenCalled();
-        // The settings row it locks is created first when missing.
-        expect(createMany).toHaveBeenCalledWith({ data: [{ id: 1 }], skipDuplicates: true });
-        expect(createMany.mock.invocationCallOrder[0]).toBeLessThan(lock.mock.invocationCallOrder[0]);
     });
 });

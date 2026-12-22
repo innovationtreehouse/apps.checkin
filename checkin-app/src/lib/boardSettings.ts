@@ -1,5 +1,4 @@
 import type { BoardSettings } from "@/generated/prisma/client";
-import type { DbClient } from "@/lib/db-client";
 
 /** The BoardSettings column defaults; a missing row reads as these. */
 export const BOARD_SETTINGS_DEFAULTS: Omit<BoardSettings, "updatedAt"> = {
@@ -32,11 +31,3 @@ export const BOARD_SETTINGS_DEFAULTS: Omit<BoardSettings, "updatedAt"> = {
     releasedLibraries: [],
     programStoreClosedAt: null,
 };
-
-/**
- * Creates the BoardSettings row with the column defaults if it is missing, for a
- * writer that locks the row or updates it on a condition. Safe under concurrent calls.
- */
-export async function ensureBoardSettingsRow(db: DbClient): Promise<void> {
-    await db.boardSettings.createMany({ data: [{ id: 1 }], skipDuplicates: true });
-}
