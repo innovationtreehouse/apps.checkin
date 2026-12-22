@@ -12,7 +12,7 @@ import { PageLoader } from "@/components/ui/PageLoader";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { formatDateOnly } from "@/lib/time";
 import { useOrgTime } from "@/components/TimezoneProvider";
-import type { VolunteerRow, VolunteerRowStatus } from "@/app/api/membership-ops/volunteer-memberships/route";
+import type { VolunteerRow, VolunteerRowStatus } from "@/types/volunteerRoster";
 
 const STATUS_CHIPS: { value: VolunteerRowStatus; label: string; color: string }[] = [
   { value: "VOLUNTEER", label: "Volunteer Family", color: "green" },
