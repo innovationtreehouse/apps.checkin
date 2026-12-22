@@ -55,6 +55,8 @@ year isn't set up yet; contact the Board."), and the renewal sweep does nothing.
 - **Checkout**: sells the variant for the application's year, never another
   year's. No link when that year has ended, has no product, or its product is
   archived or deleted in Shopify; the Board sees a red chip per affected year.
+  A volunteer family also gets no link while its fee differs from the standard
+  fee and no volunteer discount code is set.
 - **Payment-plan request**: records the application's year; approval certifies
   that year and refuses it once ended.
 - **Closing an earlier renewal**: opening a renewal closes the household's

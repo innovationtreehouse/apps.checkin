@@ -119,6 +119,45 @@ describe('ensurePaymentLink sells the application year', () => {
     });
 });
 
+describe('ensurePaymentLink for a volunteer family', () => {
+    const NOT_SET_UP = "Online payment at the volunteer price isn't set up yet. Please contact the Board.";
+    const link = (isVolunteerFamily: boolean, settings: { standardMembershipFeeCents: number; volunteerMembershipFeeCents: number; volunteerFamilyDiscountCode: string | null }) => {
+        jest.mocked(prisma.orgMembership.findUnique).mockResolvedValue({ isVolunteerFamily } as never);
+        jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue({ orgMembershipYearBoundary: boundary, ...settings } as never);
+        return ensurePaymentLink(9);
+    };
+    beforeEach(() => {
+        at(new Date(Date.UTC(2026, 6, 10, 12)));
+        variant.mockResolvedValue({ shopifyVariantId: '2025v' });
+        jest.mocked(prisma.orgMembershipProcess.findUnique).mockResolvedValue({ id: 9, status: 'PENDING_PAYMENT', orgMembershipId: 4, membershipYear: 2025, createdAt: new Date() } as never);
+    });
+
+    it('puts the code on the link when it is set', async () => {
+        const res = await link(true, { standardMembershipFeeCents: 5000, volunteerMembershipFeeCents: 2000, volunteerFamilyDiscountCode: ' VOL ' });
+        expect(res).toMatchObject({ amountCents: 2000, checkoutUrl: expect.stringContaining('discount=VOL&'), unavailable: null });
+    });
+
+    it.each([
+        ['the code is missing', 5000, 2000, null],
+        ['the code is blank', 5000, 2000, '  '],
+        ['the code and the volunteer fee are missing', 5000, 0, null],
+        ['the code and the standard fee are missing', 0, 2000, null],
+    ])('gives no link and says why when %s', async (_name, standardMembershipFeeCents, volunteerMembershipFeeCents, volunteerFamilyDiscountCode) => {
+        const res = await link(true, { standardMembershipFeeCents, volunteerMembershipFeeCents, volunteerFamilyDiscountCode });
+        expect(res).toEqual({ amountCents: volunteerMembershipFeeCents, checkoutUrl: null, unavailable: NOT_SET_UP });
+    });
+
+    it('needs no code when the two fees are equal', async () => {
+        const res = await link(true, { standardMembershipFeeCents: 5000, volunteerMembershipFeeCents: 5000, volunteerFamilyDiscountCode: null });
+        expect(res).toMatchObject({ amountCents: 5000, checkoutUrl: expect.not.stringContaining('discount='), unavailable: null });
+    });
+
+    it('still links a standard family when the code is missing', async () => {
+        const res = await link(false, { standardMembershipFeeCents: 5000, volunteerMembershipFeeCents: 2000, volunteerFamilyDiscountCode: null });
+        expect(res).toMatchObject({ amountCents: 5000, checkoutUrl: expect.stringContaining('/cart/2025v:1'), unavailable: null });
+    });
+});
+
 describe('membershipProductProblems', () => {
     it('lists each running year an unpaid application is for whose product is missing or retired', async () => {
         at(new Date(Date.UTC(2026, 6, 10, 12)));

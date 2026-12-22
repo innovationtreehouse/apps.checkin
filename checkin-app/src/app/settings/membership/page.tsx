@@ -54,9 +54,9 @@ const upcomingBoundaryLabel = (iso: string, today: Date) =>
 // Plain digits with an optional decimal point; Number() would also take "0x10" and "1e3".
 const PLAIN_DOLLARS = /^\s*\d*(\.\d*)?\s*$/;
 const typedDollarsToCents = (typed: string) => (PLAIN_DOLLARS.test(typed) ? dollarsToCentsOrNull(typed) : null);
-// A fee of 0 is unset: families would be shown a $0.00 fee.
+// A fee of 0 is unset: the family's payment page leaves the amount out.
 const feeUnset = (typed: string) => typedDollarsToCents(typed) === 0;
-const FEE_UNSET = "Not set — families see a $0.00 fee.";
+const FEE_UNSET = "Not set — families see no fee amount.";
 
 export default function MembershipSettingsPage() {
   const [standardFee, setStandardFee] = useState("0");
