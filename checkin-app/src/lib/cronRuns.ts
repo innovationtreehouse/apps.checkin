@@ -149,7 +149,7 @@ export async function recordCronRun(job: string, startedAt: Date, success: boole
         });
 
         const ninetyDaysAgo = new Date();
-        ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
+        ninetyDaysAgo.setUTCDate(ninetyDaysAgo.getUTCDate() - 90);
         await prisma.cronRunLog.deleteMany({ where: { finishedAt: { lt: ninetyDaysAgo } } });
     } catch (writeError) {
         console.error("Failed to record cron run:", writeError);
