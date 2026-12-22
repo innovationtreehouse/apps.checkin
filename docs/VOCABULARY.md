@@ -109,10 +109,12 @@ Rules:
 
 **Payment vs relief** (keep separate):
 - **Manual payment** — payment landed **outside Shopify** (recorded in QuickBooks), so a membership activates without a Shopify order. `via: "manual"` / `manualPaymentById`. **Not** a comp.
-- **Payment Plan** — installments (`isPaymentPlanRequested`, kind `PAYMENT_PLAN`).
+- **Payment Plan** — installments (`ScholarshipRequestKind.PAYMENT_PLAN`).
 - **Scholarship** — a board comp (fee waived). Named in code as `ScholarshipRequestKind.SCHOLARSHIP`.
-- **`isPaymentPlanRequested` is the umbrella flag**, not the payment-plan half: it means
-  "this household asked for help with a fee" and is set by a scholarship request too.
+- **Fee-help request** — the umbrella for both: "this household asked for help with a fee".
+  On a program place it is `ProgramParticipant.feeHelpRequest` (`NONE`, `OPEN`, `DENIED`);
+  on a membership application it is the flag `OrgMembershipProcess.isPaymentPlanRequested`,
+  which a scholarship request sets too.
   Which ask it was lives in `scholarshipRequestKind` (`SCHOLARSHIP` / `PAYMENT_PLAN` /
   `UNSURE`, null on requests predating the column). Granted terms stay out of the app.
 - **Scholarship Review Team** — the recipients of scholarship / payment-plan request

@@ -1464,7 +1464,7 @@ describe('Individual Program API Integration Tests', () => {
             await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId: ended.id, personId: people[0].id, status: 'ACTIVE' },
-                    { programId: ended.id, personId: people[1].id, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date() },
+                    { programId: ended.id, personId: people[1].id, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() },
                     { programId: ended.id, personId: people[2].id, status: 'PENDING' },
                 ],
             });
@@ -1816,7 +1816,8 @@ describe('Individual Program API Integration Tests', () => {
                 return (await res.json()) as { personId: number; programId: number; status?: string; isPaymentPlanRequested?: boolean }[];
             };
             const leadRows = (await mine({ id: leadAId, householdId: householdAId, householdLead: true, ageBand: 'adult' })).filter(r => r.programId === programId);
-            expect(leadRows.find(r => r.personId === kidAId)?.status).toBe('PENDING');
+            expect(leadRows.find(r => r.personId === kidAId)).toMatchObject({ status: 'PENDING', isPaymentPlanRequested: false });
+            expect(leadRows.every(r => !('feeHelpRequest' in r))).toBe(true);
 
             const youthRows = (await mine({ id: kidAId, householdId: householdAId, householdLead: false, ageBand: 'youth' })).filter(r => r.programId === programId);
             expect(youthRows).toHaveLength(1);

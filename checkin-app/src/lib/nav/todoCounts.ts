@@ -16,6 +16,7 @@ import { programCheckoutBrokenWhere } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { UNCLAIMED_HOUSEHOLD_WHERE } from "@/lib/household/filters";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
+import { STATES } from "@/lib/programs/enrollmentState";
 import { seesHouseholdPaymentStatus } from "@/lib/programs/paymentVisibility";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { expiringApprovals } from "@/lib/trusted-adult/filters";
@@ -290,7 +291,7 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
         seesPayments
             ? prisma.programParticipant.findMany({
                   where: { personId: { in: memberIds }, status: "PENDING" },
-                  select: { programId: true, isPaymentPlanRequested: true, program: { select: { name: true } } },
+                  select: { programId: true, feeHelpRequest: true, program: { select: { name: true } } },
               })
             : Promise.resolve([]),
     ]);
@@ -322,8 +323,8 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
         householdTodos.push({ key: `trusted-adult-expiring-${i}`, label: "Renew an expiring trusted adult", href: "/trusted-adults" });
     }
     for (const p of pendingPrograms) {
-        // Payment plan sent to finance → blocked on the board, not the household.
-        if (p.isPaymentPlanRequested) { programsAwaitingFinance++; continue; }
+        // An open fee-help request → blocked on finance, not the household.
+        if (p.feeHelpRequest === "OPEN") { programsAwaitingFinance++; continue; }
         programTodos.push({
             key: `program-${p.programId}`,
             label: `Complete enrollment for ${p.program?.name ?? "a program"}`,
@@ -583,7 +584,7 @@ async function financeCounts(): Promise<NonNullable<TodoCounts["finance"]>> {
         // over-count. PENDING_HOLD_FAILED rows (inventoryHeldAt null) sit in the Board's
         // Shopify reconciliation queue instead.
         prisma.programParticipant.count({
-            where: { status: "PENDING", isPaymentPlanRequested: true, inventoryHeldAt: { not: null }, paymentPlanDeniedAt: null },
+            where: STATES.PENDING_HELD.where,
         }),
         prisma.orgMembershipProcess.count({ where: { status: "PENDING_PAYMENT", isPaymentPlanRequested: true, orgMembership: { household: { archivedAt: null } } } }),
         postingAging().catch((err: unknown) => {

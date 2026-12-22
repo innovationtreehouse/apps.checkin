@@ -13,8 +13,8 @@
  * We seed enrollments with controlled pendingSince so each boundary is hit:
  *   day 1/3/6  -> warned, row survives
  *   day 7+     -> flagged overdue, row survives (never deleted)
- * isPaymentPlanRequested:true rows are filtered out of the query entirely and
- * therefore survive forever regardless of age.
+ * Rows with an open fee-help request, and held refused ones, are filtered out of the
+ * query entirely and therefore survive forever regardless of age.
  */
 
 import { GET } from '@/app/api/cron/pending-participants/route';
@@ -110,9 +110,10 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             await mkParticipant('day3');
             await mkParticipant('day6');
             await mkParticipant('day7');
-            await mkParticipant('plan'); // PENDING_HELD (req=true, seat held) -> never swept
-            await mkParticipant('holdFailed'); // PENDING_HOLD_FAILED (req=true, held=null) -> also never swept
-            await mkParticipant('denied'); // denied applicant -> the board's to settle, never this sweep's
+            await mkParticipant('plan'); // PENDING_HELD (open request, seat held) -> never swept
+            await mkParticipant('holdFailed'); // PENDING_HOLD_FAILED (open request, no seat held) -> also never swept
+            await mkParticipant('denied'); // PENDING_HELD_DENIED -> the board's to settle, never this sweep's
+            await mkParticipant('deniedUnheld'); // PENDING_DENIED: refused with no seat held -> warned like any unpaid place
 
             await fixtureClient.programParticipant.createMany({
                 data: [
@@ -121,14 +122,15 @@ describe('Cron Pending-Participants API Integration Tests', () => {
                     { programId, personId: ids.day6, status: 'PENDING', pendingSince: daysAgo(now, 6) },
                     { programId, personId: ids.day7, status: 'PENDING', pendingSince: daysAgo(now, 7) },
                     // A genuine held request stamps inventoryHeldAt (that's what the apply-time -1 does).
-                    { programId, personId: ids.plan, status: 'PENDING', pendingSince: daysAgo(now, 8), isPaymentPlanRequested: true, inventoryHeldAt: daysAgo(now, 8) },
-                    // PENDING_HOLD_FAILED: the apply-time -1 failed, so req=true but no seat is held.
-                    // isPaymentPlanRequested=true still excludes it from the sweep — it is the board's
+                    { programId, personId: ids.plan, status: 'PENDING', pendingSince: daysAgo(now, 8), isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: daysAgo(now, 8) },
+                    // PENDING_HOLD_FAILED: the apply-time -1 failed, so the request is open but no seat is held.
+                    // The open request still excludes it from the sweep — it is the board's
                     // problem (Shopify reconciliation queue), NEVER the applicant's, so it must survive.
-                    { programId, personId: ids.holdFailed, status: 'PENDING', pendingSince: daysAgo(now, 9), isPaymentPlanRequested: true, inventoryHeldAt: null },
+                    { programId, personId: ids.holdFailed, status: 'PENDING', pendingSince: daysAgo(now, 9), isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: null },
+                    { programId, personId: ids.deniedUnheld, status: 'PENDING', pendingSince: daysAgo(now, 6), feeHelpRequest: 'DENIED' },
                     // Denied 10 days after enrolling: pendingSince is way past the 7-day
-                    // overdue tier, but a denied applicant is never swept.
-                    { programId, personId: ids.denied, status: 'PENDING', pendingSince: daysAgo(now, 10), isPaymentPlanRequested: false, paymentPlanDeniedAt: daysAgo(now, 0), inventoryHeldAt: daysAgo(now, 10) },
+                    // overdue tier, but a held, denied place is never swept.
+                    { programId, personId: ids.denied, status: 'PENDING', pendingSince: daysAgo(now, 10), isPaymentPlanRequested: false, feeHelpRequest: 'DENIED', paymentPlanDeniedAt: daysAgo(now, 0), inventoryHeldAt: daysAgo(now, 10) },
                 ]
             });
         });
@@ -147,17 +149,17 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
             const data = await res.json();
             expect(data.success).toBe(true);
-            // day1, day3, day6, day7 are PENDING + no payment plan -> processed.
-            expect(data.processed).toBe(4);
-            // day1, day3, day6 warned; day7 overdue.
-            expect(data.warned).toBe(3);
+            // day1, day3, day6, day7 and the unheld refusal owe payment -> processed.
+            expect(data.processed).toBe(5);
+            // day1, day3, day6 and the unheld refusal (day 6) warned; day7 overdue.
+            expect(data.warned).toBe(4);
             expect(data.overdue).toBe(1);
             expect(data).not.toHaveProperty('kicked');
 
             // DB reality: nothing is deleted — every row, including day7, survives.
             const survivors = await prisma.programParticipant.findMany({ where: { programId } });
             const survivorPids = survivors.map(s => s.personId).sort((a, b) => a - b);
-            expect(survivorPids).toEqual([ids.day1, ids.day3, ids.day6, ids.day7, ids.plan, ids.holdFailed, ids.denied].sort((a, b) => a - b));
+            expect(survivorPids).toEqual([ids.day1, ids.day3, ids.day6, ids.day7, ids.plan, ids.holdFailed, ids.denied, ids.deniedUnheld].sort((a, b) => a - b));
 
             const day7 = await prisma.programParticipant.findUnique({
                 where: { programId_personId: { programId, personId: ids.day7 } }

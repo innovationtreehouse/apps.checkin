@@ -8,6 +8,13 @@ describe('programAuditOutcome', () => {
         expect(programAuditOutcome({ isPaymentPlanRequested: false, deniedAt: '2026-03-01T00:00:00.000Z', reason: 'payment_plan_denied_no_hold' })).toBe('REFUSED');
     });
 
+    it('reads a decision that carries feeHelpRequest alone', () => {
+        expect(programAuditOutcome({ status: 'ACTIVE', feeHelpRequest: 'NONE', wasOrgMemberAtApproval: true })).toBe('APPROVED');
+        expect(programAuditOutcome({ feeHelpRequest: 'DENIED' })).toBe('REFUSED');
+        expect(programAuditOutcome({ feeHelpRequest: 'OPEN' })).toBeNull();
+        expect(programAuditOutcome({ programId: 7, personId: 9, status: 'WITHDRAWN', feeHelpRequest: 'NONE', wasOrgMemberAtApproval: true })).toBeNull();
+    });
+
     it('ignores re-enrollment and other participant edits', () => {
         expect(programAuditOutcome({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, wasOrgMemberAtApproval: null })).toBeNull();
         expect(programAuditOutcome(null)).toBeNull();

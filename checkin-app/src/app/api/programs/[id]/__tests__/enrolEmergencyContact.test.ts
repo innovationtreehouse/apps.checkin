@@ -138,7 +138,7 @@ describe("POST /api/programs/[id]/participants", () => {
 describe("POST /api/programs/[id]/request-payment-plan", () => {
     beforeEach(() => {
         db.programParticipant.findUnique.mockResolvedValue({
-            programId: program.id, personId: CHILD, status: "PENDING", paymentPlanDeniedAt: null, feeHelpRequest: "NONE", program,
+            programId: program.id, personId: CHILD, status: "PENDING", feeHelpRequest: "NONE", program,
             person: { id: CHILD, name: "Kid", householdId: HOUSEHOLD, dateOfBirth: new Date("2015-01-01"), isDeclaredAdult: false },
         });
     });
@@ -201,7 +201,7 @@ describe("a household lead who isn't a known adult", () => {
     beforeEach(() => {
         db.emergencyContact.count.mockResolvedValue(1);
         db.programParticipant.findUnique.mockResolvedValue({
-            programId: program.id, personId: CHILD, status: "PENDING", paymentPlanDeniedAt: null, feeHelpRequest: "NONE", program,
+            programId: program.id, personId: CHILD, status: "PENDING", feeHelpRequest: "NONE", program,
             person: { id: CHILD, name: "Kid", householdId: HOUSEHOLD, dateOfBirth: new Date("2015-01-01"), isDeclaredAdult: false },
         });
     });

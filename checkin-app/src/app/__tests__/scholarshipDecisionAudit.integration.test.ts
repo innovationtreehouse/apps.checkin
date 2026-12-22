@@ -35,7 +35,7 @@ describe('scholarship decisions and their audit rows', () => {
     const signInAs = (id: number) =>
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isBoardMember: true, isFinance: true } });
     const request = (inventoryHeldAt: Date | null) => fixtureClient.programParticipant.create({
-        data: { programId, personId: applicantId, status: 'PENDING', isPaymentPlanRequested: true, pendingSince: new Date(), inventoryHeldAt },
+        data: { programId, personId: applicantId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt },
     });
     const auditFor = (actor: number) => prisma.auditLog.findFirstOrThrow({
         where: { actorId: actor, tableName: 'ProgramParticipant', affectedEntityId: applicantId, secondaryAffectedEntity: programId },
@@ -104,7 +104,7 @@ describe('scholarship decisions and their audit rows', () => {
             const row = await prisma.programParticipant.findUniqueOrThrow({ where: key() });
             expect(row).toMatchObject({
                 status: 'PENDING',
-                isPaymentPlanRequested: true,
+                isPaymentPlanRequested: true, feeHelpRequest: 'OPEN',
                 inventoryHeldAt,
                 paymentPlanDeniedAt: null,
                 seatTakenWithoutSaleAt: null,

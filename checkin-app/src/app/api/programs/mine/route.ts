@@ -16,13 +16,13 @@ export const GET = handler('GET /api/programs/mine', async ({ auth }) => {
         const householdMembers = await activityMembers(session);
         const householdMemberIds = householdMembers.map(m => m.id);
 
-        const enrollments = await prisma.programParticipant.findMany({
+        const rows = await prisma.programParticipant.findMany({
             where: { personId: { in: householdMemberIds }, ...ENROLLED_PARTICIPANT },
             select: {
                 programId: true,
                 personId: true,
                 status: true,
-                isPaymentPlanRequested: true,
+                feeHelpRequest: true,
                 person: { select: { id: true, name: true } },
                 program: {
                     select: { id: true, name: true, startAt: true, endAt: true }
@@ -30,6 +30,7 @@ export const GET = handler('GET /api/programs/mine', async ({ auth }) => {
             },
             orderBy: { program: { startAt: "asc" } }
         });
+        const enrollments = rows.map(({ feeHelpRequest, ...row }) => ({ ...row, isPaymentPlanRequested: feeHelpRequest === "OPEN" }));
 
         if (await seesHouseholdPaymentStatus(auth.user.id)) return { MyProgramEnrollment: enrollments };
         // A reservation owes nothing, so its status says nothing about payment.

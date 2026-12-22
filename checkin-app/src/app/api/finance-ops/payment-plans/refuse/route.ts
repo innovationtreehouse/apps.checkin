@@ -15,8 +15,8 @@ import { denyPaymentPlan } from "@/lib/programs/enrollmentCommands";
 // denied-but-not-withdrawn applicant. The hold is released, exactly once, by whichever of withdrawal /
 // normal payment / grace-period expiry fires first (see
 // docs/architecture/PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md).
-// A request whose hold failed has no seat to keep: denying it returns the row to
-// an ordinary unpaid claim, and only the audit log records the denial.
+// A request whose hold failed has no seat to keep: its place stays unpaid, with the
+// usual non-payment reminders, and like any refused place it cannot ask again.
 // Finance decides a family's request; the route still refuses the decider's own household.
 export const POST = withAuth(
     { roles: ['isFinance'] },
@@ -41,9 +41,8 @@ export const POST = withAuth(
             const deniedAt = new Date();
 
             // Scope to the pending request so refusing a non-pending/nonexistent
-            // request is a no-op error, mirroring approve's guard. Transactional
-            // true->false guard: a double-refuse (already false) 409s instead of
-            // re-stamping paymentPlanDeniedAt.
+            // request is a no-op error, mirroring approve's guard. Only an open
+            // request matches, so a double-refuse 409s.
             const denied = await prisma.$transaction((tx) => denyPaymentPlan(tx, { programId, personId }, auth.user.id, deniedAt));
 
             if (!denied) {

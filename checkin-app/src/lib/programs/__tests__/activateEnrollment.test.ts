@@ -40,7 +40,7 @@ jest.mock("@/lib/prisma", () => {
             }),
             findFirst: jest.fn(async ({ where }: { where: { personId: number } }) => {
                 const row = mockRows.get(where.personId);
-                return row && { isPaymentPlanRequested: false, paymentPlanDeniedAt: null, ...row };
+                return row && { feeHelpRequest: row.inventoryHeldAt ? "OPEN" : "NONE", ...row };
             }),
             // The engine's compare-and-set: the row's key, and the step's filter first in AND.
             updateMany: jest.fn(async ({ where, data }: { where: { personId: number; AND: Filter[] }; data: Partial<Row> }) => {

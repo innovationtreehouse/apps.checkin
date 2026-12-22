@@ -59,7 +59,7 @@ beforeEach(() => {
     householdOf[KID] = FAMILY_HOUSEHOLD;
     tx.$queryRawUnsafe.mockResolvedValue([]);
     tx.programParticipant.updateMany.mockResolvedValue({ count: 1 });
-    const held = { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date(), paymentPlanDeniedAt: null };
+    const held = { status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() };
     tx.programParticipant.findFirst.mockResolvedValue(held);
     tx.programParticipant.findUnique.mockResolvedValue(held);
     tx.auditLog.create.mockResolvedValue({});

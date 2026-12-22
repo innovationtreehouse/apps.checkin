@@ -87,10 +87,8 @@ export async function approvePaymentPlan(tx: TxClient, key: EnrollmentKey, actor
 }
 
 /**
- * Deny a pending payment-plan request. A held seat stays held and the denial is
- * stamped; a request whose hold failed keeps the refusal in feeHelpRequest and
- * the audit row, while its old flags read as an ordinary unpaid claim. False when
- * no request was pending.
+ * Deny a pending payment-plan request. A held seat stays held; held or not, the
+ * place keeps the refusal and cannot ask again. False when no request was pending.
  */
 export async function denyPaymentPlan(tx: TxClient, key: EnrollmentKey, actorId: number, deniedAt: Date): Promise<boolean> {
     const actor = personActor(actorId);

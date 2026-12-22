@@ -1303,7 +1303,7 @@ describe('Program Participants API Integration Tests', () => {
                         programId: shopifyProgram.id,
                         personId: commonId,
                         status: 'PENDING',
-                        isPaymentPlanRequested: false,
+                        feeHelpRequest: 'DENIED',
                         inventoryHeldAt: new Date(),
                         paymentPlanDeniedAt: new Date(),
                     },
@@ -1771,7 +1771,7 @@ describe('Program Participants API Integration Tests', () => {
             });
             try {
                 await fixtureClient.programParticipant.create({
-                    data: { programId: shopifyProgram.id, personId: commonId, status: 'PENDING', inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date() },
+                    data: { programId: shopifyProgram.id, personId: commonId, status: 'PENDING', feeHelpRequest: 'DENIED', inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date() },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
 

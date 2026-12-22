@@ -76,8 +76,7 @@ export async function scanLifecycleViolations(): Promise<{
             personId: true,
             status: true,
             inventoryHeldAt: true,
-            isPaymentPlanRequested: true,
-            paymentPlanDeniedAt: true,
+            feeHelpRequest: true,
         },
     });
     for (const e of enrollments) {
