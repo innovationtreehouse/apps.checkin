@@ -54,3 +54,44 @@ reset
 pkg pg-dep '{"name":"@x/pg-dep","dependencies":{"pg":"*"}}'
 pkg lib '{"name":"@x/lib","library":true,"dependencies":{"@x/pg-dep":"*"}}'
 expect 1 "library depending on a shared package with plain pg fails"
+
+# The core areas of checkin-app/src/lib: household is in `people`, below `membership`.
+LIB=checkin-app/src/lib
+LOW=$LIB/household/b.ts; HIGH=$LIB/membership/a.ts
+core_reset() {
+  reset
+  rm -rf "$T/scripts"
+  mkdir -p "$T/scripts" "$T/$LIB/household/__tests__" "$T/$LIB/membership"
+  echo "export type A = 1;" > "$T/$HIGH"
+  echo "export const b = 1;" > "$T/$LOW"
+}
+allow() { echo "{\"$LOW > $HIGH\":$1}" > "$T/scripts/core-area-exceptions.json"; }
+
+core_reset
+echo "import { b } from '../household/b';" > "$T/$HIGH"
+expect 0 "a core area importing one before it passes"
+
+core_reset
+echo "import type { A } from '@/lib/membership/a';" > "$T/$LOW"
+expect 1 "a core area importing a type from a later one fails"
+grep -qF "$LOW > $HIGH (people may not import membership: move the shared code" <<<"$out" \
+  || fail "message names the import, the areas and the fix: $out"
+allow 1
+expect 0 "a listed import passes"
+echo "export const f = () => import('../membership/a');" >> "$T/$LOW"
+expect 1 "a second use of a listed import fails"
+
+core_reset
+allow 1
+expect 1 "a listed import the code no longer has fails"
+grep -qF "allows 1, the code has 0: delete the entry" <<<"$out" || fail "message says to delete the entry: $out"
+
+core_reset
+echo "export const x = 1;" > "$T/$LIB/problems.ts"
+echo "import { x } from '@/lib/problems';" > "$T/$LOW"
+expect 1 "a core area importing an app file fails"
+
+core_reset
+echo "import { b } from '@/lib/membership/a';" > "$T/$LIB/household/__tests__/b.test.ts"
+echo "import { P } from '@/generated/prisma/client';" > "$T/$LOW"
+expect 0 "a test file, and the ungenerated Prisma client, pass"

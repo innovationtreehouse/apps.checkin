@@ -257,7 +257,7 @@ if (lintFiles.length) add('eslint (changed checkin-app files)', 'npx', ['eslint'
 // CI lints every package from the root config (`npm run lint:packages`); its rules are per-file, so the changed files suffice.
 const pkgLintFiles = changed.filter((f) => f.startsWith('packages/') && existsSync(join(root, f)) && /\.(c|m)?(t|j)sx?$/.test(f));
 if (pkgLintFiles.length) add('eslint (changed packages/* files)', 'npx', ['eslint', '--max-warnings', '0', '--no-warn-ignored', ...pkgLintFiles], root);
-if (touched.has('packages/pg-test-harness') || [...touched].some((d) => byDir.get(d)?.library)) {
+if (touched.has('checkin-app') || touched.has('packages/pg-test-harness') || [...touched].some((d) => byDir.get(d)?.library)) {
   add('library boundaries', 'node', ['scripts/check-library-boundaries.mjs'], root);
 }
 for (const dir of [...reached].sort()) {
