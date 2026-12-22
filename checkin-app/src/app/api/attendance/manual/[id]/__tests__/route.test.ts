@@ -190,6 +190,25 @@ describe("PATCH /api/attendance/manual/[id]", () => {
         expect(res.status).toBe(400);
     });
 
+    it("rejects an arrival that makes the visit longer than a day, and changes nothing", async () => {
+        visitFindUnique.mockResolvedValue(baseVisit);
+        const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-19T15:00:00Z" }), ctx as never);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("A visit cannot be longer than 24 hours.");
+        expect(tx.visit.update).not.toHaveBeenCalled();
+        expect(auditCreate).not.toHaveBeenCalled();
+    });
+
+    it("asks for a reload when the visit was reopened after the pre-check, and changes nothing", async () => {
+        visitFindUnique.mockResolvedValue(baseVisit);
+        tx.visit.findFirst.mockResolvedValue({ ...baseVisit, departedAt: null, departedVia: null });
+        const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-20T14:05:00Z" }), ctx as never);
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toBe("This visit changed while you were editing it. Reload and try again.");
+        expect(tx.visit.update).not.toHaveBeenCalled();
+        expect(auditCreate).not.toHaveBeenCalled();
+    });
+
     it("applies a small edit unflagged: WEB sources, audit row, no board email", async () => {
         visitFindUnique.mockResolvedValue(baseVisit);
         const res = await PATCH(req("PATCH", { arrivedAt: "2026-07-20T14:05:00Z" }), ctx as never);

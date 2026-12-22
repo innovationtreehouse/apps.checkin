@@ -854,6 +854,49 @@ describe('POST /api/scan', () => {
             expect(processCheckout).toHaveBeenCalledWith({ id: 1 }, 7, expect.any(Date), expect.anything(), expect.any(Date), false, { shownEmpty: null, clientEventId: 'evt-live' });
         });
 
+        // The kiosk asked for a second badge, so the person is still inside.
+        it('does not log a departure as made while it waits for the confirming badge', async () => {
+            (prisma.visit.findFirst as jest.Mock).mockResolvedValue({ id: 7 });
+            (processCheckout as jest.Mock).mockResolvedValueOnce({ kind: 'confirm_departure', supervisorsRemaining: 1 });
+
+            const res = await POST(liveReq());
+
+            expect(res.status).toBe(400);
+            expect((await res.json()).type).toBe('warning');
+            expect(prisma.presenceEvent.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({ personId: 1, direction: 'OUT', classification: null }),
+            });
+            expect(notifyScanOutcome).not.toHaveBeenCalled();
+        });
+
+        // Two deliveries of one event can both pass the pre-read; the unique index stops the second.
+        describe('when a write collides on a unique index', () => {
+            const collideOn = (field: string) => (prisma.rawBadgeLog.create as jest.Mock).mockRejectedValueOnce(
+                Object.assign(new Error('Unique constraint failed'), { code: 'P2002', meta: { target: [field] } })
+            );
+
+            it('acks a scan another delivery just recorded, and still carries out recorded closes', async () => {
+                collideOn('clientEventId');
+
+                const res = await POST(liveReq());
+
+                expect(res.status).toBe(200);
+                expect((await res.json()).type).toBe('duplicate_ignored');
+                expect(executePendingCloses).toHaveBeenCalledTimes(1);
+                expect(notifyScanOutcome).not.toHaveBeenCalled();
+            });
+
+            it('answers 500 on any other collision, so the kiosk sends the scan again', async () => {
+                const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+                collideOn('personId');
+
+                const res = await POST(liveReq());
+
+                expect(res.status).toBe(500);
+                consoleError.mockRestore();
+            });
+        });
+
         it('still dedups a clientEventId already recorded server-side', async () => {
             (prisma.rawBadgeLog.findUnique as jest.Mock).mockResolvedValue({ id: 5, clientEventId: 'evt-live' });
 

@@ -487,6 +487,22 @@ describe('Scan replay — clientEventId dedup and freshness window (real DB)', (
             expect(await reasonOf('evt-t-ooo-out')).toBe('out_of_order');
         });
 
+        it('an out-of-order OUT departs the visit open at its time, though another visit has a later departure', async () => {
+            const open = await prisma.visit.create({ data: {
+                personId: member.id, arrivedAt: new Date(Date.now() - 90 * MIN), arrivedVia: 'SCANNER', arrivedLive: false,
+            } });
+            const otherDeparted = new Date(Date.now() - 20 * MIN);
+            const other = await prisma.visit.create({ data: {
+                personId: member.id, arrivedAt: new Date(Date.now() - 120 * MIN), arrivedVia: 'TYPED', departedAt: otherDeparted, departedVia: 'TYPED',
+            } });
+            const at = new Date(Date.now() - 40 * MIN);
+            expect((await (await replayOf('evt-t-ooo-open', at, 'OUT')).json()).type).toBe('checkout');
+
+            expect((await prisma.visit.findUniqueOrThrow({ where: { id: open.id } })).departedAt?.getTime()).toBe(at.getTime());
+            expect((await prisma.visit.findUniqueOrThrow({ where: { id: other.id } })).departedAt?.getTime()).toBe(otherDeparted.getTime());
+            expect(await reasonOf('evt-t-ooo-open')).toBe('out_of_order');
+        });
+
         it('an out-of-order OUT before a later visit\'s arrival never departs that visit', async () => {
             const later = await prisma.visit.create({ data: { personId: member.id, arrivedAt: new Date(Date.now() - 5 * MIN), arrivedVia: 'SCANNER' } });
             const res = await replayOf('evt-t-ooo-before', new Date(Date.now() - 8 * MIN), 'OUT');

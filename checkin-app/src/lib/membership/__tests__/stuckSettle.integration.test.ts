@@ -161,11 +161,13 @@ describe('a Board settings change that moves the check yardstick', () => {
     });
 
     it('settles the rest when one household fails, and lists that one as stuck', async () => {
-        const broken = await waitingFamily();
-        const other = await waitingFamily();
+        const ids = [(await waitingFamily()).appId, (await waitingFamily()).appId];
+        // Whichever of the two is settled first fails, so the other always comes after a failure.
+        const reached: number[] = [];
         const real = jest.requireActual<typeof import('@/lib/membership/checkStanding')>('@/lib/membership/checkStanding').checkValidForApplication;
         jest.mocked(checkValidForApplication).mockImplementation(async (app, db) => {
-            if (app.id === broken.appId) throw new Error('settle lost');
+            if (ids.includes(app.id) && !reached.includes(app.id)) reached.push(app.id);
+            if (app.id === reached[0]) throw new Error('settle lost');
             return real(app, db);
         });
         try {
@@ -174,8 +176,10 @@ describe('a Board settings change that moves the check yardstick', () => {
             jest.mocked(checkValidForApplication).mockImplementation(real);
         }
 
-        expect(await row(broken.appId)).toMatchObject({ bgClearedAt: null, bgSettleError: 'settle lost' });
-        expect((await stuckSettles()).map((i) => i.id)).toContain(String(broken.appId));
-        expect((await row(other.appId)).bgClearedAt).not.toBeNull();
+        expect(reached).toHaveLength(2);
+        const [broken, other] = reached;
+        expect(await row(broken)).toMatchObject({ bgClearedAt: null, bgSettleError: 'settle lost' });
+        expect((await stuckSettles()).map((i) => i.id)).toContain(String(broken));
+        expect((await row(other)).bgClearedAt).not.toBeNull();
     });
 });
