@@ -79,4 +79,41 @@ describe("facility-ops/trends page", () => {
     expect(await screen.findByText("Scanner")).toBeInTheDocument();
     expect(screen.getByText("Web (legacy)")).toBeInTheDocument();
   });
+
+  async function pickerOptions() {
+    fireEvent.click(screen.getByDisplayValue("All Programs (Aggregate)"));
+    return (await screen.findAllByRole("option")).map((option) => option.textContent);
+  }
+
+  it("offers exactly the programs the program list returns to the viewer, after the aggregate", async () => {
+    setSession({ id: 5, isOperations: true });
+    mockFetchJson({
+      "/api/programs": [{ id: 1, name: "Robotics" }, { id: 2, name: "Woodworking" }],
+      "/api/facility/trends": trendsData,
+    });
+    renderWithProviders(<ParticipationTrendsPage />);
+    await screen.findByText("Jan 2026");
+
+    expect(await pickerOptions()).toEqual(["All Programs (Aggregate)", "Robotics", "Woodworking"]);
+  });
+
+  it("offers only the aggregate and still shows the figures when the program list fails", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const fetchMock = mockFetchJson({ "/api/facility/trends": trendsData });
+    renderWithProviders(<ParticipationTrendsPage />);
+
+    expect(await screen.findByText("Jan 2026")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/programs", expect.anything());
+    expect(await pickerOptions()).toEqual(["All Programs (Aggregate)"]);
+    expect(screen.queryByText("Couldn't load the trends")).not.toBeInTheDocument();
+  });
+
+  it("says no visit data was found when the range holds no completed visit", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const emptyTotals = { label: "Total", periodStart: "", uniqueNotEnrolled: 0, uniqueParticipants: 0, totalNotEnrolledHours: 0, totalParticipantHours: 0, structuredHours: 0, unstructuredHours: 0, bySource: {} };
+    mockFetchJson({ "/api/programs": [], "/api/facility/trends": { buckets: [], totals: emptyTotals } });
+    renderWithProviders(<ParticipationTrendsPage />);
+
+    expect(await screen.findByText("No visit data found for this time range.")).toBeInTheDocument();
+  });
 });
