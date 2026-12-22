@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { Box, Button, Card, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Box, Button, Card, Checkbox, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
 import { clearError, errorMessage, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { AdminEditHouseholdModal } from "@/components/admin/AdminEditHouseholdModal";
+import { PageLoader } from "@/components/ui/PageLoader";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { api, useLoad } from "@/lib/api";
 import { MEMBERSHIP_PEOPLE_ROLES } from "@/lib/nav/sections/membershipOps";
@@ -19,6 +20,16 @@ import type { EditForm, PersonRow, SortColumn } from "./participants";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 export default function AdminParticipantsIndex() {
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <PeopleDirectory />
+    </Suspense>
+  );
+}
+
+function PeopleDirectory() {
+  const searchParams = useSearchParams();
+  const [noAgeChecked, setNoAgeChecked] = useState(searchParams.get("filter") === "noAge");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortColumn>("id");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -34,15 +45,18 @@ export default function AdminParticipantsIndex() {
   // The email decides who signs in as a person, so only the board changes it (with a reason).
   const canEditEmail = !!me?.isBoardMember;
 
+  // Operations never sees an age, so the filter is not theirs; the route refuses it too.
+  const noAgeOnly = noAgeChecked && isSysAdminOrBoard;
+
   const [debouncedQuery] = useDebouncedValue(searchQuery, 250);
   const search = useLoad<{ people?: PersonRow[] }>(
-    ready ? `/api/people/search?q=${encodeURIComponent(debouncedQuery)}` : null,
+    ready ? `/api/people/search?q=${encodeURIComponent(debouncedQuery)}${noAgeOnly ? "&filter=noAge" : ""}` : null,
     { keepPrevious: true },
   );
-  // A contact added here shows first even when the search would not find it.
+  // A contact added here shows first even when the search would not find it, unless the age filter is on.
   const [added, setAdded] = useState<PersonRow[]>([]);
   const found = search.data?.people ?? [];
-  const results = [
+  const results = noAgeOnly ? found : [
     ...added.map((a) => found.find((p) => p.id === a.id) ?? a),
     ...found.filter((p) => !added.some((a) => a.id === p.id)),
   ];
@@ -222,6 +236,16 @@ export default function AdminParticipantsIndex() {
           onChange={(e) => setSearchQuery(e.currentTarget.value)}
         />
 
+        {isSysAdminOrBoard && (
+          <Checkbox
+            mt="sm"
+            label="No age on file"
+            description="People with neither a birth date nor the over-25 mark."
+            checked={noAgeChecked}
+            onChange={(e) => setNoAgeChecked(e.currentTarget.checked)}
+          />
+        )}
+
         <Box mt="lg">
           {search.error ? (
             <LoadError what="people" message={search.error} onRetry={search.reload} />
@@ -232,6 +256,7 @@ export default function AdminParticipantsIndex() {
               sortDir={sortDir}
               onToggleSort={toggleSort}
               isSysAdminOrBoard={isSysAdminOrBoard}
+              showLeads={noAgeOnly}
               onEditHousehold={setEditHouseholdId}
               onAssign={(p) => { setSelectedParticipant(p); setAssignModalOpen(true); }}
               onDetails={(p) => {
@@ -240,7 +265,7 @@ export default function AdminParticipantsIndex() {
                 setEditModalOpen(true);
               }}
             />
-          ) : searchQuery && search.data && !search.loading ? (
+          ) : (searchQuery || noAgeOnly) && search.data && !search.loading ? (
             <Text ta="center" c="dimmed">No people found.</Text>
           ) : null}
         </Box>
