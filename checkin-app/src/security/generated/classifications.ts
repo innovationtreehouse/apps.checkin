@@ -258,7 +258,6 @@ export const classifications = {
         boardEmailBouncedAt: 'internal',
         sysadminEmailBouncedAt: 'internal',
         bgReviewerEmailBouncedAt: 'internal',
-        shopifyOrgMembershipProductId: 'internal',
         shopifyPriceSyncedAt: 'internal',
         shopifyReconcileCursorAt: 'internal',
         shopifyReconcileCursorGid: 'internal',
