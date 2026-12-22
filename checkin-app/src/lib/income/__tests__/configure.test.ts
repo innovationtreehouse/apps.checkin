@@ -12,13 +12,20 @@ jest.mock("@checkin/income", () => ({
   roleAccounts,
   configureIncome,
   mirrorPayoutStatus: (s: string) => s.toLowerCase(),
-  mirrorSource: () => "api",
-  toQbDeposit: jest.fn(),
+  mirrorSource: (s: string) => (s === "UNKNOWN" ? null : "api"),
+  toQbDeposit: (d: { Id: string }) => ({ id: d.Id }),
 }));
 jest.mock("@/lib/components/host", () => ({ getOrg: jest.fn(), getPrincipal: jest.fn() }));
 const mirrorConfigured = jest.fn(() => false);
 const incomeItemsSeen = jest.fn();
-jest.mock("@/lib/shopifyRead/client", () => ({ isConfigured: () => mirrorConfigured(), incomeItemsSeen: () => incomeItemsSeen() }));
+const mirrorRows = { paid: jest.fn(), one: jest.fn(), transactions: jest.fn() };
+jest.mock("@/lib/shopifyRead/client", () => ({
+  isConfigured: () => mirrorConfigured(),
+  incomeItemsSeen: () => incomeItemsSeen(),
+  incomePaidPayoutsSince: (from: Date) => mirrorRows.paid(from),
+  incomePayout: (gid: string) => mirrorRows.one(gid),
+  incomePayoutTransactions: (gid: string) => mirrorRows.transactions(gid),
+}));
 const withAppItems = jest.fn();
 jest.mock("../appItems", () => ({ withAppItems: (sold: unknown) => withAppItems(sold) }));
 const getQuickBooks = jest.fn();
@@ -70,6 +77,46 @@ describe("income item list binding", () => {
     await expect((await config()).mirror!.itemsSeen()).resolves.toEqual(merged);
     expect(withAppItems).toHaveBeenCalledWith(sold);
     mirrorConfigured.mockReturnValue(false);
+  });
+});
+
+describe("income payout mirror binding", () => {
+  beforeEach(() => mirrorConfigured.mockReturnValue(true));
+  afterEach(() => mirrorConfigured.mockReturnValue(false));
+
+  it("hands income only payouts and transactions whose source it recognizes, so no other row is booked", async () => {
+    mirrorRows.paid.mockResolvedValue([{ payoutGid: "p-1", status: "PAID", source: "INCREMENTAL" }, { payoutGid: "p-2", status: "PAID", source: "UNKNOWN" }]);
+    mirrorRows.one.mockResolvedValue({ payoutGid: "p-2", status: "PAID", source: "UNKNOWN" });
+    mirrorRows.transactions.mockResolvedValue([{ txnGid: "t-1", source: "INCREMENTAL" }, { txnGid: "t-2", source: "UNKNOWN" }]);
+
+    const mirror = (await config()).mirror!;
+
+    await expect(mirror.paidPayoutsSince(new Date("2026-10-01"))).resolves.toEqual([{ payoutGid: "p-1", status: "paid", source: "api" }]);
+    await expect(mirror.payout("p-2")).resolves.toBeNull();
+    await expect(mirror.transactions("p-1")).resolves.toEqual([{ txnGid: "t-1", source: "api" }]);
+  });
+
+  it("answers null for a payout the mirror does not hold", async () => {
+    mirrorRows.one.mockResolvedValue(null);
+    await expect((await config()).mirror!.payout("p-9")).resolves.toBeNull();
+  });
+});
+
+describe("income QuickBooks deposit binding", () => {
+  beforeEach(() => {
+    process.env.QBO_REALM_ID = "123";
+  });
+
+  it("throws while QuickBooks is off, never an empty read that looks like missing deposits", async () => {
+    getQuickBooks.mockResolvedValue(null);
+    await expect((await config()).deposits!.depositsBetween("2026-10-01", "2026-10-31")).rejects.toThrow("QuickBooks is off");
+  });
+
+  it("reads the asked-for dates through the guarded client", async () => {
+    const depositsBetween = jest.fn().mockResolvedValue([{ Id: "77" }]);
+    getQuickBooks.mockResolvedValue({ depositsBetween });
+    await expect((await config()).deposits!.depositsBetween("2026-10-01", "2026-10-31")).resolves.toEqual([{ id: "77" }]);
+    expect(depositsBetween).toHaveBeenCalledWith("2026-10-01", "2026-10-31");
   });
 });
 
