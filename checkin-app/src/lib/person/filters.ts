@@ -68,9 +68,9 @@ export function programAttachedWhere(today: Date): Prisma.PersonWhereInput {
 
 /**
  * Person holding a position that needs a check of their own and that program attachment
- * does not already cover: a run leader, a bucket owner or treasurer of a live bucket, or
- * anyone with a role (the positions `positionHolders` lists). A run counts under the
- * same program window as the program arms.
+ * does not already cover: a run leader, a bucket owner or treasurer of a live bucket,
+ * a tool certifier, or anyone with a role (the positions `positionHolders` lists). A run
+ * counts under the same program window as the program arms.
  */
 export function positionHeldWhere(today: Date): Prisma.PersonWhereInput {
     return {
@@ -78,6 +78,7 @@ export function positionHeldWhere(today: Date): Prisma.PersonWhereInput {
             { instancesLed: { some: { program: recentProgramWhere(today) } } },
             { budgetOwnersOwned: { some: { archivedAt: null } } },
             { budgetOwnerTreasurerships: { some: { budgetOwner: { archivedAt: null } } } },
+            { toolStatuses: { some: { level: "MAY_CERTIFY_OTHERS" } } },
             { roles: { some: {} } },
         ],
     };
