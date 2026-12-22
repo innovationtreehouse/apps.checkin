@@ -53,7 +53,9 @@ export function SectionTabs({ links, prefixMatch = false, badgeFor, mb, variant 
     <Tabs
       value={active}
       onChange={(value) => {
-        if (value && value !== active && confirmNav()) router.push(value);
+        if (!value || value === active) return;
+        const leave = () => router.push(value);
+        if (confirmNav(leave)) leave();
       }}
       mb={mb}
       variant={variant}

@@ -43,7 +43,7 @@ import {
   IconUserSearch,
 } from '@tabler/icons-react';
 import { useSession, signIn, signOut } from 'next-auth/react';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import Link from 'next/link';
 import { brand } from '@/brand';
@@ -135,11 +135,12 @@ function AppFrameInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const isDevInstance = useIsDevInstance();
+  const router = useRouter();
   const confirmNav = useConfirmNav();
   // Shared chokepoint for every in-app link in the frame: if the current page has
-  // unsaved edits and the user declines the confirm, cancel the navigation.
-  const guardNav = (e: { preventDefault: () => void }) => {
-    if (!confirmNav()) e.preventDefault();
+  // unsaved edits, hold the navigation until the user confirms leaving.
+  const guardNav = (href: string) => (e: { preventDefault: () => void }) => {
+    if (!confirmNav(() => router.push(href))) e.preventDefault();
   };
   const [mobileOpened, { toggle: toggleMobile, close: closeMobile }] = useDisclosure(false);
   // Fetch before any early return so the hook order stays stable (rules of hooks).
@@ -174,7 +175,7 @@ function AppFrameInner({ children }: { children: React.ReactNode }) {
   const onColoredSidebar = !!brand.nav.sidebar;
 
   const brandEl = (
-    <Link href="/" onNavigate={guardNav} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, textDecoration: 'none' }}>
+    <Link href="/" onNavigate={guardNav('/')} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, textDecoration: 'none' }}>
       {brand.logo ? (
         // The logo art ships with a baked-in white background, so in dark mode a
         // bare <Image> reads as a stark white rectangle. Framing it as a rounded
@@ -207,7 +208,7 @@ function AppFrameInner({ children }: { children: React.ReactNode }) {
       <Button
         component={Link}
         href="/profile"
-        onNavigate={guardNav}
+        onNavigate={guardNav('/profile')}
         variant="subtle"
         leftSection={<IconUser size={16} />}
       >
@@ -280,7 +281,7 @@ function AppFrameInner({ children }: { children: React.ReactNode }) {
                 key={section.id}
                 component={Link}
                 href={href}
-                onNavigate={guardNav}
+                onNavigate={guardNav(href)}
                 label={section.label}
                 leftSection={item.icon}
                 rightSection={

@@ -1,6 +1,7 @@
 "use client";
 
 import { use, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Alert, Badge, Button, Card, Group, Stack, Text, Title } from "@mantine/core";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
@@ -198,8 +199,9 @@ export default function HouseholdDetailPage({ params }: { params: Promise<{ id: 
                         key={e.program.id}
                         variant="light"
                         color={e.status === "ACTIVE" ? "treehouseGreen" : "yellow"}
+                        component={Link}
+                        href={`/program-ops/programs/${e.program.id}`}
                         style={{ cursor: "pointer" }}
-                        onClick={() => router.push(`/program-ops/programs/${e.program.id}`)}
                       >
                         {e.program.name}{e.status === "PENDING" ? " (pending)" : e.status === "RESERVED" ? " (reserved)" : ""}
                       </Badge>

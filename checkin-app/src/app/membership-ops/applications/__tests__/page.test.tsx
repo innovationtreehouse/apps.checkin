@@ -18,7 +18,7 @@ jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), u
 import { MantineProvider } from "@mantine/core";
 import { ModalsProvider } from "@mantine/modals";
 import { EnvProvider } from "@/components/EnvProvider";
-import { renderWithProviders, mockFetchJson, resetRtl, setSession } from "@/test-helpers/rtl";
+import { pressFromKeyboard, renderWithProviders, mockFetchJson, resetRtl, setSession } from "@/test-helpers/rtl";
 import { notifications } from "@mantine/notifications";
 import { settleAfter } from "@/test-helpers/settle";
 import AdminMembershipPage from "../page";
@@ -160,6 +160,14 @@ describe("AdminMembershipPage", () => {
         expect(screen.getByText("Blocked Family")).toBeInTheDocument();
         expect(screen.getByText(/1 application\(s\) blocked/)).toBeInTheDocument();
         expect(screen.getByText(/This household already paid/)).toBeInTheDocument();
+    });
+
+    it("filters to blocked applications from the banner, by keyboard", async () => {
+        mockFetchJson({ "/api/membership-ops/applications": { processes: rows } });
+        renderPage();
+        const banner = await screen.findByRole("button", { name: /1 application\(s\) blocked/ });
+        pressFromKeyboard(banner);
+        expect(replace.mock.calls).toEqual([["/membership-ops/applications?status=BLOCKED", { scroll: false }]]);
     });
 
     it("names a per-person process for its subject person, with a readable kind", async () => {

@@ -12,7 +12,7 @@ import { errorMessage, LoadError, showError, showSuccess, useSetUrlFilters, useU
 import { USAGE_BEHAVIORS } from "./viewTypes";
 import type { CategoryRow, ItemRow, SubcategoryRow, UsageBehavior } from "./viewTypes";
 import ItemReferencesModal from "./ItemReferencesModal";
-import { SortIcon, THEAD_STYLE } from "./sortableTable";
+import { SortTh, THEAD_STYLE } from "./sortableTable";
 
 // Items use real server pagination: one PAGE_SIZE page of rows plus a separate
 // count endpoint for the total (a scalar total can't ride the list's model-bag
@@ -138,9 +138,9 @@ export default function GlobalInventoryClient() {
           {!itemsError && <Table striped highlightOnHover withTableBorder verticalSpacing="xs">
             <Table.Thead style={THEAD_STYLE}>
               <Table.Tr>
-                <Table.Th onClick={() => toggleSort("name")} style={{ cursor: "pointer", userSelect: "none", whiteSpace: "nowrap" }}><Group gap={4} wrap="nowrap">Name <SortIcon active={sortBy === "name"} dir={sortDir} /></Group></Table.Th>
-                <Table.Th onClick={() => toggleSort("id")} style={{ cursor: "pointer", userSelect: "none", whiteSpace: "nowrap" }}><Group gap={4} wrap="nowrap">Part ID <SortIcon active={sortBy === "id"} dir={sortDir} /></Group></Table.Th>
-                <Table.Th onClick={() => toggleSort("category")} style={{ cursor: "pointer", userSelect: "none", whiteSpace: "nowrap" }}><Group gap={4} wrap="nowrap">Category <SortIcon active={sortBy === "category"} dir={sortDir} /></Group></Table.Th>
+                <SortTh label="Name" active={sortBy === "name"} dir={sortDir} onSort={() => toggleSort("name")} />
+                <SortTh label="Part ID" active={sortBy === "id"} dir={sortDir} onSort={() => toggleSort("id")} />
+                <SortTh label="Category" active={sortBy === "category"} dir={sortDir} onSort={() => toggleSort("category")} />
                 <Table.Th>Subcategory</Table.Th>
                 <Table.Th>Usage</Table.Th>
                 {showArchived && <Table.Th>Archived</Table.Th>}

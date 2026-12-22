@@ -2,8 +2,9 @@ jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navM
 jest.mock("next-auth/react", () => jest.requireActual("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 
-import { screen, fireEvent, waitFor } from "@testing-library/react";
-import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
+import { screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { ModalsProvider } from "@mantine/modals";
+import { renderWithProviders, mockFetchJson, setSession, resetRtl, pressFromKeyboard } from "@/test-helpers/rtl";
 import { REGISTRY } from "@/lib/email-templates/registry";
 import EmailTemplatesPage from "../page";
 
@@ -15,7 +16,7 @@ const { name, programName } = REGISTRY["enrollment.confirm"].sampleCtx;
 async function open(key: string, templates: unknown[] = []) {
   setSession({ id: 1, isBoardMember: true });
   const fetchMock = mockFetchJson({ "/api/settings/templates": { templates } });
-  renderWithProviders(<EmailTemplatesPage />);
+  renderWithProviders(<ModalsProvider><EmailTemplatesPage /></ModalsProvider>);
   fireEvent.click(await screen.findByRole("textbox", { name: "Email" }));
   fireEvent.click(await screen.findByRole("option", { name: new RegExp(`^${key.replace(".", "\\.")}`) }));
   return fetchMock;
@@ -86,9 +87,22 @@ describe("EmailTemplatesPage", () => {
   it("puts an edited key back on its default wording with a blank save", async () => {
     const fetchMock = await open("enrollment.confirm", [SAVED]);
     fireEvent.click(screen.getByRole("button", { name: "Use the default wording" }));
+    const dialog = await screen.findByRole("dialog", { name: "Use the default wording?" });
+    expect(dialog).toHaveTextContent("enrollment.confirm");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use the default wording" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/settings/templates/enrollment.confirm", expect.objectContaining({ method: "PUT" })));
     const [, init] = fetchMock.mock.calls.find(([, opts]) => opts?.method === "PUT")!;
     expect(JSON.parse(init!.body as string)).toEqual({ subject: "", body: "" });
     await waitFor(() => expect(screen.getByLabelText("Subject")).toHaveValue(REGISTRY["enrollment.confirm"].defaultSubject));
+  });
+
+  it("keeps the saved wording when the reset is cancelled, and returns focus to the button", async () => {
+    const fetchMock = await open("enrollment.confirm", [SAVED]);
+    const trigger = screen.getByRole("button", { name: "Use the default wording" });
+    pressFromKeyboard(trigger);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(fetchMock.mock.calls.some(([, opts]) => opts?.method === "PUT")).toBe(false);
+    expect(screen.getByLabelText("Subject")).toHaveValue(SAVED.subject);
   });
 });

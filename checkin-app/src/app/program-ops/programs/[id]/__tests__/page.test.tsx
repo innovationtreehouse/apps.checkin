@@ -1043,20 +1043,20 @@ describe("ProgramDetailsPage", () => {
 
     it("asks before saving a changed year on a program with paid places, naming how many", async () => {
       const fetchMock = setup();
-      const confirm = jest.spyOn(window, "confirm").mockReturnValue(false);
+      jest.mocked(modals.openConfirmModal).mockClear();
       renderPage();
       fireEvent.click(await screen.findByDisplayValue("2025-2026"));
       fireEvent.click(screen.getByText("2026-2027", { selector: '[role="option"] span' }));
       fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
 
-      expect(confirm).toHaveBeenCalledWith(expect.stringContaining("1 paid place was"));
+      expect(modals.openConfirmModal).toHaveBeenCalledTimes(1);
+      const asked = jest.mocked(modals.openConfirmModal).mock.calls[0][0];
+      expect(renderWithProviders(<>{asked.children}</>).container).toHaveTextContent("1 paid place was priced against 2025-2026.");
       expect(patched(fetchMock)).toHaveLength(0);
 
-      confirm.mockReturnValue(true);
-      fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
+      act(() => asked.onConfirm?.());
       await waitFor(() => expect(patched(fetchMock)).toHaveLength(1));
       expect(JSON.parse(String((patched(fetchMock)[0][1] as RequestInit).body)).appliesToYear).toBe(2026);
-      confirm.mockRestore();
     });
 
     it("drops a year the new dates no longer touch and blocks saving until one is chosen", async () => {
@@ -1089,14 +1089,13 @@ describe("ProgramDetailsPage", () => {
 
     it("saves an unchanged year without asking", async () => {
       const fetchMock = setup();
-      const confirm = jest.spyOn(window, "confirm");
+      jest.mocked(modals.openConfirmModal).mockClear();
       renderPage();
       await screen.findByDisplayValue("2025-2026");
 
       fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
       await waitFor(() => expect(patched(fetchMock)).toHaveLength(1));
-      expect(confirm).not.toHaveBeenCalled();
-      confirm.mockRestore();
+      expect(modals.openConfirmModal).not.toHaveBeenCalled();
     });
   });
 });

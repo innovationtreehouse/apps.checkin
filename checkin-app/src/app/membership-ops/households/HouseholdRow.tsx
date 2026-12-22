@@ -1,6 +1,7 @@
 "use client";
 
-import { Badge, Button, Group, List, Stack, Table, Text, Tooltip } from '@mantine/core';
+import Link from 'next/link';
+import { Anchor, Badge, Button, Group, List, Stack, Table, Text, Tooltip } from '@mantine/core';
 import { sharesHousehold } from '@/lib/conflictOfInterest';
 import { isOrgAccount } from '@/lib/orgAccount';
 import { formatDateOnly } from '@/lib/time';
@@ -72,14 +73,9 @@ export function HouseholdRow({
     <Table.Tr>
       <Table.Td>
         <Group gap="xs" wrap="nowrap">
-          <Text
-            fw={600}
-            c="blue"
-            style={{ cursor: "pointer" }}
-            onClick={() => navigate(`/membership-ops/households/${household.id}`)}
-          >
+          <Anchor component={Link} href={`/membership-ops/households/${household.id}`} fw={600} c="blue" underline="never">
             {householdName(household)}
-          </Text>
+          </Anchor>
           {archived && (
             <Badge color="gray" variant="filled" size="sm">Archived</Badge>
           )}

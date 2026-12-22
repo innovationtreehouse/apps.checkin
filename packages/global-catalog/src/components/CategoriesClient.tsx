@@ -1,8 +1,8 @@
 "use client";
 import { useState } from "react";
 import {
-  ActionIcon, Badge, Button, Checkbox, Divider, Grid,
-  Group, Modal, NumberInput, Paper, Stack, Text, TextInput, Title, Tooltip,
+  ActionIcon, Badge, Box, Button, Checkbox, Divider, Grid,
+  Group, Modal, NumberInput, Paper, Stack, Text, TextInput, Title, Tooltip, UnstyledButton,
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { IconArchive, IconArchiveOff, IconEdit, IconPlus } from "@tabler/icons-react";
@@ -15,17 +15,22 @@ function ListItem({ label, isArchived, isSelected, canEdit, onSelect, onEdit, on
   onSelect?: () => void; onEdit: () => void;
   onArchive?: () => void; onUnarchive?: () => void;
 }) {
+  const name = (
+    <Group gap="xs">
+      <Text size="sm">{label}</Text>
+      {isArchived && <Badge size="xs" color="gray" variant="outline">Archived</Badge>}
+    </Group>
+  );
   return (
-    <Group justify="space-between" px="sm" py={6} style={{ borderRadius: 6, cursor: onSelect ? "pointer" : undefined, background: isSelected ? "light-dark(var(--mantine-color-blue-1), var(--mantine-color-blue-8))" : undefined, opacity: isArchived ? 0.6 : 1 }} onClick={onSelect}>
-      <Group gap="xs">
-        <Text size="sm">{label}</Text>
-        {isArchived && <Badge size="xs" color="gray" variant="outline">Archived</Badge>}
-      </Group>
+    <Group justify="space-between" style={{ borderRadius: 6, background: isSelected ? "light-dark(var(--mantine-color-blue-1), var(--mantine-color-blue-8))" : undefined, opacity: isArchived ? 0.6 : 1 }}>
+      {onSelect
+        ? <UnstyledButton px="sm" py={6} style={{ flex: 1 }} aria-pressed={!!isSelected} onClick={onSelect}>{name}</UnstyledButton>
+        : <Box px="sm" py={6}>{name}</Box>}
       {canEdit && (
-        <Group gap={2}>
-          <Tooltip label="Rename"><ActionIcon variant="subtle" size="sm" onClick={(e) => { e.stopPropagation(); onEdit(); }}><IconEdit size={14} /></ActionIcon></Tooltip>
-          {onUnarchive && isArchived && <Tooltip label="Unarchive"><ActionIcon variant="subtle" color="green" size="sm" onClick={(e) => { e.stopPropagation(); onUnarchive(); }}><IconArchiveOff size={14} /></ActionIcon></Tooltip>}
-          {onArchive && !isArchived && <Tooltip label="Archive"><ActionIcon variant="subtle" color="orange" size="sm" onClick={(e) => { e.stopPropagation(); onArchive(); }}><IconArchive size={14} /></ActionIcon></Tooltip>}
+        <Group gap={2} pr="sm">
+          <Tooltip label="Rename"><ActionIcon variant="subtle" size="sm" onClick={onEdit}><IconEdit size={14} /></ActionIcon></Tooltip>
+          {onUnarchive && isArchived && <Tooltip label="Unarchive"><ActionIcon variant="subtle" color="green" size="sm" onClick={onUnarchive}><IconArchiveOff size={14} /></ActionIcon></Tooltip>}
+          {onArchive && !isArchived && <Tooltip label="Archive"><ActionIcon variant="subtle" color="orange" size="sm" onClick={onArchive}><IconArchive size={14} /></ActionIcon></Tooltip>}
         </Group>
       )}
     </Group>

@@ -5,7 +5,7 @@ import { errorMessage, HttpError, LoadError, showError, showSuccess } from '@che
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { api, useLoad } from '@/lib/api';
 import { modals } from '@mantine/modals';
-import { Alert, Anchor, Button, Card, Center, Group, Loader, Modal, Select, Stack, Table, Tabs, Text, TextInput } from '@mantine/core';
+import { Alert, Anchor, Button, Card, Center, Group, Loader, Modal, Select, Stack, Table, Tabs, Text, TextInput, UnstyledButton } from '@mantine/core';
 import { ToolLevelBadge, toToolLevel, toolLevelDot, toolLevelLabel } from '@/components/ToolLevelBadge';
 import { ScrollableTabsList } from '@/components/ui/ScrollableTabsList';
 
@@ -248,8 +248,11 @@ function ToolsTab({ tools, members, isSysAdminOrBoard, mayCertify }: {
           const isOpen = expanded === tool.id;
           return (
             <Card key={tool.id} withBorder radius="md" padding={0} style={isOpen ? { borderColor: 'var(--mantine-color-cyan-5)' } : undefined}>
+              {/* The row holds other controls, so the name is its button; a press bubbles to the row's toggle. */}
               <Group gap="md" p="md" wrap="wrap" style={{ cursor: 'pointer' }} onClick={() => toggle(tool.id)}>
-                <Text fw={600} c={isOpen ? 'cyan' : undefined} style={{ flex: '1 1 160px', minWidth: 120 }}>{tool.name}</Text>
+                <UnstyledButton aria-expanded={isOpen} style={{ flex: '1 1 160px', minWidth: 120 }}>
+                  <Text fw={600} c={isOpen ? 'cyan' : undefined}>{tool.name}</Text>
+                </UnstyledButton>
                 <Text size="sm" c="dimmed" style={{ whiteSpace: 'nowrap' }}>{tool._count?.toolStatuses ?? '?'} certified</Text>
                 {isSafetyGuideUrl(tool.safetyGuide) ? (
                   <Anchor href={tool.safetyGuide} target="_blank" rel="noopener noreferrer" size="sm" onClick={(e) => e.stopPropagation()}>Safety Guide ↗</Anchor>
@@ -348,12 +351,14 @@ function PersonTab({ members, tools, mayCertify, isSysAdminOrBoard }: { members:
           const isOpen = expanded === member.id;
           return (
             <Card key={member.id} withBorder radius="md" padding={0} style={isOpen ? { borderColor: 'var(--mantine-color-cyan-5)' } : undefined}>
-              <Group gap="md" p="md" wrap="nowrap" style={{ cursor: 'pointer' }} onClick={() => toggle(member.id)}>
-                <div style={{ flex: 1, overflow: 'hidden' }}>
-                  <Text fw={600} c={isOpen ? 'cyan' : undefined} truncate>{member.name ?? 'Unnamed'}</Text>
-                </div>
-                <Text c="dimmed" size="sm">{isOpen ? '▲' : '▼'}</Text>
-              </Group>
+              <UnstyledButton display="block" w="100%" p="md" style={{ outlineOffset: -2 }} aria-expanded={isOpen} onClick={() => toggle(member.id)}>
+                <Group gap="md" wrap="nowrap">
+                  <div style={{ flex: 1, overflow: 'hidden' }}>
+                    <Text fw={600} c={isOpen ? 'cyan' : undefined} truncate>{member.name ?? 'Unnamed'}</Text>
+                  </div>
+                  <Text c="dimmed" size="sm" aria-hidden>{isOpen ? '▲' : '▼'}</Text>
+                </Group>
+              </UnstyledButton>
 
               {isOpen && (
                 <Card.Section withBorder p="md">
