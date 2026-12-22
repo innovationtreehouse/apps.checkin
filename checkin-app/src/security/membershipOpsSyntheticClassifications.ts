@@ -66,7 +66,9 @@
  * check dates, `internal`; `awaitingPayment`, `applicationStep` and
  * `settledForComingYear`, from process status, `internal`; `awaitingPaymentYear`,
  * the year the application awaiting payment was opened for,
- * a membership year at OrgMembershipProcess.appliesToYear's `public`; `notRenewing`, from
+ * a membership year at OrgMembershipProcess.appliesToYear's `public`; `reactivatesYear`,
+ * the membership year a grant would make a revoked household active again for, `internal`
+ * since it says that year was paid and the check still stands; `notRenewing`, from
  * OrgMembership.notRenewingYear and its audit row, `internal`; and
  * `validUntil`, `public`.
  *
@@ -193,6 +195,7 @@ export const classifications = {
     awaitingPaymentYear: "public",
     applicationStep: "internal",
     settledForComingYear: "internal",
+    reactivatesYear: "internal",
     notRenewing: "internal",
     validUntil: "public",
   },
