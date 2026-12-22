@@ -529,8 +529,8 @@ export type FileContentType = (typeof FILE_CONTENT_TYPES)[number];
  * one classified field, `file`, to a caller who passes `authorize` and whose
  * view (first matching `orderedView` role) covers that field on the row. A
  * field a file route serves is file-only: the JSON stripper never emits it.
- * Always GET; never `public` or `kiosk` — a file goes only to an identified
- * person.
+ * Always GET, with an `[id]` path segment naming the served row; never `public`
+ * or `kiosk` — a file goes only to an identified person.
  */
 export interface FileRouteSpec {
     endpoint: string;
@@ -625,6 +625,9 @@ export function defineFileRoute(spec: FileRouteSpec): FileRouteSpec {
     }
     if (tier === 'finance') {
         throw new Error(`File route ${endpoint}: ${file.model}.${file.field} is in the finance tier, which is text, never a served file`);
+    }
+    if (!endpoint.split(' ')[1]?.split('/').includes('[id]')) {
+        throw new Error(`File route ${endpoint}: the path must carry an [id] segment naming the served row`);
     }
     _fileRoutes.set(endpoint, { ...spec, ctxNeeds: deriveCtxNeeds({ ...spec, returns: [file.model] }) });
     _fileOnlyFields.add(`${file.model}.${file.field}`);
