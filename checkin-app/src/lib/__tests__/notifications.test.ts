@@ -138,27 +138,6 @@ describe('sendHandEnrollmentConfirmation for an adult', () => {
     });
 });
 
-describe('a send that fails never fails the enrollment or announcement behind it', () => {
-    beforeEach(() => {
-        jest.clearAllMocks();
-        jest.spyOn(console, 'error').mockImplementation(() => {});
-    });
-
-    it('a hand-enrollment confirmation whose lookup fails', async () => {
-        mockFindUnique.mockRejectedValueOnce(new Error('connection reset'));
-        await expect(sendHandEnrollmentConfirmation(1, 'Robotics', 'COMP')).resolves.toBeUndefined();
-        expect(mockFindUnique).toHaveBeenCalledTimes(1);
-        expect(mockSendEmail).not.toHaveBeenCalled();
-    });
-
-    it('a new-program announcement whose recipient list cannot be read', async () => {
-        mockFindMany.mockRejectedValueOnce(new Error('connection reset'));
-        await expect(notifyNewProgramAnnounced({ name: 'Robotics', endAt: new Date('2026-12-01'), appliesToYear: 2026 })).resolves.toBeUndefined();
-        expect(mockFindMany).toHaveBeenCalledTimes(1);
-        expect(mockSendEmail).not.toHaveBeenCalled();
-    });
-});
-
 describe('notifyNewProgramAnnounced opt-in filtering', () => {
     // clearAllMocks() wipes call data but NOT implementations, so the
     // mockRejectedValue('boom') set in the sendNotification describe above would

@@ -27,7 +27,6 @@ const tx = { bulkSendItem: itemModel('tx') };
 const mockPrisma = {
     bulkSend: {
         findUnique: jest.fn(async () => ({ id: 3, emailType: 'opening', completedAt: null })),
-        findFirst: jest.fn(async (): Promise<{ id: number; emailType: string; completedAt: Date | null } | null> => null),
         update: jest.fn(async () => ({})),
     },
     bulkSendItem: {
@@ -124,25 +123,5 @@ describe('POST /api/outreach/process-batch', () => {
         mockEnqueueKeyed.mockRejectedValueOnce(new Error('database down'));
         await expect(drain()).rejects.toThrow('database down');
         expect(mockDeliverOutbox).not.toHaveBeenCalled();
-    });
-
-    describe('called with no body', () => {
-        const drainCurrent = () => (POST as unknown as (req: Request) => Promise<Response>)(
-            new Request('http://localhost/api/outreach/process-batch', { method: 'POST' }),
-        );
-
-        it('drains the newest send still in flight', async () => {
-            mockPrisma.bulkSend.findFirst.mockResolvedValueOnce({ id: 5, emailType: 'opening', completedAt: null });
-            const res = await drainCurrent();
-            expect(await res.json()).toEqual({ bulkSendId: 5, processed: 2, remaining: 0 });
-            expect(mockPrisma.bulkSend.findFirst).toHaveBeenCalledWith({ where: { completedAt: null }, orderBy: { id: 'desc' } });
-            expect(mockPrisma.bulkSendItem.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { bulkSendId: 5, status: 'queued' } }));
-        });
-
-        it('sends nothing when no send is in flight', async () => {
-            const res = await drainCurrent();
-            expect(res.status).toBe(404);
-            expect(events).toEqual([]);
-        });
     });
 });

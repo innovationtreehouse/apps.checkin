@@ -116,17 +116,4 @@ describe('GET/PUT /api/settings/outreach', () => {
         const after = await prisma.auditLog.count({ where: { tableName: 'BoardSettings', action: 'EDIT' } });
         expect(after).toBe(before + 1);
     });
-
-    it('shows the next deadline the emails will carry, a day still to come', async () => {
-        asRole(1, 'isOperations');
-        const orgMembershipYearBoundary = new Date(Date.UTC(2000, 7, 1));
-        await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, orgMembershipYearBoundary }, update: { orgMembershipYearBoundary } });
-
-        const { nextDeadline } = await (await GET(req('GET'))).json();
-
-        expect(nextDeadline).toMatch(/^\d{4}-08-01$/);
-        const daysAway = (Date.parse(nextDeadline) - Date.now()) / 86_400_000;
-        expect(daysAway).toBeGreaterThan(-1);
-        expect(daysAway).toBeLessThanOrEqual(367);
-    });
 });

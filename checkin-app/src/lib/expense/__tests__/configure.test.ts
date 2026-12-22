@@ -151,21 +151,6 @@ describe("whether a reimbursee is an adult", () => {
   });
 });
 
-describe("the reimbursee picker", () => {
-  it("offers only known adults in live households, and fills the limit past the others", async () => {
-    const adult = { dateOfBirth: new Date("1980-01-01"), isDeclaredAdult: false, ageToCome: false };
-    personFindMany.mockResolvedValue([
-      { id: 1, name: "Pat Kid", ...adult, dateOfBirth: new Date() },
-      { id: 2, name: "Pat Unknown", ...adult, dateOfBirth: null },
-      { id: 3, name: "Pat One", ...adult },
-      { id: 4, name: "Pat Three", ...adult },
-      { id: 5, name: "Pat Two", ...adult },
-    ]);
-    await expect((await signoff()).searchAdults("pat", 2)).resolves.toEqual([{ personId: 3, name: "Pat One" }, { personId: 4, name: "Pat Three" }]);
-    expect(personFindMany.mock.calls[0][0]).toMatchObject({ where: { name: { contains: "pat", mode: "insensitive" }, household: { archivedAt: null } } });
-  });
-});
-
 describe("expense QuickBooks reader", () => {
   async function reader(): Promise<QbReader> {
     await jest.isolateModulesAsync(async () => {

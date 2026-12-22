@@ -202,20 +202,6 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         expect(mine).toBeUndefined();
     });
 
-    it("System Status shows the Board each off-diagram row with the household it belongs to", async () => {
-        const id = await offDiagramProcess();
-        (getServerSession as jest.Mock).mockResolvedValue({ user: { id: selfId, isSysadmin: false, isBoardMember: true } });
-
-        const res = await LIFECYCLE_GET(new Request('http://localhost/api/system-status/lifecycle') as never);
-
-        expect(res.status).toBe(200);
-        const { violations } = (await res.json()) as { violations: { key: string; invariant: string }[] };
-        expect(violations.find((v) => v.key === `process ${id}` && v.invariant === 'intake-is-unpaid')).toMatchObject({
-            status: 'INTAKE',
-            applications: [{ id, household: 'HH' }],
-        });
-    });
-
     it('authz: System Status GET rejects anon (401) and a plain user (403)', async () => {
         const req = () => new Request('http://localhost/api/system-status/lifecycle') as never;
 

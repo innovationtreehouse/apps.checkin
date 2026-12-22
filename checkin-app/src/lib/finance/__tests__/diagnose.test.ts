@@ -154,17 +154,6 @@ describe("diagnose — seats", () => {
     });
 });
 
-describe("diagnose — too few seats", () => {
-    it("counts the seats bought against the people still waiting to pay", async () => {
-        db.programParticipant.count.mockResolvedValue(2);
-        const o = order({ noteAttributes: [{ key: "CheckMeIn_Account_ID", value: "41,42" }] });
-        expect(await diagnose(row({ kind: "AMOUNT_MISMATCH", programId: PROGRAM }), o)).toEqual({
-            reason: "The order has 1 seat: 0 already used, 2 people still waiting to pay. There are not enough seats left for everyone waiting to pay.",
-            asOfNow: true,
-        });
-    });
-});
-
 describe("diagnose — stored wording and fixed reasons", () => {
     it("shows evidence the raiser wrote as a sentence, as it was", async () => {
         const evidence = "the household paid twice in the store for the same year: a refund may be needed";

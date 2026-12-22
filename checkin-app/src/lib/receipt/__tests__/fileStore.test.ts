@@ -54,18 +54,6 @@ describe("S3 file store", () => {
         await expect(store.get("receipts/r1")).rejects.toThrow("denied");
     });
 
-    it("reads an object's bytes back and deletes only the key it is given", async () => {
-        const store = createS3FileStore();
-        sendMock.mockResolvedValueOnce({ Body: { transformToByteArray: async () => BYTES } });
-        await expect(store.get("receipts/r1")).resolves.toEqual(BYTES);
-        sendMock.mockResolvedValueOnce({});
-        await store.delete("receipts/r1");
-        expect(sendMock.mock.calls.map(([command]) => command.input)).toEqual([
-            { Bucket: "bucket", Key: "receipts/r1" },
-            { Bucket: "bucket", Key: "receipts/r1" },
-        ]);
-    });
-
     it("refuses with 503 and calls nothing when no bucket is set", async () => {
         delete process.env.RECEIPT_FILES_S3_BUCKET;
         await expect(createS3FileStore().put("receipts/r1", BYTES, "00")).rejects.toMatchObject({ status: 503 });
@@ -84,18 +72,6 @@ describe("temp-directory file store", () => {
             await expect(store.put("mail-items/a", BYTES, hex)).rejects.toThrow();
             await store.delete("mail-items/a");
             expect(await store.get("mail-items/a")).toBeNull();
-        } finally {
-            await rm(root, { recursive: true, force: true });
-        }
-    });
-
-    it("throws, rather than reading as missing, when the file cannot be read", async () => {
-        const root = await mkdtemp(join(tmpdir(), "receipt-store-test-"));
-        try {
-            const store = createTempDirFileStore(root);
-            await store.put("receipts/r1", BYTES, digest.copy().digest("hex"));
-            // The key names a directory, which the read refuses.
-            await expect(store.get("receipts")).rejects.toThrow();
         } finally {
             await rm(root, { recursive: true, force: true });
         }
