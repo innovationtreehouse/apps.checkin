@@ -21,7 +21,8 @@ import { membershipYearOf } from '@/lib/programYear';
 import { getServerSession } from 'next-auth/next';
 import { config } from '@/lib/config';
 import { HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED } from '@/lib/membership/grantRefusals';
-import { reactivationYears } from '@/lib/membership/reactivate';
+import { lastRevokes, reactivationYears } from '@/lib/membership/reactivate';
+import { GRANT_NEEDS_LEAD_EMAIL } from '@/lib/household/leads';
 import { recordReversal } from '@/lib/finance/reconcile/exceptions';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
@@ -611,6 +612,30 @@ describe('POST /api/membership-ops/households — grant/revoke audit logging', (
                 oldData: { status: 'REVOKED' },
                 newData: { status: 'ACTIVE', reason: REASON, reactivatedYear: YEAR },
             });
+        });
+
+        it('reads who revoked the household and why, the latest revoke winning', async () => {
+            const m = await revoked('reactivatelastrevoke');
+            expect((await lastRevokes([m.id])).has(m.id)).toBe(false);
+            for (const reason of ['first', 'second']) {
+                await fixtureClient.orgMembership.update({ where: { id: m.id }, data: { status: 'ACTIVE' } });
+                expect((await post({ householdId: m.householdId, active: false, reason })).status).toBe(200);
+            }
+            expect((await lastRevokes([m.id])).get(m.id)).toEqual({ at: expect.any(Date), by: 'Board Actor', reason: 'second' });
+        });
+
+        it('refuses a household whose leads have no email', async () => {
+            const m = await revoked('reactivatenoemail');
+            const lead = await prisma.person.findFirstOrThrow({ where: { householdId: m.householdId } });
+            await fixtureClient.person.update({ where: { id: lead.id }, data: { email: null } });
+            try {
+                const res = await reactivate(m.householdId);
+                expect(res.status).toBe(409);
+                expect((await res.json()).error).toBe(GRANT_NEEDS_LEAD_EMAIL);
+                expect(await statusOf(m.householdId)).toBe('REVOKED');
+            } finally {
+                await fixtureClient.person.update({ where: { id: lead.id }, data: { email: lead.email } });
+            }
         });
 
         it('needs a reason', async () => {

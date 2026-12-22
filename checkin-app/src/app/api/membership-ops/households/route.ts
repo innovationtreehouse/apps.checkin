@@ -11,7 +11,7 @@ import { membershipYearCycle, bgValidUntilBoundary, grantableYears, lastSettledY
 import { grantableApplicationWhere, settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import { yearVariantId, PaymentError } from "@/lib/membership/payment";
 import { grantInFlightWhere, grantMembership, grantMessage } from "@/lib/membership/grant";
-import { reactivateMembership, reactivationYears } from "@/lib/membership/reactivate";
+import { lastRevokes, reactivateMembership, reactivationYears } from "@/lib/membership/reactivate";
 import { liveMembershipYear, membershipYearLabel } from "@/lib/programYear";
 import { ensureHouseholdMembership, HOUSEHOLD, isHouseholdStatus } from "@/lib/membership/householdStatus";
 import { apply } from "@/lib/lifecycle/machine";
@@ -254,6 +254,8 @@ export const GET = handler(
                 years.map((y) => y.year),
             );
 
+            const revokes = await lastRevokes([...reactivatable.keys()]);
+
             const withGrantable = households.map((h) => {
                 // Split the single OR probe by status: PENDING_PAYMENT awaits a grant;
                 // any other row is a fee-paid process, so the live year is settled.
@@ -279,6 +281,7 @@ export const GET = handler(
                     settledForComingYear,
                     // The year a grant makes this revoked household active again for; one awaiting payment is granted instead.
                     reactivatesYear: awaiting && awaiting.membershipYear === reactivates ? null : reactivates,
+                    lastRevoke: (membershipId !== undefined && revokes.get(membershipId)) || null,
                     bgValidUntil,
                     notRenewing: notRenewingYear != null && notRenewingAt ? { year: notRenewingYear, since: notRenewingAt } : null,
                     validUntil: h.orgMembership?.status === "ACTIVE" && cycle && settings?.orgMembershipYearBoundary

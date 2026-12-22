@@ -206,7 +206,7 @@ export function HouseholdRow({
                       ? ownHouseholdTitle
                       : inProgressRefusal ?? undefined
                 }
-                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: yearInProgress, expectedStatus, appliedFor: household.awaitingPaymentYear })}
+                onClick={() => onOpenGrant(household.id, { effect: inProgressEffect, year: yearInProgress, expectedStatus, appliedFor: household.awaitingPaymentYear, lastRevoke: household.lastRevoke })}
               >
                 {EFFECT_VERB[inProgressEffect]} {yearInProgress.label}
               </Button>}
@@ -232,7 +232,7 @@ export function HouseholdRow({
             variant="light"
             disabled={reactivatesComing ? comingRefusal !== null : settledForComingYear}
             title={reactivatesComing ? comingRefusal ?? undefined : settledForComingYear ? "This household is already set for this year." : undefined}
-            onClick={() => onOpenGrant(household.id, { effect: reactivatesComing ? "reactivate" : "grant", year: comingYear, expectedStatus, appliedFor: household.awaitingPaymentYear })}
+            onClick={() => onOpenGrant(household.id, { effect: reactivatesComing ? "reactivate" : "grant", year: comingYear, expectedStatus, appliedFor: household.awaitingPaymentYear, lastRevoke: household.lastRevoke })}
           >
             {reactivatesComing ? EFFECT_VERB.reactivate : settledForComingYear ? "Granted" : "Grant"} {comingYear.label}
           </Button>

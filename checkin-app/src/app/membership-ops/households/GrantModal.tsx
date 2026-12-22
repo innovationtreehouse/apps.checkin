@@ -2,6 +2,7 @@
 
 import { Button, Group, Modal, Text, Textarea } from '@mantine/core';
 import { YearMismatchWarning, yearMismatchUnacknowledged } from '@/app/membership-ops/applications/CertifyDialog';
+import { useOrgTime } from '@/components/TimezoneProvider';
 import { EFFECT_VERB, type GrantEffect, type PendingGrant } from './households';
 
 const REASON_PROMPT: Record<GrantEffect, string> = {
@@ -27,6 +28,8 @@ export function GrantModal({ opened, onClose, pendingGrant, reason, setReason, a
   onAcknowledge: (acknowledged: boolean) => void;
   onConfirm: () => void;
 }) {
+  const { formatDate } = useOrgTime();
+  const lastRevoke = pendingGrant?.effect === "reactivate" ? pendingGrant.lastRevoke : null;
   const appliedFor = pendingGrant?.effect === "grant" ? pendingGrant.appliedFor ?? null : null;
   const paidFor = pendingGrant?.year.year ?? null;
   return (
@@ -37,6 +40,11 @@ export function GrantModal({ opened, onClose, pendingGrant, reason, setReason, a
       centered
     >
       {pendingGrant && <Text mb="sm">{modalBody(pendingGrant)}</Text>}
+      {lastRevoke && (
+        <Text mb="sm">
+          Revoked {formatDate(lastRevoke.at)}{lastRevoke.by && ` by ${lastRevoke.by}`}. Reason: {lastRevoke.reason ?? "none recorded"}
+        </Text>
+      )}
       <YearMismatchWarning appliedFor={appliedFor} paidFor={paidFor} acknowledged={acknowledged} onAcknowledge={onAcknowledge} />
       <Textarea
         value={reason}

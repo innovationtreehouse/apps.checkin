@@ -8,7 +8,10 @@ export type GrantYear = { year: number; label: string };
 export type GrantEffect = "grant" | "reactivate" | "openRenewal" | "openApplication";
 // `appliedFor` is the year the application a grant pays was opened for;
 // `expectedStatus` is the household status the row showed, which the grant applies to.
-export type PendingGrant = { effect: GrantEffect; year: GrantYear; expectedStatus: HouseholdStatus; appliedFor?: number | null };
+// `lastRevoke` is the revoke a reactivation undoes.
+export type PendingGrant = { effect: GrantEffect; year: GrantYear; expectedStatus: HouseholdStatus; appliedFor?: number | null; lastRevoke?: LastRevoke | null };
+
+export type LastRevoke = { at: string; by: string | null; reason: string | null };
 
 export const EFFECT_VERB: Record<GrantEffect, string> = {
   grant: "Grant",
@@ -35,6 +38,8 @@ export type Household = {
   applicationStep?: string | null;
   // The year this revoked household already completed, which a grant reactivates.
   reactivatesYear?: number | null;
+  // Set with `reactivatesYear`: when, by whom and why the household was revoked.
+  lastRevoke?: LastRevoke | null;
   bgValidUntil?: string | null;
   // The household has said it won't renew into `year`, on `since`.
   notRenewing?: { year: number; since: string } | null;

@@ -520,7 +520,7 @@ describe("membership-ops/households page", () => {
 
   describe("a revoked household that already completed a year", () => {
     const YEARS = [{ year: 2026, label: "2026-2027" }, { year: 2027, label: "2027-2028" }];
-    const revoked = { ...households.households[1], orgMembership: { status: "REVOKED" }, reactivatesYear: 2026 };
+    const revoked = { ...households.households[1], orgMembership: { status: "REVOKED" }, reactivatesYear: 2026, lastRevoke: { at: "2026-12-20T18:00:00.000Z", by: "Pat Board", reason: "broke the safety rules" } };
     const board = { id: 1, isBoardMember: true, householdId: 500 };
     const show = async (household: object, { grantYears = YEARS.slice(0, 1), session = board }: { grantYears?: typeof YEARS; session?: Parameters<typeof setSession>[0] } = {}) => {
       setSession(session);
@@ -541,6 +541,7 @@ describe("membership-ops/households page", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Reactivate 2026-2027" }));
       const dialog = await screen.findByRole("dialog");
       expect(within(dialog).getByText(/active again now.*no new application and no payment/)).toBeInTheDocument();
+      expect(within(dialog).getByText("Revoked 12/20/2026 by Pat Board. Reason: broke the safety rules")).toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: "Reactivate" })).toBeDisabled();
       fireEvent.change(within(dialog).getByLabelText(/^Reason/), { target: { value: "revoked by mistake" } });
       fireEvent.click(within(dialog).getByRole("button", { name: "Reactivate" }));

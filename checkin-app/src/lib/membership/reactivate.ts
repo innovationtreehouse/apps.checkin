@@ -8,7 +8,7 @@ import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { GRANT_NEEDS_LEAD_EMAIL, hasLeadWithEmail } from "@/lib/household/leads";
 import { apply } from "@/lib/lifecycle/machine";
 import { lockProcessRows } from "@/lib/lockOrder";
-import { checkValidFor, householdCheckStandings, householdQualifies } from "@/lib/membership/checkStanding";
+import { checkValidFor, householdCheckStandings, householdQualifies, jsonField } from "@/lib/membership/checkStanding";
 import { applicationStepRefusal, BLOCKED_APPLICATION, HOUSEHOLD_CHANGED, HOUSEHOLD_DENIED, notReactivatableMessage } from "@/lib/membership/grantRefusals";
 import { HOUSEHOLD, type HouseholdStatus } from "@/lib/membership/householdStatus";
 import { PaymentError } from "@/lib/membership/payment";
@@ -63,6 +63,25 @@ export async function reactivationYears(memberships: { id: number; householdId: 
     return found;
 }
 
+export type LastRevoke = { at: Date; by: string | null; reason: string | null };
+
+/** Each membership's latest revoke, from its audit row, keyed by membership id: what the Board reads before undoing it. */
+export async function lastRevokes(membershipIds: number[]): Promise<Map<number, LastRevoke>> {
+    if (membershipIds.length === 0) return new Map();
+    const rows = await prisma.auditLog.findMany({
+        where: { tableName: "OrgMembership", affectedEntityId: { in: membershipIds }, newData: { path: ["status"], equals: "REVOKED" } },
+        orderBy: { id: "asc" },
+        select: { affectedEntityId: true, actorId: true, timestamp: true, newData: true },
+    });
+    const latest = new Map(rows.map((r) => [r.affectedEntityId, r]));
+    const actors = await prisma.person.findMany({ where: { id: { in: [...latest.values()].map((r) => r.actorId) } }, select: { id: true, name: true } });
+    const names = new Map(actors.map((a) => [a.id, a.name]));
+    return new Map([...latest].map(([id, r]) => {
+        const reason = jsonField(r.newData, "reason");
+        return [id, { at: r.timestamp, by: names.get(r.actorId) ?? null, reason: typeof reason === "string" ? reason : null }];
+    }));
+}
+
 /**
  * The Board's grant for a REVOKED household that already completed `year`: ACTIVE again
  * at once, with no application and no payment. Everything is judged under the membership
@@ -76,7 +95,6 @@ export async function reactivationYears(memberships: { id: number; householdId: 
 export async function reactivateMembership(householdId: number, actor: { actorId: number; reason: string }, year: number): Promise<void> {
     const person = await prisma.person.findUnique({ where: { id: actor.actorId }, select: { isBoardMember: true } });
     if (!person?.isBoardMember) throw new PaymentError("forbidden", "Only a Board member can reactivate a membership.");
-    if (!(await hasLeadWithEmail(prisma, householdId))) throw new PaymentError("wrong_phase", GRANT_NEEDS_LEAD_EMAIL);
 
     // Before the transaction, since it waits on the store.
     const completed = await prisma.orgMembershipProcess.findMany({ where: { orgMembership: { householdId }, ...completedWhere([year]) }, select: { id: true } });
@@ -87,6 +105,7 @@ export async function reactivateMembership(householdId: number, actor: { actorId
         if (membership?.status === "DENIED") throw new PaymentError("wrong_phase", HOUSEHOLD_DENIED);
         if (membership?.status !== "REVOKED") throw new PaymentError("wrong_phase", HOUSEHOLD_CHANGED);
         await lockLiveHouseholds(tx, [householdId]);
+        if (!(await hasLeadWithEmail(tx, householdId))) throw new PaymentError("wrong_phase", GRANT_NEEDS_LEAD_EMAIL);
         await lockProcessRows(tx, completed.map((p) => p.id));
 
         const open = await tx.orgMembershipProcess.findMany({
