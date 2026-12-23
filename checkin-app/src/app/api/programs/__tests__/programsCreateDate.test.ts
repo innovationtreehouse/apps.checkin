@@ -257,7 +257,7 @@ describe('POST /api/programs — name', () => {
         ['open to everyone with only a full price', { free: false, nonOrgMemberPrice: '50' }, PROGRAM_PRICE_REQUIRED],
         ['members-only with no price', { free: false, orgMemberOnly: true }, PROGRAM_PRICE_REQUIRED],
         ['free with a price', { free: true, orgMemberPrice: '40' }, PROGRAM_FREE_WITH_PRICE],
-        ['unpriced with no Free choice, as an older page sends', { free: undefined }, 'This page is out of date. Reload it and enter the prices again.'],
+        ['unpriced with no Free choice', { free: undefined }, PROGRAM_PRICE_REQUIRED],
         ['half priced with no Free choice', { free: undefined, orgMemberPrice: '40' }, PROGRAM_PRICE_REQUIRED],
     ])('refuses a program that is %s, creating nothing', async (_label, body, message) => {
         const res = await post('Woodshop', body);

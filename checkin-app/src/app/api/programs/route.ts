@@ -146,8 +146,6 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
     return { ...prg, enrollmentClosedBy: enrollmentClosedBy({ ...prg, saleEndedAt: null }, prg._count?.participants, today) };
 }
 
-const STALE_PRICE_PAGE_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
-
 const CREATED_BUT_UNFINISHED = "Program created, but finishing its setup failed. Run Sync to Shopify to link its store products.";
 // Sync to Shopify refuses a program whose store products are already linked.
 const LINKED_BUT_UNFINISHED = "Program created and linked to its store products, but finishing its setup failed, so it may show as sold out. Check System Status > Link Status.";
@@ -249,11 +247,6 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
             orgMemberPriceCents: orgMemberCents,
             nonOrgMemberPriceCents: dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined),
         });
-        // A create page from an older build sends no Free choice, so its unpriced program
-        // could be free or a paid one missing its price; ask that page to reload.
-        if (typeof body.free !== 'boolean' && orgMemberCents == null && nonOrgMemberCents == null) {
-            return apiError(STALE_PRICE_PAGE_MESSAGE, 400);
-        }
         const priceRefusal = programPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: Boolean(orgMemberOnly) });
         if (priceRefusal) return apiError(priceRefusal, 400);
         if (copySource) {
