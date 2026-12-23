@@ -24,6 +24,7 @@ describe("a finalized receipt's purchase outcome in words", () => {
   it("reads waiting on approval, complete, and backfill", () => {
     expect(latestOutcome({ receiving: "received", money: { status: "awaiting_approval", notes: [] }, gift: null })).toMatchObject({ label: "Waiting on approval", tone: "waiting" });
     expect(latestOutcome({ receiving: "received", money: { status: "complete", notes: [] }, gift: null })).toMatchObject({ label: "Complete", tone: "done" });
+    expect(latestOutcome({ receiving: "received", money: { status: "not_posted", notes: [] }, gift: null })).toEqual({ label: "Closed by finance, not posted", tone: "waiting", notes: [] });
     expect(latestOutcome({ receiving: "received", money: { status: "backfill", notes: [] }, gift: null })).toMatchObject({ label: "Complete (booked earlier)", tone: "done" });
   });
 

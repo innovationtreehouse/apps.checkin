@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { route } from "@checkin/lifecycle";
-import { expenseMachine, FINAL_STATES, type ExpenseMove } from "../../workflows/expense.machine";
+import { EXPENSE_STATES, expenseMachine, FINAL_STATES, type ExpenseMove } from "../../workflows/expense.machine";
 import { allApprovalsTerminal, capitalReviewSubmitted, flowStarted } from "../../workflows/expense.routing";
 
 const to = (event: ExpenseMove) => expenseMachine.events[event].to;
@@ -54,6 +54,14 @@ describe("expense machine — legal vs illegal moves", () => {
 
   it("lets finance settle only an expense that could not be prepared", () => {
     expect(expenseMachine.events.settleByFinance).toMatchObject({ from: ["qb_error"], to: "qb_complete" });
+  });
+
+  it("lets finance skip an expense that waits for the Board from any open state after intake", () => {
+    for (const state of EXPENSE_STATES) {
+      const open = state !== "pending" && state !== "qb_error" && !FINAL_STATES.some((s) => s === state);
+      expect(leaves(state, "skipBeforeBoard"), state).toBe(open);
+    }
+    expect(to("skipBeforeBoard")).toBe("qb_complete");
   });
 
   it("never leaves a final state", () => {

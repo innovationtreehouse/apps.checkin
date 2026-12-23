@@ -1,4 +1,4 @@
-import { countHouseholdsMissingValidContact } from "./service";
+import { countHouseholdsMissingValidContact } from "@/lib/membership/householdsMissingContact";
 
 export interface EmergencyContactNotifications {
     /**

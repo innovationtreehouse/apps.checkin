@@ -1,5 +1,4 @@
 {
-  "checkin-app/src/lib/emergencyContacts/service.ts > checkin-app/src/lib/membership/lifecycle.ts": 1,
   "checkin-app/src/lib/finance/reconcile/exceptions.ts > checkin-app/src/lib/membership/boardAlerts.ts": 1,
   "checkin-app/src/lib/household/leads.ts > checkin-app/src/lib/membership/householdStatus.ts": 1,
   "checkin-app/src/lib/household/leads.ts > checkin-app/src/lib/membership/personAgreementTriggers.ts": 1,

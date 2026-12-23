@@ -18,7 +18,6 @@ import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() }, logBackendError: jest.fn() }));
-jest.mock("@/lib/rosterChanged", () => ({ rosterChanged: jest.fn() }));
 jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([]) }));
 jest.mock("@/lib/emailOutbox", () => ({ deliverOutbox: jest.fn() }));
 jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileHouseholdConflicts: jest.fn() }));

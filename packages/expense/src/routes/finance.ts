@@ -1,6 +1,6 @@
 /**
  * FINANCE and Board surfaces: holds, account mapping, QuickBooks accounts, bucket ownership,
- * ledgers, settings, flags, the capital seed and QuickBooks matching. The registry gates each
+ * ledgers, settings, flags and QuickBooks matching. The registry gates each
  * route; every service that changes data checks FINANCE again.
  */
 import { ExpenseHoldStatus } from "../generated/prisma/enums";
@@ -18,7 +18,6 @@ import { getActiveItem, getItemNames } from "../lib/catalog";
 import { actorOf } from "../lib/caller";
 import { logError } from "../lib/logger";
 import { requireFinance } from "../services/approvalService";
-import { CapitalSeedSchema, seedCapitalAssets } from "../services/capitalService";
 import { checkOffFlag, listOpenFlags } from "../services/flagService";
 import { financeQueueCounts as queueCounts, financeQueueRows } from "../services/financeQueueService";
 import { financeQueueTab } from "../financeQueue";
@@ -362,12 +361,7 @@ export const financeQueue: ExpenseRouteHandler = async ({ req, principal }) => {
 
 export const financeQueueCounts: ExpenseRouteHandler = async ({ principal }) => ({ FinanceQueueCounts: await queueCounts(principal) });
 
-// ── Capital seed + QuickBooks matching ────────────────────────────────────────
-
-export const capitalSeed: ExpenseRouteHandler = async ({ req, principal }) => {
-  const rows = await parseBody(req, CapitalSeedSchema);
-  return { ExpenseCapitalSeedResult: await mapServiceErrors(() => seedCapitalAssets(principal, rows)) };
-};
+// ── QuickBooks matching ───────────────────────────────────────────────────────
 
 export const candidates: ExpenseRouteHandler = async ({ params, principal }) => {
   return { ExpenseQbCandidateView: await mapServiceErrors(() => qbCandidates(principal, params.id)) };

@@ -3,7 +3,7 @@ import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { SHORT_DEPARTURE_TABLE } from "@/lib/attendance/scan";
 import { postToList } from "@/lib/emailOutbox";
 import prisma from "@/lib/prisma";
-import { calendarDayIn, dayStartIn, formatDate, formatDateTime } from "@/lib/time";
+import { calendarDay, calendarDayIn, dayStartIn, formatDate, formatDateOnly, formatDateTime } from "@/lib/time";
 
 /**
  * The Board's monthly supervision email: one email for each month that has ended, listing the visits the nightly run closed, the
@@ -93,15 +93,15 @@ export async function monthLines(from: Date, to: Date, timeZone: string): Promis
 export async function sendBoardMonthlyReport(now: Date = new Date()): Promise<{ month: string } | null> {
     const timeZone = await resolveDisplayTimezone();
     const today = calendarDayIn(now, timeZone);
-    const monthEnd = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
-    const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1));
+    const monthEnd = calendarDay(today.getUTCFullYear(), today.getUTCMonth(), 1);
+    const monthStart = calendarDay(today.getUTCFullYear(), today.getUTCMonth() - 1, 1);
     const month = monthStart.toISOString().slice(0, 7);
     if (month < FIRST_REPORT_MONTH) return null;
     const key = `board.supervisionMonthly:${month}`;
     if (await prisma.emailOutbox.findUnique({ where: { idempotencyKey: key }, select: { id: true } })) return null;
     const lines = await monthLines(dayStartIn(monthStart, timeZone), dayStartIn(monthEnd, timeZone), timeZone);
     await postToList("board", "board.supervisionMonthly", {
-        month: formatDate(monthStart, { timeZone: "UTC", month: "long", year: "numeric" }),
+        month: formatDateOnly(monthStart, { month: "long", year: "numeric" }),
         items: lines.length > 0 ? lines.join("\n") : NOTHING_TO_REPORT,
     }, key);
     return { month };

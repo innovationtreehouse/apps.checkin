@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { errorMessage, LoadError, showError } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
+import { useOrgTime } from "@/components/TimezoneProvider";
 import {
   Badge,
   Button,
@@ -25,6 +26,7 @@ type IntegrationError = {
 };
 
 export function LinkStatusPanel() {
+  const { formatDateTime } = useOrgTime();
   const { data, error, reload } = useLoad<{ errors: IntegrationError[] }>("/api/system-status/links");
   const errors = data?.errors ?? null;
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -77,7 +79,7 @@ export function LinkStatusPanel() {
                   </Badge>
                 )}
                 <Text size="xs" c="dimmed">
-                  {new Date(e.timestamp).toLocaleString()}
+                  {formatDateTime(e.timestamp)}
                 </Text>
               </Group>
               <Text size="sm">{e.message}</Text>

@@ -11,7 +11,6 @@ import { setsHouseholdAges } from "@/lib/household/leads";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
 import { NOTIFICATION_SETTINGS_REFUSAL, parseNotificationSettings } from "@/lib/person/notificationSettings";
 import { apiError } from "@/lib/api-response";
-import { rosterChanged } from "@/lib/rosterChanged";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { personActor, recordAudit } from "@/lib/auditActor";
@@ -118,7 +117,6 @@ export const PATCH = withAuth(
                 if (dob !== undefined) emails.push(...await notifyBoardOfYouthLeads(tx, [{ id: userId, dateOfBirth: me?.dateOfBirth ?? null }]));
                 return updatedProfile;
             });
-            rosterChanged();
             await deliverOutbox(emails);
 
             return NextResponse.json({ profile: updatedProfile }, { status: 200 });

@@ -10,6 +10,7 @@ import { runRenewalSweep, beginRenewal, beginRenewalForUser, createRenewalProces
 import { attest } from '@/lib/membership/review';
 import { markContractSigned } from '@/lib/membership/external';
 import { markCheckStarted } from '@/lib/membership/checkStarted';
+import { markNotRenewing } from '@/lib/membership/notRenewing';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows } from '@/lib/dev/fixtureRoles';
@@ -52,6 +53,7 @@ describe('Membership renewal', () => {
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
         await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+        await prisma.emailOutbox.deleteMany({ where: { templateKey: 'board.notRenewing', html: { contains: TAG } } });
     }
 
     // A real Treehouse-style interval (~2.6yr) so the BG-freshness rule has a configured value.
@@ -125,6 +127,21 @@ describe('Membership renewal', () => {
         const count = await prisma.orgMembershipProcess.count({ where: { orgMembershipId: m.orgMembershipId } });
         expect(count).toBe(1); // not duplicated
         expect(second).toBeDefined();
+    });
+
+    it("opens the renewal of a household that said it won't renew, and leaves its membership as it was", async () => {
+        await setBoundary(new Date(Date.UTC(2000, 7, 1))); // Aug 1
+        const m = await makeActiveMembership('NotRenewing', null);
+        await fixtureClient.person.update({ where: { id: m.leadId }, data: { isDeclaredAdult: true } });
+        await markNotRenewing(m.leadId, new Date(Date.UTC(2026, 3, 1))); // Apr 1, before the window opens
+        const before = await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.orgMembershipId } });
+        expect(before).toMatchObject({ status: 'ACTIVE', notRenewingYear: SWEEP_YEAR });
+
+        await runRenewalSweep(new Date(Date.UTC(2026, 6, 1))); // Jul 1, inside the window
+
+        expect(await prisma.orgMembershipProcess.findMany({ where: { orgMembershipId: m.orgMembershipId } }))
+            .toMatchObject([{ kind: 'RENEWAL', status: 'PENDING_RENEWAL', membershipYear: SWEEP_YEAR }]);
+        expect(await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.orgMembershipId } })).toEqual(before);
     });
 
     it('does not re-open for a household already renewed this cycle (terminal RENEWAL in-window)', async () => {

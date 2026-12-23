@@ -8,7 +8,6 @@ import { bindPorts, catalogResolving, principal, seedAccountMapping, seedExpense
 import { db } from "../../db";
 import { expenses, finance } from "../../routes";
 import { resubmitHeldExpense, setHeldLineAccount } from "../../services/holdService";
-import { seedCapitalAssets } from "../../services/capitalService";
 import { excludeQbTxn } from "../../services/qbMatchService";
 import type { ExpenseRouteHandler } from "../../contract";
 
@@ -140,16 +139,6 @@ describeDb("FINANCE writes are audited", () => {
     expect(row).toMatchObject({ entityType: "part_owner", entityId: gtin13, action: "owner_set" });
     expect(JSON.parse(row.before!)).toEqual({ budgetOwnerId: 100 });
     expect(JSON.parse(row.after!)).toEqual({ budgetOwnerId: 101 });
-  });
-
-  it("the capital seed records one row per created asset and none for a skipped one", async () => {
-    await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA0001", description: "Lathe" }]);
-    const rows = await db.expenseOrgAuditLog.findMany();
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ entityType: "capital_asset", action: "seeded", ...ACTOR });
-
-    await seedCapitalAssets(FINANCE, [{ assetNumber: "ITFA0001", description: "Lathe" }]);
-    expect(await db.expenseOrgAuditLog.count()).toBe(1);
   });
 
   it("excluding a QuickBooks entry records its id and reason; a repeat answers 409 and writes nothing", async () => {

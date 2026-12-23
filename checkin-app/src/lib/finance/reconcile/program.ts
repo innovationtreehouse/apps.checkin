@@ -46,13 +46,13 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
     }
 
     // Fallback for orders without attributes: the purchaser (household lead) and
-    // everyone in their household. Claims the order only when it carries a pending
-    // program's variant (public or claimant) — anything else (merch, a donation)
-    // passes untouched. Such an order carries no checkout signature, so the shared
-    // check raises it for the board instead of activating.
+    // everyone in their household. Such an order carries no checkout signature, so the
+    // shared check raises it for the board instead of activating. With no waiting place
+    // to judge, program seats on it are raised as unclaimed; an order with no program
+    // item (merch, a donation) passes untouched.
     if (!isPaid(order)) return false;
     const fallback = await fallbackProgramMatch(order);
-    if (!fallback) return false;
+    if (!fallback) return raiseUnclaimedSeats(order);
     if ("unmatched" in fallback) {
         await raisePaymentException("UNMATCHED_ORDER", { shopifyOrderId: order.legacyId, reason: await explain(fallback.unmatched) });
         return true;
@@ -62,6 +62,58 @@ export async function reconcileForwardProgram(order: MirrorOrder): Promise<boole
 
 /** Why a hand-matched order's left-over seats are the Board's to place. */
 export const HAND_MATCHED_SEATS_LEFT = "The order was matched by hand and has seats left, but no checkout ties them to anyone.";
+
+/** What the Board reads on a paid order whose program seats no waiting place accounts for. */
+export function boughtOutsideApp(seats: { programName: string; count: number }[]): string {
+    const bought = seats.map((s) => `${s.count} ${s.count === 1 ? "place" : "places"} in ${s.programName}`).join(" and ");
+    return `The order bought ${bought} straight from the store, not through the app's checkout, and the app found no claimed place waiting for the buyer. Nobody was enrolled. If you know the family, have them claim a place in the app, then match this order to it by hand on the program's roster. Otherwise refund it in the store.`;
+}
+
+/**
+ * Raise one problem for the unspent program seats on a paid order nobody claimed.
+ * Seats a problem on this order already covers, open or resolved, are not raised again.
+ * Returns false when the order has no such seats.
+ */
+async function raiseUnclaimedSeats(order: MirrorOrder): Promise<boolean> {
+    const lines = await mirror.orderLines(order.orderGid);
+    if (lines.length === 0) return false;
+    const variantIds = lines.map((l) => l.variantId);
+    const programs = await prisma.program.findMany({
+        where: { OR: [{ shopifyVariantId: { in: variantIds } }, { claimantShopifyVariantId: { in: variantIds } }] },
+        select: { id: true, name: true, shopifyVariantId: true, claimantShopifyVariantId: true },
+        orderBy: { id: "asc" },
+    });
+    const orderId = order.legacyId ?? order.orderGid;
+    const unclaimed: { programId: number; programName: string; count: number }[] = [];
+    for (const program of programs) {
+        const ids = programVariantIds(program);
+        const seats = lines.filter((l) => ids.includes(l.variantId)).reduce((n, l) => n + l.currentQuantity, 0);
+        const count = seats - (await seatsSpentBy(prisma, orderId, program.id));
+        if (count > 0) unclaimed.push({ programId: program.id, programName: program.name, count });
+    }
+    if (unclaimed.length === 0) return false;
+
+    const raised = await prisma.paymentException.findMany({
+        where: { shopifyOrderId: orderId, OR: [{ programId: { not: null } }, { kind: "UNMATCHED_ORDER", processId: null }] },
+        select: { kind: true, programId: true, personId: true },
+    });
+    if (raised.some((r) => r.kind === "UNCLAIMED_SEATS" && r.personId === null)) return true;
+    // A problem naming no program covers the whole order, unless the membership pass raised it.
+    if (raised.some((r) => r.programId === null) && !(await isMembershipUnmatched(order))) return true;
+    const uncovered = unclaimed.filter((u) => !raised.some((r) => r.programId === u.programId));
+    if (uncovered.length === 0) return true;
+
+    logger.warn(`[reconcile] paid order ${orderId} carries unclaimed seats (programs ${uncovered.map((u) => u.programId).join(", ")})`);
+    await raisePaymentException("UNCLAIMED_SEATS", { shopifyOrderId: orderId, programId: uncovered[0].programId, reason: boughtOutsideApp(uncovered) });
+    return true;
+}
+
+/** The membership pass could not tell which application this order pays for, and raised that. */
+async function isMembershipUnmatched(order: MirrorOrder): Promise<boolean> {
+    const { resolveMembershipProcess } = await import("./membership");
+    const proc = await resolveMembershipProcess(order);
+    return proc !== "none" && "unmatched" in proc;
+}
 
 /**
  * The program and people an order without checkout attributes pays for: the buyer's

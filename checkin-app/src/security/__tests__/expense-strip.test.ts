@@ -217,6 +217,11 @@ describe('expense stripper', () => {
             const signoff = { id: 1, seat: 'SUBMITTER', signerUserId: 7, signerUsername: 'Pat Doe', signerHousehold: 4 };
             expect(strip('ExpenseLineSignoff', signoff, view('authenticated'))).toEqual({ id: 1, seat: 'SUBMITTER' });
         });
+
+        it.each(['isFinance', 'isBoardMember'])('shows the reason to the %s view', (role) => {
+            const note = { id: 'e-1', noteInLieuOfReceipt: true, noteInLieuReason: 'paid cash at a yard sale' };
+            expect(strip('Expense', note, view(role))).toEqual(note);
+        });
     });
 
     it('an internal-only view strips who signed, through the line relation too', () => {

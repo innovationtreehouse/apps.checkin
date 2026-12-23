@@ -9,7 +9,8 @@
 import { GET as NIGHTLY } from '@/app/api/cron/nightly/route';
 import { GET as LIFECYCLE } from '@/app/api/cron/lifecycle-reconcile/route';
 import { POST as OPEN_RENEWALS } from '@/app/api/settings/membership/bulk-open-renewals/route';
-import { POST as CLOSE_REVIEW } from '@/app/api/membership-ops/applications/archive/route';
+import { POST as CLOSE_APPLICATION } from '@/app/api/membership-ops/applications/archive/route';
+import { GET as APPLICATIONS } from '@/app/api/membership-ops/applications/route';
 import { ToolLevel } from '@/generated/prisma/client';
 import { openPersonBgForNewMember } from '@/lib/membership/personBgTriggers';
 import { membershipYearCycle } from '@/lib/membership/renewal';
@@ -49,6 +50,8 @@ describe('scheduled jobs leave standing records alone', () => {
     let dueMembershipId: number;
     let uncheckedIds: number[];
     let openReviewId: number;
+    let unfinishedMembershipId: number;
+    let unfinishedRenewalId: number, boardClosedRenewalId: number;
     let nightly: { success: boolean; facilityClose: { checkedOutCount: number } };
     let lifecycle: { success: boolean; scanned: number };
 
@@ -66,6 +69,25 @@ describe('scheduled jobs leave standing records alone', () => {
             where: { id },
             select: { status: true, createdAt: true, stageEnteredAt: true, archivedAt: true, bgClearedAt: true, blockedAt: true },
         });
+
+    const statusOf = async (id: number) =>
+        (await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id }, select: { status: true } })).status;
+
+    /** A renewal the household never finished, for the year before the one coming. */
+    async function unfinishedRenewal(label: string) {
+        const { householdId, membershipId } = await household(label);
+        await person(label, householdId, { isDeclaredAdult: true, isHouseholdLead: true });
+        const renewal = await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: membershipId, kind: 'RENEWAL', membershipYear: comingYear - 1, ...applicationTracks('RENEWAL', 'PENDING_RENEWAL'), createdAt: LONG_AGO, stageEnteredAt: LONG_AGO },
+        });
+        return { membershipId, renewalId: renewal.id };
+    }
+
+    const listedApplications = async (): Promise<number[]> => {
+        const res = await APPLICATIONS(new Request('http://localhost:4000/api/membership-ops/applications') as never);
+        expect(res.status).toBe(200);
+        return ((await res.json()) as { processes: { id: number }[] }).processes.map((p) => p.id);
+    };
 
     const openedSince = (kind: 'RENEWAL' | 'PERSON_BG') =>
         prisma.orgMembershipProcess.findMany({ where: { kind, id: { gt: maxProcessId } }, select: { subjectPersonId: true, orgMembershipId: true, status: true } });
@@ -142,6 +164,9 @@ describe('scheduled jobs leave standing records alone', () => {
         });
         for (const personId of uncheckedIds) await fixtureClient.programParticipant.create({ data: { programId: program.id, personId } });
 
+        ({ membershipId: unfinishedMembershipId, renewalId: unfinishedRenewalId } = await unfinishedRenewal('unfinished'));
+        boardClosedRenewalId = (await unfinishedRenewal('board-closed')).renewalId;
+
         const reviewed = await household('reviewed');
         const subject = await person('reviewed', reviewed.householdId, { isDeclaredAdult: true, isHouseholdLead: true });
         openReviewId = (await fixtureClient.orgMembershipProcess.create({
@@ -205,8 +230,19 @@ describe('scheduled jobs leave standing records alone', () => {
             status: 'PENDING_BG_REVIEW', createdAt: LONG_AGO, stageEnteredAt: LONG_AGO, archivedAt: null, bgClearedAt: null, blockedAt: null,
         });
 
-        expect((await CLOSE_REVIEW(post({ processId: openReviewId }))).status).toBe(200);
+        expect((await CLOSE_APPLICATION(post({ processId: openReviewId }))).status).toBe(200);
         expect((await reviewState(openReviewId)).status).toBe('ARCHIVED');
+    });
+
+    it('a renewal the household never finished stays open and listed until the Board closes it', async () => {
+        for (const id of [unfinishedRenewalId, boardClosedRenewalId]) expect(await statusOf(id)).toBe('PENDING_RENEWAL');
+        expect(await listedApplications()).toEqual(expect.arrayContaining([unfinishedRenewalId, boardClosedRenewalId]));
+
+        expect((await CLOSE_APPLICATION(post({ processId: boardClosedRenewalId }))).status).toBe(200);
+        expect(await statusOf(boardClosedRenewalId)).toBe('ARCHIVED');
+        const listed = await listedApplications();
+        expect(listed).toContain(unfinishedRenewalId);
+        expect(listed).not.toContain(boardClosedRenewalId);
     });
 
     it('no renewal opens inside the renewal window until someone presses "Open renewals"', async () => {
@@ -214,5 +250,9 @@ describe('scheduled jobs leave standing records alone', () => {
 
         expect((await OPEN_RENEWALS(post())).status).toBe(200);
         expect(await openedSince('RENEWAL')).toContainEqual({ orgMembershipId: dueMembershipId, subjectPersonId: null, status: 'PENDING_RENEWAL' });
+
+        // Opening the next year's renewals is what closes one the household never finished.
+        expect(await statusOf(unfinishedRenewalId)).toBe('ARCHIVED');
+        expect(await openedSince('RENEWAL')).toContainEqual({ orgMembershipId: unfinishedMembershipId, subjectPersonId: null, status: 'PENDING_RENEWAL' });
     });
 });

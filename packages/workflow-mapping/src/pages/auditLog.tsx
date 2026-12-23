@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Alert, Anchor, Code, Group, Select, Table, Text, Title } from "@mantine/core";
+import { useOrgTimeFormat } from "@checkin/component-ui";
 import { api, useLoad } from "../components/api";
 import { auditEventLabel } from "../db/schema";
 
@@ -75,6 +76,7 @@ function useLineLabels(rows: AuditRow[] | null): Map<number, ReceiptLineLabels> 
 
 /** /inventory/receiving/audit-log — every receipt transition and line decision, newest first. */
 export default function AuditLogPage() {
+  const { formatDateTime } = useOrgTimeFormat();
   const [limit, setLimit] = useState("100");
   const log = useLoad<AuditRow[]>(`/audit-log?limit=${limit}`, { keepPrevious: true });
   const lines = useLineLabels(log.data);
@@ -116,7 +118,7 @@ export default function AuditLogPage() {
             <Table.Tbody>
               {log.data.map((e) => (
                 <Table.Tr key={e.id}>
-                  <Table.Td>{new Date(e.createdAt).toLocaleString()}</Table.Td>
+                  <Table.Td>{formatDateTime(e.createdAt)}</Table.Td>
                   <Table.Td>{e.actorUsername ?? "system"}</Table.Td>
                   <Table.Td>{auditEventLabel(e.eventType)}</Table.Td>
                   <Table.Td>

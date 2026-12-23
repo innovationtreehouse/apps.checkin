@@ -1,8 +1,5 @@
 import { deleteContact, EmergencyContactError } from "@/lib/emergencyContacts/service";
 import type { DbClient } from "@/lib/db-client";
-import { rosterChanged } from "@/lib/rosterChanged";
-
-jest.mock("@/lib/rosterChanged", () => ({ rosterChanged: jest.fn() }));
 
 type Row = { id: number; name: string; phone: string; conflictParticipantId: number | null };
 
@@ -30,28 +27,23 @@ function fakeDb(rows: Row[]) {
 const valid = (id: number): Row => ({ id, name: `C${id}`, phone: "555-555-2000", conflictParticipantId: null });
 
 describe("deleteContact guard", () => {
-    beforeEach(() => jest.mocked(rosterChanged).mockClear());
-
     it("locks the household, then reads, then deletes, in one transaction", async () => {
         const { db, tx, calls } = fakeDb([valid(1), valid(2)]);
         await deleteContact(db, 7, 1);
         expect(calls).toEqual(["lock", "read", "delete"]);
         expect(tx.emergencyContact.delete).toHaveBeenCalledWith({ where: { id: 1 } });
-        expect(rosterChanged).toHaveBeenCalledTimes(1);
     });
 
     it("refuses to delete the last valid contact", async () => {
         const { db, tx } = fakeDb([valid(1), { ...valid(2), conflictParticipantId: 9 }, { ...valid(3), phone: "" }]);
         await expect(deleteContact(db, 7, 1)).rejects.toMatchObject({ code: "last_valid" });
         expect(tx.emergencyContact.delete).not.toHaveBeenCalled();
-        expect(rosterChanged).not.toHaveBeenCalled();
     });
 
     it("deletes an invalid contact even when it leaves no valid one", async () => {
         const { db, tx } = fakeDb([{ ...valid(1), name: "" }]);
         await deleteContact(db, 7, 1);
         expect(tx.emergencyContact.delete).toHaveBeenCalled();
-        expect(rosterChanged).toHaveBeenCalledTimes(1);
     });
 
     it("throws not_found for a contact outside the household", async () => {

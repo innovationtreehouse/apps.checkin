@@ -86,7 +86,7 @@ describe("visit windows", () => {
             });
         });
 
-        it.each(["not-a-date", "2026-02-31"])("refuses %s with a 400 and reads no visits", async (date) => {
+        it.each(["not-a-date", "2026-02-31", "2026-12-15T12:00:00.000Z"])("refuses %s with a 400 and reads no visits", async (date) => {
             const res = await route(new Request(`http://localhost/api/visits?date=${date}`));
             expect(res.status).toBe(400);
             expect(await res.json()).toEqual({ error: "Invalid date" });

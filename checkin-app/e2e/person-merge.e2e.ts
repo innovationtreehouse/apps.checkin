@@ -38,12 +38,17 @@ async function membership(page: Page): Promise<void> {
   await expect(heading(page, "Treehouse Membership")).toBeVisible();
 }
 
-/** A family whose lead two reviewers cleared, so the lead holds a valid check; returns its email. */
+/**
+ * A family whose lead two reviewers cleared, so the lead holds a valid check; returns its email.
+ * Its application is closed, since a merge may not empty a household whose application is open.
+ */
 async function clearedFamily(): Promise<string> {
   const email = await settledFamily();
   const processId = await applicationAtPayment(email);
   await review(BOARD, processId, email);
   await review(REVIEWER, processId, email);
+  const closed = await send(await loginAs(BOARD), "POST", "/api/membership-ops/applications/archive", { processId });
+  if (closed.status !== 200) throw new Error(`close application: ${closed.status}`);
   return email;
 }
 

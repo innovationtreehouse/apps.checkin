@@ -27,7 +27,8 @@ import { CapitalReviewSchema, SetDepreciationCycleSchema } from "../services/cap
 import { linkReimburseeVendor, reimburseeVendorFor, vendorOptions } from "../services/reimburseeVendorService";
 import { recordBoardAuthorization, reimburseeOptions, reimburseesNamed, setReimbursee, signLine, signLines, signoffStatusFor } from "../services/signoffService";
 import { setTestData } from "../services/testDataService";
-import { allExpensesAwaitingMyApproval } from "../services/badgeCounts";
+import { OPEN_EXCEPTION_WHERE, allExpensesAwaitingMyApproval } from "../services/badgeCounts";
+import { earlierNotes } from "../services/earlierNotes";
 import { EXPENSE_LIST_VIEWS, expenseViewsFor, type ExpenseListView, type ExpenseViewer } from "../nav";
 import { OPEN_REVIEWS_WHERE, expenseReasons } from "../services/reasonService";
 import { approveTax } from "../services/taxApprovalService";
@@ -68,7 +69,7 @@ function viewWhere(view: StateView, scope: ViewerScope): Prisma.ExpenseWhereInpu
         ? { stage: "owner_approval", approvals: { none: { status: LineItemOwnerApprovalStatus.exception_raised } } }
         : { stage: "owner_approval", approvals: { some: { status: { in: [...APPROVABLE_STATUSES] }, ...scopedApprovals(scope) } } };
     case "owner_exception":
-      return { approvals: { some: { status: LineItemOwnerApprovalStatus.exception_raised } } };
+      return OPEN_EXCEPTION_WHERE;
     default:
       return { stage: view };
   }
@@ -167,6 +168,7 @@ export const detail: ExpenseRouteHandler = async ({ params, principal }) => {
     ExpenseQueueReason: scope.all ? await expenseReasons(principal, params.id) : [],
     ExpenseWaitingOn: sent ? await waitingOnLabels([sent]) : [],
     ExpenseOutcomeNoticeView: scope.all ? await stuckNoticeReason(params.id) : null,
+    ...(scope.all && stored?.noteInLieuOfReceipt ? { ExpenseEarlierNotes: await earlierNotes(stored) } : {}),
     // `internal` tier: the stripper keeps it for a bucket approver, so only scope.all is sent it.
     ExpenseExpectedQbEntry: scope.all && stored ? expectedEntryOf(stored, stored.lineItems) : null,
   };

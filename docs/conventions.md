@@ -203,11 +203,23 @@ are already gone.
   the organisation's day and zone from its host. To recount, run
   `TIME_BASELINE=off npx eslint -f json checkin-app/src packages | node scripts/time-baseline.mjs`.
 
-Nothing in the type system separates the two: both are a date object in the code,
-and in a UTC test environment both are right. The failure appears later as a
-birthday rendered a day early, an age gate that turns someone away on the morning
-they qualify, or a second record for a person because a lookup by exact date
-missed a row stored at a different time of day.
+- **The types say which.** `lib/time.ts` types a moment as `Instant` and a day as
+  `CalendarDay`. Both are still a `Date`, so Prisma and JSON take them unchanged.
+  The moment helpers (`formatDate`, `formatTime`, `formatDateTime`,
+  `calendarDayIn`) refuse a `CalendarDay`; the day helpers (`formatDateOnly`,
+  `calculateAge`, `isYouth`'s `today`) refuse an `Instant`; `dayStartIn`, `isoDay`
+  and `addDays` take only a `CalendarDay`. `orgToday()`, `calendarDayIn()`,
+  `calendarDay()` and `parseDay()` give days; `dayStartIn()` and `dayFilterBound()`
+  give moments. A value read from the database is a plain `Date`, which passes
+  wherever a specific kind isn't required.
+
+- **A day in a query string is read with `parseDay()`**, which refuses a value that
+  carries a time. `parseDateOnly()` lets a time through.
+
+In a UTC test environment a mixed-up day and moment are both right. The failure
+appears later as a birthday rendered a day early, an age gate that turns someone
+away on the morning they qualify, or a second record for a person because a lookup
+by exact date missed a row stored at a different time of day.
 
 ---
 

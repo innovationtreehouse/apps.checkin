@@ -41,7 +41,7 @@ const show = (ui: ReactNode) => render(<MantineProvider>{ui}</MantineProvider>);
 describe("QuickBooksListsRefresh", () => {
   it("shows when the older of the two lists was copied", async () => {
     show(<QuickBooksListsRefresh />);
-    const older = new Date("2026-11-13T06:00:00.000Z").toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+    const older = new Date("2026-11-13T06:00:00.000Z").toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
     expect(await screen.findByText(`QuickBooks lists as of ${older}`)).toBeTruthy();
   });
 

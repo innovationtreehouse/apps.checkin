@@ -30,7 +30,6 @@ jest.mock('@/lib/membership/selfGrantGuard', () => ({
     refuseSelfGrant: jest.fn().mockResolvedValue(false),
     SELF_GRANT_REFUSAL_MESSAGE: 'self grant refused',
 }));
-jest.mock('@/lib/getKioskCertifications', () => ({ invalidateKioskCertificationsCache: jest.fn() }));
 jest.mock('@/lib/changeNotices', () => ({ enqueueCertifierChange: jest.fn().mockResolvedValue(31) }));
 jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/logger', () => ({ logBackendError: jest.fn() }));

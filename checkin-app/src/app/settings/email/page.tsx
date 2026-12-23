@@ -334,7 +334,7 @@ export default function EmailSettingsPage() {
             />
             <TextInput
               label="Organization name"
-              description={`The name donors see in the thank-you letter for a gift of goods. Blank = ${registryName ? `"${registryName}"` : "the organization's registered name in this app"}.`}
+              description={`The name donors see in the thank-you letter for a gift of goods, and buyers see on program items in the store. Store items change on the next daily run. Blank = ${registryName ? `"${registryName}"` : "the organization's registered name in this app"}.`}
               placeholder={registryName}
               maxLength={DONOR_LETTER_ORG_NAME_MAX_LEN}
               w={440}

@@ -2,6 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Alert, Anchor, Badge, Button, Group, Paper, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { useOrgTimeFormat } from "@checkin/component-ui";
 import { BASE, receiptStateLabel } from "./api";
 import { formatCents } from "@checkin/money";
 import ReceiptFile from "./ReceiptFile";
@@ -62,7 +63,7 @@ function FileView({ title, receipt, turn }: { title: string; receipt: CompareRec
 
 const TERMINAL = new Set(["receipt_finalized", "discarded", "rejected"]);
 
-type Row = { label: string; value: (r: CompareReceipt) => string | null | undefined };
+type Row = { label: string; value: (r: CompareReceipt, formatDateTime: (at: string) => string) => string | null | undefined };
 
 const recordedAs = (r: CompareReceipt) => (r.isInKind ? "Gift of goods" : r.needsReimbursement ? "For reimbursement" : "Purchase");
 
@@ -77,7 +78,7 @@ const ROWS: Row[] = [
   { label: "Discount", value: (r) => formatCents(r.discountCents) },
   { label: "Total", value: (r) => `${formatCents(r.receiptTotalCents)}${r.currency && r.currency !== "USD" ? ` ${r.currency}` : ""}` },
   { label: "File type", value: (r) => r.mimeType },
-  { label: "Uploaded", value: (r) => new Date(r.uploadedAt).toLocaleString() },
+  { label: "Uploaded", value: (r, formatDateTime) => formatDateTime(r.uploadedAt) },
 ];
 
 /** Rows that describe a receipt without being a reason it matched. */
@@ -190,6 +191,7 @@ interface Props {
  * it, sits with its other actions.
  */
 export default function DuplicateCompare({ receipt, group, loaded, loadErrors, onRetry, fresh, hrefOf, isFinance, own, paysViewer, onNotThisOne, onUndo, onDifferentPurchases, onKeepThisOne, onRejectMatch, onRejectAsCopy, turn }: Props) {
+  const { formatDateTime } = useOrgTimeFormat();
   const others = group.members.filter((m) => m.id !== receipt.id);
   const viewed = group.members.find((m) => m.id === receipt.id);
   const titleOf = (m: DuplicateMember) => `match ${others.indexOf(m) + 1}`;
@@ -274,14 +276,14 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
                 })}
               </Table.Tr>
               {ROWS.map((row) => {
-                const mine = row.value(receipt);
+                const mine = row.value(receipt, formatDateTime);
                 return (
                   <Table.Tr key={row.label}>
                     <Table.Td>{row.label}</Table.Td>
                     <Table.Td>{mine || "—"}</Table.Td>
                     {others.map((m) => {
                       const o = loaded.get(m.id);
-                      const theirs = o ? row.value(o) : null;
+                      const theirs = o ? row.value(o, formatDateTime) : null;
                       const matched = !NEVER_MATCHED.has(row.label) && same(mine, theirs);
                       return (
                         <Table.Td key={m.id} bg={matched ? "var(--mantine-color-blue-light)" : undefined}>

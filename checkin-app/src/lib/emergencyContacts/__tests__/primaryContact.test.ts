@@ -9,7 +9,6 @@ import type { EmergencyContact } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import { saveBoardContact, upsertPrimaryContact } from "@/lib/emergencyContacts/service";
 
-jest.mock("@/lib/rosterChanged", () => ({ rosterChanged: jest.fn() }));
 
 const MEMBER = { id: 4, name: "Aunt May", phone: null, email: "may@example.com" };
 

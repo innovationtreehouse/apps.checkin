@@ -34,8 +34,8 @@
  *      `prisma`, `db`, `tx`, or any name typed DbClient/TxClient. Known limits:
  *      lib→lib imports and re-exports are not followed; an edge read made
  *      directly (not through a lib import) in a route-local helper is missed;
- *      and the reference walk over-approximates (a GET that only calls
- *      invalidateAttendanceCache reaches computeFullAttendance → Visit).
+ *      and the reference walk over-approximates (it follows a reference even
+ *      where the handler's own path never runs it).
  */
 import * as fs from 'fs';
 import * as path from 'path';

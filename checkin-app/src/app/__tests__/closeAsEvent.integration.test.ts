@@ -11,7 +11,7 @@ import { POST } from '@/app/api/scan/route';
 import prisma from '@/lib/prisma';
 import { authenticateRequest } from '@/lib/auth';
 import { correctCloseTime, executePendingCloses } from '@/lib/attendance/close';
-import { getFullAttendance, invalidateAttendanceCache } from '@/lib/getFullAttendance';
+import { getFullAttendance } from '@/lib/getFullAttendance';
 import type { Person, Visit } from '@/generated/prisma/client';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows } from '@/lib/dev/fixtureRoles';
@@ -328,7 +328,6 @@ describe('close as one recorded event (real DB)', () => {
         await executePendingCloses();
 
         await scan({ participantId: k2.id, clientEventId: `${TAG}-nfo-in`, scannedAt: inAt.toISOString(), replay: true, intent: 'IN' });
-        invalidateAttendanceCache();
         const after = await getFullAttendance();
         expect(after.attendance.map(v => v.participant.id)).toContain(k2.id);
         expect(after.safety.facilityOpen).toBe(false);
@@ -343,7 +342,6 @@ describe('close as one recorded event (real DB)', () => {
         await prisma.facilityClose.create({ data: { closedAt: at(30_000), closedById: k.id, via: 'KIOSK', executedAt: null } });
         await executePendingCloses();
         await scan({ participantId: k2.id, intent: 'IN' });
-        invalidateAttendanceCache();
         expect((await getFullAttendance()).safety.facilityOpen).toBe(true);
     });
 

@@ -17,8 +17,9 @@ Workflow-mapping reads it when it pushes, and nothing else chooses the route.
 A signed note standing in for a lost receipt travels the same path. The optional
 `noteInLieuReason` on `CompletedReceipt` is what marks it: workflow-mapping passes it on unread, and
 expense intake stores it with `noteInLieuOfReceipt` set. A database `CHECK` keeps the flag true
-exactly when there is a reason. An ordinary receipt carries no reason. Receipt sends none yet, so
-no expense is flagged today.
+exactly when there is a reason. The flag decides when the expense waits for the Board
+(`EXPENSE_QB.md`, "Waiting for the Board's decision"). An ordinary receipt carries no reason.
+Receipt sends it once the purchaser has signed the note (`RECEIPT.md`, "Signed notes").
 
 ```mermaid
 flowchart TD
@@ -66,7 +67,9 @@ already in QuickBooks travels the same path with `backfill` set, and expense end
 Boot order and the binding itself are in `checkin-app/src/instrumentation.ts`, which only binds and
 touches no database. Reads also run backwards along this path: `lib/receipt/configure.ts` imports
 expense, workflow-mapping and bulk-donation to show the uploader what became of the purchase
-(`purchaseOutcomes`), the reimbursement's status, and its confirmations. The
+(`purchaseOutcomes`), the reimbursement's status, and its confirmations. An expense finance skipped
+reads "Complete" there only when it was booked by hand; any other skip reads "Closed by finance, not
+posted", without finance's reason. The
 injection seam is described in [COMPONENT_ARCHITECTURE.md](COMPONENT_ARCHITECTURE.md).
 
 ## Where to look when

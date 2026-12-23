@@ -1,12 +1,8 @@
-import prisma from "@/lib/prisma";
-import type { EmergencyContact, Prisma } from "@/generated/prisma/client";
+import type { EmergencyContact } from "@/generated/prisma/client";
 import { identityKeys, sameIdentity, identityMatchReason, cleanEmail, normalizeName, normalizePhone, isValidEmail, EMAIL_ERROR } from "./identity";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { type DbClient, withTx } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { rosterChanged } from "@/lib/rosterChanged";
-import { openProcess } from "@/lib/membership/lifecycle";
-import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { householdHasValidContact, isValidContact, VALID_CONTACT_WHERE } from "./valid";
 
 /**
@@ -127,7 +123,7 @@ export async function assertExternal(db: Db, householdId: number, input: Contact
 }
 
 export async function createContact(client: Db, householdId: number, input: ContactInput): Promise<EmergencyContact> {
-    const result = await withTx(client, async (db) => {
+    return withTx(client, async (db) => {
         await lockLiveHouseholds(db, [householdId]);
         requireComplete(input);
         await assertExternal(db, householdId, input);
@@ -146,13 +142,10 @@ export async function createContact(client: Db, householdId: number, input: Cont
         });
         return created;
     });
-    // The privileged attendance roster carries contacts.
-    rosterChanged();
-    return result;
 }
 
 export async function updateContact(client: Db, householdId: number, contactId: number, input: ContactInput): Promise<EmergencyContact> {
-    const result = await withTx(client, async (db) => {
+    return withTx(client, async (db) => {
         await lockLiveHouseholds(db, [householdId]);
         requireComplete(input);
         const existing = await db.emergencyContact.findFirst({ where: { id: contactId, householdId } });
@@ -176,9 +169,6 @@ export async function updateContact(client: Db, householdId: number, contactId: 
         });
         return updated;
     });
-    // The privileged attendance roster carries contacts.
-    rosterChanged();
-    return result;
 }
 
 /**
@@ -201,7 +191,6 @@ export async function deleteContact(db: Db, householdId: number, contactId: numb
         }
         await tx.emergencyContact.delete({ where: { id: contactId } });
     });
-    rosterChanged();
 }
 
 /**
@@ -222,7 +211,7 @@ export async function deleteContact(db: Db, householdId: number, contactId: numb
  * person: see {@link writeOver}.
  */
 export async function upsertPrimaryContact(client: Db, householdId: number, fields: PrimaryFields): Promise<EmergencyContact | null> {
-    const result = await withTx(client, async (db) => {
+    return withTx(client, async (db) => {
         await lockLiveHouseholds(db, [householdId]);
         const primary = await db.emergencyContact.findFirst({
             where: { householdId },
@@ -230,9 +219,6 @@ export async function upsertPrimaryContact(client: Db, householdId: number, fiel
         });
         return writeOver(db, householdId, primary, fields);
     });
-    // The privileged attendance roster carries contacts.
-    rosterChanged();
-    return result;
 }
 
 /**
@@ -248,7 +234,7 @@ export async function saveBoardContact(
     householdId: number,
     fields: PrimaryFields,
 ): Promise<{ before: EmergencyContact | null; saved: EmergencyContact | null } | null> {
-    const result = await withTx(client, async (db) => {
+    return withTx(client, async (db) => {
         await lockLiveHouseholds(db, [householdId]);
         const contacts = await listContacts(db, householdId);
         const shown = contacts.find(isValidContact);
@@ -262,9 +248,6 @@ export async function saveBoardContact(
         const before = shown ?? contacts[0] ?? null;
         return { before, saved: await writeOver(db, householdId, before, { name, phone, email }) };
     });
-    // The privileged attendance roster carries contacts.
-    rosterChanged();
-    return result;
 }
 
 type PrimaryFields = { name?: string | null; phone?: string | null; email?: string | null };
@@ -364,9 +347,6 @@ export async function reconcileHouseholdConflicts(db: Db, householdId: number): 
             await db.emergencyContact.update({ where: { id: ec.id }, data: { conflictParticipantId: match.id, conflictedAt: new Date() } });
         }
     }
-    // Inside a caller's transaction this runs pre-commit; those callers
-    // invalidate again after commit.
-    rosterChanged();
     return freshlyFlagged;
 }
 
@@ -388,36 +368,4 @@ export async function reconcileAndWarn(db: Db, householdId: number): Promise<Eme
             ? "An emergency contact is now also a household member and was marked invalid. Please review your emergency contacts."
             : "Your emergency contact is now a household member, so your household has no valid emergency contact. Please add one.",
     };
-}
-
-/**
- * Households that must have a valid emergency contact: an ACTIVE membership, a
- * submitted application still open, or someone holding a place in an unfinished
- * program, member or not. Never a denied or an archived household.
- */
-const NEEDS_CONTACT_WHERE: Prisma.HouseholdWhereInput = {
-    archivedAt: null,
-    NOT: { orgMembership: { is: { status: "DENIED" } } },
-    OR: [
-        { orgMembership: { is: { status: "ACTIVE" } } },
-        { orgMembership: { is: { processes: { some: { ...openProcess.where, submittedAt: { not: null } } } } } },
-        { householdMembers: { some: { programParticipants: { some: { program: { phase: { not: "FINISHED" } }, ...ENROLLED_PARTICIPANT } } } } },
-    ],
-};
-
-/**
- * The predicate behind the notification count, the menu count and the Membership
- * Audit list: households in {@link NEEDS_CONTACT_WHERE} with zero valid emergency
- * contacts. Returns the household ids so callers can either count or hydrate them.
- */
-export async function findHouseholdsMissingValidContact(db: Db = prisma): Promise<number[]> {
-    const households = await db.household.findMany({
-        where: { ...NEEDS_CONTACT_WHERE, emergencyContacts: { none: VALID_CONTACT_WHERE } },
-        select: { id: true },
-    });
-    return households.map((h) => h.id);
-}
-
-export async function countHouseholdsMissingValidContact(db: Db = prisma): Promise<number> {
-    return (await findHouseholdsMissingValidContact(db)).length;
 }

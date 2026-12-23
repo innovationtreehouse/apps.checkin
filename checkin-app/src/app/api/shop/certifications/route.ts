@@ -14,7 +14,6 @@ import { orgToday } from "@/lib/appSettings";
 import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positionCheck";
 import { LAST_CERTIFIER_CODE } from "@/lib/shop/lastCertifierCode";
 import { assertMayTakePosition } from "@/lib/person/positionEligibility";
-import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
@@ -283,7 +282,6 @@ export const POST = withAuth({}, async (req, auth) => {
         }
         const upsertedCert = outcome.cert;
 
-        invalidateKioskCertificationsCache();
         await emailAfterAssignment(outcome.checkAcknowledgementId === null ? [] : [outcome.checkAcknowledgementId], currentUserId);
         await deliverOutbox(outcome.emails);
         return NextResponse.json({ success: true, certification: upsertedCert });

@@ -117,6 +117,23 @@ describe('General Attendance API Integration Tests', () => {
     });
 
     describe('GET /api/attendance', () => {
+        it('shows a change made to a present person directly in the database on the next read', async () => {
+            (verifyKiosk.getKioskPublicKeys as jest.Mock).mockReturnValue([Buffer.from('mock-public-key')]);
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
+            const row = async () => {
+                const res = await GET(new Request('http://localhost:4000/api/attendance') as unknown as import("next/server").NextRequest) as Response;
+                const { attendance } = await res.json() as { attendance: { participant: { id: number; name: string } }[] };
+                return attendance.find((v) => v.participant.id === commonId)?.participant.name;
+            };
+            expect(await row()).toBe('Common');
+            try {
+                await prisma.person.update({ where: { id: commonId }, data: { name: 'Renamed' } });
+                expect(await row()).toBe('Renamed');
+            } finally {
+                await prisma.person.update({ where: { id: commonId }, data: { name: 'Common' } });
+            }
+        });
+
         it('should return 401 Unauthorized without session or Kiosk Signature when Kiosk checking is strict', async () => {
              (getServerSession as jest.Mock).mockResolvedValue(null);
              

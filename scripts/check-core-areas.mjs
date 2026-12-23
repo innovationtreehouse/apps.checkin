@@ -20,7 +20,7 @@ const RULES = [
   [/^lib\/(person\/merge\/|household\/(archiveAction|joinQuestion)\.ts$|outreach\/)/, 'core-flows'],
   [/^lib\/shop\//, 'shop'],
 
-  [/^lib\/(shopify\/(client|products|accessScopes|accountIds|productSlug)\.ts$|shopifyRead\/|shopifyWebhookReceipt\.ts$)/, 'store'],
+  [/^lib\/(shopify\/(client|products|placeNotice|accessScopes|accountIds|productSlug)\.ts$|shopifyRead\/|shopifyWebhookReceipt\.ts$)/, 'store'],
   [/^lib\/finance\/reconcile\/(exceptions|liveOrder|orderStatus|reasons)\.ts$/, 'payment-ledger'],
   [/^lib\/finance\/(reconcile\/|matchAudit\.ts$|paymentPlanHistory)/, 'payments'],
   [/^lib\/(programs?\/|shopify\/(stock|discounts)\.ts$|programAnnounce\.ts$|programCheckout\.ts$|scholarship)/, 'programs'],
@@ -33,7 +33,7 @@ const RULES = [
   [/^lib\/(person\/|household\/|emergencyContacts\/|intake\/|(conflictOfInterest|peopleSearch|address|roles|roleChecks|orgAccount)\.ts$)/, 'people'],
 
   [/^generated\/prisma\//, 'core'],
-  [/^lib\/(lifecycle\/|visit\/filters\.ts$|prisma|db-client|auroraResume|auditActor|auditPayload|lockOrder|appSettings|logger|config\.ts$|time\.ts$|timePeriods|programYear|programAge|phone|lifecycleDriftClasses|invalidatableCache|rosterChanged|staleCache|specTrace|signatureCompare|searchId|corrections|healthCheck|api-response)/, 'core'],
+  [/^lib\/(lifecycle\/|visit\/filters\.ts$|prisma|db-client|auroraResume|auditActor|auditPayload|lockOrder|appSettings|logger|config\.ts$|time\.ts$|timePeriods|programYear|programAge|phone|lifecycleDriftClasses|staleCache|specTrace|signatureCompare|searchId|corrections|healthCheck|api-response|organizationName|donorLetterOrgName)/, 'core'],
 ];
 
 const SRC = 'checkin-app/src/';

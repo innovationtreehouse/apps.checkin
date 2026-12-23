@@ -74,7 +74,6 @@ const ROUTES: Route[] = [
   ["PUT", "/api/expense/qb-accounts/0", "finance", {}],
   ["DELETE", "/api/expense/qb-accounts/0", "finance"],
   ["PUT", "/api/expense/ownership-map", "finance", {}],
-  ["POST", "/api/expense/capital-assets/seed", "finance", []],
   ["GET", `${E}/qb-candidates`, "finance"],
   ["POST", `${E}/qb-match`, "finance", {}],
   ["POST", "/api/expense/qb-exclusions", "finance", {}],
@@ -281,10 +280,7 @@ describe("expense — FINANCE journey", () => {
     expect((await send(f, "PUT", R, { personId: reimbursee })).status).toBe(409);
     expect(await reasonsOf(REIMBURSEMENT_EXPENSE)).not.toContain("REIMBURSEE_TO_NAME");
 
-    // Capital seed, then QuickBooks: exclusions record, and candidates answer "not connected" while QuickBooks is off.
-    const seed = await send(f, "POST", "/api/expense/capital-assets/seed", [{ assetNumber: `ITFA${String(stamp).slice(-4)}`, description: "Seed saw" }]);
-    expect(seed.status).toBe(200);
-    expect(seed.json).toMatchObject({ created: 1, errors: 0 });
+    // QuickBooks: exclusions record, and candidates answer "not connected" while QuickBooks is off.
     expect((await send(f, "POST", "/api/expense/qb-exclusions", { qbTxnEntity: "Purchase", qbTxnId: `qb-${stamp}`, reason: "hand-booked" })).status).toBe(200);
     const candidates = await send(f, "GET", `/api/expense/expenses/${HELD_EXPENSE}/qb-candidates`);
     expect(candidates.status).toBe(503);

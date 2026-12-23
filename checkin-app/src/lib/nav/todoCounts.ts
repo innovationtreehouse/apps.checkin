@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
 import type { OrgMembershipProcessStatus, Prisma, TrustedAdultReviewStatus } from "@/generated/prisma/client";
 import type { AuthenticatedUser } from "@/types/auth";
-import { countHouseholdsMissingValidContact } from "@/lib/emergencyContacts/service";
+import { countHouseholdsMissingValidContact } from "@/lib/membership/householdsMissingContact";
 import { canReviewBackgroundChecks, reviewQueueCounts } from "@/lib/membership/review";
 import { awaitingBgReview, openProcess, refundableApplication, SETTLES_ON_SIGNATURE } from "@/lib/membership/lifecycle";
 import { getLeadConflicts } from "@/lib/attendanceConflicts";
@@ -16,8 +16,9 @@ import { programCheckoutBrokenWhere } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { UNCLAIMED_HOUSEHOLD_WHERE } from "@/lib/household/filters";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
-import { STATES } from "@/lib/programs/enrollmentState";
+import { STATES, type ProgramParticipantStatus } from "@/lib/programs/enrollmentState";
 import { seesHouseholdPaymentStatus } from "@/lib/programs/paymentVisibility";
+import { visibleProgramClauses } from "@/lib/programs/visibility";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { expiringApprovals } from "@/lib/trusted-adult/filters";
 import { buildingLink } from "@/lib/kioskSeen";
@@ -70,7 +71,7 @@ export type TodoCounts = {
     // and not yet approved — blocked on finance, so a gray informational count, not a todo.
     member: { household: TodoItem[]; programs: TodoItem[]; programsAwaitingFinance: number };
     // Informational gray badges (not action items): live building occupancy and
-    // how many programs are currently running.
+    // how many of the programs the caller can see are currently running.
     building: number;
     // Of the people currently in the building, how many belong to the caller's
     // household — lets the Attendance badge show "mine" (green) vs "others" (gray).
@@ -153,7 +154,10 @@ export type UpcomingSession = { eventId: number; name: string; startAt: string; 
 export type LedProgram = {
     id: number;
     name: string;
+    /** Every place not withdrawn, as the program's own page counts them; `unpaid` and `reserved` are part of it. */
     totalEnrolled: number;
+    unpaid: number;
+    reserved: number;
     pending: TodoItem[];
     upcoming: UpcomingSession[];
 };
@@ -330,14 +334,14 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
     return { household: householdTodos, programs: programTodos, programsAwaitingFinance };
 }
 
-/** Informational counts, not scoped to the caller beyond their own household's presence. */
+/** Informational counts, not scoped to the caller beyond their own household's presence and the programs they can see. */
 async function buildingCounts(user: AuthenticatedUser): Promise<Pick<TodoCounts, "building" | "buildingHousehold" | "buildingReachable" | "activePrograms" | "releasedLibraries">> {
     const [building, buildingHousehold, activePrograms, releaseSettings] = await Promise.all([
         prisma.visit.count({ where: { departedAt: null, deletedAt: null } }),
         user.householdId
             ? prisma.visit.count({ where: { departedAt: null, deletedAt: null, person: { householdId: user.householdId } } })
             : Promise.resolve(0),
-        prisma.program.count({ where: { phase: "RUNNING" } }),
+        visibleProgramClauses({ id: user.id, seesAll: hasAnyRole(user, SYSADMIN_OR_BOARD) }).then((visible) => prisma.program.count({ where: { AND: [{ phase: "RUNNING" }, ...visible] } })),
         prisma.boardSettings.findUnique({ where: { id: 1 }, select: { releasedLibraries: true } }),
     ]);
     return {
@@ -370,10 +374,10 @@ async function leadCounts(userId: number): Promise<TodoCounts["lead"]> {
             select: { id: true, name: true, programId: true },
             orderBy: { endAt: "asc" },
         }),
-        // "Total Enrolled" = active (not PENDING) participants per program.
+        // Enrolled places per program, split by status.
         prisma.programParticipant.groupBy({
-            by: ["programId"],
-            where: { programId: { in: ledIds }, status: "ACTIVE" },
+            by: ["programId", "status"],
+            where: { programId: { in: ledIds }, ...ENROLLED_PARTICIPANT },
             _count: { personId: true },
         }),
         // All upcoming sessions, ascending; we keep the next 3 per program below.
@@ -404,7 +408,9 @@ async function leadCounts(userId: number): Promise<TodoCounts["lead"]> {
         pendingByProgram.set(e.programId, items);
     }
 
-    const enrolledByProgram = new Map(enrolledCounts.map((g) => [g.programId, g._count.personId]));
+    const placesIn = (programId: number, status?: ProgramParticipantStatus) => enrolledCounts
+        .filter((g) => g.programId === programId && (!status || g.status === status))
+        .reduce((sum, g) => sum + g._count.personId, 0);
 
     // Next 3 future sessions per program (futureEvents is already startAt-asc).
     const upcomingByProgram = new Map<number, { id: number; name: string; startAt: Date }[]>();
@@ -455,7 +461,9 @@ async function leadCounts(userId: number): Promise<TodoCounts["lead"]> {
         programs: ledPrograms.map((p) => ({
             id: p.id,
             name: p.name,
-            totalEnrolled: enrolledByProgram.get(p.id) ?? 0,
+            totalEnrolled: placesIn(p.id),
+            unpaid: placesIn(p.id, "PENDING"),
+            reserved: placesIn(p.id, "RESERVED"),
             pending: pendingByProgram.get(p.id) ?? [],
             upcoming: (upcomingByProgram.get(p.id) ?? []).map((e) => {
                 const t = tallyByEvent.get(e.id) ?? emptyTally();

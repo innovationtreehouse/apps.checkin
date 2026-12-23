@@ -353,6 +353,8 @@ export type ExpenseOutcomeStatus =
   | "with_finance"
   | "line_rejected"
   | "complete"
+  /** Finance closed it without saying it is in QuickBooks by hand. */
+  | "not_posted"
   | "backfill";
 
 /** Receipt callee: each named receipt's expense outcome; a receipt with no expense is left out. */
@@ -387,6 +389,8 @@ export interface ExpenseSettings {
   capitalTotalThresholdCents: number | null;
   capitalLineItemThresholdCents: number | null;
   boardReviewTotalCents: number;
+  /** A reimbursement on a signed note at or over this needs the Board's recorded decision. */
+  noteInLieuLimitCents: number;
   everydayTotalLimitCents: number;
   everydayItemLimitCents: number;
   qbMatchWindowDays: number;

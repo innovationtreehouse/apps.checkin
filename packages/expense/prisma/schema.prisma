@@ -50,7 +50,7 @@ model ExpenseOrgSettings {
   // until the Board's approval is recorded. A single line's total never counts.
   /// @sensitivity:internal
   boardReviewTotalCents        Int    @default(200000) @map("board_review_total_cents")
-  // A note in lieu of a receipt at or over this takes a Board member in the program-approver seat.
+  // A reimbursement on a signed note at or over this is held until the Board's decision is recorded.
   /// @sensitivity:internal
   noteInLieuLimitCents         Int    @default(5000) @map("note_in_lieu_limit_cents")
   // A card charge is Everyday only when its receipt total is under this and no unit price is over the item limit.
@@ -186,7 +186,7 @@ model Expense {
   // still run so the capital register is built.
   /// @sensitivity:internal
   backfill           Boolean   @default(false)
-  // A signed note stands in for the receipt; it changes who fills the program-approver seat.
+  // A signed note stands in for the receipt; some notes are held until the Board's decision is recorded (needsBoardApproval).
   /// @sensitivity:internal
   noteInLieuOfReceipt Boolean  @default(false) @map("note_in_lieu_of_receipt")
   // The note's reason for having no receipt (CompletedReceipt.noteInLieuReason). A CHECK keeps it set exactly when noteInLieuOfReceipt is true.
@@ -789,7 +789,7 @@ enum CapitalAssetStatus {
 }
 
 // The highest asset number ever issued per org. A mint takes the next number and raises it in one
-// transaction, and its row lock serialises concurrent mints; a higher seeded number raises it too.
+// transaction, never below the register's highest number, and its row lock serialises concurrent mints.
 model CapitalAssetSequence {
   /// @sensitivity:internal
   orgId         String @id @map("org_id")
