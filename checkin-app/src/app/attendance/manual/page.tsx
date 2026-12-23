@@ -6,7 +6,6 @@ import { errorMessage, LoadError, showError, showSuccess } from "@checkin/compon
 import { api, useLoad } from "@/lib/api";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { useRequireRole } from "@/hooks/useRequireRole";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { departureError } from "@/lib/visitTimes";
 import { useOrgTime } from "@/components/TimezoneProvider";
 import { AttendanceTabs } from "../AttendanceTabs";
@@ -69,8 +68,6 @@ export default function ManualAttendance() {
       showSuccess("Visit recorded successfully.");
       setArrived("");
       setDeparted("");
-      // Building occupancy badges (attendance nav) count this new visit — refresh them.
-      notifyNavRefresh();
     } catch (err) {
       showError(errorMessage(err));
     } finally {

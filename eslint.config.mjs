@@ -100,18 +100,12 @@ const rawFetchRules = (message) => ({
 const rawFetchExemptions = [
   // Reads the payments and sync status on load; only the sync-run lookup, billed per wake, runs from a button.
   "checkin-app/src/app/finance-ops/payments/page.tsx",
-  // Billed diagnostics behind buttons, plus public GitHub calls outside the app's routes.
+  // Billed diagnostics behind buttons, public GitHub calls outside the app's routes, and a Retry whose refusal body HttpError cannot hold.
   "checkin-app/src/components/admin/SystemHealthPanels.tsx",
   // Its read wakes the database on purpose, on its own schedule.
   "checkin-app/src/components/DbWakeNotice.tsx",
   // It re-checks on every path change, which useLoad's dedupe would skip.
   "checkin-app/src/components/OnboardingGate.tsx",
-  // A nav-wide shared store with its own refresh broadcast.
-  "checkin-app/src/hooks/useTodoCounts.ts",
-  // Its after-save read retries by hand.
-  "checkin-app/src/app/membership/useMembershipPage.ts",
-  // Its mount sends a sync POST when the person returns from signing.
-  "checkin-app/src/app/membership/KeyVolunteerAgreementPanel.tsx",
   // A 409 refusal carries the matching people, which HttpError cannot hold.
   "checkin-app/src/app/membership-ops/volunteer-memberships/page.tsx",
   // The kit's own request function, which api() and useLoad call.

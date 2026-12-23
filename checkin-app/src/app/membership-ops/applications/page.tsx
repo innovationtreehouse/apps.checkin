@@ -6,7 +6,6 @@ import { useDisclosure } from "@mantine/hooks";
 import { errorMessage, HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { useSession } from "next-auth/react";
 import { api, useLoad } from "@/lib/api";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { sharesHousehold } from "@/lib/conflictOfInterest";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useStatusFilter } from "@/components/StatusFilter";
@@ -70,9 +69,8 @@ function ApplicationsBoard() {
   const post = async (processId: number, path: string, body: Record<string, unknown>, done: string) => {
     setBusyId(processId);
     try {
-      await api(path.startsWith("/") ? path : `/api/membership-ops/applications/${path}`, { method: "POST", body: JSON.stringify({ processId, ...body }), invalidate: false });
+      await api(path.startsWith("/") ? path : `/api/membership-ops/applications/${path}`, { method: "POST", body: JSON.stringify({ processId, ...body }) });
       showSuccess(done);
-      notifyNavRefresh();
       await reload();
     } catch (e) {
       // The title names the application, since the message sits away from its row.

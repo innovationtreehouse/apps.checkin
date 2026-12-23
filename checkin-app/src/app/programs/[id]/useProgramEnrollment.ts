@@ -7,7 +7,6 @@ import { errorMessage, HttpError, invalidateLoads, showError, showSuccess } from
 import { api, useLoad } from '@/lib/api';
 import { type AgeFacts, checkProgramAge } from '@/lib/programAge';
 import { ASK_LEAD_FOR_OWN_AGE, mayDeclareAges } from '@/lib/person/adultDob';
-import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { aggregateEnrollOutcomes, buildShopifyCheckoutUrl, findRepeatPayments, type EnrollOutcome, type RepeatPayment } from './enroll';
 import { checkoutVariantId } from '@/lib/programs/variants';
 import { isFreeAtMemberPrice } from '@/lib/programs/freePlace';
@@ -247,7 +246,6 @@ export function useProgramEnrollment(id: string) {
 
       if (anyRequested) {
         showSuccess("Requested! Please check your email for communication from the Scholarship Review Team.");
-        notifyNavRefresh();
       }
       errors.forEach((e) => showError(e));
     } catch (e) {
@@ -396,8 +394,6 @@ export function useProgramEnrollment(id: string) {
 
       const { enrolledIds, owedIds, refused } = aggregateEnrollOutcomes(outcomes);
       const named = refused.map((r) => ({ name: memberName(r.personId), reason: r.error }));
-
-      if (enrolledIds.length > 0) notifyNavRefresh();
 
       // The server decides which places are owed; an active one never goes to checkout.
       const settled = enrolledIds.length - (isPayingOnShopify ? owedIds.length : 0);

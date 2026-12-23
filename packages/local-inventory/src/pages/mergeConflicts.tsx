@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Badge, Button, Group, Table, Text, Title } from "@mantine/core";
 import { formatGtinDisplay } from "../lib/gtin";
 import { methodsFor, type QuantityMethod } from "../lib/mergeConflictMethods";
-import { api, errorMessage, notifyNavCounts, useLoad } from "../components/api";
+import { api, errorMessage, useLoad } from "../components/api";
 import { LoadError, showError, showSuccess, useOrgTimeFormat } from "@checkin/component-ui";
 
 interface ConflictRow {
@@ -57,7 +57,6 @@ export default function MergeConflictsPage() {
     setBusy(id);
     try {
       await api(`/inventory-merge-conflicts/${id}/resolve`, { method: "PUT", body: JSON.stringify({ quantityMethod }) });
-      notifyNavCounts();
       showSuccess("Conflict resolved");
       conflicts.reload();
     } catch (err) {

@@ -9,7 +9,6 @@ import { useSeedForm } from '@/hooks/useSeedForm';
 import { api } from '@/lib/api';
 import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { EntityPicker } from '@/components/admin/EntityPicker';
-import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { membershipYearLabel } from '@/lib/programYear';
 import { fullPriceToShow } from '@/lib/programCheckout';
 import { isFreeProgram } from '@/lib/programs/freePlace';
@@ -182,7 +181,6 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
       const followUps = [saved?.warning, saved?.notice].filter((m): m is string => !!m);
       for (const message of followUps) showWarning(message);
       if (followUps.length === 0) showSuccess("Saved.");
-      notifyNavRefresh();
       setSeededGeneral(generalForm);
       await reload();
     } catch (e) {

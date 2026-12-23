@@ -11,8 +11,7 @@ import { CountBadge } from "@/components/ui/CountBadge";
  * page that resolves it. The nav badges show *how many*; this card shows *what*,
  * so a count never dead-ends. Renders nothing when there is nothing to do.
  *
- * Fed by the same /api/nav/todo-counts source as the nav badges, so it updates
- * live on the nav-counts-mutated event.
+ * Fed by the same /api/nav/todo-counts load as the nav badges, so it updates with them.
  */
 export default function TodoCard() {
     const counts = useTodoCounts(true);

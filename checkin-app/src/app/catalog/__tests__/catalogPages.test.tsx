@@ -1,7 +1,7 @@
 jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => jest.requireActual("@/test-helpers/rtl").authMock());
 
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { pressFromKeyboard, renderWithProviders, setSession, resetRtl, router } from "@/test-helpers/rtl";
 import Categories from "../categories/page";
 import Items from "../items/page";
@@ -49,22 +49,6 @@ describe("catalog pages", () => {
     expect(await screen.findByText("No pending item reference proposals.")).toBeInTheDocument();
     expect(fetched().some((u) => u.includes("/proposals/item-references?"))).toBe(true);
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
-  });
-
-  it("refreshes the nav counts after an item reference proposal is approved", async () => {
-    global.fetch = jest.fn(async (url: string) => new Response(
-      JSON.stringify(url.includes("/proposals/item-references?")
-        ? [{ id: 1, gtin13: "2000000000015", partNumber: "P-1", status: "pending", proposedAt: "2026-11-01T00:00:00Z", orgName: "Org", item: { name: "Saw" } }]
-        : []),
-      { status: 200 },
-    )) as unknown as typeof fetch;
-    const refreshed = jest.fn();
-    window.addEventListener("nav-counts-mutated", refreshed);
-    const { container } = renderWithProviders(<ItemReferenceProposals />);
-    await screen.findByText("P-1");
-    fireEvent.click(container.querySelector("table tbody button")!);
-    await waitFor(() => expect(refreshed).toHaveBeenCalled());
-    window.removeEventListener("nav-counts-mutated", refreshed);
   });
 
   const answer = (routes: Record<string, unknown>) => {
