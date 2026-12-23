@@ -21,8 +21,8 @@ import { PayoutReconciliationStatus } from "../generated/prisma/enums";
 import { depositsIn } from "../lib/qb-deposits";
 import { closedThroughOf, isPostable, ownEntry, postPayout, type OwnEntry } from "../lib/outbox";
 import { BANK_ROLE, DEPOSIT_SOURCE, isBenevity, roleAccounts, rowKey } from "../lib/sources";
-import { ServiceError } from "@checkin/component-kit";
-import { THROTTLED_MESSAGE } from "@checkin/quickbooks";
+import { ServiceError, isServiceError } from "@checkin/component-kit";
+import { QUICKBOOKS_UNSURE, THROTTLED_MESSAGE } from "@checkin/quickbooks";
 
 export interface Actor {
   userId: number;
@@ -30,10 +30,18 @@ export interface Actor {
   correlationId?: string;
 }
 
+/** Finance's skip of a payout, stored as DISMISSED. */
+export interface Dismissal {
+  basis: "booked_by_hand" | "not_to_book";
+  reason: string;
+  /** Finance checked QuickBooks themselves: skip even when the app can't tell whether it booked the payout. */
+  checkedQuickBooks?: boolean;
+}
+
 /** The finance resolutions the resolve route accepts. */
 export type ResolveAction =
   | { action: "match"; depositId: string; reason?: string }
-  | { action: "dismiss"; reason: string }
+  | ({ action: "dismiss" } & Dismissal)
   | { action: "retry" }
   | { action: "book" }
   | { action: "clear_note"; reason: string };
@@ -66,24 +74,25 @@ async function windowDeposits(row: { orgId: string; source: string; payoutDate: 
 /**
  * Before finance matches or dismisses a payout whose create may already have landed, look for
  * the app's own deposit. Found: the payout is linked to it and returned, and finance's action
- * is not applied. Held by another payout, or unclear: refused. Nothing found, or never
- * attempted: null, and the action goes ahead.
+ * is not applied. Unread, held by another payout, or unclear: refused with QUICKBOOKS_UNSURE.
+ * Nothing found, or never attempted: null, and the action goes ahead.
  */
 async function ownEntryFirst(orgId: string, id: number, actor: Actor) {
   const row = await openRow(orgId, id);
   if (isClaimed(row)) throw new ServiceError(409, "The payout is being posted; try again shortly");
   // A drifted payout's attempt is the one that booked the drifted deposit; finance decides it.
   if (!row.qbCreateAttemptedAt || row.kind === RECON_KIND.DRIFT) return null;
+  if (row.status !== PayoutReconciliationStatus.OPEN) throw new ServiceError(409, "Already resolved");
   const { posting } = getIncomeConfig();
-  if (!posting) throw new ServiceError(503, "QuickBooks is not connected");
+  if (!posting) throw new ServiceError(503, "QuickBooks is not connected", QUICKBOOKS_UNSURE);
   let own: OwnEntry;
   try {
     own = await ownEntry(posting.client, orgId, row, row.qbCreateAttemptedAt);
   } catch {
-    throw new ServiceError(503, "QuickBooks could not be read to check for the app's own deposit");
+    throw new ServiceError(503, "QuickBooks could not be read to check for the app's own deposit", QUICKBOOKS_UNSURE);
   }
   if (own.kind === "none") return null;
-  if (own.kind !== "found") throw new ServiceError(409, own.note);
+  if (own.kind !== "found") throw new ServiceError(409, own.note, QUICKBOOKS_UNSURE);
   const d = own.deposit;
   try {
     return await db.$transaction(async (tx) => {
@@ -282,11 +291,21 @@ export const reconciliationService = {
     }
   },
 
-  async dismiss(orgId: string, id: number, reason: string, actor: Actor) {
-    const why = reason.trim();
+  /**
+   * Skips the payout, which is then never posted. Finance's confirmation that they checked QuickBooks
+   * stands in only for a look that couldn't tell: a deposit the look finds is still linked.
+   */
+  async dismiss(orgId: string, id: number, input: Dismissal, actor: Actor) {
+    const why = input.reason.trim();
     if (!why) throw new ServiceError(400, "A reason is required");
-    const linked = await ownEntryFirst(orgId, id, actor);
-    if (linked) return linked;
+    let confirmed = {};
+    try {
+      const linked = await ownEntryFirst(orgId, id, actor);
+      if (linked) return linked;
+    } catch (err) {
+      if (!input.checkedQuickBooks || !isServiceError(err) || err.code !== QUICKBOOKS_UNSURE) throw err;
+      confirmed = { checkedQuickBooks: true, unsureWhy: err.message };
+    }
 
     return db.$transaction(async (tx) => {
       await lockReconciliation(tx, orgId, true);
@@ -308,7 +327,7 @@ export const reconciliationService = {
           resolvedAt: new Date(),
         },
       });
-      await audit(tx, orgId, "reconciliation.dismissed", current, saved, { ...actor, reason: why });
+      await audit(tx, orgId, "reconciliation.dismissed", current, saved, { ...actor, reason: why }, { basis: input.basis, ...confirmed });
       return saved;
     });
   },
@@ -391,7 +410,7 @@ export const reconciliationService = {
       case "match":
         return reconciliationService.matchToDeposit(orgId, id, req.depositId, actor, req.reason);
       case "dismiss":
-        return reconciliationService.dismiss(orgId, id, req.reason, actor);
+        return reconciliationService.dismiss(orgId, id, req, actor);
       case "retry":
         return reconciliationService.retry(orgId, id, actor);
       case "book":

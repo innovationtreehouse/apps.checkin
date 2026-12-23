@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { Pacer, QuickBooksClient, appKeyOf, qbKey, type QboDeposit } from "@checkin/quickbooks";
+import { Pacer, QUICKBOOKS_UNSURE, QuickBooksClient, appKeyOf, qbKey, type QboDeposit } from "@checkin/quickbooks";
 import { ServiceError, type FailureReport } from "@checkin/component-kit";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
@@ -14,7 +14,7 @@ import { itemCategoryService } from "../../services/itemCategoryService";
 import { openBucketIssues } from "../../lib/buckets";
 import type { MirrorBalanceTxn, MirrorOrderLine, MirrorOrderSubtotal, MirrorPayout, OwnerInfo, PayoutMirror } from "../../contract";
 import { clearAll, ORG_A } from "../helpers/fixtures";
-import { stuckItems } from "../../stuckItems";
+import { retryStuckItem, stuckItems } from "../../stuckItems";
 import { depositStatus, expectDeposit, type ExpectedDeposit } from "../../lib/intake";
 import type { BooksMap, BooksMapRole } from "@checkin/quickbooks";
 
@@ -180,6 +180,14 @@ async function droppedForFinance(g: string) {
   expect(row).toMatchObject({ status: "WAITING", qbCreateAttemptedAt: expect.any(Date), qbTransientFailures: 1 });
   await db.payoutReconciliation.update({ where: { id: row.id }, data: { status: "OPEN", kind: "POST_FAILED", reason: "QBO create Deposit failed: socket hang up" } });
 }
+
+/** Answers every created-since read with `status`; every other request reaches the fake company. */
+const failLookups = (status: number) =>
+  vi.mocked(fetch).mockImplementation(async (input, init) =>
+    new URL(String(input)).searchParams.get("query")?.includes("MetaData.CreateTime")
+      ? new Response("{}", { status, headers: { "Retry-After": "0" } })
+      : qbo.handle(input, init),
+  );
 
 beforeEach(async () => {
   await clearAll();
@@ -457,7 +465,7 @@ describeDb("postPayout — claim, lookup and settle", () => {
     qbo.mode = "reject";
     await drain();
     await claimAt(p, new Date());
-    await expect(resolve(p, { action: "dismiss", reason: "dup" })).rejects.toMatchObject({ status: 409 });
+    await expect(resolve(p, { action: "dismiss", basis: "not_to_book", reason: "dup" })).rejects.toMatchObject({ status: 409 });
   });
 
   it("a retry on an attempted payout finds its own deposit by key even after finance re-dated it", async () => {
@@ -536,7 +544,7 @@ describeDb("postPayout — claim, lookup and settle", () => {
       // The post has stalled past its claim when finance dismisses.
       vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 11 * 60_000 });
       try {
-        await resolve(p, { action: "dismiss", reason: "booked by hand" });
+        await resolve(p, { action: "dismiss", basis: "booked_by_hand", reason: "booked by hand" });
       } finally {
         vi.useRealTimers();
       }
@@ -643,7 +651,7 @@ describeDb("postPayout — claim, lookup and settle", () => {
     await drain();
     expect(await rowFor(p)).toMatchObject({ status: "OPEN", kind: "DRIFT", depositId: null });
 
-    expect(await resolve(p, { action: "dismiss", reason: "refund netted by hand" })).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED", depositId: null });
+    expect(await resolve(p, { action: "dismiss", basis: "booked_by_hand", reason: "refund netted by hand" })).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED", depositId: null });
   });
 
   it("finance's dismiss on an attempted payout links the app's own deposit instead", async () => {
@@ -654,7 +662,7 @@ describeDb("postPayout — claim, lookup and settle", () => {
     own.TxnDate = "2026-08-15";
     qbo.mode = "ok";
 
-    const row = await resolve(p, { action: "dismiss", reason: "booked elsewhere" });
+    const row = await resolve(p, { action: "dismiss", basis: "booked_by_hand", reason: "booked elsewhere" });
     expect(row).toMatchObject({ status: "POSTED", origin: "created", depositId: own.Id, resolution: "AUTO", qbNote: expect.stringContaining("not applied") });
     expect(await db.incomeAuditLog.count({ where: { action: "reconciliation.dismissed" } })).toBe(0);
   });
@@ -672,7 +680,7 @@ describeDb("postPayout — claim, lookup and settle", () => {
     await runReconcile(ORG_A, NOW);
     await db.payoutReconciliation.update({ where: { orgId_source_payoutGid: { orgId: ORG_A, source: "shopify", payoutGid: p } }, data: { status: "OPEN", kind: "NO_DEPOSIT" } });
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 400 })));
-    expect(await resolve(p, { action: "dismiss", reason: "refunded" })).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED" });
+    expect(await resolve(p, { action: "dismiss", basis: "not_to_book", reason: "refunded" })).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED" });
   });
 });
 
@@ -724,7 +732,7 @@ describeDb("runIncomeOrphanSweep", () => {
   it("does not note again an entry on a drift finance dismissed", async () => {
     const { g } = await unlinked();
     expect(await runIncomeOrphanSweep(ORG_A, new Date())).toMatchObject({ flagged: 1 });
-    expect(await resolve(g, { action: "dismiss", reason: "booked by hand" })).toMatchObject({ resolution: "DISMISSED", qbNote: null });
+    expect(await resolve(g, { action: "dismiss", basis: "booked_by_hand", reason: "booked by hand" })).toMatchObject({ resolution: "DISMISSED", qbNote: null });
 
     expect(await runIncomeOrphanSweep(ORG_A, new Date())).toMatchObject({ flagged: 0 });
     expect((await rowFor(g)).qbNote).toBeNull();
@@ -1091,7 +1099,7 @@ describeDb("postPayout — a deposit finance voided", () => {
     const live = secondKeyedEntry(first);
     voidEntry(first);
 
-    expect(await resolve(g, { action: "dismiss", reason: "booked elsewhere" })).toMatchObject({ status: "POSTED", origin: "created", depositId: live.Id });
+    expect(await resolve(g, { action: "dismiss", basis: "booked_by_hand", reason: "booked elsewhere" })).toMatchObject({ status: "POSTED", origin: "created", depositId: live.Id });
     expect(qbo.posts).toHaveLength(1);
   });
 
@@ -1099,14 +1107,14 @@ describeDb("postPayout — a deposit finance voided", () => {
     const { g, first } = await landed();
     secondKeyedEntry(first);
 
-    await expect(resolve(g, { action: "dismiss", reason: "booked elsewhere" })).rejects.toMatchObject({ status: 409 });
+    await expect(resolve(g, { action: "dismiss", basis: "booked_by_hand", reason: "booked elsewhere" })).rejects.toMatchObject({ status: 409 });
   });
 
   it("finance's dismiss applies when the payout's only keyed deposit was voided", async () => {
     const { g, first } = await landed();
     voidEntry(first);
 
-    expect(await resolve(g, { action: "dismiss", reason: "booked elsewhere" })).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED", depositId: null });
+    expect(await resolve(g, { action: "dismiss", basis: "booked_by_hand", reason: "booked elsewhere" })).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED", depositId: null });
   });
 });
 
@@ -1433,8 +1441,8 @@ describeDb("drainIncomeOutbox — deposit lines", () => {
     const g = withoutOrder(2);
     await drain();
 
-    await expect(resolve(g, { action: "dismiss", reason: " " })).rejects.toMatchObject({ status: 400 });
-    expect(await resolve(g, { action: "dismiss", reason: "booked in the prior year" })).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED", kind: null });
+    await expect(resolve(g, { action: "dismiss", basis: "not_to_book", reason: " " })).rejects.toMatchObject({ status: 400 });
+    expect(await resolve(g, { action: "dismiss", basis: "booked_by_hand", reason: "booked in the prior year" })).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED", kind: null });
 
     expect(await drain()).toMatchObject({ post: { posted: 0, held: 0 } });
     expect(await rowFor(g)).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED" });
@@ -1662,7 +1670,7 @@ describeDb("drainIncomeOutbox — mirror reverts and binding", () => {
       const p = payout(2, "2026-06-28", 500);
       setPayout(p, { source: "hand_loaded" });
       await drain();
-      await resolve(p, { action: "dismiss", reason: "booked in an earlier year" });
+      await resolve(p, { action: "dismiss", basis: "booked_by_hand", reason: "booked in an earlier year" });
       await drain();
       expect(await rowFor(p)).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED" });
     });
@@ -1740,7 +1748,7 @@ describeDb("drainIncomeOutbox — mirror reverts and binding", () => {
       const p = await waitingPayout();
       setPayout(p, { status: "failed" });
       await drain(LATER);
-      await resolve(p, { action: "dismiss", reason: "the store reversed this payout" });
+      await resolve(p, { action: "dismiss", basis: "not_to_book", reason: "the store reversed this payout" });
       await drain(LATER);
       expect(await rowFor(p)).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED" });
 
@@ -2190,7 +2198,7 @@ describeDb("a stuck payout's first-failure time", () => {
 
   it("a skip clears it", async () => {
     const p = await failedPayout();
-    await resolve(p, { action: "dismiss", reason: "booked by hand" });
+    await resolve(p, { action: "dismiss", basis: "booked_by_hand", reason: "booked by hand" });
     expect(await rowFor(p)).toMatchObject({ status: "RESOLVED", qbFirstFailedAt: null });
   });
 
@@ -2220,6 +2228,117 @@ describeDb("a stuck payout's first-failure time", () => {
     orderLines = orderLines.map((l) => ({ ...l, variantId: "v-new" }));
     await expect(resolve(p, { action: "retry" })).rejects.toMatchObject({ status: 409 });
     expect(await rowFor(p)).toMatchObject({ kind: "NEEDS_MAPPING", qbFirstFailedAt: null });
+  });
+});
+
+describeDb("finance skips a payout whose create may have landed", () => {
+  const SKIP = { action: "dismiss", basis: "not_to_book", reason: "Paid back to the store" } as const;
+  const CONFIRMED = { ...SKIP, checkedQuickBooks: true };
+  const org = async () => ({ id: ORG_A, name: "A" });
+  beforeEach(async () => {
+    bind({ org });
+    await switchOn();
+  });
+
+  /** A payout QuickBooks refused to book: attempted, with finance as POST_FAILED. */
+  async function failedPayout() {
+    const p = payout(2, "2026-06-28", 500);
+    qbo.mode = "reject";
+    await drain();
+    qbo.mode = "ok";
+    expect(await rowFor(p)).toMatchObject({ kind: "POST_FAILED", qbCreateAttemptedAt: expect.any(Date), qbFirstFailedAt: expect.any(Date) });
+    return p;
+  }
+  const keyedDeposit = (p: string, Id: string) => {
+    qbo.deposits.push({ Id, TxnDate: "2026-06-28", TotalAmt: 5, DepositToAccountRef: { value: BANK }, PrivateNote: `[checkin:${qbKey("income", p)}]` });
+    qbo.createdAt.set(Id, Date.now());
+  };
+  const skipped = async () => {
+    const [entry, ...more] = await db.incomeAuditLog.findMany({ where: { action: "reconciliation.dismissed" } });
+    expect(more).toEqual([]);
+    return { reason: entry.reason, after: JSON.parse(entry.after ?? "{}") as Record<string, unknown> };
+  };
+
+  it.each(["booked_by_hand", "not_to_book"] as const)("records %s as the basis, and no confirmation, when the look finds nothing", async (basis) => {
+    const p = await failedPayout();
+    expect(await resolve(p, { ...CONFIRMED, basis })).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED" });
+    const { reason, after } = await skipped();
+    expect(reason).toBe(SKIP.reason);
+    expect(after).toMatchObject({ basis, resolution: "DISMISSED" });
+    expect(after).not.toHaveProperty("checkedQuickBooks");
+    expect(after).not.toHaveProperty("unsureWhy");
+  });
+
+  it.each([
+    ["the read fails", 503, () => void failLookups(400), /could not be read/],
+    ["QuickBooks is not connected", 503, () => bind({ org, posting: undefined }), /not connected/],
+    ["two deposits carry the payout's key", 409, (p: string) => { keyedDeposit(p, "7001"); keyedDeposit(p, "7002"); }, /7001, 7002 carry its key/],
+    ["another payout holds the app's deposit", 409, async (p: string) => {
+      keyedDeposit(p, "7001");
+      await db.payoutReconciliation.create({ data: { orgId: ORG_A, payoutGid: gid(9), payoutDate: "2026-06-28", payoutNetCents: 500, status: "RESOLVED", depositId: "7001" } });
+    }, /7001 is held by payout/],
+  ])("when %s, refuses until finance confirms they checked QuickBooks, then skips and records why the app couldn't tell", async (_name, status, arrange, why) => {
+    const p = await failedPayout();
+    await arrange(p);
+
+    await expect(resolve(p, SKIP)).rejects.toMatchObject({ status, code: QUICKBOOKS_UNSURE });
+    await expect(resolve(p, { ...SKIP, checkedQuickBooks: false })).rejects.toMatchObject({ status, code: QUICKBOOKS_UNSURE });
+    expect(await rowFor(p)).toMatchObject({ status: "OPEN", kind: "POST_FAILED" });
+
+    expect(await resolve(p, CONFIRMED)).toMatchObject({
+      status: "RESOLVED", resolution: "DISMISSED", kind: null, depositId: null, qbFaultText: null, qbFirstFailedAt: null, qbTransientFailures: 0, postClaimedAt: null,
+    });
+    expect((await skipped()).after).toMatchObject({ basis: "not_to_book", checkedQuickBooks: true, unsureWhy: expect.stringMatching(why) });
+    expect(await stuckItems()).toEqual([]);
+  });
+
+  it("links the app's own deposit when the look finds it, even with the confirmation", async () => {
+    const p = await failedPayout();
+    keyedDeposit(p, "7001");
+    expect(await resolve(p, CONFIRMED)).toMatchObject({ status: "POSTED", origin: "created", depositId: "7001" });
+    expect(await db.incomeAuditLog.count({ where: { action: "reconciliation.dismissed" } })).toBe(0);
+  });
+
+  it("is refused while the payout is being posted, or once it is resolved, even with the confirmation", async () => {
+    const p = await failedPayout();
+    failLookups(400);
+    const { id } = await rowFor(p);
+    await db.payoutReconciliation.update({ where: { id }, data: { postClaimedAt: new Date() } });
+    await expect(resolve(p, CONFIRMED)).rejects.toMatchObject({ status: 409, code: undefined });
+    expect(await rowFor(p)).toMatchObject({ status: "OPEN", kind: "POST_FAILED" });
+
+    await db.payoutReconciliation.update({ where: { id }, data: { postClaimedAt: null } });
+    await resolve(p, CONFIRMED);
+    await expect(resolve(p, SKIP)).rejects.toMatchObject({ status: 409, code: undefined });
+    await expect(resolve(p, CONFIRMED)).rejects.toMatchObject({ status: 409, code: undefined });
+  });
+
+  it("never posts a skipped payout, and the daily sweep still flags an app deposit that turns up after a confirmed skip", async () => {
+    const p = await failedPayout();
+    failLookups(400);
+    await resolve(p, CONFIRMED);
+    expect((await skipped()).after).not.toHaveProperty("answeredEntries");
+    vi.mocked(fetch).mockImplementation(qbo.handle);
+    const posts = qbo.posts.length;
+
+    const { id } = await rowFor(p);
+    await expect(resolve(p, { action: "retry" })).rejects.toMatchObject({ status: 409 });
+    await expect(retryStuckItem({ id: String(id), step: "QuickBooks posting" }, { userId: 9, username: null })).rejects.toMatchObject({ status: 404 });
+    expect(await drain()).toMatchObject({ post: { posted: 0 } });
+
+    keyedDeposit(p, "7001");
+    expect(await drain(new Date("2026-07-20T12:00:00Z"))).toMatchObject({ reconcile: { matched: 0, drifted: 0 }, post: { posted: 0 } });
+    expect(qbo.posts).toHaveLength(posts);
+
+    expect(await runIncomeOrphanSweep(ORG_A, new Date())).toMatchObject({ flagged: 1 });
+    expect(await runIncomeOrphanSweep(ORG_A, new Date())).toMatchObject({ flagged: 0 });
+    expect(await reconciliationService.listQueue(ORG_A)).toMatchObject([{
+      id, status: "RESOLVED", resolution: "DISMISSED", depositId: null,
+      qbNote: "app entry 7001 is not linked and was found after this payout was skipped; void it in QuickBooks, or clear this note to leave it there",
+    }]);
+
+    await resolve(p, { action: "clear_note", reason: "voided" });
+    expect(await runIncomeOrphanSweep(ORG_A, new Date())).toMatchObject({ flagged: 0 });
   });
 });
 
@@ -2324,14 +2443,6 @@ describeDb("drainIncomeOutbox — one retry for a transient failure", () => {
 
 describeDb("drainIncomeOutbox — an attempted payout whose own-deposit lookup fails", () => {
   beforeEach(switchOn);
-
-  /** Answers every created-since read with `status`; every other request reaches the fake company. */
-  const failLookups = (status: number) =>
-    vi.mocked(fetch).mockImplementation(async (input, init) =>
-      new URL(String(input)).searchParams.get("query")?.includes("MetaData.CreateTime")
-        ? new Response("{}", { status, headers: { "Retry-After": "0" } })
-        : qbo.handle(input, init),
-    );
 
   /** A payout whose create QuickBooks throttled: attempted, nothing booked, no transient failure counted. */
   async function throttledCreate(): Promise<string> {
@@ -2497,7 +2608,7 @@ describeDb("reconciliationService — what stops a finance action", () => {
       async (tx) => {
         await lockReconciliation(tx, ORG_A, true);
         const pid = await backendPid(tx);
-        dismissal = reconciliationService.dismiss(ORG_A, id, "booked elsewhere", finance);
+        dismissal = reconciliationService.dismiss(ORG_A, id, { basis: "booked_by_hand", reason: "booked elsewhere" }, finance);
         dismissal.catch(() => {});
         await waitersBehind(db, pid);
         await tx.payoutReconciliation.update({ where: { id: other.id }, data: { status: "RESOLVED", depositId: own.Id } });

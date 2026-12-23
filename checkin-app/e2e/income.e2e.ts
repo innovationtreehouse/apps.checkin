@@ -51,6 +51,7 @@ test.describe("income in the browser", () => {
     const row = page.getByRole("row").filter({ hasText: SEED_PAYOUT_PREFIX });
     await row.getByText("Resolve", { exact: true }).click();
     await page.getByLabel(REASON_FIELD).fill("E2E: deposited by hand");
+    await page.getByLabel("Booked by hand in QuickBooks").check();
     await page.getByRole("button", { name: "Skip", exact: true }).click();
     await expect(row).toHaveCount(0);
     await page.reload();
