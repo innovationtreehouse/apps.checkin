@@ -134,6 +134,12 @@ describeDb("Skip while an expense waits for the Board", () => {
     expect(await row(id)).toMatchObject({ stage: "qb_pending", qbMatchState: "UNMATCHED" });
   });
 
+  it("is refused as booked by hand, which would stand in for the Board's decision", async () => {
+    const id = await signed({ reimbursement: true, totalCents: 5_000, bucket: 200 });
+    await expect(skipExpenseQb(FINANCE, id, { basis: "booked_by_hand", reason: "Bill 12" })).rejects.toMatchObject({ status: 409 });
+    expect(await row(id)).toMatchObject({ stage: "qb_pending", qbMatchState: "UNMATCHED" });
+  });
+
   it("is refused on an open expense that doesn't wait for the Board, or no longer does", async () => {
     const small = await signed({ totalCents: 10_000, bucket: 200, note: false });
     await expect(skipExpenseQb(FINANCE, small, REFUSED)).rejects.toMatchObject({ status: 409 });
@@ -165,7 +171,9 @@ describeDb("the count of earlier notes", () => {
     const id = await approvedNote({ needsReimbursement: true, reimburseePersonId: 1 });
     await skipExpenseQb(FINANCE, await signed({ reimbursement: true, totalCents: 5_000, bucket: 200 }), REFUSED);
     expect(await earlierNotes(await row(id))).toEqual({ count: 0 });
-    await skipExpenseQb(FINANCE, await signed({ reimbursement: true, totalCents: 5_000, bucket: 200 }), { basis: "booked_by_hand", reason: "Bill 12" });
+    const byHand = await approvedNote({ needsReimbursement: true, reimburseePersonId: 1 });
+    await db.expense.update({ where: { id: byHand }, data: { qbMatchState: "UNBOOKED" } });
+    await skipExpenseQb(FINANCE, byHand, { basis: "booked_by_hand", reason: "Bill 12" });
     expect(await earlierNotes(await row(id))).toEqual({ count: 1 });
   });
 

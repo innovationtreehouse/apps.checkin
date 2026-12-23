@@ -202,6 +202,17 @@ describe("an expense waiting for the Board", () => {
     expect(screen.queryByRole("button", { name: "Record the Board's decision" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Skip" })).toBeInTheDocument();
   });
+
+  it("skips it only as not to be booked", async () => {
+    waiting(note);
+    wrap(<ExpenseDetailPage id="e1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    fireEvent.change(await screen.findByLabelText(/^Reason/), { target: { value: "The Board refused" } });
+    expect(screen.queryByLabelText("Booked by hand in QuickBooks")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Skip this expense" }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalled());
+    expect(mockSend.mock.calls[0].slice(0, 3)).toEqual(["/expenses/e1/qb-resolve", "POST", { action: "skip", basis: "not_to_book", reason: "The Board refused" }]);
+  });
 });
 
 describe("the note's mark", () => {

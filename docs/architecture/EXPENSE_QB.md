@@ -331,7 +331,7 @@ expense's state.
 | Pick a candidate | `matchExpenseToQb` | `MATCHED`; needs every sign-off |
 | Book it | `bookExpenseToQb` | One post with creating allowed; still matches first and stops at the closing date |
 | Retry | `retryQbPost` | Re-resolves accounts from the current mappings and the live catalog, posts once |
-| Skip, as booked by hand or not to be booked, with a reason | `skipExpenseQb` | `SKIPPED` for good; refused to a conflicted person. Also open while the expense waits for the Board's decision, before it is signed off |
+| Skip, as booked by hand or not to be booked, with a reason | `skipExpenseQb` | `SKIPPED` for good; refused to a conflicted person. Also open while the expense waits for the Board's decision, but only as not to be booked |
 | Exclude an entry, with a reason | `excludeQbTxn` | That id is never a candidate again for that entity type |
 | Link or create a Vendor | `reimburseeVendorService` | The reimbursee's Vendor is set; a same-name Vendor must be confirmed by picking it. Any finance holder may link, a conflicted one included |
 | Set an account on a held line | `setHeldLineAccount` | Clears the hold on resubmit |

@@ -394,16 +394,17 @@ const QB_SKIP_REASONS = new Set<ReasonCode>(["QB_UNBOOKED", "QB_AWAITING_MATCH",
 /**
  * Skips the expense for good, with the required basis and reason. When the app can't tell whether it
  * booked the expense, the dialog stays open and finance may confirm they checked and skip anyway. Any
- * other refusal may have changed the expense, so the page rereads.
+ * other refusal may have changed the expense, so the page rereads. `notToBook` fixes the basis, for an
+ * expense the Board refused.
  */
-function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: () => void; onRefused: () => void }) {
+function SkipButton({ base, notToBook = false, onDecided, onRefused }: { base: string; notToBook?: boolean; onDecided: () => void; onRefused: () => void }) {
   const [asking, setAsking] = useState(false);
   const [basis, setBasis] = useState<string | null>(null);
   const [why, setWhy] = useState("");
   const [unsureWhy, setUnsureWhy] = useState<string | null>(null);
   const [checkedQuickBooks, setCheckedQuickBooks] = useState(false);
   const ask = () => {
-    setBasis(null);
+    setBasis(notToBook ? "not_to_book" : null);
     setWhy("");
     setUnsureWhy(null);
     setCheckedQuickBooks(false);
@@ -429,12 +430,14 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
       <Modal opened={asking} onClose={() => setAsking(false)} title="Skip this expense in QuickBooks">
         <Stack>
           <Text size="sm">The app will never book or match this expense again. This cannot be undone.</Text>
-          <Radio.Group label="Why skip it" required value={basis} onChange={setBasis}>
-            <Group mt={4}>
-              <Radio value="booked_by_hand" label="Booked by hand in QuickBooks" />
-              <Radio value="not_to_book" label="Shouldn't be booked" />
-            </Group>
-          </Radio.Group>
+          {!notToBook && (
+            <Radio.Group label="Why skip it" required value={basis} onChange={setBasis}>
+              <Group mt={4}>
+                <Radio value="booked_by_hand" label="Booked by hand in QuickBooks" />
+                <Radio value="not_to_book" label="Shouldn't be booked" />
+              </Group>
+            </Radio.Group>
+          )}
           <Textarea label="Reason" required value={why} onChange={(ev) => setWhy(ev.currentTarget.value)} />
           {unsureWhy !== null && (
             <>
@@ -867,7 +870,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
           {skipsBeforeBoard && (
             <Stack gap="xs" mt={mayRecordBoard ? "md" : undefined}>
               <Text size="sm">If the Board refuses, skip the expense and give the refusal as the reason. The expense closes and the app never books it.</Text>
-              <Group><SkipButton base={base} onDecided={() => void decided()} onRefused={reloadAll} /></Group>
+              <Group><SkipButton base={base} notToBook onDecided={() => void decided()} onRefused={reloadAll} /></Group>
             </Stack>
           )}
         </Paper>

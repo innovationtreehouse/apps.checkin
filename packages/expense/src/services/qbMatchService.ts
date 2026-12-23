@@ -354,7 +354,8 @@ async function refuseConflictedSkip(principal: ExpensePrincipal, expense: { subm
 /**
  * Finance skips an expense with a basis and a reason: it leaves the queue for good, and the drain never
  * posts or matches it again. One that could not be prepared, or that waits for the Board's approval,
- * moves to qb_complete with the skip, owing no outcome email when it is not to be booked. An expense whose create may have landed looks for the app's own entry first;
+ * moves to qb_complete with the skip, owing no outcome email when it is not to be booked. While it waits
+ * for the Board, not to be booked is the only basis, so a skip never stands in for the decision. An expense whose create may have landed looks for the app's own entry first;
  * found, it is linked in place of the skip and the refusal names the entry, unless the expense's tax
  * waits on finance, when the skip is refused with nothing linked. Finance's confirmation that they
  * checked QuickBooks stands in only for a look that couldn't tell. Every post writes an
@@ -375,6 +376,9 @@ export async function skipExpenseQb(principal: ExpensePrincipal, expenseId: stri
     throw new ServiceError(409, "Expense is not in a state that can be skipped");
   }
   await refuseConflictedSkip(principal, expense);
+  if (beforeBoard && input.basis !== "not_to_book") {
+    throw new ServiceError(409, "The expense waits for the Board's approval: record that first, or skip it as not to be booked");
+  }
   const entity: QbMatchEntity = expense.needsReimbursement ? "Bill" : "Purchase";
   let own: string | null = null;
   let unsureWhy: string | null = null;
