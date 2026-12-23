@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Alert, Anchor, Badge, Button, Code, CloseButton, Group, Pagination, SegmentedControl, Table, Text, Title } from "@mantine/core";
 import { formatGtinDisplay } from "../lib/gtin";
 import { errorMessage, lastPage, PAGE_SIZE, useCanSeeReceiving, useLoad } from "../components/api";
-import { LoadError, showError, useSetUrlFilters, useUrlPage } from "@checkin/component-ui";
+import { LoadError, showError, useOrgTimeFormat, useSetUrlFilters, useUrlPage } from "@checkin/component-ui";
 import { FailedStepNote } from "../components/FailedStepNote";
 
 interface LogRow {
@@ -141,6 +141,7 @@ function LogViews({ receivedReceiptIds }: { receivedReceiptIds?: ReceivedReceipt
 }
 
 function PartsView({ receiptId, onReceipt }: { receiptId: string; onReceipt: (id: string) => void }) {
+  const { formatDateTime } = useOrgTimeFormat();
   const filter = receiptId ? new URLSearchParams({ receiptId }).toString() : "";
   const count = useLoad<{ total: number }>(`/inventory-log/count${filter && `?${filter}`}`, { keepPrevious: true });
   const [page, setPage] = useUrlPage(count.data ? lastPage(count.data.total) : null);
@@ -168,7 +169,7 @@ function PartsView({ receiptId, onReceipt }: { receiptId: string; onReceipt: (id
                   <Table.Tbody>
                     {rows.data.map((entry) => (
                       <Table.Tr key={entry.id}>
-                        <Table.Td>{new Date(entry.changedAt).toLocaleString()}</Table.Td>
+                        <Table.Td>{formatDateTime(entry.changedAt)}</Table.Td>
                         <Table.Td><Badge color={CHANGE_TYPE_BADGES[entry.changeType]?.color ?? "blue"} variant="light">{CHANGE_TYPE_BADGES[entry.changeType]?.label ?? entry.changeType}</Badge></Table.Td>
                         <Table.Td ff="monospace">{formatGtinDisplay(entry.gtin13)}</Table.Td>
                         <Table.Td>{FIELD_LABELS[entry.fieldChanged] ?? entry.fieldChanged}</Table.Td>
@@ -268,6 +269,7 @@ function AppliesView({ status, onStatus, onReceipt, receivedReceiptIds }: {
 function ApplyRows({ row, open, onToggle, onReceipt, partMappingId }: {
   row: ApplyRow; open: boolean; onToggle: () => void; onReceipt: (id: string) => void; partMappingId?: number;
 }) {
+  const { formatDateTime } = useOrgTimeFormat();
   const [showPayload, setShowPayload] = useState(false);
   const delta = parseDelta(row.deltaJson);
   const source = applySource(row);
@@ -275,7 +277,7 @@ function ApplyRows({ row, open, onToggle, onReceipt, partMappingId }: {
   return (
     <>
       <Table.Tr>
-        <Table.Td>{new Date(row.receivedAt).toLocaleString()}</Table.Td>
+        <Table.Td>{formatDateTime(row.receivedAt)}</Table.Td>
         <Table.Td><Badge size="sm" color={row.status === "applied" ? "green" : "red"}>{row.status}</Badge></Table.Td>
         <Table.Td>
           {source?.kind === "receipt" && partMappingId !== undefined

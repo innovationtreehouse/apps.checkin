@@ -14,6 +14,7 @@ import { hasAnyRole } from "@/lib/nav/gates";
 import { useUnsavedGuard, shallowEqual } from "@/components/UnsavedChangesProvider";
 import { REGISTRY } from "@/lib/email-templates/registry";
 import { renderTemplate, withDefaults } from "@/lib/email-templates/tokens";
+import { useOrgTime } from "@/components/TimezoneProvider";
 
 type TemplateKey = "opening" | "reminder";
 
@@ -243,6 +244,7 @@ function StuckNote({ count }: { count: number }) {
 }
 
 function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
+  const { formatDateTime } = useOrgTime();
   const { data: status, error: statusError, reload: refreshStatus } = useLoad<{ inFlight: BulkSendSummary | null; lastCompleted: BulkSendSummary | null }>(STATUS_PATH);
   const { fresh: statusFresh, retry: retryStatus } = useFreshRead(STATUS_PATH, refreshStatus);
   const inFlight = status?.inFlight ?? null;
@@ -364,7 +366,7 @@ function SendPanel({ deadlineSet }: { deadlineSet: boolean }) {
               {lastCompleted.counts.skipped_denied > 0 && `${lastCompleted.counts.skipped_denied} skipped (denied), `}
               {lastCompleted.counts.skipped_not_member > 0 && `${lastCompleted.counts.skipped_not_member} skipped (no longer a Treehouse Member), `}
               {lastCompleted.counts.skipped_not_audience > 0 && `${lastCompleted.counts.skipped_not_audience} skipped (won't renew, already renewed, or no longer the lead), `}on{" "}
-              {lastCompleted.completedAt ? new Date(lastCompleted.completedAt).toLocaleString() : ""}.
+              {lastCompleted.completedAt ? formatDateTime(lastCompleted.completedAt) : ""}.
               {lastCompleted.counts.failed > 0 && (
                 <>
                   {" "}

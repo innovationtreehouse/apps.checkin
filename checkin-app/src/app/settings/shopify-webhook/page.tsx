@@ -19,6 +19,7 @@ import {
   Title,
 } from "@mantine/core";
 import { LoadError } from "@checkin/component-ui";
+import { useOrgTime } from "@/components/TimezoneProvider";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { useLoad } from "@/lib/api";
 import { SETTINGS_ADMIN_ROLES } from "@/lib/nav/sections/settings";
@@ -33,9 +34,8 @@ interface Status {
 }
 
 // The header value is stored as sent; show it raw when it is not a parseable date.
-function formatTriggeredAt(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+function formatTriggeredAt(value: string, formatDateTime: (at: string) => string): string {
+  return Number.isNaN(new Date(value).getTime()) ? value : formatDateTime(value);
 }
 
 /**
@@ -49,6 +49,7 @@ function formatTriggeredAt(value: string): string {
  * the latest ones.
  */
 export default function ShopifyWebhookSettingsPage() {
+  const { formatDateTime } = useOrgTime();
   // Same gate as the sibling settings pages: board + sysadmin, redirected client-side
   // before any content renders. The status route re-enforces the same roles.
   const { ready, loading: authLoading } = useRequireRole(SETTINGS_ADMIN_ROLES);
@@ -159,7 +160,7 @@ export default function ShopifyWebhookSettingsPage() {
                   <Table.Tbody>
                     {status.receipts.map((r) => (
                       <Table.Tr key={r.id}>
-                        <Table.Td style={{ whiteSpace: "nowrap" }}>{new Date(r.receivedAt).toLocaleString()}</Table.Td>
+                        <Table.Td style={{ whiteSpace: "nowrap" }}>{formatDateTime(r.receivedAt)}</Table.Td>
                         <Table.Td>{r.topic ? <Code>{r.topic}</Code> : <Text c="dimmed">—</Text>}</Table.Td>
                         <Table.Td>{r.test ? <Badge color="gray" variant="light">test</Badge> : <Text c="dimmed">—</Text>}</Table.Td>
                         <Table.Td>
@@ -169,7 +170,7 @@ export default function ShopifyWebhookSettingsPage() {
                         <Table.Td>
                           {r.deliveryId ? (
                             <Group gap={4} wrap="nowrap">
-                              <Code title={r.triggeredAt ? `Triggered at ${formatTriggeredAt(r.triggeredAt)}` : undefined}>{r.deliveryId}</Code>
+                              <Code title={r.triggeredAt ? `Triggered at ${formatTriggeredAt(r.triggeredAt, formatDateTime)}` : undefined}>{r.deliveryId}</Code>
                               {r.retry && <Badge color="orange" variant="light">retry</Badge>}
                             </Group>
                           ) : <Text c="dimmed">—</Text>}

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { showError, showSuccess, showWarning, useOrgTimeZone, useViewer } from "@checkin/component-ui";
+import { showError, showSuccess, showWarning, useOrgTimeFormat, useOrgTimeZone, useViewer } from "@checkin/component-ui";
 import { Alert, Anchor, Badge, Button, Group, Mark, Modal, Paper, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import DonationFields, { donorInput, NO_DONATION } from "../components/DonationFields";
 import DuplicateCompare, { type CompareReceipt } from "../components/DuplicateCompare";
@@ -147,6 +147,7 @@ const TERMINAL = new Set(["receipt_finalized", "discarded", "rejected"]);
  * returns to that queue.
  */
 export default function ReceiptDetailPage({ queueBase }: { queueBase?: string }) {
+  const { formatDateTime } = useOrgTimeFormat();
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const queueParam = useSearchParams().get("queue");
@@ -543,7 +544,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
                 <Text fw={500} size="sm">Finance</Text>
                 {r.lastPushFailedAt && (
                   <Text size="sm" c="red">
-                    Stuck since {new Date(r.lastPushFailedAt).toLocaleString()}: {r.lastError ?? "no error recorded"}
+                    Stuck since {formatDateTime(r.lastPushFailedAt)}: {r.lastError ?? "no error recorded"}
                   </Text>
                 )}
                 {r.state === "financial_review" && decides && (
@@ -607,7 +608,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
           <Text fw={500} size="sm" mb="xs">History</Text>
           {audit.data.map((a) => (
             <Text key={a.id} size="xs">
-              {new Date(a.changedAt).toLocaleString()} · {a.username ?? "system"} · {a.action}{a.valueAfter ? ` (${a.valueAfter})` : ""}
+              {formatDateTime(a.changedAt)} · {a.username ?? "system"} · {a.action}{a.valueAfter ? ` (${a.valueAfter})` : ""}
             </Text>
           ))}
         </Paper>

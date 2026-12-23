@@ -3,7 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Table, Text, Title } from "@mantine/core";
-import { showError, showSuccess, showWarning } from "@checkin/component-ui";
+import { showError, showSuccess, showWarning, useOrgTimeFormat } from "@checkin/component-ui";
 import { api, stateColor, stateLabel, errorMessage, notifyNavCounts, useCanManage, useLoad } from "../components/api";
 import { formatCents } from "@checkin/money";
 import { isUnreadableReceiptNote } from "../lib/unreadable-receipt";
@@ -35,6 +35,7 @@ const queueHref = (q: Queue) => `/inventory/receiving?queue=${q}`;
 
 /** /inventory/receiving — the receipt-mapping, apply-failed and in-progress queues. The queue rides in `?queue=`. */
 export default function ReceivingPage() {
+  const { formatDateTime } = useOrgTimeFormat();
   const router = useRouter();
   const param = useSearchParams().get("queue");
   const queue: Queue = isQueue(param) ? param : "mapping";
@@ -143,7 +144,7 @@ export default function ReceivingPage() {
               {rows.data.map((r) => (
                 <Table.Tr key={r.id}>
                   <Table.Td>
-                    <Anchor component={Link} href={`/inventory/receiving/${r.id}?from=${encodeURIComponent(queueHref(queue))}`}>{new Date(r.createdAt).toLocaleString()}</Anchor>
+                    <Anchor component={Link} href={`/inventory/receiving/${r.id}?from=${encodeURIComponent(queueHref(queue))}`}>{formatDateTime(r.createdAt)}</Anchor>
                   </Table.Td>
                   <Table.Td>{r.vendorName ?? "—"}</Table.Td>
                   <Table.Td>{formatCents(r.receiptTotalCents, r.currency)}</Table.Td>
@@ -176,6 +177,7 @@ interface VendorRow {
 
 /** The vendors whose receipts skip part mapping as non-inventory; managers may remove one. */
 function NonInventoryVendors() {
+  const { formatDate } = useOrgTimeFormat();
   const vendors = useLoad<VendorRow[]>("/non-inventory-vendors");
   const canManage = useCanManage();
   const [removing, setRemoving] = useState<number | null>(null);
@@ -218,7 +220,7 @@ function NonInventoryVendors() {
                 <Table.Tr key={v.id}>
                   <Table.Td>{v.vendorName ?? "—"}</Table.Td>
                   <Table.Td>{v.addedByName ?? "—"}</Table.Td>
-                  <Table.Td>{new Date(v.createdAt).toLocaleDateString()}</Table.Td>
+                  <Table.Td>{formatDate(v.createdAt)}</Table.Td>
                   {canManage && (
                     <Table.Td>
                       <Button size="xs" variant="subtle" color="red" loading={removing === v.id} onClick={() => void remove(v)}>

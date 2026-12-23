@@ -1,7 +1,9 @@
 import { notFound } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { config } from "@/lib/config";
+import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { recentSentEmails, clearSentEmails } from "@/lib/dev/sentMail";
+import { formatDateTime } from "@/lib/time";
 
 // Dev-only "Sent Mail" inbox (EMAIL_DEV_MOCK.md). When there is no RESEND_API_KEY, sendEmail
 // captures what it would have sent; this page renders it so link/token flows can be completed
@@ -30,7 +32,7 @@ async function clearAction() {
 export default async function DevSentMailPage() {
     devOnlyOrNotFound();
 
-    const emails = await recentSentEmails();
+    const [emails, timeZone] = await Promise.all([recentSentEmails(), resolveDisplayTimezone()]);
 
     return (
         <div style={{ maxWidth: 900 }}>
@@ -61,7 +63,7 @@ export default async function DevSentMailPage() {
                             <div style={{ fontSize: "0.8rem", opacity: 0.7, display: "flex", gap: "1rem", flexWrap: "wrap" }}>
                                 <span>To: <strong>{email.to}</strong></span>
                                 <span>From: {email.from}</span>
-                                <span>{new Date(email.createdAt).toLocaleString()}</span>
+                                <span>{formatDateTime(email.createdAt, { timeZone })}</span>
                             </div>
                             <div style={{ fontWeight: 600, margin: "0.4rem 0 0.75rem" }}>{email.subject}</div>
                             <iframe

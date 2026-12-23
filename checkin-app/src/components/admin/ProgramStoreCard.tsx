@@ -5,6 +5,7 @@ import { Badge, Button, Card, Group, List, Text, Title } from "@mantine/core";
 import { modals } from "@mantine/modals";
 import { errorMessage, showError, showSuccess } from "@checkin/component-ui";
 import { api } from "@/lib/api";
+import { useOrgTime } from "@/components/TimezoneProvider";
 
 interface StockResult { name: string; ok: boolean }
 interface SwitchReply {
@@ -16,6 +17,7 @@ interface SwitchReply {
  * Closed, seats are claimed in the app only and every public program item is hidden.
  */
 export function ProgramStoreCard({ initialClosedAt }: { initialClosedAt: string | null }) {
+  const { formatDate } = useOrgTime();
   const [closedAt, setClosedAt] = useState(initialClosedAt);
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<string[]>([]);
@@ -62,7 +64,7 @@ export function ProgramStoreCard({ initialClosedAt }: { initialClosedAt: string 
       <Title order={3} mb="xs">Program seats in the store</Title>
       <Group gap="sm" mb="sm">
         {closedAt
-          ? <Badge color="orange" variant="light">Closed since {new Date(closedAt).toLocaleDateString()}</Badge>
+          ? <Badge color="orange" variant="light">Closed since {formatDate(closedAt)}</Badge>
           : <Badge color="green" variant="light">Store sells seats</Badge>}
       </Group>
       {report.length > 0 && (

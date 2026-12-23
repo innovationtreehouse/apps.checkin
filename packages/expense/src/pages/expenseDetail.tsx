@@ -16,7 +16,7 @@ import { backToQueue, lineWaitsOnViewer } from "../lib/backToQueue";
 import { api, goTo, send, useLoad, useRoles } from "../components/api";
 import { bucketChoices, type Bucket as LocalOwner } from "../lib/buckets";
 import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
-import { LoadError, SameNameWarning } from "@checkin/component-ui";
+import { LoadError, SameNameWarning, useOrgTimeFormat } from "@checkin/component-ui";
 import NonInventoryBadge from "../components/NonInventoryBadge";
 import AccountHoldsPanel, { type Hold } from "../components/AccountHoldsPanel";
 import ApproveAllButton from "../components/ApproveAllButton";
@@ -489,6 +489,7 @@ function MatchPicker({ base, currency, entity, onDecided }: { base: string; curr
  * `testDataToggle` is the host's word that this is dev or local; the route 404s anywhere else.
  */
 export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", queueHref, testDataToggle = false }: { id: string; listHref?: string; queueHref?: string; testDataToggle?: boolean }) {
+  const { formatDateTime } = useOrgTimeFormat();
   const base = `/expenses/${encodeURIComponent(id)}`;
   const { isFinance, isBoard } = useRoles();
   const expense = useLoad<Detail>(base);
@@ -677,7 +678,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
         {e.tipCents !== 0 && <Amount label="Tip" value={formatCents(e.tipCents, e.currency)} />}
         {e.feeCents !== 0 && <Amount label="Fee" value={formatCents(e.feeCents, e.currency)} />}
         {e.discountCents !== 0 && <Amount label="Discount" value={`−${formatCents(e.discountCents, e.currency)}`} />}
-        <Amount label="Submitted" value={new Date(e.submittedAt).toLocaleString()} />
+        <Amount label="Submitted" value={formatDateTime(e.submittedAt)} />
       </Group>
       {isFinance && open("TAX_NOT_REVIEWED") && (
         <Paper withBorder p="sm">

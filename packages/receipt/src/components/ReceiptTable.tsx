@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Anchor, Badge, Table, Text } from "@mantine/core";
-import { useViewer } from "@checkin/component-ui";
+import { useOrgTimeFormat, useViewer } from "@checkin/component-ui";
 import { latestOutcome, receiptStateLabel, type ReceiptListRow } from "./api";
 import { formatCents } from "@checkin/money";
 import { REJECTED_AS_COPY } from "../lib/describeReceipt";
@@ -29,6 +29,7 @@ export default function ReceiptTable({
   delivery?: boolean;
   detailHref?: (id: string) => string;
 }) {
+  const { formatDate, formatDateTime } = useOrgTimeFormat();
   const viewer = useViewer();
   if (rows.length === 0) return <Text c="dimmed">No receipts.</Text>;
   return (
@@ -48,7 +49,7 @@ export default function ReceiptTable({
           {rows.map((r) => (
             <Table.Tr key={r.id}>
               <Table.Td>
-                <Anchor component={Link} href={detailHref(r.id)}>{new Date(r.uploadedAt).toLocaleDateString()}</Anchor>
+                <Anchor component={Link} href={detailHref(r.id)}>{formatDate(r.uploadedAt)}</Anchor>
               </Table.Td>
               <Table.Td>{r.retailer ?? "—"}{r.isInKind && <Badge ml="xs" size="xs">Donation</Badge>}</Table.Td>
               <Table.Td>{formatCents(r.receiptTotalCents)}</Table.Td>
@@ -72,7 +73,7 @@ export default function ReceiptTable({
                 <Table.Td>
                   {r.lastPushFailedAt ? (
                     <Text size="sm" span>
-                      Failed since {new Date(r.lastPushFailedAt).toLocaleString()}: re-send from its page
+                      Failed since {formatDateTime(r.lastPushFailedAt)}: re-send from its page
                     </Text>
                   ) : (
                     <Text size="sm" c="dimmed" span>No failed attempt recorded</Text>

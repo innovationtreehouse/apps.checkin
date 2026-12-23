@@ -1,6 +1,6 @@
 "use client";
 import { createElement } from "react";
-import { createClient, errorMessage, HttpError, refusalMessage, showError, showSuccess, useViewer, type Loaded } from "@checkin/component-ui";
+import { createClient, errorMessage, HttpError, refusalMessage, showError, showSuccess, useOrgTimeFormat, useViewer, type Loaded } from "@checkin/component-ui";
 
 /**
  * Client fetch helpers. Every donation read and write goes through the host's
@@ -41,8 +41,10 @@ export function loadError(e: unknown): unknown {
   return e instanceof HttpError && e.status === 403 ? new HttpError("You don't have permission to load goods into inventory.", 403) : e;
 }
 
-export function when(iso: string | null | undefined): string {
-  return iso ? new Date(iso).toLocaleString() : "—";
+/** Shows a moment in the organization's zone, or a dash when there is none. */
+export function useWhen(): (iso: string | null | undefined) => string {
+  const { formatDateTime } = useOrgTimeFormat();
+  return (iso) => (iso ? formatDateTime(iso) : "—");
 }
 
 /** Run a write, toast the outcome, then reload; a failure's chip stays up until dismissed. Returns whether it succeeded. */
