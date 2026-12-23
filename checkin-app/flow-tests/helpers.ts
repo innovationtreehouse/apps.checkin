@@ -91,7 +91,8 @@ export async function api<T = unknown>(
     return { status: res.status, json: json as T };
 }
 
-const READING_STATES = ["ocr_queued", "auto_upload"];
+/** `uploaded` is the moment between a reading being saved and its checks moving the receipt on. */
+const READING_STATES = ["ocr_queued", "auto_upload", "uploaded"];
 
 /** One receipt's read: on a 200 its receipt, unwrapped from beside its outcome notice; otherwise the answer as it is. */
 export async function readReceipt<T>(s: Session | null, id: string): Promise<{ status: number; json: T }> {
@@ -100,8 +101,8 @@ export async function readReceipt<T>(s: Session | null, id: string): Promise<{ s
 }
 
 /**
- * A receipt upload's answer once its background reading has landed: the receipt re-read until it
- * leaves the reading states, for up to 60 seconds. Any other answer is returned as it is.
+ * A receipt upload's answer once its background reading has landed and its checks have run: the
+ * receipt re-read until it leaves the reading states, for up to 60 seconds. Any other answer is returned as it is.
  */
 export async function untilRead<T extends { id: string; state: string }>(s: Session | null, res: { status: number; json: T }): Promise<{ status: number; json: T }> {
     if (res.status !== 200 || !READING_STATES.includes(res.json.state)) return res;
