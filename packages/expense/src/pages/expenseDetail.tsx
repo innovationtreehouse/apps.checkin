@@ -848,7 +848,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
                 {e.state === "set_depreciation_cycle" && e.backfill && (
                   <TextInput
                     w={240} placeholder="ITFA005, ITFA006" aria-label={`Seeded asset numbers for ${line.description}`}
-                    description={`One per unit (${Math.max(1, Math.round(line.quantity))}), seeded first`}
+                    description={`One imported asset per unit (${Math.max(1, Math.round(line.quantity))})`}
                     value={value.seeded ?? ""} onChange={(ev) => setCapital({ ...capital, [line.id]: { ...value, seeded: ev.currentTarget.value } })}
                   />
                 )}

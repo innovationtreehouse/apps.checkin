@@ -144,7 +144,6 @@ const TABS: Record<string, string[][]> = {
     ["/expense/account-mapping"],
     ["/expense/qb-accounts"],
     ["/expense/ownership-map"],
-    ["/expense/capital-seed"],
     ["/budgets"],
     ["/books-map"],
     ["/receipts/mail"],
