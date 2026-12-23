@@ -589,6 +589,7 @@ describe("PATCH /api/membership-ops/households/[id] — member since", () => {
 
     it.each([
         ["a date that doesn't exist", "2024-13-01", "Invalid Treehouse Member since date"],
+        ["a day its month lacks", "2024-02-31", "Invalid Treehouse Member since date"],
         ["a date before the organization began", "2023-10-31", "Treehouse Member since cannot be before Nov 1, 2023"],
     ])("refuses %s and changes nothing", async (_case, memberSince, error) => {
         const res = await patch(memberSince);
