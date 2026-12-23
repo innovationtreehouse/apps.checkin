@@ -112,21 +112,34 @@ describe('POST /api/scan', () => {
         jest.clearAllMocks();
     });
 
-    it('refuses a signed-in session: only a kiosk scans', async () => {
-        (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'session', user: { id: '1', isSysadmin: true, isKeyholder: true } });
-        const req = new Request('http://localhost/api/scan', {
-            method: 'POST',
-            body: JSON.stringify({ participantId: 1 })
-        }) as unknown as import('next/server').NextRequest;
+    describe.each([
+        ['a Board member', { isBoardMember: true }],
+        ['a sysadmin', { isSysadmin: true }],
+    ])('%s signed in on the website, with no kiosk signature', (_who, role) => {
+        it.each([
+            ['check someone in', { intent: 'IN' }],
+            ['check someone out', { intent: 'OUT' }],
+            ['close the building', { intent: 'OUT', close: 'confirmed' }],
+        ])('cannot %s, and nothing is written', async (_action, body) => {
+            (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'session', user: { id: 1, isKeyholder: true, ...role } });
+            const req = new Request('http://localhost/api/scan', {
+                method: 'POST',
+                body: JSON.stringify({ participantId: 1, clientEventId: 'evt-web', ...body }),
+            }) as unknown as import('next/server').NextRequest;
 
-        const res = await POST(req);
+            const res = await POST(req);
 
-        expect(res.status).toBe(403);
-        expect((await res.json()).error).toBe('Check in at the kiosk.');
-        expect(prisma.person.findUnique).not.toHaveBeenCalled();
-        expect(prisma.rawBadgeLog.create).not.toHaveBeenCalled();
-        expect(processCheckin).not.toHaveBeenCalled();
-        expect(processCheckout).not.toHaveBeenCalled();
+            expect(res.status).toBe(403);
+            expect((await res.json()).error).toBe('Check in at the kiosk.');
+            expect(prisma.person.findUnique).not.toHaveBeenCalled();
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+            expect(prisma.rawBadgeLog.create).not.toHaveBeenCalled();
+            expect(prisma.presenceEvent.create).not.toHaveBeenCalled();
+            expect(processCheckin).not.toHaveBeenCalled();
+            expect(processCheckout).not.toHaveBeenCalled();
+            expect(processCloseRequest).not.toHaveBeenCalled();
+            expect(executePendingCloses).not.toHaveBeenCalled();
+        });
     });
 
     it('should return 400 if the payload is not valid JSON', async () => {
