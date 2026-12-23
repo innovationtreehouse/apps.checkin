@@ -21,7 +21,7 @@ const NEEDS_CONTACT_WHERE: Prisma.HouseholdWhereInput = {
 };
 
 /**
- * The predicate behind the notification count, the menu count and the Membership
+ * The predicate behind the menu count and the Membership
  * Audit list: households in {@link NEEDS_CONTACT_WHERE} with zero valid emergency
  * contacts. Returns the household ids so callers can either count or hydrate them.
  */
