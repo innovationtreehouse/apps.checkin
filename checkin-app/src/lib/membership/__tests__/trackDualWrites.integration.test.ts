@@ -63,9 +63,8 @@ async function family(status: 'NONE' | 'ACTIVE' = 'NONE') {
         data: { name: `Family ${n} ${TAG}`, line1: '123 Test St', city: 'Austin', state: 'TX', postalCode: '78701' },
     });
     const lead = await fixtureClient.person.create({
-        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, householdId: household.id },
+        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id },
     });
-    await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const adult = await fixtureClient.person.create({
         data: { email: `adult-${n}-${TAG}@example.com`, name: 'Other Adult', isDeclaredAdult: true, householdId: household.id },
     });

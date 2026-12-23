@@ -15,6 +15,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows } from '@/lib/dev/fixtureRoles';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
@@ -94,8 +95,8 @@ describe('self-grant refusal audit rows', () => {
 
     it('refuses a board reset when the actor joins the household while it waits on the household lock', async () => {
         const { processId, householdId } = await makeOwnHouseholdReview('BLOCKED');
-        const boardHh = await prisma.household.create({ data: { name: `Board ${TAG}` } });
-        const board = await fixtureClient.person.create({ data: { name: `Board ${TAG}`, householdId: boardHh.id, isBoardMember: true, roles: roleRows({ isBoardMember: true }) } });
+        const boardHouseholdId = await householdWithLead(fixtureClient, { name: `Board ${TAG}` });
+        const board = await fixtureClient.person.create({ data: { name: `Board ${TAG}`, householdId: boardHouseholdId, isBoardMember: true, roles: roleRows({ isBoardMember: true }) } });
 
         // The holder is a move of the board member into the review's household: it holds
         // the household's membership row, as the move route does, until the reset queues on it.

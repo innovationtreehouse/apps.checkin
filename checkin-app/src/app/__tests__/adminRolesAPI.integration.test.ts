@@ -685,7 +685,7 @@ describe('Admin Roles API Integration Tests', () => {
         let outsiderId: number;
 
         beforeAll(async () => {
-            householdId = (await prisma.household.create({ data: { name: "Own HH" } })).id;
+            householdId = await householdWithLead(fixtureClient, { name: "Own HH" });
             boardSelfId = (await fixtureClient.person.create({
                 data: {
                     email: `own-board-${TAG}@example.com`, name: 'Own Board', isBoardMember: true,

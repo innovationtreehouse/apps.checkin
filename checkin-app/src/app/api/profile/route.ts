@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { handler, notFound, unauthorized } from "@/security/handler";
@@ -41,14 +41,16 @@ export const PATCH = withAuth(
         try {
             const userId = auth.user.id;
 
+            const body = await req.json().catch(() => null);
+            if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
+
             const me = await prisma.person.findUnique({
                 where: { id: userId },
                 select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
             });
             const today = await orgToday();
-            const body = await req.json();
             // A youth may choose their own optional emails and change nothing else.
-            const fields = Object.keys(body ?? {});
+            const fields = Object.keys(body);
             const onlyNotificationSettings = fields.length === 1 && fields[0] === "notificationSettings";
             if (me && isYouthPerson(me, today) && !onlyNotificationSettings) {
                 return apiError("Youth profiles are read-only.", 403);
@@ -124,6 +126,7 @@ export const PATCH = withAuth(
         } catch (error) {
             if (error instanceof InvalidDobError) return apiError(error.message, 400);
             logger.error("Profile PATCH Error:", error);
+            await logBackendError(error, "PATCH /api/profile");
             return apiError("Internal Server Error", 500);
         }
     }

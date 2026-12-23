@@ -45,10 +45,4 @@ describe('deletePerson', () => {
         await deletePerson(prisma, lead.id);
         expect(await prisma.person.findUnique({ where: { id: lead.id } })).toBeNull();
     });
-
-    it('deletes a non-lead from a household that already has no lead', async () => {
-        const { id, people: [first] } = await household([{ lead: false }, { lead: false }]);
-        await deletePerson(prisma, first.id);
-        expect(await prisma.person.count({ where: { householdId: id } })).toBe(1);
-    });
 });

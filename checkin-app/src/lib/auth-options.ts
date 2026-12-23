@@ -26,7 +26,7 @@ import { createPersonInHousehold, deletePerson } from "@/lib/person/householdCom
 import { nameWrite } from "@/lib/person/name";
 import { positionRefusalFor } from "@/lib/person/positionEligibility";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
-import { systemActor } from "@/lib/auditActor";
+import { type AuditActor, systemActor } from "@/lib/auditActor";
 import { asksHouseholdQuestion } from "@/lib/household/joinQuestion";
 import { type DbClient, withTx } from "@/lib/db-client";
 
@@ -79,7 +79,8 @@ function idTokenEmail(idToken: string | undefined): string | null {
 
 // Every participant must belong to a household (Participant.householdId is
 // required), so new sign-ups get a single-person household they lead.
-// Pass a tx client to join the caller's transaction.
+// `audit` says who is adding the person and why, for the rows of any mail alias the
+// new email removes. Pass a tx client to join the caller's transaction.
 export async function createParticipantWithHousehold(data: {
     name?: string | null;
     email?: string | null;
@@ -90,9 +91,9 @@ export async function createParticipantWithHousehold(data: {
     dateOfBirth?: Date | null;
     isDeclaredAdult?: boolean;
     ageToCome?: AgeToCome | null;
-}, db: DbClient = prisma) {
+}, audit: { actor: AuditActor; cause: string }, db: DbClient = prisma) {
     return withTx(db, async (tx) => {
-        if (data.email) await removeAliasesForSignInEmail(tx, data.email, systemActor("system:google-sign-in"), "first_sign_in");
+        if (data.email) await removeAliasesForSignInEmail(tx, data.email, audit.actor, audit.cause);
         const household = await tx.household.create({
             data: { name: data.name?.trim() || "Household" },
         });
@@ -117,7 +118,10 @@ const patchedAdapter = {
     // First Google sign-in also provisions the household (base createUser would
     // create only the Person). googleId rides along at runtime.
     createUser: async (user: Parameters<typeof createParticipantWithHousehold>[0]) =>
-        toAdapterUser(await createParticipantWithHousehold({ ...user, ageStepPending: true })),
+        toAdapterUser(await createParticipantWithHousehold(
+            { ...user, ageStepPending: true },
+            { actor: systemActor("system:google-sign-in"), cause: "first_sign_in" },
+        )),
 
     getUser: async (id: string) => {
         const dbId = toDbId(id);

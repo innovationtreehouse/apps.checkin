@@ -16,6 +16,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -49,17 +50,15 @@ describe('own-household grant guards', () => {
 
     beforeAll(async () => {
         await wipe();
-        const own = await fixtureClient.household.create({
-            data: { name: `Own ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } },
+        ownHouseholdId = await householdWithLead(fixtureClient, {
+            name: `Own ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } },
         });
-        const other = await fixtureClient.household.create({
-            data: { name: `Other ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } },
+        otherHouseholdId = await householdWithLead(fixtureClient, {
+            name: `Other ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } },
         });
-        ownHouseholdId = own.id;
-        otherHouseholdId = other.id;
-        actorId = (await fixtureClient.person.create({ data: { email: `actor-${TAG}@gmail.com`, name: 'Actor', isBoardMember: true, isSysadmin: true, householdId: own.id } })).id;
-        spouseId = (await fixtureClient.person.create({ data: { email: `spouse-${TAG}@gmail.com`, name: 'Spouse', householdId: own.id } })).id;
-        outsiderId = (await fixtureClient.person.create({ data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', householdId: other.id } })).id;
+        actorId = (await fixtureClient.person.create({ data: { email: `actor-${TAG}@gmail.com`, name: 'Actor', isBoardMember: true, isSysadmin: true, householdId: ownHouseholdId } })).id;
+        spouseId = (await fixtureClient.person.create({ data: { email: `spouse-${TAG}@gmail.com`, name: 'Spouse', householdId: ownHouseholdId } })).id;
+        outsiderId = (await fixtureClient.person.create({ data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', householdId: otherHouseholdId } })).id;
         await prisma.account.create({ data: { userId: outsiderId, type: 'oauth', provider: 'google', providerAccountId: `${TAG}-${outsiderId}` } });
     });
 

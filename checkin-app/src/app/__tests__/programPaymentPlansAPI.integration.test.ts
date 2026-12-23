@@ -1201,9 +1201,9 @@ describe('Program payment-plan routes', () => {
         }) as unknown as import('next/server').NextRequest;
 
         async function makeHousehold(label: string): Promise<number> {
-            const hh = await prisma.household.create({ data: { name: `Email ${label} ${TAG}`, ...WITH_EMERGENCY_CONTACT } });
-            createdHouseholdIds.push(hh.id);
-            return hh.id;
+            const id = await householdWithLead(fixtureClient, { name: `Email ${label} ${TAG}`, ...WITH_EMERGENCY_CONTACT });
+            createdHouseholdIds.push(id);
+            return id;
         }
         async function makePerson(
             label: string,
@@ -1239,7 +1239,7 @@ describe('Program payment-plan routes', () => {
         afterAll(async () => {
             await restoreBoardSettings();
             await fixtureClient.programParticipant.deleteMany({ where: { programId: emailProgramId } });
-            await prisma.person.deleteMany({ where: { id: { in: createdPersonIds } } });
+            await prisma.person.deleteMany({ where: { householdId: { in: createdHouseholdIds } } });
             await prisma.household.deleteMany({ where: { id: { in: createdHouseholdIds } } });
             await prisma.program.delete({ where: { id: emailProgramId } });
         });

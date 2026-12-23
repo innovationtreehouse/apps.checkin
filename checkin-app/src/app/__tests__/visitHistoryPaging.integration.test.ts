@@ -49,7 +49,7 @@ const dayOf = (n: number) => new Date(FIRST + n * DAY).toISOString().slice(0, 10
 
 beforeAll(async () => {
     const person = (name: string) => fixtureClient.person.create({
-        data: { email: `${name}-${TAG}@example.com`, name: `${name} ${TAG}`, household: { create: { name: TAG } } },
+        data: { email: `${name}-${TAG}@example.com`, name: `${name} ${TAG}`, isHouseholdLead: true, household: { create: { name: TAG } } },
     });
     annId = (await person('Ann')).id;
     zedId = (await person('Zed')).id;

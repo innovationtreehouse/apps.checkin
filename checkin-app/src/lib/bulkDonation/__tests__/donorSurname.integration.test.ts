@@ -20,8 +20,8 @@ async function cleanup() {
     await prisma.household.deleteMany({ where: { name: { startsWith: TAG } } });
 }
 
-async function person(label: string, name: string, householdId: number) {
-    return fixtureClient.person.create({ data: { email: `${label}-${TAG}@example.com`, name, householdId } });
+async function person(label: string, name: string, householdId: number, isHouseholdLead = false) {
+    return fixtureClient.person.create({ data: { email: `${label}-${TAG}@example.com`, name, householdId, isHouseholdLead } });
 }
 
 let survivor: number;
@@ -30,7 +30,7 @@ let survivorMate: number;
 beforeAll(async () => {
     await cleanup();
     const home = await prisma.household.create({ data: { name: `${TAG} home` } });
-    survivor = (await person('survivor', 'Pat New', home.id)).id;
+    survivor = (await person('survivor', 'Pat New', home.id, true)).id;
     survivorMate = (await person('mate', 'Sam Okafor', home.id)).id;
     await prisma.personMerge.create({ data: { fromId: goneId, toId: survivor, snapshot: {} } });
 });

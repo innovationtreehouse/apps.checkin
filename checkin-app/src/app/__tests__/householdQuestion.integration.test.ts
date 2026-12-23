@@ -222,7 +222,7 @@ describe('refusals', () => {
         const edit = () => boardEdit(new Request(`http://localhost/api/membership-ops/people/${added.id}`, {
             method: 'PUT', body: JSON.stringify({ name: 'Corrected' }),
         }) as never, { params: Promise.resolve({ id: String(added.id) }) });
-        const outsider = await addPerson(await household());
+        const outsider = await addPerson(await household(), { isHouseholdLead: true });
 
         signedInAs(outsider.id, { isSysadmin: true });
         await edit();
@@ -235,7 +235,7 @@ describe('refusals', () => {
     });
 
     it('refuses someone with no open question', async () => {
-        const person = await addPerson(await household());
+        const person = await addPerson(await household(), { isHouseholdLead: true });
         signedInAs(person.id);
         expect((await answer(false)).status).toBe(409);
         const res = await ask();

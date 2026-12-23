@@ -167,6 +167,7 @@ describe('Membership application archive API', () => {
 
     it('refuses to close or reopen your own household application (403)', async () => {
         const { householdId, processId } = await makeProcess('OwnHH', 'INTAKE');
+        await fixtureClient.person.create({ data: { name: 'own lead', isHouseholdLead: true, householdId } });
         const selfBoard = await fixtureClient.person.create({ data: { name: 'self board', isBoardMember: true, householdId } });
         asBoard(selfBoard.id);
         expect((await ARCHIVE(req({ processId }) as never)).status).toBe(403);
@@ -506,6 +507,7 @@ describe('Membership application archive API', () => {
         await expect(recordRefund(active.processId, boardId, 'x')).rejects.toMatchObject({ code: 'wrong_phase' });
 
         const own = await makeProcess('RefundOwn', 'PENDING_BG_CLEARANCE', { paidAt: new Date() });
+        await fixtureClient.person.create({ data: { name: 'own lead', isHouseholdLead: true, householdId: own.householdId } });
         const selfBoard = await fixtureClient.person.create({ data: { name: 'self board', isBoardMember: true, householdId: own.householdId } });
         await expect(recordRefund(own.processId, selfBoard.id, 'x')).rejects.toMatchObject({ code: 'same_household_applicant' });
         expect((await prisma.orgMembershipProcess.findUnique({ where: { id: own.processId } }))?.paidAt).not.toBeNull();

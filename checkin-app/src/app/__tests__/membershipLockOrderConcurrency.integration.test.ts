@@ -23,6 +23,7 @@ import { Client } from 'pg';
 import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
 jest.mock('@/lib/membership/boardAlerts', () => ({ notifyBoardPaidReject: jest.fn().mockResolvedValue([]), notifyBoardCheckRejected: jest.fn().mockResolvedValue([]), enqueueBoardPaymentException: jest.fn().mockResolvedValue([]), notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([]) }));
@@ -88,8 +89,8 @@ const holdMembership = (householdId: number) => (holder: Holder) => holder.query
 const holdPerson = (personId: number) => (holder: Holder) => holder.query('SELECT id FROM "Person" WHERE id = $1 FOR UPDATE', [personId]);
 
 async function staff(label: string, flags: { isBoardMember?: boolean; isSysadmin?: boolean; isBackgroundCheckReviewer?: boolean }) {
-    const household = await prisma.household.create({ data: { name: `${TAG} ${label} HH` } });
-    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId: household.id, ...flags, roles: roleRows(flags) } })).id;
+    const householdId = await householdWithLead(fixtureClient, { name: `${TAG} ${label} HH` });
+    return (await fixtureClient.person.create({ data: { name: label, email: `${label}-${TAG}@example.com`, householdId, ...flags, roles: roleRows(flags) } })).id;
 }
 
 /** A family (a lead and an adult, with a membership), a second household, and an open check review of the adult. */
@@ -132,7 +133,7 @@ async function wipe() {
     await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
     await prisma.personMerge.deleteMany({ where: { OR: [{ toId: { in: personIds } }, { fromId: { in: personIds } }] } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
-    await prisma.person.deleteMany({ where: { id: { in: personIds } } });
+    await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
     await prisma.household.deleteMany({ where: { id: { in: ids } } });
 }
 

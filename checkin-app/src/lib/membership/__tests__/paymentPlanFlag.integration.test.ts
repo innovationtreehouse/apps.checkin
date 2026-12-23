@@ -39,8 +39,7 @@ describe('payment-plan request ends when the application moves on', () => {
 
     async function requestedProcess(fields: { bgConsentAt?: Date; bgClearedAt?: Date } = { bgConsentAt: new Date() }) {
         const household = await prisma.household.create({ data: { name: `Family ${seq++} ${TAG}` } });
-        const adult = await fixtureClient.person.create({ data: { name: 'Adult', email: `adult-${seq}-${TAG}@example.com`, householdId: household.id } });
-        await prisma.person.update({ where: { id: adult.id }, data: { isHouseholdLead: true } });
+        const adult = await fixtureClient.person.create({ data: { name: 'Adult', email: `adult-${seq}-${TAG}@example.com`, isHouseholdLead: true, householdId: household.id } });
         const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status: 'NONE', isVolunteerFamily: false } });
         const process = await fixtureClient.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), isPaymentPlanRequested: true, ...fields },

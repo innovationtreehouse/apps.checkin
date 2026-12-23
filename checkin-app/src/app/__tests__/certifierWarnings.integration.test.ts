@@ -42,7 +42,7 @@ async function person({ level, status = 'ACTIVE', role, lastBackgroundCheck = ne
         data: {
             ...signedIn(),
             email: `p${seq}-${TAG}@example.com`, name: `Person ${seq}`, dateOfBirth, lastBackgroundCheck,
-            household: { create: { name: `${TAG} HH ${seq}`, orgMembership: { create: { memberSince: new Date('2026-01-01'), status } } } },
+            isHouseholdLead: true, household: { create: { name: `${TAG} HH ${seq}`, orgMembership: { create: { memberSince: new Date('2026-01-01'), status } } } },
             ...(level && { toolStatuses: { create: { toolId, level } } }),
             ...(role && { roles: { create: { role } } }),
         },

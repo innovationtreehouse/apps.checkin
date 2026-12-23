@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
@@ -93,6 +93,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
         } catch (error) {
             if (error instanceof ServiceError) return apiError(error.message, error.status);
             logger.error("Failed to update payment exception:", error);
+            await logBackendError(error, "PATCH /api/finance-ops/payments/[id]");
             return apiError("Failed to update payment exception", 500);
         }
     }

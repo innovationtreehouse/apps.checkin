@@ -355,14 +355,7 @@ describe('Admin Participants API Integration Tests', () => {
                 body: JSON.stringify({ name: 'Joining Adult', email: 'new-lone-participants-test-join@example.com', over25: true, householdId })
             }) as unknown as Parameters<typeof POST>[0]);
 
-            it.each([
-                ['an empty household', false],
-                ['a household whose members include no lead', true],
-            ] as const)('refuses an add into %s -> 409, creating no one', async (_label, withMember) => {
-                if (withMember) {
-                    await fixtureClient.person.create({ data: { email: 'new-lone-participants-test-member@example.com', name: 'Member', isDeclaredAdult: true, householdId } });
-                }
-
+            it('refuses an add into an empty household -> 409, creating no one', async () => {
                 const res = await add();
                 expect(res.status).toBe(409);
                 expect((await res.json()).error).toMatch(/has no lead/);

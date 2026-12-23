@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { getKioskCertifications } from "@/lib/getKioskCertifications";
@@ -23,6 +23,7 @@ export const GET = withAuth(
         return NextResponse.json({ participants, tools, building: buildingLink() });
     } catch (error) {
         logger.error("Certifications fetch error:", error);
+        await logBackendError(error, "GET /api/kioskdisplay/certifications");
         return apiError("Internal Server Error while fetching certifications.", 500);
     }
 });

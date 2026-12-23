@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
+import { HttpError } from "@checkin/component-ui";
+import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 import InKindQueuePage from "@checkin/bulk-donation/pages/inKindQueue";
 
 const mockReload = jest.fn();
@@ -115,14 +117,38 @@ describe("in-kind queue: finance's QuickBooks actions", () => {
     const skip = screen.getByRole("button", { name: "Skip" });
     expect(skip).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Booked by hand in 2025" } });
+    expect(skip).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Booked by hand in QuickBooks"));
     fireEvent.click(skip);
-    await waitFor(() => expect(lastBody()).toEqual({ action: "skip", reason: "Booked by hand in 2025" }));
+    await waitFor(() => expect(lastBody()).toEqual({ action: "skip", basis: "booked_by_hand", reason: "Booked by hand in 2025" }));
 
     fireEvent.click(screen.getByRole("button", { name: "QuickBooks" }));
     fireEvent.change(screen.getByLabelText("Deposit id"), { target: { value: "51" } });
     fireEvent.change(screen.getByLabelText("Purchase id"), { target: { value: "52" } });
     fireEvent.click(screen.getByRole("button", { name: "Match pair" }));
     await waitFor(() => expect(lastBody()).toEqual({ action: "match", depositId: "51", purchaseId: "52" }));
+  });
+
+  it("offers to skip anyway only once the app can't tell whether it booked the gift, and sends the confirmation", async () => {
+    const CHECKED = "I checked QuickBooks; skip anyway";
+    wrap();
+    fireEvent.click(screen.getByRole("button", { name: "QuickBooks" }));
+    fireEvent.click(screen.getByLabelText("Shouldn't be booked"));
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Given back" } });
+    const skip = screen.getByRole("button", { name: "Skip" });
+
+    mockApi.mockRejectedValueOnce(new HttpError("Already resolved", 409));
+    fireEvent.click(skip);
+    await waitFor(() => expect(mockApi).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(skip).toBeEnabled());
+    expect(screen.queryByLabelText(CHECKED)).toBeNull();
+
+    mockApi.mockRejectedValueOnce(new HttpError("QuickBooks is not connected", 503, [], QUICKBOOKS_UNSURE));
+    fireEvent.click(skip);
+    fireEvent.click(await screen.findByLabelText(CHECKED));
+    await waitFor(() => expect(skip).toBeEnabled());
+    fireEvent.click(skip);
+    await waitFor(() => expect(lastBody()).toEqual({ action: "skip", basis: "not_to_book", reason: "Given back", checkedQuickBooks: true }));
   });
 
   it("offers the actions only to finance, and only on a gift the drain handed over", () => {

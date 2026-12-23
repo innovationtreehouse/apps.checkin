@@ -43,14 +43,14 @@ describe.each([
 
     it("adds an adult whose exact age is to come, answering without the age group", async () => {
         expect((await post({ ageToCome: "ADULT" })).status).toBe(200);
-        expect(create).toHaveBeenCalledWith({ name: "Ada", email: "ada@example.com", ageToCome: "ADULT" }, expect.anything());
+        expect(create).toHaveBeenCalledWith({ name: "Ada", email: "ada@example.com", ageToCome: "ADULT" }, { actor: { actorId: 1, actorSystem: null }, cause: "contact_add" }, expect.anything());
         expect(prisma.person.findUnique).toHaveBeenLastCalledWith(expect.objectContaining({ omit: { dateOfBirth: true, ageToCome: true } }));
     });
 
     it("adds a contact whose address is on the organization's own domain", async () => {
         const email = `front-desk@${ORG_DOMAIN}`;
         expect((await post({ email, over25: true })).status).toBe(200);
-        expect(create).toHaveBeenCalledWith(expect.objectContaining({ email }), expect.anything());
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ email }), expect.anything(), expect.anything());
     });
 
     it.each([["a child", { ageToCome: "CHILD" }], ["no age at all", {}]])("refuses %s, creating nothing", async (_case, body) => {

@@ -112,10 +112,7 @@ describe('Admin Households API Integration Tests', () => {
             data: { email: 'lead1-households-api-test@example.com', name: 'Lead 1 Households Test', householdId: testHousehold1Id, isHouseholdLead: true }
         })).id;
 
-        const household2 = await prisma.household.create({
-            data: { name: 'Households API Test 2' }
-        });
-        testHousehold2Id = household2.id;
+        testHousehold2Id = await householdWithLead(fixtureClient, { name: 'Households API Test 2' });
 
         // Add user to household 2 for search testing
         const user = await fixtureClient.person.create({

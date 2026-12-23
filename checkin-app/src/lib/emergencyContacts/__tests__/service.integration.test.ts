@@ -27,6 +27,7 @@ import { applicationTracks } from '@/test-helpers/applicationTracks';
 import { withArchivedHouseholds } from '@/lib/household/archived';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 const TAG = "ec-service-test";
 
@@ -42,8 +43,7 @@ async function wipe() {
 }
 
 async function makeHousehold(suffix: string) {
-    const hh = await prisma.household.create({ data: { name: `${TAG}-${suffix}` } });
-    return hh.id;
+    return householdWithLead(fixtureClient, { name: `${TAG}-${suffix}` });
 }
 
 async function addMember(householdId: number, data: { name: string; email?: string; phone?: string }) {

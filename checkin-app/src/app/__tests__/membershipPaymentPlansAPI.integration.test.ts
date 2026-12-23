@@ -71,8 +71,7 @@ describe('Membership payment-plan routes', () => {
         const hh = await prisma.household.create({ data: { name: `${label}-${n} ${TAG}` } });
         let personId: number | undefined;
         if (opts.withLead) {
-            const lead = await fixtureClient.person.create({ data: { email: `lead-${label}-${n}-${TAG}@example.com`, name: 'Lead', householdId: hh.id } });
-            await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
+            const lead = await fixtureClient.person.create({ data: { email: `lead-${label}-${n}-${TAG}@example.com`, name: 'Lead', isHouseholdLead: true, householdId: hh.id } });
             personId = lead.id;
         }
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE', isVolunteerFamily: false } });
@@ -226,7 +225,7 @@ describe('Membership payment-plan routes', () => {
         });
 
         it('403 (conflict of interest) when a finance holder approves their OWN household; the request is untouched', async () => {
-            const own = await makeProc('ApproveCOI', { requested: true });
+            const own = await makeProc('ApproveCOI', { requested: true, withLead: true });
             const boardKin = await fixtureClient.person.create({
                 data: { name: 'Board Kin', email: `approve-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
@@ -295,7 +294,7 @@ describe('Membership payment-plan routes', () => {
         });
 
         it('403 (conflict of interest) when a finance holder denies their OWN household; the request is untouched', async () => {
-            const own = await makeProc('DenyCOI', { requested: true });
+            const own = await makeProc('DenyCOI', { requested: true, withLead: true });
             const boardKin = await fixtureClient.person.create({
                 data: { name: 'Board Kin', email: `board-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });
@@ -312,7 +311,7 @@ describe('Membership payment-plan routes', () => {
         });
 
         it('a board+sysadmin may NOT deny their own household either', async () => {
-            const own = await makeProc('DenySysadmin', { requested: true });
+            const own = await makeProc('DenySysadmin', { requested: true, withLead: true });
             const sysKin = await fixtureClient.person.create({
                 data: { name: 'Sys Kin', email: `sys-kin-${own.processId}-${TAG}@example.com`, isBoardMember: true, householdId: own.householdId, roles: { create: { role: 'FINANCE' } } },
             });

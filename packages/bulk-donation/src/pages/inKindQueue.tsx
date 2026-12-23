@@ -1,13 +1,13 @@
 "use client";
 import { useState } from "react";
 import { useViewer } from "@checkin/component-ui";
-import { Alert, Anchor, Badge, Button, Checkbox, Group, NumberInput, Paper, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Checkbox, Group, NumberInput, Paper, Radio, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { act, api, useLoad, when } from "../components/api";
 import { formatGtinDisplay } from "@checkin/gtin";
 import { dollarsToCents, formatCents } from "@checkin/money";
 import { freeLines } from "../lib/in-kind-value";
-import { LINE_ACCOUNT_TYPES } from "@checkin/quickbooks/accountTypes";
-import { InactivePickWarning, LoadError, QuickBooksListsRefresh } from "@checkin/component-ui";
+import { LINE_ACCOUNT_TYPES, QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
+import { HttpError, InactivePickWarning, LoadError, QuickBooksListsRefresh } from "@checkin/component-ui";
 import { IN_KIND_STATE as STATE, type InKindSource, type WaitingOn } from "../components/inKindState";
 
 interface QueueLine {
@@ -195,13 +195,17 @@ const isHeld = (q: QueueItem) => q.qbState !== null && QB_HELD.includes(q.qbStat
 const isDrifted = (q: QueueItem) => q.qbState === "DRIFT";
 
 /**
- * Finance's QuickBooks actions on one gift: book it, skip it with a reason, or match entries
+ * Finance's QuickBooks actions on one gift: book it, skip it with a basis and a reason, or match entries
  * booked by hand by id, while the drain holds it for finance; and clear its note once answered.
+ * Once the app can't tell whether it booked the gift, finance may confirm they checked and skip anyway.
  * A gift whose entry changed in QuickBooks can be matched again or skipped, never booked.
  * A held gift's lines can each be given an account by hand, which wins over the account rules.
  */
 function QbPanel({ item, onDone }: { item: QueueItem; onDone: () => void }) {
+  const [basis, setBasis] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  const [unsure, setUnsure] = useState(false);
+  const [checkedQuickBooks, setCheckedQuickBooks] = useState(false);
   const [clearReason, setClearReason] = useState("");
   const [journalEntryId, setJournalEntryId] = useState("");
   const [depositId, setDepositId] = useState("");
@@ -212,9 +216,18 @@ function QbPanel({ item, onDone }: { item: QueueItem; onDone: () => void }) {
   const nameOf = new Map((live.data ?? []).map((a) => [a.id, a.name]));
   const options = (live.data ?? []).filter((a) => a.active && DONATED_TYPES.has(a.accountType)).map((a) => ({ value: a.id, label: `${a.name} (${a.accountType})` }));
 
-  async function send(body: Record<string, string | number>, label: string) {
+  async function post(body: Record<string, string | number | boolean | null>) {
+    try {
+      return await api(`/in-kind/${item.source}/${item.id}/qb-resolve`, { method: "POST", body: JSON.stringify(body) });
+    } catch (e) {
+      if (e instanceof HttpError && e.code === QUICKBOOKS_UNSURE) setUnsure(true);
+      throw e;
+    }
+  }
+
+  async function send(body: Record<string, string | number | boolean | null>, label: string) {
     setBusy(true);
-    await act(() => api(`/in-kind/${item.source}/${item.id}/qb-resolve`, { method: "POST", body: JSON.stringify(body) }), label, onDone);
+    await act(() => post(body), label, onDone);
     setBusy(false);
   }
 
@@ -263,9 +276,24 @@ function QbPanel({ item, onDone }: { item: QueueItem; onDone: () => void }) {
         )}
         {(isHeld(item) || isDrifted(item)) && (
           <>
+            <Radio.Group label="Why skip it" value={basis} onChange={setBasis}>
+              <Group mt={4}>
+                <Radio value="booked_by_hand" label="Booked by hand in QuickBooks" />
+                <Radio value="not_to_book" label="Shouldn't be booked" />
+              </Group>
+            </Radio.Group>
+            {unsure && <Checkbox label="I checked QuickBooks; skip anyway" checked={checkedQuickBooks} onChange={(e) => setCheckedQuickBooks(e.currentTarget.checked)} />}
             <Group align="end">
-              <TextInput label="Reason" placeholder="Booked by hand, out of scope, …" value={reason} onChange={(e) => setReason(e.currentTarget.value)} w={320} />
-              <Button variant="light" color="gray" onClick={() => send({ action: "skip", reason }, "Skipped")} disabled={!reason.trim()} loading={busy}>Skip</Button>
+              <TextInput label="Reason" placeholder="Journal entry 1234, out of scope, …" value={reason} onChange={(e) => setReason(e.currentTarget.value)} w={320} />
+              <Button
+                variant="light"
+                color="gray"
+                onClick={() => send({ action: "skip", basis, reason, ...(checkedQuickBooks && { checkedQuickBooks }) }, "Skipped")}
+                disabled={!basis || !reason.trim()}
+                loading={busy}
+              >
+                Skip
+              </Button>
             </Group>
             <Group align="end">
               <TextInput label="Journal entry id" value={journalEntryId} onChange={(e) => setJournalEntryId(e.currentTarget.value)} w={160} />

@@ -1,4 +1,4 @@
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { ApiResponseError, handler } from "@/security/handler";
 import prisma from "@/lib/prisma";
 import { personActor, recordAudit } from "@/lib/auditActor";
@@ -176,6 +176,7 @@ export const POST = handler(
         } catch (error) {
             if (error instanceof ApiResponseError) throw error;
             logger.error("Failed to track match-audit gap:", error);
+            await logBackendError(error, "POST /api/finance-ops/s-read/match-audit/track");
             throw new ApiResponseError(500, "Failed to track the gap");
         }
         return { MatchAuditTrackResult: { tracked: true } };

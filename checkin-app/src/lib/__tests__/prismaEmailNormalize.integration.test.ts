@@ -9,6 +9,7 @@
 
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 // All fixtures carry this marker so cleanup is scoped (this file shares one DB
 // with ~285 other integration files per jest worker — an unscoped wipe corrupts
@@ -19,12 +20,11 @@ describe('Person.email write-time normalization', () => {
     let householdId: number;
 
     beforeAll(async () => {
-        const hh = await prisma.household.create({ data: { name: `${MARK}-hh` } });
-        householdId = hh.id;
+        householdId = await householdWithLead(fixtureClient, { name: `${MARK}-hh` });
     });
 
     afterEach(async () => {
-        await prisma.person.deleteMany({ where: { householdId } });
+        await prisma.person.deleteMany({ where: { householdId, isHouseholdLead: false } });
     });
 
     afterAll(async () => {
@@ -90,7 +90,7 @@ describe('Person.email write-time normalization', () => {
             ],
         });
         const rows = await prisma.person.findMany({
-            where: { householdId },
+            where: { householdId, isHouseholdLead: false },
             select: { email: true },
             orderBy: { email: 'asc' },
         });

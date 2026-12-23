@@ -238,17 +238,11 @@ describe('Admin Participant Household API Integration Tests', () => {
             expect(auditJson(log.oldData)).not.toHaveProperty('isHouseholdLead');
         });
 
-        it.each([
-            ['an empty household', false],
-            ['a household whose members include no lead', true],
-        ] as const)('refuses moving someone into %s -> 409, unchanged', async (_label, withMember) => {
+        it('refuses moving someone into an empty household -> 409, unchanged', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
             const leaderless = await prisma.household.create({ data: { name: 'Household API Test Leaderless' } });
-            if (withMember) {
-                await fixtureClient.person.create({ data: { email: 'member-household-api-test@example.com', name: 'Subject Test', isDeclaredAdult: true, householdId: leaderless.id } });
-            }
             const before = await prisma.person.findUniqueOrThrow({ where: { id: testParticipantId }, select: { householdId: true } });
 
             const req = new Request(`http://localhost:4000/api/membership-ops/people/${testParticipantId}/household`, {

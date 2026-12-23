@@ -60,6 +60,7 @@ import { HOUSEHOLD_LEAD_WITH_OTHERS_CODE } from '@/lib/person/merge/mergeRefusal
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { HOUSEHOLD_LEAD_NAME, householdWithLead } from "@/test-helpers/householdLead";
 
 // Base fixture participants differ on name+email by design (realistic collision
 // data for the field-picker tests below). name is a per-field conflict and both
@@ -124,14 +125,14 @@ describe("Merge Participants API", () => {
         createdBucketIds = [];
         createdProcessIds = [];
 
-        const hh = await prisma.household.create({ data: { name: "Merge Test Household" } });
-        householdId = hh.id;
+        // Neither merge subject is the lead: the route refuses merging away a lead who leaves others behind.
+        householdId = await householdWithLead(fixtureClient, { name: "Merge Test Household" });
 
         // The actor lives OUTSIDE the merge subjects' household: the route refuses any
         // merge touching the actor's own household (conflict of interest).
         const actor = await fixtureClient.person.create({
             data: {
-                name: "Board Actor", email: "actor@example.com", isBoardMember: true,
+                name: "Board Actor", email: "actor@example.com", isBoardMember: true, isHouseholdLead: true,
                 householdId: await makeHousehold("Merge Test Actor Household"),
             }
         });
@@ -142,12 +143,12 @@ describe("Merge Participants API", () => {
         });
 
         const pKeep = await fixtureClient.person.create({
-            data: { ...signedIn(), name: "Keep User", email: "keep@example.com", householdId: hh.id }
+            data: { ...signedIn(), name: "Keep User", email: "keep@example.com", householdId }
         });
         pKeepId = pKeep.id;
 
         const pMerge = await fixtureClient.person.create({
-            data: { name: "Merge User", email: "merge@example.com", phone: "123-456-7890", householdId: hh.id }
+            data: { name: "Merge User", email: "merge@example.com", phone: "123-456-7890", householdId }
         });
         pMergeId = pMerge.id;
     });
@@ -188,7 +189,7 @@ describe("Merge Participants API", () => {
         if (createdEventId) await prisma.event.deleteMany({ where: { id: createdEventId } });
         if (createdProgramId) await prisma.program.deleteMany({ where: { id: createdProgramId } });
         // Account/Session cascade-delete with their Person; no manual step needed.
-        await prisma.person.deleteMany({ where: { id: { in: personIds } } });
+        await prisma.person.deleteMany({ where: { OR: [{ id: { in: personIds } }, { householdId }] } });
 
         if (createdToolId) await prisma.tool.deleteMany({ where: { id: createdToolId } });
         if (createdCorporationId) await prisma.corporation.deleteMany({ where: { id: createdCorporationId } });
@@ -281,7 +282,7 @@ describe("Merge Participants API", () => {
 
     it("refuses with 400 when the merged-away record's household is denied between the pre-check and the transaction", async () => {
         const otherHh = await makeHousehold("Merge Test Later Denied Household");
-        await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherHh } });
+        await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherHh, isHouseholdLead: true } });
         const realTransaction = prisma.$transaction.bind(prisma) as (fn: unknown) => Promise<unknown>;
         const spy = jest.spyOn(prisma, "$transaction").mockImplementation((async (fn: unknown) => {
             await fixtureClient.orgMembership.upsert({ where: { householdId: otherHh }, create: { memberSince: new Date("2026-01-01"), householdId: otherHh, status: "DENIED" }, update: {} });
@@ -302,7 +303,7 @@ describe("Merge Participants API", () => {
         const movedTo = await makeHousehold("Merge Test Moved Household");
         const realTransaction = prisma.$transaction.bind(prisma) as (fn: unknown) => Promise<unknown>;
         const spy = jest.spyOn(prisma, "$transaction").mockImplementation((async (fn: unknown) => {
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: movedTo } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: movedTo, isHouseholdLead: true } });
             return realTransaction(fn);
         }) as unknown as typeof prisma.$transaction);
         try {
@@ -317,7 +318,7 @@ describe("Merge Participants API", () => {
 
     it("waits on a deny holding the merged-away household's membership row, then refuses", async () => {
         const otherHh = await makeHousehold("Merge Test Deny In Flight Household", "NONE");
-        await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherHh } });
+        await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherHh, isHouseholdLead: true } });
         let release!: () => void;
         const released = new Promise<void>((r) => (release = r));
         let lockHeld!: (pid: number) => void;
@@ -347,7 +348,7 @@ describe("Merge Participants API", () => {
 
     it("takes the household's membership row before its application row, so a payment holding the membership does not deadlock it", async () => {
         const otherHh = await makeHousehold("Merge Test Payment In Flight Household", "NONE");
-        await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherHh } });
+        await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherHh, isHouseholdLead: true } });
         const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: otherHh } });
         const process = await fixtureClient.orgMembershipProcess.create({
             data: { orgMembershipId: membership.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_PAYMENT'), contractSignedAt: new Date(), zohoSignerPersonId: pMergeId },
@@ -964,14 +965,14 @@ describe("Merge Participants API", () => {
 
         it("archives the emptied household through the Board's archive route, and a later Board move into it is refused", async () => {
             const lonelyHh = await makeHousehold("Merge Test Lonely Household");
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: lonelyHh } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: lonelyHh, isHouseholdLead: true } });
             expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
             expect(await prisma.person.count({ where: { householdId: lonelyHh } })).toBe(0);
 
             expect((await archive(lonelyHh)).status).toBe(200);
             expect(await archivedAt(lonelyHh)).not.toBeNull();
 
-            const mover = await fixtureClient.person.create({ data: { name: "Mover", householdId: await makeHousehold("Merge Test Mover Household") } });
+            const mover = await fixtureClient.person.create({ data: { name: "Mover", isHouseholdLead: true, householdId: await makeHousehold("Merge Test Mover Household") } });
             extraPersonIds.push(mover.id);
             // 409 where row security does not bind this connection, 404 where it hides the archived row.
             expect([404, 409]).toContain((await moveInto(mover.id, lonelyHh)).status);
@@ -980,7 +981,7 @@ describe("Merge Participants API", () => {
 
         it("refuses the archive with its reason and leaves the merge standing", async () => {
             const paidHh = await makeHousehold("Merge Test Paid Household", "NONE");
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: paidHh } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: paidHh, isHouseholdLead: true } });
             const membership = await prisma.orgMembership.findUniqueOrThrow({ where: { householdId: paidHh } });
             const paid = await fixtureClient.orgMembershipProcess.create({
                 data: { orgMembershipId: membership.id, kind: "INITIAL", membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_BG_CLEARANCE'), paidAt: new Date() },
@@ -1023,7 +1024,7 @@ describe("Merge Participants API", () => {
             // says nothing about who is left to use the merged-away membership.
             await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: "ACTIVE" } });
             const otherActive = await makeHousehold("Other Active Household", "ACTIVE");
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherActive } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherActive, isHouseholdLead: true } });
 
             const res = await POST(mergeReq(pKeepId, pMergeId));
             expect(res.status).toBe(400);
@@ -1033,7 +1034,7 @@ describe("Merge Participants API", () => {
 
         it("allows an ACTIVE household merge when another live member remains", async () => {
             const memberHh = await makeHousehold("Shared Member Household", "ACTIVE");
-            const sibling = await fixtureClient.person.create({ data: { name: "Sibling", householdId: memberHh } });
+            const sibling = await fixtureClient.person.create({ data: { name: "Sibling", isHouseholdLead: true, householdId: memberHh } });
             extraPersonIds.push(sibling.id);
             await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: memberHh } });
 
@@ -1044,7 +1045,7 @@ describe("Merge Participants API", () => {
 
         it("400s when the merged-away record's household is DENIED and the keeper's is NONE (restriction laundered)", async () => {
             const deniedHh = await makeHousehold("Denied Household", "DENIED");
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: deniedHh } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: deniedHh, isHouseholdLead: true } });
 
             const res = await POST(mergeReq(pKeepId, pMergeId));
             expect(res.status).toBe(400);
@@ -1063,9 +1064,9 @@ describe("Merge Participants API", () => {
 
         it("400s when the KEEPER's household carries the restriction and the merged-away side is weaker", async () => {
             const revokedHh = await makeHousehold("Revoked Household", "REVOKED");
-            await fixtureClient.person.update({ where: { id: pKeepId }, data: { householdId: revokedHh } });
+            await fixtureClient.person.update({ where: { id: pKeepId }, data: { householdId: revokedHh, isHouseholdLead: true } });
             const noneHh = await makeHousehold("Plain Household", "NONE");
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: noneHh } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: noneHh, isHouseholdLead: true } });
 
             const res = await POST(mergeReq(pKeepId, pMergeId));
             expect(res.status).toBe(400);
@@ -1078,9 +1079,9 @@ describe("Merge Participants API", () => {
             // Both on fresh households — the fixture's own household holds the board
             // actor, and a household containing a board member cannot be DENIED.
             const keepDenied = await makeHousehold("Keeper Denied Household", "DENIED");
-            await fixtureClient.person.update({ where: { id: pKeepId }, data: { householdId: keepDenied } });
+            await fixtureClient.person.update({ where: { id: pKeepId }, data: { householdId: keepDenied, isHouseholdLead: true } });
             const otherDenied = await makeHousehold("Other Denied Household", "DENIED");
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherDenied } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: otherDenied, isHouseholdLead: true } });
 
             // Nothing of value is stranded by a live-empty DENIED household, and the
             // survivor stays denied either way — no restriction changes hands.
@@ -1103,7 +1104,7 @@ describe("Merge Participants API", () => {
 
         it("allows the merge when one household has an explicit NONE row and the other has no membership at all", async () => {
             const noneHh = await makeHousehold("Explicit None Household", "NONE");
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: noneHh } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: noneHh, isHouseholdLead: true } });
 
             const res = await POST(mergeReq(pKeepId, pMergeId));
             expect(res.status).toBe(200);
@@ -1113,7 +1114,7 @@ describe("Merge Participants API", () => {
             // A alone in a NONE household, B alone in an ACTIVE one: merging B away
             // strands the membership, merging A away is the ordinary dedupe.
             const activeHh = await makeHousehold("Analyze Active Household", "ACTIVE");
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: activeHh } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: activeHh, isHouseholdLead: true } });
 
             const res = await analyzeGET(analyzeReq(pKeepId, pMergeId));
             expect(res.status).toBe(200);
@@ -1122,7 +1123,7 @@ describe("Merge Participants API", () => {
             expect(data.membershipBlock.bAsKeeper).toBeNull();
 
             // Back in one household, neither direction is blocked.
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId, isHouseholdLead: false } });
             const clean = await analyzeGET(analyzeReq(pKeepId, pMergeId));
             expect((await clean.json()).membershipBlock).toEqual({ aAsKeeper: null, bAsKeeper: null });
         });
@@ -1134,7 +1135,7 @@ describe("Merge Participants API", () => {
     describe("conflict of interest", () => {
         it("403s when the actor shares a household with the kept record", async () => {
             const mergedAwayHh = await makeHousehold("Merged-Away Household");
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: mergedAwayHh } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: mergedAwayHh, isHouseholdLead: true } });
             await fixtureClient.person.update({ where: { id: actorId }, data: { householdId } });
 
             const res = await POST(mergeReq(pKeepId, pMergeId));
@@ -1153,7 +1154,7 @@ describe("Merge Participants API", () => {
 
         it("403s when the actor shares a household with the merged-away record only", async () => {
             const keeperHh = await makeHousehold("Keeper Household");
-            await fixtureClient.person.update({ where: { id: pKeepId }, data: { householdId: keeperHh } });
+            await fixtureClient.person.update({ where: { id: pKeepId }, data: { householdId: keeperHh, isHouseholdLead: true } });
             await fixtureClient.person.update({ where: { id: actorId }, data: { householdId } });
 
             const res = await POST(mergeReq(pKeepId, pMergeId));
@@ -1184,7 +1185,7 @@ describe("Merge Participants API", () => {
 
         it("allows the merge when the actor is outside both households", async () => {
             const mergedAwayHh = await makeHousehold("Unrelated Household");
-            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: mergedAwayHh } });
+            await fixtureClient.person.update({ where: { id: pMergeId }, data: { householdId: mergedAwayHh, isHouseholdLead: true } });
 
             const res = await POST(mergeReq(pKeepId, pMergeId));
             expect(res.status).toBe(200);
@@ -2025,7 +2026,7 @@ describe("Merge Participants API", () => {
         // The repoint AND the proof it isn't over-refused: two DIFFERENT reviewers each
         // naming one of the duplicate identities is an ordinary 2-of-N review.
         it("moves BackgroundCheckAttestation.subjectPersonId, even when another reviewer named the survivor", async () => {
-            const reviewer2 = await fixtureClient.person.create({ data: { name: "Second Reviewer", householdId: await makeHousehold("Reviewer Two Household") } });
+            const reviewer2 = await fixtureClient.person.create({ data: { name: "Second Reviewer", isHouseholdLead: true, householdId: await makeHousehold("Reviewer Two Household") } });
             extraPersonIds.push(reviewer2.id);
             const process = await fixtureClient.orgMembershipProcess.create({ data: { kind: "PERSON_BG", ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), requestedForHouseholdId: await makeHousehold("Requesting Household") } });
             createdProcessIds.push(process.id);
@@ -2307,7 +2308,7 @@ describe("Merge Participants API", () => {
             beforeAll(async () => {
                 adopterHouseholdId = (await prisma.household.create({ data: { name: "Merge Test KVA Adopter Household" } })).id;
                 adopterId = (await fixtureClient.person.create({
-                    data: { name: "KVA Adopter", email: "kva-adopter@example.com", isBoardMember: true, householdId: adopterHouseholdId },
+                    data: { name: "KVA Adopter", email: "kva-adopter@example.com", isBoardMember: true, isHouseholdLead: true, householdId: adopterHouseholdId },
                 })).id;
                 await prisma.agreementDocumentVersion.create({
                     data: {
@@ -2493,6 +2494,7 @@ describe("Merge Participants API", () => {
             // The keeper is the household's only lead and has no check of its own, so the
             // carried date is what makes the household qualify.
             await fixtureClient.person.update({ where: { id: pKeepId }, data: { isHouseholdLead: true, lastBackgroundCheck: null } });
+            await prisma.person.deleteMany({ where: { householdId, name: HOUSEHOLD_LEAD_NAME } });
             await fixtureClient.person.update({ where: { id: pMergeId }, data: { lastBackgroundCheck: FRESH } });
             const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId, status: "NONE" } });
             membershipId = membership.id;

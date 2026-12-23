@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { assertHouseholdLead, createTrustedAdult, TrustedAdultError } from "@/lib/trusted-adult/service";
 import { apiError } from "@/lib/api-response";
@@ -53,6 +53,7 @@ export const POST = withAuth({}, async (req, auth) => {
             return trustedAdultErrorResponse(error);
         }
         logger.error("Trusted adult create error:", error);
+        await logBackendError(error, "POST /api/trusted-adults");
         return apiError("Internal Server Error", 500);
     }
 });
