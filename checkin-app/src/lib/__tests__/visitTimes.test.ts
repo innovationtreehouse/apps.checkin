@@ -14,6 +14,11 @@ describe("parseVisitTime", () => {
     });
   });
 
+  it("rejects a day the calendar lacks per field", () => {
+    expect(parseVisitTime("2026-02-31T10:00:00Z", "arrival", now)).toEqual({ ok: false, error: "Invalid arrival time" });
+    expect(parseVisitTime("2026-02-31T10:00:00Z", "departure", now)).toEqual({ ok: false, error: "Invalid departure time" });
+  });
+
   it("rejects a future time with the right wording per field", () => {
     const future = new Date(now.getTime() + 60_000).toISOString();
     expect(parseVisitTime(future, "arrival", now)).toEqual({

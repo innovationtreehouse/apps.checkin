@@ -535,6 +535,7 @@ describe('POST /api/scan', () => {
         it.each([
             ['without a scannedAt', { scannedAt: undefined }],
             ['with an unparseable scannedAt', { scannedAt: 'not-a-date' }],
+            ['with a scannedAt on a day the calendar lacks', { scannedAt: '2026-02-31T10:00:00Z' }],
         ])('parks a replay %s as having no scan time, its server-now time marked suspect', async (_label, overrides) => {
             (prisma.rawBadgeLog.findUnique as jest.Mock).mockResolvedValue(null);
             const res = await POST(replayReq({ intent: 'OUT', ...overrides }));

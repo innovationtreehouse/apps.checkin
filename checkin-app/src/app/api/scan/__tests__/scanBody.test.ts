@@ -82,6 +82,7 @@ describe('parseScanBody', () => {
             ['an unknown intent', { intent: 'SIDEWAYS' }],
             ['a malformed protocolVersion', { protocolVersion: '2' }],
             ['an unknown close kind', { close: 'later' }],
+            ['a rosterAsOf on a day the calendar lacks', { rosterAsOf: '2026-02-31T10:00:00Z' }],
         ])('is what an unreadable replay with %s becomes, status 400 and never a close', (_label, overrides) => {
             const scan = parse({ personId: 7, replay: true, clientEventId: 'e1', scannedAt: at, ...overrides });
             expect(scan).toMatchObject({ kind: 'dead', status: 400 });
@@ -103,6 +104,7 @@ describe('parseScanBody', () => {
         it.each([
             ['without a scannedAt', {}],
             ['with an unparseable scannedAt', { scannedAt: 'not-a-date' }],
+            ['with a scannedAt on a day the calendar lacks', { scannedAt: '2026-02-31T10:00:00Z' }],
         ])('parks a replay %s as having no scan time, its clock suspect', (_label, overrides) => {
             expect(parse({ personId: 7, replay: true, clientEventId: 'e1', ...overrides }))
                 .toMatchObject({ kind: 'dead', status: 'no_scan_time', scannedAt: null, clockSuspect: true });
@@ -166,12 +168,15 @@ describe('parseScanBody', () => {
             [{ dead: true, replay: true }, 'dead and replay are mutually exclusive.'],
             [{ dead: true, scannedAt: at }, 'A dead-lettered scan requires clientEventId.'],
             [{ dead: true, clientEventId: 'e1' }, 'A dead-lettered scan requires a valid scannedAt.'],
+            [{ dead: true, clientEventId: 'e1', scannedAt: 'not-a-date' }, 'A dead-lettered scan requires a valid scannedAt.'],
+            [{ dead: true, clientEventId: 'e1', scannedAt: '2026-02-31T10:00:00Z' }, 'A dead-lettered scan requires a valid scannedAt.'],
             [{ dead: true, clientEventId: 'e1', scannedAt: at, intent: 'SIDEWAYS' }, 'intent must be IN or OUT.'],
             [{ intent: 'SIDEWAYS' }, 'intent must be IN or OUT.'],
             [{ close: 'later' }, 'close must be alone or confirmed.'],
             [{ close: 'alone', intent: 'IN' }, 'A close is a checkout; intent must be OUT.'],
             [{ shownEmpty: true, intent: 'IN' }, 'A close is a checkout; intent must be OUT.'],
             [{ rosterAsOf: 'soon' }, 'rosterAsOf must be a timestamp.'],
+            [{ rosterAsOf: '2026-02-31T10:00:00Z' }, 'rosterAsOf must be a timestamp.'],
             [{ scanTimeUncertaintyMs: -1 }, 'scanTimeUncertaintyMs must be a non-negative number.'],
             [{ scanTimeUncertaintyMs: '5' }, 'scanTimeUncertaintyMs must be a non-negative number.'],
             [{ clockSuspect: 'yes' }, 'clockSuspect must be a boolean.'],

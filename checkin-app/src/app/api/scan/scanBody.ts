@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { CloseKind } from "@/lib/attendance/close";
+import { parseDateOnly } from "@/lib/time";
 import { MAX_INT4 } from "@checkin/component-kit/int4";
 
 // Far beyond any honest kiosk figure (about a second online, some seconds after
@@ -15,7 +16,7 @@ const isProtocolVersion = (v: unknown): v is number =>
     typeof v === 'number' && Number.isInteger(v) && v >= 1;
 
 const isTimestamp = (v: unknown): Date | null => {
-    const parsed = typeof v === 'string' ? new Date(v) : null;
+    const parsed = typeof v === 'string' ? parseDateOnly(v) : null;
     return parsed && !isNaN(parsed.getTime()) ? parsed : null;
 };
 

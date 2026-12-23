@@ -7,6 +7,7 @@ import type { TxClient } from "@/lib/db-client";
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
 import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
+import { parseDateOnly } from "@/lib/time";
 import { visitSpanError } from "@/lib/visitTimes";
 import { visitSubject } from "@/lib/visit/scope";
 import { appendPresenceEvent, PresenceClass } from "@/lib/presence/events";
@@ -46,10 +47,10 @@ export const POST = withAuth({}, async (req, auth) => {
         }
         const subjectId = subject.id;
 
-        const arrivalTime = new Date(arrivedAt);
-        const departureTime = new Date(departedAt);
+        const arrivalTime = parseDateOnly(arrivedAt);
+        const departureTime = parseDateOnly(departedAt);
 
-        if (isNaN(arrivalTime.getTime())) {
+        if (!arrivalTime || isNaN(arrivalTime.getTime())) {
             return apiError("Invalid arrival time", 400);
         }
 
@@ -65,7 +66,7 @@ export const POST = withAuth({}, async (req, auth) => {
         if (arrivalTime.getTime() > now.getTime()) {
             arrivalTime.setTime(now.getTime());
         }
-        if (isNaN(departureTime.getTime())) {
+        if (!departureTime || isNaN(departureTime.getTime())) {
             return apiError("Invalid departure time", 400);
         }
         if (departureTime.getTime() > now.getTime() + futureSkewMs) {
