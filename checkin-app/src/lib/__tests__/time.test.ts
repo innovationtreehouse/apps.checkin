@@ -1,4 +1,4 @@
-import { formatDate, formatTime, formatDateTime, formatVisitRange, APP_TIMEZONE, toDatetimeLocal, fromDatetimeLocal, formatDateOnly, parseDateOnly, isYouth, calculateAge, calendarDayIn, dayStartIn, isoDay, dayFilterBound } from '../time';
+import { formatDate, formatTime, formatDateTime, formatVisitRange, APP_TIMEZONE, toDatetimeLocal, fromDatetimeLocal, formatDateOnly, parseDateOnly, isYouth, calculateAge, calendarDayIn, dayStartIn, isoDay, dayFilterBound, calendarDay, parseDay, addDays, type CalendarDay, type Instant, type NotDay, type NotInstant } from '../time';
 import { pinTimezone } from '@/test-helpers/tz';
 
 /** The instant formatters take the zone explicitly; these suites pass the org default. */
@@ -23,7 +23,7 @@ describe('calendar-date helpers', () => {
   it('round-trips picked date → stored value → display and input value', () => {
     for (const picked of ['2026-01-15', '2026-03-08', '2026-09-01', '2026-11-01']) {
       const stored = parseDateOnly(picked)!;
-      expect(isoDay(stored)).toBe(picked);
+      expect(isoDay(parseDay(picked)!)).toBe(picked);
       const [y, m, d] = picked.split('-').map(Number);
       expect(formatDateOnly(stored)).toBe(`${m}/${d}/${y}`);
     }
@@ -112,11 +112,41 @@ describe('calendarDayIn', () => {
   });
 });
 
+describe('calendar days', () => {
+  it('parses only a bare day the calendar has', () => {
+    expect(parseDay('2024-02-29')).toEqual(new Date('2024-02-29T00:00:00.000Z'));
+    for (const value of ['', null, undefined, 'not-a-day', '2026-2-3', '2026-02-31', '2026-13-01', '2026-09-01T00:00:00.000Z', ' 2026-09-01']) {
+      expect(parseDay(value)).toBeNull();
+    }
+  });
+
+  it('builds a day from parts, rolling over as Date.UTC does', () => {
+    expect(isoDay(calendarDay(2026, 0, 31))).toBe('2026-01-31');
+    expect(isoDay(calendarDay(2026, -1, 1))).toBe('2025-12-01');
+  });
+
+  it('moves by whole days across clock changes and year ends, leaving the day it was given alone', () => {
+    const day = calendarDay(2026, 2, 7);
+    expect(isoDay(addDays(day, 1))).toBe('2026-03-08');
+    expect(isoDay(addDays(day, 2))).toBe('2026-03-09');
+    expect(isoDay(day)).toBe('2026-03-07');
+    expect(isoDay(addDays(calendarDay(2026, 0, 1), -1))).toBe('2025-12-31');
+    expect(isoDay(addDays(parseDay('0050-01-01')!, 1))).toBe('0050-01-02');
+  });
+
+  it('are refused by the moment helpers, and moments by the day helpers, at compile time', () => {
+    type Refused<T> = [T] extends [never] ? true : false;
+    const refused: [Refused<NotDay<CalendarDay>>, Refused<NotInstant<Instant>>] = [true, true];
+    const taken: [Refused<NotDay<Instant>>, Refused<NotDay<Date>>, Refused<NotInstant<CalendarDay>>, Refused<NotInstant<Date>>] = [false, false, false, false];
+    expect(refused.every(Boolean) && !taken.some(Boolean)).toBe(true);
+  });
+});
+
 describe('dayStartIn', () => {
   it('is the instant the day begins in the named zone', () => {
-    expect(dayStartIn(new Date('2026-07-01T00:00:00.000Z'), 'America/Chicago').toISOString()).toBe('2026-07-01T05:00:00.000Z');
-    expect(dayStartIn(new Date('2026-01-01T00:00:00.000Z'), 'America/Chicago').toISOString()).toBe('2026-01-01T06:00:00.000Z');
-    expect(dayStartIn(new Date('2026-07-01T00:00:00.000Z'), 'UTC').toISOString()).toBe('2026-07-01T00:00:00.000Z');
+    expect(dayStartIn(calendarDay(2026, 6, 1), 'America/Chicago').toISOString()).toBe('2026-07-01T05:00:00.000Z');
+    expect(dayStartIn(calendarDay(2026, 0, 1), 'America/Chicago').toISOString()).toBe('2026-01-01T06:00:00.000Z');
+    expect(dayStartIn(calendarDay(2026, 6, 1), 'UTC').toISOString()).toBe('2026-07-01T00:00:00.000Z');
   });
 });
 

@@ -12,6 +12,7 @@ import {
     fromDatetimeLocal,
     toDatetimeLocal,
     type DateInput,
+    type NotDay,
 } from '@/lib/time';
 
 /**
@@ -53,12 +54,12 @@ export function useOrgTime() {
     const timeZone = useDisplayTimezone();
     return useMemo(
         () => ({
-            formatDate: (date: DateInput, options?: ZoneFreeOptions) =>
-                formatDate(date, { ...options, timeZone }),
-            formatTime: (date: DateInput, options?: ZoneFreeOptions) =>
-                formatTime(date, { ...options, timeZone }),
-            formatDateTime: (date: DateInput, options?: ZoneFreeOptions) =>
-                formatDateTime(date, { ...options, timeZone }),
+            formatDate: <T extends DateInput>(date: NotDay<T>, options?: ZoneFreeOptions) =>
+                formatDate<DateInput>(date, { ...options, timeZone }),
+            formatTime: <T extends DateInput>(date: NotDay<T>, options?: ZoneFreeOptions) =>
+                formatTime<DateInput>(date, { ...options, timeZone }),
+            formatDateTime: <T extends DateInput>(date: NotDay<T>, options?: ZoneFreeOptions) =>
+                formatDateTime<DateInput>(date, { ...options, timeZone }),
             formatVisitRange: (arrived: DateInput, departed?: DateInput) =>
                 formatVisitRange(arrived, departed, timeZone),
             /** An instant as a `datetime-local` input's value, in this tree's zone. */

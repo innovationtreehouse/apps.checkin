@@ -10,6 +10,26 @@ export const APP_TIMEZONE = 'America/Chicago';
 /** An instant, in any of the shapes the formatters accept. */
 export type DateInput = Date | string | number | null | undefined;
 
+declare const momentBrand: unique symbol;
+declare const dayBrand: unique symbol;
+
+/** A moment: a point on the timeline, like a visit's arrival or an audit stamp. */
+export type Instant = Date & { readonly [momentBrand]: true };
+
+/** A calendar day, with no time and no zone, held at UTC midnight: the shape of every `@db.Date` column. */
+export type CalendarDay = Date & { readonly [dayBrand]: true };
+
+/** `T` unless it is a calendar day. A helper for moments takes this, so passing it a day is a type error. */
+export type NotDay<T> = T extends CalendarDay ? never : T;
+
+/** `T` unless it is a moment. A helper for days takes this, so passing it a moment is a type error. */
+export type NotInstant<T> = T extends Instant ? never : T;
+
+/** The calendar day of a year, a month index (0 to 11, rolling over as `Date.UTC` does) and a day of the month. */
+export function calendarDay(year: number, monthIndex: number, day: number): CalendarDay {
+    return new Date(Date.UTC(year, monthIndex, day)) as CalendarDay;
+}
+
 /**
  * Options for the instant formatters. `timeZone` is required so the organisation's
  * configured zone is always passed in rather than read from ambient state: client
@@ -20,25 +40,28 @@ export type ZonedOptions = Intl.DateTimeFormatOptions & { timeZone: string };
 /**
  * Returns a localized date string for an instant, in the given timezone
  */
-export function formatDate(date: DateInput, options: ZonedOptions): string {
-    if (!date) return '';
-    return new Date(date).toLocaleDateString(undefined, options);
+export function formatDate<T extends DateInput>(date: NotDay<T>, options: ZonedOptions): string {
+    const d: DateInput = date;
+    if (!d) return '';
+    return new Date(d).toLocaleDateString(undefined, options);
 }
 
 /**
  * Returns a localized time string in the given timezone
  */
-export function formatTime(date: DateInput, options: ZonedOptions): string {
-    if (!date) return '';
-    return new Date(date).toLocaleTimeString(undefined, options);
+export function formatTime<T extends DateInput>(date: NotDay<T>, options: ZonedOptions): string {
+    const d: DateInput = date;
+    if (!d) return '';
+    return new Date(d).toLocaleTimeString(undefined, options);
 }
 
 /**
  * Returns a combined localized date and time string in the given timezone
  */
-export function formatDateTime(date: DateInput, options: ZonedOptions): string {
-    if (!date) return '';
-    return new Date(date).toLocaleString(undefined, options);
+export function formatDateTime<T extends DateInput>(date: NotDay<T>, options: ZonedOptions): string {
+    const d: DateInput = date;
+    if (!d) return '';
+    return new Date(d).toLocaleString(undefined, options);
 }
 
 /**
@@ -118,9 +141,10 @@ export function fromDatetimeLocal(value: string | null | undefined, timeZone: st
  * calendar day renders unshifted in every zone. Counterpart to formatDate,
  * which is for instants. See docs/conventions.md, "A day is not a moment".
  */
-export function formatDateOnly(date: Date | string | number | null | undefined, options?: Intl.DateTimeFormatOptions): string {
-    if (!date) return '';
-    return new Date(date).toLocaleDateString(undefined, { timeZone: 'UTC', ...options });
+export function formatDateOnly<T extends DateInput>(date: NotInstant<T>, options?: Intl.DateTimeFormatOptions): string {
+    const d: DateInput = date;
+    if (!d) return '';
+    return new Date(d).toLocaleDateString(undefined, { timeZone: 'UTC', ...options });
 }
 
 /**
@@ -129,7 +153,8 @@ export function formatDateOnly(date: Date | string | number | null | undefined, 
  * The single write-side seam for calendar dates; the `@db.Date` columns behind
  * it truncate anything timed that slips past. A value already carrying a time
  * parses as-is. A day the calendar lacks (`2026-02-31`), which `Date` would roll
- * into March, gives an Invalid Date; null means no value was given.
+ * into March, gives an Invalid Date; null means no value was given. The result is
+ * a plain Date because it can carry a time; `parseDay` takes a bare day only.
  * See docs/conventions.md, "A day is not a moment".
  */
 export function parseDateOnly(value: string | null | undefined): Date | null {
@@ -140,6 +165,12 @@ export function parseDateOnly(value: string | null | undefined): Date | null {
         if (new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) return new Date(NaN);
     }
     return new Date(value);
+}
+
+/** The calendar day a "yyyy-mm-dd" value names. Null for anything else: a value with a time, or a day the calendar lacks. */
+export function parseDay(value: string | null | undefined): CalendarDay | null {
+    const day = value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? parseDateOnly(value) : null;
+    return day && !Number.isNaN(day.getTime()) ? (day as CalendarDay) : null;
 }
 
 const dayPartsByZone = new Map<string, Intl.DateTimeFormat>();
@@ -160,21 +191,29 @@ function dayParts(timeZone: string): Intl.DateTimeFormat {
  * moment: the zone is named rather than inherited from the process.
  * See docs/conventions.md, "A day is not a moment".
  */
-export function calendarDayIn(instant: Date | string | number, timeZone: string): Date {
+export function calendarDayIn<T extends Date | string | number>(instant: NotDay<T>, timeZone: string): CalendarDay {
+    const at: Date | string | number = instant;
     const p = Object.fromEntries(
-        dayParts(timeZone).formatToParts(new Date(instant)).map(({ type, value }) => [type, value]),
+        dayParts(timeZone).formatToParts(new Date(at)).map(({ type, value }) => [type, value]),
     );
-    return new Date(`${p.year}-${p.month}-${p.day}T00:00:00.000Z`);
+    return new Date(`${p.year}-${p.month}-${p.day}T00:00:00.000Z`) as CalendarDay;
 }
 
 /** The instant a calendar day (UTC midnight, the `@db.Date` shape) begins in `timeZone`: its local midnight. */
-export function dayStartIn(day: Date, timeZone: string): Date {
-    return fromZonedTime(`${isoDay(day)}T00:00:00`, timeZone);
+export function dayStartIn(day: CalendarDay, timeZone: string): Instant {
+    return fromZonedTime(`${isoDay(day)}T00:00:00`, timeZone) as Instant;
 }
 
 /** A calendar day (UTC midnight, the `@db.Date` shape) as "yyyy-mm-dd". For a moment, take its day with calendarDayIn first. */
-export function isoDay(day: Date): string {
+export function isoDay(day: CalendarDay): string {
     return day.toISOString().slice(0, 10);
+}
+
+/** The calendar day `n` days after `day` (before, for a negative `n`). Days have no zone, so this never meets a clock change. */
+export function addDays(day: CalendarDay, n: number): CalendarDay {
+    const next = new Date(day) as CalendarDay;
+    next.setUTCDate(next.getUTCDate() + n);
+    return next;
 }
 
 /**
@@ -182,11 +221,10 @@ export function isoDay(day: Date): string {
  * day's midnight, compared with >=; `to` is the following midnight, compared with <.
  * Null unless the value is a "yyyy-mm-dd" day the calendar has.
  */
-export function dayFilterBound(value: string, edge: 'from' | 'to', timeZone: string): Date | null {
-    const day = /^\d{4}-\d{2}-\d{2}$/.test(value) ? parseDateOnly(value) : null;
-    if (!day || Number.isNaN(day.getTime())) return null;
-    if (edge === 'to') day.setUTCDate(day.getUTCDate() + 1);
-    const bound = dayStartIn(day, timeZone);
+export function dayFilterBound(value: string, edge: 'from' | 'to', timeZone: string): Instant | null {
+    const day = parseDay(value);
+    if (!day) return null;
+    const bound = dayStartIn(edge === 'to' ? addDays(day, 1) : day, timeZone);
     return Number.isNaN(bound.getTime()) ? null : bound;
 }
 
@@ -205,9 +243,11 @@ export function dayFilterBound(value: string, edge: 'from' | 'to', timeZone: str
  * midnight — local fields off those instants read a day early west of UTC. A caller
  * passing `asOf` must therefore pass a day, not a moment.
  */
-export function calculateAge(dob: Date | string, asOf: Date | string): number {
-    const birthDate = new Date(dob);
-    const today = new Date(asOf);
+export function calculateAge<D extends Date | string, A extends Date | string>(dob: NotInstant<D>, asOf: NotInstant<A>): number {
+    const born: Date | string = dob;
+    const on: Date | string = asOf;
+    const birthDate = new Date(born);
+    const today = new Date(on);
     let age = today.getUTCFullYear() - birthDate.getUTCFullYear();
     const m = today.getUTCMonth() - birthDate.getUTCMonth();
     if (m < 0 || (m === 0 && today.getUTCDate() < birthDate.getUTCDate())) age--;
@@ -223,11 +263,12 @@ export function calculateAge(dob: Date | string, asOf: Date | string): number {
  * lead, blank forms don't show youth fields). Safety checks must pass
  * `{ unknownIs: 'youth' }` so missing data fails closed.
  */
-export function isYouth(
+export function isYouth<T extends Date>(
     dob: Date | string | null | undefined,
-    today: Date,
+    today: NotInstant<T>,
     opts?: { unknownIs?: 'youth' | 'adult' },
 ): boolean {
     if (!dob) return (opts?.unknownIs ?? 'adult') === 'youth';
-    return calculateAge(dob, today) < 18;
+    const on: Date = today;
+    return calculateAge(dob, on) < 18;
 }

@@ -4,7 +4,7 @@
 import prisma from '@/lib/prisma';
 import { runSaleSweep } from '@/lib/programs/saleSweep';
 import { orgToday } from '@/lib/appSettings';
-import { calendarDayIn } from '@/lib/time';
+import { calendarDay, calendarDayIn } from '@/lib/time';
 
 jest.mock('@/lib/prisma', () => ({
     __esModule: true,
@@ -40,7 +40,7 @@ describe('the sale sweep reads the day in the org zone', () => {
 
 it('reports a database failure to its caller instead of throwing', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
-    jest.mocked(orgToday).mockResolvedValue(new Date('2026-10-12T00:00:00Z'));
+    jest.mocked(orgToday).mockResolvedValue(calendarDay(2026, 9, 12));
     findMany.mockRejectedValueOnce(new Error('db down'));
     expect(await runSaleSweep(NOW)).toEqual({ error: 'db down' });
 });
