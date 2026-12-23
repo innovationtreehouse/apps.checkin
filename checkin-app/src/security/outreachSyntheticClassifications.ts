@@ -1,21 +1,7 @@
 /**
- * Non-Prisma response models the in-app notification counts and the outreach
- * send panel ship through handler() (the catalogSyntheticClassifications.ts
- * pattern). They keep each route's wire shape and list only the fields that
- * leave.
- *
- * Notifications — GET /api/notifications: the caller's role-relevant counts,
- * one relation per domain.
- *
- * MembershipNotificationCounts — applications a reviewer may attest
- * (`pendingReviews`) and BLOCKED applications (`blocked`), counts over
- * OrgMembershipProcess' `internal` status; open payment problems
- * (`openPaymentExceptions`), a count over PaymentException's `internal`
- * status. Aggregates, `internal`.
- *
- * EmergencyContactNotificationCounts — households with no valid emergency
- * contact, a count over the same rows as the membership audit list. An
- * aggregate, `internal`.
+ * Non-Prisma response models the outreach send panel ships through handler()
+ * (the catalogSyntheticClassifications.ts pattern). They keep the route's wire
+ * shape and list only the fields that leave.
  *
  * OutreachStatus — GET /api/outreach/status: the in-flight send and the last
  * completed one, each an OutreachSend or null.
@@ -36,15 +22,6 @@
  * This is a security-boundary artifact — changes ship in a boundary PR.
  */
 export const classifications = {
-  Notifications: {},
-  MembershipNotificationCounts: {
-    pendingReviews: "internal",
-    blocked: "internal",
-    openPaymentExceptions: "internal",
-  },
-  EmergencyContactNotificationCounts: {
-    householdsMissingValidContact: "internal",
-  },
   OutreachStatus: {},
   OutreachSend: {
     id: "internal",
@@ -69,10 +46,6 @@ export const classifications = {
 } as const;
 
 export const relations = {
-  Notifications: {
-    membership: { model: "MembershipNotificationCounts", isList: false },
-    emergencyContacts: { model: "EmergencyContactNotificationCounts", isList: false },
-  },
   OutreachStatus: {
     inFlight: { model: "OutreachSend", isList: false },
     lastCompleted: { model: "OutreachSend", isList: false },
