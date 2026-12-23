@@ -5,9 +5,11 @@
  * stack starts clean. The local dev mock pays the checkout in place of Shopify.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { addYouth, asViewer } from "./support/families";
+import { loginAs } from "../flow-tests/helpers";
+import { addYouth, asViewer, mintFamily } from "./support/families";
+import { persona } from "./support/kiosk";
 import { adultFamily, claim, inDays, LEADER, newProgram, newSession, paidYouth, PROGRAM_DATES } from "./support/programs";
-import { BOARD, FINANCE, recheckWindow, type Undo } from "./support/seedState";
+import { BOARD, FINANCE, recheckWindow, send, type Undo } from "./support/seedState";
 
 const REASON = "The family moved away.";
 
@@ -34,10 +36,10 @@ async function roster(page: Page, id: number): Promise<void> {
   await expect(page.getByRole("heading", { name: /^Active Participants/ })).toBeVisible();
 }
 
-/** Opens the household picker from the program page and ticks the youth. */
-async function pickYouth(page: Page, button: string, youth: string): Promise<void> {
+/** Opens the household picker from the program page and ticks the member. */
+async function pickMember(page: Page, button: string, member: string): Promise<void> {
   await page.getByRole("button", { name: button, exact: true }).click();
-  await page.getByRole("checkbox", { name: youth }).check();
+  await page.getByRole("checkbox", { name: member }).check();
 }
 
 async function sendScholarshipRequest(page: Page): Promise<void> {
@@ -55,6 +57,13 @@ async function myPrograms(page: Page, program: string): Promise<Locator> {
   await page.goto("/my-activities/programs");
   await expect(page.getByRole("heading", { name: "My Programs" })).toBeVisible();
   return card(page, program);
+}
+
+/** Answers the age step, which stands in place of every page until it is saved. */
+async function giveAge(page: Page): Promise<void> {
+  await expect(page.getByRole("heading", { name: "Your date of birth" })).toBeVisible();
+  await page.getByLabel("I am over 25").check();
+  await page.getByRole("button", { name: "Save & continue" }).click();
 }
 
 /** The Board's audit trail for one person's rows; a place's entries are keyed by the person. */
@@ -112,7 +121,7 @@ test.describe("programs in the browser", () => {
     await asViewer(browser, email, async (page) => {
       await programPage(page, program.id);
       await expect(page.getByText(`${youth.name} — Enrolled, not paid yet`)).toBeVisible();
-      await pickYouth(page, "Continue enrollment", youth.name);
+      await pickMember(page, "Continue enrollment", youth.name);
       await page.getByRole("button", { name: "Pay on Shopify" }).click();
       await expect(page.getByText("Payment mocked (local) — enrollment activated.")).toBeVisible();
       await expect(page.getByText(`${youth.name} — Enrolled`, { exact: true })).toBeVisible();
@@ -134,7 +143,7 @@ test.describe("programs in the browser", () => {
 
     await asViewer(browser, email, async (page) => {
       await programPage(page, program.id);
-      await pickYouth(page, "Enroll", youth.name);
+      await pickMember(page, "Enroll", youth.name);
       await requestScholarship(page);
       await expect(await myPrograms(page, program.name)).toContainText("Awaiting finance approval");
     });
@@ -154,7 +163,7 @@ test.describe("programs in the browser", () => {
 
       await programPage(page, program.id);
       await expect(page.getByText(/Capacity:\s*1\/2/)).toBeVisible();
-      await pickYouth(page, "Continue enrollment", youth.name);
+      await pickMember(page, "Continue enrollment", youth.name);
       await sendScholarshipRequest(page);
       await expect(page.getByRole("alert").filter({ hasText: refused })).toBeVisible();
 
@@ -331,7 +340,7 @@ test.describe("programs in the browser", () => {
 
     await asViewer(browser, email, async (page) => {
       await programPage(page, program.id);
-      await pickYouth(page, "Enroll", youth.name);
+      await pickMember(page, "Enroll", youth.name);
       await requestScholarship(page);
       await expect(await myPrograms(page, program.name)).toContainText("Awaiting finance approval");
     });
@@ -349,6 +358,57 @@ test.describe("programs in the browser", () => {
       await expect(enrolled).not.toContainText("Awaiting finance approval");
       await programPage(page, program.id);
       await expect(page.getByText(`${youth.name} — Enrolled`, { exact: true })).toBeVisible();
+    });
+  });
+
+  test("P11: a signed-out visitor signs in before any enrollment form, and lands back on the program", async ({ browser }) => {
+    const program = await newProgram();
+    const context = await browser.newContext();
+    // The flow stack's database never pauses; a slow wake probe would hard-reload the page mid-test.
+    await context.route("**/api/health/db", (route) => route.fulfill({ json: { ok: true } }));
+    const page = await context.newPage();
+    // With no field to type an email in, neither page can answer whether one has an account.
+    const asksNothing = async () => {
+      await expect(page.getByRole("textbox")).toHaveCount(0);
+      await expect(page.getByRole("checkbox")).toHaveCount(0);
+    };
+
+    await programPage(page, program.id);
+    await asksNothing();
+    await page.getByRole("button", { name: "Sign in to enroll" }).click();
+
+    await expect(page).toHaveURL((url) => url.pathname === "/signin");
+    const newRegistrant = page.getByRole("button", { name: /New registrant/ });
+    await expect(newRegistrant).toBeVisible();
+    await asksNothing();
+    await newRegistrant.click();
+
+    await expect(page).toHaveURL((url) => url.pathname === `/programs/${program.id}`);
+    await giveAge(page);
+    await expect(page.locator("h1").filter({ hasText: program.name })).toBeVisible();
+    await expect(page).toHaveURL((url) => url.pathname === `/programs/${program.id}`);
+    await context.close();
+  });
+
+  test("P12: an adult with no age on file gives it first, then enrolls themself", async ({ browser }) => {
+    const program = await newProgram();
+    const email = await mintFamily();
+    const { name } = await persona(email);
+    const contact = { phone: "555-123-4567", emergencyContactName: "Pat Outside", emergencyContactPhone: "555-987-6543" };
+    expect((await send(await loginAs(email), "POST", "/api/profile/onboarding", contact)).status).toBe(200);
+
+    await asViewer(browser, email, async (page) => {
+      await page.goto(`/programs/${program.id}`);
+      await expect(page.getByRole("heading", { name: "Your date of birth" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: program.name })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Enroll", exact: true })).toHaveCount(0);
+      await giveAge(page);
+
+      await expect(page.getByRole("heading", { name: program.name })).toBeVisible();
+      await pickMember(page, "Enroll", name);
+      await page.getByRole("button", { name: "Pay on Shopify" }).click();
+      await expect(page.getByText("Payment mocked (local) — enrollment activated.")).toBeVisible();
+      await expect(page.getByText(`${name} — Enrolled`, { exact: true })).toBeVisible();
     });
   });
 });
