@@ -136,6 +136,12 @@ none, so activation takes the unit, unless the family's scholarship hold already
 (`publicStockDelta`, `lib/programs/activateEnrollment.ts`). A program with no capacity
 tracks no public stock, so nothing is taken.
 
+Neither item is locked: anyone with its link can buy it without claiming a place. Such an
+order seats nobody. The daily check raises it once as an `UNCLAIMED_SEATS` payment problem
+naming the program (`raiseUnclaimedSeats`, `lib/finance/reconcile/program.ts`), and the
+Board matches it to a family by hand or refunds it. A program made free no longer stores
+its store item ids, so an order for its old item is not recognized.
+
 The public item keeps a counted stock for people buying straight from the store. A change
 to a program's full price is sent to both store items (`syncProgramPrice`,
 `lib/shopify/stock.ts`). A member price is not sent, because members pay the full-price

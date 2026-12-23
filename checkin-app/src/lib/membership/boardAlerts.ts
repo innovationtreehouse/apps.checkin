@@ -99,7 +99,7 @@ const EXCEPTION_BLURB: Record<string, string> = {
     DENIED_HOUSEHOLD_ACTIVITY: "a household the board denied needs the board: something reached it after the denial (a payment, an approval or an application) and its status was not changed, or, where a program is named, one of its members is enrolled in, volunteers on or leads that program — remove that by hand once the program's leaders know",
     PAYMENT_UNVERIFIABLE: "an active membership/enrollment records a Shopify order that isn't in the mirror — its payment can't be verified",
     DUPLICATE_PAYMENT: "a paid program order bought a seat for someone already enrolled (paid, comped or approved) — a refund may be needed",
-    UNCLAIMED_SEATS: "a paid program order bought seats no pending enrollment uses (withdrawn, expired or extra) — money taken, seat unused",
+    UNCLAIMED_SEATS: "a paid program order bought seats no pending enrollment uses (withdrawn, expired, extra or never claimed) — money taken, seat unused",
     MIXED_HOUSEHOLDS: "a paid program order names children from more than one household — nobody was activated",
     DUPLICATE_MEMBERSHIP_PAYMENT: "a household paid for a membership year that was already settled (paid in the store, plan certified or year granted) — a refund may be needed",
     CHECK_FAILED: "the daily payment check could not process a Shopify order and moved past it — check that order by hand",
