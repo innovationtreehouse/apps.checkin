@@ -24,6 +24,7 @@ import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { applyKeeperUpdate, type KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
 import { deletePerson } from "@/lib/person/householdCommands";
 import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
+import { applicationMergeBlock } from "./applicationBlock";
 import { positionMergeBlock } from "./positionBlock";
 import {
     KEEP_INCLUDE,
@@ -134,7 +135,7 @@ export async function prepareMerge(
         return { refused: OWN_HOUSEHOLD };
     }
 
-    const subjectBlock = subjectRefusal(keep, merge, actor) ?? await treehouseMergeRefusal(prisma, keep, merge);
+    const subjectBlock = subjectRefusal(keep, merge, actor) ?? await openApplicationRefusal(prisma, keep, merge) ?? await treehouseMergeRefusal(prisma, keep, merge);
     if (subjectBlock) return { refused: subjectBlock };
 
     const collisionBlock = await collisionRefusal(prisma, keep, merge);
@@ -184,6 +185,12 @@ async function leaderEmailMergeRefusal(db: DbClient, keep: KeepSubject, merge: M
     if (await leadsUnfinishedProgram(db, [merge.id])) return { status: 409, error: LEADER_NEEDS_EMAIL };
     if (keep.isHouseholdLead && await leavesNoLeadWithEmail(db, keep.householdId, keep.id, { email: null })) return { status: 409, error: LEAD_WITH_EMAIL_REQUIRED };
     return null;
+}
+
+/** A merge that empties a household whose application is still open, as a refusal, or null. */
+async function openApplicationRefusal(db: DbClient, keep: KeepSubject, merge: MergeSubject): Promise<MergeRefusal | null> {
+    const error = await applicationMergeBlock(db, keep.householdId, merge);
+    return error ? { status: 409, error } : null;
 }
 
 /** A merge that brings someone into a Treehouse account's household, as a refusal, or null. */
@@ -388,7 +395,7 @@ async function recheckSubjects(tx: TxClient, plan: MergePlan, actor: Authenticat
     // The actor's household is re-read under the Household locks, so an actor who joined either household since the plan is refused.
     const selfGrant = await ownHouseholdRefusal(tx, actor, keep, merge);
     if (selfGrant) throw new SelfGrantMergeRefusedError(selfGrant);
-    const refusal = subjectRefusal(keep, merge, actor) ?? await treehouseMergeRefusal(tx, keep, merge) ?? await collisionRefusal(tx, keep, merge);
+    const refusal = subjectRefusal(keep, merge, actor) ?? await openApplicationRefusal(tx, keep, merge) ?? await treehouseMergeRefusal(tx, keep, merge) ?? await collisionRefusal(tx, keep, merge);
     if (refusal) throw new MergeRefusedError(refusal);
     const parsed = parseFieldChoices(keep, merge, plan.choices);
     const keeperUpdate = 'error' in parsed ? parsed : planKeeperUpdate(keep, merge, parsed.choices);
