@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { ServiceError } from "@checkin/component-kit";
+import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { cronScheduleProblems, getCronJobStatuses, unscheduledCronRoutes } from "@/lib/cronRuns";
 import { logBackendError } from "@/lib/logger";
 import type { TemplateCtx } from "@/lib/email-templates/registry";
@@ -9,7 +9,7 @@ import { sendTemplated } from "@/lib/email-templates/send";
 import prisma from "@/lib/prisma";
 import { upcomingCheckLapses } from "@/lib/membership/upcomingCheckLapses";
 import { countProblems, dismissProblem, getProblems, LIBRARY_DB_VARS, PROBLEMS_COUNT_TTL_MS, retryProblem, sendProblemsDigest, SHOPIFY_READ_STALE_AFTER_MS, SHOPIFY_READER_DIAGNOSTICS_HREF, UNPAID_PAYOUT_LINES_MAX, UPCOMING_LAPSES_HREF } from "../problems";
-import { SHOPIFY_READ_ERROR_MAX_CHARS } from "../problemsLines";
+import { SETTLE_ON_PAGE, SHOPIFY_READ_ERROR_MAX_CHARS } from "../problemsLines";
 
 // Model objects made on first use and open to assignment, $transaction included, which the shared mock does not take.
 jest.mock("@/lib/prisma", () => ({
@@ -486,6 +486,56 @@ describe("dismissProblem", () => {
         expect((await getProblems(NOW)).items).toHaveLength(1);
     });
 
+    describe("an item a person settles on its own page", () => {
+        const failedAt = hoursAgo(15 * 24);
+        const APPLY = { id: "r1", step: "apply", href: "/inventory/receiving/r1", failedAt };
+        const libraries: Record<string, { stuckItems: jest.Mock }> = { income, expense, gifts, "workflow mapping": mapping };
+        const list = (library: string, item: StuckItem) => libraries[library].stuckItems.mockResolvedValue([item]);
+        const dismissedEarlier = (library: string, step: string): Dismissal => ({ library, step, itemId: "r1", failedAt, dismissedById: 7, note: "Handled" });
+
+        describe.each([
+            ["income", { ...APPLY, step: "QuickBooks posting" }],
+            ["income", { ...APPLY, step: "QuickBooks posting over cap" }],
+            ["expense", { ...APPLY, step: "QuickBooks posting" }],
+            ["expense", { ...APPLY, step: "QuickBooks processing" }],
+            ["gifts", { ...APPLY, step: "QuickBooks posting" }],
+            ["workflow mapping", { ...APPLY, settledOnPage: true as const }],
+        ])("%s %o", (library, item) => {
+            beforeEach(() => {
+                list(library, item);
+            });
+
+            it("can't be dismissed, with or without a note", async () => {
+                for (const note of ["Posted by hand", undefined]) {
+                    await expect(dismissProblem({ library, step: item.step, id: item.id }, BY, note)).rejects.toMatchObject({ status: 409, message: SETTLE_ON_PAGE });
+                }
+                expect(dismissals).toEqual([]);
+                expect(auditCreate).not.toHaveBeenCalled();
+            });
+
+            it("is not hidden by an earlier dismissal on the page, in the emails or in the count", async () => {
+                dismissals = [dismissedEarlier(library, item.step)];
+                expect((await getProblems(NOW)).items).toEqual([{ ...item, library }]);
+
+                await sendProblemsDigest(NOW);
+                expect(jest.mocked(sendTemplated).mock.calls.map((c) => c[1])).toEqual(["sysadmins@example.org", "board@example.org"]);
+                expect(digestCtx().items).toContain(`${library}, ${item.step}: ${item.id}`);
+
+                // Dropped by a refused retry, so the count reads this test's items.
+                mapping.retryStuckItem.mockRejectedValueOnce(new Error("no"));
+                await expect(retryProblem({ library: "workflow mapping", step: "apply", id: "none" }, { userId: 5, username: null })).rejects.toThrow("no");
+                expect(await countProblems(NOW)).toBe(1);
+            });
+        });
+
+        it("leaves a receipt still applying dismissible, and dismissed", async () => {
+            list("workflow mapping", APPLY);
+            await dismissProblem({ library: "workflow mapping", step: "apply", id: "r1" }, BY, "Handled");
+            expect(dismissals).toHaveLength(1);
+            expect((await getProblems(NOW)).items).toEqual([]);
+        });
+    });
+
     describe("an ongoing condition", () => {
         const QB = { signIn: "quickbooks", reason: null, failingSince: hoursAgo(15 * 24) };
         const acknowledged = (dismissedAt: Date): Dismissal => ({ library: "sign-in", step: "sign-in refresh", itemId: "quickbooks", failedAt: QB.failingSince, dismissedById: 5, dismissedAt });
@@ -693,8 +743,8 @@ describe("countProblems", () => {
     it("leaves a dismissed item out", async () => {
         const now = later();
         const failedAt = ago(now, 48);
-        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt }, { id: "e2", step: "QuickBooks posting", href: null, failedAt }]);
-        dismissals = [{ library: "expense", step: "QuickBooks posting", itemId: "e1", failedAt, dismissedById: 5 }];
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "intake", href: null, failedAt }, { id: "e2", step: "intake", href: null, failedAt }]);
+        dismissals = [{ library: "expense", step: "intake", itemId: "e1", failedAt, dismissedById: 5 }];
 
         expect(await countProblems(now)).toBe(1);
     });
@@ -773,10 +823,10 @@ describe("countProblems", () => {
     it("reads again after a dismissal inside the cache window", async () => {
         const now = later();
         const failedAt = ago(now, 48);
-        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "QuickBooks posting", href: null, failedAt }]);
+        expense.stuckItems.mockResolvedValue([{ id: "e1", step: "intake", href: null, failedAt }]);
         expect(await countProblems(now)).toBe(1);
 
-        await dismissProblem({ library: "expense", step: "QuickBooks posting", id: "e1" }, { userId: 5 }, "posted by hand");
+        await dismissProblem({ library: "expense", step: "intake", id: "e1" }, { userId: 5 }, "Handled");
 
         expect(await countProblems(new Date(now.getTime() + 1))).toBe(0);
         at += PROBLEMS_COUNT_TTL_MS;

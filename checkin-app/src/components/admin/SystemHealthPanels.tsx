@@ -7,7 +7,7 @@ import type { ConfigCheck } from "@/lib/healthCheck";
 import { LoadError, showError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
 import { notifyNavRefresh } from "@/lib/nav-refresh";
-import { dismissLabels, DISMISS_NOTE_MAX, unreadLine } from "@/lib/problemsLines";
+import { dismissLabels, DISMISS_NOTE_MAX, SETTLE_ON_PAGE, settledOnPage, settleHref, unreadLine } from "@/lib/problemsLines";
 import { mayRetry } from "@/lib/problemsRetryRoles";
 
 type DailyStat = {
@@ -141,7 +141,7 @@ export function ConfigHealthBox() {
 }
 
 // Mirrors Problem in lib/problems.ts (failedAt arrives JSON-serialized).
-type StuckItem = { library: string; id: string; step: string; href: string | null; failedAt: string; expired?: boolean; detail?: string; alert?: boolean };
+type StuckItem = { library: string; id: string; step: string; href: string | null; failedAt: string; expired?: boolean; detail?: string; alert?: boolean; settledOnPage?: boolean };
 // Mirrors Notice in lib/problems.ts.
 type Notice = { text: string; href: string | null };
 type ProblemsData = { items: StuckItem[]; unread: string[]; notices: Notice[]; staleJobs: CronJob[]; failingJobs: CronJob[] };
@@ -166,7 +166,8 @@ function problemsData({ problems, cronJobs }: ConfigHealthPayload): ProblemsData
  * that has not run on time or whose latest run reported failures (without the run's error text). From GET
  * /api/system-status/config-health; Retry and Retry all POST /api/system-status/problems/retry, Dismiss POST
  * /api/system-status/problems/dismiss, with a note asked for after the press: required for a failed step, optional for an alert, which
- * comes back after the next daily check while still true. A flagged address's button says Mark address good. An expired item offers Dismiss only, and so does an alert, whose line is red. An item
+ * comes back after the next daily check while still true. A flagged address's button says Mark address good. An expired item offers Dismiss only, and so does an alert, whose line is red.
+ * An item a person settles on its own page has no Dismiss, and links to where that is done. An item
  * Retry dismissed unsent, because it is no longer owed, gets an information line saying why.
  */
 export function ProblemsBox() {
@@ -276,13 +277,16 @@ export function ProblemsBox() {
                     Retry
                   </Button>
                 )}
-                {mayRetry(viewer, i) && noting?.key !== itemKey(i) && (
+                {mayRetry(viewer, i) && !settledOnPage(i) && noting?.key !== itemKey(i) && (
                   <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} onClick={() => setNoting({ key: itemKey(i), note: '' })}>
                     {dismissLabels(i).button}
                   </Button>
                 )}
               </Group>
-              {noting?.key === itemKey(i) && (
+              {mayRetry(viewer, i) && settledOnPage(i) && (
+                <Text size="xs">Done by hand? <Anchor href={settleHref(i) ?? undefined} size="xs">Settle it on its page</Anchor></Text>
+              )}
+              {!settledOnPage(i) && noting?.key === itemKey(i) && (
                 <Group gap="xs" mt={4}>
                   <TextInput
                     size="xs"
@@ -340,6 +344,7 @@ const itemKey = (i: StuckItem): string => `${i.library}-${i.step}-${i.id}`;
 function dismissFailure(status: number | null): string {
   if (status === null) return "The server could not be reached. The item is still listed.";
   if (status === 404) return "It is no longer on the Problems list, so there was nothing to dismiss. The list has been refreshed.";
+  if (status === 409) return SETTLE_ON_PAGE;
   if (status === 400) return "A failed step needs a note saying how it was handled. The item is still listed.";
   if (status === 403) return "You may not dismiss items in this step. Only the Board may dismiss it.";
   return `The server answered ${status}. The item is still listed.`;
