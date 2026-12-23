@@ -29,6 +29,7 @@ stateDiagram-v2
     owner_approval --> ALL_APPROVALS_TERMINAL_anyRejected: ALL_APPROVALS_TERMINAL
     pending --> FLOW_STARTED_allOwnersResolved: FLOW_STARTED
     qb_error --> owner_approval: reopenApproval
+    qb_error --> qb_complete: settleByFinance
     qb_error --> qb_pending: resubmit
     qb_on_hold --> owner_approval: reopenApproval
     qb_on_hold --> qb_error: qbError
@@ -48,20 +49,20 @@ stateDiagram-v2
 
 A blank (`—`) cell is a **deliberate** absent edge — a decision to ratify, not an oversight.
 
-| state ╲ event | create | holdsCreated | holdsResolved | ownersAssigned | qbComplete | qbError | qbSkipped | reopenApproval | resubmit | setDepreciation | FLOW_STARTED | ALL_APPROVALS_TERMINAL | CAPITAL_REVIEW_SUBMITTED |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ∅ | pending | — | — | — | — | — | — | — | — | — | — | — | — |
-| pending | — | — | — | — | — | — | — | — | — | — | assign_ownership, owner_approval | — | — |
-| assign_ownership | — | — | — | owner_approval | — | — | — | — | — | — | — | — | — |
-| owner_approval | — | — | — | — | — | — | — | — | — | — | — | capital_review, qb_pending, rejected | — |
-| capital_review | — | — | — | — | — | — | — | — | — | — | — | — | qb_pending, set_depreciation_cycle |
-| set_depreciation_cycle | — | — | — | — | — | — | — | — | — | qb_pending | — | — | — |
-| qb_pending | — | qb_on_hold | — | — | qb_complete | qb_error | qb_skipped | owner_approval | — | — | — | — | — |
-| qb_on_hold | — | — | qb_pending | — | — | qb_error | — | owner_approval | — | — | — | — | — |
-| qb_error | — | — | — | — | — | — | — | owner_approval | qb_pending | — | — | — | — |
-| qb_complete | — | — | — | — | — | — | — | — | — | — | — | — | — |
-| qb_skipped | — | — | — | — | — | — | — | — | — | — | — | — | — |
-| rejected | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| state ╲ event | create | holdsCreated | holdsResolved | ownersAssigned | qbComplete | qbError | qbSkipped | reopenApproval | resubmit | setDepreciation | settleByFinance | FLOW_STARTED | ALL_APPROVALS_TERMINAL | CAPITAL_REVIEW_SUBMITTED |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ∅ | pending | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| pending | — | — | — | — | — | — | — | — | — | — | — | assign_ownership, owner_approval | — | — |
+| assign_ownership | — | — | — | owner_approval | — | — | — | — | — | — | — | — | — | — |
+| owner_approval | — | — | — | — | — | — | — | — | — | — | — | — | capital_review, qb_pending, rejected | — |
+| capital_review | — | — | — | — | — | — | — | — | — | — | — | — | — | qb_pending, set_depreciation_cycle |
+| set_depreciation_cycle | — | — | — | — | — | — | — | — | — | qb_pending | — | — | — | — |
+| qb_pending | — | qb_on_hold | — | — | qb_complete | qb_error | qb_skipped | owner_approval | — | — | — | — | — | — |
+| qb_on_hold | — | — | qb_pending | — | — | qb_error | — | owner_approval | — | — | — | — | — | — |
+| qb_error | — | — | — | — | — | — | — | owner_approval | qb_pending | — | qb_complete | — | — | — |
+| qb_complete | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| qb_skipped | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| rejected | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
 
 ## Reachability
 

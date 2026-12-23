@@ -81,9 +81,11 @@ concurrent run harmless.
 The value in `resolvedQbAccount` goes out as a QuickBooks account id, and the client
 refuses a non-numeric one, so a mapping holding anything else fails the post.
 
-A `qb_complete` expense has reached the outbox, which doesn't mean it has reached
+A `qb_complete` expense has usually reached the outbox, which doesn't mean it has reached
 QuickBooks. `qbMatchState` tracks that. An expense flagged `backfill` was already
-booked by hand, so it lands on `qb_skipped` with no outbox row.
+booked by hand, so it lands on `qb_skipped` with no outbox row. An expense that finance
+matches or skips from `qb_error` goes to `qb_complete` with no outbox row either, so
+nothing posts it later.
 
 ---
 
@@ -191,7 +193,7 @@ record, as for a void.
 | `UNBOOKED` | Not in QuickBooks, and the app may not create it | Finance |
 | `POST_FAILED` | Re-armed by a retry, or taken over from a stale claim, on its way to a post | That post, or the next drain |
 | `NEEDS_FINANCE` | A post failed (stuck, with `qbFirstFailedAt` and `qbLastError`), the expense's own data cannot make an entry, or the app may already have booked it and cannot tell | Finance, or Retry on the Problems list |
-| `SKIPPED` | Finance skipped it, with a reason | Terminal |
+| `SKIPPED` | Finance skipped it, with a basis and a reason | Terminal |
 | `NOT_TEST_DATA`, `TEST_DATA_REFUSED` | Stopped by the test-data gate | Re-checked each run |
 
 The test-data gate works by environment. Outside production only an `isTestData`
@@ -234,8 +236,8 @@ each also failing on its own:
 - `recoverStrandedQbExpenses`: expenses a crash left in `qb_pending` with no outbox
   row, at most 50. An expense that failed to prepare for QuickBooks (account
   resolution, the catalog, the outbox commit) is in `qb_error`, stuck with
-  `qbFirstFailedAt` and `qbLastError` until finance retries it on the
-  expense's page or a person does from the Problems list.
+  `qbFirstFailedAt` and `qbLastError` until finance retries, matches or skips it on the
+  expense's page or a person retries it from the Problems list.
 - `drainExpenseOutbox`: every outboxed expense not yet in QuickBooks, oldest receipt
   first, then the orphan sweep.
 - `checkQbDrift`: the drift check below.
@@ -303,7 +305,7 @@ expense's state.
 | Pick a candidate | `matchExpenseToQb` | `MATCHED`; needs every sign-off |
 | Book it | `bookExpenseToQb` | One post with creating allowed; still matches first and stops at the closing date |
 | Retry | `retryQbPost` | Re-resolves accounts from the current mappings and the live catalog, posts once |
-| Skip, with a reason | `skipExpenseQb` | `SKIPPED` for good; refused to a conflicted person |
+| Skip, as booked by hand or not to be booked, with a reason | `skipExpenseQb` | `SKIPPED` for good; refused to a conflicted person |
 | Exclude an entry, with a reason | `excludeQbTxn` | That id is never a candidate again for that entity type |
 | Link or create a Vendor | `reimburseeVendorService` | The reimbursee's Vendor is set; a same-name Vendor must be confirmed by picking it. Any finance holder may link, a conflicted one included |
 | Set an account on a held line | `setHeldLineAccount` | Clears the hold on resubmit |
@@ -311,6 +313,14 @@ expense's state.
 Match and skip first look for the app's own entry when a create may have landed. If
 it is there, the expense links to it as `CREATED` in place of the action, unless
 the expense's tax waits on finance; then the action is refused and nothing links.
+When the look can't tell (QuickBooks is unreachable, the read fails, or the entry is
+held or ambiguous), the action is refused with `QUICKBOOKS_UNSURE`. Finance may then
+confirm they checked QuickBooks, and the skip goes ahead; the audit row keeps the
+confirmation and the refusal it answered. The confirmation overrides nothing else.
+
+A match or skip of an expense in `qb_error` also moves it to `qb_complete` and resolves
+its open account holds, in the same transaction. It then owes the reimbursement email,
+except when finance skips it as not to be booked.
 
 Three questions have nothing else to record their answer, so they are flags closed
 with a required note: `QB_DUPLICATE_TO_VOID`, `QB_DRIFT` and `QB_POST_HELD`.
@@ -333,7 +343,8 @@ matched entry that has none, raising nothing for that entry on that run.
 
 **Orphan sweep.** `sweepExpenseQbStrays` reads the Purchases and Bills created since
 the oldest create attempt in the last 30 days. An entry carrying an expense's key
-that the expense does not hold raises `QB_DUPLICATE_TO_VOID`. A read that reaches its
+that the expense does not hold raises `QB_DUPLICATE_TO_VOID`, asking finance to void it
+or link it; on a skipped expense, to void it or leave it if it is the real entry. A read that reaches its
 cap of 10,000 entries emails finance, because some entries went unchecked.
 
 ---

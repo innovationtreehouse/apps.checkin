@@ -23,7 +23,7 @@ import { checkOffFlag, listOpenFlags } from "../services/flagService";
 import { financeQueueCounts as queueCounts, financeQueueRows } from "../services/financeQueueService";
 import { financeQueueTab } from "../financeQueue";
 import { resubmitHeldExpense, setHeldLineAccount } from "../services/holdService";
-import { excludeQbTxn, matchExpenseToQb, qbCandidates, skipExpenseQb } from "../services/qbMatchService";
+import { SKIP_BASES, excludeQbTxn, matchExpenseToQb, qbCandidates, skipExpenseQb } from "../services/qbMatchService";
 import { getExpenseSettings, updateExpenseSettings } from "../services/settingsService";
 import { sentExpense, sentExpenses } from "./_shared";
 
@@ -379,10 +379,15 @@ export const match: ExpenseRouteHandler = async ({ req, params, principal }) => 
   return { Expense: await sentExpense(await db.expense.findFirst({ where: { id: params.id, orgId: await getOrgId() } })) };
 };
 
-const QbResolveSchema = z.object({ action: z.literal("skip"), reason: z.string().trim().min(1, "A reason is required to skip").max(500) }).strict();
+const QbResolveSchema = z.object({
+  action: z.literal("skip"),
+  basis: z.enum(SKIP_BASES),
+  reason: z.string().trim().min(1, "A reason is required to skip").max(500),
+  checkedQuickBooks: z.boolean().optional(),
+}).strict();
 
 export const qbResolve: ExpenseRouteHandler = async ({ req, params, principal }) => {
-  const { reason } = await parseBody(req, QbResolveSchema);
-  await mapServiceErrors(() => skipExpenseQb(principal, params.id, reason));
+  const { basis, reason, checkedQuickBooks } = await parseBody(req, QbResolveSchema);
+  await mapServiceErrors(() => skipExpenseQb(principal, params.id, { basis, reason, checkedQuickBooks }));
   return { Expense: await sentExpense(await db.expense.findFirst({ where: { id: params.id, orgId: await getOrgId() } })) };
 };

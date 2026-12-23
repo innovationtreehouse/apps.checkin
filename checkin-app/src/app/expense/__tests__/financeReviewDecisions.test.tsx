@@ -2,9 +2,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { MantineProvider } from "@mantine/core";
 import ExpenseDetailPage from "@checkin/expense/pages/expenseDetail";
+import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 
 let mockLoads: Record<string, unknown> = {};
-const mockSend = jest.fn<Promise<boolean>, [string, string, unknown, string]>();
+type OnCode = Record<string, (message: string) => void>;
+const mockSend = jest.fn<Promise<boolean>, [string, string, unknown, string, OnCode?]>();
 const mockApi = jest.fn<Promise<unknown>, [string]>();
 const mockGoTo = jest.fn<void, [string]>();
 const mockReload = jest.fn<void, [string]>();
@@ -12,7 +14,7 @@ const mockReload = jest.fn<void, [string]>();
 jest.mock("@checkin/expense/components/api", () => ({
   useLoad: (path: string | null) => ({ data: path ? mockLoads[path] ?? null : null, error: null, reload: () => { if (path) mockReload(path); } }),
   useRoles: () => ({ isFinance: true, isBoard: false }),
-  send: (...args: [string, string, unknown, string]) => mockSend(...args),
+  send: (...args: [string, string, unknown, string, OnCode?]) => mockSend(...args),
   api: (path: string) => mockApi(path),
   goTo: (href: string) => mockGoTo(href),
 }));
@@ -101,15 +103,40 @@ describe("Approve tax", () => {
 describe("Skip in QuickBooks", () => {
   const unbooked = () => load(expense({ qbMatchState: "UNBOOKED" }), [reason("QB_UNBOOKED", { tab: "qb" })], { "/expenses/e1/qb-candidates": [] });
 
-  it("takes a required reason, then posts it", async () => {
+  it("takes a required basis and reason, then posts them", async () => {
     unbooked();
     wrap(<ExpenseDetailPage id="e1" />);
     fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     const confirm = await screen.findByRole("button", { name: "Skip this expense" });
     expect(confirm).toBeDisabled();
-    fireEvent.change(screen.getByLabelText(/Why it is skipped/), { target: { value: "Booked by hand" } });
+    fireEvent.change(screen.getByLabelText(/^Reason/), { target: { value: "Bill 1234" } });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Booked by hand in QuickBooks"));
+    expect(screen.queryByLabelText("I checked QuickBooks; skip anyway")).not.toBeInTheDocument();
     fireEvent.click(confirm);
-    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/expenses/e1/qb-resolve", "POST", { action: "skip", reason: "Booked by hand" }, "Skipped in QuickBooks"));
+    await waitFor(() =>
+      expect(mockSend).toHaveBeenCalledWith("/expenses/e1/qb-resolve", "POST", { action: "skip", basis: "booked_by_hand", reason: "Bill 1234" }, "Skipped in QuickBooks", expect.anything()),
+    );
+  });
+
+  it("offers the confirmation only once the app can't tell, then sends it", async () => {
+    unbooked();
+    mockSend.mockImplementationOnce(async (_path, _method, _body, _success, onCode) => {
+      onCode?.[QUICKBOOKS_UNSURE]?.("QuickBooks is not connected");
+      return false;
+    });
+    wrap(<ExpenseDetailPage id="e1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    const confirm = await screen.findByRole("button", { name: "Skip this expense" });
+    fireEvent.click(screen.getByLabelText("Shouldn't be booked"));
+    fireEvent.change(screen.getByLabelText(/^Reason/), { target: { value: "Refunded" } });
+    fireEvent.click(confirm);
+    fireEvent.click(await screen.findByLabelText("I checked QuickBooks; skip anyway"));
+    expect(screen.getByText("Not skipped: QuickBooks is not connected")).toBeInTheDocument();
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(mockSend).toHaveBeenLastCalledWith("/expenses/e1/qb-resolve", "POST", { action: "skip", basis: "not_to_book", reason: "Refunded", checkedQuickBooks: true }, "Skipped in QuickBooks", expect.anything()),
+    );
   });
 
   it("is not offered to a viewer who cannot act on the reason", () => {
@@ -194,13 +221,14 @@ describe("the QuickBooks panel for a post waiting on finance", () => {
     await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/expenses/e1/qb-match", "POST", { qbTxnId: "77" }, "Matched to the QuickBooks entry"));
   });
 
-  it("offers an expense that could not be prepared Retry alone", async () => {
+  it("offers an expense that could not be prepared Retry, Match and Skip", async () => {
     load(expense({ state: "qb_error" }), [reason("QB_PROCESSING_FAILED", { tab: "qb" })], { "/expenses/e1/qb-candidates": candidates });
     wrap(<ExpenseDetailPage id="e1" />);
-    expect(screen.queryByRole("button", { name: "Pick" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Skip" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skip" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/expense-holds/e1/resubmit", "POST", {}, "Retried"));
+    fireEvent.click(screen.getByRole("button", { name: "Pick" }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/expenses/e1/qb-match", "POST", { qbTxnId: "77" }, "Matched to the QuickBooks entry"));
   });
 
   it("excludes an entry only with a reason", async () => {

@@ -83,6 +83,8 @@ const declaration = {
     qbSkipped:            { from: ["qb_pending"], to: "qb_skipped", actor: "system" },
     qbError:              { from: ["qb_pending", "qb_on_hold"], to: "qb_error", actor: "system" },
     resubmit:             { from: ["qb_error"], to: "qb_pending", actor: "finance" },
+    // Finance matched or skipped an expense that could not be prepared, so nothing is left to post.
+    settleByFinance:      { from: ["qb_error"], to: "qb_complete", actor: "finance" },
     // A line's approval reopened after owner approval; capital review never goes back.
     reopenApproval:       { from: ["qb_pending", "qb_on_hold", "qb_error"], to: "owner_approval", actor: "approver" },
   },

@@ -139,7 +139,7 @@ describeDb("finance queue — QuickBooks tab", () => {
   it("shows a qb_error expense as finance's to retry", async () => {
     const id = await seedExpense({ state: "qb_error" });
     const rows = await financeQueueRows(FINANCE, "quickbooks");
-    expect(rows.map((r) => [r.expenseId, r.reasons.map((x) => [x.code, x.text])])).toEqual([[id, [["QB_PROCESSING_FAILED", "Could not be prepared for QuickBooks; fix the cause, then retry"]]]]);
+    expect(rows.map((r) => [r.expenseId, r.reasons.map((x) => [x.code, x.text])])).toEqual([[id, [["QB_PROCESSING_FAILED", "Could not be prepared for QuickBooks; fix the cause then retry it, match it or skip it"]]]]);
     expect((await financeQueueCounts(FINANCE)).quickbooks).toMatchObject({ actionable: 1, total: 1 });
   });
 
