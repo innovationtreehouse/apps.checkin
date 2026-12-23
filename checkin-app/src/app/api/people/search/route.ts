@@ -226,10 +226,8 @@ export const GET = handler(
                     : liveMembershipYear((await prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true } }))?.orgMembershipYearBoundary, today);
                 const reasons = await leaderIneligibilities(prisma, formatted.map((p) => ({ id: p.id, isMember: p.isMember, lastBackgroundCheck: p.lastBackgroundCheck })), year);
                 // A program administrator holds no position of trust, so only the Program Leader pickers ask for this.
-                if (url.searchParams.get('position') === 'leader') {
-                    for (const p of people) reasons.set(p.id, reasons.get(p.id) ?? positionRefusal(p));
-                }
-                return { PeopleSearchPage: { people: formatted.map((p) => ({ ...p, leaderIneligibility: reasons.get(p.id) ?? null })) } };
+                const forLeader = url.searchParams.get('position') === 'leader';
+                return { PeopleSearchPage: { people: formatted.map((p, i) => ({ ...p, leaderIneligibility: reasons.get(p.id) ?? (forLeader ? positionRefusal(people[i]) : null) })) } };
             }
             return { PeopleSearchPage: { people: formatted } };
         } catch (error) {

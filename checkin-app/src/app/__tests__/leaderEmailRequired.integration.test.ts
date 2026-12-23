@@ -20,6 +20,7 @@ import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { signedIn } from '@/test-helpers/signedIn';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -41,7 +42,7 @@ async function household() {
     return h.id;
 }
 
-async function person(householdId: number, data: { email?: string | null; googleId?: string; isHouseholdLead?: boolean; householdJoinPending?: boolean } = {}) {
+async function person(householdId: number, data: { email?: string | null; googleId?: string; isHouseholdLead?: boolean; householdJoinPending?: boolean; accounts?: ReturnType<typeof signedIn>['accounts'] } = {}) {
     seq += 1;
     return fixtureClient.person.create({
         data: { email: `p${seq}-${TAG}@example.com`, name: 'Same Person', householdId, isDeclaredAdult: true, ...data },
@@ -198,7 +199,7 @@ describe('a merge', () => {
     const board = () => ({ id: boardId, isSysadmin: false, isBoardMember: true }) as AuthenticatedUser;
 
     it('is refused when the keeper, a leader, takes the other side\'s email-less identity', async () => {
-        const keep = await person(await household());
+        const keep = await person(await household(), signedIn());
         const merge = await person(await household(), { email: null, googleId: `g${seq}-${TAG}` });
         const prg = await program(keep.id);
         const refused = await prepareMerge(board(), keep.id, merge.id, { identity: 'merge' }, 'Same person');
