@@ -9,6 +9,7 @@ const NOW = new Date(Date.UTC(2026, 11, 15));
 const ADULT = new Date(Date.UTC(1985, 0, 1));
 const TEEN = new Date(Date.UTC(2011, 0, 1)); // 15
 const KID = new Date(Date.UTC(2018, 0, 1)); // 8
+const THIRTEEN_BY_UTC = new Date(Date.UTC(2013, 11, 15)); // 13 on NOW's UTC day, 12 on the org's (Chicago) day
 const addr = (n: string) => `${n}-${TAG}@lists.example.org`;
 const ENDED = new Date(Date.UTC(2026, 10, 30));
 const SUMMER = { startAt: new Date(Date.UTC(2026, 5, 1)), endAt: ENDED };
@@ -61,6 +62,9 @@ describe("computeDesiredState", () => {
         await person("curTeen", current, { dob: TEEN });
         await person("curKid", current, { dob: KID });
         await person("curNoEmail", current, { email: false });
+        await person("curAlmost13", current, { dob: THIRTEEN_BY_UTC });
+        const grown = await household("grown");
+        await person("grownLead", grown, { lead: true });
         await person("lapsedLead", lapsed, { lead: true });
         await person("formerLead", former, { lead: true });
         await person("archLead", archived, { lead: true });
@@ -100,7 +104,7 @@ describe("computeDesiredState", () => {
                 { personId: id.curTeen, status: "ACTIVE" }, { personId: id.youngKid, status: "ACTIVE" },
                 { personId: id.curKid, status: "PENDING" }, { personId: id.formerLead, status: "WITHDRAWN" },
                 { personId: id.carriedTeen, status: "RESERVED" }, { personId: id.pendTeen, status: "PENDING" },
-                { personId: id.newTeen, status: "RESERVED" },
+                { personId: id.newTeen, status: "RESERVED" }, { personId: id.grownLead, status: "ACTIVE" },
             ] },
         });
         const summer = await mk("summer", {
@@ -110,7 +114,7 @@ describe("computeDesiredState", () => {
         });
         fallId = (await mk("fall", {
             previousRunId: summer.id, startAt: new Date(Date.UTC(2027, 0, 10)), endAt: new Date(Date.UTC(2027, 4, 1)),
-            participants: { create: [{ personId: id.sumTeen, status: "RESERVED" }] },
+            participants: { create: [{ personId: id.sumTeen, status: "ACTIVE" }] },
         })).id;
         const done = await mk("done", {
             ...SUMMER, leadMentorId: id.leader, participantsGoogleGroupEmail: addr("done"),
@@ -125,7 +129,7 @@ describe("computeDesiredState", () => {
     });
 
     afterAll(async () => {
-        await prisma.listSyncState.deleteMany({ where: { personId: { in: Object.values(id) } } });
+        await prisma.listSyncState.deleteMany({ where: { targetRef: { contains: TAG } } });
         await prisma.programExternalContact.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.programAdministrator.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.programVolunteer.deleteMany({ where: { programId: { in: programIds } } });
@@ -138,10 +142,16 @@ describe("computeDesiredState", () => {
         if (saved) await prisma.boardSettings.update({ where: { id: 1 }, data: saved });
     });
 
-    it("MEMBERS: current households only, 13+, with an email", async () => {
+    it("MEMBERS: current households only, 13+ on the org's day, with an email", async () => {
         const t = find(await computeDesiredState(prisma, NOW), "GOOGLE_GROUP", addr("members"));
         expect(["curLead", "curTeen"].map((k) => has(t, k))).toEqual([true, true]);
-        for (const k of ["curKid", "curNoEmail", "lapsedLead", "formerLead", "archLead", "youngLead"]) expect(has(t, k)).toBe(false);
+        for (const k of ["curKid", "curNoEmail", "curAlmost13", "lapsedLead", "formerLead", "archLead", "youngLead"]) expect(has(t, k)).toBe(false);
+    });
+
+    it("MEMBERS: valid-through is read against the org's day, not the UTC day", async () => {
+        // 22:00 on Aug 1 in Chicago: an unsettled household is still covered through the Aug 1 boundary.
+        const t = find(await computeDesiredState(prisma, new Date("2026-08-02T03:00:00Z")), "GOOGLE_GROUP", addr("members"));
+        expect(has(t, "lapsedLead")).toBe(true);
     });
 
     it("NEWSLETTER: lapsed and former people too; never under 13, archived or email-less", async () => {
@@ -159,6 +169,7 @@ describe("computeDesiredState", () => {
         expect(has(parents, "youngLead")).toBe(true);
         expect(has(parents, "curLead")).toBe(true);
         expect(has(parents, "formerLead")).toBe(false);
+        expect([has(part, "grownLead"), has(parents, "grownLead")]).toEqual([true, false]);
         const mentors = find(all, "GOOGLE_GROUP", addr("men"));
         expect(["leader", "core", "admin"].map((k) => has(mentors, k))).toEqual([true, true, true]);
         expect(has(mentors, "staff")).toBe(false);
@@ -190,14 +201,18 @@ describe("computeDesiredState", () => {
         expect(["carryLead", "freshLead"].map((k) => has(parents, k))).toEqual([true, false]);
     });
 
-    it("an ended ongoing run keeps its people and staff until its next run starts with carry-over done", async () => {
+    it("an ended ongoing run keeps its people until its next run starts with carry-over done, and its staff until the start", async () => {
         expect(has(await group(addr("summer")), "sumTeen")).toBe(true);
         expect(has(await group(addr("summermen")), "leader")).toBe(true);
         await prisma.program.update({ where: { id: fallId }, data: { startAt: ENDED } });
-        expect(has(await group(addr("summer")), "sumTeen")).toBe(false);
-        expect(has(await group(addr("summermen")), "leader")).toBe(false);
-        await fixtureClient.programParticipant.deleteMany({ where: { programId: fallId } });
+        // Started; a returning family enrolled by itself, but no carry-over: only the staff come off.
         expect(has(await group(addr("summer")), "sumTeen")).toBe(true);
+        expect(has(await group(addr("summermen")), "leader")).toBe(false);
+        await prisma.reservationNotice.create({ data: { personId: id.sumTeen, programId: fallId, kind: "RESERVED" } });
+        expect(has(await group(addr("summer")), "sumTeen")).toBe(false);
+        // A decline removes the place, not the notice: the hand-over stands.
+        await fixtureClient.programParticipant.deleteMany({ where: { programId: fallId } });
+        expect(has(await group(addr("summer")), "sumTeen")).toBe(false);
     });
 
     it("an ended run not marked ongoing contributes no one", async () => {
@@ -210,5 +225,12 @@ describe("computeDesiredState", () => {
         const row = { personId: id.shLead, targetKind: "GOOGLE_GROUP" as const, targetRef: addr("shared"), lastIntent: "OUT" as const };
         await prisma.listSyncState.create({ data: row });
         await expect(prisma.listSyncState.create({ data: row })).rejects.toMatchObject({ code: "P2002" });
+    });
+
+    it("an external contact's choice is one row per list address, whichever program typed it", async () => {
+        const row = { targetKind: "GOOGLE_GROUP" as const, targetRef: addr("ext"), externalEmail: `outside-${TAG}@elsewhere.example.org`, lastIntent: "OUT" as const };
+        await prisma.listSyncState.create({ data: row });
+        await expect(prisma.listSyncState.create({ data: row })).rejects.toMatchObject({ code: "P2002" });
+        await expect(prisma.listSyncState.create({ data: { targetKind: "GOOGLE_GROUP", targetRef: addr("ext") } })).rejects.toThrow();
     });
 });

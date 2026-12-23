@@ -4,6 +4,7 @@ import type { AuthenticatedUser } from "@/types/auth";
 import { executeMerge, prepareMerge } from "@/lib/person/merge/execute";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { fixtureProgramName } from "@/test-helpers/programName";
+import { planTarget } from "@/lib/sync/diff";
 
 jest.mock("@/lib/email", () => ({ runPaced: async (t: Array<() => Promise<unknown>>) => { for (const f of t) await f(); }, sendEmail: jest.fn().mockResolvedValue(true) }));
 
@@ -44,6 +45,26 @@ describe("person merge and list-sync rows", () => {
         expect(r).toMatchObject({ refused: { status: 409 } });
         expect("refused" in r && r.refused.error).toContain(ref);
         expect(await prisma.person.count({ where: { id: gone } })).toBe(1);
+    });
+
+    it("both applied under different emails: the dropped address stays removable by the sync", async () => {
+        const at = new Date();
+        await mk(keep, { appliedEmail: `k-${TAG}@example.com`, appliedAt: at, lastIntent: "IN", lastIntentAt: at, lastIntentSource: "DEFAULT" });
+        await mk(gone, { appliedEmail: `g-${TAG}@example.com`, appliedAt: at, lastIntent: "IN", lastIntentAt: at, lastIntentSource: "DEFAULT" });
+
+        const r = await prepareMerge(board(), keep, gone, CHOICES);
+        if (!("plan" in r)) throw new Error(JSON.stringify(r));
+        await executeMerge(r.plan, board());
+
+        const row = await prisma.listSyncState.findFirstOrThrow({ where: { personId: keep, targetRef: ref } });
+        expect(row.staleEmails).toEqual([`g-${TAG}@example.com`]);
+        const p = planTarget(
+            { targetKind: "NEWSLETTER", members: [{ personId: keep, email: `k-${TAG}@example.com`, reasons: ["newsletter"] }] },
+            [`k-${TAG}@example.com`, `g-${TAG}@example.com`],
+            [row],
+        );
+        expect(p.removes).toEqual([{ email: `g-${TAG}@example.com` }]);
+        expect(p.ghosts).toEqual([]);
     });
 
     it("moves rows, collapses matching ones to the keeper's, and repoints the actor and contact author", async () => {

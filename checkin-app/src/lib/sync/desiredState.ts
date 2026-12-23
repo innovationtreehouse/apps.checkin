@@ -7,12 +7,12 @@ import { settledThisCycleWhere } from "@/lib/membership/lifecycle";
 import { coveredThrough, membershipYearCycle } from "@/lib/membership/renewal";
 import { orgToday } from "@/lib/appSettings";
 import { calculateAge } from "@/lib/time";
+import { isKnownAdult } from "@/lib/programAge";
 
 export type DesiredMember = { personId: number | null; email: string; reasons: string[] };
 export type DesiredTarget = { targetKind: ListTargetKind; targetRef: string; members: DesiredMember[] };
 
 const MIN_AGE = 13;
-const day = (d: Date) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
 
 /** A list address's identity: trimmed and lower-cased; blank means no list. */
 export function listRef(address: string | null | undefined): string | null {
@@ -26,11 +26,12 @@ export function listRef(address: string | null | undefined): string | null {
 export async function computeDesiredState(db: DbClient, now: Date): Promise<DesiredTarget[]> {
     const people = await db.person.findMany({
         where: IN_LIVE_HOUSEHOLD,
-        select: { id: true, email: true, dateOfBirth: true, isDeclaredAdult: true, isHouseholdLead: true, householdId: true },
+        select: { id: true, email: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, isHouseholdLead: true, householdId: true },
     });
+    const runDay = await orgToday(now, db);
     // Under 13 never; an unknown DOB counts only for a lead or a declared adult.
     const listable = (p: (typeof people)[number]) =>
-        p.dateOfBirth ? calculateAge(p.dateOfBirth, now) >= MIN_AGE : p.isHouseholdLead || p.isDeclaredAdult;
+        p.dateOfBirth ? calculateAge(p.dateOfBirth, runDay) >= MIN_AGE : p.isHouseholdLead || p.isDeclaredAdult;
     const byId = new Map(people.map((p) => [p.id, p]));
     const leadsOf = new Map<number, number[]>();
     for (const p of people) if (p.isHouseholdLead) leadsOf.set(p.householdId, [...(leadsOf.get(p.householdId) ?? []), p.id]);
@@ -63,11 +64,10 @@ export async function computeDesiredState(db: DbClient, now: Date): Promise<Desi
         where: { id: 1 },
         select: { membersGoogleGroupEmail: true, newsletterGoogleGroupEmail: true, orgMembershipYearBoundary: true },
     });
-    const today = day(now);
     if (listRef(settings?.membersGoogleGroupEmail)) {
         // membershipValidThrough's rule in one query. No boundary set: ACTIVE alone, as coversThrough does.
         const boundary = settings?.orgMembershipYearBoundary;
-        const cycle = boundary ? membershipYearCycle(boundary, now) : null;
+        const cycle = boundary ? membershipYearCycle(boundary, runDay) : null;
         const active = await db.household.findMany({
             where: { archivedAt: null, orgMembership: { status: "ACTIVE" } },
             select: {
@@ -77,7 +77,7 @@ export async function computeDesiredState(db: DbClient, now: Date): Promise<Desi
         });
         const current = new Set<number>();
         for (const h of active) {
-            if (!cycle || day(coveredThrough(cycle, (h.orgMembership?.processes.length ?? 0) > 0)) >= today) current.add(h.id);
+            if (!cycle || coveredThrough(cycle, (h.orgMembership?.processes.length ?? 0) > 0) >= runDay) current.add(h.id);
         }
         put("GOOGLE_GROUP", settings?.membersGoogleGroupEmail, null, null, "members");
         for (const p of people) if (current.has(p.householdId)) putPerson("GOOGLE_GROUP", settings?.membersGoogleGroupEmail, p.id, "members");
@@ -87,7 +87,6 @@ export async function computeDesiredState(db: DbClient, now: Date): Promise<Desi
         for (const p of people) putPerson("NEWSLETTER", settings?.newsletterGoogleGroupEmail, p.id, "newsletter");
     }
 
-    const runDay = await orgToday(now, db);
     const programs = await db.program.findMany({
         where: {
             OR: [
@@ -104,16 +103,19 @@ export async function computeDesiredState(db: DbClient, now: Date): Promise<Desi
             administrators: { select: { personId: true } },
             participants: { where: ENROLLED_PARTICIPANT, select: { personId: true, status: true } },
             previousRun: { select: { participants: { select: { personId: true } } } },
-            nextRun: { select: { startAt: true, participants: { select: { personId: true } } } },
+            nextRun: { select: { startAt: true, reservationNotices: { where: { kind: "RESERVED" }, select: { personId: true } } } },
             externalContacts: { where: { removedAt: null }, select: { email: true } },
         },
     });
     for (const g of programs) {
         const scope = `program:${g.id}`;
-        // Design §2.6: a run counts through endAt; an ongoing run until its next run starts with carry-over done.
+        // §2.6: a run counts through endAt; an ongoing run until its next run starts, and its
+        // people until then only if carry-over reserved someone (notices outlive a decline).
         const roster = new Set(g.participants.map((x) => x.personId));
-        const handedOver = !!g.nextRun && g.nextRun.startAt <= runDay && g.nextRun.participants.some((x) => roster.has(x.personId));
-        const live = runDay <= g.endAt || (g.ongoing && !handedOver);
+        const nextStarted = !!g.nextRun && g.nextRun.startAt <= runDay;
+        const carriedOver = !!g.nextRun?.reservationNotices.some((x) => roster.has(x.personId));
+        const staffLive = runDay <= g.endAt || (g.ongoing && !nextStarted);
+        const live = staffLive || (g.ongoing && !carriedOver);
         // §2.3: ACTIVE counts; RESERVED or PENDING counts only when carried over from the previous run.
         const carried = new Set(g.previousRun?.participants.map((x) => x.personId));
         const enrolled = live ? g.participants.filter((x) => x.status === "ACTIVE" || carried.has(x.personId)).map((x) => x.personId) : [];
@@ -122,10 +124,12 @@ export async function computeDesiredState(db: DbClient, now: Date): Promise<Desi
         put("GOOGLE_GROUP", g.mentorsGoogleGroupEmail, null, null, "");
         for (const id of enrolled) {
             putPerson("GOOGLE_GROUP", g.participantsGoogleGroupEmail, id, `${scope}:participant`);
-            const home = byId.get(id)?.householdId;
-            for (const lead of home === undefined ? [] : leadsOf.get(home) ?? []) putPerson("GOOGLE_GROUP", g.parentsGoogleGroupEmail, lead, `${scope}:parent`);
+            const child = byId.get(id);
+            if (!child || isKnownAdult(child, runDay)) continue;
+            for (const lead of leadsOf.get(child.householdId) ?? []) putPerson("GOOGLE_GROUP", g.parentsGoogleGroupEmail, lead, `${scope}:parent`);
         }
-        if (live) {
+        // §2.6: staff are not carried over; they come off when the next run starts.
+        if (staffLive) {
             putPerson("GOOGLE_GROUP", g.mentorsGoogleGroupEmail, g.leadMentorId, `${scope}:leader`);
             for (const v of g.volunteers) putPerson("GOOGLE_GROUP", g.mentorsGoogleGroupEmail, v.personId, `${scope}:core`);
             for (const a of g.administrators) putPerson("GOOGLE_GROUP", g.mentorsGoogleGroupEmail, a.personId, `${scope}:administrator`);

@@ -2,10 +2,13 @@ import type { ListIntent, ListTargetKind } from "@/generated/prisma/client";
 import { canonicalizeEmail } from "@/lib/emailNormalize";
 import type { DesiredMember } from "./desiredState";
 
-/** A ListSyncState row, or (personId null) a ProgramExternalContact keyed by its email. */
+/** A ListSyncState row: a person's, or (personId null) an external address's, keyed by externalEmail. */
 export type LedgerRow = {
     personId: number | null;
+    externalEmail?: string | null;
     appliedEmail: string | null;
+    /** Addresses this row was applied under before (a merged record's), still to come off. */
+    staleEmails?: string[];
     appliedAt: Date | null;
     lastIntent: ListIntent | null;
 };
@@ -34,7 +37,7 @@ export function planTarget(
     for (const e of observedEmails) if (!observed.has(key(e))) observed.set(key(e), e);
 
     const rowOf = new Map(ledger.filter((r) => r.personId !== null).map((r) => [r.personId, r]));
-    const extOf = new Map(ledger.filter((r) => r.personId === null && r.appliedEmail).map((r) => [key(r.appliedEmail!), r]));
+    const extOf = new Map(ledger.filter((r) => r.personId === null && r.externalEmail).map((r) => [key(r.externalEmail!), r]));
     const ledgerOf = (m: DesiredMember) => (m.personId === null ? extOf.get(key(m.email)) : rowOf.get(m.personId));
     const outOf = (m: DesiredMember) => ledgerOf(m)?.lastIntent === "OUT";
 
@@ -62,12 +65,15 @@ export function planTarget(
         }
     }
 
+    const wantedIds = new Set([...wanted.values()].flat().map((m) => m.personId));
     for (const [k, email] of observed) {
         if (wanted.has(k)) continue;
         const applied = ledger.filter((r) => r.appliedAt && r.appliedEmail && key(r.appliedEmail) === k);
-        if (applied.length === 0) plan.ghosts.push(email);
-        // The newsletter removes only on the person's own OUT.
-        else if (desired.targetKind !== "NEWSLETTER" || applied.every((r) => r.lastIntent === "OUT")) plan.removes.push({ email });
+        const stale = ledger.some((r) => r.staleEmails?.some((e) => key(e) === k));
+        // The newsletter keeps an address unless its person is OUT or now wanted under another (§4).
+        const kept = (r: LedgerRow) => r.lastIntent !== "OUT" && !(r.personId !== null && wantedIds.has(r.personId));
+        if (applied.length === 0 && !stale) plan.ghosts.push(email);
+        else if (desired.targetKind !== "NEWSLETTER" || !applied.some(kept)) plan.removes.push({ email });
     }
     return plan;
 }

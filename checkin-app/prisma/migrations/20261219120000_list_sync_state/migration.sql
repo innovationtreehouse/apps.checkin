@@ -23,10 +23,12 @@ ADD COLUMN     "participantsGoogleGroupEmail" TEXT;
 -- CreateTable
 CREATE TABLE "ListSyncState" (
     "id" SERIAL NOT NULL,
-    "personId" INTEGER NOT NULL,
+    "personId" INTEGER,
+    "externalEmail" TEXT,
     "targetKind" "ListTargetKind" NOT NULL,
     "targetRef" TEXT NOT NULL,
     "appliedEmail" TEXT,
+    "staleEmails" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "appliedAt" TIMESTAMP(3),
     "reasons" TEXT[],
     "lastIntent" "ListIntent",
@@ -48,9 +50,6 @@ CREATE TABLE "ProgramExternalContact" (
     "programId" INTEGER NOT NULL,
     "email" TEXT NOT NULL,
     "name" TEXT,
-    "appliedAt" TIMESTAMP(3),
-    "lastIntent" "ListIntent",
-    "lastIntentAt" TIMESTAMP(3),
     "removedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "createdById" INTEGER,
@@ -63,6 +62,9 @@ CREATE INDEX "ListSyncState_lastIntentActorId_idx" ON "ListSyncState"("lastInten
 
 -- CreateIndex
 CREATE UNIQUE INDEX "ListSyncState_personId_targetKind_targetRef_key" ON "ListSyncState"("personId", "targetKind", "targetRef");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "ListSyncState_targetKind_targetRef_externalEmail_key" ON "ListSyncState"("targetKind", "targetRef", "externalEmail");
 
 -- CreateIndex
 CREATE INDEX "ProgramExternalContact_createdById_idx" ON "ProgramExternalContact"("createdById");
@@ -81,5 +83,8 @@ ALTER TABLE "ProgramExternalContact" ADD CONSTRAINT "ProgramExternalContact_prog
 
 -- AddForeignKey
 ALTER TABLE "ProgramExternalContact" ADD CONSTRAINT "ProgramExternalContact_createdById_fkey" FOREIGN KEY ("createdById") REFERENCES "Person"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- A row is a person's or an external address's, never both or neither.
+ALTER TABLE "ListSyncState" ADD CONSTRAINT "ListSyncState_one_subject" CHECK (("personId" IS NULL) <> ("externalEmail" IS NULL));
 
 COMMIT;

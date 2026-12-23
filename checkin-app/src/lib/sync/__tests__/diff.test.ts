@@ -58,8 +58,31 @@ describe("planTarget", () => {
         expect(p.adopts).toEqual([]);
     });
 
+    it("an email change removes the old address on the newsletter too (section 4)", () => {
+        for (const kind of ["GOOGLE_GROUP", "NEWSLETTER"] as const) {
+            const p = plan([m(1, "new@x.example")], ["old@x.example"], [row(1, "old@x.example")], kind);
+            expect(p.adds.map((a) => a.email)).toEqual(["new@x.example"]);
+            expect(p.removes).toEqual([{ email: "old@x.example" }]);
+        }
+        // A shared address stays while another person who is not OUT holds it.
+        expect(plan([m(1, "new@x.example")], ["old@x.example"], [row(1, "old@x.example"), row(2, "old@x.example")], "NEWSLETTER").removes).toEqual([]);
+    });
+
+    it("removes a merged record's stale address instead of reporting a ghost", () => {
+        for (const kind of ["GOOGLE_GROUP", "NEWSLETTER"] as const) {
+            const p = plan([m(1, "a@x.example")], ["a@x.example", "b@x.example"], [{ ...row(1, "a@x.example"), staleEmails: ["b@x.example"] }], kind);
+            expect(p.removes).toEqual([{ email: "b@x.example" }]);
+            expect(p.ghosts).toEqual([]);
+        }
+    });
+
+    it("an external contact's OUT is keyed by its address, applied or not", () => {
+        const out: LedgerRow = { personId: null, externalEmail: "x@out.example", appliedEmail: null, appliedAt: null, lastIntent: "OUT" };
+        expect(plan([m(null, "X@out.example")], [], [out]).adds).toEqual([]);
+    });
+
     it("an external contact's OUT suppresses the add, and a removed contact comes off", () => {
-        const ext = (email: string, intent: LedgerRow["lastIntent"] = null) => row(null, email, intent);
+        const ext = (email: string, intent: LedgerRow["lastIntent"] = null) => ({ ...row(null, email, intent), externalEmail: email });
         expect(plan([m(null, "x@out.example")], [], [ext("x@out.example", "OUT")]).adds).toEqual([]);
         expect(plan([], ["gone@out.example"], [ext("gone@out.example")]).removes).toEqual([{ email: "gone@out.example" }]);
         expect(plan([m(null, "new@out.example")], ["new@out.example"], []).adopts).toEqual([{ personId: null, email: "new@out.example" }]);

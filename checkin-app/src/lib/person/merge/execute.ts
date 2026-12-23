@@ -22,6 +22,7 @@ import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/tr
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
 import { applyKeeperUpdate, type KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
 import { deletePerson } from "@/lib/person/householdCommands";
+import { canonicalizeEmail } from "@/lib/emailNormalize";
 import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, listChoice, listChoiceBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
 import { applicationMergeBlock } from "./applicationBlock";
 import { positionMergeBlock } from "./positionBlock";
@@ -790,20 +791,22 @@ async function moveMailAliases(tx: TxClient, keepId: number, mergeId: number, mo
 /**
  * List-sync rows follow the survivor. For a list both have a row for (the guard has
  * already refused differing choices), the keeper's row stays unless it holds no choice.
+ * The dropped row's applied addresses become the survivor's staleEmails, so the sync can still remove them.
  */
 async function moveListSyncStates(tx: TxClient, keepId: number, mergeId: number, moved: Tallies): Promise<void> {
     const kept = await tx.listSyncState.findMany({ where: { personId: keepId } });
     const theirs = await tx.listSyncState.findMany({ where: { personId: mergeId } });
     for (const row of theirs) {
         const dup = kept.find((k) => k.targetKind === row.targetKind && k.targetRef === row.targetRef);
-        if (dup && (listChoice(dup) !== null || listChoice(row) === null)) {
-            await tx.listSyncState.delete({ where: { id: row.id } });
-            moved.listSyncStates.deduped++;
-            continue;
-        }
-        if (dup) await tx.listSyncState.delete({ where: { id: dup.id } });
-        await tx.listSyncState.update({ where: { id: row.id }, data: { personId: keepId } });
-        moved.listSyncStates.migrated++;
+        const keepsDup = !!dup && (listChoice(dup) !== null || listChoice(row) === null);
+        const [survivor, dropped] = keepsDup ? [dup!, row] : [row, dup];
+        if (dropped) await tx.listSyncState.delete({ where: { id: dropped.id } });
+        const own = survivor.appliedAt && survivor.appliedEmail ? canonicalizeEmail(survivor.appliedEmail) : null;
+        const old = [...survivor.staleEmails, ...(dropped?.staleEmails ?? []), ...(dropped?.appliedAt && dropped.appliedEmail ? [dropped.appliedEmail] : [])];
+        const staleEmails = [...new Map(old.map((e) => [canonicalizeEmail(e), e])).entries()].filter(([k]) => k !== own).map(([, e]) => e);
+        await tx.listSyncState.update({ where: { id: survivor.id }, data: { personId: keepId, staleEmails } });
+        if (keepsDup) moved.listSyncStates.deduped++;
+        else moved.listSyncStates.migrated++;
     }
     await tx.listSyncState.updateMany({ where: { lastIntentActorId: mergeId }, data: { lastIntentActorId: keepId } });
     await tx.programExternalContact.updateMany({ where: { createdById: mergeId }, data: { createdById: keepId } });

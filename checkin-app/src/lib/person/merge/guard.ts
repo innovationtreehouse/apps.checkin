@@ -128,7 +128,7 @@ export function disputedCheckBlock(keep: CheckSide, merge: CheckSide, carriesDat
 }
 
 export type ListChoiceRow = {
-    personId: number;
+    personId: number | null;
     targetKind: string;
     targetRef: string;
     lastIntent: "IN" | "OUT" | null;

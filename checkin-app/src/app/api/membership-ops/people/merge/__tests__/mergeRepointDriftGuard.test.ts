@@ -102,7 +102,7 @@ const DISPOSITIONS: Record<string, string> = {
     'AgreementMinimumChange.changedById': 'repointed (RESTRICT) — an updateMany in execute.ts. Which Board member changed a minimum is an audit fact, and a row left behind would block the delete.',
     'BudgetOwner.ownerId': 'repointed (RESTRICT) — an updateMany in execute.ts. The bucket owner approves its lines; the same human keeps approving as the survivor.',
     'ListSyncState.lastIntentActorId': 'repointed (SET NULL) — which Board member recorded the intent is an audit fact; left behind it reads as nobody.',
-    'ListSyncState.personId': 'deduped (RESTRICT) — moved to the survivor; for a list both have a row for, the survivor keeps its own unless it holds no choice. Differing choices (OUT vs IN/applied) are refused before and under the locks.',
+    'ListSyncState.personId': 'deduped (RESTRICT) — moved to the survivor; for a list both have a row for, the survivor keeps its own unless it holds no choice, and an address only the dropped row was applied under goes to staleEmails. Differing choices (OUT vs IN/applied) are refused before and under the locks.',
     'Program.leadMentorId': 'repointed (SET NULL) — an updateMany in execute.ts.',
     'ProgramExternalContact.createdById': 'repointed (SET NULL) — who added the contact is an audit fact.',
     'ProgramParticipant.reservedById': 'repointed (SET NULL) — an updateMany in execute.ts. Who reserved a place is an audit fact; left behind it reads as nobody.',
