@@ -283,6 +283,20 @@ describe('enrollParticipant: limits and the override', () => {
         expect(await enroll(board, { override: true })).toEqual({ refused: { status: 400, error: ENROLLMENT_CLOSED, requiresOverride: true } });
     });
 
+    it('refuses a finance holder overriding a closed program, though Finance may waive the fee', async () => {
+        mockDb.program.findUnique.mockResolvedValue(program({ enrollmentStatus: 'CLOSED' }));
+        expect(await enroll(finance, { basis: 'COMP', override: true })).toEqual({ refused: { status: 400, error: ENROLLMENT_CLOSED, requiresOverride: true } });
+        expect(enrollByHandIn).not.toHaveBeenCalled();
+    });
+
+    it('refuses a finance holder overriding a full program, though Finance may waive the fee', async () => {
+        jest.mocked(lockProgramForClaim).mockImplementationOnce(async (_tx, _programId, _seats, enforceLimits) => {
+            if (enforceLimits) throw new ProgramCapacityError(0);
+        });
+        await expect(enroll(finance, { basis: 'COMP', override: true })).rejects.toBeInstanceOf(ProgramCapacityError);
+        expect(enrollByHandIn).not.toHaveBeenCalled();
+    });
+
     it('enforces capacity under the lock unless the Board overrides', async () => {
         await enroll(parent, { override: true });
         expect(lockProgramForClaim).toHaveBeenLastCalledWith(mockTx, PROGRAM_ID, 1, true, mockToday);

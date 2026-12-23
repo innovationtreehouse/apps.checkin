@@ -482,9 +482,11 @@ describe('updateBudgetOwner: org-level and restore', () => {
         nothingWritten();
     });
 
-    test('makes an org-level bucket a program bucket with no Board seat awaited, and audits the change', async () => {
+    test('makes an org-level bucket a program bucket with no Board seat awaited, naming no approver, and audits the change', async () => {
         tx.budgetOwner.findUnique.mockResolvedValue(stored({ isOrgLevel: true }));
         await updateBudgetOwner(1, 8, { isOrgLevel: false });
+        expect(tx.budgetOwner.update.mock.calls.map(([{ data }]) => data)).toEqual([{ isOrgLevel: false }]);
+        expect(tx.budgetOwnerTreasurer.create).not.toHaveBeenCalled();
         expect(tx.auditLog.create).toHaveBeenCalledWith({
             data: expect.objectContaining({
                 action: 'EDIT',
