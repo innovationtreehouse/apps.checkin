@@ -15,6 +15,7 @@ import { GET as REVIEWS } from '@/app/api/membership/reviews/route';
 import { GET as PAYMENT_PLANS } from '@/app/api/finance-ops/payment-plans/route';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deletePeopleWithDependents } from '@/test-helpers/membershipCleanup';
+import { signedIn } from '@/test-helpers/signedIn';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -50,7 +51,7 @@ describe('using a role that needs a signed Key Volunteer Agreement to be granted
     const makePerson = async (label: string, roles: ('KEY_VOLUNTEER' | (typeof USES)[number][0])[]) => {
         const { id: householdId } = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         return fixtureClient.person.create({
-            data: { name: label, email: `${label}-${TAG}@example.com`.toLowerCase(), householdId, isHouseholdLead: true, isDeclaredAdult: true, roles: { create: roles.map((role) => ({ role })) } },
+            data: { ...signedIn(), name: label, email: `${label}-${TAG}@example.com`.toLowerCase(), householdId, isHouseholdLead: true, isDeclaredAdult: true, roles: { create: roles.map((role) => ({ role })) } },
         });
     };
 

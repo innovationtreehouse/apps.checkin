@@ -15,6 +15,7 @@ import { setRoleFlag } from '@/lib/roles';
 import { hasSignedCurrentKva } from '@/lib/membership/keyVolunteerProcess';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deletePeopleWithDependents } from '@/test-helpers/membershipCleanup';
+import { signedIn } from '@/test-helpers/signedIn';
 import { getServerSession } from 'next-auth/next';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
@@ -61,7 +62,7 @@ describe('signing a Key Volunteer Agreement', () => {
         jest.clearAllMocks();
         const { id: householdId } = await prisma.household.create({ data: { name: `Family ${TAG}` } });
         personId = (await fixtureClient.person.create({
-            data: { name: 'Key Volunteer', email: `volunteer-${TAG}@example.com`, householdId, isHouseholdLead: true, isDeclaredAdult: true },
+            data: { ...signedIn(), name: 'Key Volunteer', email: `volunteer-${TAG}@example.com`, householdId, isHouseholdLead: true, isDeclaredAdult: true },
         })).id;
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: personId } });
         await setRoleFlag(prisma, personId, 'isKeyVolunteer', true, { system: 'system:dev-seed' });
