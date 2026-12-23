@@ -95,12 +95,16 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // A scholarship request IS a payment situation, so it is not a youth's to
         // make about themselves — a household lead does it. Same known-adult rule
         // as the enroll route.
-        if (isSelf && !isKnownAdult({
+        const selfBand = isSelf ? ageBand({
             dateOfBirth: participant.person?.dateOfBirth ?? null,
             isDeclaredAdult: participant.person?.isDeclaredAdult,
             ageToCome: participant.person?.ageToCome,
-        }, today)) {
+        }, today) : null;
+        if (selfBand === "youth") {
             return apiError("A household lead must request a payment plan for a participant under 18.", 403);
+        }
+        if (selfBand === "unknown") {
+            return apiError("A household lead must add your date of birth before you can request a payment plan.", 403);
         }
 
         if (participant.status !== 'PENDING') {

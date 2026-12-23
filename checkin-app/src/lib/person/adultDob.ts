@@ -82,6 +82,9 @@ export function normalizeAdultDob(
 export const AGE_LEAD_ONLY_REFUSAL =
   "Only a household lead can set or change a date of birth or over-25 declaration in this household.";
 
+/** Shown to someone with no age on file who may not set it themselves ({@link mayDeclareAges}). */
+export const ASK_LEAD_FOR_OWN_AGE = "Ask a household lead to add your date of birth";
+
 /** Once a household has a lead, only a lead sets its members' ages, their own included. */
 export function mayDeclareAges(callerId: number, leadIds: readonly number[]): boolean {
   return leadIds.length === 0 || leadIds.includes(callerId);
