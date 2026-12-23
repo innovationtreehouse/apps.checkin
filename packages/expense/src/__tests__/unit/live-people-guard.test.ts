@@ -17,6 +17,9 @@ const REVIEWED = [
   // Passed to the resolver on the same line.
   "services/reimburseeVendorService.ts: const personId = await liveIdOf(expense.reimburseePersonId);",
   "services/reimburseeVendorService.ts: const personId = await liveIdOf(expense.reimburseePersonId);",
+  // Passed to storedIdsFor on a later line, whose ids the count then reads.
+  "services/earlierNotes.ts: const purchaser = note.needsReimbursement ? note.reimburseePersonId : note.submitterId;",
+  "services/earlierNotes.ts: OR: [{ needsReimbursement: true, reimburseePersonId: { in: ids } }, { needsReimbursement: false, submitterId: { in: ids } }],",
   // The Vendor lookups resolve inside reimburseeVendorLink.
   "lib/expense-qb-poster.ts: expense.needsReimbursement && expense.reimburseePersonId !== null",
   "lib/expense-qb-poster.ts: ? await reimburseeVendorLink(client, orgId, expense.reimburseePersonId)",

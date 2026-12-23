@@ -75,6 +75,10 @@ interface Expense {
   reimburseePersonId?: number | null;
   backfill: boolean;
   isTestData?: boolean;
+  /** A signed note stands in for the receipt. */
+  noteInLieuOfReceipt?: boolean;
+  /** Why there is no receipt; sent to finance and the Board alone. */
+  noteInLieuReason?: string | null;
   qbMatchState?: string;
   qbTxnEntity?: string | null;
   qbVendorId?: string | null;
@@ -111,7 +115,7 @@ interface Bucket {
 }
 
 /** The detail response: the bag, or the expense alone when the reasons were stripped. */
-type Detail = Expense | { Expense: Expense; ExpenseQueueReason?: QueueReason[]; ExpenseWaitingOn?: ExpenseWaitingOn[]; ExpenseOutcomeNoticeView?: { failureReason: string | null } | null; ExpenseExpectedQbEntry?: PostedEntry | null };
+type Detail = Expense | { Expense: Expense; ExpenseQueueReason?: QueueReason[]; ExpenseWaitingOn?: ExpenseWaitingOn[]; ExpenseOutcomeNoticeView?: { failureReason: string | null } | null; ExpenseExpectedQbEntry?: PostedEntry | null; ExpenseEarlierNotes?: { count?: number } | null };
 const expenseOf = (d: Detail | null) => (d && "Expense" in d ? d.Expense : d);
 /** The state label the route derived; null when the response carried none. */
 const waitingOnOf = (d: Detail | null) => (d && "Expense" in d ? (d.ExpenseWaitingOn?.[0]?.label ?? null) : null);
@@ -121,6 +125,8 @@ const reasonsOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseQueueRea
 const stuckNoticeOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseOutcomeNoticeView ?? null : null);
 /** The QuickBooks entry the drift check expects; null when the viewer may not see it. */
 const expectedEntryOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseExpectedQbEntry ?? null : null);
+/** The purchaser's other approved notes in the last 12 months; null when this is no note, or the viewer may not see it. */
+const earlierNotesOf = (d: Detail | null) => (d && "Expense" in d ? d.ExpenseEarlierNotes?.count ?? null : null);
 
 const REVIEW_LABEL: Record<ReviewKind, { title: string; act: string }> = {
   QB_DUPLICATE_TO_VOID: { title: "Duplicate entry in QuickBooks needs voiding", act: "I voided it" },
@@ -388,16 +394,17 @@ const QB_SKIP_REASONS = new Set<ReasonCode>(["QB_UNBOOKED", "QB_AWAITING_MATCH",
 /**
  * Skips the expense for good, with the required basis and reason. When the app can't tell whether it
  * booked the expense, the dialog stays open and finance may confirm they checked and skip anyway. Any
- * other refusal may have changed the expense, so the page rereads.
+ * other refusal may have changed the expense, so the page rereads. `notToBook` fixes the basis, for an
+ * expense the Board refused.
  */
-function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: () => void; onRefused: () => void }) {
+function SkipButton({ base, notToBook = false, onDecided, onRefused }: { base: string; notToBook?: boolean; onDecided: () => void; onRefused: () => void }) {
   const [asking, setAsking] = useState(false);
   const [basis, setBasis] = useState<string | null>(null);
   const [why, setWhy] = useState("");
   const [unsureWhy, setUnsureWhy] = useState<string | null>(null);
   const [checkedQuickBooks, setCheckedQuickBooks] = useState(false);
   const ask = () => {
-    setBasis(null);
+    setBasis(notToBook ? "not_to_book" : null);
     setWhy("");
     setUnsureWhy(null);
     setCheckedQuickBooks(false);
@@ -423,12 +430,14 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
       <Modal opened={asking} onClose={() => setAsking(false)} title="Skip this expense in QuickBooks">
         <Stack>
           <Text size="sm">The app will never book or match this expense again. This cannot be undone.</Text>
-          <Radio.Group label="Why skip it" required value={basis} onChange={setBasis}>
-            <Group mt={4}>
-              <Radio value="booked_by_hand" label="Booked by hand in QuickBooks" />
-              <Radio value="not_to_book" label="Shouldn't be booked" />
-            </Group>
-          </Radio.Group>
+          {!notToBook && (
+            <Radio.Group label="Why skip it" required value={basis} onChange={setBasis}>
+              <Group mt={4}>
+                <Radio value="booked_by_hand" label="Booked by hand in QuickBooks" />
+                <Radio value="not_to_book" label="Shouldn't be booked" />
+              </Group>
+            </Radio.Group>
+          )}
           <Textarea label="Reason" required value={why} onChange={(ev) => setWhy(ev.currentTarget.value)} />
           {unsureWhy !== null && (
             <>
@@ -440,6 +449,57 @@ function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: (
         </Stack>
       </Modal>
     </>
+  );
+}
+
+/** What the Board decided, for an expense with an ordinary receipt: its authorization, or the budget line that covers it. */
+function BoardAuthorizationForm({ onRecord }: { onRecord: (authorization: string) => Promise<void> }) {
+  const [authorization, setAuthorization] = useState("");
+  return (
+    <>
+      <Textarea
+        label="What the Board authorized"
+        description="What the Board decided in writing: its own authorization, or the line of the approved program budget that covers this purchase. Recording it is not an approval. Recorded once; it cannot be changed. A Board member records it only when no finance holder without a conflict can."
+        required
+        value={authorization}
+        onChange={(ev) => setAuthorization(ev.currentTarget.value)}
+      />
+      <Button mt="xs" disabled={!authorization.trim()} onClick={() => void onRecord(authorization)}>Record Board authorization</Button>
+    </>
+  );
+}
+
+/** The Board's decision to pay on a signed note, with its date and how it was made, recorded as one text. */
+function NoteDecisionForm({ needsReimbursement, onRecord }: { needsReimbursement: boolean; onRecord: (authorization: string) => Promise<void> }) {
+  const [decision, setDecision] = useState("");
+  const [date, setDate] = useState("");
+  const [how, setHow] = useState<string | null>(null);
+  return (
+    <Stack gap="xs">
+      <Text size="sm">
+        There is no receipt, so a majority of the Board must agree to {needsReimbursement ? "pay this" : "accept this charge"}. Record only a decision to {needsReimbursement ? "pay" : "accept it"};
+        recording it releases the expense. A budget line doesn&apos;t count: it doesn&apos;t show that the Board accepted a missing receipt.
+      </Text>
+      <Text size="sm">
+        A Director with a conflict of interest abstains, including one whose own note, or whose household&apos;s, this is.
+        {needsReimbursement && " When the person reimbursed is a Director, a majority of the disinterested Directors must also agree."}
+      </Text>
+      <Textarea
+        label="What the Board decided"
+        description="Recorded once; it cannot be changed. The app can't check the vote. A Board member records it only when no finance holder without a conflict can."
+        required
+        value={decision}
+        onChange={(ev) => setDecision(ev.currentTarget.value)}
+      />
+      <TextInput type="date" label="Date of the decision" required w="fit-content" value={date} onChange={(ev) => setDate(ev.currentTarget.value)} />
+      <Radio.Group label="How the Board decided" required value={how} onChange={setHow}>
+        <Group mt={4}>
+          <Radio value="by email" label="By email" />
+          <Radio value="at a meeting" label="At a meeting" />
+        </Group>
+      </Radio.Group>
+      <Button w="fit-content" disabled={!decision.trim() || !date || !how} onClick={() => void onRecord(`${decision.trim()} (Board decision ${how}, ${date})`)}>Record the Board&apos;s decision</Button>
+    </Stack>
   );
 }
 
@@ -503,7 +563,6 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
   const [bucket, setBucket] = useState<string | null>(null);
   const [permanent, setPermanent] = useState(false);
   const [final, setFinal] = useState(false);
-  const [authorization, setAuthorization] = useState("");
   const [capital, setCapital] = useState<Record<number, { isCapital: boolean; years: number | ""; owner: string; seeded?: string }>>({});
   const [taxNote, setTaxNote] = useState("");
 
@@ -587,6 +646,16 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
   const canMakeFinal = dialog !== null && approvalRoute(dialog.action.act, dialog.approval) === "finance-assign";
   const finalNoteMissing = canMakeFinal && final && !text.trim();
   const ownersError = owners.error && <LoadError what="the bucket list" message={owners.error} onRetry={owners.reload} />;
+  const earlierNotes = earlierNotesOf(expense.data);
+  const skipsInQuickBooks = isFinance && reasons.some((r) => QB_SKIP_REASONS.has(r.code) && r.actionable);
+  const mayRecordBoard = statuses.some((s) => s.mayRecordBoardAuthorization);
+  // Any finance holder may be offered the skip, one who signed an earlier step included; the server refuses a conflicted one.
+  const skipsBeforeBoard = isFinance && !e.backfill && open("BOARD_APPROVAL") && !skipsInQuickBooks;
+  // A card-charge note no line of which takes the Board seat waits only as a large purchase does, which a budget line may cover.
+  const noteDecision = !!e.noteInLieuOfReceipt && (e.needsReimbursement || statuses.some((s) => [...s.filled, ...s.missing].includes("BOARD")));
+  const recordBoard = async (authorization: string) => {
+    if (await send(`${base}/board-authorization`, "POST", { authorization }, noteDecision ? "Board decision recorded" : "Board authorization recorded")) await decided();
+  };
   const waitingOnYou = e.lineItems.filter((l) => statusOf.get(l.id)?.actions.some((a) => a.primary)).length;
   const reviews = (e.flags ?? []).flatMap((flag) => {
     const kind = flag.checkedOffAt ? null : reviewKindOf(flag);
@@ -601,7 +670,14 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
         <Badge color={STATE_COLORS[e.state] ?? "gray"} variant="light">{waitingOnOf(expense.data) ?? STATE_LABELS[e.state] ?? e.state}</Badge>
         {e.backfill && <Badge color="gray">Backfill</Badge>}
         {e.isTestData && <Badge color="grape">Test data</Badge>}
+        {e.noteInLieuOfReceipt && <Badge color="orange">No receipt: signed note</Badge>}
       </Group>
+      {e.noteInLieuReason && <Text size="sm">Why there is no receipt: {e.noteInLieuReason}</Text>}
+      {earlierNotes !== null && (
+        <Text size="sm">
+          {earlierNotes === 0 ? "No other signed notes" : `${earlierNotes} other signed ${earlierNotes === 1 ? "note" : "notes"}`} from this person approved in the last 12 months.
+        </Text>
+      )}
       {isFinance && testDataToggle && (
         <Switch
           label="Test data"
@@ -662,7 +738,7 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
           {open("QB_VENDOR_MISSING") && (
             <Text size="sm">The reimbursee has no QuickBooks vendor yet; link one in the Reimbursee panel below. The next drain then posts it.</Text>
           )}
-          {reasons.some((r) => QB_SKIP_REASONS.has(r.code) && r.actionable) && (
+          {skipsInQuickBooks && (
             <Group mt="xs"><SkipButton base={base} onDecided={() => void decided()} onRefused={reloadAll} /></Group>
           )}
         </Paper>
@@ -786,26 +862,18 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
 
       {isFinance && reviews.length > 0 && <ReviewsPanel e={e} expected={expectedEntryOf(expense.data)} reviews={reviews} onDecided={() => void decided()} />}
 
-      {statuses.some((s) => s.mayRecordBoardAuthorization) && (
+      {(mayRecordBoard || skipsBeforeBoard) && (
         <Paper withBorder p="sm">
           <Text fw={600} mb="xs">Board authorization</Text>
-          <Textarea
-            label="What the Board authorized"
-            description="What the Board decided in writing: its own authorization, or the line of the approved program budget that covers this purchase. Recording it is not an approval. Recorded once; it cannot be changed. A Board member records it only when no finance holder without a conflict can."
-            required
-            value={authorization}
-            onChange={(ev) => setAuthorization(ev.currentTarget.value)}
-          />
-          <Button
-            mt="xs"
-            disabled={!authorization.trim()}
-            onClick={async () => {
-              if (await send(`${base}/board-authorization`, "POST", { authorization }, "Board authorization recorded")) {
-                setAuthorization("");
-                await decided();
-              }
-            }}
-          >Record Board authorization</Button>
+          {mayRecordBoard && (noteDecision
+            ? <NoteDecisionForm needsReimbursement={e.needsReimbursement} onRecord={recordBoard} />
+            : <BoardAuthorizationForm onRecord={recordBoard} />)}
+          {skipsBeforeBoard && (
+            <Stack gap="xs" mt={mayRecordBoard ? "md" : undefined}>
+              <Text size="sm">If the Board refuses, skip the expense and give the refusal as the reason. The expense closes and the app never books it.</Text>
+              <Group><SkipButton base={base} notToBook onDecided={() => void decided()} onRefused={reloadAll} /></Group>
+            </Stack>
+          )}
         </Paper>
       )}
 

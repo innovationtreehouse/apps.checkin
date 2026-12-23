@@ -11,6 +11,7 @@ jest.mock("@checkin/expense/components/api", () => ({
   useLoad: () => ({
     data: {
       boardReviewTotalCents: 200_000,
+      noteInLieuLimitCents: 5_000,
       capitalTotalThresholdCents: 0,
       capitalLineItemThresholdCents: 0,
       everydayTotalLimitCents: 50_000,
@@ -65,8 +66,19 @@ describe("What FINANCE may change on the expense settings page", () => {
     Object.assign(mockRoles, { isFinance: true, isBoard: false });
     render(<MantineProvider><SettingsPage /></MantineProvider>);
     expect(screen.getByLabelText(/Board review: receipt total at or over/)).not.toHaveAttribute("readonly");
-    expect(screen.getByText("You can lower this. Only the Board can raise it.")).toBeInTheDocument();
+    expect(screen.getAllByText("You can lower this. Only the Board can raise it.")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  });
+
+  it("lets FINANCE lower the signed-note limit and saves it in cents", () => {
+    mockSend.mockClear();
+    Object.assign(mockRoles, { isFinance: true, isBoard: false });
+    render(<MantineProvider><SettingsPage /></MantineProvider>);
+    const limit = screen.getByLabelText(/Signed note instead of a receipt: reimbursement at or over/);
+    expect(limit).toHaveValue("$50");
+    fireEvent.change(limit, { target: { value: "$30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(mockSend).toHaveBeenCalledWith("/org-settings", "PUT", { noteInLieuLimitCents: 3_000 }, "Settings saved");
   });
 
   it("leaves every threshold editable for the Board", () => {

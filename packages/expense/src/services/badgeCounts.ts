@@ -9,7 +9,7 @@ import { callerId } from "../lib/caller";
 import type { Expense, Prisma } from "../generated/prisma/client";
 import { EXPENSE_ACTION_VIEWS, type ExpenseActionView } from "../nav";
 import { logError } from "../lib/logger";
-import { approvableByCallerWhere, approvesAsStandIn, boardAuthorizationRefusal, reimburseeUnknown } from "../lib/signoff";
+import { CLOSED_STATES, approvableByCallerWhere, approvesAsStandIn, boardAuthorizationRefusal, reimburseeUnknown } from "../lib/signoff";
 import { conflictedExpenses, signoffFactsForExpenses, type ExpenseSignoffFacts } from "../lib/signoff-facts";
 import { callerLinesFor } from "./signoffService";
 
@@ -18,6 +18,12 @@ export const SIGNOFF_BADGE_EXPENSE_CAP = 25;
 
 /** The most candidate expenses one approval-badge poll examines, so a poll's work has a fixed bound. */
 export const SIGNOFF_BADGE_CANDIDATE_CAP = 2 * SIGNOFF_BADGE_EXPENSE_CAP;
+
+/** Expenses with an exception for FINANCE to settle; one skipped while its exception was open is closed and has none. */
+export const OPEN_EXCEPTION_WHERE = {
+  stage: { notIn: [...CLOSED_STATES] },
+  approvals: { some: { status: LineItemOwnerApprovalStatus.exception_raised } },
+} satisfies Prisma.ExpenseWhereInput;
 
 export interface ExpenseAwaitingApproval {
   expenseId: string;
@@ -100,8 +106,7 @@ export async function expenseActionCounts(principal: ExpensePrincipal, awaiting 
   const tasks: Record<ExpenseActionView, () => Promise<number>> = {
     assign_ownership: async () => (finance ? count({ stage: "assign_ownership", approvals: { some: { budgetOwnerId: null } } }) : 0),
     owner_approval: async () => (await awaiting()).length,
-    // An exception is not terminal, so it holds its expense in owner_approval, where FINANCE settles it.
-    owner_exception: async () => (finance ? count({ approvals: { some: { status: LineItemOwnerApprovalStatus.exception_raised } } }) : 0),
+    owner_exception: async () => (finance ? count(OPEN_EXCEPTION_WHERE) : 0),
     capital_review: async () => (finance ? count({ stage: "capital_review" }) : 0),
     set_depreciation_cycle: async () => (finance ? count({ stage: "set_depreciation_cycle" }) : 0),
     qb_pending: async () => (finance || principal.isBoard ? qbPendingActionCount(principal) : 0),

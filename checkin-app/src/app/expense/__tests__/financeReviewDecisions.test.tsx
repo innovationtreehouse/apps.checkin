@@ -153,6 +153,87 @@ describe("Skip in QuickBooks", () => {
   });
 });
 
+describe("an expense waiting for the Board", () => {
+  const waiting = (over: Record<string, unknown>, mayRecord = true, missing: string[] = ["BOARD_APPROVAL"]) =>
+    load(expense(over), [reason("BOARD_APPROVAL", { tab: "board", amountCents: 5000, actionable: mayRecord })], {
+      "/expenses/e1/signoffs": [{ lineItemId: 1, filled: [], missing, blocked: [], actions: [], awaiting: [], mayRecordBoardAuthorization: mayRecord }],
+    });
+  const note = { noteInLieuOfReceipt: true, noteInLieuReason: "lost", needsReimbursement: true, reimburseePersonId: 1 };
+
+  it("records the Board's decision on a note with its date and how it was made", async () => {
+    waiting(note);
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.queryByLabelText(/What the Board authorized/)).not.toBeInTheDocument();
+    expect(screen.getByText(/A budget line doesn't count/)).toBeInTheDocument();
+    expect(screen.getByText(/majority of the disinterested Directors/)).toBeInTheDocument();
+    const record = screen.getByRole("button", { name: "Record the Board's decision" });
+    fireEvent.change(screen.getByLabelText(/What the Board decided/), { target: { value: "Pay it" } });
+    fireEvent.change(screen.getByLabelText(/Date of the decision/), { target: { value: "2026-12-01" } });
+    expect(record).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("By email"));
+    fireEvent.click(record);
+    await waitFor(() =>
+      expect(mockSend).toHaveBeenCalledWith("/expenses/e1/board-authorization", "POST", { authorization: "Pay it (Board decision by email, 2026-12-01)" }, "Board decision recorded"),
+    );
+  });
+
+  it("asks the same of a card-charge note only when a line takes the Board seat", () => {
+    const card = { ...note, needsReimbursement: false, reimburseePersonId: null };
+    waiting(card, true, ["BOARD", "BOARD_APPROVAL"]);
+    const { unmount } = wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.getByLabelText(/What the Board decided/)).toBeInTheDocument();
+    expect(screen.queryByText(/disinterested Directors/)).not.toBeInTheDocument();
+    unmount();
+    waiting(card);
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.getByLabelText(/What the Board authorized/)).toBeInTheDocument();
+  });
+
+  it("keeps the ordinary form for a purchase with a receipt", () => {
+    waiting({});
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.getByLabelText(/What the Board authorized/)).toBeInTheDocument();
+    expect(screen.queryByText("No receipt: signed note")).not.toBeInTheDocument();
+  });
+
+  it("offers Skip to a finance holder who may not record the decision", () => {
+    waiting(note, false);
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.queryByRole("button", { name: "Record the Board's decision" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skip" })).toBeInTheDocument();
+  });
+
+  it("skips it only as not to be booked", async () => {
+    waiting(note);
+    wrap(<ExpenseDetailPage id="e1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    fireEvent.change(await screen.findByLabelText(/^Reason/), { target: { value: "The Board refused" } });
+    expect(screen.queryByLabelText("Booked by hand in QuickBooks")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Skip this expense" }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalled());
+    expect(mockSend.mock.calls[0].slice(0, 3)).toEqual(["/expenses/e1/qb-resolve", "POST", { action: "skip", basis: "not_to_book", reason: "The Board refused" }]);
+  });
+});
+
+describe("the note's mark", () => {
+  it("shows the mark, the reason and the earlier notes to a viewer who receives them", () => {
+    load(expense({ noteInLieuOfReceipt: true, noteInLieuReason: "paid cash at a yard sale" }), []);
+    mockLoads["/expenses/e1"] = { ...(mockLoads["/expenses/e1"] as object), ExpenseEarlierNotes: { count: 2 } };
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.getByText("No receipt: signed note")).toBeInTheDocument();
+    expect(screen.getByText("Why there is no receipt: paid cash at a yard sale")).toBeInTheDocument();
+    expect(screen.getByText("2 other signed notes from this person approved in the last 12 months.")).toBeInTheDocument();
+  });
+
+  it("shows a bucket approver the mark alone, as the response strips the rest", () => {
+    load(expense({ noteInLieuOfReceipt: true }), []);
+    mockLoads["/expenses/e1"] = { ...(mockLoads["/expenses/e1"] as object), ExpenseEarlierNotes: {} };
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.getByText("No receipt: signed note")).toBeInTheDocument();
+    expect(screen.queryByText(/Why there is no receipt|signed notes/)).not.toBeInTheDocument();
+  });
+});
+
 describe("the Reviews panel", () => {
   const drift = { id: 9, kind: "QB_DRIFT", audience: "FINANCE", detail: "amount", observed: JSON.stringify({ amount: 1500 }), checkedOffAt: null };
 

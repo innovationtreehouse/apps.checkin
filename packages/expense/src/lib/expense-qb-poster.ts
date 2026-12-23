@@ -301,7 +301,8 @@ async function postingHold(tx: Db, e: Expense): Promise<string | null> {
   if (hold.taxWaits) return "the expense's tax waits on finance";
   const holds = new Set(hold.lines);
   const approval = holds.delete("BOARD_APPROVAL");
-  const reasons = [...(holds.size > 0 ? ["a line is missing a sign-off seat"] : []), ...(approval ? ["the Board's approval of a purchase at or over the Board-review total is not recorded"] : [])];
+  const boardWords = e.noteInLieuOfReceipt ? "the Board's decision on a signed note is not recorded" : "the Board's approval of a purchase at or over the Board-review total is not recorded";
+  const reasons = [...(holds.size > 0 ? ["a line is missing a sign-off seat"] : []), ...(approval ? [boardWords] : [])];
   if (reasons.length > 0) return reasons.join(", and ");
   const unapproved = await tx.lineItemOwnerApproval.count({ where: { expenseId: e.id, status: { not: LineItemOwnerApprovalStatus.approved } } });
   return unapproved > 0 ? "a line is not approved: it is pending, under exception, waiting for its new bucket's approver, or rejected" : null;
