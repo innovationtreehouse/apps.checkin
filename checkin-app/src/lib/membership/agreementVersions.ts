@@ -1,5 +1,5 @@
 import type { AgreementDocument, OrgMembershipProcessKind } from "@/generated/prisma/client";
-import type { DbClient } from "@/lib/db-client";
+import type { DbClient, TxClient } from "@/lib/db-client";
 
 /**
  * Reads over the adopted versions of the membership agreement and the Key
@@ -45,6 +45,15 @@ export async function agreementMinimumSetting(db: DbClient, document: AgreementD
 /** The lowest version that counts, or null before any version is adopted. */
 export async function agreementMinimum(db: DbClient, document: AgreementDocument): Promise<number | null> {
     return (await agreementMinimumSetting(db, document))?.minimumVersion ?? null;
+}
+
+/**
+ * Holds `document`'s minimum still until the transaction ends. Taken before any row
+ * lock by whatever sets the minimum and by the store of a new signing request, so a
+ * raise either sees the stored request or is seen by the store.
+ */
+export async function lockAgreementMinimum(tx: TxClient, document: AgreementDocument): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`agreement-minimum:${document}`}))`;
 }
 
 /**
