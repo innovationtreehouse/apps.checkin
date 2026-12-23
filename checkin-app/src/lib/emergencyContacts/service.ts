@@ -1,12 +1,9 @@
-import prisma from "@/lib/prisma";
-import type { EmergencyContact, Prisma } from "@/generated/prisma/client";
+import type { EmergencyContact } from "@/generated/prisma/client";
 import { identityKeys, sameIdentity, identityMatchReason, cleanEmail, normalizeName, normalizePhone, isValidEmail, EMAIL_ERROR } from "./identity";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { type DbClient, withTx } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { rosterChanged } from "@/lib/rosterChanged";
-import { openProcess } from "@/lib/membership/lifecycle";
-import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { householdHasValidContact, isValidContact, VALID_CONTACT_WHERE } from "./valid";
 
 /**
@@ -388,36 +385,4 @@ export async function reconcileAndWarn(db: Db, householdId: number): Promise<Eme
             ? "An emergency contact is now also a household member and was marked invalid. Please review your emergency contacts."
             : "Your emergency contact is now a household member, so your household has no valid emergency contact. Please add one.",
     };
-}
-
-/**
- * Households that must have a valid emergency contact: an ACTIVE membership, a
- * submitted application still open, or someone holding a place in an unfinished
- * program, member or not. Never a denied or an archived household.
- */
-const NEEDS_CONTACT_WHERE: Prisma.HouseholdWhereInput = {
-    archivedAt: null,
-    NOT: { orgMembership: { is: { status: "DENIED" } } },
-    OR: [
-        { orgMembership: { is: { status: "ACTIVE" } } },
-        { orgMembership: { is: { processes: { some: { ...openProcess.where, submittedAt: { not: null } } } } } },
-        { householdMembers: { some: { programParticipants: { some: { program: { phase: { not: "FINISHED" } }, ...ENROLLED_PARTICIPANT } } } } },
-    ],
-};
-
-/**
- * The predicate behind the notification count, the menu count and the Membership
- * Audit list: households in {@link NEEDS_CONTACT_WHERE} with zero valid emergency
- * contacts. Returns the household ids so callers can either count or hydrate them.
- */
-export async function findHouseholdsMissingValidContact(db: Db = prisma): Promise<number[]> {
-    const households = await db.household.findMany({
-        where: { ...NEEDS_CONTACT_WHERE, emergencyContacts: { none: VALID_CONTACT_WHERE } },
-        select: { id: true },
-    });
-    return households.map((h) => h.id);
-}
-
-export async function countHouseholdsMissingValidContact(db: Db = prisma): Promise<number> {
-    return (await findHouseholdsMissingValidContact(db)).length;
 }

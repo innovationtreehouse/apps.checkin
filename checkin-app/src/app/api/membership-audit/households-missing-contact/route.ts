@@ -2,15 +2,15 @@ import { leadMembersWhere } from "@/lib/household/leads";
 import prisma from "@/lib/prisma";
 import { logBackendError } from "@/lib/logger";
 import { handler, ApiResponseError } from "@/security/handler";
-import { findHouseholdsMissingValidContact } from "@/lib/emergencyContacts/service";
+import { findHouseholdsMissingValidContact } from "@/lib/membership/householdsMissingContact";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Households with no valid emergency contact, hydrated with their leads and why
  * each contact on file isn't valid, so the Membership Audit view can show who to
- * chase and what for. The "missing contact" predicate is owned by the
- * emergency-contacts service — this route only hydrates the ids it returns.
+ * chase and what for. The "missing contact" predicate is owned by
+ * lib/membership/householdsMissingContact.ts — this route only hydrates the ids it returns.
  */
 export const GET = handler("GET /api/membership-audit/households-missing-contact", async () => {
     try {
