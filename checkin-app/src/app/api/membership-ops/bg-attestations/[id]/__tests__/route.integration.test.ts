@@ -119,7 +119,7 @@ describe('DELETE /api/membership-ops/bg-attestations/[id]', () => {
 
     it('leaves a clearance the removed approval helped make in place', async () => {
         const clearedOn = new Date('2026-06-01T00:00:00.000Z');
-        const subject = await fixtureClient.person.create({ data: { name: `Subject ${TAG}`, householdId: extraHouseholdIds[0], lastBackgroundCheck: clearedOn } });
+        const subject = await fixtureClient.person.create({ data: { name: `Subject ${TAG}`, isHouseholdLead: true, householdId: extraHouseholdIds[0], lastBackgroundCheck: clearedOn } });
         extraPersonIds.push(subject.id);
         await fixtureClient.orgMembershipProcess.update({
             where: { id: processId },
