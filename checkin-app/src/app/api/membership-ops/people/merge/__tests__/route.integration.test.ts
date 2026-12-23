@@ -1046,6 +1046,21 @@ describe("Merge Participants API", () => {
                 expect(membershipBlock.bAsKeeper).toBeNull();
             });
 
+            it("says to swap a blocked application's records, not to close it, and the swapped merge goes through", async () => {
+                const applicationId = await aloneWithApplication("BLOCKED");
+
+                const res = await POST(mergeReq(pKeepId, pMergeId));
+                expect(res.status).toBe(409);
+                const { error } = await res.json();
+                expect(error).toContain(`application #${applicationId} is still open`);
+                expect(error).toContain("can't be closed. Swap which record is kept");
+                expect(error).not.toContain("Close it");
+                await expectNotMerged(pMergeId);
+
+                expect((await POST(mergeReq(pMergeId, pKeepId))).status).toBe(200);
+                await expectMergedAway(pKeepId, pMergeId);
+            });
+
             it("allows the merge once the application is closed", async () => {
                 await aloneWithApplication("ARCHIVED");
 
