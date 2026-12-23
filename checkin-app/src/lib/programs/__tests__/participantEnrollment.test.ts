@@ -9,7 +9,7 @@ import { NEVER_PAID_FREE_PLACE } from '@/lib/programs/memberPrice';
 import { enrollPlace, reenrollPlace } from '@/lib/programs/enrollmentCommands';
 import { deleteAndReleaseHold, ENROLLMENT_CLOSED, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, ProgramCapacityError, SALE_ENDED, withdrawParticipant } from '@/lib/program/capacity';
 import { hasHouseholdConflict } from '@/lib/conflictOfInterest';
-import { householdHasAdultLead, householdLeadship } from '@/lib/household/leads';
+import { householdHasAdultLead, householdLeadship, setsHouseholdAges } from '@/lib/household/leads';
 import { NO_ADULT_LEAD_REFUSAL } from '@/lib/household/adultLead';
 import { householdMayEnrol } from '@/lib/emergencyContacts/service';
 import { isMembershipFeeSettled, isMembershipFeeSettledThrough } from '@/lib/orgMembership';
@@ -34,6 +34,7 @@ jest.mock('@/lib/household/archiveGuard', () => ({ lockLiveHouseholdsOf: jest.fn
 jest.mock('@/lib/household/leads', () => ({
     householdHasAdultLead: jest.fn(async () => true),
     householdLeadship: jest.fn(async () => null),
+    setsHouseholdAges: jest.fn(async () => true),
     householdLeadsWhere: (householdId: number) => ({ householdId, isHouseholdLead: true }),
 }));
 jest.mock('@/lib/conflictOfInterest', () => ({
@@ -164,6 +165,14 @@ describe('enrollParticipant: who may enroll', () => {
 
         mockDb.person.findUnique.mockResolvedValue({ ...child, dateOfBirth: adult.dateOfBirth });
         expect(await enroll(self)).toEqual({ enrollment: { status: 'PENDING' } });
+    });
+
+    it('sends a self-enrolling person of unknown age to a household lead when they may not set their own age', async () => {
+        mockDb.person.findUnique.mockResolvedValue({ ...child, dateOfBirth: null });
+        jest.mocked(setsHouseholdAges).mockResolvedValueOnce(false);
+        expect(await enroll({ ...parent, id: KID })).toEqual({ refused: { status: 403, error: 'A household lead must add your date of birth before you can enroll yourself.' } });
+        expect(setsHouseholdAges).toHaveBeenCalledWith(mockDb, KID, child.householdId);
+        expect(enrollPlace).not.toHaveBeenCalled();
     });
 
     it('asks a family without an emergency contact for one, but not roster staff', async () => {

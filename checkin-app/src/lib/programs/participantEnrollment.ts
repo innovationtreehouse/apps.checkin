@@ -15,7 +15,7 @@ import { sendHandEnrollmentConfirmation, sendNotification } from "@/lib/notifica
 import { deleteAndReleaseHold, ENROLLMENT_CLOSED, type ExitOptions, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, SALE_ENDED, withdrawParticipant } from "@/lib/program/capacity";
 import { ageBand, checkProgramAge, isKnownAdult } from "@/lib/programAge";
 import { hasHouseholdConflict, sharesHousehold } from "@/lib/conflictOfInterest";
-import { householdHasAdultLead, householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
+import { householdHasAdultLead, householdLeadship, householdLeadsWhere, setsHouseholdAges } from "@/lib/household/leads";
 import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { isMembershipFeeSettled } from "@/lib/orgMembership";
 import { isProgramCheckoutBroken } from "@/lib/programCheckout";
@@ -225,7 +225,9 @@ export async function enrollParticipant(programId: number, personId: number, req
         if (isSelfEnrollment && participantData && !isKnownAdult(participantData, today)) {
             return refuse(403, ageBand(participantData, today) === "youth"
                 ? "A household lead must enroll a participant under 18."
-                : "Add your date of birth (or confirm you are over 25) before enrolling yourself.");
+                : await setsHouseholdAges(prisma, currentUserId, participantData.householdId)
+                    ? "Add your date of birth (or confirm you are over 25) before enrolling yourself."
+                    : "A household lead must add your date of birth before you can enroll yourself.");
         }
     }
 
