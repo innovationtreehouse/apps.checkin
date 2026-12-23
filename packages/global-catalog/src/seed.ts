@@ -1,4 +1,4 @@
-import { getPrisma, initDb } from "./db";
+import { db, initDb } from "./db";
 import { createCatalogRepository } from "./repositories/catalog";
 import { createItemReferenceRepository } from "./repositories/itemReference";
 import { createItem } from "./services/itemService";
@@ -39,7 +39,6 @@ const CATALOG: { name: string; letter: string; subcategory: [string, number]; it
 
 /** Seeds the catalog; idempotent by category letter, item name and part number. Returns each item's GTIN by name. */
 export async function seedCatalog(): Promise<Map<string, string>> {
-    const db = getPrisma();
     const repo = createCatalogRepository(db);
     const refRepo = createItemReferenceRepository(db);
     await initDb();

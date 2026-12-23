@@ -1,7 +1,7 @@
 import type { DbClient } from "@/lib/db-client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { leadMembersWhere } from "@/lib/household/leads";
-import { calendarDayIn } from "@/lib/time";
+import { calendarDayIn, type Instant } from "@/lib/time";
 
 export type StampedLead = { id: number; name: string | null; email: string | null; lastBackgroundCheck: Date | null };
 
@@ -41,9 +41,9 @@ export function isBlanketStamp(process: Pick<ClearedProcess, "attestations">, st
 
 /**
  * Household clearances with no per-adult subject where more than one lead carries the
- * clearance day. `since` narrows to clearances on or after it.
+ * clearance day. `since` narrows to clearances at or after that moment.
  */
-export async function blanketStampedChecks(db: DbClient, since: Date | null) {
+export async function blanketStampedChecks(db: DbClient, since: Instant | null) {
     const clearedProcesses = await db.orgMembershipProcess.findMany({
         where: {
             subjectPersonId: null,

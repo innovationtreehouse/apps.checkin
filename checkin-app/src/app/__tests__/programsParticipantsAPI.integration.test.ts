@@ -434,19 +434,26 @@ describe('Program Participants API Integration Tests', () => {
 
         // INTENT LOCK: a board/isSysadmin override DELIBERATELY overfills a program
         // past maxParticipants FOR SOMEONE ELSE. The override is a confirmed action
-        // (the route first returns requiresOverride:true) and is meant to bypass
-        // every soft limit — closed enrollment, age, AND capacity. This 200 is
-        // correct, not a bug. The non-override path still cannot overbook (see the
-        // 400 test above and programsParticipantsConcurrency.integration.test.ts),
-        // and a conflicted actor cannot bypass at all (see the two tests below).
-        // Do not "fix" the capacity bypass at route.ts enforceLimits to make this
-        // fail — narrow it only to the conflicted case.
+        // (the route first names the limits) and is meant to bypass every soft
+        // limit: closed enrollment, age, AND capacity. The non-override path cannot
+        // overbook (programsParticipantsConcurrency.integration.test.ts), and a
+        // conflicted actor cannot bypass at all (see the two tests below).
         it('should allow an admin override to enroll a non-household person into a FULL program (deliberate overfill)', async () => {
              (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
+             const before = await prisma.programParticipant.count({ where: { programId: fullProgramId } });
+
+             // Unacknowledged, the full program is named and nobody is added.
+             const ask = await POST(new Request(`http://localhost:4000/api/programs/${fullProgramId}/participants`, {
+                 method: 'POST',
+                 body: JSON.stringify({ personId: commonId, override: true, acknowledgedLimits: [] })
+             }) as unknown as import("next/server").NextRequest, createParams(fullProgramId) as unknown as never);
+             expect(ask.status).toBe(400);
+             expect((await ask.json()).limits).toEqual([{ code: 'FULL', message: 'Program has reached maximum capacity.' }]);
+             expect(await prisma.programParticipant.count({ where: { programId: fullProgramId } })).toBe(before);
 
              const req = new Request(`http://localhost:4000/api/programs/${fullProgramId}/participants`, {
                  method: 'POST',
-                 body: JSON.stringify({ personId: commonId, override: true })
+                 body: JSON.stringify({ personId: commonId, override: true, acknowledgedLimits: ['FULL'] })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest, createParams(fullProgramId) as unknown as never);
              expect(res.status).toBe(200);

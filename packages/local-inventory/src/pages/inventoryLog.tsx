@@ -36,6 +36,8 @@ export interface ApplyLine {
   isDelayed: boolean;
   isProvisional: boolean;
   conversionFactor: number;
+  /** The count a person chose, added in place of quantity × factor. */
+  stockCount?: number;
 }
 
 export interface ParsedDelta {
@@ -82,6 +84,7 @@ export function parseDelta(deltaJson: string | undefined): ParsedDelta {
       isDelayed: l.isDelayed === true,
       isProvisional: l.isProvisional === true,
       conversionFactor: Number(l.conversionFactor ?? 1),
+      ...(l.stockCount == null ? {} : { stockCount: Number(l.stockCount) }),
     }));
     return { retailer: parsed.source?.retailer ?? null, lines, pretty: JSON.stringify(parsed, null, 2) };
   } catch {
@@ -211,6 +214,9 @@ function usePartMappingIds(rows: ApplyRow[] | null, resolve: ReceivedReceiptIds 
   return ids;
 }
 
+const FAILED_APPLY_NOTE =
+  "These applies failed. An open one is on the Problems list in System Status until someone retries or settles it. A receipt closed out by hand stays failed here and is never applied again.";
+
 function AppliesView({ status, onStatus, onReceipt, receivedReceiptIds }: {
   status: StatusFilter; onStatus: (s: StatusFilter) => void; onReceipt: (id: string) => void; receivedReceiptIds?: ReceivedReceiptIds;
 }) {
@@ -238,7 +244,7 @@ function AppliesView({ status, onStatus, onReceipt, receivedReceiptIds }: {
           : rows.data.length === 0 ? <Text c="dimmed">{status === "failed" ? "No failed applies." : "No receipts or donations applied yet."}</Text>
             : (
               <>
-                {rows.data.some((r) => r.status === "failed") && <FailedStepNote />}
+                {rows.data.some((r) => r.status === "failed") && <FailedStepNote note={FAILED_APPLY_NOTE} />}
                 <Table striped highlightOnHover withTableBorder>
                   <Table.Thead>
                     <Table.Tr>
@@ -336,7 +342,10 @@ function ApplyLines({ lines }: { lines: ApplyLine[] }) {
               {l.isProvisional && <Badge ml="xs" size="xs" variant="light">provisional</Badge>}
             </Table.Td>
             <Table.Td>{l.quantityDelta > 0 ? `+${l.quantityDelta}` : l.quantityDelta}</Table.Td>
-            <Table.Td>{l.conversionFactor === 1 ? "—" : `×${l.conversionFactor}`}</Table.Td>
+            <Table.Td>
+              {l.conversionFactor === 1 ? "—" : `×${l.conversionFactor}`}
+              {l.stockCount !== undefined && <Text size="xs" c="dimmed">counted as {l.stockCount}</Text>}
+            </Table.Td>
             <Table.Td>{l.isDelayed ? "Receive queue" : "Stock"}</Table.Td>
           </Table.Tr>
         ))}

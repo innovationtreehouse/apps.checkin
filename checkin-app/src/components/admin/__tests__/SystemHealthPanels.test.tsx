@@ -4,7 +4,7 @@ jest.mock("next-auth/react", () => jest.requireActual<Rtl>("@/test-helpers/rtl")
 import { act, screen, fireEvent, waitFor } from "@testing-library/react";
 import { notifications, notificationsStore } from "@mantine/notifications";
 import { invalidateLoads } from "@checkin/component-ui";
-import { NAV_COUNTS_EVENT } from "@/lib/nav-refresh";
+import { useLoad } from "@/lib/api";
 import { renderWithProviders, mockFetchJson, resetRtl, setSession } from "@/test-helpers/rtl";
 import { SystemVersionBox, BadgeScanChart, SReadDiagnosticsBox, CronRunsBox, KioskHeartbeatBox, ProblemsBox } from "../SystemHealthPanels";
 
@@ -426,47 +426,47 @@ describe("ProblemsBox", () => {
       .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
   const expiredMail = { library: "receipt", id: "12", step: "mail message", href: "/receipts/mail", failedAt: "2026-10-01T12:00:00.000Z", expired: true };
 
-  describe("the nav counts", () => {
-    const refreshed = jest.fn();
-    beforeEach(() => {
-      refreshed.mockClear();
-      window.addEventListener(NAV_COUNTS_EVENT, refreshed);
-    });
-    afterEach(() => window.removeEventListener(NAV_COUNTS_EVENT, refreshed));
+  describe("every cached load", () => {
+    const otherReads = (fetchFn: jest.Mock) => fetchFn.mock.calls.filter(([url]) => String(url).includes("/api/other")).length;
+    function Other() {
+      useLoad("/api/other");
+      return null;
+    }
 
-    it("refresh once after Retry all, when every item has been tried", async () => {
+    it("re-reads once after Retry all, when every item has been tried", async () => {
       setSession({ id: 1, isBoardMember: true });
-      const fetchFn = mockFetchJson({
+      let retriedAtReread = 0;
+      const fetchFn: jest.Mock = mockFetchJson({
         "/api/system-status/config-health": { problems: { items: stuck, unread: [], notices: [] }, cronJobs: [] },
         "/api/system-status/problems/retry": { results: [{ ok: true }] },
+        "/api/other": () => { retriedAtReread = retryBodies(fetchFn).length; return {}; },
       });
-      renderWithProviders(<ProblemsBox />);
-      const retryAll = await screen.findByRole("button", { name: "Retry all" });
-      expect(refreshed).not.toHaveBeenCalled();
-      let retriedBefore = 0;
-      refreshed.mockImplementationOnce(() => { retriedBefore = retryBodies(fetchFn).length; });
-
-      fireEvent.click(retryAll);
+      renderWithProviders(<><ProblemsBox /><Other /></>);
+      fireEvent.click(await screen.findByRole("button", { name: "Retry all" }));
 
       expect(await screen.findByText("3 of 3 retried; 0 still stuck.")).toBeInTheDocument();
-      await waitFor(() => expect(refreshed).toHaveBeenCalledTimes(1));
-      expect(retriedBefore).toBe(3);
+      await waitFor(() => expect(otherReads(fetchFn)).toBe(2));
+      expect(retriedAtReread).toBe(3);
     });
 
-    it("refresh after a dismissal", async () => {
+    it.each([
+      ["goes through", { "/api/system-status/problems/dismiss": { results: [{ step: "flow", id: "r9", ok: true }] } }],
+      ["is refused", {}],
+    ])("re-reads once after a dismissal that %s", async (_outcome, dismissRoute) => {
       setSession({ id: 1, isBoardMember: true });
-      mockFetchJson({
+      const fetchFn = mockFetchJson({
         "/api/system-status/config-health": { problems: { items: [stuck[2]], unread: [], notices: [] }, cronJobs: [] },
-        "/api/system-status/problems/dismiss": { results: [{ step: "flow", id: "r9", ok: true }] },
+        "/api/other": {},
+        ...dismissRoute,
       });
-      renderWithProviders(<ProblemsBox />);
+      renderWithProviders(<><ProblemsBox /><Other /></>);
 
       fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
       fireEvent.change(screen.getByRole("textbox", { name: "Dismiss note" }), { target: { value: "Re-sent by hand" } });
-      expect(refreshed).not.toHaveBeenCalled();
+      expect(otherReads(fetchFn)).toBe(1);
       fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
 
-      await waitFor(() => expect(refreshed).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(otherReads(fetchFn)).toBe(2));
     });
   });
 

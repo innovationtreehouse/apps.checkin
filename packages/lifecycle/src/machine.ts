@@ -443,7 +443,7 @@ export type Removal<T extends TypeMapShape, N extends ModelName<T>, S extends st
  */
 export type StepMachine<
     X extends EngineTypes,
-    N extends MachineModel<TM<X>>,
+    N extends ModelName<TM<X>>,
     S extends string,
     Col extends keyof Scalars<TM<X>, N> & string,
     KC extends IntColumn<TM<X>, N>,
@@ -453,13 +453,15 @@ export type StepMachine<
     R extends string,
 > = {
     readonly model: N;
+    /** The model's table, when it has an `@@map`. */
+    readonly table?: string;
     /** The columns of the model's primary key. */
     readonly key: readonly KC[];
     /** The key column recorded as the audit row's entity, and the one recorded as its secondary entity. */
     readonly entity: KC;
     readonly secondary?: KC;
     readonly columns: readonly Col[];
-    /** Every value of the model's status enum. */
+    /** Every value of the model's status enum; empty when the model has no status column. */
     readonly statuses: readonly StatusOf<TM<X>, N>[];
     readonly states: readonly S[];
     /** The named state of a row, or null for a row no state describes. */
@@ -498,7 +500,7 @@ export function stepTransitionsOf<S extends string, Cr extends string, E extends
     return edges;
 }
 
-export type StepApplyOptions<X extends EngineTypes, N extends MachineModel<TM<X>>, Col extends keyof Scalars<TM<X>, N> & string> = {
+export type StepApplyOptions<X extends EngineTypes, N extends ModelName<TM<X>>, Col extends keyof Scalars<TM<X>, N> & string> = {
     /** Further conditions on the admitting step, e.g. `{ status: "ACTIVE" }`. */
     where?: WhereOf<TM<X>, N>;
     /** Columns the machine does not own, written in the admitting step's statement. */
@@ -531,12 +533,12 @@ function auditIds<KC extends string>(machine: { entity: KC; secondary?: KC }, va
 type RawQuery = { $queryRawUnsafe(query: string, ...values: unknown[]): Promise<unknown> };
 
 /**
- * Locks the row at `key` until the transaction ends. The model and its key
- * columns go into the SQL by their Prisma names, so they carry no `@@map` or `@map`.
+ * Locks the row of `table` at `key` until the transaction ends. The key columns
+ * go into the SQL by their Prisma names, so they carry no `@map`.
  */
-async function lockRow(tx: object, model: string, key: readonly string[], value: Record<string, unknown>): Promise<void> {
+async function lockRow(tx: object, table: string, key: readonly string[], value: Record<string, unknown>): Promise<void> {
     const match = key.map((column, i) => `"${column}" = $${i + 1}`).join(" AND ");
-    await (tx as RawQuery).$queryRawUnsafe(`SELECT 1 FROM "${model}" WHERE ${match} FOR UPDATE`, ...key.map((column) => value[column]));
+    await (tx as RawQuery).$queryRawUnsafe(`SELECT 1 FROM "${table}" WHERE ${match} FOR UPDATE`, ...key.map((column) => value[column]));
 }
 
 /**
@@ -550,7 +552,7 @@ async function lockRow(tx: object, model: string, key: readonly string[], value:
  */
 export async function applySteps<
     X extends EngineTypes,
-    N extends MachineModel<TM<X>>,
+    N extends ModelName<TM<X>>,
     S extends string,
     Col extends keyof Scalars<TM<X>, N> & string,
     KC extends IntColumn<TM<X>, N>,
@@ -570,7 +572,7 @@ export async function applySteps<
     const admittedBy = spec.admittedBy ?? spec.steps[spec.steps.length - 1];
     const one = keyWhere(machine.key, key);
     return withTable<X, N, StepsApplied<S, St>>(db, machine.model, async (tx, table) => {
-        await lockRow(tx, machine.model, machine.key, one);
+        await lockRow(tx, machine.table ?? machine.model, machine.key, one);
         const before = await table.findFirst({ where: one });
         const from = before ? machine.classify(before) : null;
         const now = opts.at ?? new Date();
@@ -604,7 +606,7 @@ export async function applySteps<
  */
 export function createAs<
     X extends EngineTypes,
-    N extends MachineModel<TM<X>>,
+    N extends ModelName<TM<X>>,
     S extends string,
     Col extends keyof Scalars<TM<X>, N> & string,
     KC extends IntColumn<TM<X>, N>,
@@ -623,7 +625,7 @@ export function createAs<
     return withTable<X, N, Scalars<TM<X>, N>>(db, machine.model, (_tx, table) => table.create({ data: Object.assign({}, data, spec.data(new Date())) }));
 }
 
-export type RemoveOptions<X extends EngineTypes, N extends MachineModel<TM<X>>> = {
+export type RemoveOptions<X extends EngineTypes, N extends ModelName<TM<X>>> = {
     /** Further conditions on the row, in the same statement as the delete. */
     where?: WhereOf<TM<X>, N>;
 } & AuditChoice<X, Scalars<TM<X>, N>>;
@@ -637,7 +639,7 @@ export type RemoveOptions<X extends EngineTypes, N extends MachineModel<TM<X>>> 
  */
 export async function remove<
     X extends EngineTypes,
-    N extends MachineModel<TM<X>>,
+    N extends ModelName<TM<X>>,
     S extends string,
     Col extends keyof Scalars<TM<X>, N> & string,
     KC extends IntColumn<TM<X>, N>,

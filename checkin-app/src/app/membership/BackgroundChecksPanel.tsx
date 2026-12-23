@@ -4,7 +4,6 @@ import { useState } from "react";
 import { Anchor, Button, Card, Checkbox, Group, Stack, Text, Title } from "@mantine/core";
 import { errorMessage, FAILURE_TEXT, showError } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { type OwnBackgroundCheck } from "./useMembershipPage";
 
 interface CheckStartedRow {
@@ -31,7 +30,6 @@ export default function BackgroundChecksPanel({ selfId, ownCheck, onMarked }: { 
       await api("/api/membership/check-started", { method: "POST", body: JSON.stringify({ personId }) });
       await reload();
       if (personId === selfId) setOwnStarted(true);
-      notifyNavRefresh();
       onMarked();
     } catch (e) {
       const text = errorMessage(e);

@@ -54,8 +54,8 @@ const MEMBER_ACTIONABLE_MEMBERSHIP: OrgMembershipProcessStatus[] = ["INTAKE", "P
 // membership-queue action is resetting a BLOCKED application
 // (see boardResetReview in src/lib/membership/review.ts).
 // PENDING_BG_REVIEW / RENEWAL_PENDING_BG are background-check-reviewer (RBAC,
-// role isBackgroundCheckReviewer) work, surfaced by the reviewer notifications
-// badge (src/lib/membership/notifications.ts) — NOT the board. The board can
+// role isBackgroundCheckReviewer) work, counted by reviewQueueCounts
+// (src/lib/membership/review.ts) — NOT the board. The board can
 // still SEE those in the applications list, but they don't count here.
 const BOARD_ACTIONABLE_MEMBERSHIP: OrgMembershipProcessStatus[] = ["BLOCKED"];
 

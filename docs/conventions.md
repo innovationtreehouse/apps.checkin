@@ -270,6 +270,34 @@ by exact date missed a row stored at a different time of day.
 
 ---
 
+## A shown number stays current without being asked
+
+- **No save asks for a refresh.** A successful write through `api()` re-reads
+  every cached load. A save that has to use raw `fetch` calls
+  `invalidateLoads()`; a loop of writes passes `invalidate: false` and calls it
+  once at the end. A load with `skipWriteReload` sits this out.
+- **Menu, tab and to-do counts come from `useTodoCounts`.** `AppFrame` re-reads
+  them on each page change and every minute, so someone else's save, a webhook
+  or a job shows within a minute. Don't add a second read or a refresh event.
+- **A poll on an attended page stops when idle**, with
+  `idleStopMs: POLL_IDLE_STOP_MS`, so the database can sleep. Only an unattended
+  display leaves it out. A list someone is working in is not re-read on a timer:
+  rows move, and some reads record a view.
+- **The server reads what a page shows fresh.** No cache that each save has to
+  remember to clear. A server copy is for a read that is costly, rarely changes
+  or calls an outside service, and it expires by age: about a minute. The public
+  program list alone serves an older copy, when a fresh read is slow or fails.
+- **A count includes only what its viewer may see.** A total shown in two places
+  counts the same things, or says how it differs. A menu count may be narrower
+  than its page when it counts only the work waiting on the viewer.
+- **Accepted:** a count can be a minute old, and a library whose count can't be
+  read shows no number until a later read works.
+
+The failure is a number that stays wrong until a reload, because one screen or
+one save forgot to say something changed.
+
+---
+
 ## A shared helper has one home
 
 - **Before writing a small helper, look in the package that owns its kind, and

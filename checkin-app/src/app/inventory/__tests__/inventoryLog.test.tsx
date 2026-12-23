@@ -6,8 +6,8 @@ import { notifications } from "@mantine/notifications";
 import { renderWithProviders, resetRtl, router, setPathname, setSearchParams } from "@/test-helpers/rtl";
 import InventoryLogPage, { applySource, parseDelta } from "@checkin/local-inventory/pages/inventoryLog";
 
-const FAILED_STEP_NOTE =
-  "These steps failed. Each one goes to the Problems list in System Status, where a sysadmin will retry, fix or dismiss it.";
+const FAILED_APPLY_NOTE =
+  "These applies failed. An open one is on the Problems list in System Status until someone retries or settles it. A receipt closed out by hand stays failed here and is never applied again.";
 const loaded: string[] = [];
 let data: Record<string, unknown> = {};
 let canSeeReceiving = true;
@@ -106,12 +106,12 @@ describe("inventory log, by receipt or donation", () => {
   it("says where a failed apply is retried, and says nothing when every apply succeeded", () => {
     setSearchParams("view=applies");
     const view = renderWithProviders(<InventoryLogPage />);
-    expect(screen.getByText(FAILED_STEP_NOTE)).toBeInTheDocument();
+    expect(screen.getByText(FAILED_APPLY_NOTE)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /retry/i })).not.toBeInTheDocument();
     view.unmount();
     data["/received-inventory-deltas"] = [APPLIES[1]];
     renderWithProviders(<InventoryLogPage />);
-    expect(screen.queryByText(FAILED_STEP_NOTE)).not.toBeInTheDocument();
+    expect(screen.queryByText(FAILED_APPLY_NOTE)).not.toBeInTheDocument();
   });
 
   it("links a receipt to its Part mapping page when the host resolves it", async () => {

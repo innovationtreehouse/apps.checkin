@@ -4,9 +4,8 @@ import { useState } from "react";
 import { useSession } from "next-auth/react";
 import { Anchor, Badge, Button, Card, Center, Code, Group, List, Loader, Stack, Text, TextInput, Title } from "@mantine/core";
 import type { ConfigCheck } from "@/lib/healthCheck";
-import { LoadError, showError } from "@checkin/component-ui";
-import { useLoad } from "@/lib/api";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
+import { HttpError, invalidateLoads, LoadError, showError } from "@checkin/component-ui";
+import { api, useLoad } from "@/lib/api";
 import { dismissLabels, DISMISS_NOTE_MAX, SETTLE_ON_PAGE, settledOnPage, settleHref, unreadLine } from "@/lib/problemsLines";
 import { mayRetry } from "@/lib/problemsRetryRoles";
 
@@ -171,7 +170,7 @@ function problemsData({ problems, cronJobs }: ConfigHealthPayload): ProblemsData
  * Retry dismissed unsent, because it is no longer owed, gets an information line saying why.
  */
 export function ProblemsBox() {
-  const { data: payload, error, reload: load } = useConfigHealth();
+  const { data: payload, error } = useConfigHealth();
   const data = payload ? problemsData(payload) : null;
   const failed = error !== null || (payload !== null && data === null);
 
@@ -182,7 +181,7 @@ export function ProblemsBox() {
   const [noting, setNoting] = useState<{ key: string; note: string } | null>(null);
 
   // One item at a time, in list order; a failed item stays listed after the refresh, and so does a 403 one, which stale session roles can still cause.
-  // An item Retry dismissed unsent leaves the list, with a line saying why.
+  // An item Retry dismissed unsent leaves the list, with a line saying why: that refusal's body is read here, since api() keeps only its error text.
   const retry = async (items: StuckItem[]) => {
     let ok = 0;
     const dismissed: string[] = [];
@@ -202,25 +201,23 @@ export function ProblemsBox() {
     const dismissedPart = dismissed.length > 0 ? ` ${dismissed.length} dismissed, not sent;` : '';
     setRetried({ summary: `${ok} of ${items.length} retried;${dismissedPart} ${stillStuck} still stuck.`, dismissed });
     setRetrying(null);
-    await load();
-    notifyNavRefresh();
+    invalidateLoads();
   };
 
   const dismiss = async (i: StuckItem, note: string) => {
     setDismissing(itemKey(i));
-    const res = await fetch('/api/system-status/problems/dismiss', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ library: i.library, step: i.step, id: i.id, ...(note.trim() ? { note } : {}) }),
-    }).catch(() => null);
-    const body: { results?: { ok?: unknown }[] } | null = res?.ok ? await res.json().catch(() => null) : null;
-    if (body?.results?.[0]?.ok !== true) {
-      showError(dismissFailure(res?.status ?? null), { key: `dismiss-${itemKey(i)}`, title: `Could not dismiss ${i.library}, ${i.step}: ${i.id}` });
+    try {
+      await api('/api/system-status/problems/dismiss', {
+        method: 'POST',
+        body: JSON.stringify({ library: i.library, step: i.step, id: i.id, ...(note.trim() ? { note } : {}) }),
+      });
+    } catch (e) {
+      showError(dismissFailure(e instanceof HttpError ? e.status : null), { key: `dismiss-${itemKey(i)}`, title: `Could not dismiss ${i.library}, ${i.step}: ${i.id}` });
+      // A refusal can mean the item already left the list.
+      invalidateLoads();
     }
     setDismissing(null);
     setNoting(null);
-    await load();
-    notifyNavRefresh();
   };
 
   const busy = retrying !== null || dismissing !== null;

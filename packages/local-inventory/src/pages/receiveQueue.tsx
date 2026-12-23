@@ -4,7 +4,7 @@ import { ActionIcon, Button, Checkbox, Group, Modal, Table, Text, Textarea, Titl
 import { IconCheck, IconTrash } from "@tabler/icons-react";
 import { formatGtinDisplay } from "../lib/gtin";
 import {
-  api, CatalogNamesUnavailable, errorMessage, notifyNavCounts, useCanManage, useCatalogNames, useLoad, withProvisionalNames, type ProvisionalName,
+  api, CatalogNamesUnavailable, errorMessage, useCanManage, useCatalogNames, useLoad, withProvisionalNames, type ProvisionalName,
 } from "../components/api";
 import { LoadError, showError, showSuccess, useOrgTimeFormat } from "@checkin/component-ui";
 
@@ -12,6 +12,8 @@ interface QueueRow {
   id: number;
   gtin13: string;
   quantity: number;
+  /** Set when `quantity` is the line's stock units instead of the receipt's quantity. */
+  receiptQuantity?: number | null;
   retailer: string;
   queuedAt: string;
   fulfilledAt: string | null;
@@ -37,7 +39,6 @@ export default function ReceiveQueuePage() {
     setBusy(true);
     try {
       await api(path, init);
-      notifyNavCounts();
       showSuccess(message);
       queue.reload();
       return true;
@@ -90,7 +91,10 @@ export default function ReceiveQueuePage() {
                   <Table.Td>{item.retailer || "—"}</Table.Td>
                   <Table.Td>{names.get(item.gtin13) ?? <Text span c="dimmed" size="sm">Unknown</Text>}</Table.Td>
                   <Table.Td ff="monospace">{formatGtinDisplay(item.gtin13)}</Table.Td>
-                  <Table.Td>{item.quantity}</Table.Td>
+                  <Table.Td>
+                    {item.receiptQuantity ?? item.quantity}
+                    {item.receiptQuantity != null && <Text size="xs" c="dimmed">adds {item.quantity} to stock</Text>}
+                  </Table.Td>
                   <Table.Td>{formatDateTime(item.queuedAt)}</Table.Td>
                   <Table.Td>{item.fulfilledAt ? formatDateTime(item.fulfilledAt) : item.cancelledAt ? `Cancelled: ${item.cancelReason ?? "no reason recorded"}` : "—"}</Table.Td>
                   {canManage && (

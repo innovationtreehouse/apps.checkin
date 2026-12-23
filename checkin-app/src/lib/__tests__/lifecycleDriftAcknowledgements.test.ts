@@ -19,7 +19,7 @@ jest.mock("@/lib/prisma", () => ({
 const HOUR = 3600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR);
 const REPORTED = ago(400);
-const violation: LifecycleViolation = { model: "OrgMembershipProcess", key: "process 12", status: "INTAKE", invariant: "intake-is-unpaid", tier: "invariant", title: "intake-is-unpaid", processIds: [12], programId: null };
+const violation: LifecycleViolation = { model: "OrgMembershipProcess", key: "process 12", status: "INTAKE", invariant: "intake-is-unpaid", tier: "invariant", title: "intake-is-unpaid", processIds: [12] };
 
 beforeEach(() => {
     prisma.lifecycleDriftReport.findMany = jest.fn().mockResolvedValue([{ model: violation.model, key: violation.key, invariant: violation.invariant, firstReportedAt: REPORTED }]);
@@ -72,8 +72,8 @@ describe("withApplications", () => {
 
     it("reads nothing when no finding names an application", async () => {
         prisma.orgMembershipProcess.findMany = jest.fn();
-        const [row] = await withApplications([{ ...violation, model: "ProgramParticipant", processIds: [], programId: 3 }]);
-        expect(row).toMatchObject({ programId: 3, applications: [] });
+        const [row] = await withApplications([{ ...violation, processIds: [] }]);
+        expect(row.applications).toEqual([]);
         expect(prisma.orgMembershipProcess.findMany).not.toHaveBeenCalled();
     });
 });

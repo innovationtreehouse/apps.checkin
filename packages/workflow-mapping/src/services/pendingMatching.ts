@@ -31,7 +31,7 @@ async function matchUndecided(row: PendingRow): Promise<{ matching: Matching; li
  * A person runs matching for one receipt still waiting for mapping. Each match is written only
  * while the line is unrecognized and the receipt waits for mapping, so a person's decision always
  * stands. When matching ran the flag clears and the receipt does what arrival would have: every
- * line decided sends it. When it could not run, the receipt stays pending with this attempt's reason.
+ * line settled sends it. When it could not run, the receipt stays pending with this attempt's reason.
  */
 export async function rerunMatching(row: PendingRow, actor: Actor): Promise<"ran" | "deferred"> {
   const { matching, lineIds } = await matchUndecided(row);

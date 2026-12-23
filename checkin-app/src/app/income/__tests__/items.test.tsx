@@ -8,7 +8,6 @@ jest.mock("@checkin/income/components/api", () => ({
   useLoad: (path: string | null) => ({ data: path ? mockLoads[path] ?? null : null, error: null, reload: () => {} }),
   useIsFinance: () => true,
   api: jest.fn(),
-  notifyNavCounts: jest.fn(),
   refusalMessage: (e: unknown) => String(e),
 }));
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn() } }));

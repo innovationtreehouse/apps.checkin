@@ -3,8 +3,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Table, Text, Title } from "@mantine/core";
-import { showError, showSuccess, showWarning, useOrgTimeFormat } from "@checkin/component-ui";
-import { api, stateColor, stateLabel, errorMessage, notifyNavCounts, useCanManage, useLoad } from "../components/api";
+import { invalidateLoads, showError, showSuccess, showWarning, useOrgTimeFormat } from "@checkin/component-ui";
+import { api, stateColor, stateLabel, errorMessage, useCanManage, useLoad } from "../components/api";
 import { formatCents } from "@checkin/money";
 import { isUnreadableReceiptNote } from "../lib/unreadable-receipt";
 
@@ -46,12 +46,6 @@ export default function ReceivingPage() {
   const [retrying, setRetrying] = useState<number | null>(null);
   const [bulk, setBulk] = useState<{ at: number; of: number } | null>(null);
 
-  function reloadAll() {
-    rows.reload();
-    counts.reload();
-    notifyNavCounts();
-  }
-
   // Retry resets the receipt to applying, then applies it, as the receipt page's Retry apply does.
   // "sending": a part went through but wasn't recorded, so the receipt stays applying.
   async function retryOne(id: number): Promise<{ outcome: "applied" | "sending" } | { outcome: "failed"; message: string }> {
@@ -72,7 +66,8 @@ export default function ReceivingPage() {
     else if (result.outcome === "sending") showWarning("Still sending: it stays In progress and the system retries it automatically.");
     else showSuccess("Applied");
     setRetrying(null);
-    reloadAll();
+    // After a failure too: a refused apply can still have moved the receipt.
+    invalidateLoads();
   }
 
   // A receipt whose stored data can't be read fails every retry, so Retry all leaves it out.
@@ -96,7 +91,8 @@ export default function ReceivingPage() {
     const allApplied = tally.applied === ids.length;
     if (allApplied) showSuccess(message);
     else showError(message);
-    reloadAll();
+    // After a failure too: a refused apply can still have moved the receipt.
+    invalidateLoads();
   }
 
   return (

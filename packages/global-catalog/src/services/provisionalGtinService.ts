@@ -1,17 +1,18 @@
+import { apply, create } from "@checkin/lifecycle";
 import { conflictOnUniqueRace, db } from "../db";
 import { createProposalRepository } from "../repositories/proposal";
 import { createCatalogRepository } from "../repositories/catalog";
 import { nextProvisionalSequenceId } from "../db/sequence";
 import { usageBehaviorEnum } from "../db/schema";
-import { ItemReferenceProposalStatus, ProvisionalItemStatus, type ProvisionalItem, type UsageBehavior } from "../db/schema";
+import type { ProvisionalItem, UsageBehavior } from "../db/schema";
 import { buildProvisionalGtin13, isProvisionalGtin13, parseProvisionalSequence } from "../lib/gtin";
 import { ServiceError } from "@checkin/component-kit";
-import { reviewTransitionError } from "./categoryService";
 import { ITEM_NAME_TAKEN, allocateAndInsertItem, resolveItemContext } from "./itemService";
-import { emitOrgEvent, recordTransition, transactionWithEvents } from "./orgEventService";
+import { emitOrgEvent, transactionWithEvents } from "./orgEventService";
 import { getCanonicalConversion, isItemArchived } from "./referenceMatchingService";
-import { assertProvisionalProposalTransition } from "../workflows/provisional-proposal.machine";
-import type { ProvisionalProposalContext } from "../workflows/provisional-proposal.machine";
+import { canMove, type MoveRecord } from "../workflows/engine";
+import { itemReferenceProposalMachine } from "../workflows/item-reference-proposal.machine";
+import { provisionalProposalMachine } from "../workflows/provisional-proposal.machine";
 
 const proposalRepo = createProposalRepository(db);
 const catalogRepo = createCatalogRepository(db);
@@ -67,20 +68,22 @@ export async function createProvisionalItem(
     }
   }
 
-  return proposalRepo.createProvisionalItem({
-    provisionalGtin13: params.provisionalGtin13,
-    orgId: params.orgId,
-    orgName: params.orgName,
-    localUserId: params.localUserId,
-    proposedName: params.proposedName,
-    proposedCategoryId: params.proposedCategoryId ?? null,
-    proposedSubcategoryId: params.proposedSubcategoryId ?? null,
-    proposedUsageBehavior: params.proposedUsageBehavior as UsageBehavior,
-    partNumber: params.partNumber ?? null,
-    manufacturer: params.manufacturer ?? null,
-    retailer: params.retailer ?? null,
-    conversionFactor: params.conversionFactor ?? 1,
-    status: ProvisionalItemStatus.pending,
+  return db.$transaction(async (tx) => {
+    const created = await create(tx, provisionalProposalMachine, {
+      provisionalGtin13: params.provisionalGtin13,
+      orgId: params.orgId,
+      orgName: params.orgName,
+      localUserId: params.localUserId,
+      proposedName: params.proposedName,
+      proposedCategoryId: params.proposedCategoryId ?? null,
+      proposedSubcategoryId: params.proposedSubcategoryId ?? null,
+      proposedUsageBehavior: params.proposedUsageBehavior as UsageBehavior,
+      partNumber: params.partNumber ?? null,
+      manufacturer: params.manufacturer ?? null,
+      retailer: params.retailer ?? null,
+      conversionFactor: params.conversionFactor ?? 1,
+    });
+    return tx.provisionalItem.findUniqueOrThrow({ where: created });
   });
 }
 
@@ -105,17 +108,8 @@ async function approveOnce(
   const catId = overrides.categoryId ?? proposal.proposedCategoryId;
   const subId = overrides.subcategoryId ?? proposal.proposedSubcategoryId;
 
-  const approvalContext: ProvisionalProposalContext = {
-    hasCategoryResolved: !!catId,
-    hasSubcategoryResolved: !!subId,
-  };
-
-  let approvedStatus: ProvisionalItemStatus;
-  try {
-    approvedStatus = assertProvisionalProposalTransition(proposal.status, "APPROVE", approvalContext);
-  } catch (err) {
-    throw reviewTransitionError(err, proposal.status !== ProvisionalItemStatus.pending, ALREADY_REVIEWED);
-  }
+  if (!canMove(provisionalProposalMachine, proposal.status, "approve")) throw new ServiceError(409, ALREADY_REVIEWED);
+  if (!catId || !subId) throw new ServiceError(400, `[provisionalProposal] Cannot apply 'APPROVE' in state '${proposal.status}'`);
 
   const finalName = overrides.name ?? proposal.proposedName;
   const finalUsageBehavior = overrides.usageBehavior ?? proposal.proposedUsageBehavior;
@@ -126,18 +120,20 @@ async function approveOnce(
 
   const itemCtx = await resolveItemContext({
     name: finalName,
-    // Non-null asserted: the APPROVE transition guard above requires
-    // hasCategoryResolved && hasSubcategoryResolved (i.e. both catId and subId truthy).
-    categoryId: catId!,
-    subcategoryId: subId!,
+    categoryId: catId,
+    subcategoryId: subId,
     usageBehavior: finalUsageBehavior as UsageBehavior,
   });
 
   const now = new Date();
 
   return transactionWithEvents(async (tx) => {
-    const claimed = await proposalRepo.transitionProvisionalItem(tx, proposalId, proposal.status, { status: approvedStatus, reviewedByUserId: userId, reviewedAt: now });
-    if (claimed === 0) throw new ServiceError(409, ALREADY_REVIEWED);
+    const approved = await apply(tx, provisionalProposalMachine, { id: proposalId }, "approve", {
+      actor: userId,
+      with: { reviewedByUserId: userId, reviewedAt: now },
+      record: (): MoveRecord => ({ orgId: proposal.orgId }),
+    });
+    if (!approved.applied) throw new ServiceError(409, ALREADY_REVIEWED);
 
     const created = await allocateAndInsertItem(itemCtx, tx, userId, username);
     await tx.provisionalItem.update({ where: { id: proposalId }, data: { resultGtin13: created.gtin13 } });
@@ -151,7 +147,6 @@ async function approveOnce(
       mappingType: "approved_new",
     });
 
-    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.orgId, proposal.status, approvedStatus, userId);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "provisional_approved",
       version: 1,
@@ -165,18 +160,15 @@ async function approveOnce(
     });
 
     if (proposal.partNumber || proposal.manufacturer || proposal.retailer) {
-      await tx.itemReferenceProposal.create({
-        data: {
-          gtin13: created.gtin13,
-          orgId: proposal.orgId,
-          orgName: proposal.orgName,
-          localUserId: proposal.localUserId,
-          partNumber: proposal.partNumber?.trim() || null,
-          manufacturer: proposal.manufacturer?.trim() || null,
-          retailer: proposal.retailer?.trim() || null,
-          conversionFactor: proposal.conversionFactor,
-          status: ItemReferenceProposalStatus.pending,
-        },
+      await create(tx, itemReferenceProposalMachine, {
+        gtin13: created.gtin13,
+        orgId: proposal.orgId,
+        orgName: proposal.orgName,
+        localUserId: proposal.localUserId,
+        partNumber: proposal.partNumber?.trim() || null,
+        manufacturer: proposal.manufacturer?.trim() || null,
+        retailer: proposal.retailer?.trim() || null,
+        conversionFactor: proposal.conversionFactor,
       });
     }
 
@@ -191,18 +183,16 @@ export async function rejectProvisionalProposal(
 ): Promise<void> {
   const proposal = await proposalRepo.findProvisionalItemById(proposalId);
   if (!proposal) throw new ServiceError(404, "Proposal not found");
-  let rejectedStatus: ProvisionalItemStatus;
-  try {
-    rejectedStatus = assertProvisionalProposalTransition(proposal.status, "REJECT");
-  } catch (err) {
-    throw reviewTransitionError(err, proposal.status !== ProvisionalItemStatus.pending, ALREADY_REVIEWED);
-  }
+  if (!canMove(provisionalProposalMachine, proposal.status, "reject")) throw new ServiceError(409, ALREADY_REVIEWED);
 
   const now = new Date();
   await transactionWithEvents(async (tx) => {
-    const claimed = await proposalRepo.transitionProvisionalItem(tx, proposalId, proposal.status, { status: rejectedStatus, reviewedByUserId: userId, reviewedAt: now, rejectionReason: reason });
-    if (claimed === 0) throw new ServiceError(409, ALREADY_REVIEWED);
-    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.orgId, proposal.status, rejectedStatus, userId, reason);
+    const rejected = await apply(tx, provisionalProposalMachine, { id: proposalId }, "reject", {
+      actor: userId,
+      with: { reviewedByUserId: userId, reviewedAt: now, rejectionReason: reason },
+      record: (): MoveRecord => ({ orgId: proposal.orgId, note: reason }),
+    });
+    if (!rejected.applied) throw new ServiceError(409, ALREADY_REVIEWED);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "provisional_rejected",
       version: 1,
@@ -219,18 +209,17 @@ export async function mapProvisionalToExisting(
 ): Promise<void> {
   const proposal = await proposalRepo.findProvisionalItemById(proposalId);
   if (!proposal) throw new ServiceError(404, "Proposal not found");
-  let mappedStatus: ProvisionalItemStatus;
-  try {
-    mappedStatus = assertProvisionalProposalTransition(proposal.status, "MAP_TO_EXISTING");
-  } catch (err) {
-    throw reviewTransitionError(err, proposal.status !== ProvisionalItemStatus.pending, ALREADY_REVIEWED);
-  }
+  if (!canMove(provisionalProposalMachine, proposal.status, "mapToExisting")) throw new ServiceError(409, ALREADY_REVIEWED);
   if (!(await catalogRepo.findActiveItemByGtin13(realGtin13))) throw new ServiceError(400, "Item not found in catalog");
 
   const now = new Date();
   await transactionWithEvents(async (tx) => {
-    const claimed = await proposalRepo.transitionProvisionalItem(tx, proposalId, proposal.status, { status: mappedStatus, reviewedByUserId: userId, reviewedAt: now, resultGtin13: realGtin13 });
-    if (claimed === 0) throw new ServiceError(409, ALREADY_REVIEWED);
+    const mapped = await apply(tx, provisionalProposalMachine, { id: proposalId }, "mapToExisting", {
+      actor: userId,
+      with: { reviewedByUserId: userId, reviewedAt: now, resultGtin13: realGtin13 },
+      record: (): MoveRecord => ({ orgId: proposal.orgId }),
+    });
+    if (!mapped.applied) throw new ServiceError(409, ALREADY_REVIEWED);
     if (await isItemArchived(tx, realGtin13)) throw new ServiceError(400, "Item not found in catalog");
 
     // Canonical conversion of the EXISTING real item — the consumer compares this
@@ -247,7 +236,6 @@ export async function mapProvisionalToExisting(
       mappingType: "mapped_to_existing",
     });
 
-    await recordTransition(tx, "provisional_item_proposal", proposalId, proposal.orgId, proposal.status, mappedStatus, userId);
     await emitOrgEvent(tx, proposal.orgId, {
       eventType: "provisional_mapped_to_existing",
       version: 1,

@@ -69,12 +69,11 @@ model Receipt {
   /// @sensitivity:pii
   /// @financeMark
   fileBlob           Bytes?   @map("file_blob")
-  // The object holding the file; null means no file is kept, as on a signed note.
+  // The object holding the file; null means no file is kept.
   /// @sensitivity:pii
   fileKey            String?  @map("file_key")
   /// @sensitivity:internal
   fileSize           Int?     @map("file_size")
-  // A signed note has no file, so it stores the hash of its own id, which matches no other receipt.
   /// @sensitivity:internal
   fileHash           String   @map("file_hash")
   /// @sensitivity:internal
@@ -207,12 +206,12 @@ model ReceiptDetail {
   /// When the uploader acknowledged finance's rejection; until then the receipt counts in their pill.
   /// @sensitivity:internal
   rejectionAcknowledgedAt    DateTime? @map("rejection_acknowledged_at")
-  /// Why there is no receipt. Set exactly on a signed note in lieu of one, which has no file; a CHECK keeps it in step with notePaymentType.
+  // Unused columns awaiting their drop. Hidden from the client so no code reads or writes them before
+  // the columns go. A CHECK keeps both set or both null; the defaults satisfy it.
   /// @sensitivity:personal
-  noteReason                 String?   @map("note_reason")
-  /// How the purchase on a note was paid: a NotePaymentType (lib/note.ts).
+  noteReason                 String?   @map("note_reason") @ignore
   /// @sensitivity:internal
-  notePaymentType            String?   @map("note_payment_type")
+  notePaymentType            String?   @map("note_payment_type") @ignore
 
   // Backfill import: the pre-matched QuickBooks transaction + idempotency key (source unit).
   /// @sensitivity:internal

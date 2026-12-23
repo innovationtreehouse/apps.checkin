@@ -46,9 +46,6 @@ const ALLOWLIST: Allowlist = {
     'lib/finance/matchAudit.ts': [1, 'Order-match audit: a historical report over which orders claimed which enrollments. A withdrawn row still claimed its order.'],
     'app/api/finance-ops/s-read/match-audit/track/route.ts': [1, 'Order-claim check: "has any enrollment claimed this order". A withdrawn row still holds its order; filtering it would report the order unmatched.'],
 
-    // ── sweeps that must see every row ────────────────────────────────────────
-    'lib/lifecycleDrift.ts': [1, 'Invariant scanner and auto-heal over every enrollment row. It must see a WITHDRAWN row to check the invariants on it.'],
-
     // ── history and identity tooling ──────────────────────────────────────────
     'lib/person/merge/plan.ts': [1, 'Person merge plan: moves every enrollment row, withdrawn ones included, so history follows the surviving person.'],
     'app/api/membership-ops/people/merge/analyze/route.ts': [3, 'Person merge analysis: shows every enrollment row the merge will move, withdrawn ones included.'],

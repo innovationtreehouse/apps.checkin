@@ -85,8 +85,6 @@ const declaration = {
     resubmit:             { from: ["qb_error"], to: "qb_pending", actor: "finance" },
     // Finance matched or skipped an expense that could not be prepared, so nothing is left to post.
     settleByFinance:      { from: ["qb_error"], to: "qb_complete", actor: "finance" },
-    // Finance skipped an expense that waits for the Board's approval, as when the Board refuses it.
-    skipBeforeBoard:      { from: ["assign_ownership", "owner_approval", "capital_review", "set_depreciation_cycle", "qb_pending", "qb_on_hold"], to: "qb_complete", actor: "finance" },
     // A line's approval reopened after owner approval; capital review never goes back.
     reopenApproval:       { from: ["qb_pending", "qb_on_hold", "qb_error"], to: "owner_approval", actor: "approver" },
   },

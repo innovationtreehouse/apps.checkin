@@ -6,7 +6,8 @@ import { receivedReceiptStateEnum, type ReceivedReceiptState } from "../db/schem
 import { executePushAndSettle, type ApplyResult } from "../lib/apply-receipt";
 import { insertAuditEvent, parseAuditDetails } from "../lib/audit";
 import { LEG_LABEL, receiptLegs, type CloseOutBody } from "../lib/legs";
-import { parseStoredReceipt } from "../lib/parse-receipt";
+import { parseStoredReceipt, storedQuantities } from "../lib/parse-receipt";
+import { needsStockCount } from "../lib/stock-count";
 import { getOrgId, ports, requireActor } from "../runtime";
 import { areAllLinesResolved, canMove, receivedReceiptMachine, type MoveAudit } from "../workflows/received-receipt.machine";
 import { loadReceipt } from "./receiptLookup";
@@ -126,9 +127,14 @@ export const receiptService = {
     }
 
     const lineStatuses = await db.receivedReceiptLineStatus.findMany({ where: { receivedReceiptId: receiptId } });
-    if (!areAllLinesResolved(lineStatuses)) {
-      const unresolved = lineStatuses.filter((ls) => ls.recognitionStatus === "unrecognized").length;
-      throw httpError(400, `${unresolved} line item(s) still unrecognized`);
+    const quantities = storedQuantities(received.receiptJson);
+    if (!areAllLinesResolved(lineStatuses, quantities)) {
+      const unrecognized = lineStatuses.filter((ls) => ls.recognitionStatus === "unrecognized").length;
+      const uncounted = lineStatuses.filter((ls) => needsStockCount(ls, quantities.get(ls.receiptLineItemId))).length;
+      throw httpError(400, [
+        ...(unrecognized ? [`${unrecognized} line item(s) still unrecognized`] : []),
+        ...(uncounted ? [`${uncounted} line item(s) still need a stock count`] : []),
+      ].join("; "));
     }
 
     // Compare-and-set: a concurrent proceed (manual or auto) that already moved it wins.

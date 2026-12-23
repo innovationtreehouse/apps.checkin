@@ -16,7 +16,9 @@ import { UnsavedChangesProvider } from "@/components/UnsavedChangesProvider";
 import { notifications } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, setSession, setCheckinEnv, resetRtl } from "@/test-helpers/rtl";
 import { jsonBody } from "@/test-helpers/jsonBody";
-import { invalidateLoads, NETWORK_FAILURE_TEXT } from "@checkin/component-ui";
+import { invalidateLoads, NETWORK_FAILURE_TEXT, ViewerProvider } from "@checkin/component-ui";
+import { viewerFromSession } from "@/components/AuthProvider";
+import TodoCard from "@/components/TodoCard";
 import { settleAfter } from "@/test-helpers/settle";
 import MembershipPage from "../page";
 
@@ -128,10 +130,12 @@ describe("membership page", () => {
 
   it("submits the intake form and advances to the next step", async () => {
     setSession({ id: 1 });
+    const submitted = state({ process: { id: 1, kind: "INITIAL", status: "PENDING_EXTERNAL_ACTION" }, external: { contractSigned: false, contractStarted: false, checkStarted: false, bgCleared: false, deepLinkUrl: null } });
+    let current = state({ process: { id: 1, kind: "INITIAL", status: "INTAKE" } });
     const fetchMock = mockFetchJson({
-      "/api/membership/intake/submit": { state: state({ process: { id: 1, kind: "INITIAL", status: "PENDING_EXTERNAL_ACTION" }, external: { contractSigned: false, contractStarted: false, checkStarted: false, bgCleared: false, deepLinkUrl: null } }) },
-      "/api/membership/intake": { state: state({ process: { id: 1, kind: "INITIAL", status: "INTAKE" } }), rejections: [] },
-      "/api/membership": state({ process: { id: 1, kind: "INITIAL", status: "INTAKE" } }),
+      "/api/membership/intake/submit": () => { current = submitted; return { state: submitted }; },
+      "/api/membership/intake": () => ({ state: current, rejections: [] }),
+      "/api/membership": () => current,
     });
     renderWithProviders(<MembershipPage />);
     await screen.findByText("Your household");
@@ -509,21 +513,27 @@ describe("membership page", () => {
     const secondaryParent = { id: 7, name: "Sam Second", email: null, dob: null, over25: true, allergies: null };
     const saved = state({ ...intake, household, secondaryParent });
 
-    /** Every save answers no state; reads of /api/membership answer `reads` in turn, the last one repeating. "offline" throws.
-     *  The Key Volunteer panel's status read answers nothing owed and is not counted. */
-    function mockReads(reads: Array<[ok: boolean, body: unknown, status?: number] | "offline">) {
-      let n = 0;
+    type Read = [ok: boolean, body: unknown, status?: number] | "offline";
+    /** Every save answers no state and leaves reads of /api/membership answering `afterSave`; `answer` changes that. "offline" throws.
+     *  The Key Volunteer panel's status read answers nothing owed. */
+    function mockReads(loaded: unknown, afterSave: Read) {
+      let current: Read = [true, loaded];
       const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         void init;
         if (String(input).includes("/key-volunteer")) return { ok: true, status: 200, ...jsonBody({ owesSignature: false }) } as Response;
-        const read = String(input).includes("/intake") ? [true, { state: null, rejections: [] }] as const : reads[Math.min(n++, reads.length - 1)];
-        if (read === "offline") throw new TypeError("Failed to fetch");
-        const [ok, body, status = ok ? 200 : 403] = read;
+        if (String(input).includes("/intake")) {
+          current = afterSave;
+          return { ok: true, status: 200, ...jsonBody({ state: null, rejections: [] }) } as Response;
+        }
+        if (current === "offline") throw new TypeError("Failed to fetch");
+        const [ok, body, status = ok ? 200 : 403] = current;
         return { ok, status, ...jsonBody(body) } as Response;
       });
       global.fetch = fetchMock as unknown as typeof fetch;
-      return { fetchMock, reads: () => n };
+      return { fetchMock, answer: (read: Read) => { current = read; } };
     }
+    /** Long enough for every retry of a failing read, the save's own and the page load's. */
+    const outlastRetries = () => act(() => jest.advanceTimersByTimeAsync(60_000));
     const emName = () => screen.getByLabelText(/Emergency contact name/) as HTMLInputElement;
     const intakeCalls = (mock: ReturnType<typeof mockReads>) => mock.fetchMock.mock.calls.filter(([url]) => String(url).includes("/intake"));
     const reloadWarning = /Reload the page before saving again/;
@@ -532,16 +542,17 @@ describe("membership page", () => {
 
     it("retries a failed read, so a second save updates the saved people", async () => {
       setSession({ id: 1 });
-      const mock = mockReads([[true, state(intake)], "offline", [true, saved]]);
+      const mock = mockReads(state(intake), "offline");
       renderWithProviders(<MembershipPage />);
       await screen.findByText("Your household");
       jest.useFakeTimers();
 
       fireEvent.change(emName(), { target: { value: "Aunt Jo" } });
       fireEvent.click(screen.getByRole("button", { name: "Save progress" }));
-      await waitFor(() => expect(mock.reads()).toBe(2));
+      await act(() => jest.advanceTimersByTimeAsync(1000));
+      expect(emName().value).toBe("Aunt Jo");
+      mock.answer([true, saved]);
       await act(() => jest.advanceTimersByTimeAsync(2000));
-      await waitFor(() => expect(mock.reads()).toBe(3));
       await waitFor(() => expect(emName().value).toBe("From server"));
       expect(screen.queryByText(reloadWarning)).not.toBeInTheDocument();
 
@@ -550,53 +561,45 @@ describe("membership page", () => {
       expect(JSON.parse(String(intakeCalls(mock)[1][1]?.body)).secondaryParent).toMatchObject({ id: 7, name: "Sam Second" });
     });
 
-    it("asks for a reload and keeps the input when every read fails", async () => {
+    it("asks for a reload, keeps the input and stops reading when every read fails", async () => {
       setSession({ id: 1 });
-      const mock = mockReads([[true, state(intake)], [false, { error: "down" }, 503]]);
+      const mock = mockReads(state(intake), [false, { error: "down" }, 503]);
       renderWithProviders(<MembershipPage />);
       await screen.findByText("Your household");
       jest.useFakeTimers();
 
       fireEvent.change(emName(), { target: { value: "Aunt Jo" } });
       fireEvent.click(screen.getByRole("button", { name: "Save progress" }));
-      await waitFor(() => expect(mock.reads()).toBe(2));
-      await act(() => jest.advanceTimersByTimeAsync(2000));
-      await waitFor(() => expect(mock.reads()).toBe(3));
-      await act(() => jest.advanceTimersByTimeAsync(4000));
-      await waitFor(() => expect(mock.reads()).toBe(4));
-
-      expect(await screen.findByText(reloadWarning)).toBeInTheDocument();
+      await outlastRetries();
+      expect(screen.getByText(reloadWarning)).toBeInTheDocument();
       expect(emName().value).toBe("Aunt Jo");
-      await act(() => jest.advanceTimersByTimeAsync(60000));
-      expect(mock.reads()).toBe(4);
+      const calls = mock.fetchMock.mock.calls.length;
+      await outlastRetries();
+      expect(mock.fetchMock.mock.calls.length).toBe(calls);
     });
 
     it("locks Save and Submit until a successful read hydrates the form, once every read fails", async () => {
       setSession({ id: 1 });
-      const mock = mockReads([[true, state(intake)], [false, { error: "down" }, 503], [false, { error: "down" }, 503], [false, { error: "down" }, 503], [true, saved]]);
+      const mock = mockReads(state(intake), [false, { error: "down" }, 503]);
       renderWithProviders(<MembershipPage />);
       await screen.findByText("Your household");
       jest.useFakeTimers();
 
       fireEvent.change(emName(), { target: { value: "Aunt Jo" } });
       fireEvent.click(screen.getByRole("button", { name: "Save progress" }));
-      await waitFor(() => expect(mock.reads()).toBe(2));
-      await act(() => jest.advanceTimersByTimeAsync(2000));
-      await act(() => jest.advanceTimersByTimeAsync(4000));
-      await waitFor(() => expect(mock.reads()).toBe(4));
-
-      expect(await screen.findByText(reloadWarning)).toBeInTheDocument();
+      await outlastRetries();
+      expect(screen.getByText(reloadWarning)).toBeInTheDocument();
       const saveButton = screen.getByRole("button", { name: "Save progress" });
       const submitButton = screen.getByRole("button", { name: "Submit & continue" });
-      await waitFor(() => expect(saveButton).toBeDisabled());
+      expect(saveButton).toBeDisabled();
       expect(submitButton).toBeDisabled();
       fireEvent.click(saveButton);
       fireEvent.click(submitButton);
-      await act(() => jest.advanceTimersByTimeAsync(60000));
+      await outlastRetries();
       expect(intakeCalls(mock)).toHaveLength(1);
-      expect(screen.getByText(reloadWarning)).toBeInTheDocument();
       expect(emName().value).toBe("Aunt Jo");
 
+      mock.answer([true, saved]);
       invalidateLoads();
       await waitFor(() => expect(emName().value).toBe("From server"));
       expect(saveButton).toBeEnabled();
@@ -610,18 +613,17 @@ describe("membership page", () => {
 
     it("keeps unsaved input on a later reload when that read fails", async () => {
       setSession({ id: 1 });
-      const mock = mockReads([[true, state(intake)], [false, { error: "denied" }], [true, saved]]);
+      const mock = mockReads(state(intake), [false, { error: "denied" }]);
       renderWithProviders(<MembershipPage />);
       await screen.findByText("Your household");
 
       fireEvent.change(emName(), { target: { value: "Aunt Jo" } });
       fireEvent.click(screen.getByRole("button", { name: "Save progress" }));
       expect(await screen.findByText("Progress saved.")).toBeInTheDocument();
-      await waitFor(() => expect(mock.reads()).toBe(2));
 
       fireEvent.change(emName(), { target: { value: "Uncle Bo" } });
+      mock.answer([true, saved]);
       invalidateLoads();
-      await waitFor(() => expect(mock.reads()).toBe(3));
       await settleAfter("/api/membership");
       expect(emName().value).toBe("Uncle Bo");
       expect(screen.getByRole("button", { name: "Save progress" })).toBeDisabled();
@@ -647,18 +649,15 @@ describe("membership page", () => {
 
       async function lockAfterSave() {
         setSession({ id: 1 });
-        const mock = mockReads([[true, complete], [false, { error: "down" }, 503]]);
+        const mock = mockReads(complete, [false, { error: "down" }, 503]);
         renderWithProviders(<UnsavedChangesProvider><MembershipPage /></UnsavedChangesProvider>);
         await screen.findByText("Your household");
         jest.useFakeTimers();
 
         fireEvent.change(emName(), { target: { value: "Aunt Jo" } });
         fireEvent.click(screen.getByRole("button", { name: "Save progress" }));
-        await waitFor(() => expect(mock.reads()).toBe(2));
-        await act(() => jest.advanceTimersByTimeAsync(2000));
-        await act(() => jest.advanceTimersByTimeAsync(4000));
-        await waitFor(() => expect(mock.reads()).toBe(4));
-        expect(await screen.findByText(reloadWarning)).toBeInTheDocument();
+        await outlastRetries();
+        expect(screen.getByText(reloadWarning)).toBeInTheDocument();
         return mock;
       }
 
@@ -679,14 +678,14 @@ describe("membership page", () => {
         const calls = mock.fetchMock.mock.calls.length;
         await act(async () => { panel().onSave(); });
         await act(async () => { panel().onSubmit(); });
-        await act(() => jest.advanceTimersByTimeAsync(60000));
+        await outlastRetries();
         expect(mock.fetchMock.mock.calls.length).toBe(calls);
       });
     });
 
     it("fills in the saved people's ids, so a second save updates them", async () => {
       setSession({ id: 1 });
-      const mock = mockReads([[true, state(intake)], [true, saved]]);
+      const mock = mockReads(state(intake), [true, saved]);
       renderWithProviders(<MembershipPage />);
       await screen.findByText("Your household");
 
@@ -1024,13 +1023,15 @@ describe("membership page", () => {
 
   it("reloads the application when signing is refused, so a signature found at Zoho shows", async () => {
     setSession({ id: 1 });
-    const fetchMock = mockFetchJson({
-      "/api/membership/contract/sign": { error: "This agreement has already been signed." },
-      "/api/membership": state({
-        process: { id: 1, kind: "INITIAL", status: "PENDING_EXTERNAL_ACTION" },
-        external: { contractSigned: false, contractStarted: true, checkStarted: false, bgCleared: false, deepLinkUrl: null },
-      }),
+    const pending = state({
+      process: { id: 1, kind: "INITIAL", status: "PENDING_EXTERNAL_ACTION" },
+      external: { contractSigned: false, contractStarted: true, checkStarted: false, bgCleared: false, deepLinkUrl: null },
     });
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) =>
+      (String(input).includes("/contract/sign")
+        ? { ok: false, status: 409, ...jsonBody({ error: "This agreement has already been signed." }) }
+        : { ok: true, status: 200, ...jsonBody(pending) }) as Response);
+    global.fetch = fetchMock as unknown as typeof fetch;
     renderWithProviders(<MembershipPage />);
     await screen.findByText("Sign & start your background check", { exact: false });
     const stateLoads = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/membership").length;
@@ -1150,7 +1151,7 @@ describe("membership page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save progress" }));
 
     expect(await screen.findByText("Progress saved.")).toBeInTheDocument();
-    await waitFor(() => expect(reads()).toBe(readsBeforeSave + 1));
+    await waitFor(() => expect(reads()).toBeGreaterThan(readsBeforeSave));
   });
 
   it("shows a network error when saving progress throws", async () => {
@@ -1636,6 +1637,31 @@ describe("scholarship / payment-plan request", () => {
       expect.objectContaining({ kind: "PAYMENT_PLAN" }),
     );
     expect(screen.queryByRole("button", { name: /Request a scholarship or payment plan/ })).not.toBeInTheDocument();
+  });
+
+  it("clears the fee from Things to do as soon as the request is saved", async () => {
+    setSession({ id: 1 });
+    let requested = false;
+    const pay = { key: "membership", label: "Pay your membership fee", href: "/membership" };
+    mockFetchJson({
+      "/api/membership/payment": { amountCents: 12500, checkoutUrl: "https://shop.example/checkout" },
+      "/api/membership/request-payment-plan": () => { requested = true; return { ok: true }; },
+      "/api/membership": () => pendingPayment({ isPaymentPlanRequested: requested })["/api/membership"],
+      "/api/nav/todo-counts": () => ({ personId: 1, member: { household: requested ? [] : [pay], programs: [], programsAwaitingFinance: 0 } }),
+    });
+    renderWithProviders(
+      <ViewerProvider viewer={viewerFromSession({ user: { id: 1 } } as Parameters<typeof viewerFromSession>[0])}>
+        <TodoCard />
+        <MembershipPage />
+      </ViewerProvider>,
+    );
+    expect(await screen.findByText("Pay your membership fee")).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Request a scholarship or payment plan/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /^Payment plan$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send request" }));
+
+    await waitFor(() => expect(screen.queryByText("Things to do")).not.toBeInTheDocument());
   });
 
   it("a reload after requesting still shows the received state (server flag)", async () => {

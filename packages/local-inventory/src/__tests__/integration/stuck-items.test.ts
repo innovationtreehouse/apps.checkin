@@ -1,4 +1,4 @@
-/** The Problems list's ports: inventory deltas and catalog events that failed to apply, timed by their first failure, and their retry. */
+/** The Problems list's ports: gifts' inventory deltas and catalog events that failed to apply, timed by their first failure, and their retry. */
 import { ServiceError } from "@checkin/component-kit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { inertCatalogEventSource, type OrgEventRecord } from "../../contract";
@@ -19,6 +19,7 @@ const PROV = "2000000000015";
 const REAL = "0000000000017";
 // 3e9 overflows the INTEGER quantity column, so the apply fails.
 const OVERFLOW = 3_000_000_000;
+const MAX_INT = 2_147_483_647;
 
 beforeEach(() =>
   configureLocalInventory({
@@ -35,58 +36,58 @@ const malformed = (id: number): OrgEventRecord => ({
   id, orgId: TEST_ORG_ID, eventType: "provisional_approved", payload: JSON.stringify({ version: 1, provisionalGtin13: PROV, realGtin13: 123 }), createdAt: new Date(),
 });
 
-/** A failed delta row as an apply records it: canonical delta JSON, defaults filled in. */
-function failedDelta(sourceKey: string, receiptId: string | null, source: Record<string, unknown>, lines: { gtin13: string; quantityDelta: number; isDelayed?: boolean; lineItemId?: number }[]) {
-  const src = source.kind === "receipt" ? { kind: "receipt", receiptId: source.receiptId, retailer: source.retailer ?? null } : source;
+/** A gift's failed delta row as an apply records it: canonical delta JSON, defaults filled in. */
+function failedDelta(donationId: string, lines: { gtin13: string; quantityDelta: number }[]) {
   const lineItems = lines.map((li) => ({
-    gtin13: li.gtin13, quantityDelta: li.quantityDelta, isDelayed: li.isDelayed ?? false, lineItemId: li.lineItemId ?? null,
+    gtin13: li.gtin13, quantityDelta: li.quantityDelta, isDelayed: false, lineItemId: null,
     isProvisional: false, provisionalName: null, conversionFactor: 1, conversionVersion: 1,
   }));
   return db.receivedInventoryDelta.create({
-    data: { orgId: TEST_ORG_ID, sourceKey, receiptId, deltaJson: JSON.stringify({ source: src, lineItems }), status: "failed", failureReason: "boom", firstFailedAt: new Date() },
+    data: { orgId: TEST_ORG_ID, sourceKey: `donation:${donationId}`, deltaJson: JSON.stringify({ source: { kind: "donation", donationId }, lineItems }), status: "failed", failureReason: "boom", firstFailedAt: new Date() },
   });
 }
 
 describeDb("stuckItems", () => {
-  it("lists failed deltas, with the receipt's page when it has one, and failed catalog events, timed by their first failure", async () => {
+  it("lists gifts' failed deltas and failed catalog events, timed by their first failure, and no receipt's delta", async () => {
     const at = new Date("2026-11-01T10:00:00Z");
     const first = new Date("2026-11-02T10:00:00Z");
     const delta = (orgId: string, sourceKey: string, status: ReceivedInventoryDeltaStatus, receiptId: string | null, firstFailedAt: Date | null = first) =>
       db.receivedInventoryDelta.create({ data: { orgId, sourceKey, receiptId, deltaJson: "{}", status, failureReason: "boom", receivedAt: at, firstFailedAt } });
     await delta(TEST_ORG_ID, "receipt:r1", ReceivedInventoryDeltaStatus.failed, "r1");
     await delta(TEST_ORG_ID, "donation:11", ReceivedInventoryDeltaStatus.failed, null);
-    await delta(TEST_ORG_ID, "receipt:r4", ReceivedInventoryDeltaStatus.failed, "r4", null);
-    await delta(TEST_ORG_ID, "receipt:r2", ReceivedInventoryDeltaStatus.applied, "r2", null);
-    await delta(TEST_ORG_ID_2, "receipt:r3", ReceivedInventoryDeltaStatus.failed, "r3");
+    await delta(TEST_ORG_ID, "donation:14", ReceivedInventoryDeltaStatus.failed, null, null);
+    await delta(TEST_ORG_ID, "donation:12", ReceivedInventoryDeltaStatus.applied, null, null);
+    await delta(TEST_ORG_ID_2, "donation:13", ReceivedInventoryDeltaStatus.failed, null);
     const event = await db.inventoryReceivedOrgEvent.create({ data: { orgId: TEST_ORG_ID, eventType: "item_reviewed", payload: "{}", receivedAt: at, status: "failed", failureReason: "boom", firstFailedAt: first } });
     await db.inventoryReceivedOrgEvent.create({ data: { orgId: TEST_ORG_ID, eventType: "item_reviewed", payload: "{}", receivedAt: at, status: "processed" } });
 
     const items = await stuckItems();
-    expect(items).toHaveLength(4);
+    expect(items).toHaveLength(3);
     expect(items).toEqual(expect.arrayContaining([
-      { id: "r1", step: "inventory delta", href: "/receipts/r1", failedAt: first },
       { id: "donation:11", step: "inventory delta", href: "/donations/in-kind/manual/11", failedAt: first },
-      { id: "r4", step: "inventory delta", href: "/receipts/r4", failedAt: at },
+      { id: "donation:14", step: "inventory delta", href: "/donations/in-kind/manual/14", failedAt: at },
       { id: String(event.id), step: "catalog event", href: "/inventory/org-events", failedAt: first },
     ]));
   });
 
   it("carries no error text", async () => {
-    await db.receivedInventoryDelta.create({ data: { orgId: TEST_ORG_ID, sourceKey: "receipt:r1", receiptId: "r1", deltaJson: "{}", status: "failed", failureReason: "secret detail", firstFailedAt: new Date() } });
-    expect(JSON.stringify(await stuckItems())).not.toContain("secret detail");
+    await db.receivedInventoryDelta.create({ data: { orgId: TEST_ORG_ID, sourceKey: "donation:11", deltaJson: "{}", status: "failed", failureReason: "secret detail", firstFailedAt: new Date() } });
+    const items = await stuckItems();
+    expect(items).toHaveLength(1);
+    expect(JSON.stringify(items)).not.toContain("secret detail");
   });
 
   it("a second failure of a delta does not move its time, and a success clears it", async () => {
     const receipts = getServices().receiptService;
-    await expect(receipts.applyReceipt(TEST_ORG_ID, "r1", undefined, [{ gtin13: GTIN, quantityDelta: OVERFLOW }])).rejects.toThrow();
+    await expect(receipts.applyDonation(TEST_ORG_ID, "7", [{ gtin13: GTIN, quantityDelta: OVERFLOW }])).rejects.toThrow();
     const [before] = await stuckItems();
 
     await tick();
     await expect(retryStuckItem({ id: before.id, step: before.step })).rejects.toMatchObject({ status: 409, message: FAILED_AGAIN });
-    await expect(receipts.applyReceipt(TEST_ORG_ID, "r1", undefined, [{ gtin13: GTIN, quantityDelta: OVERFLOW }])).rejects.toThrow();
+    await expect(receipts.applyDonation(TEST_ORG_ID, "7", [{ gtin13: GTIN, quantityDelta: OVERFLOW }])).rejects.toThrow();
     expect(await stuckItems()).toEqual([before]);
 
-    await receipts.applyReceipt(TEST_ORG_ID, "r1", undefined, [{ gtin13: GTIN, quantityDelta: 2 }]);
+    await receipts.applyDonation(TEST_ORG_ID, "7", [{ gtin13: GTIN, quantityDelta: 2 }]);
     expect(await stuckItems()).toEqual([]);
     expect(await db.receivedInventoryDelta.findFirst()).toMatchObject({ status: "applied", failureReason: null, firstFailedAt: null });
   });
@@ -140,48 +141,60 @@ describeDb("stuckItems: provisionals", () => {
 });
 
 describeDb("retryStuckItem", () => {
-  it("applies a failed receipt delta once from its stored lines", async () => {
-    const lines = [{ gtin13: GTIN, quantityDelta: 3 }, { gtin13: "0000000000024", quantityDelta: 1, isDelayed: true, lineItemId: 4 }];
-    await failedDelta("receipt:r1", "r1", { kind: "receipt", receiptId: "r1", retailer: "Costco" }, lines);
+  it("refuses a receipt's failed load, so stock counted in by hand is not added twice", async () => {
+    const { receiptService, inventoryService } = getServices();
+    const lines = [{ gtin13: GTIN, quantityDelta: 3 }];
+    // The stock on record is so high that adding the receipt's 3 overflows the column.
+    await db.orgItem.create({ data: { orgId: TEST_ORG_ID, gtin13: GTIN, existingQuantity: MAX_INT } });
+    await expect(receiptService.applyReceipt(TEST_ORG_ID, "r1", undefined, lines)).rejects.toThrow();
+    await inventoryService.updateItem(TEST_ORG_ID, GTIN, { existingQuantity: 5, expectedQuantity: MAX_INT }, 1);
+
+    expect(await stuckItems()).toEqual([]);
+    for (const id of ["r1", "receipt:r1"]) {
+      await expect(retryStuckItem({ id, step: "inventory delta" })).rejects.toMatchObject({ status: 404 });
+    }
+
+    expect(await qty()).toBe(5);
+    const failed = await db.receivedInventoryDelta.findFirstOrThrow();
+    expect(failed).toMatchObject({ sourceKey: "receipt:r1", status: "failed" });
+    expect(failed.failureReason).toBeTruthy();
+
+    // Receiving's own retry still applies the load, on the same row.
+    expect(await receiptService.applyReceipt(TEST_ORG_ID, "r1", undefined, lines)).toMatchObject({ replayed: false });
+    expect(await db.receivedInventoryDelta.findMany()).toMatchObject([{ id: failed.id, status: "applied" }]);
+  });
+
+  it("applies a failed donation delta once from its stored lines, found by its donation key", async () => {
+    const lines = [{ gtin13: GTIN, quantityDelta: 3 }, { gtin13: "0000000000024", quantityDelta: 1 }];
+    await failedDelta("7", lines);
     const [item] = await stuckItems();
-    expect(item).toMatchObject({ id: "r1", step: "inventory delta" });
+    expect(item).toMatchObject({ id: "donation:7", href: "/donations/in-kind/manual/7" });
 
     await retryStuckItem(item);
     await expect(retryStuckItem(item)).rejects.toMatchObject({ status: 404 });
 
     expect(await qty()).toBe(3);
-    expect(await db.receiveQueue.count({ where: { receiptId: "r1", retailer: "Costco", lineItemId: 4 } })).toBe(1);
+    expect(await qty("0000000000024")).toBe(1);
     expect(await stuckItems()).toEqual([]);
-    // The receipt's own apply after the retry is a replay of the same delta.
-    expect(await getServices().receiptService.applyReceipt(TEST_ORG_ID, "r1", "Costco", lines)).toMatchObject({ replayed: true });
-  });
-
-  it("applies a failed donation delta, found by its donation key", async () => {
-    await failedDelta("donation:7", null, { kind: "donation", donationId: "7" }, [{ gtin13: GTIN, quantityDelta: 1 }]);
-    const [item] = await stuckItems();
-    expect(item).toMatchObject({ id: "donation:7", href: "/donations/in-kind/manual/7" });
-
-    await retryStuckItem(item);
-
-    expect(await qty()).toBe(1);
-    expect(await stuckItems()).toEqual([]);
+    // The gift's own load after the retry is a replay of the same delta.
+    expect(await getServices().receiptService.applyDonation(TEST_ORG_ID, "7", lines)).toMatchObject({ replayed: true });
   });
 
   it("a delta retry that fails again answers 409 with fixed text and leaves the delta stuck", async () => {
-    await expect(getServices().receiptService.applyReceipt(TEST_ORG_ID, "r1", undefined, [{ gtin13: GTIN, quantityDelta: OVERFLOW }])).rejects.toThrow();
+    await expect(getServices().receiptService.applyDonation(TEST_ORG_ID, "7", [{ gtin13: GTIN, quantityDelta: OVERFLOW }])).rejects.toThrow();
     const [item] = await stuckItems();
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const err = await retryStuckItem(item).catch((e: unknown) => e);
 
-    expect(logged).toHaveBeenCalledWith(expect.stringContaining("receipt:r1"), expect.anything());
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("donation:7"), expect.anything());
     expect(err).toBeInstanceOf(ServiceError);
     expect(err).toMatchObject({ status: 409, message: FAILED_AGAIN });
     expect(await stuckItems()).toEqual([item]);
   });
 
   it.each(["not json", "{}"])("a delta whose stored lines can't be read (%s) answers 409 and stays stuck", async (deltaJson) => {
-    await db.receivedInventoryDelta.create({ data: { orgId: TEST_ORG_ID, sourceKey: "receipt:r1", receiptId: "r1", deltaJson, status: "failed", failureReason: "boom", firstFailedAt: new Date() } });
+    await db.receivedInventoryDelta.create({ data: { orgId: TEST_ORG_ID, sourceKey: "donation:7", deltaJson, status: "failed", failureReason: "boom", firstFailedAt: new Date() } });
     const [item] = await stuckItems();
 
     await expect(retryStuckItem(item)).rejects.toMatchObject({ status: 409, message: "The stored inventory delta can't be read" });
@@ -215,14 +228,14 @@ describeDb("retryStuckItem", () => {
   });
 
   it("answers 404 for an item that is not stuck, another org's item, or an unknown step", async () => {
-    await getServices().receiptService.applyReceipt(TEST_ORG_ID, "r1", undefined, [{ gtin13: GTIN, quantityDelta: 1 }]);
-    await db.receivedInventoryDelta.create({ data: { orgId: TEST_ORG_ID_2, sourceKey: "receipt:r2", receiptId: "r2", deltaJson: "{}", status: "failed", firstFailedAt: new Date() } });
+    await getServices().receiptService.applyDonation(TEST_ORG_ID, "7", [{ gtin13: GTIN, quantityDelta: 1 }]);
+    await db.receivedInventoryDelta.create({ data: { orgId: TEST_ORG_ID_2, sourceKey: "donation:8", deltaJson: "{}", status: "failed", firstFailedAt: new Date() } });
     await db.inventoryReceivedOrgEvent.create({ data: { id: 9, orgId: TEST_ORG_ID, eventType: "item_reviewed", payload: "{}", receivedAt: new Date(), status: "processed" } });
 
-    await expect(retryStuckItem({ id: "r1", step: "inventory delta" })).rejects.toMatchObject({ status: 404 });
-    await expect(retryStuckItem({ id: "r2", step: "inventory delta" })).rejects.toMatchObject({ status: 404 });
+    await expect(retryStuckItem({ id: "donation:7", step: "inventory delta" })).rejects.toMatchObject({ status: 404 });
+    await expect(retryStuckItem({ id: "donation:8", step: "inventory delta" })).rejects.toMatchObject({ status: 404 });
     await expect(retryStuckItem({ id: "9", step: "catalog event" })).rejects.toMatchObject({ status: 404 });
     await expect(retryStuckItem({ id: "x", step: "catalog event" })).rejects.toMatchObject({ status: 404 });
-    await expect(retryStuckItem({ id: "r1", step: "nonsense" })).rejects.toMatchObject({ status: 404 });
+    await expect(retryStuckItem({ id: "donation:7", step: "nonsense" })).rejects.toMatchObject({ status: 404 });
   });
 });

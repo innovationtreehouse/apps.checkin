@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, expect, it } from "vitest";
 import { describeDb, resetDb } from "../helpers/db";
 import { buildGtin13, buildProvisionalGtin13 } from "@checkin/gtin";
-import { initDb, prisma } from "../../db";
+import { db, initDb, prisma } from "../../db";
 import { createCatalogRepository } from "../../repositories/catalog";
 import { count, get, list } from "../../routes/items";
 
@@ -49,7 +49,7 @@ describeDb("GET /api/catalog/items search", () => {
 
   it("finds an item by its short ID through the reader search", async () => {
     await item(buildGtin13("E", 1, 7), "Breaker");
-    const found = await createCatalogRepository(prisma).searchItemsActive("01E0007", 20);
+    const found = await createCatalogRepository(db).searchItemsActive("01E0007", 20);
     expect(found.map((i) => i.name)).toEqual(["Breaker"]);
   });
 
@@ -59,7 +59,7 @@ describeDb("GET /api/catalog/items search", () => {
     expect(await names("HX-20N0001")).toEqual(["Hammer"]);
     expect(await names("20n000")).toEqual(["Hammer"]);
     expect(await names("old-555")).toEqual([]);
-    const found = await createCatalogRepository(prisma).searchItemsActive("hx-20N", 20);
+    const found = await createCatalogRepository(db).searchItemsActive("hx-20N", 20);
     expect(found.map((i) => i.name)).toEqual(["Hammer"]);
   });
 

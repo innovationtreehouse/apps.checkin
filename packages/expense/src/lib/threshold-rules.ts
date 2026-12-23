@@ -16,7 +16,6 @@ export type ThresholdField = Exclude<keyof ExpenseSettings, "capitalReviewEnable
  */
 export const THRESHOLD_RULES: Record<ThresholdField, { policyCents?: number; boardOnly?: true; either?: true }> = {
   boardReviewTotalCents: { policyCents: 200_000 },
-  noteInLieuLimitCents: { policyCents: 5_000 },
   everydayTotalLimitCents: { policyCents: 50_000, boardOnly: true },
   everydayItemLimitCents: { policyCents: 25_000, boardOnly: true },
   capitalTotalThresholdCents: {},

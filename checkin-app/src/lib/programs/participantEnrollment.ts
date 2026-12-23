@@ -6,16 +6,16 @@
  */
 import { ServiceError } from "@checkin/component-kit";
 import prisma from "@/lib/prisma";
-import type { EnrollmentBasis, Prisma, ProgramParticipant } from "@/generated/prisma/client";
+import type { EnrollmentBasis, Prisma, Program, ProgramParticipant } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
 import type { AuthenticatedUser } from "@/types/auth";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { personActor } from "@/lib/auditActor";
 import { sendHandEnrollmentConfirmation, sendNotification } from "@/lib/notifications";
-import { deleteAndReleaseHold, ENROLLMENT_CLOSED, type ExitOptions, lockProgramForClaim, PROGRAM_ENDED_NO_CLAIMS, SALE_ENDED, withdrawParticipant } from "@/lib/program/capacity";
-import { ageBand, checkProgramAge, isKnownAdult } from "@/lib/programAge";
+import { deleteAndReleaseHold, ENROLLMENT_CLOSED, type ExitOptions, lockProgramForClaim, placesLeft, PROGRAM_ENDED_NO_CLAIMS, SALE_ENDED, withdrawParticipant } from "@/lib/program/capacity";
+import { ageBand, type AgeFacts, checkProgramAge, isKnownAdult } from "@/lib/programAge";
 import { hasHouseholdConflict, sharesHousehold } from "@/lib/conflictOfInterest";
-import { householdHasAdultLead, householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
+import { householdHasAdultLead, householdLeadship, householdLeadsWhere, setsHouseholdAges } from "@/lib/household/leads";
 import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { isMembershipFeeSettled } from "@/lib/orgMembership";
 import { isProgramCheckoutBroken } from "@/lib/programCheckout";
@@ -26,7 +26,7 @@ import { orgToday } from "@/lib/appSettings";
 import { PROGRAM_ENDED_PAYMENT } from "@/lib/programs/checkoutSignature";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
-import { enrollByHandIn, readMatchedOrder, type MatchedOrder } from "@/lib/programs/enrollByHand";
+import { enrollByHandIn, readMatchedOrder, refuseUnusableOrder, type MatchedOrder } from "@/lib/programs/enrollByHand";
 import { enrollPlace, reenrollPlace } from "@/lib/programs/enrollmentCommands";
 import { isFreeProgram } from "@/lib/programs/freePlace";
 import { isMemberPlaceFree, memberPlaceSeat, NEVER_PAID_FREE_PLACE, ZERO_PRICE_PLACE } from "@/lib/programs/memberPrice";
@@ -36,11 +36,25 @@ import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 /** The session roles these rules read. */
 export type EnrollmentActor = Pick<AuthenticatedUser, "id" | "isSysadmin" | "isBoardMember" | "isFinance">;
 
-/** A refusal to send as it stands; `requiresOverride` marks one the Board may override. */
-export type Refusal = { refused: { status: number; error: string; requiresOverride?: true } };
+export type EnrollmentLimitCode =
+    | "ENROLLMENT_CLOSED" | "SALE_ENDED" | "MEMBERS_ONLY"
+    | "AGE_MISSING" | "EXACT_AGE_NEEDED" | "TOO_YOUNG" | "TOO_OLD" | "OUTSIDE_AGE_RANGE"
+    | "FULL";
 
-/** An enroll request, already parsed: `orderId` is empty unless the basis is a matched order. */
-export type EnrollRequest = { basis: EnrollmentBasis | null; orderId: string; note: string; override: boolean };
+/** A program limit the Board may seat someone past. */
+export type EnrollmentLimit = { code: EnrollmentLimitCode; message: string };
+
+/**
+ * A refusal to send as it stands; `requiresOverride` marks one the Board may override.
+ * `limits` names every limit that applies, and is there only when this actor may override them.
+ */
+export type Refusal = { refused: { status: number; error: string; requiresOverride?: true; limits?: EnrollmentLimit[] } };
+
+/**
+ * An enroll request, already parsed: `orderId` is empty unless the basis is a matched order.
+ * An `override` waives the limits in `acknowledgedLimits`, or every limit when that is unset.
+ */
+export type EnrollRequest = { basis: EnrollmentBasis | null; orderId: string; note: string; override: boolean; acknowledgedLimits?: readonly string[] };
 
 export type EnrollOutcome = Refusal | { enrollment: ProgramParticipant; warning?: string };
 
@@ -52,6 +66,7 @@ export type ExitOutcome = Refusal | { idempotent: true } | { warning?: string; n
 export const RESERVED_PLACE = "This place is reserved. The family confirms or declines it; its leader, an administrator or the Board unreserves it.";
 export const STOCK_WARNING = "Participant enrolled, but the Shopify inventory change failed. Capacity may be out of sync — check System Status > Link Status.";
 export const PRICE_JUST_CHANGED = "This program's price just changed. Reload the page to see it, then enroll again.";
+export const PROGRAM_FULL = "Program has reached maximum capacity.";
 export const ALREADY_ENROLLED = "Participant is already enrolled in this program.";
 
 const refuse = (status: number, error: string): Refusal => ({ refused: { status, error } });
@@ -59,9 +74,43 @@ const overridable = (error: string): Refusal => ({ refused: { status: 400, error
 
 const EXACT_AGE_NEEDED = "This program has an age limit, and this person's exact age isn't on file yet. A lead of their household must add it on My Household before they can enroll.";
 
+/** A limit as judged; `refusal` is the text for someone who may not override it, where that differs. */
+type JudgedLimit = EnrollmentLimit & { refusal?: string };
+
+function ageLimit(program: Pick<Program, "minAge" | "maxAge" | "startAt">, person: AgeFacts | null): JudgedLimit | null {
+    // Age as of program start. A declared adult with no DOB is handled inside
+    // checkProgramAge: over-25 satisfies a youth minimum like "16 and up".
+    const check = checkProgramAge(
+        person ?? { dateOfBirth: null, ageToCome: null },
+        { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt },
+    );
+    if (check.ok) return null;
+    switch (check.label) {
+        case "Exact age needed": return { code: "EXACT_AGE_NEEDED", message: "This program has an age limit, and this person's exact age isn't on file yet.", refusal: EXACT_AGE_NEEDED };
+        case "DOB missing": return { code: "AGE_MISSING", message: "Participant Date of Birth is missing." };
+        case "Too young": return { code: "TOO_YOUNG", message: `Participant must be at least ${program.minAge} years old.` };
+        case "Too old": return { code: "TOO_OLD", message: `Participant maximum age is ${program.maxAge} years old.` };
+        case "Adult": return { code: "OUTSIDE_AGE_RANGE", message: "Participant is outside this program's age range." };
+    }
+}
+
+/** Every limit but capacity that applies to this person on this program, in the order they are refused. */
+function enrollmentLimits(program: Program, person: AgeFacts | null, feeSettled: boolean, today: Date): JudgedLimit[] {
+    const limits: JudgedLimit[] = [];
+    if (program.enrollmentStatus === "CLOSED") limits.push({ code: "ENROLLMENT_CLOSED", message: ENROLLMENT_CLOSED });
+    // The off-sale date closes new claims at once; the daily sweep only records it.
+    if (isSaleEnded(program, today)) limits.push({ code: "SALE_ENDED", message: SALE_ENDED });
+    // Judged on the person being enrolled, not the lead enrolling them. Fee-settled, not
+    // ACTIVE: it admits a paid household awaiting background clearance, matching the read gates.
+    if (program.orgMemberOnly && !feeSettled) limits.push({ code: "MEMBERS_ONLY", message: "This program is for Treehouse Members only." });
+    const age = ageLimit(program, person);
+    if (age) limits.push(age);
+    return limits;
+}
+
 /** Enroll `personId` in `programId`, or say why not. */
 export async function enrollParticipant(programId: number, personId: number, request: EnrollRequest, actor: EnrollmentActor): Promise<EnrollOutcome> {
-    const { basis, orderId, note, override } = request;
+    const { basis, orderId, note, override, acknowledgedLimits } = request;
 
     // Capacity is counted under a row lock inside the enroll transaction
     // below, so no _count is fetched here.
@@ -156,6 +205,9 @@ export async function enrollParticipant(programId: number, personId: number, req
         return refuse(409, RESERVED_PLACE);
     }
 
+    // Said before the limits, so nobody is asked to waive one for a person already in.
+    if (existingClaim?.status === 'ACTIVE') return refuse(409, ALREADY_ENROLLED);
+
     // Re-judged under the lock below; this answers the common case before any other check.
     if (currentProgram.phase === 'FINISHED') return refuse(409, PROGRAM_ENDED_NO_CLAIMS);
 
@@ -165,57 +217,16 @@ export async function enrollParticipant(programId: number, personId: number, req
         return refuse(400, NO_EMERGENCY_CONTACT_TO_ENROL);
     }
 
-    // ponytail: a confirmed board/isSysadmin override INTENTIONALLY bypasses
-    // every soft limit — closed enrollment, members-only, age, AND capacity —
-    // for OTHERS, so the board can deliberately overfill a program. This is
-    // intent, not a missing guard: see the requiresOverride:true responses the
-    // UI turns into a confirm button. Normal users, and any conflicted actor,
-    // always hit enforceLimits=true and cannot overbook (capacity is locked
-    // under FOR UPDATE in the tx below; tested in
-    // programsParticipantsConcurrency.integration.test.ts and the FULL-program
-    // override test in programsParticipantsAPI.integration.test.ts). Do not
-    // narrow this so it also gates the non-conflicted admin path.
-    const enforceLimits = !override || !isSysAdminOrBoard || isConflicted;
+    // The Board and sysadmins may seat someone past every limit, capacity included, but
+    // never themselves or their own household. Their limits are judged once, under the lock
+    // in the transaction below, so every refusal nobody can override comes first.
+    const mayOverride = isSysAdminOrBoard && !isConflicted;
+    const feeSettled = await isMembershipFeeSettled(personId);
 
-    if (enforceLimits) {
-        // An early refusal, before the age and membership checks; the lock in the
-        // transaction below decides. The off-sale date closes new claims at once;
-        // the daily sweep only records it. Claims made in time returned 409 above and still pay.
-        if (currentProgram.enrollmentStatus === 'CLOSED') {
-            return overridable(ENROLLMENT_CLOSED);
-        }
-        if (isSaleEnded(currentProgram, today)) {
-            return overridable(SALE_ENDED);
-        }
-
-        // Members-only, judged on the PERSON being enrolled (a household lead
-        // enrolling a dependent is judged on the dependent's household). This is
-        // the authoritative join gate: a publiclyVisible members-only program is
-        // shown to non-members, so a non-member can reach the enroll button and
-        // must be refused here. Fee-settled, not ACTIVE — it admits a paid
-        // household awaiting background clearance, matching the read gates.
-        if (currentProgram.orgMemberOnly && !(await isMembershipFeeSettled(personId))) {
-            return overridable("This program is for Treehouse Members only.");
-        }
-
-        // Age as of program start; now for dateless programs. A declared adult with
-        // no DOB is handled inside checkProgramAge — over-25 satisfies a youth
-        // minimum like "16 and up".
-        const ageCheck = checkProgramAge(
-            participantData ?? { dateOfBirth: null, ageToCome: null },
-            { minAge: currentProgram.minAge, maxAge: currentProgram.maxAge, asOf: currentProgram.startAt },
-        );
-        if (!ageCheck.ok) {
-            return overridable(ageCheck.label === "Exact age needed"
-                ? EXACT_AGE_NEEDED
-                : ageCheck.reason === "dob"
-                ? "Participant Date of Birth is missing."
-                : ageCheck.label === "Too young"
-                    ? `Participant must be at least ${currentProgram.minAge} years old.`
-                    : ageCheck.label === "Too old"
-                        ? `Participant maximum age is ${currentProgram.maxAge} years old.`
-                        : "Participant is outside this program's age range.");
-        }
+    if (!mayOverride) {
+        // An early refusal; the lock in the transaction below decides.
+        const [first] = enrollmentLimits(currentProgram, participantData, feeSettled, today);
+        if (first) return overridable(first.refusal ?? first.message);
 
         // Only a KNOWN adult may commit THEMSELVES to a program (and to its
         // Shopify charge). Everyone else needs a household lead to enroll
@@ -225,7 +236,9 @@ export async function enrollParticipant(programId: number, personId: number, req
         if (isSelfEnrollment && participantData && !isKnownAdult(participantData, today)) {
             return refuse(403, ageBand(participantData, today) === "youth"
                 ? "A household lead must enroll a participant under 18."
-                : "Add your date of birth (or confirm you are over 25) before enrolling yourself.");
+                : await setsHouseholdAges(prisma, currentUserId, participantData.householdId)
+                    ? "Add your date of birth (or confirm you are over 25) before enrolling yourself."
+                    : "A household lead must add your date of birth before you can enroll yourself.");
         }
     }
 
@@ -257,27 +270,39 @@ export async function enrollParticipant(programId: number, personId: number, req
         ? enrollByHandIn(tx, currentProgram, personId, basis, order, currentUserId, note, today)
         : null;
     const key = { programId, personId };
-    const { result: enrollment, landed: stockLanded } = await changeProgramStockWith(currentProgram, "enroll", async (tx) => {
+    const { result: { enrollment, limits }, landed: stockLanded } = await changeProgramStockWith(currentProgram, "enroll", async (tx): Promise<{ result: { enrollment: ProgramParticipant | null; limits?: EnrollmentLimit[] }; delta: number }> => {
         await lockLiveHouseholdsOf(tx, [personId]);
         // Phase, sale state and capacity are judged under the row lock right before insert, so
         // neither a concurrent end, a close, a cap cut nor another enroller can be raced past.
-        await lockProgramForClaim(tx, programId, 1, enforceLimits, enforceLimits ? today : undefined);
+        await lockProgramForClaim(tx, programId, 1, !mayOverride, mayOverride ? undefined : today);
         // What the family owes was decided on the prices read above. A 400, because the page reads a 409 as already enrolled.
-        const locked = await tx.program.findUniqueOrThrow({ where: { id: programId }, select: { orgMemberOnly: true, orgMemberPriceCents: true, nonOrgMemberPriceCents: true } });
+        const locked = await tx.program.findUniqueOrThrow({ where: { id: programId } });
         if (locked.orgMemberOnly !== currentProgram.orgMemberOnly
             || locked.orgMemberPriceCents !== currentProgram.orgMemberPriceCents
             || locked.nonOrgMemberPriceCents !== currentProgram.nonOrgMemberPriceCents) {
             throw new ServiceError(400, PRICE_JUST_CHANGED);
+        }
+        if (mayOverride) {
+            const applying: EnrollmentLimit[] = enrollmentLimits(locked, participantData, feeSettled, today).map(({ code, message }) => ({ code, message }));
+            if (locked.maxParticipants !== null && await placesLeft(tx, programId, locked.maxParticipants) < 1) {
+                applying.push({ code: "FULL", message: PROGRAM_FULL });
+            }
+            const waived = (limit: EnrollmentLimit) => override && (!acknowledgedLimits || acknowledgedLimits.includes(limit.code));
+            if (!applying.every(waived)) {
+                if (order) await refuseUnusableOrder(tx, currentProgram, personId, order);
+                return { result: { enrollment: null, limits: applying }, delta: 0 };
+            }
         }
         // One row per (person, program): a withdrawn place is reactivated, never created again.
         const seat = memberPlaceFree ? memberPlaceSeat(currentProgram) : { columns: {}, delta: 0 };
         const row = existingClaim?.status !== 'WITHDRAWN'
             ? await enrollPlace(tx, key, owesNothing, currentUserId, seat.columns)
             : await reenrollPlace(tx, key, owesNothing, currentUserId, seat.columns);
-        if (!row) return { result: null, delta: 0 };
+        if (!row) return { result: { enrollment: null }, delta: 0 };
         const hand = await byHand(tx);
-        return hand ? { result: hand.row, delta: hand.delta } : { result: row, delta: seat.delta };
+        return hand ? { result: { enrollment: hand.row }, delta: hand.delta } : { result: { enrollment: row }, delta: seat.delta };
     }, { inRequest: true });
+    if (limits) return { refused: { status: 400, error: limits[0].message, requiresOverride: true, limits } };
     if (!enrollment) {
         return refuse(409, ALREADY_ENROLLED);
     }

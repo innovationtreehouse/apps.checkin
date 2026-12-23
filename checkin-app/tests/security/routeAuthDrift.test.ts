@@ -463,7 +463,6 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
         '(names only to keyholders/board/sysadmins; a household lead sees a count). ' +
         'Keyholder/board/sysadmin: full roster (the pickup/emergency-contact grant). Signed kiosk: display-only ' +
         'roster, no last names or contact fields',
-    'cron/lifecycle-reconcile': 'cron-gated — withCron (shared CRON_SECRET); response is the run summary counts (scanned/violations/healed/newViolations/failed), no rows or person ids',
     'cron/nightly': 'cron-gated — withCron, no user-facing response',
     'cron/pending-participants': 'cron-gated — withCron, no user-facing response',
     'cron/post-event': 'cron-gated — withCron (shared CRON_SECRET); response is the run summary counts (processedEvents/emailsSent), no rows or person ids',
@@ -494,7 +493,6 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
     'programs/[id]': "query-shaped — participants/volunteers fetched only when the resolved view holds 'roster' (staff, enrolled household); the stripper drops rosterModels from any other view",
     'programs/mine': 'query-shaped — self + household only (where participantId in memberIds)',
     'safety/emergency-contacts': 'admin-role-gated — sysadmin/board/keyholder',
-    'system-status/lifecycle': 'admin-role-gated — withAuth roles [sysadmin, board]; lifecycle-violation scan over enrollments',
     'trusted-adults/operational': "admission-gated + query-shaped — authorize 'authenticated'; leads scoped to own-program households (where householdId in [...])",
 };
 

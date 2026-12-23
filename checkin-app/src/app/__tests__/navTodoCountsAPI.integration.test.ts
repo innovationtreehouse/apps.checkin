@@ -452,7 +452,7 @@ describe('Nav todo-counts API', () => {
         };
         const before = await boardMembershipCount();
 
-        // Reviewer (RBAC) work — surfaced by the reviewer notifications badge, not the
+        // Reviewer (RBAC) work — surfaced by the reviewer queue count, not the
         // board badge. Adding these must NOT move the board count. Anchored to a fresh
         // membership (householdB's first) rather than the shared
         // `orgMembershipId` — that one already holds an in-flight INITIAL and an in-flight

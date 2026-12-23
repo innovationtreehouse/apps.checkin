@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Button, Code, Group, Table, Text, TextInput, Title } from "@mantine/core";
-import { api, errorMessage, notifyNavCounts, useIsFinance, useLoad } from "../components/api";
+import { api, errorMessage, useIsFinance, useLoad } from "../components/api";
 import { LoadError, showError, showSuccess, useOrgTimeFormat } from "@checkin/component-ui";
 
 interface ExclusionRow {
@@ -31,7 +31,6 @@ export default function ExclusionsPage() {
       setQbTxnId("");
       setReason("");
       rows.reload();
-      notifyNavCounts();
     } catch (err) {
       showError(errorMessage(err));
     } finally {

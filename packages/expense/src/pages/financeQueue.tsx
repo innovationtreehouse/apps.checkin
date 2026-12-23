@@ -34,14 +34,10 @@ export function useLoadFailedChip(id: string, what: string, path: string, error:
 
 const COUNTS_PATH = "/finance-queue/counts";
 
-/** The expense tabs' counts, reloaded whenever a write tells the nav to refetch. A failed load shows as a chip. */
+/** The expense tabs' counts. A failed load shows as a chip. */
 export function useFinanceQueueCounts(): { counts: FinanceQueueCounts | null; error: string | null; status: number | null; reload: () => void } {
   const { data, error, status, reload } = useLoad<FinanceQueueCounts>(COUNTS_PATH);
   useLoadFailedChip("finance-queue-counts", "the expense tab counts", `/api/expense${COUNTS_PATH}`, error, status);
-  useEffect(() => {
-    window.addEventListener("nav-counts-mutated", reload);
-    return () => window.removeEventListener("nav-counts-mutated", reload);
-  }, [reload]);
   return { counts: data, error, status, reload };
 }
 
@@ -77,10 +73,6 @@ export function FinanceQueueList({ tab, counts, reason, returnHref, onReason }: 
   const rows = useLoad<FinanceQueueRow[]>(path);
   const label = FINANCE_QUEUE_TABS.find((t) => t.key === tab)!.label;
   useLoadFailedChip(`finance-queue-${queue}`, `the ${label} tab`, `/api/expense${path}`, rows.error, rows.status);
-  useEffect(() => {
-    window.addEventListener("nav-counts-mutated", rows.reload);
-    return () => window.removeEventListener("nav-counts-mutated", rows.reload);
-  }, [rows.reload]);
   if (rows.error) return <LoadError what={`the ${label} tab`} message={loadFailure(`/api/expense${path}`, rows.error, rows.status)} onRetry={rows.reload} />;
   if (!rows.data) return <Text c="dimmed">Loading…</Text>;
 

@@ -1,14 +1,17 @@
 {
   "crossing": "X4",
   "callee": "local-inventory applyReceipt",
-  "base": { "fixture": "S3-inventory-delta/recognized-only", "set": { "lineItems.0.isProvisional": false } },
+  "base": { "fixture": "S3-inventory-delta/recognized-only", "set": { "lineItems.0.isProvisional": false, "lineItems.0.conversionFactor": 1, "lineItems.0.stockCount": 1 } },
   "cases": [
     { "name": "the payload as sent", "expect": "accepted" },
     { "name": "no retailer", "expect": "accepted", "unset": ["retailer"] },
     { "name": "the same delta again, answered as replayed", "expect": "accepted", "after": "base" },
     { "name": "a resend with a different delta", "expect": "refused", "status": 409, "message": "already applied with a different inventory delta", "after": "base", "set": { "lineItems.0.quantityDelta": 2 } },
     { "name": "a zero quantity", "expect": "refused", "status": 400, "message": "expected number to be >0", "set": { "lineItems.0.quantityDelta": 0 } },
-    { "name": "a fractional quantity", "expect": "refused", "status": 400, "message": "expected int, received number", "set": { "lineItems.0.quantityDelta": 1.5 } },
+    { "name": "a fractional quantity whose conversion is whole", "expect": "accepted", "set": { "lineItems.0.quantityDelta": 1.5, "lineItems.0.conversionFactor": 2 }, "unset": ["lineItems.0.stockCount"] },
+    { "name": "a fractional quantity with a stock count", "expect": "accepted", "set": { "lineItems.0.quantityDelta": 1.5 } },
+    { "name": "a fractional quantity whose conversion is not whole, with no stock count", "expect": "refused", "status": 400, "message": "needs a stock count", "set": { "lineItems.0.quantityDelta": 1.5 }, "unset": ["lineItems.0.stockCount"] },
+    { "name": "a fractional stock count", "expect": "refused", "status": 400, "message": "expected int, received number", "set": { "lineItems.0.stockCount": 1.5 } },
     { "name": "an empty receiptId", "expect": "refused", "status": 400, "message": "at source.receiptId", "set": { "receiptId": "" } },
     { "name": "a blank orgId", "expect": "refused", "status": 400, "message": "at orgId", "set": { "orgId": "  " } },
     { "name": "a provisional line whose GTIN is outside the provisional range", "expect": "refused", "status": 400, "message": "Not a provisional Part ID", "set": { "lineItems.0.isProvisional": true } }

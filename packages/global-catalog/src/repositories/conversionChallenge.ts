@@ -1,7 +1,7 @@
-import type { Prisma } from "../generated/prisma/client";
+import type { Db } from "../db";
 import { ConversionChallengeStatus } from "../db/schema";
 
-export function createConversionChallengeRepository(db: Prisma.TransactionClient) {
+export function createConversionChallengeRepository(db: Db) {
   return {
     findById: (id: number) =>
       db.conversionChallenge.findFirst({ where: { id } }),
@@ -10,9 +10,6 @@ export function createConversionChallengeRepository(db: Prisma.TransactionClient
       db.conversionChallenge.findFirst({
         where: { itemReferenceId, orgId, status: ConversionChallengeStatus.pending },
       }),
-
-    create: (data: Prisma.ConversionChallengeUncheckedCreateInput) =>
-      db.conversionChallenge.create({ data }),
 
     countPending: () =>
       db.conversionChallenge.count({ where: { status: ConversionChallengeStatus.pending } }),

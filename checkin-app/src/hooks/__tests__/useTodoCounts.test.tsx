@@ -9,7 +9,6 @@ import { act, render, screen } from "@testing-library/react";
 import { ViewerProvider } from "@checkin/component-ui";
 import { viewerFromSession } from "@/components/AuthProvider";
 import { api } from "@/lib/api";
-import { NAV_COUNTS_EVENT } from "@/lib/nav-refresh";
 import { useTodoCounts, useTodoCountsRefresh } from "../useTodoCounts";
 
 const MINUTE = 60_000;
@@ -145,7 +144,7 @@ describe("useTodoCountsRefresh", () => {
     return view;
   }
 
-  it("shows a change after a save through api(), with no event sent", async () => {
+  it("shows a change after a save through api()", async () => {
     await openThenChange();
     await act(async () => { await api("/profile", { method: "PATCH", body: "{}" }); });
     await settle();
@@ -197,16 +196,5 @@ describe("useTodoCountsRefresh", () => {
     await settle();
     expect(countReads).toBe(1);
     expect(shown()).toBe("8");
-  });
-
-  it("sends one request for NAV_COUNTS_EVENT, however many consumers there are", async () => {
-    render(page(<><Count /><Count name="second" /></>));
-    await settle();
-    server.building = 7;
-    countReads = 0;
-    act(() => { window.dispatchEvent(new Event(NAV_COUNTS_EVENT)); });
-    await settle();
-    expect(shown("second")).toBe("7");
-    expect(countReads).toBe(1);
   });
 });

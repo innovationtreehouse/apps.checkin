@@ -84,6 +84,12 @@ describe("refusalMessage", () => {
 });
 
 describe("request", () => {
+  it("hands a refusal's whole answer to the page", async () => {
+    const body = { error: "Full", limits: [{ code: "FULL" }] };
+    fetchMock.mockImplementation(async () => json(body, 400));
+    await expect(createClient("/api").api("/x", { method: "POST" })).rejects.toMatchObject({ body });
+  });
+
   it("hands a route's error code to the page", async () => {
     fetchMock.mockImplementation(async () => json({ error: "Stale", code: QUICKBOOKS_LIST_STALE }, 400));
     const { api } = createClient("/api");

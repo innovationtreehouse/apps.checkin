@@ -15,8 +15,8 @@
 # are not touched. Last, dev-data-check --strict fails the run if any row is not
 # seeded.
 # Every dev row and the DevLedger history are lost. Do not start it while a
-# Deploy dev run is deploying. Deploy dev holds off while this runs, and its next
-# scheduled run ships main.
+# Deploy dev run is deploying. Deploy dev holds off while this runs, and
+# ships anything it held within 30 minutes of the end.
 #
 # Runs against the LATEST checkin-migrate-dev task-definition revision, and
 # refuses before dropping anything if that image has no dev-rebuild-seed.mjs.
@@ -72,7 +72,7 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           [ "$CONFIRM" = "$DEV_DB_NAME" ] || { echo "::error::confirm must be exactly $DEV_DB_NAME"; exit 1; }
-          echo "Deploy dev does not start a deploy while this runs; its next scheduled run ships main. A deploy that was already running is not stopped and can migrate mid-rebuild." >> "$GITHUB_STEP_SUMMARY"
+          echo "Deploy dev does not start a deploy while this runs; it ships anything it held within 30 minutes of the end. A deploy that was already running is not stopped and can migrate mid-rebuild." >> "$GITHUB_STEP_SUMMARY"
 
       # For the drop SQL and scripts/run-ecs-task.sh.
       - name: Checkout

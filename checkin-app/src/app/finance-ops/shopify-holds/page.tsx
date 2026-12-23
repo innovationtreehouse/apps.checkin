@@ -9,7 +9,6 @@ import { DataTable, type DataTableColumn } from '@/components/admin/DataTable';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { PAYMENT_PLAN_ROLES } from '@/lib/nav/sections/revenueOps';
 import { useOrgTime } from '@/components/TimezoneProvider';
-import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { sharesHousehold } from '@/lib/conflictOfInterest';
 import { PageLoader } from "@/components/ui/PageLoader";
 
@@ -66,7 +65,6 @@ export default function ShopifyHoldsPage() {
     try {
       await api(url, { method: 'POST', body: JSON.stringify({ programId, personId }) });
       await reload();
-      notifyNavRefresh();
       showSuccess(successMsg);
     } catch (e) {
       showError(errorMessage(e));

@@ -55,7 +55,6 @@ describe("membership-audit/emergency-contacts page", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
-  // A person merge can take the only member out of a household whose submitted application is still open.
   it("lists a household with no members, and says it has no lead", async () => {
     mockFetchJson({
       "/api/membership-audit/households-missing-contact": { households: [{ id: 7, name: "Empty Family", leads: [], contacts: [] }] },

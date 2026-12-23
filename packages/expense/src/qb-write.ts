@@ -137,9 +137,6 @@ function ownLine(kind: OwnLine, expense: Row, lines: WriteLineRow[], classes: Ma
   return { amountCents: cents, accountId, classId: classes.get(largest.id)!, description: kind.description };
 }
 
-/** What the memo says of an expense booked on a signed note. */
-const NOTE_MEMO = "(note in lieu of receipt)";
-
 /**
  * The entry to create, from the rows the outbound gateway passed; each line keeps its own account
  * and its bucket's Class. A field the write needs that did not pass fails the post; one that passed
@@ -181,9 +178,7 @@ export function composeWrite(stripped: OutboundBag, posting: Pick<ExpensePosting
   const fee = ownLine(FEE, expense, lines, classes, posting.feeAccountId);
   if (fee && !("amountCents" in fee)) return fee;
   if (fee) writeLines.push(fee);
-  const isNote = expense.noteInLieuOfReceipt;
-  if (typeof isNote !== "boolean") return notPassed("the expense's note mark");
-  const memo = [text(expense, "vendorName"), isNote ? NOTE_MEMO : null].filter(Boolean).join(" ") || undefined;
+  const memo = text(expense, "vendorName") ?? undefined;
 
   if (needsReimbursement) {
     const vendorId = text(rowsOf(stripped.ExpenseReimburseeVendor)[0], "qbVendorId");
