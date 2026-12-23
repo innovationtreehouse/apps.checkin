@@ -135,6 +135,30 @@ describe("adoptAgreementVersions (integration)", () => {
         });
     });
 
+    it("refuses once a Key Volunteer Agreement is past the version it adopts, changing no signature", async () => {
+        await inRolledBackTransaction(async (tx) => {
+            const household = await tx.household.create({ data: { name: `${TAG} household 3` } });
+            const board = await tx.person.create({ data: { name: `${TAG} board 3`, email: `board-3-${TAG}@example.com`, householdId: household.id } });
+            await tx.personRole.create({ data: { personId: board.id, role: "BOARD" } });
+            const signed = (agreementVersion: number) => tx.orgMembershipProcess.create({
+                data: {
+                    kind: "KEY_VOLUNTEER_AGREEMENT",
+                    subjectPersonId: board.id,
+                    ...applicationTracks("KEY_VOLUNTEER_AGREEMENT", "ACTIVE"),
+                    agreementVersion,
+                    contractSignedAt: new Date(),
+                },
+            });
+            const older = await signed(1);
+            await signed(3);
+
+            await expect(adoptAgreementVersions(tx, { files: FILES, adoptedById: board.id, production: true })).rejects.toThrow(/moved past 2/);
+
+            expect(await tx.agreementDocumentVersion.count()).toBe(0);
+            expect(await tx.orgMembershipProcess.findUniqueOrThrow({ where: { id: older.id } })).toMatchObject({ agreementVersion: 1, signatureSource: null });
+        });
+    });
+
     it("refuses an adopter who is not on the Board", async () => {
         await inRolledBackTransaction(async (tx) => {
             const household = await tx.household.create({ data: { name: `${TAG} household 2` } });

@@ -7,7 +7,7 @@ import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { personActor } from "@/lib/auditActor";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { lockHouseholdRows, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { leadsUnfinishedProgram } from "@/lib/programs/leaderEligibility";
 import { leavesNoLeadWithEmail } from "@/lib/household/leads";
@@ -29,9 +29,9 @@ export class JoinQuestionError extends Error {
 export async function asksHouseholdQuestion(db: DbClient, personId: number): Promise<boolean> {
     const person = await db.person.findUnique({
         where: { id: personId },
-        select: { householdId: true, dateOfBirth: true, _count: { select: { accounts: true } } },
+        select: { householdId: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, _count: { select: { accounts: true } } },
     });
-    if (!person || person._count.accounts > 0 || isYouth(person.dateOfBirth, await orgToday(new Date(), db))) return false;
+    if (!person || person._count.accounts > 0 || isYouthPerson(person, await orgToday(new Date(), db))) return false;
     const peer = await db.person.findFirst({
         where: { householdId: person.householdId, id: { not: personId }, accounts: { some: {} } },
         select: { id: true },
@@ -68,12 +68,12 @@ export async function answerHouseholdQuestion(personId: number, join: boolean): 
     await prisma.$transaction(async (tx) => {
         const person = await tx.person.findUnique({
             where: { id: personId },
-            select: { householdId: true, email: true, dateOfBirth: true, householdJoinPending: true },
+            select: { householdId: true, email: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdJoinPending: true },
         });
         if (!person?.householdJoinPending || !person.email) {
             throw new JoinQuestionError("not_pending");
         }
-        if (isYouth(person.dateOfBirth, today)) throw new JoinQuestionError("youth");
+        if (isYouthPerson(person, today)) throw new JoinQuestionError("youth");
         if (await lockAndFindDeniedHousehold(tx, [person.householdId]) !== null) {
             throw new JoinQuestionError("denied");
         }

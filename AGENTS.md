@@ -56,6 +56,21 @@ pointing at, not the fact that it is pointing.
 - **Address the root cause** — the logic, the missing type, the interface that
   wasn't imported — rather than the message.
 
+## No environment values in the repo
+
+No real email address, org domain, store domain, realm or client id, or other
+environment target value goes in code, seeds, migrations, tests, workflows, or
+their comments. Environment values come from settings: repo variables, env
+vars, the app's settings. Tests, seeds and docs use `example.com`,
+`example.org` or `example.net`. A committed value can't change without a code
+change, and it leaks the org's real accounts.
+
+`scripts/check-env-literals.mjs` catches email addresses, Shopify store domains
+and the org's domain, in CI (the `Detect changes` job) and in
+`npm run test:affected`; the other values are for review to catch. A legitimate hit goes in
+`scripts/env-literals-allowlist.txt` with its reason; its pending section lists
+violations that predate the check, and only shrinks.
+
 ## Test runners: Jest for the app, Vitest for everything else
 
 Two runners, split by workspace type — no file ever runs under both (issue #228):
@@ -94,7 +109,9 @@ or user, and wait for a yes: any Docker-backed or database-backed run needs
 one. Never run `--all` or `--wide` unasked. It exits 0 when everything ran and
 passed, 1 when a step failed, 2 when every step passed but a cap skipped some
 related tests (your diff's own test files still ran; CI runs the rest), and 3
-when it refused to start. Exit 2 is a pass for your change. What each flag
+when it refused to start. Exit 2 means your diff's own test files passed, if it
+has any, and CI runs the related jest tests the cap skipped; a checkin-app
+change with no test file ran no jest test but the source scanners. What each flag
 runs, and how a changed file maps to tests: `docs/ops/per-library-testing.md`.
 
 ## Test classes

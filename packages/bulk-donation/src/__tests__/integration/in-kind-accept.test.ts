@@ -84,6 +84,7 @@ function receipt(totalCents = 2500): CompletedReceipt {
     currency: "USD",
     taxCents: 0,
     shippingCents: 0,
+    tipCents: 0, feeCents: 0,
     discountCents: 0,
     receiptTotalCents: totalCents,
     receiptDate: "2026-09-01",
@@ -725,7 +726,7 @@ describeDb("capital review", () => {
     expect((await queueFor(FINANCE))[0]).toMatchObject({ waitingOn: ["capital", "booking"] });
 
     const period = { items: [{ lineItemId: lineIds[1], depreciationYears: 7, budgetOwnerId: 1 }] };
-    await expect(inKindCapitalService.setPeriod("receipt", id, { items: [{ ...period.items[0], seededAssetNumbers: ["ITFA01", "ITFA02"] }] }, by(FINANCE))).rejects.toMatchObject({ status: 400 });
+    await expect(inKindCapitalService.setPeriod("receipt", id, { items: [{ ...period.items[0], seededAssetNumbers: ["ITFA001", "ITFA002"] }] }, by(FINANCE))).rejects.toMatchObject({ status: 400 });
     await inKindCapitalService.setPeriod("receipt", id, period, by(FINANCE));
     expect((await queueFor(FINANCE))[0]).toMatchObject({ state: "register", waitingOn: ["register", "booking"] });
     expect(registered).toEqual([]);

@@ -7,6 +7,7 @@ import { getToken } from "next-auth/jwt";
 import { cookies as requestCookies } from "next/headers";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import type { AdapterAccount, AdapterUser } from "next-auth/adapters";
+import type { AgeToCome } from "@/generated/prisma/client";
 import prisma from "@/lib/prisma";
 import { config, ORG_DOMAIN } from "@/lib/config";
 import { evaluateMint, type MintMode } from "@/lib/impersonation";
@@ -24,7 +25,7 @@ import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { createPersonInHousehold, deletePerson } from "@/lib/person/householdCommands";
 import { nameWrite } from "@/lib/person/name";
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
-import { systemActor } from "@/lib/auditActor";
+import { type AuditActor, systemActor } from "@/lib/auditActor";
 import { asksHouseholdQuestion } from "@/lib/household/joinQuestion";
 import { type DbClient, withTx } from "@/lib/db-client";
 
@@ -77,7 +78,8 @@ function idTokenEmail(idToken: string | undefined): string | null {
 
 // Every participant must belong to a household (Participant.householdId is
 // required), so new sign-ups get a single-person household they lead.
-// Pass a tx client to join the caller's transaction.
+// `audit` says who is adding the person and why, for the rows of any mail alias the
+// new email removes. Pass a tx client to join the caller's transaction.
 export async function createParticipantWithHousehold(data: {
     name?: string | null;
     email?: string | null;
@@ -87,9 +89,10 @@ export async function createParticipantWithHousehold(data: {
     ageStepPending?: boolean;
     dateOfBirth?: Date | null;
     isDeclaredAdult?: boolean;
-}, db: DbClient = prisma) {
+    ageToCome?: AgeToCome | null;
+}, audit: { actor: AuditActor; cause: string }, db: DbClient = prisma) {
     return withTx(db, async (tx) => {
-        if (data.email) await removeAliasesForSignInEmail(tx, data.email, systemActor("system:google-sign-in"), "first_sign_in");
+        if (data.email) await removeAliasesForSignInEmail(tx, data.email, audit.actor, audit.cause);
         const household = await tx.household.create({
             data: { name: data.name?.trim() || "Household" },
         });
@@ -114,7 +117,10 @@ const patchedAdapter = {
     // First Google sign-in also provisions the household (base createUser would
     // create only the Person). googleId rides along at runtime.
     createUser: async (user: Parameters<typeof createParticipantWithHousehold>[0]) =>
-        toAdapterUser(await createParticipantWithHousehold({ ...user, ageStepPending: true })),
+        toAdapterUser(await createParticipantWithHousehold(
+            { ...user, ageStepPending: true },
+            { actor: systemActor("system:google-sign-in"), cause: "first_sign_in" },
+        )),
 
     getUser: async (id: string) => {
         const dbId = toDbId(id);
@@ -444,8 +450,8 @@ export const authOptions: NextAuthOptions = {
                         programsLed: { select: { id: true } },
                         // One row on an unfinished program makes a Program Volunteer (Treehouse Volunteer input).
                         programVolunteers: { where: { program: { phase: { not: "FINISHED" } } }, select: { programId: true }, take: 1 },
-                        // One member with no age on file is enough for the lead's notice.
-                        household: { include: { orgMembership: true, householdMembers: { where: NO_AGE_ON_FILE, select: { id: true }, take: 1 } } },
+                        // Everyone with no age on file: the lead's notice, and the ages they must give.
+                        household: { include: { orgMembership: true, householdMembers: { where: NO_AGE_ON_FILE, select: { id: true, name: true, ageToCome: true }, orderBy: { id: "asc" } } } },
                         // Source of truth for the five authority claims (assignParticipantClaims).
                         roles: { select: { role: true } }
                     }
@@ -503,8 +509,8 @@ export const authOptions: NextAuthOptions = {
                         programsLed: { select: { id: true } },
                         // One row on an unfinished program makes a Program Volunteer (Treehouse Volunteer input).
                         programVolunteers: { where: { program: { phase: { not: "FINISHED" } } }, select: { programId: true }, take: 1 },
-                        // One member with no age on file is enough for the lead's notice.
-                        household: { include: { orgMembership: true, householdMembers: { where: NO_AGE_ON_FILE, select: { id: true }, take: 1 } } },
+                        // Everyone with no age on file: the lead's notice, and the ages they must give.
+                        household: { include: { orgMembership: true, householdMembers: { where: NO_AGE_ON_FILE, select: { id: true, name: true, ageToCome: true }, orderBy: { id: "asc" } } } },
                         // Source of truth for the five authority claims (assignParticipantClaims).
                         roles: { select: { role: true } }
                     }
@@ -538,6 +544,7 @@ export const authOptions: NextAuthOptions = {
                 session.user.householdJoinPending = token.householdJoinPending ?? false;
                 session.user.ageStepPending = token.ageStepPending ?? false;
                 session.user.householdAgeMissing = token.householdAgeMissing ?? false;
+                session.user.agesToCome = token.agesToCome ?? [];
                 for (const flag of ROLE_FLAGS) {
                     session.user[flag] = token[flag];
                 }

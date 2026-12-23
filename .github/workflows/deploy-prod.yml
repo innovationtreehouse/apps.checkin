@@ -44,6 +44,7 @@ permissions:
   # caller's grants. Without this line the run dies at startup_failure with
   # zero jobs.
   checks: write
+  actions: read     # the same ceiling, for ci.yml's `changes` job
 
 concurrency:
   group: checkin-deploy-prod
@@ -212,8 +213,7 @@ jobs:
             --build-arg NEXT_PUBLIC_RELEASE_TAG="${{ steps.vars.outputs.tag }}" \
             -f checkin-app/Dockerfile \
             -t "$IMAGE" -t "$IMAGE_TAGGED" .
-          docker push "$IMAGE"
-          docker push "$IMAGE_TAGGED"
+          ./scripts/ci-push-image.sh "$IMAGE" "$IMAGE_TAGGED"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
 
       - name: Run database migrations
@@ -256,34 +256,17 @@ jobs:
           # MIGRATE_SUBNETS / MIGRATE_SG (see env above). The service has no
           # networkConfiguration to copy, because the app runs on the cluster's
           # Managed Instances.
-          TASK_ARN=$(aws ecs run-task \
-            --cluster "$ECS_CLUSTER" \
-            --task-definition "$MIGRATE_ARN" \
-            --capacity-provider-strategy capacityProvider=FARGATE_SPOT,weight=1 \
-            --network-configuration "awsvpcConfiguration={subnets=[$MIGRATE_SUBNETS],securityGroups=[$MIGRATE_SG],assignPublicIp=ENABLED}" \
-            --overrides "file://$RUNNER_TEMP/migrate-overrides.json" \
-            --query 'tasks[0].taskArn' --output text)
-          echo "Migration task: $TASK_ARN"
+          ECS_SPOT=1 \
+          NETWORK_CONFIG="awsvpcConfiguration={subnets=[$MIGRATE_SUBNETS],securityGroups=[$MIGRATE_SG],assignPublicIp=ENABLED}" \
+            ./scripts/run-ecs-task.sh "$MIGRATE_ARN" "$RUNNER_TEMP/migrate-overrides.json" "Database migration"
 
-          aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
-
-          read -r EXIT_CODE STOP_REASON < <(aws ecs describe-tasks \
-            --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
-            --query 'tasks[0].[containers[0].exitCode, stoppedReason]' --output text)
-          echo "Migration exit code: $EXIT_CODE (stopped: $STOP_REASON)"
-
-          # Surface the container's own output either way — without this, a failure
-          # only shows the exit code here and the real Prisma error (P3009 etc.)
-          # hides in CloudWatch (mirrors deploy-dev.yml).
-          TASK_ID="${TASK_ARN##*/}"
-          echo "--- migrate container logs (/ecs/checkin-migrate-prod) ---"
-          ./scripts/dump-task-logs.sh /ecs/checkin-migrate-prod "ecs/checkin-migrate/$TASK_ID"
-          echo "--- end migrate container logs ---"
-
-          if [ "$EXIT_CODE" != "0" ]; then
-            echo "::error::Database migration failed (exit $EXIT_CODE) — see migrate container logs above"
-            exit 1
-          fi
+      # Credentials last one hour, and the build plus a 30-minute migration can use
+      # most of it. The rollout and the steps after it start with a fresh hour.
+      - name: Renew AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Deploy to ECS
         env:

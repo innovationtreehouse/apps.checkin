@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { day } from "../../lib/describeReceipt";
 import { describeReceipt } from "../../lib/duplicateGroup";
+
+describe("day", () => {
+  it("reads an evening moment as the zone's day, not the UTC day", () => {
+    expect(day(new Date("2026-12-23T01:30:00Z"), "America/Chicago")).toBe("22 Dec");
+  });
+});
 
 describe("describeReceipt", () => {
   it("groups thousands in the total", () => {

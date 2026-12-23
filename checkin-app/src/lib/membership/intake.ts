@@ -21,12 +21,11 @@ import { findOpenPersonAgreement } from "@/lib/membership/personAgreementTrigger
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
 import { addHouseholdLead, householdHasAdultLead, HouseholdLeadAgeUnknownError, HouseholdLeadLimitError, HouseholdLeadDeniedError, HouseholdLeadYouthError, MAX_HOUSEHOLD_LEADS } from "@/lib/household/leads";
 import { ADD_OWN_AGE_TO_APPLY, hasAdultLead, NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
-import { hasKnownAge } from "@/lib/programAge";
+import { ageBand, hasKnownAge, isYouthPerson } from "@/lib/programAge";
 import { upsertPrimaryContact, reconcileAndWarn, type EmergencyContactWarning } from "@/lib/emergencyContacts/service";
 import { normalizeAddressInput, pickAddress, type StructuredAddress } from "@/lib/address";
 import { INTAKE_PROFILES, missingRequiredFields } from "@/lib/intake/profiles";
-import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown, normalizeAdultDob, replacesUnder18Date, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
-import { isYouth } from "@/lib/time";
+import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown, normalizeAdultDob, over25Refusal } from "@/lib/person/adultDob";
 import { createPersonInHousehold } from "@/lib/person/householdCommands";
 import { nameWrite } from "@/lib/person/name";
 import type { TxClient } from "@/lib/db-client";
@@ -265,7 +264,7 @@ export async function startIntake(userId: number) {
             const existing = open.find((p) => p.kind === "INITIAL");
             if (existing) return { process: existing };
             if (open.length > 0) return { refuse: "renewal_open" };
-            if (hasKnownAge(user) && !(await householdHasAdultLead(tx, householdId, today))) return { refuse: "no_adult_lead" };
+            if (ageBand(user, today) !== "unknown" && !(await householdHasAdultLead(tx, householdId, today))) return { refuse: "no_adult_lead" };
 
             const process = await tx.orgMembershipProcess.create({
                 data: { orgMembershipId: membership.id, kind: "INITIAL", status: "INTAKE", membershipYear },
@@ -358,7 +357,7 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
     const differs = (submitted: string | null | undefined, stored: string | null | undefined) =>
         submitted !== undefined && (submitted || null) !== (stored || null);
     const isYouthSelfEdit = (personId: number | undefined, submitted: Pick<ParentInput, "name" | "dob" | "over25" | "allergies">) => {
-        if (personId !== userId || !isYouth(user.dateOfBirth, today)) return false;
+        if (personId !== userId || !isYouthPerson(user, today)) return false;
         const changed = !!submitted.over25
             || differs(submitted.name ?? undefined, user.name)
             || differs(submitted.dob, user.dateOfBirth?.toISOString().slice(0, 10))
@@ -474,9 +473,8 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
                     }
                     const spOnFile = user.household?.householdMembers.find((p) => p.id === sp.id);
                     const spDobOnFile = spOnFile?.dateOfBirth;
-                    if (replacesUnder18Date(sp.dob, sp.over25, spDobOnFile, today)) {
-                        throw new IntakeError("under_18_declared", UNDER_18_DECLARATION_REFUSAL, ["secondaryParent"]);
-                    }
+                    const declarationRefusal = over25Refusal(sp.dob, sp.over25, spOnFile, today);
+                    if (declarationRefusal) throw new IntakeError("under_18_declared", declarationRefusal, ["secondaryParent"]);
                     await tx.person.update({
                         where: { id: sp.id },
                         data: {

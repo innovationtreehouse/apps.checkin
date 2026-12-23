@@ -72,6 +72,8 @@ export type ProgramDetail = {
   // Whether the leader has saved the reminder schedule; reserving and opening wait for it.
   remindersSaved: boolean;
   viewerAdministers?: boolean;
+  // A volunteer's or administrator's background-check standing, for the viewers the registry grants it.
+  staffChecks?: { personId: number; bgCheckLapsed: boolean }[];
 };
 
 export type ParticipantOption = { id: number; name: string | null; email: string; leaderIneligibility?: string | null };

@@ -3,19 +3,21 @@
 import { Anchor, Card, Divider, Stack, Text, Title } from '@mantine/core';
 import { formatDateOnly } from '@/lib/time';
 import { formatCents } from '@checkin/money';
+import { GiveUpPlace } from './GiveUpPlace';
 import type { ProgramDetail } from './useProgramEnrollment';
 
 /** The program's dates, enrollment state, eligibility, the household's enrollments and prices. */
-export default function ProgramDetailsCard({ program, ageRange, enrolledCount, isFull, myEnrolled, seesPayment, isClosed, hasEnded, onPayNow }: {
+export default function ProgramDetailsCard({ program, ageRange, enrolledCount, isFull, myEnrolled, seesPayment, isClosed, hasEnded, onPayNow, onChanged }: {
   program: ProgramDetail;
   ageRange: string | null;
   enrolledCount: number;
   isFull: boolean;
-  myEnrolled: { name: string; unpaid: boolean; reserved: boolean }[];
+  myEnrolled: { personId: number; name: string; canGiveUp: boolean; unpaid: boolean; reserved: boolean }[];
   seesPayment: boolean;
   isClosed: boolean;
   hasEnded: boolean;
   onPayNow: () => void;
+  onChanged: () => Promise<void>;
 }) {
   // Nobody outside a membership can enroll in a members-only program, whatever price is stored.
   const nonOrgMemberPriceCents = program.orgMemberOnly ? null : program.nonOrgMemberPriceCents;
@@ -52,13 +54,14 @@ export default function ProgramDetailsCard({ program, ageRange, enrolledCount, i
           <>
             <Divider />
             <Text><strong>Already enrolled from your household:</strong></Text>
-            {myEnrolled.map((m, i) => (
-              <Text key={i} size="sm" c={m.unpaid || m.reserved ? 'yellow' : 'green'} ml="sm">
+            {myEnrolled.map((m) => (
+              <Text key={m.personId} component="div" size="sm" c={m.unpaid || m.reserved ? 'yellow' : 'green'} ml="sm">
                 {m.name} — {m.reserved ? 'Reserved, not yet confirmed' : m.unpaid ? 'Enrolled, not paid yet' : 'Enrolled'}
                 {m.unpaid && (hasEnded
                   ? <>. This program has ended; ask the board about payment.</>
                   : <>{' '}<Anchor component="button" size="sm" onClick={onPayNow}>Pay now</Anchor></>
                 )}
+                {m.canGiveUp && <>{' '}<GiveUpPlace programId={program.id} personId={m.personId} name={m.name} onChanged={onChanged} /></>}
               </Text>
             ))}
           </>

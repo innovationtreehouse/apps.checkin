@@ -82,12 +82,12 @@ Shopify call.
 | QBO-01 | Requests at `minorversion=75` are served at 75. | `packages/quickbooks/src/client.ts` `MINOR_VERSION` | manual: quarterly, Intuit's minor-version page |
 | QBO-02 | Development keys cannot open a production company. | `packages/quickbooks/src/guard.ts` `assertQboClientId` | unchecked: Intuit's docs; the guard's other two layers stand without it |
 | QBO-03 | A create replayed with the same `requestid` inside the dedup window returns the first entity. | `packages/quickbooks/src/write.ts` | `writes.qbo-live.ts` |
-| QBO-04 | A 50-character `requestid` is accepted. | `packages/quickbooks/src/client.ts` `qbKey` | `writes.qbo-live.ts` |
+| QBO-04 | A `requestid` of up to 50 characters as sent (URL-encoded, so `:` and `/` count 3 each) is accepted, with 0, 1 or 2 colons. Hypothesis, from one run: QBO limits the encoded value; 48 raw with one `:` (50 sent) was accepted and 48 raw with two `:` (52 sent) refused with fault 6000. The probe walks each colon count down from 50 sent and reports the longest accepted, raw and sent; it cannot send past the cap, so a higher limit reads as 50. | `packages/quickbooks/src/client.ts` `qbKey`, `MAX_KEY_SENT` | `writes.qbo-live.ts` |
 | QBO-05 | `PrivateNote` keeps the `[checkin:<key>]` marker verbatim. | `packages/quickbooks/src/client.ts` `appKeyOf` | `writes.qbo-live.ts` |
 | QBO-06 | `Preferences` reads as one row, and `BookCloseDate` reads as the closing date once the books are closed. | `packages/quickbooks/src/client.ts` `bookCloseDate` | `sandbox.qbo-live.ts` |
 | QBO-07 | A create dated in a closed period, closed with "Required password", fails with fault 6210. | `packages/quickbooks/src/write.ts` `CLOSED_PERIOD_FAULT` | `sandbox.qbo-live.ts` |
 | QBO-08 | `MetaData.CreateTime` can be filtered and ordered on `Deposit`, `Purchase`, `Bill` and `JournalEntry`, oldest first. | `packages/quickbooks/src/client.ts` `createdSince` | `sandbox.qbo-live.ts` |
-| QBO-09 | A query returns 100 rows unless `MAXRESULTS` says otherwise, and at most 1,000. | `packages/quickbooks/src/client.ts` `PAGE_SIZE`, id lookup | manual: `sandbox-checks.ts` checks the 100 default by hand once the sandbox holds more than 100 Deposits (on 2026-12-19 it held 9, so the default was not exercised); the 1,000 ceiling is unchecked |
+| QBO-09 | A query returns 100 rows unless `MAXRESULTS` says otherwise, and at most 1,000. | `packages/quickbooks/src/client.ts` `PAGE_SIZE`, id lookup | `sandbox.qbo-live.ts` |
 | QBO-10 | The writer's bodies are accepted for each writable entity: non-Check `Purchase`, `Bill`, `Deposit`, `Vendor`, and a balanced in-kind `JournalEntry`. | `packages/quickbooks/src/write.ts`, `findOrCreateInKindJournal` | `writes.qbo-live.ts` |
 | QBO-11 | A vendor name a Customer already holds is refused, so `createVendor` adds " (Vendor)". | `packages/quickbooks/src/write.ts` `createVendor` | `writes.qbo-live.ts` |
 | QBO-12 | `FullyQualifiedName` finds a nested class or account as `Parent:Child`. | `packages/quickbooks/src/client.ts` `classNamed`, `accountNamed` | `sandbox.qbo-live.ts` |
@@ -97,6 +97,8 @@ Shopify call.
 | QBO-16 | The sandbox company stays alive and keeps its sample data. | the checks themselves | covered: "could not run" |
 | QBO-17 | QuickBooks may shift an entry's date by a day or two. | `packages/quickbooks/src/match.ts` (date grace) | unchecked: no way to provoke it |
 | QBO-18 | With the books never closed, `BookCloseDate` is absent. | `packages/quickbooks/src/client.ts` `bookCloseDate` | unchecked: the sandbox books are closed, and a closed sandbox never reads `BookCloseDate` as absent again |
+| QBO-19 | The sandbox keeps the records the checks set up until Intuit resets it, and a reset removes the Customer `TEST-Vendorcheck Customer` with them. | the checks themselves | `reset.qbo-live.ts` |
+| QBO-20 | An `Account` query can filter on `Id` and `Active` together, and returns the type the whole list gives. | `packages/quickbooks/src/client.ts` `accountById` | `sandbox.qbo-live.ts` |
 
 **Evidence by hand.** On 2026-12-19 the owner ran `sandbox-checks.ts` against
 the sandbox, whose books were already closed at 2026-09-30 with a password.
@@ -104,7 +106,9 @@ QBO-06 passed (`Preferences` read as one row, `BookCloseDate` read as the date),
 QBO-07 passed (a create dated 2026-09-30 was refused with 6210), and QBO-08
 passed (created-since on `Deposit`, `Purchase`, `Bill` and `JournalEntry`,
 oldest first). QBO-09's default page size was not exercised: the sandbox held
-9 Deposits.
+9 Deposits. `sandbox-setup` tops the sandbox up to 101 Deposits, and the
+weekly QBO-09 check reads them with no `MAXRESULTS` and expects 100. The
+1,000-row ceiling is not checked live.
 
 QBO-12's checks look up the first nested Class and the first nested account the
 sandbox lists. With none, the check reports "no sample".
@@ -135,9 +139,13 @@ assumptions get rows then.
 | GMAIL-11 | Gmail keeps about a week of history. | `packages/receipt/src/services/mailIntake.ts` (sweep fallback) | unchecked: Google's docs |
 
 **No sample.** GMAIL-02, 09 and 10 need a real inbound message, and read the
-newest one that arrived in the last seven days. The dev mailbox keeps its mail,
-but a quiet week leaves nothing that new to read. Then the check reports "no
-sample" rather than pass or fail; three runs in a row with no sample open an
+newest one that arrived in the last seven days from a sender outside
+`google.com`: Google's own notices to the mailbox are delivered inside Google
+and carry no `Authentication-Results`. The dev mailbox keeps its mail, but a
+quiet week leaves nothing that new to read. GMAIL-05 also needs a sample: Gmail
+refuses only a start id older than the history it keeps, so a mailbox with no
+mail older than 30 days may still accept id 1. With no sample the check reports
+"no sample" rather than pass or fail; three runs in a row with no sample open an
 issue for that ID, since three weeks with no mail most likely means delivery to
 the dev mailbox broke.
 
@@ -252,19 +260,41 @@ is itself tested in CI.
 
 | Vendor | 1. Never production | 2. Two keys | 3. Shape |
 |---|---|---|---|
-| Shopify | the production domain, a code constant, is refused | `SHOPIFY_STORE_DOMAIN` (pinned in the workflow) equals the `SHOPIFY_LIVE_ALLOWED_DOMAIN` variable | `*.myshopify.com` |
+| Shopify | the production domain, a code constant, is refused | `SHOPIFY_STORE_DOMAIN` equals the `SHOPIFY_LIVE_ALLOWED_DOMAIN` variable; the `shopify` job sets the domain from that variable, so the check bites where the domain comes from the deployed dev app (dev setup, dev rebuild) | `*.myshopify.com` |
 | QuickBooks | `assertQboTarget` with `CHECKIN_ENV=dev`: only the sandbox API host | the realm the refresher answers equals the `QBO_SANDBOX_REALM_ALLOWED` variable | `assertQboClientId`: the token is from development keys; `assertPayloadMarked` on every write |
-| Gmail | the mailbox is not the `RECEIPT_PROD_MAILBOX_ADDRESS` variable | the mailbox the refresher answers equals the `GMAIL_LIVE_ALLOWED_MAILBOX` variable, which equals the one the workflow pins | tokeninfo shows exactly `gmail.readonly`, so even a wrong mailbox cannot be changed |
+| Gmail | the mailbox is not the `RECEIPT_PROD_MAILBOX_ADDRESS` variable | the mailbox the refresher answers equals the `GMAIL_LIVE_ALLOWED_MAILBOX` variable, which must be set | tokeninfo shows exactly `gmail.readonly`, so even a wrong mailbox cannot be changed |
 | Workspace | the group is neither the members-list nor the newsletter address (variables) | the group equals one entry of the `GWS_LIVE_ALLOWED_GROUPS` variable, a comma-separated list of addresses compared whole and case-insensitively | the group's local part starts with `citest-` |
 
-Collapsing any vendor's guards into one setting is the change to refuse: one
-mistaken value would point a check at a live account.
+Each target is a repo variable, so a mistaken variable is what the guards stop.
+In the `shopify` job the store domain is set from `SHOPIFY_LIVE_ALLOWED_DOMAIN`,
+so the two-key check there compares that variable with itself; only the
+production-domain constant and the `*.myshopify.com` shape can refuse a mistaken
+value. The
+other vendors' second key is what their refresher answers, which no variable
+sets.
 
 **QuickBooks sandbox state.** The sandbox books are closed, with "Required
 password", at whatever date they show (2026-09-30 when the checks were built);
 no person closes them for the checks. The sandbox holds one Customer named
-`TEST-Vendorcheck Customer` for QBO-11. On the sandbox `createVendor` adds
-`TEST-` before it looks, so a sample customer's name would match nothing.
+`TEST-Vendorcheck Customer` for QBO-11, and at least 101 Deposits for QBO-09.
+On the sandbox `createVendor` adds `TEST-` before it looks, so a sample
+customer's name would match nothing.
+
+**Sandbox reset.** Intuit can reset the sandbox at any time, which removes the
+Customer, the Deposits and the closed books. The Customer is the sign of a
+reset: every run's QBO-19 test looks it up, and when it is missing that test
+fails with "QuickBooks sandbox was reset" and every other QuickBooks test is
+skipped, so the run opens the one QBO-19 issue rather than one per check, and
+the skipped checks open no "No sample" issue while QBO-19 fails. To recover,
+run `npm run sandbox-setup -w @checkin/quickbooks`, or on dev the **Run a dev
+setup script** workflow's `sandbox-setup`. It recreates the Customer, tops the
+Deposits up to 101 (marked `TEST-Vendorcheck`, keyed under the `vendorcheck`
+lane), and, while the books are open, reports the one step left for a person:
+close the books in QuickBooks with "Required password" at a date before today.
+The closing password is a QuickBooks setting the setup cannot make. If the
+token is for another company (a new sandbox), the guard step refuses the run,
+the run opens "could not run", and the log says to re-consent the dev
+refresher, set `QBO_SANDBOX_REALM_ALLOWED`, and run `sandbox-setup`.
 
 Every weekly run checks the closed path (it reads `BookCloseDate`, expects a
 date before today, QBO-06, and expects a create dated on that date to fail with
@@ -291,21 +321,20 @@ before the role trusts it.
 | What | Kind | Who sets it |
 |---|---|---|
 | `SHOPIFY_LIVE_CLIENT_ID`, `SHOPIFY_LIVE_CLIENT_SECRET` | secret | repo admin |
-| `SHOPIFY_LIVE_ALLOWED_DOMAIN`, `SHOPIFY_LIVE_ENABLED` | variable | repo admin |
+| `SHOPIFY_LIVE_ALLOWED_DOMAIN` (the dev store's domain, which the `shopify` job targets), `SHOPIFY_LIVE_ENABLED` | variable | repo admin |
 | `SHOPIFY_LIVE_STOREFRONT_PASSWORD` | secret | repo admin |
 | `write_orders` on the dev store app; Bogus gateway on | store setting | dev-store admin |
 | `checkin-ci-vendor-live-dev` role | infra | infra repo, applied by the infra operator |
 | `vendor-live` environment, limited to `main` | repo setting | repo admin |
 | `QBO_LIVE_ENABLED`, `QBO_SANDBOX_REALM_ALLOWED`, `QBO_DEV_CLIENT_ID`, `QBO_LIVE_REFRESHER_FN` | variable | repo admin, values from the dev task definition |
-| Sandbox books closed, with "Required password", at a date before today | QuickBooks setting | Finance or the owner, once (done: 2026-09-30) |
-| Customer `TEST-Vendorcheck Customer` | QuickBooks record | the owner, once (done) |
-| `GMAIL_LIVE_ENABLED`, `GMAIL_LIVE_ALLOWED_MAILBOX`, `RECEIPT_PROD_MAILBOX_ADDRESS`, `GMAIL_LIVE_REFRESHER_FN` | variable | repo admin |
+| Sandbox books closed, with "Required password", at a date before today | QuickBooks setting | Finance or the owner, once and after each sandbox reset (done: 2026-09-30) |
+| Customer `TEST-Vendorcheck Customer`, and at least 101 Deposits | QuickBooks records | `sandbox-setup`, once and after each sandbox reset |
+| `GMAIL_LIVE_ENABLED`, `GMAIL_LIVE_ALLOWED_MAILBOX` (the dev receipt mailbox), `RECEIPT_PROD_MAILBOX_ADDRESS`, `GMAIL_LIVE_REFRESHER_FN` | variable | repo admin |
 | `GWS_LIVE_ENABLED`, `GWS_LIVE_ALLOWED_GROUPS`, the two list addresses, `GWS_LIVE_REFRESHER_FN` | variable | repo admin, after group sync merges |
 | `citest-sync-1`, `citest-sync-2` groups | Workspace | a Workspace admin, once |
 
-Mailbox and group addresses are variables, never code constants, apart from
-the dev mailbox the `gmail` job pins as its second key; no production address
-is committed.
+Every target (store domain, realm, client id, mailbox and group address) is a
+repo variable; the workflow names variables only, and no address is committed.
 
 A run costs about 15 runner-minutes, free because the repository is public; one
 Bogus-gateway checkout on the free dev store; about 100 QuickBooks sandbox calls;
@@ -330,15 +359,25 @@ way the nightly browser-test job does.
   suite's. When the suite reported but the checkout ran no test (its guard or
   password check refused, Chromium failed to install, or a bot challenge skipped
   it), the script opens or updates `Vendor checks could not run: shopify-checkout`,
-  closed by the next run in which the checkout reports. Such a run counts
-  toward No sample for none of the checkout's IDs.
+  closed by the next run in which the checkout reports. That run opens no No
+  sample issue for the checkout's IDs, but its report carries none of them, so
+  the next two runs read it as a run with no sample for each.
 - **No sample.** The script reads the previous two runs' reports (artifacts are
   kept 90 days); an ID with "no sample" in all three opens its issue with that
   reason.
+- **Manual checks.** The first scheduled run of each quarter opens
+  `Manual vendor checks due <YYYY>-Q<n>` (label `vendor-assumption`), listing
+  every row whose Check is `manual:`, read from this register. A quarter whose
+  issue exists, open or closed, gets no second one. Close it once each row is
+  checked and its result recorded here.
 - **Public text only.** The repository is public, so an issue body carries the
   ID, the assumption's one sentence, the test title, the run link and the
   commit; never a vendor's response body, since a QuickBooks fault or a Gmail
   message could carry names.
+- **Errors.** The script reads every page of open issues. A `gh` call that
+  fails for one issue does not stop the others; the run ends red, naming each
+  action that failed. An earlier report that exists but fails to download
+  leaves No sample unjudged for that vendor, and the run ends red saying so.
 
 Only scheduled runs file issues; a `workflow_dispatch` run reports in its own
 log, so checking a branch by hand never closes an issue `main` still fails.

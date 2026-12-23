@@ -17,8 +17,11 @@ describe("resolve body", () => {
     ["match without depositId", json({ action: "match" }), "depositId is required"],
     ["match with a blank depositId", json({ action: "match", depositId: "  " }), "depositId is required"],
     ["match with a non-string reason", json({ action: "match", depositId: "D1", reason: 5 }), "reason must be a string"],
-    ["dismiss without reason", json({ action: "dismiss" }), "reason is required"],
-    ["dismiss with a blank reason", json({ action: "dismiss", reason: " " }), "reason is required"],
+    ["dismiss without a basis", json({ action: "dismiss", reason: "r" }), "basis must be booked_by_hand or not_to_book"],
+    ["dismiss with an unknown basis", json({ action: "dismiss", basis: "other", reason: "r" }), "basis must be booked_by_hand or not_to_book"],
+    ["dismiss without reason", json({ action: "dismiss", basis: "not_to_book" }), "reason is required"],
+    ["dismiss with a blank reason", json({ action: "dismiss", basis: "not_to_book", reason: " " }), "reason is required"],
+    ["dismiss with a non-boolean confirmation", json({ action: "dismiss", basis: "not_to_book", reason: "r", checkedQuickBooks: "yes" }), "checkedQuickBooks must be true or false"],
   ])("is a 400 for %s", async (_, req, message) => {
     await expect(call(req)).rejects.toMatchObject({ status: 400, message });
   });

@@ -7,7 +7,7 @@ import { renderWithProviders, resetRtl, router, setPathname, setSearchParams } f
 import InventoryLogPage, { applySource, parseDelta } from "@checkin/local-inventory/pages/inventoryLog";
 
 const FAILED_STEP_NOTE =
-  "These steps failed. Each one is on the Problems list in System Status, where a sysadmin will retry or fix it.";
+  "These steps failed. Each one goes to the Problems list in System Status, where a sysadmin will retry, fix or dismiss it.";
 const loaded: string[] = [];
 let data: Record<string, unknown> = {};
 let canSeeReceiving = true;

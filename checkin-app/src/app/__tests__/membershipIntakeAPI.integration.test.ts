@@ -65,7 +65,7 @@ describe('Membership Intake API', () => {
         restoreBoardSettings = await setMembershipYearBoundary();
 
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: 'Lead Parent', household: { create: { name: 'Intake Flow HH' } } },
+            data: { email: `lead-${TAG}@example.com`, name: 'Lead Parent', isHouseholdLead: true, household: { create: { name: 'Intake Flow HH' } } },
         });
         leadId = lead.id;
         leadHouseholdId = lead.householdId!;
@@ -80,11 +80,11 @@ describe('Membership Intake API', () => {
             data: {
                 email: `active-${TAG}@example.com`,
                 name: 'Active Lead',
+                isHouseholdLead: true,
                 household: { create: { name: 'Active Flow HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
             },
         });
         activeLeadId = activeLead.id;
-        await prisma.person.update({ where: { id: activeLeadId }, data: { isHouseholdLead: true } });
     });
 
     afterAll(async () => {
@@ -192,9 +192,8 @@ describe('Membership Intake API', () => {
 
     it('intake start writes a CREATE audit and submit an EDIT audit, both bound to the lead', async () => {
         const lead = await fixtureClient.person.create({
-            data: { email: `audit-lead-${TAG}@example.com`, name: 'Audit Lead', isDeclaredAdult: true, household: { create: { name: 'Audit Intake HH' } } },
+            data: { email: `audit-lead-${TAG}@example.com`, name: 'Audit Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: 'Audit Intake HH' } } },
         });
-        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         asUser(lead.id);
 
         const startRes = await POST(req() as never);
@@ -227,6 +226,7 @@ describe('Membership Intake API', () => {
         const owner = await fixtureClient.person.create({
             data: {
                 email: `renew-lead-${TAG}@example.com`, name: 'Renew Lead',
+                isHouseholdLead: true,
                 household: { create: { name: 'Renew HH', orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } },
             },
         });

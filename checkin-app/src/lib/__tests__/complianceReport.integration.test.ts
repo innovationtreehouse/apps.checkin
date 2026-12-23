@@ -17,6 +17,7 @@ import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 const TAG = 'compliance-report-lib-test';
 const TODAY = new Date('2026-11-30T00:00:00.000Z');
@@ -26,10 +27,12 @@ const STALE_CHECK = new Date('2021-01-01T00:00:00.000Z');
 const FRESH_CHECK = new Date('2026-11-01T00:00:00.000Z');
 const CLEARED_AT = new Date('2026-07-15T12:00:00.000Z');
 
+/** A household with no membership gets a lead of its own; the people of one with a membership name theirs. */
 async function makeHousehold(slug: string, status?: 'ACTIVE' | 'REVOKED' | 'NONE') {
+    if (!status) return { householdId: await householdWithLead(fixtureClient, { name: `${TAG} ${slug}` }), membershipId: null };
     const household = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
-    const membership = status ? await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status } }) : null;
-    return { householdId: household.id, membershipId: membership?.id ?? null };
+    const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: household.id, status } });
+    return { householdId: household.id, membershipId: membership.id };
 }
 
 async function makePerson(slug: string, householdId: number, data: { lead?: boolean; dateOfBirth?: Date | null; lastBackgroundCheck?: Date | null } = {}) {
@@ -39,11 +42,11 @@ async function makePerson(slug: string, householdId: number, data: { lead?: bool
             name: `${slug} person`,
             phone: '5551234567',
             householdId,
+            isHouseholdLead: data.lead ?? false,
             dateOfBirth: data.dateOfBirth === undefined ? ADULT_DOB : data.dateOfBirth,
             lastBackgroundCheck: data.lastBackgroundCheck ?? null,
         },
     });
-    if (data.lead) await prisma.person.update({ where: { id: person.id }, data: { isHouseholdLead: true } });
     return person.id;
 }
 

@@ -31,6 +31,7 @@ import { runMail } from "../helpers/mailRun";
 import { toRaw } from "../helpers/mime";
 import type { ReceiptLimits } from "../../lib/limits";
 import { intakeMailedReceipt, receiptService } from "../../services/receiptService";
+import { receiptRepo } from "../../repositories/receipt";
 import { actAs, ALICE, BOB, clearAll, configure, FINANCE, manualDetails, okOcr, retryRead, stateOf, storedBytes, storeFile, TEST_ORG_ID, textFile, uploadRead } from "../helpers/setup";
 
 const GOOGLE_PASS = "mx.google.com; dkim=pass header.i=@example.org; spf=pass; dmarc=pass (p=NONE sp=NONE) header.from=example.org";
@@ -387,6 +388,38 @@ describeDb("mail intake", () => {
     expect(await stateOf(pdfId as string)).not.toBe("duplicate_flagged");
   });
 
+  it("keeps a body whose total changes after it was matched, before its discard is written", async () => {
+    failingOcr("application/pdf");
+    send("m1", { parts: [{ mimeType: "text/plain", body: { data: b64(textReceipt("Order total 5.00")) } }, attachment("a", pdf("a"))] });
+    await runMail();
+    const [[pdfId], [bodyId]] = await messageReceipts();
+    actAs(ALICE);
+    await receiptService.edit(pdfId as string, "submitter", { retailer: "OCR Hardware", receiptDate: new Date().toISOString().slice(0, 10), receiptTotal: 5 });
+    const find = receiptRepo.find.bind(receiptRepo);
+    const list = receiptRepo.list.bind(receiptRepo);
+    let lastRead: string | undefined;
+    let edited = false;
+    // The body copy check reads the body, then lists its siblings: edit the body in between.
+    vi.spyOn(receiptRepo, "find").mockImplementation(async (id, orgId, tx) => {
+      lastRead = tx ? undefined : id;
+      return find(id, orgId, tx);
+    });
+    vi.spyOn(receiptRepo, "list").mockImplementation(async (where, paging) => {
+      const rows = await list(where, paging);
+      const ids = where.id && typeof where.id === "object" && "in" in where.id ? where.id.in : undefined;
+      if (!edited && lastRead === bodyId && Array.isArray(ids) && ids.includes(pdfId as string)) {
+        edited = true;
+        await db.receiptDetail.update({ where: { id: bodyId as string }, data: { receiptTotalCents: 600 } });
+      }
+      return rows;
+    });
+    await receiptService.resubmit(pdfId as string, "submitter");
+    vi.restoreAllMocks();
+    expect(edited).toBe(true);
+    expect(await stateOf(bodyId as string)).not.toBe("discarded");
+    expect(await db.receiptAuditLog.count({ where: { receiptId: bodyId as string, action: "body_copy_discarded" } })).toBe(0);
+  });
+
   it("decides a body once Keep this one rejects its attachment, whose reading failed, as a copy", async () => {
     failingOcr("application/pdf");
     send("m1", { parts: [{ mimeType: "text/plain", body: { data: b64(textReceipt("Order total 5.00")) } }, attachment("a", pdf("a"))] });
@@ -705,8 +738,8 @@ describeDb("mail intake call deadlines", () => {
     expect(await runMail()).toMatchObject({ status: "ok", messages: 2, receipts: 2, unread: 0, replied: 2 });
     expect(sent).toEqual(["alice@example.org", "alice@example.org"]);
     expect(await mailRunState()).toMatchObject({ running: false, lastRun: { status: "ok", drain: { read: 0, failed: 1, waiting: 1 } } });
-    const states = await db.receiptDetail.findMany({ select: { id: true, state: true }, orderBy: [{ ocrQueuedAt: "asc" }, { id: "asc" }] });
-    expect(states.map((r) => r.state)).toEqual(["auto_upload", "ocr_queued"]);
+    const states = await db.receiptDetail.findMany({ select: { id: true, stage: true }, orderBy: [{ ocrQueuedAt: "asc" }, { id: "asc" }] });
+    expect(states.map((r) => r.stage)).toEqual(["auto_upload", "ocr_queued"]);
     await sweepInterruptedOcr(new Date(Date.now() + OCR_INTERRUPTED_AFTER_MS + 1));
     expect(await stateOf(states[0].id)).toBe("ocr_failed");
   });

@@ -6,7 +6,7 @@ import { withFacilityLock } from "@/lib/facilityLock";
 import { KEYHOLDER_IN_BUILDING, LIVE_VISIT, actsAsKeyholder } from "@/lib/visit/filters";
 import { LATE_CLOSE_SKEW_MS, MAX_VISIT_MS } from "@/lib/visitTimes";
 import { MIN_SUPERVISING_ADULTS, supervisingAdultCount, supervisingAdultVisits, uncoveredYouthAroundDeparture, uncoveredYouthVisitIds } from "@/lib/supervision";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { auditKioskLeave, closeVia, recordClose } from "@/lib/attendance/close";
 import { specTrace } from "@/lib/specTrace";
@@ -145,7 +145,7 @@ export async function processCheckin(
     // household covers owes no two-deep. Only asked for youth, so an ordinary
     // adult check-in still costs no extra query.
     const isYouthArrival = !participant.isDeclaredAdult
-        && isYouth(participant.dateOfBirth, today, { unknownIs: "youth" });
+        && isYouthPerson(participant, today, { unknownIs: "youth" });
     const supervisionShort = isYouthArrival
         && (await uncoveredYouthVisitIds(tx, today)).includes(newVisit.id)
         && supervisingAdultCount(await supervisingAdultVisits(tx, today)) < MIN_SUPERVISING_ADULTS;

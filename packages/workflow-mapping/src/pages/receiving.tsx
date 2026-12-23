@@ -162,6 +162,75 @@ export default function ReceivingPage() {
             </Table.Tbody>
           </Table>
         )}
+      <NonInventoryVendors />
+    </>
+  );
+}
+
+interface VendorRow {
+  id: number;
+  vendorName?: string | null;
+  addedByName?: string | null;
+  createdAt: string;
+}
+
+/** The vendors whose receipts skip part mapping as non-inventory; managers may remove one. */
+function NonInventoryVendors() {
+  const vendors = useLoad<VendorRow[]>("/non-inventory-vendors");
+  const canManage = useCanManage();
+  const [removing, setRemoving] = useState<number | null>(null);
+
+  async function remove(v: VendorRow) {
+    setRemoving(v.id);
+    try {
+      await api(`/non-inventory-vendors/${v.id}`, { method: "DELETE" });
+      showSuccess(`${v.vendorName ?? "Vendor"} removed; its next receipts come to part mapping again`);
+    } catch (err) {
+      showError(errorMessage(err), { title: "Couldn't remove the vendor" });
+    } finally {
+      setRemoving(null);
+      vendors.reload();
+    }
+  }
+
+  return (
+    <>
+      <Title order={4} mt="xl" mb="xs">Non-inventory vendors</Title>
+      <Text size="sm" c="dimmed" mb="md">
+        Receipts from these vendors skip part mapping: every line is marked non-inventory and the receipt goes straight to finance.
+        List a vendor from one of its receipts.
+      </Text>
+      {vendors.error && <Alert color="red" mb="md" title="Couldn't load the vendors">{vendors.error}</Alert>}
+      {vendors.data === null ? <Text c="dimmed">Loading…</Text>
+        : vendors.data.length === 0 ? <Text c="dimmed">No vendors listed.</Text>
+        : (
+          <Table striped withTableBorder>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Vendor</Table.Th>
+                <Table.Th>Added by</Table.Th>
+                <Table.Th>Added</Table.Th>
+                {canManage && <Table.Th>Actions</Table.Th>}
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {vendors.data.map((v) => (
+                <Table.Tr key={v.id}>
+                  <Table.Td>{v.vendorName ?? "—"}</Table.Td>
+                  <Table.Td>{v.addedByName ?? "—"}</Table.Td>
+                  <Table.Td>{new Date(v.createdAt).toLocaleDateString()}</Table.Td>
+                  {canManage && (
+                    <Table.Td>
+                      <Button size="xs" variant="subtle" color="red" loading={removing === v.id} onClick={() => void remove(v)}>
+                        Remove
+                      </Button>
+                    </Table.Td>
+                  )}
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
     </>
   );
 }

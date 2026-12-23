@@ -1,7 +1,7 @@
 import { config, ORG_DOMAIN } from "@/lib/config";
 
 /**
- * The read-only dev data check (docs/in-design/DEV_RESET.md, "How it is proven gone"). It counts the
+ * The read-only dev data check (docs/ops/dev-instance.md, "The dev-data check"). It counts the
  * people and households on dev that are neither seeded personas nor org accounts, and every row that
  * links to them. The report holds table names and counts only, never a name, email or id.
  */
@@ -29,6 +29,7 @@ interface ForeignKeyRow {
 
 export interface DevDataReport {
     people: { total: number; seeded: number; orgAccounts: number; notSeeded: number };
+    /** `notSeeded` leaves out a household with nobody in it and no row pointing at it. */
     households: { total: number; notSeeded: number };
     /** Rows pointing straight at an unseeded person or household, per foreign-key column. */
     linkedRows: { table: string; column: string; rows: number }[];
@@ -150,6 +151,7 @@ export async function runDevDataCheck(
             [PERSON]: [...result.people],
             [HOUSEHOLD]: [...result.households],
         };
+        const householdsInUse = new Set(people.map((p) => p.householdId));
         const linkedRows: DevDataReport["linkedRows"] = [];
         const linkedRecords = new Map<string, Set<string>>();
 
@@ -163,6 +165,14 @@ export async function runDevDataCheck(
             )) as { n: number }[];
             if (n === 0) continue;
             linkedRows.push({ table: bare(fk.tbl), column: fk.col, rows: n });
+
+            if (fk.ref === HOUSEHOLD) {
+                const linked = (await tx.$queryRawUnsafe(
+                    `SELECT DISTINCT "${fk.col}"::text AS id FROM ${fk.tbl} WHERE ${where}`,
+                    ids,
+                )) as { id: string }[];
+                for (const { id } of linked) householdsInUse.add(Number(id));
+            }
 
             for (const next of foreignKeys) {
                 if (next.tbl !== fk.tbl || next.ref === PERSON || next.ref === HOUSEHOLD) continue;
@@ -183,7 +193,10 @@ export async function runDevDataCheck(
                 orgAccounts: result.orgAccounts,
                 notSeeded: result.people.size,
             },
-            households: { total: householdRows.length, notSeeded: result.households.size },
+            households: {
+                total: householdRows.length,
+                notSeeded: [...result.households].filter((id) => householdsInUse.has(id)).length,
+            },
             linkedRows,
             linkedRecords: Object.fromEntries([...linkedRecords].map(([table, ids]) => [table, ids.size])),
         };

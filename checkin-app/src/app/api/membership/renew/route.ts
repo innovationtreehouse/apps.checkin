@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { ServiceError } from "@checkin/component-kit";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { beginRenewalForUser, RenewalError } from "@/lib/membership/renewal";
 import { openRenewalForUser } from "@/lib/membership/leadRenewal";
@@ -31,6 +31,7 @@ export const POST = withAuth({}, async (req, auth) => {
             return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
         }
         logger.error("Renewal begin error:", error);
+        await logBackendError(error, "POST /api/membership/renew");
         return apiError("Internal Server Error", 500);
     }
 });

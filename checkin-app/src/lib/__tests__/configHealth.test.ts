@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
-import { emailAddressChecks, emailFromCheck, getConfigHealth, openConfigIssues, REQUIRED_EMAIL_SELECT, type ConfigCheck } from "@/lib/configHealth";
+import { emailAddressChecks, emailFromCheck, getConfigHealth, openConfigIssues, REQUIRED_EMAIL_SELECT } from "@/lib/configHealth";
+import type { ConfigCheck } from "@/lib/healthCheck";
 
 // config.ts reads process.env live through getters, so these tests just set/clear
 // env vars — no module mocking needed. CHECKIN_ENV is the single fuse for the

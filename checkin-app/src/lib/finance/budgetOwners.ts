@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
-import { isYouth } from "@/lib/time";
+import { type AgeFacts, isYouthPerson } from "@/lib/programAge";
 import type { TxClient } from "@/lib/db-client";
 import { badRequest, forbidden, notFound, ApiResponseError } from "@/security/handler";
 import { personActor } from "@/lib/auditActor";
@@ -10,7 +10,7 @@ import { config } from "@/lib/config";
 import { savedQuickBooksClasses } from "@/lib/finance/quickBooksLists";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
-import { ServiceError } from "@checkin/component-kit";
+import { isServiceError, ServiceError } from "@checkin/component-kit";
 import { emailAfterAssignment, gatePositionCheck, type Position } from "@/lib/membership/positionCheck";
 import { QUICKBOOKS_LIST_STALE, UPDATE_NOW_HINT } from "@checkin/quickbooks";
 import { DEV_SEED_CLASSES } from "@/lib/dev/linkNames";
@@ -160,7 +160,7 @@ export async function updateBudgetOwner(actorId: number, id: number, body: Recor
     // Lock order: the expense library's bucket line hold, then the BudgetOwner row. No line enters the bucket until this commits.
     const { holdBucketLines } = await import("@checkin/expense");
     return holdBucketLines(id, data.isOrgLevel, change).catch((e: unknown) => {
-        if (e instanceof ServiceError) throw new ApiResponseError(e.status, e.message);
+        if (isServiceError(e)) throw new ApiResponseError(e.status, e.message);
         throw e;
     });
 }
@@ -240,14 +240,14 @@ export async function listBucketApprovers(budgetOwnerId: number) {
 const YOUTH_NOT_APPROVER = "A youth can't be a bucket's owner or treasurer.";
 
 /** An approver is an adult or a person of unknown age; the caller reads people with IN_LIVE_HOUSEHOLD. */
-function mayBeApprover(person: { dateOfBirth: Date | null }, today: Date): boolean {
-    return !isYouth(person.dateOfBirth, today);
+function mayBeApprover(person: AgeFacts, today: Date): boolean {
+    return !isYouthPerson(person, today);
 }
 
 /** Every person the Board may name an approver, by name, for the owner and treasurer pickers. */
 export async function listApproverOptions() {
     const [people, today] = await Promise.all([
-        prisma.person.findMany({ where: IN_LIVE_HOUSEHOLD, select: { id: true, name: true, dateOfBirth: true }, orderBy: { name: "asc" } }),
+        prisma.person.findMany({ where: IN_LIVE_HOUSEHOLD, select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }, orderBy: { name: "asc" } }),
         orgToday(),
     ]);
     return people.filter((p) => mayBeApprover(p, today)).map(({ id, name }) => ({ id, name }));
@@ -274,7 +274,7 @@ async function lockApproverOrRefuse(tx: TxClient, personId: number, today: Date)
         if (e instanceof ServiceError) throw new ApiResponseError(e.status, e.message);
         throw e;
     }
-    const person = await tx.person.findFirst({ where: { id: personId, ...IN_LIVE_HOUSEHOLD }, select: { dateOfBirth: true } });
+    const person = await tx.person.findFirst({ where: { id: personId, ...IN_LIVE_HOUSEHOLD }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     if (!person) throw notFound("Person not found");
     if (!mayBeApprover(person, today)) throw new ApiResponseError(409, YOUTH_NOT_APPROVER);
 }

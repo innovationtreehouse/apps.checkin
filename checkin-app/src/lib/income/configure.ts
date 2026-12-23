@@ -51,7 +51,7 @@ import {
   type QbDepositSource,
 } from "@checkin/income";
 import { getOrg, getPrincipal } from "@/lib/components/host";
-import { booksMap, budgetOwners, quickBooksAccounts, savedClasses } from "@/lib/components/ports";
+import { booksMap, budgetOwners, orgDay, quickBooksAccounts, savedClasses } from "@/lib/components/ports";
 import {
   incomeItemsSeen,
   incomeOrderLines,
@@ -62,7 +62,7 @@ import {
   isConfigured as mirrorConfigured,
   type IncomeMirrorPayoutRow,
 } from "@/lib/shopifyRead/client";
-import { buildQuickBooks, getQuickBooks } from "@/lib/quickbooks/client";
+import { buildQuickBooks, getQuickBooks, quickBooksMissing } from "@/lib/quickbooks/client";
 import { config } from "@/lib/config";
 import { BOOKS_MAP_ROLE_LABELS } from "@/lib/finance/booksMapLabels";
 import { BOOKS_MAP_ROLES } from "@checkin/quickbooks";
@@ -121,7 +121,7 @@ const alerts: IncomeAlerts = {
   async sweepIncomplete({ since }) {
     const { emailListDecision } = await import("@/lib/emailOutbox");
     await emailListDecision("finance", "finance.incomeSweepIncomplete", {
-      since: since.toISOString().slice(0, 10),
+      since: await orgDay(since),
       actionLink: `${config.baseUrl()}/income/reconciliation`,
     });
   },
@@ -155,7 +155,7 @@ export async function incomePostingMissing(): Promise<string[]> {
   const accounts = await roleAccounts();
   const unpicked = [BANK_ROLE.shopify, ...Object.values(SHOPIFY_LINE_ROLES)].filter((r) => !accounts[r]);
   return [
-    ...(process.env.QBO_REALM_ID ? [] : ["QuickBooks company (QBO_REALM_ID)"]),
+    ...quickBooksMissing(),
     ...(mirrorConfigured() ? [] : ["Shopify mirror"]),
     ...(process.env.INCOME_MIRROR_NEWEST_WINS === "true" ? [] : ["the switch INCOME_MIRROR_NEWEST_WINS=true"]),
     ...(unpicked.length ? [`no account picked for: ${unpicked.map((r) => BOOKS_MAP_ROLE_LABELS[r]).join(", ")}`] : []),
@@ -167,7 +167,7 @@ export async function benevityPostingMissing(): Promise<string[]> {
   const accounts = await roleAccounts();
   const unpicked = BOOKS_MAP_ROLES.filter((r) => r.startsWith("BENEVITY_") && !accounts[r]);
   return [
-    ...(process.env.QBO_REALM_ID ? [] : ["QuickBooks company (QBO_REALM_ID)"]),
+    ...quickBooksMissing(),
     ...(unpicked.length ? [`no account picked for: ${unpicked.map((r) => BOOKS_MAP_ROLE_LABELS[r]).join(", ")}`] : []),
   ];
 }
@@ -195,10 +195,4 @@ export function configureRuntime(): void {
     alerts,
     orgDay,
   });
-}
-
-/** The YYYY-MM-DD day `at` falls on in the org's display time zone. */
-async function orgDay(at: Date): Promise<string> {
-  const [{ calendarDayIn }, { resolveDisplayTimezone }] = await Promise.all([import("@/lib/time"), import("@/lib/appSettings")]);
-  return calendarDayIn(at, await resolveDisplayTimezone()).toISOString().slice(0, 10);
 }

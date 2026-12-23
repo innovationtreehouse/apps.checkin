@@ -16,6 +16,7 @@ import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { spendFixtureSeat } from '@/test-helpers/programOrderSeat';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 // Mock NextAuth
@@ -145,7 +146,7 @@ describe('Program Participants API Integration Tests', () => {
         // board flag lives on the session, not the DB row — see the mocks below.
         const boardHousehold = await prisma.household.create({ data: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } });
         const board = await fixtureClient.person.create({
-            data: { email: 'board-partic-api-test@example.com', name: 'Board Parent', householdId: boardHousehold.id }
+            data: { email: 'board-partic-api-test@example.com', name: 'Board Parent', isHouseholdLead: true, dateOfBirth: new Date(Date.now() - (40 * 31556952000)), householdId: boardHousehold.id }
         });
         boardId = board.id;
         const dependent = await fixtureClient.person.create({
@@ -166,10 +167,6 @@ describe('Program Participants API Integration Tests', () => {
             }
         });
         youthDepId = youthDependent.id;
-        await prisma.person.update({
-            where: { id: boardId },
-            data: { isHouseholdLead: true, dateOfBirth: new Date(Date.now() - (40 * 31556952000)) }
-        });
 
         // Same household, board flag, but NOT the lead — the case `isHouseholdLead`
         // alone misses. Plus a second dependent so this actor has an own-household
@@ -193,6 +190,7 @@ describe('Program Participants API Integration Tests', () => {
                 email: 'board-remover-partic-api-test@example.com',
                 name: 'Board Remover',
                 isBoardMember: true,
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH", ...WITH_EMERGENCY_CONTACT } },
             }
         });
@@ -1040,14 +1038,14 @@ describe('Program Participants API Integration Tests', () => {
             it("refuses the program leader removing another family's paid place", async () => {
                 const res = await removeAs({ id: boardNonLeadId }, commonId, 'Family request');
                 expect(res.status).toBe(403);
-                expect((await res.json()).error).toBe('Only the Board removes a paid place.');
+                expect((await res.json()).error).toBe('Only the Board removes this place.');
                 expect(await placeOf(commonId)).not.toBeNull();
             });
 
             it("refuses a sysadmin who is not on the Board removing a paid place", async () => {
                 const res = await removeAs({ id: adminId, isSysadmin: true }, commonId, 'Family request');
                 expect(res.status).toBe(403);
-                expect((await res.json()).error).toBe('Only the Board removes a paid place.');
+                expect((await res.json()).error).toBe('Only the Board removes this place.');
                 expect(await placeOf(commonId)).not.toBeNull();
             });
 
@@ -1200,6 +1198,7 @@ describe('Program Participants API Integration Tests', () => {
                  create: { programId: freeProgramId, personId: otherId, status: 'ACTIVE', shopifyOrderId: '9900777' },
                  update: { status: 'ACTIVE', shopifyOrderId: '9900777', endedAt: null },
              });
+             await spendFixtureSeat(freeProgramId, otherId, '9900777');
              // The route read the place while it was still unpaid; orders/paid activated it since.
              const read = jest.spyOn(prisma.programParticipant, 'findUnique')
                  .mockResolvedValueOnce({ status: 'PENDING' } as Awaited<ReturnType<typeof prisma.programParticipant.findUnique>>);
@@ -1232,6 +1231,7 @@ describe('Program Participants API Integration Tests', () => {
                  create: { programId: freeProgramId, personId: commonId, status: 'ACTIVE', ...paid },
                  update: { status: 'ACTIVE', shopifyOrderId: null, wasOrgMemberAtApproval: null, enrollmentBasis: null, endedAt: null, ...paid },
              });
+             if ('shopifyOrderId' in paid) await spendFixtureSeat(freeProgramId, commonId, paid.shopifyOrderId);
              try {
                  (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } });
                  const res = await DELETE(
@@ -1257,6 +1257,7 @@ describe('Program Participants API Integration Tests', () => {
                  create: { programId: freeProgramId, personId: commonId, status: 'ACTIVE', shopifyOrderId: '9900124' },
                  update: { status: 'ACTIVE', shopifyOrderId: '9900124', endedAt: null },
              });
+             await spendFixtureSeat(freeProgramId, commonId, '9900124');
              const removeAs = (user: Record<string, unknown>) => {
                  (getServerSession as jest.Mock).mockResolvedValue({ user });
                  return DELETE(
@@ -1271,7 +1272,7 @@ describe('Program Participants API Integration Tests', () => {
                  for (const user of [{ id: leadId }, { id: adminId, isSysadmin: true }]) {
                      const res = await removeAs(user);
                      expect(res.status).toBe(403);
-                     expect((await res.json()).error).toBe('Only the Board removes a paid place.');
+                     expect((await res.json()).error).toBe('Only the Board removes this place.');
                  }
                  const row = await prisma.programParticipant.findUnique({
                      where: { programId_personId: { programId: freeProgramId, personId: commonId } },
@@ -1299,7 +1300,7 @@ describe('Program Participants API Integration Tests', () => {
                         programId: shopifyProgram.id,
                         personId: commonId,
                         status: 'PENDING',
-                        isPaymentPlanRequested: false,
+                        feeHelpRequest: 'DENIED',
                         inventoryHeldAt: new Date(),
                         paymentPlanDeniedAt: new Date(),
                     },
@@ -1481,6 +1482,7 @@ describe('Program Participants API Integration Tests', () => {
                 await fixtureClient.programParticipant.create({
                     data: { programId: shopifyProgram.id, personId: commonId, status: 'ACTIVE', shopifyOrderId, seatTakenWithoutSaleAt },
                 });
+                if (shopifyOrderId) await spendFixtureSeat(shopifyProgram.id, commonId, shopifyOrderId);
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardRemoverId, isBoardMember: true } });
 
                 const res = await DELETE(
@@ -1655,32 +1657,35 @@ describe('Program Participants API Integration Tests', () => {
         it.each([
             ['PENDING', 200],
             ['ACTIVE', 403],
-        ] as const)('lets a household lead withdraw their own %s child only while unpaid (%i)', async (status, expected) => {
-            await fixtureClient.programParticipant.upsert({
-                where: { programId_personId: { programId: freeProgramId, personId: youthDepId } },
-                create: { programId: freeProgramId, personId: youthDepId, status },
-                update: { status },
+        ] as const)('lets a household lead withdraw their own %s child from a priced program only while unpaid (%i)', async (status, expected) => {
+            const priced = await prisma.program.create({
+                data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Lead Withdraw Priced ${status} Partic API Test`), enrollmentStatus: 'OPEN', nonOrgMemberPriceCents: 5000 },
             });
-            // No board flag on the session: the household-lead path alone decides it.
-            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId } });
+            try {
+                await fixtureClient.programParticipant.create({ data: { programId: priced.id, personId: youthDepId, status } });
+                // No board flag on the session: the household-lead path alone decides it.
+                (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId } });
 
-            const res = await DELETE(
-                new Request(`http://localhost:4000/api/programs/${freeProgramId}/participants`, {
-                    method: 'DELETE',
-                    body: JSON.stringify({ personId: youthDepId }),
-                }) as unknown as import("next/server").NextRequest,
-                createParams(freeProgramId) as unknown as never,
-            );
-            expect(res.status).toBe(expected);
-            const row = await prisma.programParticipant.findUnique({
-                where: { programId_personId: { programId: freeProgramId, personId: youthDepId } },
-            });
-            if (expected === 403) {
-                expect((await res.json()).error).toMatch(/ask the board/i);
-                expect(row).not.toBeNull();
-                await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId: freeProgramId, personId: youthDepId } } });
-            } else {
-                expect(row).toBeNull();
+                const res = await DELETE(
+                    new Request(`http://localhost:4000/api/programs/${priced.id}/participants`, {
+                        method: 'DELETE',
+                        body: JSON.stringify({ personId: youthDepId }),
+                    }) as unknown as import("next/server").NextRequest,
+                    createParams(priced.id) as unknown as never,
+                );
+                expect(res.status).toBe(expected);
+                const row = await prisma.programParticipant.findUnique({
+                    where: { programId_personId: { programId: priced.id, personId: youthDepId } },
+                });
+                if (expected === 403) {
+                    expect((await res.json()).error).toMatch(/only the board can withdraw/i);
+                    expect(row).not.toBeNull();
+                } else {
+                    expect(row).toBeNull();
+                }
+            } finally {
+                await fixtureClient.programParticipant.deleteMany({ where: { programId: priced.id } });
+                await prisma.program.delete({ where: { id: priced.id } });
             }
         });
 
@@ -1707,7 +1712,7 @@ describe('Program Participants API Integration Tests', () => {
                     where: { programId_personId: { programId: priced.id, personId: commonId } },
                 });
                 if (expected === 403) {
-                    expect((await res.json()).error).toMatch(/ask the board/i);
+                    expect((await res.json()).error).toMatch(/only the board can withdraw/i);
                     expect(row).not.toBeNull();
                 } else {
                     expect(row).toBeNull();
@@ -1766,7 +1771,7 @@ describe('Program Participants API Integration Tests', () => {
             });
             try {
                 await fixtureClient.programParticipant.create({
-                    data: { programId: shopifyProgram.id, personId: commonId, status: 'PENDING', inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date() },
+                    data: { programId: shopifyProgram.id, personId: commonId, status: 'PENDING', feeHelpRequest: 'DENIED', inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date() },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
 

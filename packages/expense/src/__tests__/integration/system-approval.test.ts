@@ -10,6 +10,7 @@ import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineIte
 import { holdBucketLines, signLine } from "../../services/signoffService";
 import { assignOwner, financeAssign, raiseException } from "../../services/approvalService";
 import { initFinancialFlow } from "../../lib/financial-flow";
+import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 
 const FINANCE = principal(3, { isFinance: true });
 const GTIN = "0000000000017";
@@ -21,7 +22,7 @@ const state = async (id: string) => (await db.expense.findUniqueOrThrow({ where:
 const audits = (expenseId: string, action: string) => db.expenseAuditLog.count({ where: { expenseId, action } });
 
 // Not Everyday and with no Board authorization, so a signed Treasurer seat still leaves the Board seat open.
-async function line(opts: { state: string; budgetOwnerId: number | null; status: string; needsReimbursement?: boolean }) {
+async function line(opts: { state: string; budgetOwnerId: number | null; status: LineItemOwnerApprovalStatus; needsReimbursement?: boolean }) {
   const id = await seedExpense({ state: opts.state, receiptTotalCents: 60_000, needsReimbursement: opts.needsReimbursement, reimburseePersonId: opts.needsReimbursement ? 1 : undefined });
   const li = await seedLineItem(id, { gtin13: GTIN, partNumber: null, manualQbAccount: "5000" });
   return { id, li, approvalId: await seedApproval(id, li, { budgetOwnerId: opts.budgetOwnerId, status: opts.status }) };

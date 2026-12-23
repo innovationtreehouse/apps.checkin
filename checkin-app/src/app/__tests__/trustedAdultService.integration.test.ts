@@ -21,11 +21,14 @@ import {
     revokeReview,
     runExpirySweep,
 } from '@/lib/trusted-adult/service';
+import { earliestLiveReviewBy } from '@/lib/trusted-adult/filters';
+import { resolveDisplayTimezone } from '@/lib/appSettings';
 import prisma from '@/lib/prisma';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { GET as BOARD_QUEUE } from '@/app/api/safety/trusted-adults/route';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -72,24 +75,22 @@ describe('Trusted Adults service', () => {
         await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: `board-${TAG}@ex.com` }, create: { id: 1, boardEmailAddress: `board-${TAG}@ex.com` } });
         const hh = await prisma.household.create({ data: { name: `Family HH ${TAG}` } });
         householdId = hh.id;
-        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, isHouseholdLead: true, householdId: hh.id } });
         leadId = lead.id;
-        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
 
         // A board member who is also a lead of the disclosing household: deciding or resetting
         // this household's own review is a conflict of interest.
         const boardLead = await fixtureClient.person.create({
-            data: { name: 'BoardLead', email: `boardlead-${TAG}@ex.com`, isBoardMember: true, householdId: hh.id },
+            data: { name: 'BoardLead', email: `boardlead-${TAG}@ex.com`, isBoardMember: true, isHouseholdLead: true, householdId: hh.id },
         });
         boardLeadId = boardLead.id;
-        await prisma.person.update({ where: { id: boardLead.id }, data: { isHouseholdLead: true } });
 
-        const outHh = await prisma.household.create({ data: { name: `Outsider HH ${TAG}` } });
-        outsiderId = (await fixtureClient.person.create({ data: { name: 'Outsider', householdId: outHh.id } })).id;
+        const outHhId = await householdWithLead(fixtureClient, { name: `Outsider HH ${TAG}` });
+        outsiderId = (await fixtureClient.person.create({ data: { name: 'Outsider', householdId: outHhId } })).id;
         const otherLeadHh = await prisma.household.create({ data: { name: `Other Lead HH ${TAG}` } });
         otherLeadId = (await fixtureClient.person.create({ data: { name: 'Other Lead', householdId: otherLeadHh.id, isHouseholdLead: true } })).id;
         const boardHh = await prisma.household.create({ data: { name: `Board HH ${TAG}` } });
-        boardId = (await fixtureClient.person.create({ data: { name: 'Boardie', email: `board-${TAG}@ex.com`, isBoardMember: true, householdId: boardHh.id } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Boardie', email: `board-${TAG}@ex.com`, isBoardMember: true, isHouseholdLead: true, householdId: boardHh.id } })).id;
     });
 
     afterAll(async () => {
@@ -817,9 +818,8 @@ describe('runExpirySweep edge cases', () => {
         await wipe();
         const hh = await prisma.household.create({ data: { name: `Sweep HH ${SWEEP_TAG}` } });
         householdId = hh.id;
-        const lead = await fixtureClient.person.create({ data: { name: 'SweepLead', email: `sweeplead-${SWEEP_TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'SweepLead', email: `sweeplead-${SWEEP_TAG}@ex.com`, isHouseholdLead: true, householdId: hh.id } });
         leadId = lead.id;
-        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     });
 
     afterAll(async () => {
@@ -927,19 +927,26 @@ describe('runExpirySweep edge cases', () => {
         expect(sendEmail).toHaveBeenCalledWith(`sweeplead-${SWEEP_TAG}@ex.com`, expect.stringContaining('expiring'), expect.any(String));
     });
 
-    it('expires at the boundary: reviewBy == now and reviewBy in the past both EXPIRE, never warn', async () => {
+    it('keeps an approval through its last day: one ending today is warned and stays, one that ended yesterday EXPIRES', async () => {
         const now = new Date();
-        const atNow = await seedReview('APPROVED', new Date(now.getTime())); // reviewBy === now → lte:now, not gt:now
+        const dayStart = earliestLiveReviewBy(now, await resolveDisplayTimezone());
+        const endsToday = await seedReview('APPROVED', dayStart);
+
+        expect(await runExpirySweep(now)).toMatchObject({ warned: 1, expired: 0 });
+        expect((await prisma.trustedAdultReview.findUnique({ where: { id: endsToday.id } }))!.status).toBe('APPROVED');
+        sendEmail.mockClear();
+
+        const endedLastNight = await seedReview('APPROVED', new Date(dayStart.getTime() - 1));
         const past = await seedReview('APPROVED', new Date(now.getTime() - 1 * DAY)); // already lapsed
 
         const run = await runExpirySweep(now);
-        expect(run.warned).toBe(0); // boundary row expires, it does not get a fresh warning
+        expect(run.warned).toBe(0); // an ended row expires, it does not get a fresh warning
         expect(run.expired).toBe(2);
         // Each expiry emails the family; neither row gets the 30-days-out warning.
         expect(sendEmail).toHaveBeenCalledTimes(2);
         expect(sendEmail).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining('expiring'), expect.anything());
 
-        for (const r of [atNow, past]) {
+        for (const r of [endedLastNight, past]) {
             const after = await prisma.trustedAdultReview.findUnique({ where: { id: r.id } });
             expect(after!.status).toBe('EXPIRED');
             expect(after!.expiryWarningSentAt).toBeNull(); // expired, never warned

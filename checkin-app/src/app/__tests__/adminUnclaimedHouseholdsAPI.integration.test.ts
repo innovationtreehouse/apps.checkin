@@ -14,6 +14,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -29,7 +30,7 @@ describe('Admin Unclaimed Households API Integration Tests', () => {
     const cleanup = async () => {
         await deleteMembershipsWithDependents(fixtureClient, {});
         await prisma.person.deleteMany({
-            where: { email: { contains: 'unclaimed-api-test' } }
+            where: { household: { householdMembers: { some: { email: { contains: 'unclaimed-api-test' } } } } }
         });
         await prisma.household.deleteMany({
             where: { name: { contains: 'Unclaimed API Test' } }
@@ -40,24 +41,20 @@ describe('Admin Unclaimed Households API Integration Tests', () => {
         await cleanup();
 
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-unclaimed-api-test@example.com', name: 'Admin Unclaimed Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-unclaimed-api-test@example.com', name: 'Admin Unclaimed Test', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
 
         const user = await fixtureClient.person.create({
-            data: { email: 'user-unclaimed-api-test@example.com', name: 'User Unclaimed Test', isSysadmin: false, household: { create: { name: "Test HH" } } }
+            data: { email: 'user-unclaimed-api-test@example.com', name: 'User Unclaimed Test', isSysadmin: false, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testUserId = user.id;
 
         // 1. Lead has an email but NO googleId -> unclaimed
         const unclaimed = await prisma.household.create({ data: { name: 'Unclaimed API Test HH Unclaimed' } });
         testUnclaimedHouseholdId = unclaimed.id;
-        const unclaimedLead = await fixtureClient.person.create({
-            data: { email: 'member1-unclaimed-api-test@example.com', name: 'Unclaimed Lead', householdId: testUnclaimedHouseholdId, googleId: null }
-        });
-        await prisma.person.update({
-            where: { id: unclaimedLead.id },
-            data: { isHouseholdLead: true }
+        await fixtureClient.person.create({
+            data: { email: 'member1-unclaimed-api-test@example.com', name: 'Unclaimed Lead', isHouseholdLead: true, householdId: testUnclaimedHouseholdId, googleId: null }
         });
 
         // 2. Lead HAS signed in -> claimed, even though a student member never signs in.
@@ -68,16 +65,12 @@ describe('Admin Unclaimed Households API Integration Tests', () => {
         // every imported household listed forever.
         const claimed = await prisma.household.create({ data: { name: 'Unclaimed API Test HH Claimed' } });
         testClaimedHouseholdId = claimed.id;
-        const claimedLead = await fixtureClient.person.create({
+        await fixtureClient.person.create({
             data: {
                 email: 'member2-unclaimed-api-test@example.com', name: 'Claimed Lead',
-                householdId: testClaimedHouseholdId, googleId: null,
+                isHouseholdLead: true, householdId: testClaimedHouseholdId, googleId: null,
                 accounts: { create: { type: 'oauth', provider: 'google', providerAccountId: 'unclaimed-test-google-id' } },
             }
-        });
-        await prisma.person.update({
-            where: { id: claimedLead.id },
-            data: { isHouseholdLead: true }
         });
         // Student in the claimed household with an email but no googleId (never signs in).
         await fixtureClient.person.create({

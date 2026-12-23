@@ -6,7 +6,7 @@ import { useRequireRole } from '@/hooks/useRequireRole';
 import { MEMBERSHIP_OPS_ADMIN_ROLES } from '@/lib/nav/sections/membershipOps';
 import { Group, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { clearError, errorMessage, LoadError, showError, showSuccess } from '@checkin/component-ui';
+import { clearError, errorMessage, LoadError, showError, showSuccess, showWarning } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { AdminEditHouseholdModal } from '@/components/admin/AdminEditHouseholdModal';
 import { useOrgTime } from '@/components/TimezoneProvider';
@@ -20,9 +20,12 @@ import { GrantModal } from './GrantModal';
 import { yearMismatchUnacknowledged } from '@/app/membership-ops/applications/CertifyDialog';
 
 const fallbackSuccess = ({ effect, year }: PendingGrant) =>
-  effect === "grant" ? `Granted ${year.label}.` : effect === "openRenewal" ? "Renewal opened." : "Application opened.";
+  effect === "reactivate" ? `Reactivated ${year.label}.` : effect === "grant" ? `Granted ${year.label}.` : effect === "openRenewal" ? "Renewal opened." : "Application opened.";
 
 const LAPSED_REVOKE_REASON = "payment lapsed";
+
+const REVOKE_NO_CHANGE = "No change needed";
+const REVOKE_NO_CHANGE_MESSAGE = "No change needed: this household is no longer active.";
 
 const STATUS_SUCCESS: Record<StatusAction, string> = {
   deny: 'Membership denied — household members can no longer log in.',
@@ -79,11 +82,13 @@ export default function AdminHouseholdsPage() {
     const errorKey = `${action}-membership`;
     clearError(errorKey);
     try {
-      await api('/api/membership-ops/households', {
+      const data = await api<{ message?: string }>('/api/membership-ops/households', {
         method: 'POST',
         body: JSON.stringify(action === "revoke" ? { householdId, active: false, reason } : { householdId, deny: action === "deny", reason })
       });
-      showSuccess(STATUS_SUCCESS[action]);
+      // A revoke of a household that is no longer active succeeds without changing anything.
+      if (action === "revoke" && data?.message === REVOKE_NO_CHANGE) showWarning(REVOKE_NO_CHANGE_MESSAGE);
+      else showSuccess(STATUS_SUCCESS[action]);
     } catch (e) {
       showError(errorMessage(e), { key: errorKey });
     }
@@ -95,7 +100,7 @@ export default function AdminHouseholdsPage() {
     try {
       const data = await api<{ message?: string }>('/api/membership-ops/households', {
         method: 'POST',
-        body: JSON.stringify({ householdId, year: pending.year.year, expectedStatus: pending.expectedStatus, reason, acknowledgeYearMismatch })
+        body: JSON.stringify({ householdId, year: pending.year.year, expectedStatus: pending.expectedStatus, reason, acknowledgeYearMismatch, ...(pending.effect === "reactivate" && { reactivate: true }) })
       });
       showSuccess(data?.message || fallbackSuccess(pending));
     } catch (e) {

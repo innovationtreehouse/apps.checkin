@@ -9,7 +9,7 @@ import { formatCents } from "@checkin/money";
 // imports never reach the client bundle — and a server-side reshape is a
 // compile error here instead of a silent drift.
 import type { MatchAuditResult } from "@/lib/finance/matchAudit";
-import type { TrackBody } from "@/app/api/finance-ops/s-read/match-audit/track/route";
+import type { TrackBody } from "@/types/matchAudit";
 
 /**
  * Board-facing Shopify ↔ activation match audit (lib/finance/matchAudit.ts via

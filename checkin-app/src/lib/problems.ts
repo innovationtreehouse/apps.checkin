@@ -5,7 +5,8 @@ import { cronScheduleProblems, getCronJobStatuses, unscheduledCronRoutes, type C
 import type { TxClient } from "@/lib/db-client";
 import { emailList } from "@/lib/emailRecipients";
 import { dismissOutboxEmail, OUTBOX_LIBRARY, outboxStuckItems, retryOutboxEmail } from "@/lib/emailOutbox";
-import { clearUndeliverableAddress, retryUndeliverableAddress, UNDELIVERABLE_LIBRARY, undeliverableAddressItems } from "@/lib/emailUndeliverable";
+import { clearUndeliverableAddress, retryUndeliverableAddress, undeliverableAddressItems } from "@/lib/emailUndeliverable";
+import { UNDELIVERABLE_LIBRARY } from "@/lib/emailUndeliverableLabel";
 import { EMAIL_FAILURE_SOURCES, logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { shopifyReadErrorText, unreadLine } from "@/lib/problemsLines";
@@ -287,10 +288,10 @@ const COUNT_SOURCES: { library: string; notices: (now: Date, emailWindow: EmailW
     { library: "scheduled jobs", notices: async () => cronScheduleProblems().map((text) => ({ text, href: null })) },
 ];
 
-/** Where the compliance page lists the checks that lapse before the next membership year. */
+/** Where the compliance page lists the checks that lapse when the next membership year starts. */
 export const UPCOMING_LAPSES_HREF = "/membership-audit/compliance#upcoming-lapses";
 
-/** The count of check-obligated adults whose check lapses before the next membership year, inside the warning window. */
+/** The count of check-obligated adults whose check lapses when the next membership year starts, inside the warning window. */
 async function upcomingLapseNotices(now: Date): Promise<Notice[]> {
     const [settings, today] = await Promise.all([
         prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true, bgRecheckMonths: true } }),
@@ -301,8 +302,8 @@ async function upcomingLapseNotices(now: Date): Promise<Notice[]> {
     const lapses = await upcomingCheckLapses(prisma, settings, today);
     if (!lapses.policySet || lapses.people.length === 0) return [];
     const n = lapses.people.length;
-    const before = formatDateOnly(lapses.boundary, { dateStyle: "medium" });
-    const text = n === 1 ? `1 adult's background check lapses before ${before}` : `${n} adults' background checks lapse before ${before}`;
+    const on = formatDateOnly(lapses.boundary, { dateStyle: "medium" });
+    const text = n === 1 ? `1 adult's background check lapses on ${on}` : `${n} adults' background checks lapse on ${on}`;
     return [{ text, href: UPCOMING_LAPSES_HREF }];
 }
 
@@ -319,7 +320,11 @@ const PAGE_ONLY_COUNT_SOURCES: typeof COUNT_SOURCES = [
 export async function retryProblem({ library, step, id }: { library: string; step: string; id: string }, by: ProblemRetrier): Promise<void> {
     const source = SOURCES.find((s) => s.library === library && isWired(s));
     if (!source) throw new ServiceError(404, "No such library on the Problems list");
-    await source.retry({ id, step }, by);
+    try {
+        await source.retry({ id, step }, by);
+    } finally {
+        cachedCount = null;
+    }
 }
 
 /** The person who pressed Dismiss. */
@@ -327,9 +332,9 @@ type ProblemDismisser = { userId: number };
 
 /**
  * Takes one listed item off the Problems list, kept against the item's current `failedAt`, with its PROBLEM_DISMISS
- * audit row in the same transaction. A failed step goes until it fails again and needs a note saying how it was
- * handled (400 without one); an alert is acknowledged until the next daily check, its note optional. An item not
- * listed now, already dismissed included, answers 404.
+ * audit row in the same transaction. A failed step stays off when a later retry fails, is listed again only if it
+ * succeeds and later fails, and needs a note saying how it was handled (400 without one); an alert is acknowledged
+ * until the next daily check, its note optional. An item not listed now, already dismissed included, answers 404.
  */
 export async function dismissProblem({ library, step, id }: { library: string; step: string; id: string }, by: ProblemDismisser, note?: string): Promise<void> {
     const source = SOURCES.find((s) => s.library === library && isWired(s));
@@ -356,6 +361,7 @@ export async function dismissProblem({ library, step, id }: { library: string; s
         // Last, so a library writing to its own database does so only after every write that can still roll back.
         await source.dismiss?.(tx, { step, id, failedAt: item.failedAt });
     });
+    cachedCount = null;
 }
 
 /** What a dismissal is keyed by: the item's library, step and id, and the `failedAt` it was listed with. */
@@ -395,18 +401,24 @@ export async function withoutDismissed<T extends DismissalKey>(items: T[], since
  * after `acknowledgedSince`, read from the nightly runs unless given), oldest first, and the
  * count lines (`notices`): the libraries' own, failed email sends (with `forPage`, every one not marked resolved;
  * otherwise those in `emailWindow`, the day before `now` unless given, and those older still not marked resolved), the Shopify reader's, unpaid Shopify payouts, agreement files failing the nightly check, and faults in the job schedules, plus the
- * page-only lines when `forPage` is set. A source whose read fails is named in `unread`.
+ * page-only lines when `forPage` is set. With `withNotices: false` only the items are read, and `notices` is empty.
+ * A source whose read fails is named in `unread`.
  */
 export async function getProblems(
     now = new Date(),
-    { forPage = false, emailWindow = lastDay(now), acknowledgedSince: since }: { forPage?: boolean; emailWindow?: EmailWindow; acknowledgedSince?: Date } = {},
+    {
+        forPage = false,
+        emailWindow = lastDay(now),
+        acknowledgedSince: since,
+        withNotices = true,
+    }: { forPage?: boolean; emailWindow?: EmailWindow; acknowledgedSince?: Date; withNotices?: boolean } = {},
 ): Promise<{ items: Problem[]; unread: string[]; notices: Notice[] }> {
     const sources = SOURCES.filter(isWired);
-    const countSources = forPage ? [...COUNT_SOURCES, ...PAGE_ONLY_COUNT_SOURCES] : COUNT_SOURCES;
+    const countSources = !withNotices ? [] : forPage ? [...COUNT_SOURCES, ...PAGE_ONLY_COUNT_SOURCES] : COUNT_SOURCES;
     const results = await Promise.allSettled([
         ...sources.map(async (s) => ({
             items: await s.read(),
-            notices: s.notices ? await s.notices() : [],
+            notices: withNotices && s.notices ? await s.notices() : [],
         })),
         ...countSources.map(async (c) => ({ items: [], notices: await c.notices(now, forPage ? null : emailWindow) })),
     ]);
@@ -433,16 +445,19 @@ export const PROBLEMS_COUNT_TTL_MS = 60 * 1000;
 let cachedCount: { at: number; count: Promise<number> } | null = null;
 
 /**
- * The listed items stuck more than a day, alerts included once a day old, for the nav's System Status pill. Dismissed
- * items are already off the list; count lines are not items, so they never count.
- * Shared across viewers for `PROBLEMS_COUNT_TTL_MS`; a failed read is not kept.
+ * The listed items stuck more than a day, alerts included once a day old, plus one for each library whose items could
+ * not be read, for the nav's System Status pill. Dismissed items are already off the list; count lines are not items, so
+ * they are neither read nor counted. Shared across viewers for `PROBLEMS_COUNT_TTL_MS`, and dropped by a retry or
+ * dismissal; a failed read is not kept.
  */
 export function countProblems(now = new Date()): Promise<number> {
     const age = cachedCount ? now.getTime() - cachedCount.at : -1;
     if (cachedCount && age >= 0 && age < PROBLEMS_COUNT_TTL_MS) return cachedCount.count;
     const entry = {
         at: now.getTime(),
-        count: getProblems(now).then(({ items }) => items.filter((i) => now.getTime() - i.failedAt.getTime() > DAY_MS).length),
+        count: getProblems(now, { withNotices: false }).then(
+            ({ items, unread }) => items.filter((i) => now.getTime() - i.failedAt.getTime() > DAY_MS).length + unread.length,
+        ),
     };
     entry.count.catch(() => {
         if (cachedCount === entry) cachedCount = null;

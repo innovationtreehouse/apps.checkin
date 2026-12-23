@@ -18,6 +18,7 @@ import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 // A new leader here meets the membership and clearance requirements; leaderEligibility has its own tests.
 jest.mock('@/lib/programs/leaderEligibility', () => ({ ...jest.requireActual('@/lib/programs/leaderEligibility'), programLeaderIneligibility: jest.fn().mockResolvedValue(null) }));
 // Mock NextAuth
@@ -62,24 +63,24 @@ describe('Programs API Integration Tests', () => {
         });
         
         await prisma.person.deleteMany({
-            where: { id: { in: existingUserIds } }
+            where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
         });
 
         // Create Admin
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-programs-api-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-programs-api-test@example.com', name: 'Admin', isSysadmin: true, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         adminId = admin.id;
 
         // Create Lead
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-programs-api-test@example.com', name: 'Lead', isDeclaredAdult: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'lead-programs-api-test@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         leadId = lead.id;
 
         // Create Common User
         const commonUser = await fixtureClient.person.create({
-            data: { email: 'common-programs-api-test@example.com', name: 'Common', household: { create: { name: "Test HH" } } }
+            data: { email: 'common-programs-api-test@example.com', name: 'Common', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         commonId = commonUser.id;
 
@@ -106,7 +107,7 @@ describe('Programs API Integration Tests', () => {
         });
         
         await prisma.person.deleteMany({
-            where: { id: { in: existingUserIds } }
+            where: { household: { householdMembers: { some: { id: { in: existingUserIds } } } } }
         });
     });
 
@@ -179,6 +180,7 @@ describe('Programs API Integration Tests', () => {
                  data: {
                      email: 'paid-pending-programs-api-test@example.com',
                      name: 'Paid Pending',
+                     isHouseholdLead: true,
                      household: {
                          create: {
                              name: 'Test HH',
@@ -349,7 +351,7 @@ describe('Programs API Integration Tests', () => {
 
              const req = new Request('http://localhost:4000/api/programs', {
                  method: 'POST',
-                 body: JSON.stringify({ name: 'Created API Test Program', leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', minAge: 12, maxAge: 17, maxParticipants: 50 })
+                 body: JSON.stringify({ name: 'Created API Test Program', leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', minAge: 12, maxAge: 17, maxParticipants: 50, free: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest);
              expect(res.status).toBe(200);
@@ -368,7 +370,7 @@ describe('Programs API Integration Tests', () => {
 
              const req = new Request('http://localhost:4000/api/programs', {
                  method: 'POST',
-                 body: JSON.stringify({ name: 'Clamp Create API Test Program', leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', maxParticipants: 50, orgMemberOnly: false, publiclyVisible: true })
+                 body: JSON.stringify({ name: 'Clamp Create API Test Program', leadMentorId: leadId, startAt: '2026-01-01', endAt: '2026-06-30', maxParticipants: 50, free: true, orgMemberOnly: false, publiclyVisible: true })
              });
              const res = await POST(req as unknown as import("next/server").NextRequest);
              expect(res.status).toBe(200);

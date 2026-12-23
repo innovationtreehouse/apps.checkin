@@ -3,7 +3,7 @@
 // daily upload limit, or a held mail item for finance.
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { isServiceError, KindedError, kindOf, ServiceError } from "@checkin/component-kit";
+import { isKindedError, isServiceError, KindedError, kindOf, ServiceError } from "@checkin/component-kit";
 import { isUniqueConstraintError } from "@checkin/pg-kit";
 import { db, type Db, type Tx } from "../db";
 import { isNoticeMessageId, MailMessageGone, type MailboxReader, type MailHistoryRecord, type MailMessage, type MailPart, type MailRefusal, type MailRefusalReason, type ReceiptPrincipal } from "../contract";
@@ -953,7 +953,7 @@ export const copyExpired = (capturedAt: Date, now = Date.now()): boolean => now 
 
 /** The kind and a short reason of a processing failure; never message content. */
 function processErrorOf(err: unknown): string {
-  const reason = isServiceError(err) || err instanceof KindedError ? `: ${err.message.slice(0, 200)}` : "";
+  const reason = isServiceError(err) || isKindedError(err) ? `: ${err.message.slice(0, 200)}` : "";
   return `${kindOf(err)}${reason}`;
 }
 

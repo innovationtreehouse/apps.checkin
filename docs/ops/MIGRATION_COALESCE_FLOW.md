@@ -188,8 +188,8 @@ the image at that path once built from the merged commit.
 
 **Two honest paths — both are real, pick based on timing:**
 
-1. **Preemptive.** Dev auto-deploys on every merge to main
-   (`deploy-dev.yml`). Run the one-off reconcile task in the narrow
+1. **Preemptive.** Dev deploys itself after a merge to main, at once or on
+   the next scheduled run (`deploy-dev.yml`). Run the one-off reconcile task in the narrow
    merge → deploy window, before the automatic migrate step gets there. For
    prod, the equivalent window is between merging the coalesce PR and
    cutting the release — reconcile prod before running `gh release create`.

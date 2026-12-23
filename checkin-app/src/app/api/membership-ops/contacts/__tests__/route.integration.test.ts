@@ -10,17 +10,23 @@
  * surface, writes a CREATE audit row), the owner-named 409 (the dup check MUST normalize before the lookup or a
  * case-variant slips past to a 500 on the @unique constraint), the deliberate
  * sysadmin exclusion (403 — NOT a bug), operations admission (ops clears
- * this same endpoint), and the standard
- * anon/plain negative-authz pair.
+ * this same endpoint), the standard
+ * anon/plain negative-authz pair, and two adds of one address at the same moment.
  */
 import { POST } from '@/app/api/membership-ops/contacts/route';
 import prisma from '@/lib/prisma';
+import { SAME_NAME_CODE } from '@checkin/component-kit/sameName';
 import { getServerSession } from 'next-auth/next';
-import { expectAuditRow } from '@/test-helpers/expectAuditRow';
-import { UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from '@/lib/household/filters';
+import { auditJson, expectAuditRow } from '@/test-helpers/expectAuditRow';
+import { UNCLAIMED_HOUSEHOLD_WHERE } from '@/lib/household/filters';
+import { canonicalizeEmail } from '@/lib/emailNormalize';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { sendEmail } from '@/lib/email';
+import { Client } from 'pg';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
+jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
 // The route imports the real createParticipantWithHousehold from auth-options,
 // which reads these secrets when it loads.
 jest.mock('@/lib/config', () => {
@@ -67,6 +73,33 @@ function nreq(url: string, method = 'POST', body?: unknown) {
     }) as never;
 }
 
+/** Runs `act` while Person takes no writes, and lets them through once two backends wait to write. */
+async function withTwoWritersWaiting<T>(act: () => Promise<T>): Promise<T> {
+    const holder = new Client({ connectionString: process.env.DATABASE_URL });
+    await holder.connect();
+    try {
+        await holder.query('BEGIN');
+        await holder.query('LOCK TABLE "Person" IN SHARE MODE');
+        const result = act();
+        result.catch(() => {});
+        for (let i = 0; ; i++) {
+            // Postgres caches pg_stat_activity for the transaction unless the snapshot is cleared.
+            await holder.query('SELECT pg_stat_clear_snapshot()');
+            const { rows } = await holder.query<{ blocked: number }>(
+                `SELECT count(*)::int AS blocked FROM pg_stat_activity
+                 WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`,
+            );
+            if (rows[0].blocked >= 2) break;
+            if (i === 60) throw new Error('Never saw two backends waiting on a lock.');
+            await new Promise((r) => setTimeout(r, 50));
+        }
+        await holder.query('COMMIT');
+        return await result;
+    } finally {
+        await holder.end();
+    }
+}
+
 describe('POST /api/membership-ops/contacts', () => {
     let boardId: number;
     let sysadminId: number;
@@ -80,30 +113,29 @@ describe('POST /api/membership-ops/contacts', () => {
 
         const boardHh = await prisma.household.create({ data: { name: `Board HH ${PERSISTENT_TAG}` } });
         boardId = (await fixtureClient.person.create({
-            data: { name: 'Board Actor', email: `board-${PERSISTENT_TAG}@example.com`, isBoardMember: true, householdId: boardHh.id },
+            data: { name: 'Board Actor', email: `board-${PERSISTENT_TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, householdId: boardHh.id },
         })).id;
 
-        const sysadminHh = await prisma.household.create({ data: { name: `Sysadmin HH ${PERSISTENT_TAG}` } });
+        const sysadminHh = await householdWithLead(fixtureClient, { name: `Sysadmin HH ${PERSISTENT_TAG}` }, { email: `sysadmin-lead-${PERSISTENT_TAG}@example.com` });
         sysadminId = (await fixtureClient.person.create({
-            data: { name: 'Sysadmin Actor', email: `sysadmin-${PERSISTENT_TAG}@example.com`, isSysadmin: true, householdId: sysadminHh.id },
+            data: { name: 'Sysadmin Actor', email: `sysadmin-${PERSISTENT_TAG}@example.com`, isSysadmin: true, householdId: sysadminHh },
         })).id;
 
         const opsHh = await prisma.household.create({ data: { name: `Ops HH ${PERSISTENT_TAG}` } });
         opsId = (await fixtureClient.person.create({
-            data: { name: 'Ops Actor', email: `ops-${PERSISTENT_TAG}@example.com`, householdId: opsHh.id },
+            data: { name: 'Ops Actor', email: `ops-${PERSISTENT_TAG}@example.com`, isHouseholdLead: true, householdId: opsHh.id },
         })).id;
 
-        const plainHhRow = await prisma.household.create({ data: { name: `Plain HH ${PERSISTENT_TAG}` } });
-        plainHh = plainHhRow.id;
+        plainHh = await householdWithLead(fixtureClient, { name: `Plain HH ${PERSISTENT_TAG}` }, { email: `plain-lead-${PERSISTENT_TAG}@example.com` });
         plainId = (await fixtureClient.person.create({
-            data: { name: 'Plain Actor', email: `plain-${PERSISTENT_TAG}@example.com`, householdId: plainHhRow.id },
+            data: { name: 'Plain Actor', email: `plain-${PERSISTENT_TAG}@example.com`, householdId: plainHh },
         })).id;
 
         // Duplicate-email owner for the 409 tests. Stored lowercase (write-time
         // normalization); the case-variant test uppercases this same address.
         ownerEmail = `jane-${PERSISTENT_TAG}@example.com`;
         const ownerHh = await prisma.household.create({ data: { name: `Owner HH ${PERSISTENT_TAG}` } });
-        await fixtureClient.person.create({ data: { name: 'Jane Doe', email: ownerEmail, householdId: ownerHh.id } });
+        await fixtureClient.person.create({ data: { name: 'Jane Doe', email: ownerEmail, isHouseholdLead: true, householdId: ownerHh.id } });
     });
 
     afterAll(async () => {
@@ -147,7 +179,7 @@ describe('POST /api/membership-ops/contacts', () => {
         // share this predicate — a shell with an emailed, unclaimed lead must match
         // it with zero new wiring.
         const matches = await prisma.household.findFirst({
-            where: { id: household!.id, ...UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE },
+            where: { id: household!.id, ...UNCLAIMED_HOUSEHOLD_WHERE },
         });
         expect(matches).not.toBeNull();
 
@@ -158,6 +190,20 @@ describe('POST /api/membership-ops/contacts', () => {
             secondaryAffectedEntity: created!.householdId!,
         });
         expect(log.actorId).toBe(boardId);
+    });
+
+    it("names the staff member when the new contact's address was someone's mail alias", async () => {
+        asSession({ id: opsId, isOperations: true });
+        const address = `alias-${CREATED_TAG}@example.com`;
+        const alias = await prisma.personMailAlias.create({ data: { personId: plainId, address, canonicalKey: canonicalizeEmail(address), addedById: plainId } });
+
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Alias Contact', email: address }));
+        expect(res.status).toBe(200);
+
+        expect(await prisma.personMailAlias.findUnique({ where: { id: alias.id } })).toBeNull();
+        const log = await expectAuditRow(prisma, { action: 'DELETE', tableName: 'PersonMailAlias', affectedEntityId: alias.id, secondaryAffectedEntity: plainId });
+        expect(log).toMatchObject({ actorId: opsId, actorSystem: null });
+        expect(auditJson(log.newData)).toMatchObject({ cause: 'contact_add' });
     });
 
     it('catches a case-variant duplicate with the owner-named 409 (normalizeEmail)', async () => {
@@ -183,6 +229,57 @@ describe('POST /api/membership-ops/contacts', () => {
         const data = await res.json();
         expect(data.error).toBe('This email already belongs to Jane Doe');
         expect(data.fields).toEqual(['email']);
+    });
+
+    it('warns that someone on file has the name, whatever its case and spacing, and adds no one until acknowledged', async () => {
+        asSession({ id: opsId, isOperations: true });
+        const email = `second-jane-${CREATED_TAG}@example.com`;
+        const add = (extra = {}) => POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: ' jane   DOE ', email, ...extra }));
+
+        for (const refused of [await add(), await add({ acknowledgeSameName: 'yes' })]) {
+            expect(refused.status).toBe(409);
+            const data = await refused.json();
+            expect(data.code).toBe(SAME_NAME_CODE);
+            expect(data.error).toContain('Jane Doe (#');
+            expect(data.error).toContain(`${ownerEmail}, Owner HH ${PERSISTENT_TAG}`);
+        }
+        expect(await prisma.person.findUnique({ where: { email } })).toBeNull();
+
+        expect((await add({ acknowledgeSameName: true })).status).toBe(200);
+        expect(await prisma.person.findUnique({ where: { email } })).not.toBeNull();
+    });
+
+    it('still refuses an email on file when the name is acknowledged', async () => {
+        asSession({ id: boardId, isBoardMember: true });
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Jane Doe', email: ownerEmail, acknowledgeSameName: true }));
+        expect(res.status).toBe(409);
+        expect((await res.json()).fields).toEqual(['email']);
+    });
+
+    it('sends the new contact no email', async () => {
+        asSession({ id: boardId, isBoardMember: true });
+        jest.mocked(sendEmail).mockClear();
+        const queued = await prisma.emailOutbox.count();
+        const email = `quiet-${CREATED_TAG}@example.com`;
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Quiet Contact', email }));
+        expect(res.status).toBe(200);
+        expect(await prisma.person.findUnique({ where: { email } })).toMatchObject({ name: 'Quiet Contact' });
+        expect(sendEmail).not.toHaveBeenCalled();
+        expect(await prisma.emailOutbox.count()).toBe(queued);
+    });
+
+    it('makes one person of two adds of one address at the same moment, and refuses the other', async () => {
+        asSession({ id: boardId, isBoardMember: true });
+        const email = `twice-${CREATED_TAG}@example.com`;
+        const add = (name: string) => POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name, email }));
+
+        // Both adds are past the duplicate check before either can write.
+        const results = await withTwoWritersWaiting(() => Promise.all([add('First'), add('Second')]));
+
+        expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+        const refused = await results.find((r) => r.status === 409)!.json();
+        expect(refused).toEqual({ error: 'This email already belongs to an existing account', fields: ['email'] });
+        expect(await prisma.person.count({ where: { email } })).toBe(1);
     });
 
     it('stores a whitespace-padded email trimmed', async () => {

@@ -25,6 +25,8 @@ export interface ReceiptPrincipal {
   isBoardMember?: boolean;
   /** Holds finance, operations or the board, and so may add a non-member as reimbursee. */
   addsPeople?: boolean;
+  /** May not submit receipts, so the uploader's screens are closed to them and they confirm their own uploads as the person reimbursed. */
+  cannotSubmit?: boolean;
 }
 
 export interface ReceiptAuth {
@@ -165,6 +167,10 @@ export const OcrDataSchema = z.object({
   currency: z.string().regex(CURRENCY_CODE),
   shipping: DollarsSchema,
   tax: DollarsSchema,
+  // A stored reading without a tip has none.
+  tip: DollarsSchema.default(0),
+  // A stored reading without a fee has none.
+  fee: DollarsSchema.default(0),
   discount: DollarsSchema,
   // Null when the reading found no total; the submitter fills it in.
   receiptTotal: DollarsSchema.nullable(),
@@ -198,6 +204,14 @@ export interface ReceiptPeople {
    * the alias. Unbound, finance cannot remember an address while assigning.
    */
   rememberMailAlias?<T>(input: { actorId: number; personId: number; address: string; mailItemId: number }, assign: () => Promise<T>): Promise<T>;
+  /** The person who added exactly this address as theirs and waits for finance to approve it, else null. */
+  mailClaimant?(address: string): Promise<{ personId: number; email: string } | null>;
+  /**
+   * Drops the waiting claim on `address` and runs `discard` inside the same host transaction: a
+   * refused drop runs no discard, and a discard that throws keeps the claim. Unbound, finance
+   * cannot say held mail is not its claimant's.
+   */
+  dropMailClaim?<T>(input: { actorId: number; address: string; mailItemId: number }, discard: () => Promise<T>): Promise<T>;
 }
 
 /** The host's names for its people, for finance reading who uploaded a receipt. */
@@ -220,6 +234,11 @@ export interface ReceiptReimbursees {
   byId(personId: number): Promise<(ReimburseeOption & { isAdult: boolean }) | null>;
   /** Those of these people with no account to sign in with, who so cannot confirm for themselves. */
   withoutAccount(personIds: number[]): Promise<number[]>;
+  /**
+   * Live people whose whole name is `name`, ignoring case and extra spaces. `isAdult` is false
+   * when no age is on file; a known child is left out.
+   */
+  named(name: string): Promise<(ReimburseeOption & { isAdult: boolean })[]>;
   /** Adds a non-member adult known only by name, in a household of their own, audited as added by `actorId`. */
   addNonMemberAdult(name: string, actorId: number): Promise<ReimburseeOption>;
 }
@@ -419,6 +438,8 @@ export interface ReceiptOrgDates {
   day(at: Date): Promise<string>;
   /** Today in the org's time zone, as YYYY-MM-DD. */
   today(): Promise<string>;
+  /** The org's IANA time zone, for a date the library words itself. */
+  timeZone(): Promise<string>;
 }
 
 /** A stuck item a person took off the host's Problems list, keyed by its step, id and the failure time it was listed with. */

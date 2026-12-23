@@ -142,7 +142,7 @@ describe('payment-plan approve and deny race', () => {
         await wipe();
         const make = (label: string) =>
             fixtureClient.person.create({
-                data: { name: label, email: `${label}-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `${label} ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
+                data: { name: label, email: `${label}-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `${label} ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
             });
         boardX = (await make('board-x')).id;
         boardY = (await make('board-y')).id;

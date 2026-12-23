@@ -25,7 +25,7 @@ describe('GET /api/health/db', () => {
 
     beforeAll(async () => {
         const person = await fixtureClient.person.create({
-            data: { name: 'Health Probe', email: `probe-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Health Probe', email: `probe-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         personId = person.id;
         householdId = person.householdId;

@@ -3,8 +3,8 @@ import { errorMessage, showError, showSuccess } from '@checkin/component-ui';
 import { api } from '@/lib/api';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { isValidPhone, PHONE_ERROR } from '@/lib/phone';
-import { isValidEmail } from '@/lib/emergencyContacts/identity';
-import { EMAIL_ERROR, type EmergencyContact } from './household';
+import { EMAIL_ERROR, isValidEmail } from '@/lib/emergencyContacts/identity';
+import { type EmergencyContact } from './household';
 
 const blankContactForm = { id: null as number | null, name: "", phone: "", email: "", relationship: "" };
 

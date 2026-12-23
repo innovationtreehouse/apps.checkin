@@ -44,7 +44,7 @@ describe('Profile Visits API Integration Tests', () => {
 
         // Setup mock database records
         const user = await fixtureClient.person.create({
-            data: { email: 'user-profile-visits-test@example.com', name: 'Profile Visits Tester', household: { create: { name: "Test HH" } } }
+            data: { email: 'user-profile-visits-test@example.com', name: 'Profile Visits Tester', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testUserId = user.id;
         testHouseholdId = user.householdId;
@@ -59,7 +59,8 @@ describe('Profile Visits API Integration Tests', () => {
                 // window test filters by arrivedAt, so departure time is irrelevant.
                 { personId: testUserId, arrivedAt: new Date(now.getTime() - 1000), departedAt: new Date(now.getTime() - 500) }, // Just now
                 { personId: testUserId, arrivedAt: new Date(now.getTime() - 86400000), departedAt: new Date(now.getTime() - 86399000) }, // 1 day ago
-                { personId: testUserId, arrivedAt: new Date(now.getTime() - 864000000), departedAt: new Date(now.getTime() - 863999000) }, // 10 days ago (outside 7 day window)
+                { personId: testUserId, arrivedAt: new Date(now.getTime() - 864000000), departedAt: new Date(now.getTime() - 863999000) }, // 10 days ago
+                { personId: testUserId, arrivedAt: new Date(now.getTime() - 1728000000), departedAt: new Date(now.getTime() - 1727999000) }, // 20 days ago (outside the 14 day window)
             ]
         });
     });
@@ -98,7 +99,7 @@ describe('Profile Visits API Integration Tests', () => {
              expect(res.status).toBe(401);
         });
 
-        it('should return visits for the user within default 7 day window', async () => {
+        it('should return visits for the user within default 14 day window', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testUserId } });
 
             const req = new Request('http://localhost:4000/api/profile/visits', { method: 'GET' });
@@ -108,15 +109,15 @@ describe('Profile Visits API Integration Tests', () => {
             const data = await res.json();
             expect(Array.isArray(data.visits)).toBe(true);
             
-            // There are 3 visits total for the user, but 1 is 10 days old (outside default 7-day window)
-            expect(data.visits.length).toBe(2);
+            // There are 4 visits total for the user, but 1 is 20 days old (outside the default 14-day window)
+            expect(data.visits.length).toBe(3);
         });
 
         it('should shift the visit window correctly when filter date is provided', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testUserId } });
 
-            // Look at exactly 9 days ago, window should be +/- 7 days from there (day -16 to day -2)
-            const searchWindow = new Date(Date.now() - (9 * 86400000)).toISOString();
+            // Look at 10 days ago: the window is that day and seven whole days each side (day -17 to day -3)
+            const searchWindow = new Date(Date.now() - (10 * 86400000)).toISOString();
             
             const req = new Request(`http://localhost:4000/api/profile/visits?date=${encodeURIComponent(searchWindow)}`, { method: 'GET' });
             const res = await GET(req as unknown as import("next/server").NextRequest);

@@ -64,4 +64,23 @@ describe("getKioskCertifications", () => {
         await getKioskCertifications({ limitToPresent: true });
         expect(visitFindMany).toHaveBeenCalledTimes(2);
     });
+
+    it.each([true, false])("does not cache a read that an invalidate overlaps (limitToPresent: %p)", async (limitToPresent) => {
+        let finishRead!: (rows: typeof tools) => void;
+        const reading = new Promise<void>((started) => {
+            toolFindMany.mockImplementationOnce(() => {
+                started();
+                return new Promise((resolve) => { finishRead = resolve; });
+            });
+        });
+        const overlapped = getKioskCertifications({ limitToPresent });
+        await reading;
+        invalidateKioskCertificationsCache();
+        finishRead(tools);
+        expect((await overlapped).tools).toEqual(tools);
+
+        const renamed = [{ id: 9, name: "Laser Cutter" }];
+        toolFindMany.mockResolvedValue(renamed);
+        expect((await getKioskCertifications({ limitToPresent })).tools).toEqual(renamed);
+    });
 });

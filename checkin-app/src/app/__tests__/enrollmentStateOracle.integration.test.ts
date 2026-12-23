@@ -7,11 +7,10 @@
  * Drives each real transition (T3, T3f, T3m, T4, T5, T6, T7/T9) against a real
  * DB through its OWNING code — the route handler / shared mutator that carries the
  * guard — then asserts the resulting row `classify`es to the expected state and
- * `validate`s clean. A simulated crash window (activate's first updateMany, skip
- * the release) must be flagged as an I1 violation.
+ * `validate`s clean. An activation that kept its hold must be refused by the database.
  *
  * The definition is non-behavioral: this proves the guards land rows exactly on
- * the six §3 states, never off-diagram.
+ * the named states, never off-diagram.
  */
 import { POST as RequestPost } from '@/app/api/programs/[id]/request-payment-plan/route';
 import { POST as ManualHoldPost } from '@/app/api/finance-ops/payment-plans/manual-hold/route';
@@ -32,10 +31,11 @@ jest.mock('@/lib/shopify/stock', () => {
     const actual = jest.requireActual('@/lib/shopify/stock');
     return { ...actual, changeProgramStockWith: jest.fn(actual.changeProgramStockWith) };
 });
-import { classify, validate, toRow, enumerateEnrollmentRows, type EnrollmentStateName } from '@/lib/programs/enrollmentState';
+import { classify, validate, toRow, type EnrollmentStateName } from '@/lib/programs/enrollmentState';
 import type { FeeHelpRequest } from '@/generated/prisma/client';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { spendFixtureSeat } from '@/test-helpers/programOrderSeat';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
@@ -44,12 +44,11 @@ const mockSession = require('next-auth/next').getServerSession;
 
 const TAG = 'enroll-oracle-test';
 
-const FEE_HELP_MIGRATION = path.join(__dirname, '../../../prisma/migrations/20261209120000_fee_help_request/migration.sql');
+const FEE_HELP_MIGRATION = path.join(__dirname, '../../../prisma/migrations/20261222100000_fee_help_request_checks/migration.sql');
 
-/** The migration's backfill, scoped to one place by appending a WHERE. */
-function backfillForOnePlace(): string {
-    const block = fs.readFileSync(FEE_HELP_MIGRATION, 'utf8').split('-- >>> BACKFILL START')[1].split('-- >>> BACKFILL END')[0];
-    return `${block.trim().replace(/;$/, '')} WHERE "programId" = $1 AND "personId" = $2`;
+/** The migration's backfill statement. */
+function backfillSql(): string {
+    return fs.readFileSync(FEE_HELP_MIGRATION, 'utf8').split('-- >>> BACKFILL START')[1].split('-- >>> BACKFILL END')[0].trim();
 }
 
 /** What the backfill's CASE gives a row, read off the design. */
@@ -79,7 +78,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
         });
         selfId = self.id;
         const board = await fixtureClient.person.create({
-            data: { name: 'Oracle Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: 'HH', ...WITH_EMERGENCY_CONTACT } } },
+            data: { name: 'Oracle Board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: 'HH', ...WITH_EMERGENCY_CONTACT } } },
         });
         boardId = board.id;
         // shopifyVariantId present so the apply-time hold logic engages (single pool).
@@ -250,16 +249,34 @@ describe('enrollment state — validator oracle over real transitions', () => {
         await assertState('PENDING_HELD_DENIED');
     });
 
-    it('T6f deny with no hold: PENDING_HOLD_FAILED → PENDING_UNPAID, once', async () => {
+    it('T6f deny with no hold: PENDING_HOLD_FAILED → PENDING_DENIED, once, and a second request is refused', async () => {
         await seed({ req: true, held: false, den: false }); // PENDING_HOLD_FAILED
         mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
         const res = await RefusePost(financeReq('http://localhost/api/finance-ops/payment-plans/refuse'));
         expect(res.status).toBe(200);
-        await assertState('PENDING_UNPAID');
+        await assertState('PENDING_DENIED');
 
         const again = await RefusePost(financeReq('http://localhost/api/finance-ops/payment-plans/refuse'));
         expect(again.status).toBe(409);
-        await assertState('PENDING_UNPAID');
+        await assertState('PENDING_DENIED');
+
+        mockSession.mockResolvedValue({ user: { id: selfId } });
+        const resent = await RequestPost(reqReq('SCHOLARSHIP'), params());
+        expect(resent.status).toBe(409);
+        expect(shopify.changeProgramStockWith).not.toHaveBeenCalled();
+        await assertState('PENDING_DENIED');
+    });
+
+    it('T4 activate (payment) from PENDING_DENIED → ACTIVE, no hold to release', async () => {
+        await seed({ req: true, held: false, den: false }); // PENDING_HOLD_FAILED
+        mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
+        expect((await RefusePost(financeReq('http://localhost/api/finance-ops/payment-plans/refuse'))).status).toBe(200);
+        const { activatedCount, releasedHoldCount } = await activateProgramEnrollment({
+            programId, personIds: [selfId], shopifyOrderId: 'order-oracle-denied-unheld',
+        });
+        expect(activatedCount).toBe(1);
+        expect(releasedHoldCount).toBe(0);
+        await assertState('ACTIVE');
     });
 
     // T7/T9 all funnel through the one shared exit (deleteAndReleaseHold);
@@ -348,6 +365,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
             where: { programId_personId: { programId, personId: selfId } },
             data: { shopifyOrderId: 'order-old-stint' },
         });
+        await spendFixtureSeat(programId, selfId, 'order-old-stint');
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
         await withdrawParticipant(programId, selfId, program);
         // Priced and on sale, so a self-enrolment owes a payment.
@@ -380,6 +398,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
             where: { programId_personId: { programId, personId: selfId } },
             data: { shopifyOrderId: 'order-old-stint', wasOrgMemberAtApproval: true },
         });
+        await spendFixtureSeat(programId, selfId, 'order-old-stint');
         const program = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
         await withdrawParticipant(programId, selfId, program);
         mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
@@ -392,49 +411,35 @@ describe('enrollment state — validator oracle over real transitions', () => {
         expect(row).toMatchObject({ endedAt: null, shopifyOrderId: null, wasOrgMemberAtApproval: null, isPaymentPlanRequested: false, paymentPlanDeniedAt: null });
     });
 
-    it('crash window (activate step 1 committed, release skipped) → I1 violation flagged', async () => {
+    it('an activation that leaves its hold behind is refused by the database', async () => {
         await seed({ req: true, held: true, den: false }); // PENDING_HELD, seat held
-        // Reproduce ONLY activate's first updateMany (status→ACTIVE); crash before
-        // the hold-release updateMany. The committed intermediate row holds a seat
-        // while ACTIVE — the exact §7 two-step crash window.
-        await fixtureClient.programParticipant.updateMany({
+        await expect(fixtureClient.programParticipant.updateMany({
             where: { programId, personId: selfId, status: 'PENDING' },
-            data: { status: 'ACTIVE', pendingSince: null, shopifyOrderId: 'order-crash' },
-        });
-        const dbRow = await prisma.programParticipant.findUniqueOrThrow({
-            where: { programId_personId: { programId, personId: selfId } },
-        });
-        const r = toRow(dbRow);
-        expect(classify(r)).toBeNull(); // off-diagram
-        expect(validate(r)).toEqual({ invariant: 'I1' });
+            data: { status: 'ACTIVE', feeHelpRequest: 'NONE', pendingSince: null, shopifyOrderId: 'order-crash' },
+        })).rejects.toThrow(/participant_hold_needs_fee_help/);
+        await assertState('PENDING_HELD');
     });
 
     it('the feeHelpRequest backfill maps every old-flag shape as its CASE says, from any prior value', async () => {
-        await seed({ req: false, held: false, den: false });
-        const sql = backfillForOnePlace();
-        const got: string[] = [];
-        const want: string[] = [];
-        for (const shape of enumerateEnrollmentRows()) {
-            for (const prior of ['NONE', 'OPEN', 'DENIED'] as const) {
-                const now = new Date();
-                await fixtureClient.programParticipant.update({
-                    where: { programId_personId: { programId, personId: selfId } },
-                    data: {
-                        status: shape.status,
-                        isPaymentPlanRequested: shape.isPaymentPlanRequested,
-                        inventoryHeldAt: shape.inventoryHeldAt ? now : null,
-                        paymentPlanDeniedAt: shape.paymentPlanDeniedAt ? now : null,
-                        feeHelpRequest: prior,
-                    },
-                });
-                await prisma.$executeRawUnsafe(sql, programId, selfId);
-                const row = await prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId: selfId } } });
-                const label = `${JSON.stringify(shape)} from ${prior}`;
-                got.push(`${label} → ${row.feeHelpRequest}`);
-                want.push(`${label} → ${feeHelpFromFlags({ status: shape.status, req: shape.isPaymentPlanRequested, den: shape.paymentPlanDeniedAt }, prior)}`);
+        const bools = [false, true];
+        const shapes = (['PENDING', 'ACTIVE', 'WITHDRAWN', 'RESERVED'] as const).flatMap((status) =>
+            bools.flatMap((held) => bools.flatMap((req) => bools.flatMap((den) =>
+                (['NONE', 'OPEN', 'DENIED'] as const).map((prior) => ({ status, held, req, den, prior }))))));
+        // A temporary table of the same name, without the constraints, holds the shapes they refuse.
+        const got = await fixtureClient.$transaction(async (tx) => {
+            await tx.$executeRawUnsafe('CREATE TEMP TABLE "ProgramParticipant" (LIKE "ProgramParticipant" INCLUDING DEFAULTS) ON COMMIT DROP');
+            for (const [n, { status, held, req, den, prior }] of shapes.entries()) {
+                await tx.$executeRawUnsafe(
+                    `INSERT INTO "ProgramParticipant" ("programId", "personId", "status", "isPaymentPlanRequested", "inventoryHeldAt", "paymentPlanDeniedAt", "feeHelpRequest")
+                     VALUES ($1, 1, $2::text::"ProgramParticipantStatus", $3, CASE WHEN $4 THEN now() END, CASE WHEN $5 THEN now() END, $6::text::"FeeHelpRequest")`,
+                    n, status, req, held, den, prior,
+                );
             }
-        }
+            await tx.$executeRawUnsafe(backfillSql());
+            return tx.$queryRawUnsafe<{ feeHelpRequest: FeeHelpRequest }[]>('SELECT "feeHelpRequest"::text AS "feeHelpRequest" FROM "ProgramParticipant" ORDER BY "programId"');
+        });
         expect(got).toHaveLength(96);
-        expect(got).toEqual(want);
+        expect(got.map((r, n) => ({ ...shapes[n], after: r.feeHelpRequest })))
+            .toEqual(shapes.map((shape) => ({ ...shape, after: feeHelpFromFlags(shape, shape.prior) })));
     });
 });

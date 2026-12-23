@@ -10,14 +10,15 @@ import { DELETE, POST } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
-import { orderEntitlesEnrollment, reconcileForwardProgram, type EntitlementOrder } from '@/lib/finance/reconcile/program';
+import { reconcileForwardProgram } from '@/lib/finance/reconcile/program';
+import { orderEntitlesEnrollment, type EntitlementOrder } from '@/lib/programs/orderEntitlement';
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import type { MirrorOrder } from '@/lib/shopifyRead/client';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
-jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn() }));
+jest.mock('@/lib/notifications', () => ({ sendNotification: jest.fn(), sendHandEnrollmentConfirmation: jest.fn() }));
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -36,6 +37,7 @@ jest.mock('@/lib/shopify/stock', () => ({
 }));
 import { adjustProgramInventory } from '@/lib/shopify/stock';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 process.env.NEXTAUTH_SECRET ||= 'integration-test-nextauth-secret';
 
@@ -79,7 +81,7 @@ describe('enroll by hand', () => {
         return fixtureClient.person.create({
             data: {
                 name: `Child ${TAG}`, email: `child-${n++}-${TAG}@example.com`, dateOfBirth: new Date('2015-01-01'),
-                ...(householdId ? { householdId } : { household: { create: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } } }),
+                ...(householdId ? { householdId } : { householdId: await householdWithLead(fixtureClient, { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT }) }),
             },
             select: { id: true, householdId: true },
         });
@@ -88,17 +90,17 @@ describe('enroll by hand', () => {
         await fixtureClient.programParticipant.create({
             data: {
                 programId, personId, status: 'PENDING', pendingSince: new Date(),
-                ...(held && { isPaymentPlanRequested: true, inventoryHeldAt: new Date() }),
+                ...(held && { isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() }),
             },
         });
     }
 
     beforeAll(async () => {
-        financeHouseholdId = (await prisma.household.create({ data: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } })).id;
+        financeHouseholdId = await householdWithLead(fixtureClient, { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT });
         financeId = (await fixtureClient.person.create({ data: { name: `Finance ${TAG}`, email: `finance-${TAG}@example.com`, householdId: financeHouseholdId } })).id;
-        sysadminId = (await fixtureClient.person.create({ data: { name: `Sysadmin ${TAG}`, email: `sysadmin-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isSysadmin: true } })).id;
-        boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;
-        const leaderId = (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, email: `leader-${TAG}@example.com`, household: { create: { name: `HH ${TAG}` } } } })).id;
+        sysadminId = (await fixtureClient.person.create({ data: { name: `Sysadmin ${TAG}`, email: `sysadmin-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `HH ${TAG}` }), isSysadmin: true } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;
+        const leaderId = (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, email: `leader-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: `HH ${TAG}` } } } })).id;
         programId = (await prisma.program.create({
             data: {
                 leadMentorId: leaderId,
@@ -122,7 +124,7 @@ describe('enroll by hand', () => {
         await prisma.program.delete({ where: { id: programId } });
         const people = await prisma.person.findMany({ where: { email: { endsWith: `${TAG}@example.com` } }, select: { id: true, householdId: true } });
         await prisma.emergencyContact.deleteMany({ where: { householdId: { in: people.map((p) => p.householdId) } } });
-        await prisma.person.deleteMany({ where: { id: { in: people.map((p) => p.id) } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: people.map((p) => p.id) } } } } } });
         await prisma.household.deleteMany({ where: { id: { in: [...new Set(people.map((p) => p.householdId))] } } });
         await prisma.$disconnect();
     });
@@ -306,9 +308,8 @@ describe('enroll by hand', () => {
         await claim(b.id);
         const oid = newOrderId();
         await activateProgramEnrollment({ programId, personIds: [a.id], shopifyOrderId: oid, lines: [{ ...LINE, quantity: 2, currentQuantity: 2 }] });
-        // a is removed (the audit keeps the order) and enrolls again.
+        // a is removed and enrolls again; the order's seat stays spent on them.
         await fixtureClient.programParticipant.delete({ where: { programId_personId: { programId, personId: a.id } } });
-        await prisma.auditLog.create({ data: { actorId: boardId, action: 'DELETE', tableName: 'ProgramParticipant', affectedEntityId: a.id, secondaryAffectedEntity: programId, oldData: { programId, personId: a.id, status: 'ACTIVE', shopifyOrderId: oid } } });
         await claim(a.id);
         orderLines.mockResolvedValue([{ ...LINE, quantity: 2, currentQuantity: 2 }]);
 

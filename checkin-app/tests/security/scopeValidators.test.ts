@@ -135,7 +135,6 @@ describe('coverage-only bindings stay inert', () => {
         'AgreementResignRow',
         'BudgetOwnerApprover',
         'BudgetOwnerTreasurer',
-        'PersonMailAlias',
         'ExpenseReimburseeView',
         'UnconfirmedStockRow',
         'UnconfirmedStockSettlement',

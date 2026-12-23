@@ -111,7 +111,7 @@ describe('program payment plans — Past', () => {
             data: { leadMentorId: (await person('Leader')).id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), phase: 'UPCOMING', enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-plan-past' },
         });
         programId = program.id;
-        const requested = { programId, status: 'PENDING' as const, isPaymentPlanRequested: true, inventoryHeldAt: new Date() };
+        const requested = { programId, status: 'PENDING' as const, isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' as const, inventoryHeldAt: new Date() };
         approvedId = (await person('Approved')).id;
         refusedId = (await person('Refused')).id;
         stampOnlyId = (await person('Stamped')).id;
@@ -122,7 +122,7 @@ describe('program payment plans — Past', () => {
                 { ...requested, personId: refusedId },
                 { ...requested, personId: pendingId },
                 // Refused before decisions were audited: only the stamp records it.
-                { programId, personId: stampOnlyId, status: 'PENDING', isPaymentPlanRequested: false, inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date('2026-03-01T00:00:00Z') },
+                { programId, personId: stampOnlyId, status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'DENIED', inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date('2026-03-01T00:00:00Z') },
             ],
         });
 
@@ -189,6 +189,29 @@ describe('program payment plans — Past', () => {
         const rows = await mine();
         expect(rows.filter((r) => r.personId === approvedId).map((r) => r.outcome)).toEqual(['APPROVED']);
         expect(rows.filter((r) => r.personId === refusedId).map((r) => r.outcome)).toEqual(['REFUSED']);
+    });
+
+    it('loads a decision that carries feeHelpRequest alone', async () => {
+        const decision = (newData: Prisma.InputJsonObject) =>
+            ({ actorId: boardId, action: 'EDIT' as const, tableName: 'ProgramParticipant', affectedEntityId: pendingId, secondaryAffectedEntity: programId, newData });
+        const mark = await prisma.auditLog.findFirstOrThrow({ orderBy: { id: 'desc' }, select: { id: true } });
+        await prisma.auditLog.createMany({
+            data: [
+                decision({ status: 'ACTIVE', feeHelpRequest: 'NONE', wasOrgMemberAtApproval: true }),
+                decision({ feeHelpRequest: 'DENIED' }),
+                decision({ feeHelpRequest: 'OPEN' }),
+            ],
+        });
+        const added = { id: { gt: mark.id }, affectedEntityId: pendingId, secondaryAffectedEntity: programId };
+        try {
+            const loaded = await prisma.auditLog.findMany({ where: { AND: [PROGRAM_DECISION_AUDIT, added] }, orderBy: { id: 'asc' }, select: { newData: true } });
+            expect(loaded.map((a) => a.newData)).toEqual([
+                { status: 'ACTIVE', feeHelpRequest: 'NONE', wasOrgMemberAtApproval: true },
+                { feeHelpRequest: 'DENIED' },
+            ]);
+        } finally {
+            await prisma.auditLog.deleteMany({ where: added });
+        }
     });
 
     it('leaves the still-pending request out of Past and in the pending queue alone', async () => {

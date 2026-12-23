@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { canReviewBackgroundChecks, eligibleReviewProcessIds } from "@/lib/membership/review";
-import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 
 export interface MembershipNotifications {
     /** Applications this background-check reviewer may currently attest. */

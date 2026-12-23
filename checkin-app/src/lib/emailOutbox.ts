@@ -8,7 +8,7 @@ import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
 import { householdLeadAddresses, isEmailList, listLabel, listTarget, type EmailList } from "@/lib/emailRecipients";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { normalizeEmail } from "@/lib/prismaEmailNormalize";
+import { normalizeEmail, sameAddress } from "@/lib/prismaEmailNormalize";
 
 /**
  * The email outbox: every decision-or-money email is a row, written with the decision and sent
@@ -66,6 +66,8 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "expense.reimbursementComplete": "Reimbursement-complete email",
     "donation.inKindThanks": "Donor letter",
     "receipt.mailRefused": "Mailed-receipt refusal email",
+    "receipt.mailAliasConfirmed": "Receipt-address-confirmed email",
+    "receipt.mailAliasRemoved": "Receipt-address-removed email",
     "receipt.mailReplySender": "Mailed-receipt acknowledgement",
     "receipt.mailReplyCredited": "Mailed-receipt acknowledgement",
     "attendance.selfCorrectionFlag": "Attendance-correction flag",
@@ -101,6 +103,8 @@ const LABELS: Partial<Record<TemplateKey, string>> = {
     "finance.bucketClassUnusable": "Budget bucket Class alert",
     "role.granted": "Role-granted email",
     "role.revoked": "Role-removed email",
+    "tool.certifierAdded": "Tool-certifier email",
+    "tool.certifierRemoved": "Tool-certifier-removed email",
     "program.assignment": "Program-created email",
     "program.leaderAssigned": "Program-leader email",
     "program.leaderRemoved": "Program-leader-removed email",
@@ -601,7 +605,7 @@ export async function readdressUnsentEmails(db: DbClient, prior: string | null |
     const from = normalizeEmail(prior ?? "");
     const to = normalizeEmail(next ?? "");
     if (!from || from === to) return;
-    const where: Prisma.EmailOutboxWhereInput = { recipient: { equals: from, mode: "insensitive" }, list: null, status: { in: ["PENDING", "FAILED", "UNCONFIRMED"] } };
+    const where: Prisma.EmailOutboxWhereInput = { recipient: sameAddress(from), list: null, status: { in: ["PENDING", "FAILED", "UNCONFIRMED"] } };
     if (to) {
         await db.emailOutbox.updateMany({ where, data: { recipient: to } });
         return;

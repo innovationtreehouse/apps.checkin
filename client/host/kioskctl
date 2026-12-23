@@ -41,7 +41,7 @@ in_window() {
 
 healthy() {
   local cmd tries
-  read -r -a cmd <<<"$KIOSK_HEALTH_CMD"
+  read -r -a cmd <<<"${KIOSK_HEALTH_CMD:-}"
   tries=$((KIOSK_HEALTH_TIMEOUT / 3))
   while [ "$tries" -gt 0 ]; do
     docker exec "$CONTAINER" "${cmd[@]}" >/dev/null 2>&1 && return 0
@@ -140,7 +140,7 @@ status() {
   echo "failed:   $(get failed)"
   echo "service:  $(systemctl is-active "$SERVICE")"
   # One try: status reports the state now and does not wait for a start.
-  if [ -n "$KIOSK_HEALTH_CMD" ] && KIOSK_HEALTH_TIMEOUT=3 healthy; then
+  if [ -n "${KIOSK_HEALTH_CMD:-}" ] && KIOSK_HEALTH_TIMEOUT=3 healthy; then
     echo "health:   ok"
   else
     echo "health:   FAILING"
@@ -156,7 +156,7 @@ case "$command" in
   *) usage ;;
 esac
 
-[ "$command" = reboot ] || [ -n "$KIOSK_HEALTH_CMD" ] || die "KIOSK_HEALTH_CMD is not set in $KIOSK_CONF; nothing moves without a health check"
+[ "$command" = reboot ] || [ -n "${KIOSK_HEALTH_CMD:-}" ] || die "KIOSK_HEALTH_CMD is not set in $KIOSK_CONF; nothing moves without a health check"
 
 exec 9>"$STATE/lock" || die "cannot open $STATE/lock; run as root"
 # A waiting reboot holds the gate, so the timers stop taking the update lock

@@ -193,3 +193,12 @@ it('refuses a correction for someone in an archived household', async () => {
     (prisma.$transaction as jest.Mock).mockRejectedValueOnce(new ArchivedHouseholdError());
     expect(await correct()).toMatchObject({ ok: false, refusal: 'conflict', message: expect.stringContaining('archived') });
 });
+
+it.each([
+    ['no status', { personId: 2 }, 'Missing required fields'],
+    ['a Present mark with no arrival time', { personId: 2, status: 'Present', departedAt: '2026-06-10T19:55:00Z' }, 'Arrival time is required for Present status'],
+])('refuses %s, writing nothing', async (_label, correction, message) => {
+    enrollment = { status: 'ACTIVE', endedAt: null };
+    expect(await manualEditAttendance(ctx, correction)).toMatchObject({ ok: false, refusal: 'invalid', message });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+});

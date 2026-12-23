@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
@@ -104,6 +104,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             return apiError("Participant not found", 400);
         }
         logger.error("Volunteer assignment error:", error);
+        await logBackendError(error, "POST /api/programs/[id]/volunteers");
         return apiError("Failed to assign volunteer", 500);
     }
 });
@@ -157,6 +158,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
             return apiError(error.message, error.status);
         }
         logger.error("Volunteer removal error:", error);
+        await logBackendError(error, "DELETE /api/programs/[id]/volunteers");
         return apiError("Failed to remove volunteer", 500);
     }
 });
@@ -198,7 +200,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             if (refused) return refused;
             const person = await prisma.person.findUnique({
                 where: { id: personId },
-                select: { dateOfBirth: true, isDeclaredAdult: true }
+                select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }
             });
             if (!person || !isKnownAdult(person, today)) {
                 return apiError("A core volunteer must be an adult.", 400);
@@ -249,6 +251,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             return serviceErrorResponse(error);
         }
         logger.error("Volunteer toggle error:", error);
+        await logBackendError(error, "PATCH /api/programs/[id]/volunteers");
         return apiError("Failed to toggle volunteer", 500);
     }
 });

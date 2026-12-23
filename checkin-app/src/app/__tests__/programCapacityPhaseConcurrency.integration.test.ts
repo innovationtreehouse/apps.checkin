@@ -55,7 +55,7 @@ describe('capacity and phase are judged under the Program lock', () => {
         leadId = (await fixtureClient.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'Lead', householdId, isHouseholdLead: true, isDeclaredAdult: true } })).id;
         seatedId = (await fixtureClient.person.create({ data: { email: `seated-${TAG}@example.com`, name: 'Seated', householdId } })).id;
         claimantId = (await fixtureClient.person.create({ data: { email: `claimant-${TAG}@example.com`, name: 'Claimant', householdId } })).id;
-        board.id = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', householdId: (await prisma.household.create({ data: { name: `${TAG} board household` } })).id } })).id;
+        board.id = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isHouseholdLead: true, householdId: (await prisma.household.create({ data: { name: `${TAG} board household` } })).id } })).id;
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
     });
 

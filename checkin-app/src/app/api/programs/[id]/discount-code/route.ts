@@ -3,12 +3,13 @@ import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { apiError } from "@/lib/api-response";
 import { isComponentHttpError, parseId } from "@checkin/component-kit";
-import { isMembershipFeeSettled, isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMembership";
+import { isMembershipFeeSettled } from "@/lib/orgMembership";
+import { getsMemberPrice } from "@/lib/programs/memberPrice";
 import { mintMemberDiscountCode } from "@/lib/shopify/discounts";
 import { checkoutVariantId } from "@/lib/programs/variants";
 import { fromWhere } from "@/lib/programs/enrollmentState";
 import { householdLeadship, householdLeadsWhere } from "@/lib/household/leads";
-import { isKnownAdult } from "@/lib/programAge";
+import { ageBand, isKnownAdult } from "@/lib/programAge";
 import { orgToday } from "@/lib/appSettings";
 import { PROGRAM_ENDED_PAYMENT, signCheckout } from "@/lib/programs/checkoutSignature";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
@@ -23,9 +24,10 @@ import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergenc
 // An ended program is refused with a 400: the Board settles its unpaid claims by hand.
 // One order pays for one household: `personIds` (the children in this
 // checkout) must all be in the caller's household, or the checkout is refused
-// with a 400. Otherwise always 200s with the checkout `signature` the link must
-// carry, and { code: null } when a discount doesn't apply (not a member / legacy
-// program / no unpaid claim / mint failure) — an undiscounted checkout link.
+// with a 400, as is one mixing places claimed at different prices. Otherwise
+// always 200s with the checkout `signature` the link must carry, and
+// { code: null } when a discount doesn't apply (not a member / legacy program /
+// no unpaid claim / mint failure) — an undiscounted checkout link.
 export const POST = withAuth({}, async (req, auth, { params }: { params: Promise<{ id: string }> }) => {
     const { id } = await params;
     let programId: number;
@@ -53,10 +55,11 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
     // Paying takes on the places' payment, so the same known-adult rule as enrolling applies.
     const leadAge = await prisma.person.findFirst({
         where: { id: auth.user.id, ...householdLeadsWhere(caller.householdId) },
-        select: { dateOfBirth: true, isDeclaredAdult: true },
+        select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
     });
-    if (!leadAge || !isKnownAdult(leadAge, await orgToday())) {
-        return apiError(leadAge?.dateOfBirth
+    const today = await orgToday();
+    if (!leadAge || !isKnownAdult(leadAge, today)) {
+        return apiError(leadAge && ageBand(leadAge, today) === "youth"
             ? "A household lead under 18 can't enroll a participant."
             : "Add your date of birth (or confirm you are over 25) before enrolling someone.", 403);
     }
@@ -67,31 +70,34 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
     }
     const signature = signCheckout(programId, personIds, caller.householdId);
 
-    // The discount is the gap between the two prices, so both must be known.
     const variantId = checkoutVariantId(program);
-    if (!variantId || program.orgMemberPriceCents == null || program.nonOrgMemberPriceCents == null) {
-        return NextResponse.json({ code: null, signature });
-    }
+    const fullPriceCents = program.nonOrgMemberPriceCents;
+    if (!variantId || fullPriceCents == null) return NextResponse.json({ code: null, signature });
 
     // The membership fee is settled, not "is a member": a household that has paid and is waiting on
-    // background clearance pays the member rate too.
-    const isMemberNow = await isMembershipFeeSettled(auth.user.id);
-    if (!isMemberNow) return NextResponse.json({ code: null, signature });
-
-    // A settled membership fee doesn't necessarily cover the program's WHOLE run — a
-    // not-yet-renewed household is valid only through the upcoming membership-year
-    // boundary, so a program ending after that boundary must charge full price.
-    const covers = await isMembershipFeeSettledThrough(auth.user.id, await programCoverageDate(program));
-    if (!covers) return NextResponse.json({ code: null, signature, reason: "membership_ends_before_program" });
-
-    const amountOffCents = program.nonOrgMemberPriceCents - program.orgMemberPriceCents;
-    if (amountOffCents <= 0) return NextResponse.json({ code: null, signature });
+    // background clearance pays the member rate too. A settled fee doesn't necessarily cover the
+    // program's WHOLE run: a not-yet-renewed household is valid only through the upcoming
+    // membership-year boundary, so it pays the full price of a program ending after that.
+    const hasMemberPrice = program.orgMemberPriceCents != null && await isMembershipFeeSettled(auth.user.id);
+    const covers = hasMemberPrice && await getsMemberPrice(program, auth.user.id);
+    const householdPriceCents = covers ? program.orgMemberPriceCents ?? fullPriceCents : fullPriceCents;
+    const noCode = { code: null, signature, ...(hasMemberPrice && !covers && { reason: "membership_ends_before_program" }) };
 
     // A code is minted only for a checkout that pays for real unpaid claims.
-    const unpaid = await prisma.programParticipant.count({
+    const unpaid = await prisma.programParticipant.findMany({
         where: { programId, personId: { in: personIds }, ...fromWhere("PENDING_UNPAID") },
+        select: { claimedFullPriceCents: true },
     });
-    if (unpaid !== personIds.length) return NextResponse.json({ code: null, signature });
+    if (unpaid.length !== personIds.length) return NextResponse.json(noCode);
+
+    // A place claimed before the program opened to everyone pays no more than its full price then.
+    const owed = new Set(unpaid.map((p) => Math.min(householdPriceCents, p.claimedFullPriceCents ?? fullPriceCents)));
+    if (owed.size > 1) {
+        return apiError("These places were claimed at different prices. Pay for them one person at a time.", 400);
+    }
+    const [owedCents] = owed;
+    const amountOffCents = fullPriceCents - owedCents;
+    if (amountOffCents <= 0) return NextResponse.json(noCode);
 
     const code = await mintMemberDiscountCode(program, caller.householdId, amountOffCents);
     return NextResponse.json({ code, signature });

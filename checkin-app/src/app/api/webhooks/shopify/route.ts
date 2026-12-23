@@ -10,7 +10,8 @@ import { unentitledMemberCodeUse } from "@/lib/programs/memberDiscountCode";
 import { raisePaymentException } from "@/lib/finance/reconcile/exceptions";
 import { findMembershipLine, membershipVariantYears, raiseMembershipPaymentOutcome } from "@/lib/finance/reconcile/membership";
 import { isPaid } from "@/lib/finance/reconcile/orderStatus";
-import { MEMBER_CODE_UNENTITLED, orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/finance/reconcile/program";
+import { MEMBER_CODE_UNENTITLED } from "@/lib/finance/reconcile/program";
+import { orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/programs/orderEntitlement";
 import { explain } from "@/lib/finance/reconcile/reasons";
 import { returnTestOrderStock } from "@/lib/finance/reconcile/reversals";
 import { isShopifyTestNotification, logRejectedShopifyWebhook, recordShopifyWebhookReceipt } from "@/lib/shopifyWebhookReceipt";
@@ -26,6 +27,8 @@ interface ShopifyOrder {
     processed_at?: string | null;
     /** Coupons applied at checkout — the program member-code entitlement check below. */
     discount_codes?: { code?: string }[];
+    /** What the coupons took off the order. */
+    total_discounts?: string | null;
 }
 
 // Shopify Webhook for `orders/paid`.
@@ -45,6 +48,7 @@ export const POST = withWebhook({ provider: "shopify", verify: (req, rawBody) =>
             financialStatus: order.financial_status ?? null,
             cancelledAt: order.cancelled_at ? new Date(order.cancelled_at) : null,
             totalRefundedCents: 0,
+            discountCents: dollarsToCentsOrNull(order.total_discounts ?? undefined) ?? 0,
             lines: (order.line_items ?? []).map((li) => {
                 const quantity = li.quantity ?? 1;
                 return { variantId: String(li.variant_id), quantity, currentQuantity: li.current_quantity ?? quantity, ...(li.price && { unitPriceCents: dollarsToCentsOrNull(li.price) }) };

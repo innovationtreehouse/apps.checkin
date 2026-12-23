@@ -109,7 +109,7 @@ async function enrollment(email: string) {
     const hh = await prisma.household.create({ data: { name: `HH ${TAG} ${email}` } });
     const person = await fixtureClient.person.create({ data: { email, name: `Lead ${email}`, isHouseholdLead: true, householdId: hh.id } });
     const variantId = `variant-${email}`;
-    const leader = await fixtureClient.person.create({ data: { name: `Leader ${email}`, household: { create: { name: `HH ${TAG} leader ${email}` } } } });
+    const leader = await fixtureClient.person.create({ data: { name: `Leader ${email}`, isHouseholdLead: true, household: { create: { name: `HH ${TAG} leader ${email}` } } } });
     const program = await prisma.program.create({
         data: { leadMentorId: leader.id, appliesToYear: 2026, ...fixtureProgramName(`Program ${TAG} ${email}`), startAt: new Date("2026-06-01"), endAt: new Date("2026-08-01"), shopifyVariantId: variantId },
     });

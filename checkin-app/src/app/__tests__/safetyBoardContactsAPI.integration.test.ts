@@ -51,6 +51,7 @@ describe('GET /api/safety/board-contacts', () => {
                 googleId: `google-${TAG}`,
                 isBoardMember: true,
                 roles: roleRows({ isBoardMember: true }),
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH" } },
             },
         });
@@ -62,6 +63,7 @@ describe('GET /api/safety/board-contacts', () => {
                 name: `Keyholder ${TAG}`,
                 email: `isKeyholder-${TAG}@example.com`,
                 isKeyholder: true,
+                isHouseholdLead: true,
                 household: { create: { name: "Test HH" } },
             },
         });

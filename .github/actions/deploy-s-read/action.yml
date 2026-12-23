@@ -72,7 +72,7 @@ runs:
         set -euo pipefail
         # Repo-root build context (workspace install) — see s-read-function/Dockerfile.
         docker build -f s-read-function/Dockerfile -t "$IMAGE" .
-        docker push "$IMAGE"
+        ./scripts/ci-push-image.sh "$IMAGE"
         echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
 
     # Both families get a new revision pointing at the new image (the infra repo

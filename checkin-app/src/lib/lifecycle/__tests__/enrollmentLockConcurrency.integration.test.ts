@@ -48,7 +48,7 @@ describe('two enrollment moves on one row', () => {
 
     beforeAll(async () => {
         const person = await fixtureClient.person.create({
-            data: { name: 'Race Row', email: `${TAG}@example.com`, household: { create: { name: TAG } } },
+            data: { name: 'Race Row', email: `${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         personId = person.id;
         householdId = person.householdId;
@@ -57,7 +57,7 @@ describe('two enrollment moves on one row', () => {
             data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(TAG), enrollmentStatus: 'OPEN' },
         })).id;
         await fixtureClient.programParticipant.create({
-            data: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date() },
+            data: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() },
         });
     });
 

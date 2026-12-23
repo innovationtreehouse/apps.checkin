@@ -15,6 +15,10 @@ jest.mock('@/lib/auth', () => ({
     withAuth: (_opts: unknown, handler: (req: Request, auth: unknown) => unknown) =>
         (req: Request, auth: unknown) => handler(req, auth),
 }));
+jest.mock('@/lib/appSettings', () => ({
+    ...jest.requireActual('@/lib/appSettings'),
+    resolveDisplayTimezone: jest.fn().mockResolvedValue('America/Chicago'),
+}));
 
 import { GET } from '../route';
 import prisma from '@/lib/prisma';
@@ -76,10 +80,12 @@ describe('GET /api/system-status/audit-log — day filters', () => {
         expect(findMany()).not.toHaveBeenCalled();
     });
 
-    it('filters an inclusive day range', async () => {
-        await call('?from=2026-01-02&to=2026-01-03');
+    it.each([
+        ['an ordinary day', '2026-12-22', '2026-12-22T06:00:00.000Z', '2026-12-23T06:00:00.000Z'],
+        ['the day clocks go back', '2026-11-01', '2026-11-01T05:00:00.000Z', '2026-11-02T06:00:00.000Z'],
+    ])("filters %s by the organization's midnights", async (_label, day, gte, lt) => {
+        await call(`?from=${day}&to=${day}`);
         const { where } = findMany().mock.calls[0][0];
-        expect(where.timestamp.gte).toEqual(new Date('2026-01-02T00:00:00.000'));
-        expect(where.timestamp.lte).toEqual(new Date('2026-01-03T23:59:59.999'));
+        expect(where.timestamp).toEqual({ gte: new Date(gte), lt: new Date(lt) });
     });
 });

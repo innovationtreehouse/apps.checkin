@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { enqueueLeaderChange, enqueueNewProgramLeader, enqueueRoleChanges, enqueueCoreVolunteerChange } from '../changeNotices';
+import { enqueueLeaderChange, enqueueNewProgramLeader, enqueueRoleChanges, enqueueCoreVolunteerChange, enqueueCertifierChange } from '../changeNotices';
 import type { DbClient } from '../db-client';
 
 type Row = { templateKey: string; recipient: string; subject: string; html: string; about: string; idempotencyKey: string; status?: string; failureReason?: string };
@@ -110,5 +110,32 @@ describe('enqueueRoleChanges and enqueueCoreVolunteerChange', () => {
         const { tx, rows } = fakeTx(people);
         await enqueueCoreVolunteerChange(tx, { id: 42, name: 'FLL Team A' }, 7, false, 55);
         expect(subjects(rows)).toEqual({ 'old@b.com': 'You are no longer a core volunteer for FLL Team A' });
+    });
+});
+
+describe('enqueueCertifierChange', () => {
+    it('writes the email to a person made certifier, naming the tool and what they can do', async () => {
+        const { tx, rows } = fakeTx(people);
+        await enqueueCertifierChange(tx, 'Table Saw', 9, true, 55);
+        expect(rows).toEqual([expect.objectContaining({
+            templateKey: 'tool.certifierAdded', recipient: 'new@b.com', subject: 'You are now a certifier on Table Saw',
+            idempotencyKey: 'certifier-change:55', about: 'Tool-certifier email to New Holder: made certifier on Table Saw',
+        })]);
+        expect(rows[0].html).toMatch(/set other people.*levels on it/);
+    });
+
+    it('writes the email to a person who stops being certifier', async () => {
+        const { tx, rows } = fakeTx(people);
+        await enqueueCertifierChange(tx, 'Table Saw', 7, false, 56);
+        expect(rows).toEqual([expect.objectContaining({
+            templateKey: 'tool.certifierRemoved', recipient: 'old@b.com', subject: 'You are no longer a certifier on Table Saw',
+            idempotencyKey: 'certifier-change:56', about: 'Tool-certifier-removed email to Old Holder: no longer certifier on Table Saw',
+        })]);
+    });
+
+    it('writes a stuck email when the person has no address', async () => {
+        const { tx, rows } = fakeTx(people);
+        await enqueueCertifierChange(tx, 'Table Saw', 11, true, 57);
+        expect(rows).toEqual([expect.objectContaining({ recipient: '', status: 'FAILED', failureReason: expect.stringMatching(/no email address/) })]);
     });
 });

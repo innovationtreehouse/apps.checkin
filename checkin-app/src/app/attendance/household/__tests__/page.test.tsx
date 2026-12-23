@@ -2,10 +2,11 @@
 import { screen } from "@testing-library/react";
 jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
-import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
+import { pressFromKeyboard, renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
+import { ModalsProvider } from "@mantine/modals";
 import { pinTimezone } from "@/test-helpers/tz";
 import HouseholdCheckins from "../page";
-import { fireEvent, within } from "@testing-library/react";
+import { fireEvent, waitFor, within } from "@testing-library/react";
 
 beforeEach(() => resetRtl());
 
@@ -98,6 +99,38 @@ describe("HouseholdCheckins", () => {
         expect(await screen.findByText("Sibling")).toBeInTheDocument();
         expect(screen.queryByLabelText("Edit visit")).not.toBeInTheDocument();
         expect(screen.queryByText("Still checked in")).not.toBeInTheDocument();
+    });
+
+    describe("deleting a household member's visit", () => {
+        const openDialog = async () => {
+            setSession({ id: 1, householdLead: true });
+            const fetchMock = mockFetchJson({
+                "/api/household/visits": {
+                    visits: [{ id: 5, person: { name: "Kid One" }, event: null, arrivedAt: "2026-06-01T15:00:00.000Z", departedAt: "2026-06-01T16:00:00.000Z" }],
+                },
+                "/api/attendance/manual/5": {},
+            });
+            renderWithProviders(<ModalsProvider><HouseholdCheckins /></ModalsProvider>);
+            const trigger = await screen.findByRole("button", { name: "Delete visit" });
+            pressFromKeyboard(trigger);
+            const dialog = await screen.findByRole("dialog", { name: "Delete this visit?" });
+            expect(dialog).toHaveTextContent("Kid One on 6/1/2026");
+            return { fetchMock, trigger, dialog };
+        };
+        const deleted = expect.objectContaining({ method: "DELETE" });
+
+        it("deletes it once confirmed", async () => {
+            const { fetchMock, dialog } = await openDialog();
+            fireEvent.click(within(dialog).getByRole("button", { name: "Delete visit" }));
+            await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/attendance/manual/5", deleted));
+        });
+
+        it("changes nothing on Cancel, and returns focus to the button", async () => {
+            const { fetchMock, trigger, dialog } = await openDialog();
+            fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+            await waitFor(() => expect(trigger).toHaveFocus());
+            expect(fetchMock).not.toHaveBeenCalledWith("/api/attendance/manual/5", deleted);
+        });
     });
 
     it("shows the failure, not an empty history, when the load fails", async () => {

@@ -1,18 +1,25 @@
 import { NextResponse } from "next/server";
+import { ServiceError } from "@checkin/component-kit";
 import { withAuth } from "@/lib/auth";
 import { handler, forbidden, unauthorized } from "@/security/handler";
 import { Prisma, ToolLevel, type ToolStatus } from '@/generated/prisma/client';
 import prisma from "@/lib/prisma";
 import type { SealedTx } from "@/lib/lifecycle/sealed";
 import { logBackendError } from "@/lib/logger";
+import { enqueueCertifierChange } from "@/lib/changeNotices";
+import { deliverOutbox } from "@/lib/emailOutbox";
 import { apiError } from "@/lib/api-response";
-import { isActiveOrgMember } from "@/lib/orgMembership";
+import { ACTIVE_ORG_MEMBER_PERSON_WHERE, isActiveOrgMember } from "@/lib/orgMembership";
+import { orgToday } from "@/lib/appSettings";
+import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positionCheck";
+import { LAST_CERTIFIER_CODE } from "@/lib/shop/lastCertifierCode";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
 import { refuseSelfGrant, SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 const CERTIFIER_LEVEL = ToolLevel.MAY_CERTIFY_OTHERS;
 const NOT_A_CERTIFIER_MESSAGE = "Forbidden: You are not authorized to certify users on this tool";
+const LAST_CERTIFIER_MESSAGE = "Nobody else can act as a certifier on this tool. Once this person is lowered, nobody can set a level below certifier on it until another certifier is named.";
 const TARGET_NOT_MEMBER_MESSAGE = "Forbidden: target must belong to an active Treehouse Member household";
 
 // Rank, lowest first; it differs from the enum's declaration order (DOF ranks above CERTIFIED).
@@ -40,7 +47,7 @@ const CERT_COLUMNS = {
 } as const;
 
 type CertWrite =
-    | { kind: 'written'; cert: ToolStatus }
+    | { kind: 'written'; cert: ToolStatus; emails: number[]; checkAcknowledgementId: number | null }
     | { kind: 'certifier' }
     | { kind: 'notCertifier' }
     | { kind: 'targetNotMember' }
@@ -49,6 +56,28 @@ type CertWrite =
 async function callerStillCertifies(tx: SealedTx, personId: number, toolId: number): Promise<boolean> {
     const [row] = await tx.$queryRaw<{ level: ToolLevel }[]>`SELECT level FROM "ToolStatus" WHERE "personId" = ${personId} AND "toolId" = ${toolId} FOR SHARE`;
     return row?.level === CERTIFIER_LEVEL;
+}
+
+/**
+ * Whether anyone holding the certifier level on the tool can set levels on it: a member of an active
+ * household, or a sysadmin or Board member whose household isn't denied. The tool's row lock makes two
+ * people lowering its last two certifiers take turns, so the second counts after the first commits.
+ */
+async function toolHasWorkingCertifier(tx: SealedTx, toolId: number): Promise<boolean> {
+    await tx.$queryRaw`SELECT id FROM "Tool" WHERE id = ${toolId} FOR NO KEY UPDATE`;
+    const working = await tx.toolStatus.count({
+        where: {
+            toolId,
+            level: CERTIFIER_LEVEL,
+            person: {
+                OR: [
+                    ACTIVE_ORG_MEMBER_PERSON_WHERE,
+                    { roles: { some: { role: { in: ['SYSADMIN', 'BOARD'] } } }, NOT: { household: { orgMembership: { status: 'DENIED' } } } },
+                ],
+            },
+        },
+    });
+    return working > 0;
 }
 
 function isToolLevel(value: unknown): value is ToolLevel {
@@ -111,7 +140,7 @@ export const POST = withAuth({}, async (req, auth) => {
 
     try {
         const body = await req.json();
-        const { personId, toolId, level } = body;
+        const { personId, toolId, level, acknowledgeCheck, acknowledgeLastCertifier } = body;
 
         if (!personId || !toolId || !level) {
             return apiError("Missing required fields", 400);
@@ -155,6 +184,8 @@ export const POST = withAuth({}, async (req, auth) => {
             return apiError("Forbidden: certifier must belong to an active Treehouse Member household", 403);
         }
         const targetIsActiveMember = await isActiveOrgMember(pId);
+
+        const today = await orgToday();
 
         const outcome = await prisma.$transaction(async (tx): Promise<CertWrite> => {
             const currentStatus = await tx.toolStatus.findUnique({
@@ -209,7 +240,7 @@ export const POST = withAuth({}, async (req, auth) => {
                 where: { personId_toolId: { personId: pId, toolId: tId } }
             });
 
-            await tx.auditLog.create({
+            const audit = await tx.auditLog.create({
                 data: {
                     actorId: currentUserId,
                     action: currentStatus ? 'EDIT' : 'CREATE',
@@ -220,7 +251,20 @@ export const POST = withAuth({}, async (req, auth) => {
                     newData: cert
                 }
             });
-            return { kind: 'written', cert };
+
+            const isCertifier = level === CERTIFIER_LEVEL;
+            if (isCertifier === (currentStatus?.level === CERTIFIER_LEVEL)) return { kind: 'written', cert, emails: [], checkAcknowledgementId: null };
+
+            // Each warning throws until it is acknowledged, which rolls the write back.
+            let checkAcknowledgementId: number | null = null;
+            if (isCertifier) {
+                checkAcknowledgementId = await gatePositionCheck(tx, { personId: pId, position: 'TOOL_CERTIFIER', actorId: currentUserId, acknowledged: acknowledgeCheck === true, today });
+            } else if (acknowledgeLastCertifier !== true && !(await toolHasWorkingCertifier(tx, tId))) {
+                throw new ServiceError(409, LAST_CERTIFIER_MESSAGE, LAST_CERTIFIER_CODE);
+            }
+
+            const { name: toolName } = await tx.tool.findUniqueOrThrow({ where: { id: tId }, select: { name: true } });
+            return { kind: 'written', cert, emails: [await enqueueCertifierChange(tx, toolName, pId, isCertifier, audit.id)], checkAcknowledgementId };
         });
 
         if (outcome.kind === 'certifier') {
@@ -238,8 +282,13 @@ export const POST = withAuth({}, async (req, auth) => {
         const upsertedCert = outcome.cert;
 
         invalidateKioskCertificationsCache();
+        await emailAfterAssignment(outcome.checkAcknowledgementId === null ? [] : [outcome.checkAcknowledgementId], currentUserId);
+        await deliverOutbox(outcome.emails);
         return NextResponse.json({ success: true, certification: upsertedCert });
     } catch (error: unknown) {
+        if (error instanceof ServiceError) {
+            return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+        }
         await logBackendError(error, "POST /api/shop/certifications");
         return apiError("Failed to upsert certification", 500);
     }

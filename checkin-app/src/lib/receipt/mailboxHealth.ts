@@ -5,7 +5,7 @@
  * Each check records its outcome on the Problems list, so the nightly run calls it too.
  */
 import { kindOf } from "@checkin/component-kit";
-import { message, withTimeout, type ConfigCheck } from "@/lib/configHealth";
+import { message, withTimeout, type ConfigCheck } from "@/lib/healthCheck";
 import { gmailAccessToken } from "@/lib/receipt/gmailToken";
 import { receiptMailboxConfig } from "@/lib/receipt/mailboxConfig";
 import { clearSignInFailure, recordSignInFailure } from "@/lib/signInFailures";

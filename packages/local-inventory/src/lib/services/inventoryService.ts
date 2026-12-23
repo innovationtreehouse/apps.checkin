@@ -1,5 +1,5 @@
 import type { OrgItem, Prisma } from "../../generated/prisma/client";
-import { isRecordNotFoundError, type Db } from "../db/index";
+import { isRecordNotFoundError, isUniqueConstraintError, type Db } from "../db/index";
 import type { InventoryChangeType } from "../db/schema";
 import type { InventoryRepository } from "../repositories/inventoryRepository";
 import { ServiceError } from "@checkin/component-kit";
@@ -15,6 +15,8 @@ export type QtyChangeMeta = {
   conversionFactor?: number;
   conversionVersion?: number;
 };
+
+const ALREADY_ADDED = "Organization entry already exists for this GTIN-13. Use PUT to update.";
 
 /** Refuse a location id that names no location of this org; null and undefined pass. */
 async function assertOwnLocations(
@@ -130,7 +132,7 @@ export function createInventoryService({
       const backstockLocationId = data.backstockLocationId ?? null;
       if (sameLocations(locationId, backstockLocationId)) throw new ServiceError(400, SAME_LOCATIONS);
       const existing = await inventoryRepo.findOne(orgId, data.gtin13);
-      if (existing) throw new ServiceError(409, "Organization entry already exists for this GTIN-13. Use PUT to update.");
+      if (existing) throw new ServiceError(409, ALREADY_ADDED);
 
       const now = new Date();
       const exQty = data.existingQuantity ?? 0;
@@ -147,6 +149,8 @@ export function createInventoryService({
             locationId,
             backstockLocationId,
           },
+        }).catch((err: unknown) => {
+          throw isUniqueConstraintError(err) ? new ServiceError(409, ALREADY_ADDED) : err;
         });
         await tx.inventoryLog.create({
           data: {

@@ -149,6 +149,7 @@ describe("runDevDataCheck linked-record traversal", () => {
             { personId: 4, associatedEventId: null },
         ],
         '"EmergencyContact"': [{ householdId: 12 }],
+        '"TrustedAdult"': [{ householdId: 16 }],
         '"HouseholdMember"': [{ householdId: 12, personId: 4 }],
         '"Note"': [{ personId: 1 }],
     };
@@ -158,12 +159,14 @@ describe("runDevDataCheck linked-record traversal", () => {
         { tbl: '"Visit"', col: "personId", ref: '"Person"' },
         { tbl: '"Visit"', col: "associatedEventId", ref: '"Event"' },
         { tbl: '"EmergencyContact"', col: "householdId", ref: '"Household"' },
+        { tbl: '"TrustedAdult"', col: "householdId", ref: '"Household"' },
         { tbl: '"HouseholdMember"', col: "householdId", ref: '"Household"' },
         { tbl: '"HouseholdMember"', col: "personId", ref: '"Person"' },
         { tbl: '"Note"', col: "personId", ref: '"Person"' },
     ];
 
-    function graphDb() {
+    // Households 15 and 16 have nobody in them; a trusted adult still points at 16.
+    function graphDb(householdIds = [10, 12]) {
         const tx = {
             $executeRawUnsafe: jest.fn(async () => 0),
             $queryRawUnsafe: jest.fn(async (sql: string, ids?: number[]) => {
@@ -175,7 +178,7 @@ describe("runDevDataCheck linked-record traversal", () => {
                         { id: 4, email: OTHER, householdId: 12 },
                     ];
                 }
-                if (sql.includes('FROM "Household"')) return [{ id: 10 }, { id: 12 }];
+                if (sql.includes('FROM "Household"')) return householdIds.map((id) => ({ id }));
                 const table = /FROM ("\w+")/.exec(sql)![1];
                 const where = /"(\w+)" = ANY/.exec(sql)![1];
                 const rows = TABLES[table].filter((r) => ids!.includes(r[where] as number));
@@ -201,6 +204,17 @@ describe("runDevDataCheck linked-record traversal", () => {
             { table: "HouseholdMember", column: "householdId", rows: 1 },
             { table: "HouseholdMember", column: "personId", rows: 1 },
         ]);
+    });
+
+    it.each([
+        ["leaves out an empty household no row points at", [10, 15], 0],
+        ["counts an empty household a row still points at", [10, 16], 1],
+        ["counts a household with an outside email", [10, 12], 1],
+    ])("%s", async (_name, householdIds, notSeeded) => {
+        process.env.CHECKIN_ENV = "dev";
+        const report = await runDevDataCheck(graphDb(householdIds), REMOTE_URL);
+
+        expect(report.households).toEqual({ total: 2, notSeeded });
     });
 
     it("counts each record reached through the linking rows once, skipping nulls and the person and household tables", async () => {

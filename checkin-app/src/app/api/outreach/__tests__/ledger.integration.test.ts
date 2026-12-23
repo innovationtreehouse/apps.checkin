@@ -14,6 +14,7 @@ import { POST as PROCESS_BATCH } from '@/app/api/outreach/process-batch/route';
 import { GET as STATUS_GET, POST as STATUS_POST } from '@/app/api/outreach/status/route';
 import { POST as TEST_SEND } from '@/app/api/outreach/test-send/route';
 import prisma from '@/lib/prisma';
+import { BulkSendItemStatus } from '@/generated/prisma/client';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
@@ -122,7 +123,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         // items land in the first batch). The board fixture is recreated below.
         await wipeHouseholds();
         const boardHh = await prisma.household.create({ data: { name: `Board ${TAG}` } });
-        boardId = (await fixtureClient.person.create({ data: { name: 'Board', email: `boardperson-${TAG}@example.com`, householdId: boardHh.id, isBoardMember: true } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Board', email: `boardperson-${TAG}@example.com`, isHouseholdLead: true, householdId: boardHh.id, isBoardMember: true } })).id;
         await setBoundary(BOUNDARY);
     });
 
@@ -233,7 +234,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         const lead = (hhId: number) => prisma.person.findFirstOrThrow({ where: { householdId: hhId } });
         const [olderLead, newerLead] = [await lead(older.id), await lead(newer.id)];
         const queuedSend = (p: { id: number; email: string | null }) =>
-            prisma.bulkSend.create({ data: { emailType: 'opening', audience: 'opening', senderId: boardId, items: { create: [{ personId: p.id, email: p.email ?? '', variant: 'renew', status: 'queued' }] } } });
+            prisma.bulkSend.create({ data: { emailType: 'opening', audience: 'opening', senderId: boardId, items: { create: [{ personId: p.id, email: p.email ?? '', variant: 'renew', status: BulkSendItemStatus.queued }] } } });
         const olderSend = await queuedSend(olderLead);
         const newerSend = await queuedSend(newerLead);
         asBoard(boardId);
@@ -242,7 +243,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         expect(await res.json()).toMatchObject({ bulkSendId: olderSend.id, processed: 1, remaining: 0 });
         expect(delivered()).toEqual([`older-${TAG}@example.com`]);
         expect((await prisma.bulkSend.findUniqueOrThrow({ where: { id: olderSend.id } })).completedAt).not.toBeNull();
-        expect(await prisma.bulkSendItem.count({ where: { bulkSendId: newerSend.id, status: 'queued' } })).toBe(1);
+        expect(await prisma.bulkSendItem.count({ where: { bulkSendId: newerSend.id, status: BulkSendItemStatus.queued } })).toBe(1);
     });
 
     it('reminds the Board of an idle unfinished send, and not of an active or finished one', async () => {
@@ -289,7 +290,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
 
         // The page's Retry re-queues no outbox message.
         expect((await STATUS_POST(req('POST', { action: 'retry', bulkSendId }))).status).toBe(200);
-        expect(await prisma.bulkSendItem.count({ where: { bulkSendId, status: 'queued' } })).toBe(0);
+        expect(await prisma.bulkSendItem.count({ where: { bulkSendId, status: BulkSendItemStatus.queued } })).toBe(0);
 
         (deliverEmail as jest.Mock).mockResolvedValue({ outcome: 'sent', messageId: null });
         await retryOutboxEmail({ id: String(row.id), step: FAILED_STEP });
@@ -359,7 +360,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         asBoard(boardId);
         const created = await (await SEND(req('POST', { emailType: 'opening' }))).json();
         const bulkSendId = created.bulkSend.id;
-        await prisma.bulkSendItem.updateMany({ where: { bulkSendId }, data: { status: 'failed', error: 'sendEmail failed' } });
+        await prisma.bulkSendItem.updateMany({ where: { bulkSendId }, data: { status: BulkSendItemStatus.failed, error: 'sendEmail failed' } });
         await prisma.bulkSend.update({ where: { id: bulkSendId }, data: { completedAt: new Date() } });
 
         const retryRes = await STATUS_POST(req('POST', { action: 'retry', bulkSendId }));
@@ -379,7 +380,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         // Send A: completed with a failed item from before the outbox.
         const aRes = await SEND(req('POST', { emailType: 'opening' }));
         const a = await aRes.json();
-        await prisma.bulkSendItem.updateMany({ where: { bulkSendId: a.bulkSend.id }, data: { status: 'failed' } });
+        await prisma.bulkSendItem.updateMany({ where: { bulkSendId: a.bulkSend.id }, data: { status: BulkSendItemStatus.failed } });
         await prisma.bulkSend.update({ where: { id: a.bulkSend.id }, data: { completedAt: new Date() } });
 
         // Send B: created after A completed, left un-drained so it is genuinely in flight.
@@ -390,7 +391,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         const retry = await STATUS_POST(req('POST', { action: 'retry', bulkSendId: a.bulkSend.id }));
         expect(retry.status).toBe(409);
         expect((await prisma.bulkSend.findUniqueOrThrow({ where: { id: a.bulkSend.id } })).completedAt).not.toBeNull();
-        expect(await prisma.bulkSendItem.count({ where: { bulkSendId: a.bulkSend.id, status: 'failed' } })).toBe(a.counts.queued);
+        expect(await prisma.bulkSendItem.count({ where: { bulkSendId: a.bulkSend.id, status: BulkSendItemStatus.failed } })).toBe(a.counts.queued);
     });
 
     it('no double-send: two concurrent process-batch calls on the same send never send an item twice', async () => {
@@ -418,7 +419,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         expect(deliverEmail).toHaveBeenCalledTimes(totalQueued);
         expect(new Set(delivered()).size).toBe(totalQueued);
         expect(await prisma.emailOutbox.count({ where: { idempotencyKey: { startsWith: 'outreach-item-' } } })).toBe(totalQueued);
-        const remaining = await prisma.bulkSendItem.count({ where: { bulkSendId, status: 'queued' } });
+        const remaining = await prisma.bulkSendItem.count({ where: { bulkSendId, status: BulkSendItemStatus.queued } });
         expect(remaining).toBe(0);
 
         // A further re-POST (the "already-processed batch" case) claims and sends nothing.
@@ -454,7 +455,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
             remaining = (await (await PROCESS_BATCH(req('POST', { bulkSendId }))).json()).remaining;
         }
 
-        expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: item.id } })).status).toBe('skipped_denied');
+        expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: item.id } })).status).toBe(BulkSendItemStatus.skipped_denied);
         expect(delivered()).not.toContain(`latedeny-${TAG}@example.com`);
     });
 
@@ -472,7 +473,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         const legacyHh = await prisma.household.create({ data: { name: `LegacyJoin ${TAG}` } });
         const legacyPerson = await fixtureClient.person.create({ data: { name: 'Legacy', email: `legacyjoin-${TAG}@example.com`, householdId: legacyHh.id, isHouseholdLead: true } });
         const legacyItem = await prisma.bulkSendItem.create({
-            data: { bulkSendId, personId: legacyPerson.id, email: `legacyjoin-${TAG}@example.com`, variant: 'join', status: 'queued' },
+            data: { bulkSendId, personId: legacyPerson.id, email: `legacyjoin-${TAG}@example.com`, variant: 'join', status: BulkSendItemStatus.queued },
         });
 
         let remaining = created.counts.queued + 1;
@@ -481,8 +482,8 @@ describe('outreach ledger (send / process-batch / status)', () => {
             remaining = (await (await PROCESS_BATCH(req('POST', { bulkSendId }))).json()).remaining;
         }
 
-        expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: item.id } })).status).toBe('skipped_not_member');
-        expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: legacyItem.id } })).status).toBe('skipped_not_member');
+        expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: item.id } })).status).toBe(BulkSendItemStatus.skipped_not_member);
+        expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: legacyItem.id } })).status).toBe(BulkSendItemStatus.skipped_not_member);
         const sentTo = delivered();
         expect(sentTo).not.toContain(`laterevoke-${TAG}@example.com`);
         expect(sentTo).not.toContain(`legacyjoin-${TAG}@example.com`);
@@ -517,12 +518,13 @@ describe('outreach ledger (send / process-batch / status)', () => {
         await fixtureClient.orgMembershipProcess.create({
             data: { orgMembershipId: renewedMembership.id, kind: 'RENEWAL', membershipYear: year, ...applicationTracks('RENEWAL', 'ACTIVE'), stageEnteredAt: new Date(), appliesToYear: year },
         });
-        await prisma.person.updateMany({ where: { householdId: unled.id }, data: { isHouseholdLead: false } });
+        await fixtureClient.person.create({ data: { name: 'Successor', householdId: unled.id, isHouseholdLead: true } });
+        await prisma.person.update({ where: { email: `lateunlead-${TAG}@example.com` }, data: { isHouseholdLead: false } });
 
         await drainAll(bulkSendId, created.counts.queued);
 
         for (const item of [items.noted, items.renewed, items.unled]) {
-            expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: item.id } })).status).toBe('skipped_not_audience');
+            expect((await prisma.bulkSendItem.findUniqueOrThrow({ where: { id: item.id } })).status).toBe(BulkSendItemStatus.skipped_not_audience);
         }
         expect((await prisma.emailOutbox.findUniqueOrThrow({ where: { idempotencyKey: outreachOutboxKey(items.kept.id) } })).status).toBe('SENT');
         const sentTo = delivered();
@@ -541,7 +543,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         const bulkSend = await prisma.bulkSend.create({
             data: {
                 emailType: 'opening', audience: 'a', senderId: boardId,
-                items: { create: { personId: person.id, email: `legacyjoinmember-${TAG}@example.com`, variant: 'join', status: 'queued' } },
+                items: { create: { personId: person.id, email: `legacyjoinmember-${TAG}@example.com`, variant: 'join', status: BulkSendItemStatus.queued } },
             },
             include: { items: true },
         });
@@ -582,7 +584,7 @@ describe('outreach ledger (send / process-batch / status)', () => {
         const bulkSend = await prisma.bulkSend.create({
             data: {
                 emailType: 'reminder', audience: 'reminder', senderId: boardId,
-                items: { create: { personId: person.id, email: `defaultreminder-${TAG}@example.com`, variant: 'renew', status: 'queued' } },
+                items: { create: { personId: person.id, email: `defaultreminder-${TAG}@example.com`, variant: 'renew', status: BulkSendItemStatus.queued } },
             },
         });
         asBoard(boardId);

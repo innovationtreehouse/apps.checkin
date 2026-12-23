@@ -35,6 +35,8 @@ defineRoute({ endpoint: 'GET /api/workflow-mapping/receipts/[id]', authorize: WO
 defineRoute({ endpoint: 'GET /api/workflow-mapping/audit-log', authorize: WORKFLOW_READ, envelope: null, returns: ['WorkflowAuditLog'], orderedView: WORKFLOW_VIEW, financeView: { records: [{ key: 'WorkflowAuditLog', id: 'receivedReceiptId', model: 'ReceivedReceipt' }] } });
 // The receipt picker's local-only and pending parts — manager-only, never a rejection reason.
 defineRoute({ endpoint: 'GET /api/workflow-mapping/provisional-parts', authorize: 'inventory-manager', envelope: null, returns: ['WorkflowProvisionalPart'], orderedView: WORKFLOW_MANAGER_VIEW });
+// The vendors whose receipts skip receiving as non-inventory.
+defineRoute({ endpoint: 'GET /api/workflow-mapping/non-inventory-vendors', authorize: WORKFLOW_READ, envelope: null, returns: ['WorkflowNonInventoryVendor'], orderedView: WORKFLOW_VIEW });
 
 // Writes — receipt transitions, then line edits (409 while the receipt is applying or resolved,
 // enforced in the library).
@@ -46,3 +48,7 @@ defineRoute({ endpoint: 'POST /api/workflow-mapping/receipts/[id]/close-out', au
 defineRoute({ endpoint: 'POST /api/workflow-mapping/receipts/[id]/lines/[lineStatusId]/associate', authorize: 'inventory-manager', envelope: null, orderedView: WORKFLOW_MANAGER_VIEW });
 defineRoute({ endpoint: 'POST /api/workflow-mapping/receipts/[id]/lines/[lineStatusId]/propose', authorize: 'inventory-manager', envelope: null, returns: ['ReceivedReceiptLineStatus'], orderedView: WORKFLOW_MANAGER_VIEW });
 defineRoute({ endpoint: 'POST /api/workflow-mapping/receipts/[id]/lines/[lineStatusId]/non-inventory', authorize: 'inventory-manager', envelope: null, orderedView: WORKFLOW_MANAGER_VIEW });
+// Lists the receipt's vendor as non-inventory and marks every line of its open receipts.
+defineRoute({ endpoint: 'POST /api/workflow-mapping/receipts/[id]/non-inventory-vendor', authorize: 'inventory-manager', envelope: null, returns: ['ReceivedReceipt'], orderedView: WORKFLOW_MANAGER_VIEW });
+// Unlists a vendor; receipts already marked stay as they are.
+defineRoute({ endpoint: 'DELETE /api/workflow-mapping/non-inventory-vendors/[id]', authorize: 'inventory-manager', envelope: null, orderedView: WORKFLOW_MANAGER_VIEW });

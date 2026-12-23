@@ -1,4 +1,4 @@
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { ApiResponseError, handler } from "@/security/handler";
 import { isConfigured, syncStatus } from "@/lib/shopifyRead/client";
 
@@ -20,6 +20,7 @@ export const GET = handler(
             return { SReadSyncStatus: (await syncStatus()) ?? { scheduled: null, running: null, laterRepair: null } };
         } catch (error) {
             logger.error("Failed to read the s-read sync status:", error);
+            await logBackendError(error, "GET /api/finance-ops/s-read/sync/status");
             throw new ApiResponseError(500, "Failed to read the Shopify sync status");
         }
     },

@@ -75,6 +75,44 @@ optimises by fetching its source over HTTP, so a gated image source returns a
 
 ---
 
+## Deploys
+
+`.github/workflows/deploy-dev.yml` ships `main` to dev, one deploy at a time. A
+deploy takes about 15 minutes. It ships the newest commit on `main` whose CI
+passed, so it carries every merge before that commit too.
+
+| What happens | When it deploys |
+|---|---|
+| A merge, and the last rollout started 30 minutes ago or more | At once |
+| A merge sooner than that | On the next scheduled run, at :07 and :37 |
+| A PR with the `deploy-now` label merges | At once |
+| Someone runs **Deploy dev** by hand (Actions → Deploy dev → Run workflow) | At once |
+
+"At once" still waits for a deploy that is already running. Nothing deploys while
+the dev database rebuild runs, or when dev already runs the newest passing commit.
+
+- **Put `deploy-now` on before the merge.** Adding it afterwards starts nothing;
+  run Deploy dev by hand instead.
+- **A manual run can show as cancelled.** One run waits behind a running deploy,
+  and a newer run replaces it. Run it again, or leave it to the next scheduled run.
+- **A failed deploy is tried again** on the next scheduled runs, until the same
+  commit has failed three times. After that a new merge or a manual run tries
+  again; `deploy-now` does not. Each PR is told of a failure once, and again when
+  it ships.
+- **Rolling dev back by hand lasts until the next scheduled run**, which ships
+  `main` again. Disable the workflow to hold dev on an older commit.
+
+A deploy that finishes puts a `dev-deploy` status on its commit. The gate
+(`scripts/dev-deploy-gate.sh`) reads what dev is running from ECS and trusts it
+only with that status, because ECS also shows an image whose rollout failed.
+
+The deploy starts from CI's run on the push to `main`. When the merge queue
+already passed that exact commit, that run skips the tests and passes in about a
+minute. It runs in full for a commit that did not come through the queue, and for
+one that changes `package-lock.json`, which refreshes the caches PR runs restore.
+
+---
+
 ## Signing in on a laptop
 
 `CHECKIN_ENV=local` has no Google identity: credentials are dummy and the only
@@ -185,7 +223,12 @@ Truncates every table in checkin, then in each library database listed in
 checkin's baseline, the scenario (`seedScenario.ts`: households in each
 membership state, enrollments, attendance, trusted adults), the states it does
 not reach (`seedStates.ts`), then the catalog, local-inventory, income and
-bulk-donation seeds (`seedLibraries.ts`). Each table list is read from the catalog at runtime, so a
+bulk-donation seeds (`seedLibraries.ts`). The baseline sends contract signing
+to the in-app mock (`devSigningTarget` = `debug`) and sets the membership fees
+($500, $50 for volunteer families) and a placeholder tax id (`00-1234567`; no
+EIN starts with 00), and the capital-review
+thresholds are set before the library seeds, so neither waits on QuickBooks;
+each is left alone once someone has set it. Each table list is read from the catalog at runtime, so a
 new model is picked up automatically and nobody maintains a list. A library or
 mirror with no connection configured is skipped and named in the ledger row,
 and a reset that fails records its error there.
@@ -228,28 +271,107 @@ as the migrate role on the latest migrate image:
    leaves the libraries empty and says so; the dashboard reset fills them. The
    Shopify-read mirror is left alone, and the external-id link is not run.
 
-Ticking **full_reset** makes it the full reset (`docs/in-design/DEV_RESET.md`).
-After the rebuild it empties the dev receipt-files bucket, every version and
-delete marker included, in a task that runs as the dev task role. Then it
-deletes the dev store's orders, customers and minted member discount codes
-through the live-test guard. The `dev-seed` catalog, the volunteer code and
-`citest-` objects stay, and any other product is listed but not deleted. The
-wipes run after the rebuild, so a wipe that fails leaves no database row whose
-file is gone. The bucket and store names come from the dev app's task
+Every run, full reset or not, ends with the dev-data check in strict mode
+(below).
+
+Every dev row and the `DevLedger` history are lost. Start it while no
+Deploy dev run is deploying: one that is already running is not stopped and can
+migrate mid-rebuild. No new deploy starts until the rebuild ends, and the next
+scheduled one ships `main`.
+
+### Full reset
+
+The full reset clears what the dashboard Reset cannot reach: files and the
+Shopify dev store. To run it, dispatch **Rebuild the dev database**
+(`.github/workflows/db-rebuild-dev.yml`) with `confirm` set to `checkin_dev` and
+**full_reset** ticked.
+
+It runs the rebuild above, then:
+
+1. Empties the dev receipt-files bucket, every object version and delete marker
+   included, in a task that runs as the dev task role.
+2. Deletes the dev store's orders, customers and the member discount codes the
+   app minted, through the live-test guard in `shopify-live/guard.ts`. The
+   `dev-seed` catalog, the volunteer discount code and `citest-` objects stay.
+   Any other product is listed in the log, not deleted, so a hand-made product
+   is never lost.
+
+The wipes run after the rebuild, so a wipe that fails leaves no database row
+whose file is gone. The bucket and store names come from the dev app's task
 definition, and the run refuses before the rebuild unless they are dev's. The
 store step needs the vendor-live job's dev-store credentials, and an app that
 holds `write_orders`, `write_customers` and `write_discounts`. Without those
-scopes it deletes nothing and fails. The QuickBooks sandbox is not touched.
+scopes it deletes nothing and fails.
 
-The full reset does not empty the Shopify-read mirror: only the app's DML role
-may truncate it, and the rebuild runs as the migrate role. Press the
-dashboard's Reset after a full reset to empty it.
+It leaves alone:
 
-Every run ends with `dev-data-check.mjs --strict`, which fails the run if any
-person or household is neither seeded nor an org account.
+- **The QuickBooks sandbox.** Nothing is deleted there (see *Rules both resets
+  keep*).
+- **The Shopify-read mirror.** Only the app's DML role may truncate it, and the
+  rebuild runs as the migrate role. Press the dashboard's Reset after a full
+  reset to empty it, and to run the external-id link.
+- **Backups and logs.** Aurora's automated backups and CloudWatch logs keep
+  older data until their retention windows expire.
 
-Every dev row and the `DevLedger` history are lost. Run it while no Deploy dev
-run is migrating, then re-run Deploy dev.
+### Setup scripts
+
+The reset's link step looks up QuickBooks Classes and accounts and Shopify
+products, variants and the volunteer discount code by the names in
+`checkin-app/src/lib/dev/linkNames.ts`, and writes their ids. It only reads:
+a name it cannot find fails the reset, naming each missing object. Two setup
+scripts create those objects once, and the resets never delete them:
+
+- **`sandbox-setup`** creates the Classes the seeded buckets name and the
+  accounts the books-map roles name in the QuickBooks sandbox. It refuses
+  anything but the allowlisted sandbox realm through the sandbox API with
+  development keys. An inactive record, or an account of the wrong type, is
+  reported for a person to fix in QuickBooks. It also creates the vendor live
+  checks' sandbox fixtures (`docs/ops/vendor-assumptions.md`, "Sandbox reset").
+- **`dev-store-setup`** creates the `dev-seed-membership` product with a variant
+  per membership year, each seeded program's products, all tagged `dev-seed`,
+  and the volunteer discount code. It refuses any store but the one the
+  live-test guard allows.
+
+Each creates only what is missing and never changes or deletes a record, so
+either is safe to re-run. Run it whenever the reset reports an object it cannot
+find, for example after the sandbox company is reset by hand.
+
+On dev, dispatch **Run a dev setup script** (`.github/workflows/dev-setup.yml`)
+and pick the script. It runs as a one-off task on the dev app's task
+definition, so no secret leaves AWS; `sandbox-setup` uses the QuickBooks
+refresher's token. On a laptop, run `npm run sandbox-setup -w @checkin/quickbooks`
+from the repo root (with a token file from
+`npm run consent -w @checkin/quickbooks`) or
+`npm run dev-store-setup` from `checkin-app/`; each script's header lists the
+variables it needs.
+
+### The dev-data check
+
+`dev-data-check` reports how much non-seeded data dev holds. It counts the
+people and households that are neither seeded `@example.com` personas nor org
+accounts, the rows that point at them, and, for information, the receipts. It
+reads only, and prints table names and counts, never a name, email or id. It
+refuses to read a database that is not the environment's own.
+
+Run `npm run dev-data-check` from `checkin-app/` against a local database. On
+dev it runs as the last step of every rebuild, as
+`node checkin-app/dev-data-check.mjs --strict`, which fails the run if any
+person or household is not seeded. A household with nobody in it and no row
+pointing at it, such as one a person merge emptied, does not count.
+
+### Rules both resets keep
+
+- **The app never deletes a QuickBooks sandbox entry.** Entries that earlier
+  seeds posted stay there.
+- **Seed external ids get a fresh suffix each reset.** The income and
+  bulk-donation seeds suffix every fixed external id (Shopify payout gids,
+  Benevity disbursement ids) with a value minted once per seed run. A posting's
+  QuickBooks key comes from these ids, and the app adopts an existing entry
+  whose key and amount match, so a new post never matches an entry an earlier
+  reset left.
+- **Ids keep counting up.** The truncate never uses `RESTART IDENTITY`, so a key
+  built from an autoincrement id is new after every reset.
+  `checkin-app/src/lib/dev/__tests__/reset.test.ts` pins this.
 
 ### The ledger
 

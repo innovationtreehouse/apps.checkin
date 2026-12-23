@@ -14,7 +14,7 @@ import { formatCents } from '@checkin/money';
 import { landsNextYear } from '@/lib/programYear';
 import { scholarshipRequestKindLabel } from '@/lib/scholarshipRequestKind';
 
-import { errorMessage, HttpError, LoadError, showError, showSuccess, useUrlChoice } from '@checkin/component-ui';
+import { errorMessage, HttpError, showError, showSuccess, useUrlChoice } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { PageLoader } from "@/components/ui/PageLoader";
 type HouseholdLead = { id: number; name: string | null; email: string | null };
@@ -256,14 +256,13 @@ export default function PendingParticipantsPage() {
 
       {view === 'past' ? (
         <PastPaymentPlanDecisions<PastProgramDecision> endpoint="/api/finance-ops/payment-plans/past" identityColumns={PAST_IDENTITY_COLUMNS} />
-      ) : loadError ? (
-        <LoadError what="payment plan requests" message={loadError} onRetry={reload} />
-      ) : !data ? (
+      ) : !data && !loadError ? (
         <PageLoader />
       ) : (
         <DataTable
           columns={columns}
-          rows={data.ProgramParticipant ?? []}
+          rows={data?.ProgramParticipant ?? []}
+          error={loadError ? { what: 'payment plan requests', message: loadError, onRetry: reload } : null}
           getRowKey={(req) => `${req.programId}-${req.personId}`}
           emptyMessage="No pending scholarship or payment plan requests."
         />

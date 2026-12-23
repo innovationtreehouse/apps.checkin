@@ -17,7 +17,7 @@ export interface ReimbursedRow {
 
 function status(r: ReimbursedRow): { text: string; color?: string } {
   if (r.state === "rejected") return { text: `Rejected: ${r.rejectionReason ?? "no reason was recorded"}`, color: "red" };
-  if (r.state !== "receipt_finalized") return { text: receiptStateLabel(r) };
+  if (r.state !== "receipt_finalized") return { text: receiptStateLabel(r, { viewerIsSubmitter: false }) };
   const step = latestOutcome(r.purchaseOutcome);
   if (!step) return { text: "Receipt finalized" };
   const notes = step.notes.length ? `: ${step.notes.join("; ")}` : "";

@@ -23,9 +23,9 @@ export function PositionHoldersSection({ rows }: { rows: PositionHolderRow[] }) 
     <Stack gap="sm">
       <Title order={4}>Positions that need a current background check</Title>
       <Text c="dimmed" size="sm">
-        Volunteers, program leaders, bucket owners and treasurers, and everyone with a role. A check
-        is current when it is valid at the start of the membership year the person serves in.
-        Warn-only — nothing is blocked.
+        Volunteers, program leaders, bucket owners and treasurers, tool certifiers, and everyone with
+        a role. A check is current when it is valid at the start of the membership year the person
+        serves in. Warn-only — nothing is blocked.
       </Text>
       <SegmentedControl
         value={show}

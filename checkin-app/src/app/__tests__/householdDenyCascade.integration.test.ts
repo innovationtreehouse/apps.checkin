@@ -70,7 +70,7 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
     let personIds: number[] = [];
 
     beforeAll(async () => {
-        const board = await person('Board Actor', { isBoardMember: true });
+        const board = await person('Board Actor', { isBoardMember: true, isHouseholdLead: true });
         boardId = board.id;
 
         const lead = await person('Denied Lead', { isHouseholdLead: true });
@@ -82,7 +82,7 @@ describe('POST /api/membership-ops/households — deny cascade', () => {
         otherLeadId = otherLead.id;
         const unrelatedLead = await person('Unrelated Lead', { isHouseholdLead: true });
         unrelatedLeadId = unrelatedLead.id;
-        const unrelatedAdult = await person('Unrelated Adult');
+        const unrelatedAdult = await person('Unrelated Adult', { isHouseholdLead: true });
         personIds = [boardId, deniedLeadId, deniedChildId, otherLeadId, unrelatedLeadId, unrelatedAdult.id];
 
         // (a) the denied household's own trusted adult.

@@ -5,7 +5,7 @@
  */
 import { redactSecrets } from "@checkin/utils";
 import { config } from "@/lib/config";
-import { message, withTimeout, type ConfigCheck } from "@/lib/configHealth";
+import { message, withTimeout, type ConfigCheck } from "@/lib/healthCheck";
 import { getAccessToken, SHOPIFY_API_VERSION, shopifyFetch } from "@/lib/shopify/client";
 
 export interface RequiredShopifyScope {

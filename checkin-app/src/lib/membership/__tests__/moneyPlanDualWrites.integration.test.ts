@@ -110,7 +110,7 @@ describe('money and plan dual writes', () => {
         await wipe();
         restoreBoundary = await setMembershipYearBoundary();
         const board = await fixtureClient.person.create({
-            data: { name: 'Board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `Board ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
+            data: { name: 'Board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board ${TAG}` } }, roles: { create: { role: 'FINANCE' } } },
         });
         boardId = board.id;
     });

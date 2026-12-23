@@ -1,8 +1,8 @@
 import type { Prisma } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import { personRecordIsActiveOrgMember } from "@/lib/orgMembership";
-import { bgValidUntilBoundary } from "@/lib/membership/renewal";
-import { isYouth } from "@/lib/time";
+import { bgCheckCountsOn } from "@/lib/membership/renewal";
+import { isYouthPerson } from "@/lib/programAge";
 
 /**
  * SUPERVISING ADULT — the single test behind both the departure interrupt
@@ -15,8 +15,9 @@ import { isYouth } from "@/lib/time";
  *     youth),
  *   - with a still-valid background clearance — the household's org membership is
  *     ACTIVE (ACTIVE is what encodes "background check cleared", see
- *     lib/orgMembership) AND their own `lastBackgroundCheck` has not expired under
- *     the board's recheck policy,
+ *     lib/orgMembership) AND their own `lastBackgroundCheck` counts today under
+ *     membership's rule ({@link bgCheckCountsOn}); a missing check, recheck policy
+ *     or membership-year boundary fails closed,
  *   - who holds no ACTIVE participant seat on a program with a meeting under way
  *     now. A cleared 18+ participant is being supervised during their program's
  *     meeting, and counts like any volunteer outside it.
@@ -36,26 +37,12 @@ function programMeetingUnderWay(now: Date): Prisma.ProgramWhereInput {
     return { events: { some: { startAt: { lte: now }, endAt: { gte: now } } } };
 }
 
-/**
- * Is this person's background clearance still valid today? Reuses the renewal
- * rule ({@link bgValidUntilBoundary}). No check on file, no recheck policy, or no
- * membership-year boundary is never valid: missing data fails closed, same as an
- * unknown date of birth.
- */
-function clearanceIsValid(
-    lastBackgroundCheck: Date | null,
-    settings: ClearanceSettings,
-    today: Date,
-): boolean {
-    const validUntil = bgValidUntilBoundary(lastBackgroundCheck, settings);
-    return validUntil !== null && validUntil.getTime() >= today.getTime();
-}
-
 /** What the two-deep test reads of a person, apart from their program meetings. */
 export const SUPERVISION_PERSON_SELECT = {
     householdId: true,
     dateOfBirth: true,
     isDeclaredAdult: true,
+    ageToCome: true,
     lastBackgroundCheck: true,
     household: { select: { orgMembership: { select: { status: true } } } },
 } as const satisfies Prisma.PersonSelect;
@@ -73,10 +60,10 @@ export async function clearanceSettings(db: DbClient): Promise<ClearanceSettings
 
 /** The supervising-adult test for one person on the org day `today`; `inMeeting`, read only for a cleared adult, is a participant seat on a meeting under way. */
 export function isSupervisingAdult(p: SupervisionPerson, settings: ClearanceSettings, today: Date, inMeeting: () => boolean): boolean {
-    const isAdult = p.isDeclaredAdult || !isYouth(p.dateOfBirth, today, { unknownIs: "youth" });
+    const isAdult = p.isDeclaredAdult || !isYouthPerson(p, today, { unknownIs: "youth" });
     return isAdult
         && personRecordIsActiveOrgMember(p)
-        && clearanceIsValid(p.lastBackgroundCheck, settings, today)
+        && bgCheckCountsOn(p.lastBackgroundCheck, settings, today)
         && !inMeeting();
 }
 
@@ -137,12 +124,12 @@ export function uncoveredYouth<T extends { youth: boolean; householdId: number }
 async function openPresence(db: DbClient, today: Date) {
     const open = await db.visit.findMany({
         where: { departedAt: null, deletedAt: null },
-        select: { id: true, person: { select: { householdId: true, isDeclaredAdult: true, dateOfBirth: true } } },
+        select: { id: true, person: { select: { householdId: true, isDeclaredAdult: true, ageToCome: true, dateOfBirth: true } } },
     });
     return open.map(v => ({
         id: v.id,
         householdId: v.person.householdId,
-        youth: !v.person.isDeclaredAdult && isYouth(v.person.dateOfBirth, today, { unknownIs: "youth" }),
+        youth: !v.person.isDeclaredAdult && isYouthPerson(v.person, today, { unknownIs: "youth" }),
     }));
 }
 

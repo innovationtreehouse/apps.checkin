@@ -43,11 +43,11 @@ const SortableTh = ({ k, label, sort, onSort }: { k: SortKey; label: string; sor
 type EditForm = { arrivedAt: string; departedAt: string };
 
 export function VisitsTable({
-  sortedVisits, sort, onSort, closedOut, listRemoved, removerNames, formatDateTime,
+  visits, sort, onSort, closedOut, listRemoved, removerNames, formatDateTime,
   editingVisitId, editForm, setEditForm, editDepartedError, setEditDepartedError, editDepartedRef,
   onSaveEdit, onCancelEdit, onEdit, onDelete, onRestore,
 }: {
-  sortedVisits: Visit[];
+  visits: Visit[];
   sort: SortState;
   onSort: (key: SortKey) => void;
   closedOut: boolean;
@@ -77,12 +77,12 @@ export function VisitsTable({
             <SortableTh sort={sort} onSort={onSort} k="arrivedAt" label="Arrived" />
             <SortableTh sort={sort} onSort={onSort} k="departedAt" label="Departed" />
             {closedOut && <Table.Th>Close</Table.Th>}
-            {listRemoved && <Table.Th>Removed</Table.Th>}
+            {listRemoved && <SortableTh sort={sort} onSort={onSort} k="deletedAt" label="Removed" />}
             <Table.Th>Actions</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {sortedVisits.map((v) => (
+          {visits.map((v) => (
             <Table.Tr key={v.id}>
               <Table.Td>{v.id}</Table.Td>
               <Table.Td>{v.person?.name || v.person?.email}</Table.Td>

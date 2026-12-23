@@ -6,7 +6,6 @@ import {
   RECON_KIND,
   RECON_ORIGIN,
   RECON_RESOLUTION,
-  RECON_STATUS,
   addDays,
   audit,
   isClaimed,
@@ -16,14 +15,14 @@ import {
   runReconcile,
   stampOf,
   windowDays,
-  type ReconStatus,
 } from "../lib/reconcile";
 import { recordAudit, type TxClient } from "../lib/audit";
+import { PayoutReconciliationStatus } from "../generated/prisma/enums";
 import { depositsIn } from "../lib/qb-deposits";
 import { closedThroughOf, isPostable, ownEntry, postPayout, type OwnEntry } from "../lib/outbox";
 import { BANK_ROLE, DEPOSIT_SOURCE, isBenevity, roleAccounts, rowKey } from "../lib/sources";
-import { ServiceError } from "@checkin/component-kit";
-import { THROTTLED_MESSAGE } from "@checkin/quickbooks";
+import { ServiceError, isServiceError } from "@checkin/component-kit";
+import { QUICKBOOKS_UNSURE, THROTTLED_MESSAGE } from "@checkin/quickbooks";
 
 export interface Actor {
   userId: number;
@@ -31,10 +30,18 @@ export interface Actor {
   correlationId?: string;
 }
 
+/** Finance's skip of a payout, stored as DISMISSED. */
+export interface Dismissal {
+  basis: "booked_by_hand" | "not_to_book";
+  reason: string;
+  /** Finance checked QuickBooks themselves: skip even when the app can't tell whether it booked the payout. */
+  checkedQuickBooks?: boolean;
+}
+
 /** The finance resolutions the resolve route accepts. */
 export type ResolveAction =
   | { action: "match"; depositId: string; reason?: string }
-  | { action: "dismiss"; reason: string }
+  | ({ action: "dismiss" } & Dismissal)
   | { action: "retry" }
   | { action: "book" }
   | { action: "clear_note"; reason: string };
@@ -67,37 +74,39 @@ async function windowDeposits(row: { orgId: string; source: string; payoutDate: 
 /**
  * Before finance matches or dismisses a payout whose create may already have landed, look for
  * the app's own deposit. Found: the payout is linked to it and returned, and finance's action
- * is not applied. Held by another payout, or unclear: refused. Nothing found, or never
- * attempted: null, and the action goes ahead.
+ * is not applied. Unread, held by another payout, or unclear: refused with QUICKBOOKS_UNSURE.
+ * Nothing found, or never attempted: null, and the action goes ahead.
  */
 async function ownEntryFirst(orgId: string, id: number, actor: Actor) {
   const row = await openRow(orgId, id);
   if (isClaimed(row)) throw new ServiceError(409, "The payout is being posted; try again shortly");
   // A drifted payout's attempt is the one that booked the drifted deposit; finance decides it.
   if (!row.qbCreateAttemptedAt || row.kind === RECON_KIND.DRIFT) return null;
+  if (row.status !== PayoutReconciliationStatus.OPEN) throw new ServiceError(409, "Already resolved");
   const { posting } = getIncomeConfig();
-  if (!posting) throw new ServiceError(503, "QuickBooks is not connected");
+  if (!posting) throw new ServiceError(503, "QuickBooks is not connected", QUICKBOOKS_UNSURE);
   let own: OwnEntry;
   try {
     own = await ownEntry(posting.client, orgId, row, row.qbCreateAttemptedAt);
   } catch {
-    throw new ServiceError(503, "QuickBooks could not be read to check for the app's own deposit");
+    throw new ServiceError(503, "QuickBooks could not be read to check for the app's own deposit", QUICKBOOKS_UNSURE);
   }
   if (own.kind === "none") return null;
-  if (own.kind !== "found") throw new ServiceError(409, own.note);
+  if (own.kind !== "found") throw new ServiceError(409, own.note, QUICKBOOKS_UNSURE);
   const d = own.deposit;
   try {
     return await db.$transaction(async (tx) => {
       await lockReconciliation(tx, orgId, true);
       const current = await tx.payoutReconciliation.findUniqueOrThrow({ where: { id } });
-      if (current.status !== RECON_STATUS.OPEN || isClaimed(current)) throw new ServiceError(409, "Already resolved");
+      if (current.status !== PayoutReconciliationStatus.OPEN || isClaimed(current)) throw new ServiceError(409, "Already resolved");
       const note = `The app had already booked this payout as deposit ${d.id}; it is linked to that deposit and your action was not applied`;
       const saved = await tx.payoutReconciliation.update({
         where: { id },
         data: {
-          status: RECON_STATUS.POSTED,
+          status: PayoutReconciliationStatus.POSTED,
           kind: null,
           qbFaultText: null,
+          qbFirstFailedAt: null,
           qbTransientFailures: 0,
           resolution: RECON_RESOLUTION.AUTO,
           origin: RECON_ORIGIN.CREATED,
@@ -159,7 +168,7 @@ async function unclaimed(client: TxClient, orgId: string, deposits: QbDeposit[])
 async function postablePayouts(client: TxClient, orgId: string) {
   return (
     await client.payoutReconciliation.findMany({
-      where: { orgId, status: { in: [RECON_STATUS.WAITING, RECON_STATUS.OPEN] } },
+      where: { orgId, status: { in: [PayoutReconciliationStatus.WAITING, PayoutReconciliationStatus.OPEN] } },
       orderBy: { id: "asc" },
     })
   ).filter(isPostable);
@@ -192,27 +201,27 @@ export const reconciliationService = {
     return runReconcile(orgId, now);
   },
 
-  list(orgId: string, status?: ReconStatus) {
+  list(orgId: string, status?: PayoutReconciliationStatus) {
     return db.payoutReconciliation.findMany({
       where: { orgId, status },
       orderBy: [{ payoutDate: "desc" }, { id: "desc" }],
     });
   },
 
-  count(orgId: string, status?: ReconStatus) {
+  count(orgId: string, status?: PayoutReconciliationStatus) {
     return db.payoutReconciliation.count({ where: { orgId, status } });
   },
 
   /** Finance's queue: every OPEN payout, and any other payout the app left a note on. */
   listQueue(orgId: string) {
     return db.payoutReconciliation.findMany({
-      where: { orgId, OR: [{ status: RECON_STATUS.OPEN }, { qbNote: { not: null } }] },
+      where: { orgId, OR: [{ status: PayoutReconciliationStatus.OPEN }, { qbNote: { not: null } }] },
       orderBy: [{ payoutDate: "desc" }, { id: "desc" }],
     });
   },
 
   countQueue(orgId: string) {
-    return db.payoutReconciliation.count({ where: { orgId, OR: [{ status: RECON_STATUS.OPEN }, { qbNote: { not: null } }] } });
+    return db.payoutReconciliation.count({ where: { orgId, OR: [{ status: PayoutReconciliationStatus.OPEN }, { qbNote: { not: null } }] } });
   },
 
   /** Finance answers the app's note on a payout without changing anything else; the reason is audited. */
@@ -249,16 +258,17 @@ export const reconciliationService = {
         const deposit = (await unclaimed(tx, orgId, inWindow)).find((d) => d.id === depositId);
         if (!deposit) throw new ServiceError(422, "Deposit is not an unclaimed candidate for this payout");
         const current = await tx.payoutReconciliation.findUnique({ where: { id } });
-        if (current?.status !== RECON_STATUS.OPEN || isClaimed(current)) throw new ServiceError(409, "Already resolved");
+        if (current?.status !== PayoutReconciliationStatus.OPEN || isClaimed(current)) throw new ServiceError(409, "Already resolved");
         if (deposit.totalCents !== current.payoutNetCents && !why) {
           throw new ServiceError(400, "A reason is required when the deposit amount differs from the payout");
         }
         const saved = await tx.payoutReconciliation.update({
           where: { id },
           data: {
-            status: RECON_STATUS.RESOLVED,
+            status: PayoutReconciliationStatus.RESOLVED,
             kind: settledKind(current),
             qbFaultText: null,
+            qbFirstFailedAt: null,
             qbTransientFailures: 0,
             resolution: RECON_RESOLUTION.MANUAL,
             origin: deposit.appKey === rowKey(current) ? RECON_ORIGIN.CREATED : RECON_ORIGIN.MATCHED,
@@ -281,22 +291,33 @@ export const reconciliationService = {
     }
   },
 
-  async dismiss(orgId: string, id: number, reason: string, actor: Actor) {
-    const why = reason.trim();
+  /**
+   * Skips the payout, which is then never posted. Finance's confirmation that they checked QuickBooks
+   * stands in only for a look that couldn't tell: a deposit the look finds is still linked.
+   */
+  async dismiss(orgId: string, id: number, input: Dismissal, actor: Actor) {
+    const why = input.reason.trim();
     if (!why) throw new ServiceError(400, "A reason is required");
-    const linked = await ownEntryFirst(orgId, id, actor);
-    if (linked) return linked;
+    let confirmed = {};
+    try {
+      const linked = await ownEntryFirst(orgId, id, actor);
+      if (linked) return linked;
+    } catch (err) {
+      if (!input.checkedQuickBooks || !isServiceError(err) || err.code !== QUICKBOOKS_UNSURE) throw err;
+      confirmed = { checkedQuickBooks: true, unsureWhy: err.message };
+    }
 
     return db.$transaction(async (tx) => {
       await lockReconciliation(tx, orgId, true);
       const current = await tx.payoutReconciliation.findUnique({ where: { id } });
-      if (current?.status !== RECON_STATUS.OPEN || isClaimed(current)) throw new ServiceError(409, "Already resolved");
+      if (current?.status !== PayoutReconciliationStatus.OPEN || isClaimed(current)) throw new ServiceError(409, "Already resolved");
       const saved = await tx.payoutReconciliation.update({
         where: { id },
         data: {
-          status: RECON_STATUS.RESOLVED,
+          status: PayoutReconciliationStatus.RESOLVED,
           kind: settledKind(current),
           qbFaultText: null,
+          qbFirstFailedAt: null,
           qbTransientFailures: 0,
           resolution: RECON_RESOLUTION.DISMISSED,
           reason: why,
@@ -306,7 +327,7 @@ export const reconciliationService = {
           resolvedAt: new Date(),
         },
       });
-      await audit(tx, orgId, "reconciliation.dismissed", current, saved, { ...actor, reason: why });
+      await audit(tx, orgId, "reconciliation.dismissed", current, saved, { ...actor, reason: why }, { basis: input.basis, ...confirmed });
       return saved;
     });
   },
@@ -366,7 +387,7 @@ export const reconciliationService = {
    */
   async retry(orgId: string, id: number, actor: Actor) {
     const row = await openRow(orgId, id);
-    if (row.status !== RECON_STATUS.OPEN || (row.kind !== RECON_KIND.POST_FAILED && row.kind !== RECON_KIND.OVER_CAP)) {
+    if (row.status !== PayoutReconciliationStatus.OPEN || (row.kind !== RECON_KIND.POST_FAILED && row.kind !== RECON_KIND.OVER_CAP)) {
       throw new ServiceError(409, "Only a failed or over-cap deposit create can be retried");
     }
     return goAhead(orgId, id, actor, false);
@@ -378,7 +399,7 @@ export const reconciliationService = {
    */
   async book(orgId: string, id: number, actor: Actor) {
     const row = await openRow(orgId, id);
-    if (row.status !== RECON_STATUS.OPEN || row.kind !== RECON_KIND.NO_DEPOSIT) {
+    if (row.status !== PayoutReconciliationStatus.OPEN || row.kind !== RECON_KIND.NO_DEPOSIT) {
       throw new ServiceError(409, "Only a payout with no matching deposit can be booked");
     }
     return goAhead(orgId, id, actor, true);
@@ -389,7 +410,7 @@ export const reconciliationService = {
       case "match":
         return reconciliationService.matchToDeposit(orgId, id, req.depositId, actor, req.reason);
       case "dismiss":
-        return reconciliationService.dismiss(orgId, id, req.reason, actor);
+        return reconciliationService.dismiss(orgId, id, req, actor);
       case "retry":
         return reconciliationService.retry(orgId, id, actor);
       case "book":

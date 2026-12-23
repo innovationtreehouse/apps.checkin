@@ -12,9 +12,10 @@ import { useSeedForm } from "@/hooks/useSeedForm";
 import { PageLoader } from "@/components/ui/PageLoader";
 const OPTIONS = [
   { key: 'emailCheckinReceipts', label: 'Email me when I check in or out' },
-  { key: 'emailDependentCheckins', label: 'Email me realtime receipts when my dependents check in/out' },
+  { key: 'emailDependentCheckins', label: 'Email me realtime receipts when my family members check in/out' },
   { key: 'notifyNewPrograms', label: 'Notify me when a new program is announced' },
   { key: 'emailPurchaseOutcomes', label: 'Email me about my receipts and reimbursements' },
+  { key: 'emailHandEnrollments', label: 'Email me when the Board or finance confirms a program place by hand' },
 ] as const;
 
 interface Profile {
@@ -23,6 +24,7 @@ interface Profile {
     emailDependentCheckins?: boolean;
     notifyNewPrograms?: boolean;
     emailPurchaseOutcomes?: boolean;
+    emailHandEnrollments?: boolean;
   } | null;
 }
 
@@ -30,13 +32,22 @@ export default function CommunicationPage() {
   const { data: session, status } = useSession();
   const router = useRouter();
   const hasEmail = !!session?.user?.email;
-
+  const isLead = session?.user?.householdLead === true;
+  const isYouth = session?.user?.ageBand === 'youth';
+  // Boxes for emails this person is never sent. A youth's own enrollments are emailed only to their
+  // household's leads, so a youth is sent one only as a lead, about someone else.
+  const hidden: Partial<Record<(typeof OPTIONS)[number]['key'], boolean>> = {
+    emailDependentCheckins: !isLead,
+    emailHandEnrollments: isYouth && !isLead,
+  };
+  const options = OPTIONS.filter((opt) => !hidden[opt.key]);
 
   const [settings, setSettings] = useState({
     emailCheckinReceipts: false,
     emailDependentCheckins: false,
     notifyNewPrograms: true,
     emailPurchaseOutcomes: true,
+    emailHandEnrollments: true,
   });
 
   // Counts toggles still saving; a refetch landing meanwhile must not flip them back.
@@ -49,6 +60,7 @@ export default function CommunicationPage() {
       emailDependentCheckins: s.emailDependentCheckins || false,
       notifyNewPrograms: s.notifyNewPrograms !== undefined ? s.notifyNewPrograms : true,
       emailPurchaseOutcomes: s.emailPurchaseOutcomes !== false,
+      emailHandEnrollments: s.emailHandEnrollments !== false,
     });
   });
 
@@ -58,6 +70,7 @@ export default function CommunicationPage() {
 
   // Each toggle persists immediately — no save button. Optimistic flip,
   // revert on failure so a checkbox never lies about what's in the DB.
+  // The PATCH replaces every setting, so hidden boxes' stored values go with it.
   const persist = async (patch: Partial<typeof settings>) => {
     const prev = settings;
     const next = { ...settings, ...patch };
@@ -90,7 +103,7 @@ export default function CommunicationPage() {
         {data && (<>
         <Stack>
           {/* Every preference is delivered by email, so all are disabled without one. */}
-          {OPTIONS.map((opt) => (
+          {options.map((opt) => (
             <Tooltip
               key={opt.key}
               label="Add an email to enable communication"

@@ -397,6 +397,12 @@ describe("simple optional getters (env-set vs default)", () => {
         process.env.EMAIL_FROM = "a@b.com";
         expect(config.emailFrom()).toBe("a@b.com");
     });
+    it("emailReplyTo is null when unset", () => {
+        delete process.env.EMAIL_REPLY_TO;
+        expect(config.emailReplyTo()).toBeNull();
+        process.env.EMAIL_REPLY_TO = "r@b.com";
+        expect(config.emailReplyTo()).toBe("r@b.com");
+    });
     it("awsRegion default", () => {
         delete process.env.AWS_REGION;
         expect(config.awsRegion()).toBe("us-east-2");

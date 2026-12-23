@@ -148,6 +148,8 @@ export const classifications = {
     currency: "internal",
     shippingCents: "internal",
     taxCents: "internal",
+    tipCents: "internal",
+    feeCents: "internal",
     discountCents: "internal",
     receiptTotalCents: "internal",
     state: "internal",
@@ -193,6 +195,8 @@ export const classifications = {
     currency: "internal",
     shippingCents: "internal",
     taxCents: "internal",
+    tipCents: "internal",
+    feeCents: "internal",
     discountCents: "internal",
     receiptTotalCents: "internal",
     onBehalf: "internal",
@@ -305,9 +309,9 @@ export const relations = {
 
 // Finance marks: the fields whose presence in a response makes it a logged finance view.
 export const marks = {
-  ReceiptView: ["retailer", "uploadedByUserId", "reimbursementFor", "reimburseePersonId", "donorFirstName", "donorLastName", "donorCompanyName", "shippingCents", "taxCents", "discountCents", "receiptTotalCents"],
+  ReceiptView: ["retailer", "uploadedByUserId", "reimbursementFor", "reimburseePersonId", "donorFirstName", "donorLastName", "donorCompanyName", "shippingCents", "taxCents", "tipCents", "feeCents", "discountCents", "receiptTotalCents"],
   ReceiptLineView: ["uploadedByUserId", "reimburseePersonId", "unitPriceCents", "totalPriceCents"],
-  ReceiptConfirmationView: ["retailer", "reimburseePersonId", "shippingCents", "taxCents", "discountCents", "receiptTotalCents"],
+  ReceiptConfirmationView: ["retailer", "reimburseePersonId", "shippingCents", "taxCents", "tipCents", "feeCents", "discountCents", "receiptTotalCents"],
   ReceiptConfirmationLineView: ["reimburseePersonId", "unitPriceCents", "totalPriceCents"],
   ReceiptReimbursedView: ["retailer", "reimburseePersonId", "receiptTotalCents"],
   ReceiptDuplicateQueueRow: ["retailer", "receiptTotalCents"],

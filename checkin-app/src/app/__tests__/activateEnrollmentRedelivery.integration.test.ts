@@ -37,7 +37,7 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
 
     beforeAll(async () => {
         const person = await fixtureClient.person.create({
-            data: { name: 'Redelivery Self', email: `self-${TAG}@example.com`, household: { create: { name: 'HH' } } },
+            data: { name: 'Redelivery Self', email: `self-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'HH' } } },
         });
         personId = person.id;
         // Single-pool (shopifyVariantId present).
@@ -61,8 +61,8 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
         // Seed PENDING_HELD (a seat held): the −1 landed at apply time.
         await fixtureClient.programParticipant.upsert({
             where: { programId_personId: { programId, personId } },
-            update: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date(), paymentPlanDeniedAt: null, pendingSince: new Date() },
-            create: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date(), pendingSince: new Date() },
+            update: { status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date(), paymentPlanDeniedAt: null, pendingSince: new Date() },
+            create: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date(), pendingSince: new Date() },
         });
 
         // First activation (the paid webhook).
@@ -104,8 +104,8 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
         try {
             await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId, personId } },
-                update: { status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date(), paymentPlanDeniedAt: null, pendingSince: new Date() },
-                create: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, inventoryHeldAt: new Date(), pendingSince: new Date() },
+                update: { status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date(), paymentPlanDeniedAt: null, pendingSince: new Date() },
+                create: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date(), pendingSince: new Date() },
             });
 
             const result = await activateProgramEnrollment({ programId, personIds: [personId], shopifyOrderId: 'order-redeliv-ended' });
@@ -124,7 +124,7 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
         try {
             await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId, personId } },
-                update: { status: 'PENDING', isPaymentPlanRequested: false, inventoryHeldAt: null, paymentPlanDeniedAt: null, pendingSince: new Date() },
+                update: { status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', inventoryHeldAt: null, paymentPlanDeniedAt: null, pendingSince: new Date() },
                 create: { programId, personId, status: 'PENDING', pendingSince: new Date() },
             });
 

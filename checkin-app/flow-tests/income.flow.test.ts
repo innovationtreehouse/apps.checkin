@@ -11,7 +11,7 @@ const FINANCE = "finance@example.com";
 const BOARD = "boardmember@example.com";
 const MEMBER = "parent.family@example.com";
 
-const SEED_PAYOUT_PREFIX = "gid://shopify/ShopifyPaymentsPayout/s1-";
+const SEED_PAYOUT_PREFIX = "gid://shopify/ShopifyPaymentsPayout/s1";
 
 const READS = [
   "/api/income/payouts",
@@ -22,7 +22,7 @@ const READS = [
 ];
 const FINANCE_READS = ["/api/income/reconciliation/1/candidates"];
 const WRITES: Array<[string, string, unknown?]> = [
-  ["POST", "/api/income/reconciliation/1/resolve", { action: "dismiss", reason: "denied" }],
+  ["POST", "/api/income/reconciliation/1/resolve", { action: "dismiss", basis: "not_to_book", reason: "denied" }],
   ["POST", "/api/income/reconciliation/run", {}],
   ["PUT", "/api/income/items/4242/category", { budgetOwnerId: 1 }],
   ["DELETE", "/api/income/items/4242/category"],
@@ -140,18 +140,19 @@ describe("income — finance journey", () => {
     const exclusions = await api<ExclusionRow[]>(f, "/api/income/qb-exclusions");
     expect(exclusions.json[0]).toMatchObject({ qbTxnId });
 
-    // Resolve: dismiss needs a reason, then the row leaves the queue for good.
+    // Resolve: dismiss needs a basis and a reason, then the row leaves the queue for good.
     expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "nope" })).status).toBe(400);
-    expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss" })).status).toBe(400);
+    expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss", basis: "booked_by_hand" })).status).toBe(400);
+    expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss", reason: "Booked by hand in 2026" })).status).toBe(400);
     expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "retry" })).status).toBe(409);
-    const dismissed = await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss", reason: "Booked by hand in 2026" });
+    const dismissed = await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss", basis: "booked_by_hand", reason: "Booked by hand in 2026" });
     expect(dismissed.status).toBe(200);
     expect(dismissed.json).toMatchObject({ id: seeded.id, status: "RESOLVED", reason: "Booked by hand in 2026" });
-    expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss", reason: "again" })).status).toBe(409);
+    expect((await send(f, "POST", `/api/income/reconciliation/${seeded.id}/resolve`, { action: "dismiss", basis: "not_to_book", reason: "again" })).status).toBe(409);
     expect((await api<ReconRow[]>(f, "/api/income/reconciliation")).json.some((r) => r.id === seeded.id)).toBe(false);
     expect((await api<{ total: number }>(f, "/api/income/reconciliation/count")).json.total).toBe(before - 1);
 
     // A missing row is a 404, not another org's data.
-    expect((await send(f, "POST", "/api/income/reconciliation/999999/resolve", { action: "dismiss", reason: "x" })).status).toBe(404);
+    expect((await send(f, "POST", "/api/income/reconciliation/999999/resolve", { action: "dismiss", basis: "not_to_book", reason: "x" })).status).toBe(404);
   });
 });

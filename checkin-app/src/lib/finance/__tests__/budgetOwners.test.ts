@@ -400,7 +400,7 @@ describe('naming a youth', () => {
 
     test('reads the person only in a live household', async () => {
         await expect(setBucketOwner(5, 7, 3)).rejects.toMatchObject(refused);
-        expect(tx.person.findFirst).toHaveBeenCalledWith({ where: { id: 3, household: { archivedAt: null } }, select: { dateOfBirth: true } });
+        expect(tx.person.findFirst).toHaveBeenCalledWith({ where: { id: 3, household: { archivedAt: null } }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     });
 
     test('still removes a youth already named', async () => {
@@ -431,6 +431,14 @@ describe('updateBudgetOwner: org-level and restore', () => {
         awaiting.mockResolvedValue(0);
         held.mockImplementation((_id: number, _orgLevel: boolean, change: (count: () => Promise<number>) => Promise<unknown>) => change(awaiting));
         tx.budgetOwner.update.mockResolvedValue({ id: 7 });
+    });
+
+    test("answers a line hold refusal from another copy of ServiceError with its status", async () => {
+        let Foreign!: typeof ServiceError;
+        jest.isolateModules(() => ({ ServiceError: Foreign } = jest.requireActual('@checkin/component-kit')));
+        expect(Foreign).not.toBe(ServiceError);
+        held.mockRejectedValue(new Foreign(409, 'Try again'));
+        await expect(updateBudgetOwner(1, 7, { isOrgLevel: true })).rejects.toMatchObject({ status: 409, message: 'Try again' });
     });
 
     test.each([

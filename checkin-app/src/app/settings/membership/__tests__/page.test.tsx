@@ -92,7 +92,7 @@ describe("MembershipSettingsPage", () => {
     fireEvent.change(await screen.findByDisplayValue("150.00"), { target: { value: typed } });
     fireEvent.change(screen.getByDisplayValue("50.00"), { target: { value: typed } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    expect(await screen.findAllByText("Enter a dollar amount of 0 or more.")).toHaveLength(2);
+    expect(await screen.findAllByText("Enter a dollar amount.")).toHaveLength(2);
     expect(fetchMock).not.toHaveBeenCalledWith("/api/settings/membership", expect.objectContaining({ method: "PUT" }));
   });
 
@@ -249,8 +249,9 @@ describe("MembershipSettingsPage", () => {
     renderWithProviders(<MembershipSettingsPage />);
     await screen.findByDisplayValue("150.00");
 
-    window.confirm = jest.fn(() => false);
     fireEvent.click(screen.getByRole("button", { name: "Open renewals for all active Treehouse Members" }));
+    const modal = await screen.findByRole("dialog", { name: "Open Renewals For All Active Treehouse Members" });
+    fireEvent.click(within(modal).getByRole("button", { name: "Cancel" }));
     expect(fetchMock).not.toHaveBeenCalledWith("/api/settings/membership/bulk-open-renewals", expect.anything());
   });
 
@@ -491,6 +492,40 @@ describe("MembershipSettingsPage", () => {
       mockFetchJson({ "/api/settings/membership": { settings: SETTINGS } });
       renderWithProviders(<MembershipSettingsPage />);
       expect(await screen.findByDisplayValue("150.00")).toBeInTheDocument();
+    });
+  });
+
+  describe("membership fees", () => {
+    const UNSET = "Not set — families see no fee amount.";
+    const open = async (overrides = {}) => {
+      setSession({ id: 1, isSysadmin: true });
+      mockFetchJson({ "/api/settings/membership": body(overrides) });
+      renderWithProviders(<MembershipSettingsPage />);
+      await screen.findByDisplayValue("VOLUNTEER");
+    };
+    const feeError = (label: string) => screen.getByLabelText(label).getAttribute("aria-invalid");
+
+    it("marks both fees not set when both are 0", async () => {
+      await open({ standardMembershipFeeCents: 0, volunteerMembershipFeeCents: 0 });
+      expect(screen.getAllByText(UNSET)).toHaveLength(2);
+    });
+
+    it("marks neither fee when both are set", async () => {
+      await open();
+      expect(screen.queryByText(UNSET)).not.toBeInTheDocument();
+    });
+
+    it("marks only the volunteer fee when the standard fee is set", async () => {
+      await open({ volunteerMembershipFeeCents: 0 });
+      expect(screen.getAllByText(UNSET)).toHaveLength(1);
+      expect(feeError("Volunteer annual membership fee")).toBe("true");
+      expect(feeError("Standard annual membership fee")).toBe("false");
+    });
+
+    it("clears the mark once a fee is typed", async () => {
+      await open({ standardMembershipFeeCents: 0 });
+      fireEvent.change(screen.getByLabelText("Standard annual membership fee"), { target: { value: "120.00" } });
+      expect(screen.queryByText(UNSET)).not.toBeInTheDocument();
     });
   });
 });

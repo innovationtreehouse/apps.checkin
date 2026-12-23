@@ -50,6 +50,7 @@ async function person(fields: { lastBackgroundCheck?: Date | null; dateOfBirth?:
             name: `Volunteer ${seq}`,
             dateOfBirth: fields.dateOfBirth === undefined ? new Date('1985-04-01') : fields.dateOfBirth,
             lastBackgroundCheck: fields.lastBackgroundCheck ?? null,
+            isHouseholdLead: true,
             household: { create: { name: `${TAG} HH ${seq}` } },
         },
     });

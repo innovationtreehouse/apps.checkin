@@ -739,6 +739,30 @@ describe("membership page", () => {
     expect(window.location.search).toBe("");
   });
 
+  it("warns the person who owes an individual agreement that it is unsigned, until they return having signed it", async () => {
+    setSession({ id: 2 });
+    let signed = false;
+    mockFetchJson({
+      "/api/membership/contract/sync": () => { signed = true; return { status: { contractSigned: true } }; },
+      "/api/membership": () => state({
+        isLead: false, hasHousehold: true, membershipStatus: "ACTIVE",
+        personAgreement: signed ? null : { id: 41, started: true, membershipYear: 2026 },
+      }),
+    });
+    const warning = /individual membership agreement is unsigned/;
+    const beforeSigning = renderWithProviders(<MembershipPage />);
+    expect(await screen.findByText(warning)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume signing →" })).toBeInTheDocument();
+    beforeSigning.unmount();
+
+    window.history.pushState({}, "", "/membership?signed=1");
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText("You're a Treehouse Member 🎉", { exact: false })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(warning)).not.toBeInTheDocument());
+    expect(signed).toBe(true);
+  });
+
   it("shows a finalizing message when the sync response doesn't confirm signing yet", async () => {
     setSession({ id: 1 });
     window.history.pushState({}, "", "/membership?signed=1");
@@ -774,6 +798,33 @@ describe("membership page", () => {
   });
 
   // ── PENDING_PAYMENT membership fee fetch branches ──────────────────────
+  it("leaves the amount out, and keeps the pay link, when the fee is unset", async () => {
+    setSession({ id: 1 });
+    mockFetchJson({
+      "/api/membership/payment": { amountCents: 0, checkoutUrl: "https://shop.example/checkout", unavailable: null },
+      "/api/membership": state({ process: { id: 1, kind: "INITIAL", status: "PENDING_PAYMENT" } }),
+    });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByRole("link", { name: /Pay here with Shopify/ })).toBeInTheDocument();
+    expect(screen.queryByText(/membership fee is/)).not.toBeInTheDocument();
+    expect(screen.queryByText("$0.00", { exact: false })).not.toBeInTheDocument();
+  });
+
+  it("shows why there is no pay link and still offers the scholarship request", async () => {
+    setSession({ id: 1 });
+    const unavailable = "Online payment at the volunteer price isn't set up yet. Please contact the Board.";
+    mockFetchJson({
+      "/api/membership/payment": { amountCents: 2500, checkoutUrl: null, unavailable },
+      "/api/membership": state({ process: { id: 1, kind: "INITIAL", status: "PENDING_PAYMENT" } }),
+    });
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText(unavailable)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Pay here with Shopify/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Request a scholarship or payment plan/ })).toBeEnabled();
+  });
+
   it("hides the bg-check alert once cleared and shows a not-yet-available checkout link", async () => {
     setSession({ id: 1 });
     mockFetchJson({

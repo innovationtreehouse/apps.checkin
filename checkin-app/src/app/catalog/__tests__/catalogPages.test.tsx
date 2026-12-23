@@ -1,8 +1,9 @@
 jest.mock("next/navigation", () => jest.requireActual("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => jest.requireActual("@/test-helpers/rtl").authMock());
 
-import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { renderWithProviders, setSession, resetRtl } from "@/test-helpers/rtl";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { pressFromKeyboard, renderWithProviders, setSession, resetRtl, router } from "@/test-helpers/rtl";
+import Categories from "../categories/page";
 import Items from "../items/page";
 import LearnedReferences from "../learned-references/page";
 import ReferenceConflicts from "../reference-conflicts/page";
@@ -64,5 +65,47 @@ describe("catalog pages", () => {
     fireEvent.click(container.querySelector("table tbody button")!);
     await waitFor(() => expect(refreshed).toHaveBeenCalled());
     window.removeEventListener("nav-counts-mutated", refreshed);
+  });
+
+  const answer = (routes: Record<string, unknown>) => {
+    global.fetch = jest.fn(async (url: string) =>
+      new Response(JSON.stringify(Object.entries(routes).find(([path]) => url.includes(path))?.[1] ?? []), { status: 200 }),
+    ) as unknown as typeof fetch;
+  };
+  const sortFromKeyboard = (name: string) => pressFromKeyboard(within(screen.getByRole("columnheader", { name })).getByRole("button"));
+
+  it("sorts the learned references from the keyboard", async () => {
+    answer({ "/item-references?": [{ id: 1, gtin13: "2000000000015", partNumber: "P-1", conversionFactor: 1, conversionVersion: 1, item: { name: "Saw" } }] });
+    renderWithProviders(<LearnedReferences />);
+    await screen.findByText("P-1");
+    expect(screen.getByRole("columnheader", { name: "Manufacturer" })).toHaveAttribute("aria-sort", "ascending");
+    for (const name of ["Item", "Retailer", "Manufacturer"]) {
+      sortFromKeyboard(name);
+      expect(screen.getByRole("columnheader", { name })).toHaveAttribute("aria-sort", "ascending");
+    }
+    sortFromKeyboard("Item");
+    sortFromKeyboard("Item");
+    await waitFor(() => expect(fetched().at(-1)).toContain("sortBy=item&sortDir=desc"));
+  });
+
+  it("sorts the items from the keyboard", async () => {
+    renderWithProviders(<Items />);
+    await screen.findByLabelText("Search items");
+    for (const name of ["Name", "Part ID", "Category"]) {
+      router.push.mockClear();
+      router.replace.mockClear();
+      sortFromKeyboard(name);
+      expect(router.push.mock.calls.length + router.replace.mock.calls.length).toBe(1);
+    }
+  });
+
+  it("opens a category's subcategories from the keyboard, with its other controls outside the button", async () => {
+    answer({ "/subcategories?": [{ id: 4, number: 1, name: "Blades", archivedAt: null }], "/categories": [{ id: 2, letter: "T", name: "Tools", archivedAt: null }] });
+    renderWithProviders(<Categories />);
+    const category = await screen.findByRole("button", { name: "T — Tools" });
+    expect(category.querySelector("button")).toBeNull();
+    pressFromKeyboard(category);
+    expect(category).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByText("01 — Blades")).toBeInTheDocument();
   });
 });

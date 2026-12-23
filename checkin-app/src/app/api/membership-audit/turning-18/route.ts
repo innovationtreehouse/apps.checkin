@@ -3,6 +3,7 @@ import { orgToday } from "@/lib/appSettings";
 import { handler } from "@/security/handler";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { birthCutoff, memberYearStarts } from "@/lib/programYear";
+import { runningInstanceWhere, runningProgramWhere } from "@/lib/membership/positionHolders";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 
 export const dynamic = "force-dynamic";
@@ -14,13 +15,15 @@ export const dynamic = "force-dynamic";
  * boundary. Age is judged as-of each boundary, never as-of today.
  *
  * Household leads are excluded: this is the "child of the signer turns 18" list,
- * and a lead is the signer. Program enrollment rides along per row rather than
+ * and a lead is the signer. A person's programs ride along per row rather than
  * scoping the query — students in non-member households belong on the roster too,
- * and the view differentiates them instead of dropping them.
+ * and the view differentiates them instead of dropping them. A place counts until
+ * its program is marked finished; a job (volunteer, leader, administrator or run
+ * leader) counts until the end date, by the compliance page's definition.
  *
- * People with no DOB and no 25+ declaration ride along with a null dateOfBirth:
- * their age is unknown, so the page counts them as a hygiene note instead of
- * placing them in the table.
+ * People with no DOB and no 25+ declaration ride along with a null dateOfBirth.
+ * The page puts those recorded as adults (ageToCome) in the table without an age,
+ * and names the rest in a note, because they could be turning 18.
  *
  * Ships the classified INPUTS (dateOfBirth + the year boundary) and lets the page
  * derive both as-of ages: the stripper drops ad-hoc computed fields, so an
@@ -32,7 +35,9 @@ export const GET = handler('GET /api/membership-audit/turning-18', async () => {
     // page says so rather than rendering an age nobody chose the basis for.
     if (!settings?.orgMembershipYearBoundary) return { BoardSettings: settings, Person: [] };
 
-    const { next } = memberYearStarts(settings.orgMembershipYearBoundary, await orgToday());
+    const today = await orgToday();
+    const runningProgram = runningProgramWhere(today);
+    const { next } = memberYearStarts(settings.orgMembershipYearBoundary, today);
 
     const people = await prisma.person.findMany({
         where: {
@@ -53,9 +58,23 @@ export const GET = handler('GET /api/membership-audit/turning-18', async () => {
             id: true,
             name: true,
             dateOfBirth: true,
+            ageToCome: true,
             household: { select: { id: true, name: true } },
             programParticipants: {
                 where: { program: { phase: { not: "FINISHED" } }, ...ENROLLED_PARTICIPANT },
+                select: { program: { select: { id: true, name: true } } },
+            },
+            programVolunteers: {
+                where: { program: runningProgram },
+                select: { program: { select: { id: true, name: true } } },
+            },
+            programsLed: { where: runningProgram, select: { id: true, name: true } },
+            programsAdministered: {
+                where: { program: runningProgram },
+                select: { program: { select: { id: true, name: true } } },
+            },
+            instancesLed: {
+                where: runningInstanceWhere(today),
                 select: { program: { select: { id: true, name: true } } },
             },
         },

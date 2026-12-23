@@ -7,6 +7,7 @@ import prisma from "@/lib/prisma";
 import { enqueueNewProgramLeader } from "@/lib/changeNotices";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { createClaimantProduct, createShopifySingleVariantProgram, programProductHandle } from "@/lib/shopify/products";
+import { fullPriceToSave } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
 import { logBackendError } from "@/lib/logger";
@@ -31,7 +32,7 @@ import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTri
 import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
-import { copyPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
+import { programPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 import { parseDateOnly } from "@/lib/time";
 
@@ -94,10 +95,11 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
     const isSysAdminOrBoard = hasAnyRole(user, SYSADMIN_OR_BOARD);
     const canSeeMembersOnly = isSysAdminOrBoard || (user ? await isMembershipFeeSettled(user.id) : false);
 
+    const today = await orgToday();
     const andClauses: Record<string, unknown>[] = [];
 
     if (activeOnly) {
-        andClauses.push({ endAt: { gte: new Date() } });
+        andClauses.push({ endAt: { gte: today } });
     }
 
     // A members-only program is hidden from non-members unless its leader opted
@@ -113,20 +115,21 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
     }
 
     const where = andClauses.length > 0 ? { AND: andClauses } : undefined;
-    const today = await orgToday();
 
-    // ANONYMOUS-ONLY cache (lib/staleCache): the where-clause is identical for
-    // every signed-out caller, so one entry serves them all — and a session
-    // (draft/mentor visibility varies the payload) never touches it, which is
-    // what makes the cache leak-proof by construction.
+    // ANONYMOUS-ONLY cache (lib/staleCache): a signed-out caller's where-clause
+    // varies only by `active` and the day, so each `active` value has its own
+    // entry. The day is not in the key: a request just after midnight can get
+    // the previous day's list until the entry expires. A session (draft/mentor
+    // visibility varies the payload) never touches the cache, so it cannot leak.
     //
     // ONLY the static rows are cached — never enrollment figures. The counts
     // come from a separate LIVE query raced against a short timeout: merged in
     // when the database answers, omitted entirely when it doesn't.
-    // Stale program names are fine; stale "spots taken" numbers are not.
+    // Old static rows are served only when the database is slow or down; stale
+    // "spots taken" numbers are never served.
     if (!user) {
         const { value: staticRows } = await staleWhileRevalidate(
-            "programs:public:static",
+            `programs:public:static:${activeOnly ? "active" : "all"}`,
             60_000,
             () => prisma.program.findMany({ where, orderBy: { startAt: 'asc' }, select: PUBLIC_PROGRAM_SELECT }),
         );
@@ -157,7 +160,7 @@ function withClosedBy<P extends Omit<Parameters<typeof enrollmentClosedBy>[0], '
     return { ...prg, enrollmentClosedBy: enrollmentClosedBy({ ...prg, saleEndedAt: null }, prg._count?.participants, today) };
 }
 
-const STALE_PRICE_KEYS_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
+const STALE_PRICE_PAGE_MESSAGE = 'This page is out of date. Reload it and enter the prices again.';
 
 const CREATED_BUT_UNFINISHED = "Program created, but finishing its setup failed. Run Sync to Shopify to link its store products.";
 // Sync to Shopify refuses a program whose store products are already linked.
@@ -176,7 +179,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         // A create page from an older build sends bare memberPrice/nonMemberPrice; reading
         // neither would save a paid program as free, so ask that page to reload.
         if ('memberPrice' in body || 'nonMemberPrice' in body) {
-            return apiError(STALE_PRICE_KEYS_MESSAGE, 400);
+            return apiError(STALE_PRICE_PAGE_MESSAGE, 400);
         }
         const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, orgMemberPrice, nonOrgMemberPrice, maxParticipants } = body;
 
@@ -260,10 +263,19 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
 
         // Client sends a raw dollar string; tolerate a number too. Convert to cents here.
         const orgMemberCents = dollarsToCentsOrNull(orgMemberPrice != null ? String(orgMemberPrice) : undefined);
-        const nonOrgMemberCents = dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined);
+        const nonOrgMemberCents = fullPriceToSave({
+            orgMemberOnly: Boolean(orgMemberOnly),
+            orgMemberPriceCents: orgMemberCents,
+            nonOrgMemberPriceCents: dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined),
+        });
+        // A create page from an older build sends no Free choice, so its unpriced program
+        // could be free or a paid one missing its price; ask that page to reload.
+        if (typeof body.free !== 'boolean' && orgMemberCents == null && nonOrgMemberCents == null) {
+            return apiError(STALE_PRICE_PAGE_MESSAGE, 400);
+        }
+        const priceRefusal = programPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: Boolean(orgMemberOnly) });
+        if (priceRefusal) return apiError(priceRefusal, 400);
         if (copySource) {
-            const priceRefusal = copyPriceRefusal({ free: body.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: orgMemberOnly === true });
-            if (priceRefusal) return apiError(priceRefusal, 400);
             if (await refuseCopiedVolunteers(auth.user.id, copySource)) return apiError(SELF_GRANT_REFUSAL_MESSAGE, 403);
             const lapsed = await countLapsedChecks(copySource.volunteers, today);
             if (lapsed > 0 && body.acknowledgeCheck !== true) {

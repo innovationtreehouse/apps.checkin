@@ -21,7 +21,7 @@ import { anyMergedAway } from "@/lib/person/archivedPeople";
 import { isBlankEmail, leadsUnfinishedProgram, LEADER_EMAIL_REQUIRED, LEADER_NEEDS_EMAIL } from "@/lib/programs/leaderEligibility";
 import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
-import { applyKeeperUpdate } from "@/lib/person/backgroundCheckCommands";
+import { applyKeeperUpdate, type KeeperUpdate } from "@/lib/person/backgroundCheckCommands";
 import { deletePerson } from "@/lib/person/householdCommands";
 import { bgSubjectKey, bringsOthersIntoKeeperHousehold, disputedCheckBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL, type CheckSide } from "./guard";
 import {
@@ -36,7 +36,6 @@ import {
     subjectRefusal,
     type FieldChoices,
     type KeepSubject,
-    type KeeperUpdate,
     type MergeRefusal,
     type MergeSubject,
 } from "./plan";

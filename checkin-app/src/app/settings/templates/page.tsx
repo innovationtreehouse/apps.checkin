@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Badge, Button, Card, Center, Code, Group, Loader, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { modals } from "@mantine/modals";
 import { errorMessage, LoadError, showError, showSuccess } from "@checkin/component-ui";
 import { useConfirmNav, useUnsavedGuard } from "@/components/UnsavedChangesProvider";
 import { useRequireRole } from "@/hooks/useRequireRole";
@@ -52,10 +53,13 @@ export default function EmailTemplatesPage() {
   useUnsavedGuard(isDirty);
 
   const choose = (next: string | null) => {
-    if (!next || next === key || (isDirty && !confirmNav())) return;
+    if (!next || next === key) return;
     const nextKey = next as TemplateKey;
-    setKey(nextKey);
-    setDraft(withDefaults(REGISTRY[nextKey], saved.get(nextKey)));
+    const open = () => {
+      setKey(nextKey);
+      setDraft(withDefaults(REGISTRY[nextKey], saved.get(nextKey)));
+    };
+    if (!isDirty || confirmNav(open)) open();
   };
 
   const put = async (copy: Copy, action: "save" | "reset") => {
@@ -71,6 +75,19 @@ export default function EmailTemplatesPage() {
       setBusy(null);
     }
   };
+
+  const confirmReset = () => modals.openConfirmModal({
+    title: "Use the default wording?",
+    children: (
+      <Text size="sm">
+        This discards the saved subject and body of <strong>{key}</strong>, and any edits you have not saved. The email
+        sends its default wording from then on.
+      </Text>
+    ),
+    labels: { confirm: "Use the default wording", cancel: "Cancel" },
+    confirmProps: { color: "red" },
+    onConfirm: () => void put({ subject: "", body: "" }, "reset"),
+  });
 
   const sendTest = async () => {
     if (!key) return;
@@ -113,7 +130,7 @@ export default function EmailTemplatesPage() {
               edited={saved.has(key)}
               busy={busy}
               onSave={() => put(draft, "save")}
-              onReset={() => put({ subject: "", body: "" }, "reset")}
+              onReset={confirmReset}
               onSendTest={sendTest}
             />
           )}

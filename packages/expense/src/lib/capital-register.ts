@@ -1,6 +1,7 @@
+import { CapitalAssetStatus } from "../generated/prisma/enums";
 import type { Db, Tx } from "../db";
-// Capital asset register — this app is the system of record for ITFANN fixed-asset numbers
-// (Innovation Treehouse Fixed Asset, e.g. "ITFA23"; 2-digit zero-pad, no space/dash). ONE ROW PER
+// Capital asset register — this app is the system of record for ITFANNN fixed-asset numbers
+// (Innovation Treehouse Fixed Asset, e.g. "ITFA023"; zero-padded to 3 digits, no space/dash). ONE ROW PER
 // PHYSICAL ASSET. Assets are only ever added: `registerAssets` mints them, and historical numbers
 // hand-typed in QuickBooks are loaded via the seed endpoint (seeded=true).
 import type { CapitalAsset, Prisma } from "../generated/prisma/client";
@@ -10,9 +11,9 @@ import { allocateCents } from "@checkin/money";
 import { ServiceError } from "@checkin/component-kit";
 
 const PREFIX = "ITFA";
-const PAD = 2;
+const PAD = 3;
 
-/** Canonical form: `ITFA` + zero-padded (min 2) sequence, no space/dash. e.g. 23 -> "ITFA23". */
+/** Canonical form: `ITFA` + zero-padded (min 3) sequence, no space/dash. e.g. 23 -> "ITFA023". */
 export function formatItfa(seq: number): string {
   return PREFIX + String(seq).padStart(PAD, "0");
 }
@@ -23,15 +24,23 @@ export function parseItfa(raw: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** A time of day followed by its own zone, e.g. "23:30Z", "23:30 GMT-0500". */
+const HAS_ZONE = /:\d.*(z|[a-z]{3}|[+-]\d)/i;
+
+/** Parses a date string, reading one that names no zone as UTC. The " UTC" suffix is only valid after a space-separated time. */
+function parseUtc(raw: string): Date {
+  return new Date(HAS_ZONE.test(raw) ? raw : `${raw.replace(/(?<=\d)T/, " ")} UTC`);
+}
+
 /**
  * Date after which the asset is fully depreciated and need not be tracked: acquisition + years.
  * Dates are stored as strings; returns YYYY-MM-DD, or null if either input is missing/unparseable.
  */
 export function fullyDepreciatedDate(acquisitionDate: string | null | undefined, years: number | null | undefined): string | null {
   if (!acquisitionDate || !years) return null;
-  const d = new Date(acquisitionDate);
+  const d = parseUtc(acquisitionDate);
   if (Number.isNaN(d.getTime())) return null;
-  d.setFullYear(d.getFullYear() + years);
+  d.setUTCFullYear(d.getUTCFullYear() + years);
   return d.toISOString().slice(0, 10);
 }
 
@@ -140,7 +149,7 @@ export async function registerAssets(
         costCents: unit.costCents,
         depreciationYears: unit.depreciationYears,
         fullyDepreciatedDate: fullyDepreciatedDate(unit.acquisitionDate, unit.depreciationYears),
-        status: "tracked",
+        status: CapitalAssetStatus.tracked,
         ...columns,
         unitIndex,
         seeded: false,

@@ -48,7 +48,7 @@ export interface NewReceipt {
   mimeType: string;
   core?: Omit<Prisma.ReceiptCreateManyInput, "id" | "orgId" | "uploadedByUserId" | "fileKey" | "fileSize" | "fileHash" | "mimeType">;
   /** The details row; `state` is the machine's create state the receipt starts in. */
-  detail: Omit<Prisma.ReceiptDetailUncheckedCreateWithoutReceiptInput, "orgId" | "state" | "stage"> & { state: ReceiptStart };
+  detail: Omit<Prisma.ReceiptDetailUncheckedCreateWithoutReceiptInput, "orgId" | "stage"> & { state: ReceiptStart };
   lines: NewLine[];
   auditAction: string;
   /** Enforce the daily upload limits for this insert (every upload; the FINANCE import has its own caps). */
@@ -166,7 +166,7 @@ async function checkUploadLimits(
            coalesce(sum(file_size) FILTER (WHERE uploaded_by_user_id = ${personId}), 0)::float8 AS "mineBytes",
            coalesce(sum(file_size), 0)::float8 AS "allBytes"
     FROM receipts
-    WHERE org_id = ${orgId} AND uploaded_at > now() - interval '24 hours'`;
+    WHERE org_id = ${orgId} AND uploaded_at > (now() AT TIME ZONE 'UTC') - interval '24 hours'`;
   if (used.mineCount + 1 > (mailLimit ?? limits.uploadsPerPersonPerDay)) {
     throw new ServiceError(429, "You have reached today's receipt upload limit. Try again tomorrow.");
   }

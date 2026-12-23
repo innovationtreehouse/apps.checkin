@@ -38,8 +38,7 @@ describe('Performance benchmark for processPostEventEmails', () => {
                 leadMentorId: i + 1,
                 volunteers: []
             },
-            rsvps: [],
-            visits: []
+            _count: { rsvps: 0, visits: 0 }
         }));
 
         let callCount = 0;

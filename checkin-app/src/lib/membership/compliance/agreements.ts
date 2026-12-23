@@ -1,5 +1,6 @@
 import type { DbClient } from "@/lib/db-client";
 import { isAdultAsOf } from "@/lib/household/secondLead";
+import type { AgeFacts } from "@/lib/programAge";
 import { fromWhere } from "@/lib/membership/lifecycle";
 import { AGREEMENT_OWED_WHERE, householdsLatestPaidYears, membershipYearAt } from "@/lib/membership/personAgreementTriggers";
 import { LIVE_VISIT } from "@/lib/visit/filters";
@@ -29,7 +30,7 @@ export async function peopleAwaitingAgreement(db: DbClient): Promise<(Compliance
 
 export type FreeTimeVisit = {
     arrivedAt: Date;
-    person: { id: number; dateOfBirth: Date | null; isDeclaredAdult: boolean };
+    person: { id: number } & AgeFacts;
 };
 
 /** The newest visit of each adult on `today`, in the order each adult first appears. */
@@ -62,11 +63,11 @@ export async function peopleFreeTimeWithoutAgreement(
             person: {
                 ...AGREEMENT_OWED_WHERE,
                 household: { ...AGREEMENT_OWED_WHERE.household, archivedAt: null },
-                OR: [{ isDeclaredAdult: true }, { dateOfBirth: { not: null } }],
+                OR: [{ isDeclaredAdult: true }, { ageToCome: "ADULT" }, { dateOfBirth: { not: null } }],
                 personBgProcesses: { none: { kind: "PERSON_AGREEMENT", ...fromWhere("PENDING_EXTERNAL_ACTION") } },
             },
         },
-        select: { arrivedAt: true, person: { select: { id: true, name: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true } } },
+        select: { arrivedAt: true, person: { select: { id: true, name: true, householdId: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } } },
         orderBy: { arrivedAt: "desc" },
     }) : [];
     const paidYears = await householdsLatestPaidYears([...new Set(freeTimeVisits.map((v) => v.person.householdId))], db);

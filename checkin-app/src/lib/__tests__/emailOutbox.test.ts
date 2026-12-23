@@ -212,6 +212,18 @@ describe("enqueue and send", () => {
         expect(mockDeliver).toHaveBeenCalledTimes(1);
     });
 
+    it("still sends the rows after one whose send throws", async () => {
+        const [broken, next] = [await enqueue(), await enqueue()];
+        outbox.findUniqueOrThrow.mockRejectedValueOnce(new Error("connection lost"));
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_1" });
+
+        await deliverOutbox([broken, next]);
+
+        expect(row(broken).status).toBe("PENDING");
+        expect(row(next).status).toBe("SENT");
+        expect(mockLoggerError).toHaveBeenCalledTimes(1);
+    });
+
     it("leaves an email to an address the mail provider flagged as a stuck item with the reason, unsent", async () => {
         const id = await enqueue();
         const reason = "The mail provider reported this address as bounced or marked as spam";
@@ -668,6 +680,26 @@ describe("the automatic retry", () => {
         expect(row(id)).toMatchObject({ status: "SENT", attempts: 2, autoRetryBy: null });
         expect(keys()).toEqual([sentKey(id), sentKey(id)]);
         expect(new Set(mockDeliver.mock.calls.map((c) => c[2])).size).toBe(1);
+    });
+
+    it("still retries the rows after one whose retry throws", async () => {
+        const [broken, next] = [await enqueue(), await enqueue()];
+        mockDeliver.mockResolvedValueOnce(networkDown).mockResolvedValueOnce(networkDown);
+        await deliverOutbox([broken, next]);
+        outbox.findUniqueOrThrow.mockRejectedValueOnce(new Error("connection lost"));
+        mockDeliver.mockResolvedValue({ outcome: "sent", messageId: "re_9" });
+
+        const result = await sweepEmailOutbox(later(HOUR));
+
+        expect(result.retried).toBe(1);
+        expect(row(broken).status).not.toBe("SENT");
+        expect(row(next).status).toBe("SENT");
+    });
+
+    it("answers 0 rather than fail the cron run when the retries cannot be read", async () => {
+        outbox.findFirst.mockRejectedValueOnce(new Error("database down"));
+        await expect(retryDueEmails()).resolves.toBe(0);
+        expect(mockLoggerError).toHaveBeenCalledTimes(1);
     });
 
     it("waits for the pause after the failure", async () => {

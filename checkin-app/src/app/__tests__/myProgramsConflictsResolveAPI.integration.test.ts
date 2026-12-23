@@ -37,7 +37,7 @@ describe('My-programs conflicts resolve API', () => {
 
     beforeAll(async () => {
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: 'Lead', household: { create: { name: "Test HH" } } },
+            data: { email: `lead-${TAG}@example.com`, name: 'Lead', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         leadId = lead.id;
         householdId = lead.householdId;

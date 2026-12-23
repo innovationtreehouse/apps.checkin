@@ -5,6 +5,7 @@ jest.mock('@/lib/auth', () => ({
     withAuth: (_opts: unknown, handler: (...args: unknown[]) => unknown) =>
         (...args: unknown[]) => handler(...args),
 }));
+jest.mock('@/lib/logger', () => ({ logBackendError: jest.fn() }));
 jest.mock('@/lib/auditActor', () => ({ personActor: jest.fn(), recordAudit: jest.fn() }));
 jest.mock('@/lib/getKioskCertifications', () => ({ invalidateKioskCertificationsCache: jest.fn() }));
 const mockTx = { tool: { update: jest.fn(), findUniqueOrThrow: jest.fn() } };
@@ -15,6 +16,7 @@ jest.mock('@/lib/prisma', () => ({
 
 import { PATCH } from '../[id]/route';
 import { recordAudit } from '@/lib/auditActor';
+import { logBackendError } from '@/lib/logger';
 import { TOOL_UNNAMED } from '@/lib/shop/toolName';
 
 type Handler = (req: Request, auth: unknown, ctx?: unknown) => Promise<Response>;
@@ -68,5 +70,15 @@ describe('PATCH /api/shop/tools/[id]', () => {
         stored('  ');
         expect((await edit({ name: 'Lathe', safetyGuide: GUIDE })).status).toBe(200);
         expect(auditEntry()).toMatchObject({ oldData: { name: '  ' }, newData: { name: 'Lathe' } });
+    });
+
+    it('answers 404 for a tool that does not exist and writes nothing', async () => {
+        mockTx.tool.findUniqueOrThrow.mockRejectedValue(Object.assign(new Error('No record was found'), { code: 'P2025' }));
+        const res = await edit({ name: 'Lathe' });
+        expect(res.status).toBe(404);
+        expect((await res.json()).error).toBe('Tool not found');
+        expect(logBackendError).not.toHaveBeenCalled();
+        expect(mockTx.tool.update).not.toHaveBeenCalled();
+        expect(recordAudit).not.toHaveBeenCalled();
     });
 });

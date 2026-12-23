@@ -12,6 +12,7 @@ import { useOrgTime } from '@/components/TimezoneProvider';
 import { formatPhone } from '@/lib/phone';
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import type { ProgramDetail, EligibleOption } from './page';
+import { CheckLapsedBadge, lapsedCheckIds } from './CheckLapsedBadge';
 
 type Participant = ProgramDetail['participants'][number];
 
@@ -59,7 +60,7 @@ type EnrollTarget = { personId: number; name: string };
 
 type ProgramRosterTabProps = {
   programId: string;
-  program: Pick<ProgramDetail, 'volunteers' | 'participants' | 'startAt' | 'minAge' | 'maxAge' | 'orgMemberPriceCents' | 'nonOrgMemberPriceCents'>;
+  program: Pick<ProgramDetail, 'volunteers' | 'staffChecks' | 'participants' | 'startAt' | 'minAge' | 'maxAge' | 'orgMemberPriceCents' | 'nonOrgMemberPriceCents'>;
   isSysAdminOrBoard: boolean;
   isBoardMember: boolean;
   /** Board or Finance: enrolls without a store payment, never in their own household. */
@@ -86,6 +87,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   const [pendingRemoveNeedsReason, setPendingRemoveNeedsReason] = useState(false);
   const [removeReason, setRemoveReason] = useState("");
 
+  const lapsed = lapsedCheckIds(program);
   const sortedVolunteers = program.volunteers ? [...program.volunteers].sort((a, b) => (b.isCore ? 1 : 0) - (a.isCore ? 1 : 0)) : [];
   const activeParticipants = program.participants.filter(p => p.status === 'ACTIVE');
   const pendingParticipants = program.participants.filter(p => p.status === 'PENDING');
@@ -139,7 +141,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
   // Volunteer + participant pickers both search this program's eligible members.
   const searchEligible = useCallback((query: string): Promise<EligibleOption[]> =>
     api<{ members?: EligibleOption[] }>(`/api/programs/${programId}/eligible-participants?q=${encodeURIComponent(query)}`)
-      .then((data) => data.members ?? [], () => []), [programId]);
+      .then((data) => data.members ?? []), [programId]);
 
   const handleAddVolunteer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -275,6 +277,7 @@ export function ProgramRosterTab({ programId, program, isSysAdminOrBoard, isBoar
                   <Text fw={500}>{v.person.name || 'Unnamed'} <Text component="span" c="dimmed" size="sm">({v.person.email})</Text></Text>
                   <Checkbox size="xs" checked={v.isCore} disabled={saving} onChange={e => handleToggleCore(v.personId, e.currentTarget.checked, v.person.name || 'This person')}
                     label={<Text size="sm" c={v.isCore ? 'yellow' : undefined}>Core Volunteer</Text>} />
+                  {lapsed.has(v.personId) && <CheckLapsedBadge />}
                 </Group>
                 <Button size="compact-xs" variant="subtle" color="red" onClick={() => handleRemoveVolunteer(v.personId)}>Remove</Button>
               </Group>

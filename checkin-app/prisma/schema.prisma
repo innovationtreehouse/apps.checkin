@@ -89,13 +89,13 @@ enum FeeHelpRequest {
   DENIED
 }
 
-/// What a hand enrollment by the Board or Finance stands for.
+/// What a place taken without a store checkout stands for.
 enum EnrollmentBasis {
   // Paid outside the store: a check or cash.
   OUTSIDE_PAYMENT
   // A store order matched by hand; its id is the place's shopifyOrderId.
   MATCHED_ORDER
-  // No payment.
+  // No payment: comped by hand, or claimed at a $0 member price.
   COMP
 }
 
@@ -114,6 +114,12 @@ enum ScholarshipRequestKind {
   // answer, not a missing one: a family owes nobody a diagnosis of their own
   // finances to ask for help.
   UNSURE
+}
+
+/// A person's age group while their exact age is owed.
+enum AgeToCome {
+  ADULT
+  CHILD
 }
 
 model Person {
@@ -149,6 +155,11 @@ model Person {
   /// Set when a lead marks a member as 25+ without recording a DoB, so the
   /// member shows as "Adult" instead of "Age Unavailable". @sensitivity:internal
   isDeclaredAdult      Boolean   @default(false)
+  /// What the Board or Operations recorded for a person whose age is still owed: 18 or over, or
+  /// under 18. A lead of the household gives the age at sign-in, which clears it. Read it only
+  /// through lib/programAge.ts; an age on file outranks it.
+  /// @sensitivity:personal
+  ageToCome            AgeToCome?
   /// @sensitivity:internal
   lastWaiverSign       DateTime?
   /// @sensitivity:internal
@@ -633,7 +644,7 @@ model OrgMembershipProcess {
   // (participant, volunteer, or lead) or signing. Null for household INITIAL/RENEWAL.
   /// @sensitivity:public
   subjectPersonId       Int?
-  subjectPerson         Person?                    @relation("PersonBgSubject", fields: [subjectPersonId], references: [id])
+  subjectPerson         Person?                    @relation("PersonBgSubject", fields: [subjectPersonId], references: [id], onDelete: Restrict)
   /// The household whose consent opened this PERSON_BG review, set once at opening
   /// and never changed. Null on every other kind.
   /// @sensitivity:public
@@ -786,6 +797,7 @@ model OrgMembershipProcess {
 
   @@index([orgMembershipId])
   @@index([requestedForHouseholdId])
+  @@index([shopifyOrderId])
   @@index([status])
   @@index([signingRequestId])  // CHECKs in raw SQL, by kind: "process_household_owner" (household kinds name the
   // household, not a person), "process_check_review_owner" (a check review names its person
@@ -808,7 +820,7 @@ model SigningRequest {
   /// Set when only this person may sign.
   /// @sensitivity:public
   subjectPersonId  Int?
-  subjectPerson    Person?                   @relation("SigningRequestSubject", fields: [subjectPersonId], references: [id], onDelete: SetNull)
+  subjectPerson    Person?                   @relation("SigningRequestSubject", fields: [subjectPersonId], references: [id], onDelete: Restrict)
   /// The version the request was sent at.
   /// @sensitivity:internal
   agreementVersion Int?
@@ -1172,14 +1184,18 @@ model BoardSettings {
   /// EMAIL_FROM; with that unset too, sendEmail refuses to send.
   /// @sensitivity:public
   emailFromAddress           String?
-  /// Reply-To header set on every outbound email when set (the From address is a
-  /// no-reply, so this routes replies to a real inbox). Null = no Reply-To (replies
-  /// go to From). Need not be on the sending domain.
+  /// Overrides the EMAIL_REPLY_TO env value as the Reply-To on every outbound email
+  /// when set (the From address is a no-reply, so this routes replies to a real inbox).
+  /// Null = fall back to EMAIL_REPLY_TO; with that unset too, no Reply-To (replies go
+  /// to From). Need not be on the sending domain.
   /// @sensitivity:public
   emailReplyToAddress        String?
   /// The org's Employer Identification Number, stated in the donor letter for a gift of goods.
   /// Null = unset: no donor letter is handed over until it is set. @sensitivity:public
   taxIdNumber                String?
+  /// The organization's name as stated in the donor letter for a gift of goods.
+  /// Null = unset: the letter states Org.name. @sensitivity:public
+  donorLetterOrgName         String?
   /// The Board's group address. @sensitivity:internal
   boardEmailAddress          String?
   /// The address members see for finance questions. @sensitivity:public
@@ -1203,8 +1219,9 @@ model BoardSettings {
   sysadminEmailBouncedAt     DateTime?
   /// @sensitivity:internal
   bgReviewerEmailBouncedAt   DateTime?
-  /// @sensitivity:internal
-  shopifyOrgMembershipProductId String?
+  /// Unused: nothing reads or writes it, and @ignore keeps it out of the client
+  /// until the column is dropped. @sensitivity:internal
+  shopifyOrgMembershipProductId String? @ignore
   /// @sensitivity:internal
   shopifyPriceSyncedAt       DateTime?
   /// High-water mark for the Shopify reconciler (lib/finance/reconcile/): the mirror
@@ -1533,7 +1550,7 @@ model Program {
   /// @sensitivity:public
   claimantShopifyVariantId  String?
   /// Set once the sale sweep has taken the reserved-seat product off sale after
-  /// the program ended. Nothing clears it.
+  /// the program ended or was made free. Sync to Shopify clears it.
   /// @sensitivity:internal
   claimantProductHiddenAt   DateTime?
   /// Durable "Shopify stock needs a push" flag: set when a stock write could not
@@ -1605,6 +1622,7 @@ model Program {
   instances    ProgramInstance[]
 
   @@unique([nameKey, appliesToYear])
+  @@index([leadMentorId])
 }
 
 // Program → Instance → Event: an additive tier with a 1:1 id-aliased backfill that
@@ -1667,6 +1685,7 @@ model ProgramVolunteer {
   person  Person @relation(fields: [personId], references: [id])
 
   @@id([programId, personId])
+  @@index([personId])
 }
 
 model ProgramParticipant {
@@ -1727,17 +1746,29 @@ model ProgramParticipant {
   /// @sensitivity:internal
   shopifyOrderId       String?
   /// Stamped when this place took its seat out of Shopify without a sale: a
-  /// confirmed admin comp whose -1 succeeded, or approval of a request whose
-  /// hold was really taken. Withdrawal returns the seat (+1) only when set.
+  /// confirmed admin comp whose -1 succeeded, a $0 member place, or approval of a
+  /// request whose hold was really taken. Withdrawal returns the seat (+1) only when set.
   /// @sensitivity:hardship
   /// @financeMark
   seatTakenWithoutSaleAt DateTime?
-  /// What a place the Board or Finance enrolled by hand stands for. Null for a place
-  /// paid through the store, a free one, an approved request, and comps made before
-  /// this column existed. How a family paid is the Board's and finance's alone.
+  /// What a place the Board or Finance enrolled by hand stands for; COMP for one a
+  /// family claimed at a $0 member price. Null for a place paid through the store,
+  /// one on a free program, an approved request, and comps made before this column
+  /// existed. How a family paid is the Board's and finance's alone.
   /// @sensitivity:hardship
   /// @financeMark
   enrollmentBasis      EnrollmentBasis?
+  /// The place became active with no checkout because the member price was $0. False
+  /// for every other place, a comp by hand included, whose basis is COMP too. A lead of
+  /// the household may end such a place; any other active place on a priced program is the Board's.
+  /// @sensitivity:hardship
+  /// @financeMark
+  claimedAtZeroPrice   Boolean                  @default(false)
+  /// The full price this place was claimed or reserved at, in integer cents, set when
+  /// its members-only program opened to everyone at another full price.
+  /// Null: the place pays the program's own full price.
+  /// @sensitivity:internal
+  claimedFullPriceCents Int?
   /// When the person withdrew: set with status WITHDRAWN, null otherwise.
   /// Same tier as pendingSince — a workflow timestamp lead mentors need.
   /// @sensitivity:personal
@@ -1753,6 +1784,8 @@ model ProgramParticipant {
   reservedBy Person? @relation("ProgramParticipantReservedBy", fields: [reservedById], references: [id])
 
   @@id([programId, personId])
+  @@index([personId])
+  @@index([shopifyOrderId])
 }
 
 /// One seat a Shopify order has spent: the order seated this person in this program.
@@ -1847,7 +1880,7 @@ model Event {
   /// When a run claimed this event's post-event email; an old claim is free to take over.
   /// @sensitivity:internal
   postEventEmailClaimedAt DateTime?
-  /// Failed sends so far; sending stops at the cap.
+  /// Failed sends so far; sending stops at the cap. POST_EVENT_EMAIL_ENDED once the tries end with a note.
   /// @sensitivity:internal
   postEventEmailAttempts  Int          @default(0)
   /// @sensitivity:public
@@ -1857,6 +1890,8 @@ model Event {
   instance ProgramInstance? @relation(fields: [instanceId], references: [id])
   rsvps    RSVP[]
   visits   Visit[]
+
+  @@index([programId])
 }
 
 model RSVP {
@@ -2004,6 +2039,8 @@ model Visit {
 
   @@index([personId, departedAt]) // Active visits lookup in /api/scan
   @@index([facilityCloseId])
+  @@index([associatedEventId])
+  @@index([arrivedAt])
   // Partial unique index "Visit_one_open_per_participant" — at most one open,
   // live visit (departedAt IS NULL AND deletedAt IS NULL) per person.
   // Prisma's DSL can't express a partial unique index, so it lives in raw SQL
@@ -2091,6 +2128,8 @@ model AuditLog {
   // Neither actor index serves that; without this it is a full scan of every
   // audit row the org has ever written.
   @@index([tableName, timestamp])
+  // The nightly membership reconcile finds one entity's audit rows by table and id.
+  @@index([tableName, affectedEntityId])
 }
 
 /// One view of finance records other than the viewer's own.
@@ -2599,6 +2638,11 @@ model PaymentException {
   programId            Int?
   /// @sensitivity:internal
   personId             Int?
+  /// The board member handling this problem outside the app; null on a claimed row whose claimer wasn't recorded.
+  /// @sensitivity:internal
+  claimedById          Int?
+  /// @sensitivity:internal
+  claimedAt            DateTime?
   /// @sensitivity:internal
   resolvedById         Int?
   /// @sensitivity:internal
@@ -2670,11 +2714,10 @@ model BulkSendItem {
   /// "renew"; older rows may hold "join" from before outreach was renewal-only.
   /// @sensitivity:internal
   variant    String
-  /// "queued" | "sending" | "sent" | "failed" | "skipped_denied" | "skipped_not_member" | "skipped_not_audience".
   /// A "sending" item has handed its message to the email outbox and counts by its outbox row
   /// (key "outreach-item-<id>"); "sent" and "failed" are only on items from before the outbox.
   /// @sensitivity:internal
-  status     String
+  status     BulkSendItemStatus
   /// Set only on items from before the outbox; the outbox row records when a message went.
   /// @sensitivity:internal
   sentAt     DateTime?
@@ -2683,6 +2726,16 @@ model BulkSendItem {
   error      String?
 
   @@index([bulkSendId, status])
+}
+
+enum BulkSendItemStatus {
+  queued
+  sending
+  sent
+  failed
+  skipped_denied
+  skipped_not_member
+  skipped_not_audience
 }
 
 /// Organization registry: one row per org (today only the Treehouse row, which

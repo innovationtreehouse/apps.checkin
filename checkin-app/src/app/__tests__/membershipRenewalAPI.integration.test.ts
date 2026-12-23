@@ -6,7 +6,7 @@
  * and the renewal background-review path reusing the 2-of-N flow.
  */
 
-import { runRenewalSweep, beginRenewal, nextBoundary, monthsBefore } from '@/lib/membership/renewal';
+import { runRenewalSweep, beginRenewal, beginRenewalForUser, createRenewalProcess, nextBoundary, monthsBefore } from '@/lib/membership/renewal';
 import { attest } from '@/lib/membership/review';
 import { markContractSigned } from '@/lib/membership/external';
 import { markCheckStarted } from '@/lib/membership/checkStarted';
@@ -35,8 +35,7 @@ describe('Membership renewal', () => {
     async function makeActiveMembership(label: string, parentBg: Date | null, leadEmail?: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         // The guardian is a household lead (drives the 3-yr BG-freshness check).
-        const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, householdId: hh.id, email: leadEmail, lastBackgroundCheck: parentBg ?? undefined } });
-        await prisma.person.update({ where: { id: parent.id }, data: { isHouseholdLead: true } });
+        const parent = await fixtureClient.person.create({ data: { name: `${label} Parent`, isHouseholdLead: true, householdId: hh.id, email: leadEmail, lastBackgroundCheck: parentBg ?? undefined } });
         const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'ACTIVE' } });
         return { householdId: hh.id, orgMembershipId: m.id, leadEmail, leadId: parent.id };
     }
@@ -77,9 +76,9 @@ describe('Membership renewal', () => {
             update: { shopifyVariantId: '990000000002655' },
         });
         await wipe();
-        const r1 = await fixtureClient.person.create({ data: { email: `rev1-${TAG}@example.com`, name: 'Rev1', isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }), household: { create: { name: `Rev1 HH ${TAG}` } } } });
+        const r1 = await fixtureClient.person.create({ data: { email: `rev1-${TAG}@example.com`, name: 'Rev1', isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }), isHouseholdLead: true, household: { create: { name: `Rev1 HH ${TAG}` } } } });
         rev1 = r1.id;
-        rev2 = (await fixtureClient.person.create({ data: { email: `rev2-${TAG}@example.com`, name: 'Rev2', isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }), household: { create: { name: `Rev2 HH ${TAG}` } } } })).id;
+        rev2 = (await fixtureClient.person.create({ data: { email: `rev2-${TAG}@example.com`, name: 'Rev2', isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }), isHouseholdLead: true, household: { create: { name: `Rev2 HH ${TAG}` } } } })).id;
     });
 
     afterAll(async () => {
@@ -210,6 +209,25 @@ describe('Membership renewal', () => {
         const renewal = await prisma.orgMembershipProcess.findUnique({ where: { id: proc.id } });
         expect(renewal?.status).toBe('PENDING_PAYMENT');
         expect(renewal?.bgClearedAt).not.toBeNull();
+    });
+
+    it('a renewal opened for a household holding a rejected check review is blocked by it when the lead confirms', async () => {
+        await setBoundary(new Date(Date.UTC(2000, 7, 1)));
+        // The lead's own check is valid, so only the other adult's rejection can hold the renewal.
+        const m = await makeActiveMembership('Rejected', new Date());
+        const adult = await fixtureClient.person.create({ data: { name: `Rejected Adult ${TAG}`, householdId: m.householdId } });
+        const review = await fixtureClient.orgMembershipProcess.create({
+            data: { kind: 'PERSON_BG', subjectPersonId: adult.id, ...applicationTracks('PERSON_BG', 'BLOCKED'), bgConsentAt: new Date() },
+        });
+        const renewal = await createRenewalProcess(m.orgMembershipId, testMembershipYear(new Date(Date.UTC(2000, 7, 1))));
+
+        const out = await beginRenewalForUser(m.leadId);
+
+        expect(out).toMatchObject({ id: renewal!.id, status: 'BLOCKED', bgClearedAt: null });
+        const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'OrgMembershipProcess', affectedEntityId: renewal!.id }, orderBy: { id: 'desc' } });
+        expect(audit.newData).toMatchObject({ status: 'BLOCKED', blockingReviewIds: [review.id] });
+        // The hold is on the renewal; the household is still a member.
+        expect((await prisma.orgMembership.findUniqueOrThrow({ where: { id: m.orgMembershipId } })).status).toBe('ACTIVE');
     });
 
     it('beginRenewal begun after the boundary measures the check at the start of the year the renewal opened for', async () => {

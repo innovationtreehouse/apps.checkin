@@ -114,6 +114,21 @@ export function tryBuildQuickBooks(): QuickBooksBuild {
   }
 }
 
+/**
+ * What the shared client lacks to connect, in plain words; empty when it is set up. Reads
+ * configuration only, never the token refresher or QuickBooks.
+ */
+export function quickBooksMissing(): string[] {
+  const unset = [
+    ...(process.env.QBO_REALM_ID ? [] : ["QuickBooks company (QBO_REALM_ID)"]),
+    ...(process.env.QBO_REFRESHER_FN ? [] : ["QuickBooks token refresher (QBO_REFRESHER_FN)"]),
+    ...(process.env.QBO_DEV_CLIENT_ID ? [] : ["QuickBooks development client id (QBO_DEV_CLIENT_ID)"]),
+  ];
+  if (unset.length) return unset;
+  const built = tryBuildQuickBooks();
+  return built.ok ? [] : [`a QuickBooks connection (${built.reason})`];
+}
+
 /** Builds the client, or answers null with the reason logged. Never throws. */
 export function buildQuickBooks(): QuickBooksClient | null {
   const built = tryBuildQuickBooks();

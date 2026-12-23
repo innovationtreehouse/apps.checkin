@@ -405,6 +405,52 @@ describe("AdminParticipantsIndex", () => {
             expect(await screen.findByText("Assign Household to Ada Lovelace")).toBeInTheDocument();
         }, 15000);
 
+        it("sends an adult whose exact age is to come, and offers no child choice", async () => {
+            const fetchMock = mockFetchJson({
+                "/api/people/search": { people: [] },
+                "/api/membership-ops/contacts": { participant: { id: 50, name: "Ada", email: "ada@example.com", phone: null, household: { id: 77, name: "Ada", householdMembers: [] } } },
+            });
+            renderWithProviders(<AdminParticipantsIndex />);
+            fireEvent.click(await screen.findByRole("button", { name: "+ Add contact" }));
+            fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "Ada" } });
+            fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "ada@example.com" } });
+            expect(screen.queryByLabelText(/^Child/)).not.toBeInTheDocument();
+            fireEvent.click(screen.getByLabelText("Adult, exact age to come"));
+            expect(screen.queryByLabelText("Date of birth")).not.toBeInTheDocument();
+            fireEvent.click(screen.getByRole("button", { name: "Add" }));
+            await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/membership-ops/contacts", expect.objectContaining({
+                body: JSON.stringify({ name: "Ada", email: "ada@example.com", dob: null, over25: false, ageToCome: "ADULT" }),
+            })));
+        });
+
+        it("warns that someone on file has the name, and adds the contact only once told to anyway", async () => {
+            const posts: Record<string, unknown>[] = [];
+            global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+                if (!String(input).includes("/api/membership-ops/contacts")) return new Response(JSON.stringify({ people: [] }));
+                const body = JSON.parse(String(init?.body));
+                posts.push(body);
+                return body.acknowledgeSameName
+                    ? new Response(JSON.stringify({ participant: { id: 50, name: "Ada", email: "ada@example.com", phone: null, household: { id: 77, name: "Ada", householdMembers: [] } } }))
+                    : new Response(JSON.stringify({ error: "Already on file with this name: Ada (#3).", code: "SAME_NAME_ACKNOWLEDGEMENT_REQUIRED" }), { status: 409 });
+            }) as unknown as typeof fetch;
+            renderWithProviders(<AdminParticipantsIndex />);
+            fireEvent.click(await screen.findByRole("button", { name: "+ Add contact" }));
+            fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "Ada" } });
+            fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "ada@example.com" } });
+            fireEvent.click(screen.getByLabelText("Over 25"));
+            fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+            expect(await screen.findByText("Already on file with this name: Ada (#3).")).toBeInTheDocument();
+            expect(posts).toHaveLength(1);
+            expect(posts[0]).not.toHaveProperty("acknowledgeSameName");
+            fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "Ada B" } });
+            expect(screen.queryByText("Already on file with this name: Ada (#3).")).not.toBeInTheDocument();
+            fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "Ada" } });
+            fireEvent.click(screen.getByRole("button", { name: "Add a new person anyway" }));
+            await waitFor(() => expect(screen.queryByText("Add Contact")).not.toBeInTheDocument());
+            expect(posts[1]).toMatchObject({ name: "Ada", acknowledgeSameName: true });
+        }, 15000);
+
         it("shows the endpoint's owner-named message inline on the email field for a 409 duplicate", async () => {
             const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
                 const url = typeof input === "string" ? input : input.toString();

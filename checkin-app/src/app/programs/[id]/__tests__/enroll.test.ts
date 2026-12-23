@@ -39,6 +39,15 @@ describe('aggregateEnrollOutcomes', () => {
         ]);
     });
 
+    it('owes nothing on a place that is already active', () => {
+        const r = aggregateEnrollOutcomes([
+            { personId: 1, ok: true, status: 200, active: true },
+            { personId: 2, ok: false, status: 409 },
+        ]);
+        expect(r.enrolledIds).toEqual([1, 2]);
+        expect(r.owedIds).toEqual([2]);
+    });
+
     it('falls back to a default message when the route gives no error string', () => {
         const r = aggregateEnrollOutcomes([{ personId: 1, ok: false, status: 500 }]);
         expect(r.refused).toEqual([{ personId: 1, error: 'Failed to enroll in program.' }]);

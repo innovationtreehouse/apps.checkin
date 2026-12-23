@@ -1,4 +1,5 @@
 import { isServiceError, ServiceError } from "@checkin/component-kit";
+import { SAME_NAME_CODE, sameNameMessage } from "@checkin/component-kit/sameName";
 import { DEFAULT_CURRENCY, DONOR_NAME_MAX, DonorEmailSchema, InKindDonorFieldsSchema, NO_DONOR_EMAIL_LABEL, type ReceiptState } from "@checkin/receipt-types";
 import { z } from "zod";
 import { db, type ReceiptUpdate, type Tx } from "../db";
@@ -275,7 +276,7 @@ async function writeAccess(row: ReceiptRow, access: Access, actor: ReceiptPrinci
 }
 
 /** Receipt fields that hold what a reimbursement's submitter claimed or is paid. */
-const CLAIM_FIELDS: ReadonlySet<string> = new Set(["receiptDate", "currency", "shippingCents", "taxCents", "discountCents", "receiptTotalCents"]);
+const CLAIM_FIELDS: ReadonlySet<string> = new Set(["receiptDate", "currency", "shippingCents", "taxCents", "tipCents", "feeCents", "discountCents", "receiptTotalCents"]);
 
 /**
  * Clears the submitter's confirmation of a reimbursement when anyone but the person whose
@@ -340,6 +341,8 @@ function ocrDetail(data: OcrData) {
     currency: data.currency,
     shippingCents: toCents(data.shipping),
     taxCents: toCents(data.tax),
+    tipCents: toCents(data.tip),
+    feeCents: toCents(data.fee),
     discountCents: toCents(data.discount),
     receiptTotalCents: data.receiptTotal === null ? null : toCents(data.receiptTotal),
   };
@@ -686,25 +689,27 @@ export async function intakeMailedReceipt(
 /**
  * Discard a mailed body receipt when its reading has the same total and date as a receipt from
  * the same message; a reading missing either keeps it. A system step, audited naming the match.
- * Receipts the body held as a possible duplicate are re-checked once it is gone.
+ * Receipts the body held as a possible duplicate are re-checked once it is gone. The match is
+ * checked again under row locks, so a body or match changed since it was read is kept.
  */
 async function discardBodyCopy(id: string, siblingIds: string[]): Promise<boolean> {
   const orgId = await getOrgId();
   const row = await receiptRepo.find(id, orgId);
-  if (!row || row.receiptTotalCents == null || !row.receiptDate || row.pushedAt || siblingIds.length === 0) return false;
+  if (!row || !isBodyCopyCandidate(row) || siblingIds.length === 0) return false;
   const siblings = await receiptRepo.list({ id: { in: siblingIds }, orgId });
-  const match = siblings.find((s) => s.receiptTotalCents === row.receiptTotalCents && s.receiptDate === row.receiptDate);
+  const match = siblings.find((s) => sameReading(s, row));
   if (!match) return false;
   assertMove(row, "discard");
   const held = await memberIds(orgId, id);
-  // The audit row marks the copy for checkDuplicate, so it commits with the state change.
-  const discarded = await receiptRepo.move(row, "discard", { audit: { action: BODY_COPY_DISCARDED, valueAfter: `same as attachment ${match.id}` } }, null).then(
-    () => true,
-    (err: unknown) => {
-      if (err instanceof ReceiptStateConflictError) return false;
-      throw err;
-    },
-  );
+  const discarded = await db.$transaction(async (tx) => {
+    await lockReceipts(tx, orgId, [id, match.id]);
+    const body = await receiptRepo.find(id, orgId, tx);
+    const sibling = await receiptRepo.find(match.id, orgId, tx);
+    if (!body || !sibling || body.state !== row.state || !isBodyCopyCandidate(body) || !sameReading(sibling, body)) return false;
+    // The audit row marks the copy for checkDuplicate, so it commits with the state change.
+    await receiptRepo.move(body, "discard", { audit: { action: BODY_COPY_DISCARDED, valueAfter: `same as attachment ${match.id}` } }, null, tx);
+    return true;
+  });
   if (discarded) {
     await sendDonorSync(id, null);
     await recheck(orgId, held, null);
@@ -712,9 +717,15 @@ async function discardBodyCopy(id: string, siblingIds: string[]): Promise<boolea
   return discarded;
 }
 
+/** A body still undelivered whose reading has both a total and a date. */
+const isBodyCopyCandidate = (r: ReceiptRow) => r.receiptTotalCents != null && !!r.receiptDate && !r.pushedAt;
+
+const sameReading = (a: ReceiptRow, b: ReceiptRow) => a.receiptTotalCents === b.receiptTotalCents && a.receiptDate === b.receiptDate;
+
 /**
  * The person the uploader names as reimbursee: themselves unless they picked a live adult, or
- * added a non-member, which only finance, operations or the board may do.
+ * added a non-member, which only finance, operations or the board may do. A new person whose name
+ * someone on file has, unless that is a known child, is refused until the uploader acknowledges it.
  */
 async function namedReimbursee(
   actor: ReceiptPrincipal,
@@ -722,6 +733,11 @@ async function namedReimbursee(
 ): Promise<ReimburseeOption> {
   if (newReimbursee) {
     if (!actor.addsPeople) throw new ServiceError(403, "Only finance, operations or the board may add someone who is not on file");
+    const sameName = newReimbursee.acknowledgeSameName ? [] : await ports().reimbursees.named(newReimbursee.name);
+    if (sameName.length > 0) {
+      const found = { canPick: sameName.some((p) => p.isAdult), ageMissing: sameName.some((p) => !p.isAdult) };
+      throw new ServiceError(409, sameNameMessage(newReimbursee.name, found), SAME_NAME_CODE);
+    }
     return ports().reimbursees.addNonMemberAdult(newReimbursee.name, actor.id);
   }
   if (personId === undefined || personId === actor.id) {
@@ -753,6 +769,8 @@ async function confirmationView(row: ReceiptRow & { reimburseePersonId: number }
     currency: row.currency,
     shippingCents: row.shippingCents,
     taxCents: row.taxCents,
+    tipCents: row.tipCents,
+    feeCents: row.feeCents,
     discountCents: row.discountCents,
     receiptTotalCents: row.receiptTotalCents,
     onBehalf,
@@ -834,6 +852,16 @@ async function awaitedConfirmations(storedReimburseeIds?: number[]) {
 async function inReviewFor(personId: number): Promise<Prisma.ReceiptWhereInput> {
   const [orgId, ids] = await Promise.all([getOrgId(), ports().personIds.storedIdsOf(personId)]);
   return { orgId, needsReimbursement: true, reimburseePersonId: { in: ids }, uploadedByUserId: { notIn: ids }, details: { stage: "submitter_review" } };
+}
+
+/**
+ * Reimbursements in submitter review that this person both uploaded and is reimbursed for, less any
+ * whose missing details would refuse the confirmation.
+ */
+async function ownUploadsInReview(personId: number): Promise<Array<ReceiptRow & { reimburseePersonId: number }>> {
+  const [orgId, ids] = await Promise.all([getOrgId(), ports().personIds.storedIdsOf(personId)]);
+  const rows = await receiptRepo.list({ orgId, needsReimbursement: true, reimburseePersonId: { in: ids }, uploadedByUserId: { in: ids }, details: { stage: "submitter_review" } });
+  return rows.filter((r): r is typeof r & { reimburseePersonId: number } => r.reimburseePersonId !== null && missingDetails(r).length === 0);
 }
 
 /** What waits on expense for this person's confirmation, with the fields finance changed. */
@@ -1076,6 +1104,8 @@ export const receiptService = {
             currency: d.currency || DEFAULT_CURRENCY,
             shippingCents: toCents(d.shipping),
             taxCents: toCents(d.tax),
+            tipCents: toCents(d.tip),
+            feeCents: toCents(d.fee),
             discountCents: toCents(d.discount),
             receiptTotalCents: toCents(d.receiptTotal),
             state: "uploaded",
@@ -1115,6 +1145,8 @@ export const receiptService = {
       currency: updates.currency,
       shippingCents: updates.shipping === undefined ? undefined : toCents(updates.shipping),
       taxCents: updates.tax === undefined ? undefined : toCents(updates.tax),
+      tipCents: updates.tip === undefined ? undefined : toCents(updates.tip),
+      feeCents: updates.fee === undefined ? undefined : toCents(updates.fee),
       discountCents: updates.discount === undefined ? undefined : toCents(updates.discount),
       receiptTotalCents: updates.receiptTotal === undefined ? undefined : toCents(updates.receiptTotal),
     };
@@ -1407,6 +1439,12 @@ export const receiptService = {
     return ports().reimbursees.search(query, REIMBURSEE_SEARCH_LIMIT);
   },
 
+  /** Adults on file whose whole name is `name`, to pick in place of adding a new person. */
+  async reimburseesNamed(name: string): Promise<ReimburseeOption[]> {
+    await requireActor();
+    return (await ports().reimbursees.named(name)).filter((p) => p.isAdult).map((p) => ({ id: p.id, name: p.name }));
+  },
+
   async resubmit(id: string, access: Access) {
     const actor = await requireActor();
     const row = await loadForChange(id, access, actor);
@@ -1433,15 +1471,18 @@ export const receiptService = {
 
   /**
    * Reimbursements waiting for the caller's confirmation: as the person reimbursed, and, for a
-   * Board member, those whose reimbursee has no account and that the caller is no party to.
+   * Board member, those whose reimbursee has no account and that the caller is no party to. The
+   * caller's own uploads are among them only when they cannot submit receipts; a submitter
+   * confirms those on the receipt.
    */
   async listConfirmations() {
     const actor = await requireActor();
-    const mine = await awaitingConfirmation(actor.id);
+    const [mine, ownUploads] = await Promise.all([awaitingConfirmation(actor.id), actor.cannotSubmit ? ownUploadsInReview(actor.id) : []]);
     const orgId = await getOrgId();
     const sent = await receiptRepo.list({ orgId, id: { in: [...mine.sent.keys()] } });
     const views = [
       ...mine.inReview.filter(reimburseeConfirms).map((r) => confirmationView(r, false, [])),
+      ...ownUploads.map((r) => confirmationView(r, false, [])),
       ...sent.map((r) => confirmationView({ ...r, reimburseePersonId: actor.id }, false, mine.sent.get(r.id) ?? [])),
     ];
     const onBehalf = await onBehalfConfirmations(actor);
@@ -1708,7 +1749,7 @@ export const receiptService = {
   async list(filter: ReceiptListFilter) {
     await requireActor();
     const orgId = await getOrgId();
-    const rows = await receiptRepo.list(listFilterWhere(orgId, filter));
+    const rows = await receiptRepo.list(listFilterWhere(orgId, filter), filter.paging);
     const undelivered = rows.filter((r) => r.state === "receipt_finalized" && !r.pushedAt).map((r) => r.id);
     const [failed, copies] = await Promise.all([firstFailures(undelivered), copiesOf(orgId, rows)]);
     return rows.map((r) => ({ ...r, ...failed.get(r.id), ...copies.get(r.id) }));
@@ -1843,15 +1884,16 @@ export const receiptService = {
   /**
    * How many reimbursements wait for this person's confirmation, for the host's nav pill: as the
    * person reimbursed, and, for a Board member, those only the Board can confirm, for a reimbursee
-   * with no account.
+   * with no account. `cannotSubmit` adds their own uploads, as `listConfirmations` does.
    */
-  async countToConfirm(personId: number, isBoardMember = false): Promise<number> {
-    const [inReview, sent, onBehalf] = await Promise.all([
+  async countToConfirm(personId: number, isBoardMember = false, cannotSubmit = false): Promise<number> {
+    const [inReview, ownUploads, sent, onBehalf] = await Promise.all([
       inReviewFor(personId).then((where) => receiptRepo.count(where)),
+      cannotSubmit ? ownUploadsInReview(personId) : [],
       sentFor(personId),
       onBehalfConfirmations({ id: personId, name: null, firstName: "", lastName: "", isAdult: true, isBoardMember }),
     ]);
-    return inReview + sent.size + onBehalf.rows.length;
+    return inReview + ownUploads.length + sent.size + onBehalf.rows.length;
   },
 
   async listAuditLogs(id: string) {

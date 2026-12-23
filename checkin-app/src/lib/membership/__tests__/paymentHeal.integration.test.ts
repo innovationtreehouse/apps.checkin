@@ -13,6 +13,8 @@ import { logger } from '@/lib/logger';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { jsonField } from '@/lib/membership/checkStanding';
 import { scanPaymentDrift } from '@/lib/membership/paymentDrift';
+import { healPaymentDrift } from '@/lib/membership/paymentHeal';
+import { IN_FLIGHT_MS } from '@/lib/membership/trackDrift';
 import { DRIFT_LIBRARY, runLifecycleReconcile } from '@/lib/lifecycleDrift';
 import type { PaymentDriftClass } from '@/lib/lifecycleDriftClasses';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
@@ -53,7 +55,7 @@ async function household(status: 'NONE' | 'DENIED' = 'NONE'): Promise<{ orgMembe
     const n = seq++;
     const h = await prisma.household.create({ data: { name: `Family ${n} ${TAG}` } });
     householdIds.push(h.id);
-    const decider = await fixtureClient.person.create({ data: { email: `finance-${n}-${TAG}@example.com`, name: 'Finance Member', isDeclaredAdult: true, householdId: h.id } });
+    const decider = await fixtureClient.person.create({ data: { email: `finance-${n}-${TAG}@example.com`, name: 'Finance Member', isDeclaredAdult: true, isHouseholdLead: true, householdId: h.id } });
     const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: h.id, status } });
     membershipIds.push(membership.id);
     return { orgMembershipId: membership.id, deciderId: decider.id };
@@ -110,11 +112,14 @@ async function classesOf(processId: number): Promise<string[]> {
     return (await scanPaymentDrift(prisma)).filter((f) => f.key === `process ${processId}`).map((f) => f.cls);
 }
 
+const stepOf = async (processId: number) => (await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId } })).status;
+
 /**
- * Runs the sweep and checks the application's heal was audited once, fixing `classes`;
- * runs it again and checks nothing more was written to its rows.
+ * Runs the sweep and checks the application's heal was audited once, fixing `classes`, and
+ * left its step alone; runs it again and checks nothing more was written to its rows.
  */
 async function healOnce(processId: number, classes: PaymentDriftClass[]) {
+    const step = await stepOf(processId);
     const summary = await runLifecycleReconcile();
     for (const cls of classes) expect(summary.paymentHealed[cls]).toBeGreaterThanOrEqual(1);
     const audits = await healAudits(processId);
@@ -126,6 +131,7 @@ async function healOnce(processId: number, classes: PaymentDriftClass[]) {
     await runLifecycleReconcile();
     expect(await healAudits(processId)).toHaveLength(1);
     expect({ rows: await rowsOf(processId), requests: await requestsOf(processId) }).toEqual(healed);
+    expect(await stepOf(processId)).toBe(step);
     return healed;
 }
 
@@ -318,6 +324,8 @@ describe('what the payment heal leaves alone', () => {
 
         expect(await rowsOf(id)).toEqual(before);
         expect(await healAudits(id)).toEqual([]);
+        const listed = await prisma.lifecycleDriftReport.findMany({ where: { key: `payment ${before[0].id}` } });
+        expect(listed.map((r) => r.invariant)).toEqual(['payment-missing-year-or-time']);
     });
 
     it('leaves a paid application no settle audit row explains', async () => {
@@ -340,6 +348,18 @@ describe('what the payment heal leaves alone', () => {
 
         expect(await rowsOf(id)).toEqual(before);
         expect(await healAudits(id)).toEqual([]);
+    });
+
+    it('heals an application written moments ago on a later run', async () => {
+        const { id } = await refundedByOldCode();
+        await audit(id, {}, { note: 'just written' }, new Date());
+        await runLifecycleReconcile();
+        expect(await healAudits(id)).toEqual([]);
+
+        await healPaymentDrift(new Date(Date.now() + IN_FLIGHT_MS + 60_000));
+
+        expect(await rowsOf(id)).toEqual([expect.objectContaining({ refundSource: 'STORE', refundedAt: T2 })]);
+        expect(await healAudits(id)).toHaveLength(1);
     });
 
     it('a heal that throws is logged and listed as a failed heal, and the other households are still healed', async () => {

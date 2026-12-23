@@ -12,7 +12,7 @@ import { toolNameKey } from "@/lib/shop/toolName";
 import { classify, effectiveOffSaleAt, enrollmentClosedBy } from "@/lib/programs/saleState";
 import { membershipYearOf, nextBoundary } from "@/lib/programYear";
 import { orgToday } from "@/lib/appSettings";
-import { BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
+import { LEADLESS_HOUSEHOLD_WHERE } from "@/lib/household/brokenCheck";
 
 /**
  * Integration coverage for the dev seed/macro helpers + the reset truncate-and-reseed flow
@@ -59,8 +59,29 @@ describe("dev seed-helpers (integration)", () => {
         expect(await prisma.person.findUnique({ where: { email: "boardmember@example.com" } })).not.toBeNull();
     });
 
+    it("dates seeded days on the org's day when UTC is already on the next one", async () => {
+        const dayOf = async (email: string) => prisma.person.findUniqueOrThrow({
+            where: { email }, select: { lastBackgroundCheck: true, dateOfBirth: true },
+        });
+        // 7:30 PM on 15 January in the default zone.
+        jest.useFakeTimers({
+            now: new Date("2026-01-16T01:30:00.000Z"),
+            doNotFake: ["nextTick", "queueMicrotask", "setImmediate", "clearImmediate", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+        });
+        try {
+            await seedBaseline(fixtureClient);
+            const orgDay = new Date("2026-01-15T00:00:00.000Z");
+            expect((await dayOf("boardmember@example.com")).lastBackgroundCheck).toEqual(orgDay);
+            expect((await dayOf("program.lead@example.com")).lastBackgroundCheck).toEqual(orgDay);
+            expect((await dayOf("child.family@example.com")).dateOfBirth).toEqual(new Date("2016-01-15T00:00:00.000Z"));
+        } finally {
+            jest.useRealTimers();
+            await seedBaseline(fixtureClient);
+        }
+    });
+
     it("leaves no household with members but no lead", async () => {
-        expect(await prisma.household.count({ where: BROKEN_HOUSEHOLD_WHERE })).toBe(0);
+        expect(await prisma.household.count({ where: LEADLESS_HOUSEHOLD_WHERE })).toBe(0);
     });
 
     it("keys every seeded tool by its name", async () => {
@@ -155,6 +176,21 @@ describe("dev seed-helpers (integration)", () => {
             const program = await byName("Summer Camp");
             expect(program.appliesToYear).toBe(membershipYearOf(boundary, today) + 1);
             expect(program.startAt.getTime()).toBeGreaterThanOrEqual(nextBoundary(boundary, today).getTime());
+        });
+
+        it("contract signing goes to the in-app mock", async () => {
+            const settings = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } });
+            expect(settings.devSigningTarget).toBe("debug");
+        });
+
+        it("membership fees are $500, and $50 for volunteer families", async () => {
+            const settings = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } });
+            expect([settings.standardMembershipFeeCents, settings.volunteerMembershipFeeCents]).toEqual([50000, 5000]);
+        });
+
+        it("the tax id is a placeholder no real EIN can be", async () => {
+            const settings = await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } });
+            expect(settings.taxIdNumber).toBe("00-1234567");
         });
 
         it("members-only and age-range programs carry their limits", async () => {

@@ -34,6 +34,7 @@ import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -95,7 +96,7 @@ async function wipe() {
         await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
         await prisma.household.deleteMany({ where: { id: { in: ids } } });
     }
-    await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+    await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG } } } } } });
 }
 
 describe('Membership application archive API', () => {
@@ -106,8 +107,8 @@ describe('Membership application archive API', () => {
     beforeAll(async () => {
         await wipe();
         restoreBoardSettings = await setMembershipYearBoundary();
-        boardId = (await fixtureClient.person.create({ data: { name: 'board', email: `board-${TAG}@example.com`, isBoardMember: true, household: { create: { name: `board HH ${TAG}` } } } })).id;
-        plainId = (await fixtureClient.person.create({ data: { name: 'plain', email: `plain-${TAG}@example.com`, household: { create: { name: `plain HH ${TAG}` } } } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'board', email: `board-${TAG}@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `board HH ${TAG}` } } } })).id;
+        plainId = (await fixtureClient.person.create({ data: { name: 'plain', email: `plain-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `plain HH ${TAG}` }) } })).id;
     });
 
     afterAll(async () => {
@@ -166,6 +167,7 @@ describe('Membership application archive API', () => {
 
     it('refuses to close or reopen your own household application (403)', async () => {
         const { householdId, processId } = await makeProcess('OwnHH', 'INTAKE');
+        await fixtureClient.person.create({ data: { name: 'own lead', isHouseholdLead: true, householdId } });
         const selfBoard = await fixtureClient.person.create({ data: { name: 'self board', isBoardMember: true, householdId } });
         asBoard(selfBoard.id);
         expect((await ARCHIVE(req({ processId }) as never)).status).toBe(403);
@@ -505,6 +507,7 @@ describe('Membership application archive API', () => {
         await expect(recordRefund(active.processId, boardId, 'x')).rejects.toMatchObject({ code: 'wrong_phase' });
 
         const own = await makeProcess('RefundOwn', 'PENDING_BG_CLEARANCE', { paidAt: new Date() });
+        await fixtureClient.person.create({ data: { name: 'own lead', isHouseholdLead: true, householdId: own.householdId } });
         const selfBoard = await fixtureClient.person.create({ data: { name: 'self board', isBoardMember: true, householdId: own.householdId } });
         await expect(recordRefund(own.processId, selfBoard.id, 'x')).rejects.toMatchObject({ code: 'same_household_applicant' });
         expect((await prisma.orgMembershipProcess.findUnique({ where: { id: own.processId } }))?.paidAt).not.toBeNull();

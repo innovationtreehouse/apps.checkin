@@ -1,4 +1,4 @@
-import type { QboEnv, QboTokens } from "@checkin/quickbooks";
+import type { QboEnv, QboTokens, RefresherToken } from "@checkin/quickbooks";
 import { refreshTokens } from "@checkin/quickbooks/oauth";
 
 /** The secret's JSON: the Intuit app keys plus the live token pair. Only this function reads it. */
@@ -10,14 +10,6 @@ export interface StoredCredentials extends QboTokens {
 export interface CredentialStore {
   load(): Promise<StoredCredentials>;
   save(creds: StoredCredentials): Promise<void>;
-}
-
-/** What `{ action: "current" }` returns to the app. clientId is not secret; the app re-checks it. */
-export interface RefresherToken {
-  accessToken: string;
-  expiresAt: number; // epoch ms
-  realmId: string;
-  clientId: string;
 }
 
 export interface RefresherEvent {

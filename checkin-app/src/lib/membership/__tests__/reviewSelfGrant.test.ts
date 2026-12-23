@@ -88,6 +88,28 @@ describe("clearBackgroundCheck self-grant guard", () => {
     });
 });
 
+describe("clearBackgroundCheck at 19:30 Chicago on 22 December", () => {
+    const NOW = new Date("2026-12-23T01:30:00.000Z");
+    const ORG_DAY = new Date("2026-12-22T00:00:00.000Z");
+
+    beforeEach(() => { jest.useFakeTimers({ now: NOW }); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    it("dates the check on the org's day and keeps bgClearedAt as the moment", async () => {
+        const tx = fakeTx({ subjectPersonId: 3, householdId: 20 });
+        await clearBackgroundCheck(tx as unknown as TxClient, 7, 1, anyState);
+        expect(tx.person.update).toHaveBeenCalledWith({ where: { id: 3 }, data: { lastBackgroundCheck: ORG_DAY } });
+        expect(tx.orgMembershipProcess.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ bgClearedAt: NOW }) }));
+    });
+
+    it("records the org's day as the attempted date on a refusal", async () => {
+        const tx = fakeTx({ subjectPersonId: 2, householdId: 10 });
+        await expect(clearBackgroundCheck(tx as unknown as TxClient, 7, 1, anyState)).rejects.toMatchObject({
+            refusal: { newData: { attempted: { lastBackgroundCheck: ORG_DAY.toISOString() } } },
+        });
+    });
+});
+
 describe("attest on a PERSON_BG", () => {
     /** Runs attest with reviewer `reviewerId` against a PERSON_BG whose subject is `subjectPersonId`. */
     function attestAs(

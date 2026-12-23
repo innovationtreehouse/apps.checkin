@@ -2,10 +2,10 @@
  * @jest-environment node
  */
 /**
- * The ProgramOrderSeat backfill records every seat peopleSpentBy counts: a place
- * still carrying its order (held or not), a removed place's DELETE audit, a
- * withdrawn place's EDIT audit, and an audited person since merged away, who is
- * followed to the record that survives.
+ * The ProgramOrderSeat backfill records every seat an order spent without a row
+ * of its own: a place still carrying its order (held or not), a removed place's
+ * DELETE audit, a withdrawn place's EDIT audit, and an audited person since merged
+ * away, who is followed to the record that survives.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,9 +14,9 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
 
 const TAG = 'program-order-seat-backfill-test';
-const MIGRATION = join(__dirname, '..', '..', '..', 'prisma', 'migrations', '20261210120000_program_order_seat', 'migration.sql');
+const MIGRATION = join(__dirname, '..', '..', '..', 'prisma', 'migrations', '20261221150000_program_order_seat_backfill_rerun', 'migration.sql');
 
-/** The migration's backfill statement alone, as release 2 reruns it. */
+/** The migration's backfill statement alone, without its transaction. */
 function backfillSql(): string {
     const sql = readFileSync(MIGRATION, 'utf8');
     const start = sql.indexOf('WITH RECURSIVE');
@@ -29,7 +29,7 @@ describe('ProgramOrderSeat backfill', () => {
     let programId: number;
     let householdId: number;
     let keeper: number;
-    let held: number;
+    let paid: number;
     let withdrawn: number;
     // A person id no row carries any more: merged into the keeper.
     const mergedAway = 1_900_000_000 + Math.floor(Math.random() * 1_000_000);
@@ -42,15 +42,15 @@ describe('ProgramOrderSeat backfill', () => {
     beforeAll(async () => {
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
         programId = (await prisma.program.create({
-            data: { leadMentorId: (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, householdId } })).id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 10 },
+            data: { leadMentorId: (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, isHouseholdLead: true, householdId } })).id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), maxParticipants: 10 },
         })).id;
         keeper = await person('keeper');
-        held = await person('held');
+        paid = await person('paid');
         withdrawn = await person('withdrawn');
 
-        // An ACTIVE place that still carries a hold and its order.
+        // An ACTIVE place that carries its order.
         await fixtureClient.programParticipant.create({
-            data: { programId, personId: held, status: 'ACTIVE', shopifyOrderId: order('held'), inventoryHeldAt: new Date() },
+            data: { programId, personId: paid, status: 'ACTIVE', shopifyOrderId: order('paid') },
         });
         // A withdrawn place whose re-enrolment cleared the order: only its EDIT audit names it.
         await fixtureClient.programParticipant.create({ data: { programId, personId: withdrawn, status: 'PENDING', pendingSince: new Date() } });
@@ -86,7 +86,7 @@ describe('ProgramOrderSeat backfill', () => {
 
         const seats = await prisma.programOrderSeat.findMany({ where: { programId }, orderBy: { shopifyOrderId: 'asc' } });
         expect(seats.map(({ shopifyOrderId, personId }) => ({ shopifyOrderId, personId }))).toEqual([
-            { shopifyOrderId: order('held'), personId: held },
+            { shopifyOrderId: order('paid'), personId: paid },
             { shopifyOrderId: order('removed'), personId: keeper },
             { shopifyOrderId: order('withdrawn'), personId: withdrawn },
         ]);

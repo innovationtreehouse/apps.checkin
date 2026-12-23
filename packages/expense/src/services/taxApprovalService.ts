@@ -30,7 +30,7 @@ export async function approveTax(principal: ExpensePrincipal, expenseId: string,
       },
     });
     if (!expense) throw new ServiceError(404, "Expense not found");
-    if (CLOSED_STATES.has(expense.state)) throw new ServiceError(400, `Expense is ${expense.state}`);
+    if (CLOSED_STATES.has(expense.stage)) throw new ServiceError(400, `Expense is ${expense.stage}`);
     if (!taxWaitsOnFinance(expense.taxCents, expense.receiptReview, expense.taxApproval?.taxCents ?? null)) {
       throw new ServiceError(409, "This expense's tax does not wait on finance");
     }
@@ -40,7 +40,7 @@ export async function approveTax(principal: ExpensePrincipal, expenseId: string,
     const approval = { taxCents: expense.taxCents, approvedByUserId: actor.userId, note, approvedAt: new Date() };
     await tx.expenseTaxApproval.upsert({ where: { expenseId }, create: { expenseId, ...approval }, update: approval });
     await writeAudit(tx, actor, { expenseId, action: "tax_approved", fieldChanged: "taxCents", valueAfter: String(expense.taxCents), notes: note });
-    return expense.state;
+    return expense.stage;
   });
   if (state === "qb_pending" || state === "qb_on_hold") await drainExpense(orgId, expenseId);
 }

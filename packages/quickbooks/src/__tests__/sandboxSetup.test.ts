@@ -2,9 +2,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { QboRequestError, QuickBooksClient } from "../client";
 import { faultTextOf } from "../faultText";
 import { runSandboxSetup } from "../../scripts/sandboxSetupRun";
-import { CREATE_SANDBOX_LIST } from "../internal";
-import { assertSandboxSetupTarget, ensureSandboxLists, type SandboxSetupClient } from "../sandboxSetup";
+import { CREATE, CREATE_SANDBOX_LIST } from "../internal";
+import {
+  VENDORCHECK_CUSTOMER,
+  VENDORCHECK_MIN_DEPOSITS,
+  assertSandboxSetupTarget,
+  ensureSandboxLists,
+  ensureVendorcheckFixtures,
+  type SandboxSetupClient,
+} from "../sandboxSetup";
 import type { QboAccount, QboClass } from "../types";
+import { DEV_SEED_ACCOUNTS } from "../../../../checkin-app/src/lib/dev/linkNames";
 
 function fakeClient(classes: QboClass[], accounts: QboAccount[]) {
   let next = 500;
@@ -41,6 +49,36 @@ describe("ensureSandboxLists", () => {
     ]);
     expect(report.created).toHaveLength(6);
     expect(report.problems).toEqual([]);
+  });
+
+  it("sends AccountSubType only for an entry that names one", async () => {
+    const { client, create } = fakeClient([], []);
+    await ensureSandboxLists(client, {
+      classes: [],
+      accounts: [
+        { name: "Furniture & fixtures", accountType: "Fixed Asset", accountSubType: "FurnitureAndFixtures" },
+        { name: "Checking", accountType: "Bank" },
+      ],
+    });
+
+    expect(create.mock.calls).toEqual([
+      ["Account", { Name: "Furniture & fixtures", AccountType: "Fixed Asset", AccountSubType: "FurnitureAndFixtures" }],
+      ["Account", { Name: "Checking", AccountType: "Bank" }],
+    ]);
+  });
+
+  it("counts an existing account of the listed type as present whatever its detail type", async () => {
+    const { client, create } = fakeClient(
+      [],
+      [{ Id: "7", Name: "Improvements", FullyQualifiedName: "Improvements", AccountType: "Fixed Asset", Active: true }],
+    );
+    const report = await ensureSandboxLists(client, {
+      classes: [],
+      accounts: [{ name: "Improvements", accountType: "Fixed Asset", accountSubType: "LeaseholdImprovements" }],
+    });
+
+    expect(create).not.toHaveBeenCalled();
+    expect(report).toEqual({ created: [], present: ['Account "Improvements"'], problems: [] });
   });
 
   it("creates nothing when everything is already there", async () => {
@@ -91,6 +129,76 @@ describe("ensureSandboxLists", () => {
   });
 });
 
+/** The fixture reads, over a sandbox with or without the Customer, `deposits` Deposits and a close date. */
+function fixtureMethods(state: { customer: boolean; deposits: number; closeDate: string | null }) {
+  return {
+    customerNamed: vi.fn(async () => (state.customer ? { Id: "9", DisplayName: VENDORCHECK_CUSTOMER } : null)),
+    accounts: vi.fn(async () => [
+      { Id: "1", Name: "Checking", FullyQualifiedName: "Checking", AccountType: "Bank" },
+      { Id: "2", Name: "Services", FullyQualifiedName: "Services", AccountType: "Income" },
+      { Id: "3", Name: "Supplies", FullyQualifiedName: "Supplies", AccountType: "Expense" },
+    ]),
+    bookCloseDate: vi.fn(async () => state.closeDate),
+    [CREATE]: vi.fn(async () => {
+      state.deposits++;
+      return { Id: String(1000 + state.deposits) };
+    }),
+  };
+}
+
+function fixtureClient(state: { customer: boolean; deposits: number; closeDate: string | null }) {
+  const methods = fixtureMethods(state);
+  const createList = vi.fn(async () => {
+    state.customer = true;
+    return { Id: "9" };
+  });
+  const query = vi.fn(async (sql: string) => {
+    const max = Number(/MAXRESULTS (\d+)/.exec(sql)?.[1] ?? 100);
+    return Array.from({ length: Math.min(state.deposits, max) }, (_, i) => ({ Id: String(i) }));
+  });
+  const client = { ...methods, query, [CREATE_SANDBOX_LIST]: createList } as unknown as SandboxSetupClient;
+  return { client, createList, createTxn: methods[CREATE] };
+}
+
+describe("ensureVendorcheckFixtures", () => {
+  it("rebuilds a reset sandbox: the Customer, and Deposits up to more than 100", async () => {
+    const state = { customer: false, deposits: 9, closeDate: "2026-09-30" };
+    const { client, createList, createTxn } = fixtureClient(state);
+    const report = await ensureVendorcheckFixtures(client, "r1");
+
+    expect(createList.mock.calls).toEqual([["Customer", { DisplayName: VENDORCHECK_CUSTOMER }]]);
+    expect(createTxn).toHaveBeenCalledTimes(VENDORCHECK_MIN_DEPOSITS - 9);
+    const [request, key] = createTxn.mock.calls[0] as unknown as [{ entity: string; fields: { depositToAccountId: string; memo: string } }, string];
+    expect(request.entity).toBe("Deposit");
+    expect(request.fields.depositToAccountId).toBe("1");
+    expect(request.fields.memo).toContain("TEST-Vendorcheck");
+    expect(key).toBe("vendorcheck:setupr1-9");
+    expect(report.created).toEqual([`Customer "${VENDORCHECK_CUSTOMER}"`, `92 TEST-Vendorcheck Deposits, for ${VENDORCHECK_MIN_DEPOSITS} in all`]);
+    expect(report.problems).toEqual([]);
+  });
+
+  it("creates nothing on a second run", async () => {
+    const state = { customer: false, deposits: 0, closeDate: "2026-09-30" };
+    const { client, createList, createTxn } = fixtureClient(state);
+    await ensureVendorcheckFixtures(client, "r1");
+    createList.mockClear();
+    createTxn.mockClear();
+
+    const again = await ensureVendorcheckFixtures(client, "r2");
+    expect(createList).not.toHaveBeenCalled();
+    expect(createTxn).not.toHaveBeenCalled();
+    expect(again.created).toEqual([]);
+  });
+
+  it("reports open books as the one step for a person", async () => {
+    const { client } = fixtureClient({ customer: true, deposits: VENDORCHECK_MIN_DEPOSITS, closeDate: null });
+    const report = await ensureVendorcheckFixtures(client);
+
+    expect(report.problems).toHaveLength(1);
+    expect(report.problems[0]).toMatch(/books are open.*Required password/);
+  });
+});
+
 /** A sandbox that keeps what the setup creates, with QuickBooks' full names, so a second run sees the first run's lists. */
 function statefulClient(classes: QboClass[] = [], accounts: QboAccount[] = []) {
   let next = 500;
@@ -110,7 +218,12 @@ function statefulClient(classes: QboClass[] = [], accounts: QboAccount[] = []) {
     const max = Number(/MAXRESULTS (\d+)/.exec(sql)?.[1] ?? 100);
     return accounts.slice(start - 1, start - 1 + max);
   });
-  const client = { classes: vi.fn(async () => [...classes]), query, [CREATE_SANDBOX_LIST]: create } as unknown as SandboxSetupClient;
+  const client = {
+    classes: vi.fn(async () => [...classes]),
+    query,
+    [CREATE_SANDBOX_LIST]: create,
+    ...fixtureMethods({ customer: true, deposits: VENDORCHECK_MIN_DEPOSITS, closeDate: "2026-09-30" }),
+  } as unknown as SandboxSetupClient;
   return { client, create, query };
 }
 
@@ -212,6 +325,20 @@ describe("runSandboxSetup", () => {
     const printed = log.mock.calls.map(([line]) => String(line));
     expect(printed).toContain('PROBLEM  Account "Cash" (Bank) was refused by QuickBooks (400, codes 6000): A business validation error has occurred: Another account is already using this name.');
     expect(printed).toContain('CREATED  Account "Checking"');
+  });
+});
+
+describe("DEV_SEED_ACCOUNTS", () => {
+  // QuickBooks refuses these detail types on an account that could be a parent, which every top-level account is.
+  const NO_PARENT_SUBTYPES = ["AccumulatedAmortization", "AccumulatedDepletion", "AccumulatedDepreciation"];
+
+  it("gives no top-level account a detail type QuickBooks refuses on a parent", () => {
+    const refused = DEV_SEED_ACCOUNTS.filter((a) => !a.name.includes(":") && NO_PARENT_SUBTYPES.includes(a.accountSubType ?? ""));
+    expect(refused).toEqual([]);
+  });
+
+  it("keeps Accumulated depreciation by name as a top-level Fixed Asset of detail type OtherFixedAssets", () => {
+    expect(DEV_SEED_ACCOUNTS).toContainEqual({ name: "Accumulated depreciation", accountType: "Fixed Asset", accountSubType: "OtherFixedAssets" });
   });
 });
 

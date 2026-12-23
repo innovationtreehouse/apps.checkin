@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { handler, notFound, unauthorized } from "@/security/handler";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, InvalidDobError, leavesAgeUnknown, normalizeAdultDob } from "@/lib/person/adultDob";
 import { setsHouseholdAges } from "@/lib/household/leads";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
@@ -15,6 +15,8 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { personActor, recordAudit } from "@/lib/auditActor";
+import { reconcileHouseholdConflicts } from "@/lib/emergencyContacts/service";
+import { lockHouseholdRows } from "@/lib/household/archiveGuard";
 
 export const GET = handler('GET /api/profile', async ({ auth }) => {
     if (auth.type !== 'session') throw unauthorized();
@@ -39,16 +41,21 @@ export const PATCH = withAuth(
         try {
             const userId = auth.user.id;
 
+            const body = await req.json().catch(() => null);
+            if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
+
             const me = await prisma.person.findUnique({
                 where: { id: userId },
-                select: { dateOfBirth: true, isDeclaredAdult: true, householdId: true },
+                select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, householdId: true },
             });
             const today = await orgToday();
-            if (isYouth(me?.dateOfBirth, today)) {
+            // A youth may choose their own optional emails and change nothing else.
+            const fields = Object.keys(body);
+            const onlyNotificationSettings = fields.length === 1 && fields[0] === "notificationSettings";
+            if (me && isYouthPerson(me, today) && !onlyNotificationSettings) {
                 return apiError("Youth profiles are read-only.", 403);
             }
 
-            const body = await req.json();
             const { name, nickname, phone, dob, over25, notificationSettings } = body;
 
             if (phone !== undefined && phone !== "" && !isValidPhone(phone)) {
@@ -81,6 +88,7 @@ export const PATCH = withAuth(
 
             const emails: number[] = [];
             const updatedProfile = await prisma.$transaction(async (tx) => {
+                if (me) await lockHouseholdRows(tx, [me.householdId]);
                 const updatedProfile = await tx.person.update({
                     where: { id: userId },
                     data: {
@@ -105,6 +113,8 @@ export const PATCH = withAuth(
                     affectedEntityId: userId,
                     newData: updatedProfile,
                 });
+                // The new name or phone may match an emergency contact, or stop matching one.
+                if (me) await reconcileHouseholdConflicts(tx, me.householdId);
                 if (dob !== undefined) emails.push(...await notifyBoardOfYouthLeads(tx, [{ id: userId, dateOfBirth: me?.dateOfBirth ?? null }]));
                 return updatedProfile;
             });
@@ -116,6 +126,7 @@ export const PATCH = withAuth(
         } catch (error) {
             if (error instanceof InvalidDobError) return apiError(error.message, 400);
             logger.error("Profile PATCH Error:", error);
+            await logBackendError(error, "PATCH /api/profile");
             return apiError("Internal Server Error", 500);
         }
     }

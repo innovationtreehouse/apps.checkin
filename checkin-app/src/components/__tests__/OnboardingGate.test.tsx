@@ -5,7 +5,7 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
-import OnboardingGate, { needsAgeStep } from "../OnboardingGate";
+import OnboardingGate, { needsAgeStep, nextOwedAge } from "../OnboardingGate";
 
 const CHILD = "child-marker";
 const renderGate = () =>
@@ -217,6 +217,54 @@ describe("OnboardingGate", () => {
       expect(needsAgeStep({ ageStepPending: true, denied: true })).toBe(false);
       expect(needsAgeStep({ ageStepPending: true, householdJoinPending: true })).toBe(false);
       expect(needsAgeStep(undefined)).toBe(false);
+    });
+  });
+
+  describe("an age the lead must give", () => {
+    const ADULT = { id: 1, name: "Pat", ageToCome: "ADULT" as const };
+    const KID = { id: 8, name: "Sam", ageToCome: "CHILD" as const };
+    const start = (user: Record<string, unknown>) => {
+      setSession({ id: 1, ...user });
+      const fetchSpy = mockFetchJson({
+        "/api/profile/onboarding-status": { needsPhone: false, needsEmergencyContact: false },
+        "/api/household/member": { member: {} },
+      });
+      renderGate();
+      return fetchSpy;
+    };
+    const expectSaved = (fetchSpy: jest.Mock, body: unknown) => waitFor(() =>
+      expect(fetchSpy).toHaveBeenCalledWith("/api/household/member", expect.objectContaining({ method: "PATCH", body: JSON.stringify(body) })));
+
+    it("blocks every page for a child, asking for a birthdate and never for over 25", async () => {
+      const fetchSpy = start({ agesToCome: [KID] });
+      expect(screen.getByText("Date of birth for Sam")).toBeInTheDocument();
+      expect(screen.queryByText(CHILD)).not.toBeInTheDocument();
+      expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "2015-05-01" } });
+      fireEvent.click(screen.getByRole("button", { name: /Save & continue/i }));
+      await expectSaved(fetchSpy as unknown as jest.Mock, { personId: 8, dob: "2015-05-01", over25: false });
+    });
+
+    it("takes over 25 for an adult, the lead themselves first", async () => {
+      const fetchSpy = start({ agesToCome: [ADULT, KID] });
+      expect(screen.getByText("Your date of birth")).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText("I am over 25"));
+      fireEvent.click(screen.getByRole("button", { name: /Save & continue/i }));
+      await expectSaved(fetchSpy as unknown as jest.Mock, { personId: 1, dob: null, over25: true });
+    });
+
+    it("offers over 25 for another adult by name", () => {
+      start({ agesToCome: [{ ...ADULT, id: 5 }] });
+      expect(screen.getByLabelText("Pat is over 25")).toBeInTheDocument();
+    });
+
+    it("asks nothing of a session with no age to give, denied, or yet to join", () => {
+      expect(nextOwedAge(undefined)).toBeNull();
+      expect(nextOwedAge({ agesToCome: [] })).toBeNull();
+      expect(nextOwedAge({ agesToCome: [KID], denied: true })).toBeNull();
+      expect(nextOwedAge({ agesToCome: [KID], householdJoinPending: true })).toBeNull();
+      expect(nextOwedAge({ agesToCome: [KID] })).toEqual(KID);
     });
   });
 });

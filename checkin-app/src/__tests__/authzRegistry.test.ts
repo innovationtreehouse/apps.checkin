@@ -26,7 +26,7 @@ import { join } from 'path';
  */
 
 // Route identifier = path under src/app/api with the trailing /route.ts removed,
-// e.g. 'admin/broken-households', 'system-status/links/[id]'.
+// e.g. 'admin/settings/localization', 'system-status/links/[id]'.
 function routeId(file: string): string {
     return file.replace(/.*\/src\/app\/api\//, '').replace(/\/route\.ts$/, '');
 }
@@ -54,7 +54,6 @@ function isRoleGated(file: string): boolean {
  *   - src/app/__tests__/authzOwnershipBoundary.integration.test.ts
  */
 const AUTHZ_TESTED = new Set<string>([
-    'admin/broken-households',
     // POST deny-path (401 anon / 403 non-finance) in programPaymentPlansAPI.integration.test.ts.
     'finance-ops/payment-plans',
     // POST deny-path (401 anon / 403 non-finance) in programPaymentPlansAPI.integration.test.ts.

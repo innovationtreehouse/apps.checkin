@@ -7,12 +7,14 @@ import { RoleBadge } from "@/components/ui/RoleBadge";
 import { ROLE_FLAGS } from "@/lib/roles";
 import type { PersonRow, SortColumn } from "./participants";
 
-export function PeopleTable({ results, sortBy, sortDir, onToggleSort, isSysAdminOrBoard, onEditHousehold, onAssign, onDetails }: {
+export function PeopleTable({ results, sortBy, sortDir, onToggleSort, isSysAdminOrBoard, showLeads, onEditHousehold, onAssign, onDetails }: {
   results: PersonRow[];
   sortBy: SortColumn;
   sortDir: "asc" | "desc";
   onToggleSort: (col: SortColumn) => void;
   isSysAdminOrBoard: boolean;
+  /** Mark each household lead beside their roles. */
+  showLeads: boolean;
   onEditHousehold: (householdId: number) => void;
   onAssign: (person: PersonRow) => void;
   onDetails: (person: PersonRow) => void;
@@ -77,6 +79,9 @@ export function PeopleTable({ results, sortBy, sortDir, onToggleSort, isSysAdmin
               <Table.Td>{p.household?.name || <Text span c="dimmed">No household</Text>}</Table.Td>
               <Table.Td>
                 <Group gap={4} wrap="wrap">
+                  {showLeads && p.household?.householdMembers.some((m) => m.id === p.id && m.isHouseholdLead) && (
+                    <RoleBadge role="householdLead" label="Household lead" size="sm" />
+                  )}
                   {ROLE_FLAGS.filter((f) => p[f]).map((f) => (
                     <RoleBadge key={f} role={f} size="sm" />
                   ))}

@@ -1,7 +1,7 @@
 // The reimbursement submitter's seat (Financial Policy Art. IX §IX.3). The person reimbursed signs
 // by confirming the receipt as read, or a Board member does on behalf of one with no account; the
 // seat on each line cites that confirmation.
-import type { Expense } from "../generated/prisma/client";
+import type { Expense, Prisma } from "../generated/prisma/client";
 import { db, type Db, type Tx } from "../db";
 import type { SubmitterConfirmations } from "../contract";
 import { writeAudit } from "../lib/audit";
@@ -17,7 +17,7 @@ import { getOrgId } from "../runtime";
 export const SUBMITTER_CONFIRMATION_VOIDED = "submitter_confirmation_voided";
 
 /** An open reimbursement that takes sign-off: the only kind with a submitter seat. */
-const TAKES_SUBMITTER_SEAT = { needsReimbursement: true, backfill: false, state: { notIn: [...CLOSED_STATES] } };
+const TAKES_SUBMITTER_SEAT = { needsReimbursement: true, backfill: false, stage: { notIn: [...CLOSED_STATES] } } satisfies Prisma.ExpenseWhereInput;
 
 /**
  * Signs the submitter seat on each given line still without one, by `signer`: the person
@@ -123,7 +123,7 @@ export const submitterConfirmations: SubmitterConfirmations = {
       return signed > 0 ? expense : null;
     });
     if (!result) return false;
-    if (result.state === "qb_pending" && (await unsignedLines(db, result)).size === 0) await drainExpense(result.orgId, result.id);
+    if (result.stage === "qb_pending" && (await unsignedLines(db, result)).size === 0) await drainExpense(result.orgId, result.id);
     return true;
   },
 

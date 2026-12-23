@@ -32,9 +32,10 @@ function uid(): string {
     return Date.now().toString(36).slice(-5) + Math.floor(Math.random() * 1296).toString(36);
 }
 
-function yearsAgo(years: number): Date {
-    const d = new Date();
-    d.setFullYear(d.getFullYear() - years);
+/** The calendar day `years` years before `today`. */
+function yearsBefore(today: Date, years: number): Date {
+    const d = new Date(today);
+    d.setUTCFullYear(d.getUTCFullYear() - years);
     return d;
 }
 
@@ -85,6 +86,7 @@ async function seedLead<P extends { id: number; householdId: number }>(prisma: D
 // ──────────────────────────────────────────────────────────────────────────
 export async function seedBaseline(prisma: Db): Promise<void> {
     console.log("🌱 Seeding database with debug personas...\n");
+    const today = await seedToday(prisma);
 
     // 0. The org registry row. The stable well-known id "treehouse" is
     // stamped as org_id on catalog rows and is the row configure.ts resolves,
@@ -122,7 +124,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     // 2. The debug personas (solo personas get a single-person household of their own)
     const isBoardMember = await seedLead(prisma, (tx) => tx.person.upsert({
             where: { email: "boardmember@example.com" },
-            update: { name: "Board Member", phone: "555-555-0001", isSysadmin: true, isBoardMember: true, isDeclaredAdult: true, lastBackgroundCheck: new Date() },
+            update: { name: "Board Member", phone: "555-555-0001", isSysadmin: true, isBoardMember: true, isDeclaredAdult: true, lastBackgroundCheck: today },
             create: {
                 email: "boardmember@example.com",
                 name: "Board Member",
@@ -130,7 +132,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
                 isSysadmin: true,
                 isBoardMember: true,
                 isDeclaredAdult: true,
-                lastBackgroundCheck: new Date(),
+                lastBackgroundCheck: today,
                 household: { create: { name: "Board Member Household" } },
             },
     }));
@@ -166,11 +168,11 @@ export async function seedBaseline(prisma: Db): Promise<void> {
 
     await prisma.person.upsert({
         where: { email: "child.family@example.com" },
-        update: { name: "Child Family", dateOfBirth: yearsAgo(10) },
+        update: { name: "Child Family", dateOfBirth: yearsBefore(today, 10) },
         create: {
             email: "child.family@example.com",
             name: "Child Family",
-            dateOfBirth: yearsAgo(10),
+            dateOfBirth: yearsBefore(today, 10),
             householdId: household1.id,
         },
     });
@@ -231,12 +233,12 @@ export async function seedBaseline(prisma: Db): Promise<void> {
 
     const certifiedAdult = await seedLead(prisma, (tx) => tx.person.upsert({
             where: { email: "certified.adult@example.com" },
-            update: { name: "Certified Adult", phone: "555-555-0007", dateOfBirth: yearsAgo(40) },
+            update: { name: "Certified Adult", phone: "555-555-0007", dateOfBirth: yearsBefore(today, 40) },
             create: {
                 email: "certified.adult@example.com",
                 name: "Certified Adult",
                 phone: "555-555-0007",
-                dateOfBirth: yearsAgo(40),
+                dateOfBirth: yearsBefore(today, 40),
                 household: { create: { name: "Certified Adult Household" } },
             },
     }));
@@ -245,7 +247,6 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     // No carte-blanche "may certify others" role exists. This persona is a plain
     // member who holds the MAY_CERTIFY_OTHERS certification on a single tool (granted
     // below), exercising the per-tool certifier path.
-    const certifierSince = await seedToday(prisma);
     const toolCertifier = await seedLead(prisma, (tx) => tx.person.upsert({
             where: { email: "tool.certifier@example.com" },
             update: { name: "Tool Certifier", phone: "555-555-0008" , isDeclaredAdult: true },
@@ -254,7 +255,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
                 name: "Tool Certifier",
                 phone: "555-555-0008",
                 isDeclaredAdult: true,
-                household: { create: { name: "Tool Certifier Household", orgMembership: { create: { status: "ACTIVE", memberSince: certifierSince } } } },
+                household: { create: { name: "Tool Certifier Household", orgMembership: { create: { status: "ACTIVE", memberSince: today } } } },
             },
     }));
 
@@ -309,12 +310,12 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     // OrgMembership so member pricing/discount-code paths have a claimable persona.
     const memberPricingLead = await seedLead(prisma, (tx) => tx.person.upsert({
             where: { email: "member.pricing@example.com" },
-            update: { name: "Member Pricing Lead", phone: "555-555-0011", dateOfBirth: yearsAgo(40) },
+            update: { name: "Member Pricing Lead", phone: "555-555-0011", dateOfBirth: yearsBefore(today, 40) },
             create: {
                 email: "member.pricing@example.com",
                 name: "Member Pricing Lead",
                 phone: "555-555-0011",
-                dateOfBirth: yearsAgo(40),
+                dateOfBirth: yearsBefore(today, 40),
                 household: { create: { name: "Member Pricing Family" } },
             },
     }));
@@ -336,7 +337,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     await prisma.orgMembership.upsert({
         where: { householdId: memberPricingLead.householdId },
         update: { status: "ACTIVE" },
-        create: { householdId: memberPricingLead.householdId, status: "ACTIVE", memberSince: await seedToday(prisma) },
+        create: { householdId: memberPricingLead.householdId, status: "ACTIVE", memberSince: today },
     });
 
     // Two lead + non-lead adult households for flow tests: an ACTIVE member household
@@ -360,7 +361,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
             await prisma.orgMembership.upsert({
                 where: { householdId: household.id },
                 update: { status: "ACTIVE" },
-                create: { householdId: household.id, status: "ACTIVE", memberSince: await seedToday(prisma) },
+                create: { householdId: household.id, status: "ACTIVE", memberSince: today },
             });
         }
     }
@@ -393,25 +394,33 @@ export async function seedBaseline(prisma: Db): Promise<void> {
         data: { orgMembershipYearBoundary: DEV_SEED_YEAR_BOUNDARY },
     });
 
-    // Placeholder group and contact addresses for local and dev, each unless one is set.
+    // Placeholder group and contact addresses and tax id for local and dev, each unless one is set.
     // Prod's are set by a person.
-    const placeholderAddresses = {
+    const placeholders = {
         financeAlertEmailAddress: "alerts@example.com",
         boardEmailAddress: "board@example.com",
         sysadminEmailAddress: "sysadmins@example.com",
         bgReviewerEmailAddress: "bg-reviewers@example.com",
         financeContactEmail: "finance@example.com",
+        // No EIN starts with 00, so this one is never real.
+        taxIdNumber: "00-1234567",
     } as const;
-    for (const [field, address] of Object.entries(placeholderAddresses)) {
-        await prisma.boardSettings.updateMany({ where: { id: 1, [field]: null }, data: { [field]: address } });
+    for (const [field, value] of Object.entries(placeholders)) {
+        await prisma.boardSettings.updateMany({ where: { id: 1, [field]: null }, data: { [field]: value } });
     }
+    // Contract signing goes to the in-app mock, never live Zoho, unless someone picks Zoho on the settings page.
+    // Only CHECKIN_ENV=dev reads it.
+    await prisma.boardSettings.updateMany({ where: { id: 1, devSigningTarget: null }, data: { devSigningTarget: "debug" } });
+    // Membership fees for local and dev, each unless set.
+    await prisma.boardSettings.updateMany({ where: { id: 1, standardMembershipFeeCents: 0 }, data: { standardMembershipFeeCents: 50000 } });
+    await prisma.boardSettings.updateMany({ where: { id: 1, volunteerMembershipFeeCents: 0 }, data: { volunteerMembershipFeeCents: 5000 } });
 
     // 6. Sample programs: Woodworking 101, which the flow tests use, then one per sale state.
     const woodworking: SeedProgram["name"] = "Woodworking 101";
     const program = await prisma.program.findFirst({ where: { name: woodworking } });
     if (!program) {
-        const startAt = new Date();
-        const endAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+        const startAt = today;
+        const endAt = dayFrom(today, 90);
         await prisma.program.create({
             data: {
                 ...programNameFields(woodworking),
@@ -420,7 +429,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
                 endAt,
                 appliesToYear: await seedProgramYear(prisma, startAt, endAt),
                 // Stays on sale through its run so the seeded program accepts claims.
-                offSaleAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000),
+                offSaleAt: endAt,
                 phase: "UPCOMING",
                 enrollmentStatus: "OPEN",
                 orgMemberOnly: false,
@@ -464,7 +473,7 @@ function dayFrom(today: Date, offset: number): Date {
 }
 
 /** Today's calendar day in the org's configured zone, read through the seed's own client. */
-async function seedToday(prisma: Db): Promise<Date> {
+export async function seedToday(prisma: Db): Promise<Date> {
     const settings = await prisma.appSettings.findUnique({ where: { id: 1 }, select: { timezone: true } });
     return calendarDayIn(new Date(), settings?.timezone ?? APP_TIMEZONE);
 }
@@ -486,6 +495,34 @@ export type SeedProgram = {
     /** Event start offsets in days; a past event gets attended visits. */
     events: number[];
 };
+
+/** The persona the receipt mail flow test assigns held mail to, and whose deferred mail it releases. */
+export const RECEIPT_MAIL_SUBMITTER = "receipt.mail.submitter@example.com";
+
+/**
+ * A receipt submitter with a linked sign-in, for the local seed only. Finance can assign mail only
+ * to a person whose sign-in is verified (an Account row), and persona-mint sign-in links none, so
+ * this persona carries one with a made-up provider and no tokens. Idempotent.
+ */
+export async function seedReceiptMailSubmitter(prisma: Db): Promise<void> {
+    const person = await seedLead(prisma, (tx) => tx.person.upsert({
+            where: { email: RECEIPT_MAIL_SUBMITTER },
+            update: { name: "Receipt Mail Submitter", isDeclaredAdult: true },
+            create: {
+                email: RECEIPT_MAIL_SUBMITTER,
+                name: "Receipt Mail Submitter",
+                isDeclaredAdult: true,
+                household: { create: { name: "Receipt Mail Submitter Household" } },
+            },
+    }));
+    await seedRole(prisma, person.id, "isInventoryManager");
+    await seedEmergencyContact(prisma, person.householdId);
+    await prisma.account.upsert({
+        where: { provider_providerAccountId: { provider: "dev-seed", providerAccountId: "seed-receipt-mail-submitter" } },
+        update: { userId: person.id },
+        create: { userId: person.id, type: "oauth", provider: "dev-seed", providerAccountId: "seed-receipt-mail-submitter" },
+    });
+}
 
 /** Days from `today` to two weeks into the membership year after the one `today` is in. */
 export function nextYearProgramOffset(boundary: Date, today: Date): number {
@@ -566,17 +603,17 @@ async function seedSpreadProgram(tx: FixtureTx, spec: SeedProgram, leadId: numbe
 // The spread's own people: a lead, an ACTIVE member cleared today who may be named
 // to a new program, and a member household whose two youths fill the enrolled programs.
 async function seedProgramPeople(prisma: Db): Promise<{ leadId: number; youthIds: number[] }> {
-    const memberSince = await seedToday(prisma);
+    const today = await seedToday(prisma);
     const lead = await seedLead(prisma, (tx) => tx.person.upsert({
         where: { email: "program.lead@example.com" },
-        update: { lastBackgroundCheck: new Date() },
+        update: { lastBackgroundCheck: today },
         create: {
             email: "program.lead@example.com",
             name: "Program Lead",
             phone: "555-555-0014",
-            dateOfBirth: yearsAgo(45),
-            lastBackgroundCheck: new Date(),
-            household: { create: { name: "Program Lead Household", orgMembership: { create: { status: "ACTIVE", memberSince } } } },
+            dateOfBirth: yearsBefore(today, 45),
+            lastBackgroundCheck: today,
+            household: { create: { name: "Program Lead Household", orgMembership: { create: { status: "ACTIVE", memberSince: today } } } },
         },
     }));
     await seedEmergencyContact(prisma, lead.householdId);
@@ -588,8 +625,8 @@ async function seedProgramPeople(prisma: Db): Promise<{ leadId: number; youthIds
             email: "program.family@example.com",
             name: "Program Family Parent",
             phone: "555-555-0015",
-            dateOfBirth: yearsAgo(42),
-            household: { create: { name: "Program Family", orgMembership: { create: { status: "ACTIVE", memberSince } } } },
+            dateOfBirth: yearsBefore(today, 42),
+            household: { create: { name: "Program Family", orgMembership: { create: { status: "ACTIVE", memberSince: today } } } },
         },
     }));
 
@@ -597,7 +634,7 @@ async function seedProgramPeople(prisma: Db): Promise<{ leadId: number; youthIds
     for (const [name, age] of [["Program Family Youth One", 10], ["Program Family Youth Two", 13]] as const) {
         const youth =
             (await prisma.person.findFirst({ where: { name, householdId: parent.householdId } })) ??
-            (await prisma.person.create({ data: { name, dateOfBirth: yearsAgo(age), householdId: parent.householdId } }));
+            (await prisma.person.create({ data: { name, dateOfBirth: yearsBefore(today, age), householdId: parent.householdId } }));
         youthIds.push(youth.id);
     }
     return { leadId: lead.id, youthIds };
@@ -610,13 +647,13 @@ async function seedProgramPeople(prisma: Db): Promise<{ leadId: number; youthIds
 /** + Family — a household with a lead adult, a partner, and a youth. */
 export async function createFamily(prisma: Db): Promise<string> {
     const tag = uid();
-    const memberSince = await seedToday(prisma);
+    const today = await seedToday(prisma);
     // The + Family macro is click-repeatable, so it is the unbounded seed site —
     // it mints like production. (The fixed persona upserts below stay on the
     // sequence; see personIdMintGuard.test.ts.)
     const lead = await seedLead(prisma, async (tx) => {
         const { id: householdId } = await tx.household.create({
-            data: { name: `Test Family ${tag}`, line1: `${tag} Maker Way`, orgMembership: { create: { status: "ACTIVE", memberSince } } },
+            data: { name: `Test Family ${tag}`, line1: `${tag} Maker Way`, orgMembership: { create: { status: "ACTIVE", memberSince: today } } },
         });
         return tx.person.create({
             data: {
@@ -624,7 +661,7 @@ export async function createFamily(prisma: Db): Promise<string> {
                 name: `Lead ${tag}`,
                 email: `lead.${tag}@example.com`,
                 phone: "555-100-0000",
-                dateOfBirth: yearsAgo(38),
+                dateOfBirth: yearsBefore(today, 38),
                 householdId,
             },
         });
@@ -636,14 +673,14 @@ export async function createFamily(prisma: Db): Promise<string> {
                 id: await mintPersonId(tx),
                 name: `Partner ${tag}`,
                 email: `partner.${tag}@example.com`,
-                dateOfBirth: yearsAgo(36),
+                dateOfBirth: yearsBefore(today, 36),
                 householdId: household.id,
             },
         }),
     );
     await prisma.$transaction(async (tx) =>
         tx.person.create({
-            data: { id: await mintPersonId(tx), name: `Kid ${tag}`, dateOfBirth: yearsAgo(9), householdId: household.id },
+            data: { id: await mintPersonId(tx), name: `Kid ${tag}`, dateOfBirth: yearsBefore(today, 9), householdId: household.id },
         }),
     );
     return `Created household "Test Family ${tag}" (lead + partner + 1 youth)`;
@@ -652,8 +689,8 @@ export async function createFamily(prisma: Db): Promise<string> {
 /** + Program — a program led by the first person with an email, with a couple of active participants. */
 export async function createProgram(prisma: Db): Promise<string> {
     const tag = uid();
-    const startAt = new Date();
-    const endAt = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
+    const startAt = await seedToday(prisma);
+    const endAt = dayFrom(startAt, 60);
     const leader = await prisma.person.findFirst({ where: { email: { not: null } }, orderBy: { id: "asc" }, select: { id: true } });
     if (!leader) throw new Error("+ Program needs a person with an email to lead it: run the seed first.");
     const program = await prisma.program.create({

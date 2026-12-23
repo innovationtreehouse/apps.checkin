@@ -25,6 +25,11 @@ what to set and what to start. It makes `/etc/kiosk/client.key` readable only by
 the container's user (`KIOSK_UID`, mode 0600), and the service sets that owner and
 strips any group or other access at each start.
 
+A re-run keeps an existing `/etc/kiosk/host.conf`. If `KIOSK_HEALTH_CMD` is empty
+or missing there, it finishes with a warning: until the line is set, `kioskctl`
+refuses `check-release`, `check-urgent`, `deploy` and `back`, so the kiosk takes
+no updates.
+
 It turns on NTP; the nightly check logs a warning while the clock is not synced and updates anyway.
 
 ## How an image moves

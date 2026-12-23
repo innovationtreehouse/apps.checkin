@@ -3,6 +3,7 @@ import { db } from "../../db";
 import type { ReceivedReceiptLineStatus, ReceivedReceiptState } from "../../db/schema";
 import type { WorkflowPrincipal, WorkflowRuntimeConfig } from "../../contract";
 import { configureWorkflowMapping } from "../../runtime";
+import { unsealed } from "./db";
 
 export const TEST_ORG_ID = "00000000-0000-0000-0000-000000000001";
 export const OTHER_ORG_ID = "00000000-0000-0000-0000-000000000099";
@@ -60,6 +61,7 @@ export async function clearAll(): Promise<void> {
   await db.receivedReceipt.deleteMany({});
   await db.workflowFailedOrgEvent.deleteMany({});
   await db.workflowAppliedOrgEvent.deleteMany({});
+  await db.nonInventoryVendor.deleteMany({});
 }
 
 let seq = 0;
@@ -82,19 +84,20 @@ function buildLineItem(receiptLineItemId: number) {
 }
 
 export function buildReceiptPayload(
-  opts: { orgId?: string; receiptId?: string; lineCount?: number; isInKind?: boolean } = {},
+  opts: { orgId?: string; receiptId?: string; lineCount?: number; isInKind?: boolean; vendorName?: string | null } = {},
 ): CompletedReceipt {
   const lineCount = opts.lineCount ?? 1;
   return {
     receiptId: opts.receiptId ?? uid(),
     orgId: opts.orgId ?? TEST_ORG_ID,
     submitterId: 4242,
-    vendorName: "Acme Hardware",
+    vendorName: opts.vendorName === undefined ? "Acme Hardware" : opts.vendorName,
     receiptNumber: "R-1",
     orderNumber: null,
     currency: "USD",
     taxCents: 0,
     shippingCents: 0,
+    tipCents: 0, feeCents: 0,
     discountCents: 0,
     receiptTotalCents: 10 * lineCount,
     receiptDate: "2026-01-15",
@@ -108,15 +111,15 @@ export function buildReceiptPayload(
 }
 
 export async function makeReceipt(
-  opts: { orgId?: string; state?: ReceivedReceiptState; lineCount?: number; isInKind?: boolean } = {},
+  opts: { orgId?: string; state?: ReceivedReceiptState; lineCount?: number; isInKind?: boolean; vendorName?: string | null } = {},
 ) {
   const orgId = opts.orgId ?? TEST_ORG_ID;
-  return db.receivedReceipt.create({
+  return unsealed().receivedReceipt.create({
     data: {
       orgId,
       receiptId: uid(),
       state: opts.state ?? "pending_review",
-      receiptJson: JSON.stringify(buildReceiptPayload({ orgId, lineCount: opts.lineCount, isInKind: opts.isInKind })),
+      receiptJson: JSON.stringify(buildReceiptPayload({ orgId, lineCount: opts.lineCount, isInKind: opts.isInKind, vendorName: opts.vendorName })),
     },
   });
 }

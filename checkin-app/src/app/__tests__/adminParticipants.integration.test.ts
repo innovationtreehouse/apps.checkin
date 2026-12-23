@@ -13,6 +13,7 @@ import { getServerSession } from 'next-auth/next';
 import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { HOUSEHOLD_LEAD_NAME, householdWithLead } from '@/test-helpers/householdLead';
 
 // Mock NextAuth
 jest.mock('next-auth/next', () => ({
@@ -50,7 +51,16 @@ describe('Admin Participants API Integration Tests', () => {
         if (householdIds.length) {
             await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         }
-        await prisma.person.deleteMany({ where: { OR: filters } });
+        // A householdWithLead lead goes only when everyone else in their household does.
+        const besideLead = { name: HOUSEHOLD_LEAD_NAME };
+        await prisma.person.deleteMany({
+            where: {
+                OR: [
+                    ...filters,
+                    { ...besideLead, householdId: { in: householdIds }, household: { householdMembers: { every: { OR: [...filters, besideLead] } } } },
+                ],
+            },
+        });
         // Only sweep households the deletion above emptied — a household this file
         // doesn't own could share a similar name (e.g. "Test Household"), and the
         // Participant->Household FK is RESTRICT.
@@ -65,12 +75,12 @@ describe('Admin Participants API Integration Tests', () => {
 
         // Setup mock database records
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-participants-test@example.com', name: 'Admin Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-participants-test@example.com', name: 'Admin Test', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
 
         const user = await fixtureClient.person.create({
-            data: { email: 'user-participants-test@example.com', name: 'User Test', household: { create: { name: "Test HH" } } }
+            data: { email: 'user-participants-test@example.com', name: 'User Test', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) }
         });
         testUserId = user.id;
     });
@@ -345,14 +355,7 @@ describe('Admin Participants API Integration Tests', () => {
                 body: JSON.stringify({ name: 'Joining Adult', email: 'new-lone-participants-test-join@example.com', over25: true, householdId })
             }) as unknown as Parameters<typeof POST>[0]);
 
-            it.each([
-                ['an empty household', false],
-                ['a household whose members include no lead', true],
-            ] as const)('refuses an add into %s -> 409, creating no one', async (_label, withMember) => {
-                if (withMember) {
-                    await fixtureClient.person.create({ data: { email: 'new-lone-participants-test-member@example.com', name: 'Member', isDeclaredAdult: true, householdId } });
-                }
-
+            it('refuses an add into an empty household -> 409, creating no one', async () => {
                 const res = await add();
                 expect(res.status).toBe(409);
                 expect((await res.json()).error).toMatch(/has no lead/);
@@ -421,7 +424,7 @@ describe('Admin Participants API Integration Tests', () => {
 
             // Create a disposable user just for this edit test
             const editUser = await fixtureClient.person.create({
-                data: { email: 'edit-test-user@example.com', name: 'Original Name', household: { create: { name: "Test HH" } } }
+                data: { email: 'edit-test-user@example.com', name: 'Original Name', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
             });
 
             const req = new Request(`http://localhost:4000/api/membership-ops/people/${editUser.id}`, {
@@ -460,7 +463,7 @@ describe('Admin Participants API Integration Tests', () => {
             });
 
             const editUser = await fixtureClient.person.create({
-                data: { email: 'edit-test-user-blank@example.com', name: 'Keep This Name', household: { create: { name: "Test HH" } } }
+                data: { email: 'edit-test-user-blank@example.com', name: 'Keep This Name', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
             });
 
             const req = new Request(`http://localhost:4000/api/membership-ops/people/${editUser.id}`, {
@@ -475,13 +478,30 @@ describe('Admin Participants API Integration Tests', () => {
             expect(dbCheck?.name).toBe('Keep This Name');
         });
 
+        it.each([
+            ['a phone number that is not one', { phone: '12345' }],
+            ['a nickname that is not text', { nickname: ['Al'] }],
+        ])('refuses %s whole, saving nothing sent with it', async (_case, bad) => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testAdminId, isSysadmin: true, isBoardMember: false } });
+            const person = await fixtureClient.person.create({
+                data: { email: 'edit-test-user-refused@example.com', name: 'Before Edit', nickname: 'Bee', phone: '555-123-4567', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
+            });
+
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${person.id}`, { method: 'PUT', body: JSON.stringify({ name: 'After Edit', ...bad }) });
+            const res = await PUT(req as unknown as Parameters<typeof PUT>[0], { params: Promise.resolve({ id: String(person.id) }) });
+            expect(res.status).toBe(400);
+
+            expect(await prisma.person.findUnique({ where: { id: person.id }, select: { name: true, nickname: true, phone: true } }))
+                .toEqual({ name: 'Before Edit', nickname: 'Bee', phone: '555-123-4567' });
+        });
+
         it('sets the over-25 declaration on a person with no date of birth', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }
             });
 
             const adult = await fixtureClient.person.create({
-                data: { email: 'edit-test-user-nodob@example.com', name: 'Adult No DOB', household: { create: { name: "Test HH" } } },
+                data: { email: 'edit-test-user-nodob@example.com', name: 'Adult No DOB', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
 
             const req = new Request(`http://localhost:4000/api/membership-ops/people/${adult.id}`, {
@@ -511,7 +531,7 @@ describe('Admin Participants API Integration Tests', () => {
                     name: 'Youth With DOB',
                     dateOfBirth: new Date(Date.UTC(2014, 0, 15)),
                     isDeclaredAdult: true,
-                    household: { create: { name: "Test HH" } },
+                    householdId: await householdWithLead(fixtureClient, { name: "Test HH" }),
                 },
             });
 
@@ -536,7 +556,7 @@ describe('Admin Participants API Integration Tests', () => {
             });
 
             const adult = await fixtureClient.person.create({
-                data: { email: 'edit-test-user-declared@example.com', name: 'Declared Adult', isDeclaredAdult: true, household: { create: { name: "Test HH" } } },
+                data: { email: 'edit-test-user-declared@example.com', name: 'Declared Adult', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
 
             const req = new Request(`http://localhost:4000/api/membership-ops/people/${adult.id}`, {
@@ -560,7 +580,7 @@ describe('Admin Participants API Integration Tests', () => {
                     name: 'Youth With DOB',
                     dateOfBirth: new Date(Date.UTC(2014, 0, 15)),
                     isDeclaredAdult: true,
-                    household: { create: { name: "Test HH" } },
+                    householdId: await householdWithLead(fixtureClient, { name: "Test HH" }),
                 },
             });
 
@@ -592,7 +612,7 @@ describe('Admin Participants API Integration Tests', () => {
 
             it('saves the name beside it and leaves the stored date of birth', async () => {
                 const person = await fixtureClient.person.create({
-                    data: { email: 'edit-test-user-dobput@example.com', name: 'Dob Kept', dateOfBirth: storedDob, household: { create: { name: "Test HH" } } },
+                    data: { email: 'edit-test-user-dobput@example.com', name: 'Dob Kept', dateOfBirth: storedDob, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
                 });
 
                 const res = await putAsBoard(person.id, { name: 'Dob Kept Renamed', dateOfBirth: '1990-01-01' });
@@ -605,7 +625,7 @@ describe('Admin Participants API Integration Tests', () => {
 
             it('answers 400 when it is the only field and leaves the stored date of birth', async () => {
                 const person = await fixtureClient.person.create({
-                    data: { email: 'edit-test-user-dobonly@example.com', name: 'Dob Only', dateOfBirth: storedDob, household: { create: { name: "Test HH" } } },
+                    data: { email: 'edit-test-user-dobonly@example.com', name: 'Dob Only', dateOfBirth: storedDob, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
                 });
 
                 const res = await putAsBoard(person.id, { dateOfBirth: '1990-01-01' });

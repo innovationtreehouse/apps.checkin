@@ -18,7 +18,10 @@ const expectDeposit = jest.fn();
 const depositStatus = jest.fn();
 jest.mock("@checkin/income", () => ({ expectDeposit, depositStatus }));
 const getQuickBooks = jest.fn();
-jest.mock("@/lib/quickbooks/client", () => ({ getQuickBooks }));
+jest.mock("@/lib/quickbooks/client", () => ({
+  getQuickBooks,
+  quickBooksMissing: jest.requireActual("@/lib/quickbooks/client").quickBooksMissing,
+}));
 // local-inventory's root entry pulls in its generated Prisma client too; only the GTIN check and apply are used here.
 jest.mock("@checkin/local-inventory", () => ({
   inventoryApply: { applyDonation },
@@ -40,6 +43,7 @@ const booksMap = { accounts: jest.fn(), classes: jest.fn() };
 jest.mock("@/lib/finance/booksMap", () => ({ booksMap }));
 const postToList = jest.fn().mockResolvedValue(undefined);
 jest.mock("@/lib/emailOutbox", () => ({ postToList }));
+jest.mock("@/lib/appSettings", () => ({ ...jest.requireActual("@/lib/appSettings"), resolveDisplayTimezone: async () => "America/Chicago" }));
 
 async function config(): Promise<BulkDonationConfig> {
   await jest.isolateModulesAsync(async () => {
@@ -47,6 +51,10 @@ async function config(): Promise<BulkDonationConfig> {
   });
   return configureBulkDonation.mock.calls.at(-1)![0];
 }
+
+const REALM = "QuickBooks company (QBO_REALM_ID)";
+const REFRESHER = "QuickBooks token refresher (QBO_REFRESHER_FN)";
+const QBO_SET_UP = { CHECKIN_ENV: "prod", QBO_ENVIRONMENT: "production", QBO_DEV_CLIENT_ID: "dev-id", QBO_REALM_ID: "123", QBO_REFRESHER_FN: "qbo-refresher" };
 
 const ENV = { ...process.env };
 beforeEach(() => jest.clearAllMocks());
@@ -126,20 +134,13 @@ describe("bulk-donation wiring", () => {
     expect(applyDonation).not.toHaveBeenCalled();
   });
 
-  it("names what the hand-over to income lacks, for the status page: only the realm; income's books map holds the bank", async () => {
-    const { donationPostingMissing } = await import("../configure");
-    delete process.env.QBO_REALM_ID;
-    expect(donationPostingMissing()).toEqual(["QuickBooks company (QBO_REALM_ID)"]);
-    process.env.QBO_REALM_ID = "123";
-    expect(donationPostingMissing()).toEqual([]);
-  });
-
   it("names what gift-of-goods posting lacks, from the books map the drain reads", async () => {
     const { inKindPostingMissing } = await import("../configure");
+    Object.assign(process.env, QBO_SET_UP);
     delete process.env.QBO_REALM_ID;
     booksMap.accounts.mockResolvedValue({});
     await expect(inKindPostingMissing()).resolves.toEqual([
-      "QuickBooks company (QBO_REALM_ID)",
+      REALM,
       "no account picked for: Gifts of goods: in-kind income, Gifts of goods: clearing account (finance's past bookings)",
     ]);
     process.env.QBO_REALM_ID = "123";
@@ -149,6 +150,32 @@ describe("bulk-donation wiring", () => {
     expect(inKindAccountsReady).toHaveBeenLastCalledWith(expect.objectContaining({ INKIND_CLEARING: "35" }));
     inKindAccountsReady.mockReturnValue(true);
     await expect(inKindPostingMissing()).resolves.toEqual([]);
+  });
+
+  it.each<[string, string[], string[]]>([
+    ["neither set", ["QBO_REALM_ID", "QBO_REFRESHER_FN"], [REALM, REFRESHER]],
+    ["only the realm set", ["QBO_REFRESHER_FN"], [REFRESHER]],
+    ["only the refresher set", ["QBO_REALM_ID"], [REALM]],
+    ["both set", [], []],
+  ])("names the QuickBooks settings gift-of-goods posting lacks: %s", async (_name, unset, missing) => {
+    const { inKindPostingMissing } = await import("../configure");
+    Object.assign(process.env, QBO_SET_UP);
+    unset.forEach((k) => delete process.env[k]);
+    booksMap.accounts.mockResolvedValue({ INKIND_INCOME: "400", INKIND_CLEARING: "35" });
+    inKindAccountsReady.mockReturnValue(true);
+    await expect(inKindPostingMissing()).resolves.toEqual(missing);
+    expect(getQuickBooks).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the refresher unset", "QBO_REFRESHER_FN"],
+    ["the development client id unset", "QBO_DEV_CLIENT_ID"],
+  ])("keeps the hand-over and the drain bound with %s", async (_name, unset) => {
+    Object.assign(process.env, QBO_SET_UP);
+    delete process.env[unset];
+    const { deposits, inKindQb } = await config();
+    expect(deposits).toBeDefined();
+    expect(inKindQb).toBeDefined();
   });
 
   it("resolves each gift line's account through the expense library's account rules", async () => {
@@ -211,6 +238,12 @@ describe("bulk-donation wiring", () => {
     expect(postToList.mock.calls[0][2].since).toBe("2026-10-01");
   });
 
+  it("dates the sweep email by the organization's day when UTC is already on the next one", async () => {
+    process.env.QBO_REALM_ID = "123";
+    await (await config()).inKindQb!.sweepIncomplete({ orgId: ORG.id, since: new Date("2026-12-23T01:30:00Z") });
+    expect(postToList.mock.calls[0][2].since).toBe("2026-12-22");
+  });
+
   it("binds a gift's capital review to the expense library's one review module", async () => {
     const { capital } = await config();
     expect(capital!.review).toEqual({ designationInput: review.CapitalReviewSchema, periodInput: review.SetDepreciationCycleSchema, designate: review.designate, setPeriod: review.setPeriod });
@@ -218,13 +251,13 @@ describe("bulk-donation wiring", () => {
 
   it("tests a gift against the expense library's capital thresholds and registers its lines there", async () => {
     giftCapitalReviewNeeded.mockResolvedValue(true);
-    registerGiftLineAssets.mockResolvedValue(["ITFA07"]);
+    registerGiftLineAssets.mockResolvedValue(["ITFA007"]);
     const { capital } = await config();
     const gift = { totalCents: 270_000, lines: [{ costCents: 270_000, quantity: 6 }] };
     await expect(capital!.reviewNeeded(ORG.id, gift)).resolves.toBe(true);
     expect(giftCapitalReviewNeeded).toHaveBeenCalledWith(ORG.id, gift);
     const line = { giftSource: "receipt" as const, giftId: 9, giftLineId: 3, description: "Lathe", costCents: 113_000, quantity: 1, acquisitionDate: "2026-11-01", depreciationYears: 7 };
-    await expect(capital!.register(ORG.id, line)).resolves.toEqual(["ITFA07"]);
+    await expect(capital!.register(ORG.id, line)).resolves.toEqual(["ITFA007"]);
     expect(registerGiftLineAssets).toHaveBeenCalledWith(ORG.id, line);
   });
 });

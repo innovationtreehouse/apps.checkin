@@ -32,7 +32,7 @@ export function s3BucketVersions(s3: S3Client): BucketVersions {
 
 /**
  * Deletes every object version and delete marker in the dev receipt-files bucket
- * (docs/in-design/DEV_RESET.md, "Clean-out"), and returns once the bucket lists empty.
+ * (docs/ops/dev-instance.md, "Full reset"), and returns once the bucket lists empty.
  * Returns how many versions and markers it deleted.
  */
 export async function emptyDevReceiptBucket(versions: BucketVersions, env: string, bucket: string | undefined): Promise<number> {
@@ -56,7 +56,7 @@ export function describeFilesWipeError(error: unknown): string {
     const name = error instanceof Error ? error.name : "";
     const message = error instanceof Error ? error.message : String(error);
     if (name === "AccessDenied" || message.includes("AccessDenied")) {
-        return "access denied: the dev task role lacks the reset's delete grant on the receipt-files bucket (DEV_RESET PR 3)";
+        return "access denied: the dev task role lacks the reset's delete grant on the receipt-files bucket";
     }
     return message;
 }

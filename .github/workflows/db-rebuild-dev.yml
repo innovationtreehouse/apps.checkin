@@ -7,16 +7,16 @@
 #   3. the dashboard reset's clean-out and reseed (dev-rebuild-seed.mjs), which
 #      also empties the library databases whose rows name checkin's ids. The
 #      Shopify-read mirror holds Shopify's ids, not checkin's, and is left alone;
-# With full_reset (docs/in-design/DEV_RESET.md, PR 8) it then empties the dev
+# With full_reset (docs/ops/dev-instance.md, "Full reset") it then empties the dev
 # receipt-files bucket, every version included, as the dev task role, and clears
 # the dev store's orders, customers and minted discount codes through the
 # live-test guard. The wipes run after the rebuild, so a failed wipe never leaves
 # rows whose files are gone. The QuickBooks sandbox and the Shopify-read mirror
 # are not touched. Last, dev-data-check --strict fails the run if any row is not
 # seeded.
-# Every dev row and the DevLedger history are lost. Do not run it while a Deploy
-# dev run is migrating. Re-run Deploy dev after it, so the service runs the
-# image the schema was built from.
+# Every dev row and the DevLedger history are lost. Do not start it while a
+# Deploy dev run is deploying. Deploy dev holds off while this runs, and its next
+# scheduled run ships main.
 #
 # Runs against the LATEST checkin-migrate-dev task-definition revision, and
 # refuses before dropping anything if that image has no dev-rebuild-seed.mjs.
@@ -72,10 +72,9 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           [ "$CONFIRM" = "$DEV_DB_NAME" ] || { echo "::error::confirm must be exactly $DEV_DB_NAME"; exit 1; }
-          # Deploy dev runs in its own per-commit concurrency group, so nothing here holds it off.
-          echo "Merging to main during this run starts a Deploy dev that can migrate or roll out mid-rebuild. Hold merges until it finishes, then re-run Deploy dev." >> "$GITHUB_STEP_SUMMARY"
+          echo "Deploy dev does not start a deploy while this runs; its next scheduled run ships main. A deploy that was already running is not stopped and can migrate mid-rebuild." >> "$GITHUB_STEP_SUMMARY"
 
-      # For the drop SQL and scripts/dump-task-logs.sh.
+      # For the drop SQL and scripts/run-ecs-task.sh.
       - name: Checkout
         uses: actions/checkout@v5
 
@@ -156,7 +155,16 @@ jobs:
                               {name: "SHOPIFY_READ_DATABASE_URL", value: ""}, {name: "SHOPIFY_READ_DB", value: ""}]}]}' \
             > "$RUNNER_TEMP/rebuild-overrides.json"
 
-          ./scripts/run-dev-migrate-task.sh "$RUNNER_TEMP/rebuild-overrides.json" "Dev rebuild"
+          ./scripts/run-ecs-task.sh "$MIGRATE_TASK_FAMILY" "$RUNNER_TEMP/rebuild-overrides.json" "Dev rebuild"
+
+      # Credentials last one hour and each task below can take 30 minutes, so each
+      # starts with a fresh hour.
+      - name: Renew AWS credentials (OIDC)
+        if: inputs.full_reset
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
 
       # Needs the dev task role's delete grant on the bucket; without it the task fails with access denied.
       - name: Empty the dev receipt-files bucket
@@ -169,7 +177,7 @@ jobs:
                 environment: [{name: "CHECKIN_ENV", value: "dev"}, {name: "RECEIPT_FILES_S3_BUCKET", value: $bucket},
                               {name: "AWS_REGION", value: $region}]}]}' \
             > "$RUNNER_TEMP/files-overrides.json"
-          ./scripts/run-dev-migrate-task.sh "$RUNNER_TEMP/files-overrides.json" "Files wipe"
+          ./scripts/run-ecs-task.sh "$MIGRATE_TASK_FAMILY" "$RUNNER_TEMP/files-overrides.json" "Files wipe"
 
       - uses: actions/setup-node@v5
         if: inputs.full_reset
@@ -202,6 +210,12 @@ jobs:
           SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_LIVE_CLIENT_SECRET }}
         run: npx tsx scripts/dev-store-wipe.ts
 
+      - name: Renew AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
       # Last, so it reads dev as the run leaves it.
       - name: Check dev holds only seeded data
         run: |
@@ -211,4 +225,4 @@ jobs:
               containerOverrides: [{name: "checkin-migrate", command: ["sh", "-c", $cmd],
                 environment: [{name: "CHECKIN_ENV", value: "dev"}]}]}' \
             > "$RUNNER_TEMP/check-overrides.json"
-          ./scripts/run-dev-migrate-task.sh "$RUNNER_TEMP/check-overrides.json" "Dev data check"
+          ./scripts/run-ecs-task.sh "$MIGRATE_TASK_FAMILY" "$RUNNER_TEMP/check-overrides.json" "Dev data check"

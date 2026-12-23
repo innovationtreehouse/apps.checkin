@@ -78,6 +78,11 @@ export interface SignoffDirectory {
   isAdult(personId: number): Promise<boolean>;
   /** Live known adults whose name contains `query`, by name, at most `limit` of them. */
   searchAdults(query: string, limit: number): Promise<Array<{ personId: number; name: string }>>;
+  /**
+   * Live people whose whole name is `name`, ignoring case and extra spaces. `isAdult` is false
+   * when no age is on file; a known child is left out.
+   */
+  possibleAdultsNamed(name: string): Promise<Array<{ personId: number; name: string; isAdult: boolean }>>;
   /** Adds a non-member adult known only by name, in a household of their own, audited as added by `actorId`; returns their Person.id. */
   addNonMemberAdult(name: string, actorId: number): Promise<number>;
 }
@@ -98,6 +103,7 @@ export const inertSignoffDirectory: SignoffDirectory = {
   withoutAccount: async () => [],
   isAdult: async () => false,
   searchAdults: async () => [],
+  possibleAdultsNamed: async () => [],
   addNonMemberAdult: async () => {
     throw new Error("No people directory is bound to add a person");
   },
@@ -294,6 +300,10 @@ export interface ExpensePosting {
   client: QuickBooksClient;
   paymentAccountId: string;
   paymentType: "Cash" | "CreditCard";
+  /** The account an expense's tip books to, from the books map; null while finance has not picked one. */
+  tipAccountId: string | null;
+  /** The account an expense's fee books to, from the books map; null while finance has not picked one. */
+  feeAccountId: string | null;
   /** The client talks to the production QuickBooks API. Outside prod only an isTestData expense from a "TEST-" vendor posts; prod never posts one. */
   prod: boolean;
   /** Tells finance the daily orphan sweep read a full page, so some entries went unchecked. */
@@ -308,8 +318,8 @@ export interface ExpenseIntake {
   receive(receipt: unknown): Promise<{ receiptId: string; status: "created" | "already_applied" | "accepted" }>;
 }
 
-/** Who is reimbursed: a Person on file, or a non-member adult added by name. */
-export type ReimburseeChoice = { personId: number } | { newPerson: { name: string } };
+/** Who is reimbursed: a Person on file, or a non-member adult added by name, once a name already on file is acknowledged. */
+export type ReimburseeChoice = { personId: number } | { newPerson: { name: string; acknowledgeSameName?: boolean } };
 
 /** FINANCE names the Person owed a reimbursement whose receipt did not carry one. */
 export type SetReimbursee = (orgId: string, expenseId: string, choice: ReimburseeChoice, principal: ExpensePrincipal) => Promise<void>;

@@ -248,15 +248,10 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
       ];
     }
     case '/membership-audit': {
-      // Red: leadless households the board must fix (assign a lead) — blocking, so
-      // it's an alert not a routine action. Gray: gaps the household must close —
-      // missing emergency contacts plus accounts created at registration but never
-      // claimed.
-      const red = (n: number, label: string): NavBadge[] =>
-        n > 0 ? [{ count: n, color: 'red', label }] : [];
+      // Gray: gaps the household must close — missing emergency contacts plus
+      // accounts created at registration but never claimed.
       const grayTotal = counts.admin ? counts.admin.householdsMissingContact + counts.admin.unclaimedHouseholds : 0;
       return [
-        ...red(counts.admin ? counts.admin.brokenHouseholds : 0, 'Leadless households needing a lead assigned'),
         ...gray(grayTotal, 'Households missing an emergency contact or with an unclaimed account'),
       ];
     }
@@ -283,8 +278,9 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
       // Red alert: things broken about the deployment itself — failing system-config
       // checks (env-var/deploy gaps, e.g. Zoho e-sign unconfigured), cron sweeps
       // that stopped running OR stopped working, and Problems list items stuck more
-      // than a day (the live integration rows on System Status do not count). Distinct from the
-      // green/gray queue badges — this is "infra broken," not "you have a task."
+      // than a day or in a library that could not be read (the live integration rows
+      // on System Status do not count). Distinct from the green/gray queue badges —
+      // this is "infra broken," not "you have a task."
       // Admins + board only (the counts are absent from the payload for everyone else).
       //
       // ONE pill, not several: each part means "go look at System Status", they land on
@@ -302,7 +298,7 @@ export function navBadgeFor(href: string, counts: TodoCounts | null): NavBadge[]
       const parts = [
         ...(config > 0 ? [`${config} config ${config === 1 ? 'issue' : 'issues'}`] : []),
         ...(cron > 0 ? [`${cron} cron job${plural(cron, '', 's')} unhealthy`] : []),
-        ...(problems > 0 ? [`${problems} problem${plural(problems, '', 's')} stuck over a day`] : []),
+        ...(problems > 0 ? [`${problems} problem${plural(problems, '', 's')} stuck over a day or unread`] : []),
       ];
       return [{ count: n, color: 'red', label: parts.join(', ') }];
     }
@@ -356,14 +352,9 @@ export function tabBadgeFor(href: string, counts: TodoCounts | null): NavBadge |
       return admin.brokenEmails > 0
         ? { count: admin.brokenEmails, color: 'red', label: `${admin.brokenEmails} ${plural(admin.brokenEmails, 'person', 'people')} with an undeliverable email` }
         : null;
-    // Membership Audit — mirrors the /membership-audit section badge: broken is
-    // red (board must assign a lead — blocking), the other two gray (household's own gaps).
+    // Membership Audit — mirrors the /membership-audit section badge: both gray (household's own gaps).
     case '/membership-audit/emergency-contacts':
       return gray(admin.householdsMissingContact, `${admin.householdsMissingContact} household${plural(admin.householdsMissingContact, '', 's')} missing an emergency contact`);
-    case '/membership-audit/broken':
-      return admin.brokenHouseholds > 0
-        ? { count: admin.brokenHouseholds, color: 'red', label: `${admin.brokenHouseholds} household${plural(admin.brokenHouseholds, '', 's')} without a lead` }
-        : null;
     case '/membership-audit/unclaimed':
       return gray(admin.unclaimedHouseholds, `${admin.unclaimedHouseholds} unclaimed account household${plural(admin.unclaimedHouseholds, '', 's')}`);
     case '/finance-ops/payments':

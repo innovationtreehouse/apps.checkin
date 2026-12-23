@@ -43,7 +43,7 @@ describe('Attendance API Integration Tests', () => {
         testHouseholdId = household.id;
 
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-attendance-test@example.com', name: 'Admin Test', isSysadmin: true, household: { create: { name: "Test HH" } } }
+            data: { email: 'admin-attendance-test@example.com', name: 'Admin Test', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         testAdminId = admin.id;
         testAdminHouseholdId = admin.householdId;
@@ -52,7 +52,7 @@ describe('Attendance API Integration Tests', () => {
             data: { 
                 email: 'participant-attendance-test@example.com', 
                 name: 'Participant Test',
-                householdId: testHouseholdId 
+                isHouseholdLead: true, householdId: testHouseholdId
             }
         });
         testParticipantId = participant.id;

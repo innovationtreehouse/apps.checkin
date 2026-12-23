@@ -76,7 +76,8 @@ const ALL_LITERALS = [...new Set<string>([...PP_LITERALS, ...OMP_LITERALS])];
 const LIFECYCLE_FLAGS = [
     'inventoryHeldAt',
     'paymentPlanDeniedAt',
-    'isPaymentPlanRequested', // ProgramParticipant
+    'isPaymentPlanRequested',
+    'feeHelpRequest', // ProgramParticipant
     'contractSignedAt',
     'bgConsentAt',
     'bgClearedAt',
@@ -123,7 +124,7 @@ const ALLOWLIST: Record<string, string> = {
 
     // ── multi-status read / query filters (not on a StateSet.where) ──
     'lib/nav/todoCounts.ts':
-        'Dashboard counts: status+flag probes — {PENDING,isPaymentPlanRequested,inventoryHeldAt,paymentPlanDeniedAt} and {PENDING_PAYMENT,isPaymentPlanRequested}; the incomplete-applications count excludes {INTAKE,PENDING_RENEWAL,BLOCKED}.',
+        'Dashboard counts: a status+flag probe — {PENDING_PAYMENT,isPaymentPlanRequested}; the incomplete-applications count excludes {INTAKE,PENDING_RENEWAL,BLOCKED}.',
     'lib/finance/matchAudit.ts':
         'Audit read queries: activation sweep (ACTIVE/PENDING_BG_CLEARANCE + ACTIVE participants) and the claim lookup excluding ARCHIVED/BLOCKED — report-only.',
 };

@@ -21,6 +21,7 @@ import { expectAuditRow, auditJson } from '@/test-helpers/expectAuditRow';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -56,8 +57,7 @@ describe('DELETE /api/membership-ops/bg-attestations/[id]', () => {
         extraPersonIds = [];
         extraHouseholdIds = [];
 
-        const hh = await prisma.household.create({ data: { name: `HH ${TAG}` } });
-        householdId = hh.id;
+        householdId = await householdWithLead(fixtureClient, { name: `HH ${TAG}` });
         reviewerId = (await fixtureClient.person.create({ data: { name: `Reviewer ${TAG}`, householdId } })).id;
         boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, isBoardMember: true, householdId } })).id;
         // Requested for a household of its own, so neither the reviewer nor the Board shares it.
@@ -78,7 +78,7 @@ describe('DELETE /api/membership-ops/bg-attestations/[id]', () => {
         // A case here runs a real merge, which archives it. PersonMerge.toId is
         // RESTRICT, so the archive row goes before its survivor.
         await prisma.personMerge.deleteMany({ where: { OR: [{ toId: { in: personIds } }, { fromId: { in: personIds } }] } });
-        await prisma.person.deleteMany({ where: { id: { in: personIds } } });
+        await prisma.person.deleteMany({ where: { householdId: { in: [householdId, ...extraHouseholdIds] } } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: [householdId, ...extraHouseholdIds] } });
         await prisma.household.deleteMany({ where: { id: { in: [householdId, ...extraHouseholdIds] } } });
     });
@@ -124,7 +124,7 @@ describe('DELETE /api/membership-ops/bg-attestations/[id]', () => {
     it('unblocks a merge the bgAttestation collision check refused', async () => {
         const otherReviewerId = (await fixtureClient.person.create({ data: { name: `Other Reviewer ${TAG}`, householdId } })).id;
         const actorHh = (await prisma.household.create({ data: { name: `Actor HH ${TAG}` } })).id;
-        const actorId = (await fixtureClient.person.create({ data: { name: `Merge Actor ${TAG}`, isBoardMember: true, householdId: actorHh } })).id;
+        const actorId = (await fixtureClient.person.create({ data: { name: `Merge Actor ${TAG}`, isBoardMember: true, isHouseholdLead: true, householdId: actorHh } })).id;
         extraPersonIds.push(otherReviewerId, actorId);
         extraHouseholdIds.push(actorHh);
 

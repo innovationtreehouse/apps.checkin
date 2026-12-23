@@ -66,7 +66,7 @@ describe('GET /api/membership-ops/households — awaitingPayment + dates', () =>
         });
 
         adminId = (await fixtureClient.person.create({
-            data: { email: `admin-${TAG}@example.com`, name: 'Admin', isSysadmin: true, household: { create: { name: `Admin HH ${TAG}` } } },
+            data: { email: `admin-${TAG}@example.com`, name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: `Admin HH ${TAG}` } } },
         })).id;
 
         // Button-hidden case: only a PENDING_RENEWAL renewal (member hasn't started).
@@ -223,7 +223,7 @@ describe('GET /api/membership-ops/households — settledForComingYear', () => {
         });
 
         adminId = (await fixtureClient.person.create({
-            data: { email: `admin-${TAG4}@example.com`, name: 'Admin', isSysadmin: true, household: { create: { name: `Admin HH ${TAG4}` } } },
+            data: { email: `admin-${TAG4}@example.com`, name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: `Admin HH ${TAG4}` } } },
         })).id;
 
         const now = new Date();

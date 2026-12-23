@@ -130,3 +130,15 @@ describe('POST /api/webhooks/shopify/reversals — dispute status', () => {
         expect(raise).toHaveBeenCalledWith('555', 'CHARGEBACK', [], null);
     });
 });
+
+describe('POST /api/webhooks/shopify/reversals — deliveries that name no reversal', () => {
+    it.each([
+        ['a topic it does not handle', 'orders/updated', { id: 777, order_id: 555 }],
+        ['a refund with no order id', 'refunds/create', { id: 9001 }],
+    ])('acknowledges %s and raises nothing', async (_label, topic, payload) => {
+        const res = await POST(req(topic, payload));
+        expect(res.status).toBe(200);
+        expect(raise).not.toHaveBeenCalled();
+        expect(nudgeProgramStock).not.toHaveBeenCalled();
+    });
+});

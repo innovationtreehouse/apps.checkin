@@ -2,9 +2,13 @@
 
 import { Button, Group, Switch, TextInput } from '@mantine/core';
 
-export function VisitsToolbar({ searchTerm, setSearchTerm, closedOut, setClosedOut, showRemoved, setShowRemoved, onAdd }: {
+export function VisitsToolbar({ searchTerm, setSearchTerm, from, setFrom, to, setTo, closedOut, setClosedOut, showRemoved, setShowRemoved, onAdd }: {
   searchTerm: string;
   setSearchTerm: (value: string) => void;
+  from: string;
+  setFrom: (day: string) => void;
+  to: string;
+  setTo: (day: string) => void;
   closedOut: boolean;
   setClosedOut: (closedOut: boolean) => void;
   showRemoved: boolean;
@@ -12,13 +16,17 @@ export function VisitsToolbar({ searchTerm, setSearchTerm, closedOut, setClosedO
   onAdd: () => void;
 }) {
   return (
-    <Group justify="space-between">
+    <Group justify="space-between" align="flex-end">
       <TextInput
         placeholder="Filter by name, email, event, or ID..."
+        aria-label="Search visits"
+        maxLength={200}
         style={{ flex: 1, minWidth: 200 }}
         value={searchTerm}
         onChange={(e) => setSearchTerm(e.currentTarget.value)}
       />
+      <TextInput type="date" label="From" value={from} onChange={(e) => setFrom(e.currentTarget.value)} />
+      <TextInput type="date" label="To" value={to} onChange={(e) => setTo(e.currentTarget.value)} />
       <Switch
         label="Closed out by a close"
         checked={closedOut}

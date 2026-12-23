@@ -22,7 +22,7 @@ const approveSchema = z
     usageBehavior: z.string().optional(),
   })
   .strict();
-const rejectSchema = z.object({ rejectionReason: z.string().min(1) });
+const rejectSchema = z.object({ rejectionReason: z.string().trim().min(1) });
 const mapSchema = z.object({ realGtin13: z.string().min(1) });
 
 export const list: CatalogRouteHandler = async ({ req }) => {
@@ -38,7 +38,7 @@ export const approve: CatalogRouteHandler = async ({ req, params }) => {
   const id = parseId(params.id);
   const overrides = await parseBody(req, approveSchema);
   const principal = await getPrincipal();
-  const result = await mapServiceErrors(() => approveProvisionalProposal(id, principal.id, overrides));
+  const result = await mapServiceErrors(() => approveProvisionalProposal(id, principal.id, overrides, principal.name ?? undefined));
   return { Item: await catalogRepo().findItemByGtin13WithIncludes(result.realGtin13) };
 };
 

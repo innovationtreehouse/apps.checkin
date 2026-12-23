@@ -95,6 +95,33 @@ failure `DISCOUNT_UNAUTHORIZED` and do not activate the enrollment. Shopify cust
 segments would gate the discount at checkout instead, but only for a checkout attached to
 a signed-in Shopify customer, which would add a second sign-in for every member.
 
+### A $0 member price
+
+When the member price is exactly $0 (a blank price is not $0) and the full price is above
+zero, a claim is `ACTIVE` at once, with no checkout, if the household gets the member price:
+the same test the discount code uses, `getsMemberPrice` (`lib/programs/memberPrice.ts`).
+Everyone else pays the full price through the store. Every other enrollment check still
+applies. A family confirming a reserved place is judged the same way.
+
+No store sale takes the seat, so on a capped program the claim takes it off sale itself
+(`-1`) and stamps `seatTakenWithoutSaleAt`, exactly as a comp does; removal returns it
+(`+1`). The place records `enrollmentBasis: COMP`, so the match audit reads it as a place
+with no payment rather than a missing one.
+
+A hand-made comp records `COMP` too, so the claim also sets `claimedAtZeroPrice`. A lead of
+the household may end a place with that mark, by either exit, because nothing was paid; the
+mark decides, not the program's price today. Every other active place on a priced program is
+the Board's to end, and the program's leader gains nothing. Paying for a place, enrolling it
+by hand, approving a request on it and re-enrolling it at a price all clear the mark. The
+program page offers "Give up this place" to an adult lead of the household only.
+
+In a program free for everyone, a lead may end any household member's active place that was
+never paid for or approved (`NEVER_PAID_FREE_PLACE`), a comp included. A place paid for or
+approved before the Board zeroed the price stays the Board's to end.
+
+An unpaid claim made while the place still needed a checkout stays unpaid. The family
+finishes it through the store with a discount code for the whole price.
+
 ### Two store items
 
 A paid program has a public item (`shopifyVariantId`), whose stock is counted, and a
@@ -114,6 +141,34 @@ to a program's full price is sent to both store items (`syncProgramPrice`,
 `lib/shopify/stock.ts`). A member price is not sent, because members pay the full-price
 item through a discount code.
 
+A paid members-only program created with only a member price saves that amount as its
+full price too (`fullPriceToSave`, `lib/programCheckout.ts`), so the store has a price to
+sell at and no discount code is needed. Sync to Shopify does the same for one that has none.
+
+### Changing a price
+
+The Board or a sysadmin can change a program's prices while nobody holds a place in it.
+Any place that isn't withdrawn locks them: unpaid, active, comped, on a payment plan or
+reserved (`judgePriceEdit` and `heldPlacesLock`, `lib/programs/priceEdit.ts`). The save
+counts places under the Program row lock that a claim also takes, and a claim re-reads the
+prices under it, so a claim and a price change can't both succeed. On a members-only
+program a new member price moves the full price with it.
+
+Opening a paid members-only program to everyone needs a full price in the same save, and
+held places don't stop that. Each held place then keeps the full price it was claimed
+under (`ProgramParticipant.claimedFullPriceCents`): an unpaid one's checkout gets a discount
+code down to that price even when the household's membership doesn't cover the program.
+Places at different prices are paid for in separate checkouts. A code is a fixed amount off,
+so one minted before the full price rose leaves the family paying the rise, and one minted
+after it, used on a checkout opened at the old price, takes off too much. Either payment
+seats them and is flagged to the Board with what they paid and what they owe
+(`claimedPriceMismatch`, `lib/programs/activateEnrollment.ts`).
+
+A program that becomes free drops both variants and sets both products to draft. The daily
+sale sweep retries a product Shopify didn't confirm. The product ids stay, so pricing the
+program again and running Sync to Shopify finds the same products, sends the new price and
+leaves the public one hidden until someone re-lists it by hand.
+
 ### Legacy two-variant shape (removed)
 
 An earlier design gave each program two variants with separate inventory pools kept in
@@ -128,7 +183,13 @@ A scholarship / payment-plan request takes a seat out of Shopify's pool the mome
 requested, not when it's approved. The invariant: **every application-time `-1` is
 returned `+1` exactly once**, by whichever of three release paths fires first, or is
 **consumed permanently** by approval. `ProgramParticipant.inventoryHeldAt` is the ledger's
-state: non-null means a hold is outstanding.
+state: non-null means a hold is outstanding. `ProgramParticipant.feeHelpRequest` is where
+the ask itself stands: `NONE`, `OPEN` (waiting for finance) or `DENIED`.
+
+Two `CHECK` constraints keep the pair meaningful: an ask exists only on a `PENDING` place
+(`participant_fee_help_only_pending`), and a hold only on a `PENDING` place with an ask
+(`participant_hold_needs_fee_help`). Postgres checks them per statement, so a write that
+ends a place's `PENDING` status clears the ask and the hold in the same update.
 
 ```
                           ┌──────────────┐
@@ -142,7 +203,7 @@ state: non-null means a hold is outstanding.
                           ┌──────────────┐
                           │  HELD +      │  a new request is refused (409);
                           │  DENIED      │  the family follows up with finance
-                          │ (paymentPlanDeniedAt set)
+                          │ (feeHelpRequest DENIED)
                           └──────┬───────┘
                                  │
               ┌──────────────────┴───────┐
@@ -159,22 +220,22 @@ Stamps `inventoryHeldAt = now()`, guarded so the `-1` only fires the moment
 `inventoryHeldAt` transitions **null → set**; a re-POST on a row already holding writes
 nothing. A denied request cannot be sent again: the route answers 409 and names the
 `financeContactEmail` setting (or the Board, when it is unset) as where to follow up, and
-the request-flag write itself refuses a row with `paymentPlanDeniedAt` set. On a genuine
+the write itself matches no row whose `feeHelpRequest` is `DENIED`. On a genuine
 transition (fresh hold) this emails the Scholarship Review Team and sends the applicant
 household an acknowledgement — see §5.
 
 ### Denial (`POST /api/finance-ops/payment-plans/refuse`)
 
 Performs **no Shopify operation**. The seat stays held exactly as the application left it
-— `isPaymentPlanRequested` clears and `paymentPlanDeniedAt` stamps, but `inventoryHeldAt`
-is untouched. The applicant may still pay normally; a board member did not "give away"
+— `feeHelpRequest` becomes `DENIED`, but `inventoryHeldAt` is untouched. The applicant may still pay normally; a board member did not "give away"
 their held seat by saying no to a payment plan. (This supersedes an earlier design where
 denial fired a `+1` — that let the seat resell out from under a denied-but-not-withdrawn
 applicant, silently drifting DB capacity and Shopify's count apart.) Sends no automatic
 email — see §5.
 
-A request whose hold failed has no seat to keep, so denying it stamps nothing: the flag
-clears, the row is an ordinary unpaid claim with its non-payment notices, and the denial is kept in the audit log.
+A request whose hold failed is denied the same way, and the family can't ask again. It has
+no seat to keep, so the place (`PENDING_DENIED`) is otherwise an ordinary unpaid claim: it
+gets the non-payment notices and can still be paid.
 
 ### Approval (`POST /api/finance-ops/payment-plans`)
 
@@ -195,18 +256,22 @@ release a held seat the same way:
   atomicity boundary — a given row can be deleted at most once, so a second delete hits
   Prisma P2025 and is treated as an idempotent no-op by every caller.
 - `withdrawParticipant` records someone who took part and left: it keeps the row as
-  `WITHDRAWN` with `endedAt` set. The status flip (`status ≠ WITHDRAWN → WITHDRAWN`) is
-  the atomicity boundary; a second compare-and-set then clears `inventoryHeldAt`, and the
-  `+1` fires only when that clear matched. Once the row is `WITHDRAWN`, no `PENDING`-gated
-  hold guard can match it, so the hold cannot change between the two steps.
+  `WITHDRAWN` with `endedAt` set. It locks the row, reads whether it holds a seat, and
+  writes the status, the ask and the cleared hold in one update; the `+1` fires only when
+  that update matched a row that held one. The lock keeps a concurrent request from
+  taking a hold between the read and the write.
 
 Re-enrolling a withdrawn person reactivates the same row (the key is one row per person
 per program) and clears the last stint's order, plan request, denial, approval snapshot
 and seat stamp.
 
+The seats an order has spent are its `ProgramOrderSeat` rows, one per person it seated in
+the program. Each is written in the transaction that seats the person and stays through
+exits and re-enrollment, so an order never seats the same person twice.
+
 **Withdrawing a comped place.** Both exits return the seat (`+1`) when the deleted
 row is `ACTIVE` with `seatTakenWithoutSaleAt` set. That stamp records a `-1` actually taken
-without a sale: a confirmed admin comp whose decrement succeeded, or approval of a request
+without a sale: a confirmed admin comp whose decrement succeeded, a $0 member place, or approval of a request
 whose hold was held (a request whose hold failed is approved without one). A paid place, a
 place enrolled while the program was free, and a comp or approval from before the stamp
 existed return nothing; the board restocks those by hand if it wants to.
@@ -306,14 +371,16 @@ no one is emailed one by one instead.
 **4. Membership deny — parity closed, still silent.** The membership side now has both approve and deny (`POST /api/finance-ops/membership-payment-plans/refuse`). Denial clears `isPaymentPlanRequested` back to `false`; the process stays `PENDING_PAYMENT` and the household returns to normal pay-to-activate (membership holds no seat, so denial state is the cleared flag plus the audit row). Like every other request decision it sends **no automatic email** — the Scholarship Review Team communicates the denial manually.
 
 **5. The pending-participants cron never removes anyone — reviewer decision (core customer
-service, not a job for a computer).** Day-1/3/6 household warnings send to leads ∪
-participant, ungated (previously `[EMAIL DISPATCH]` log stubs while the kick really fired —
+service, not a job for a computer).** Each run sends a household the latest of its day-1/3/6
+warnings that is due and not yet sent, so a late or skipped run delays a warning instead of
+dropping it, and never sends two at once. Warnings go to leads ∪ participant, ungated (previously `[EMAIL DISPATCH]` log stubs while the kick really fired —
 now real sends). Day-7+ rows are classified `overdue`, not deleted; removal is a manual
 board action via `DELETE /api/programs/[id]/participants` (§3(a)), which routes through
 `deleteAndReleaseHold` or `withdrawParticipant` for the hold-ledger release. Any accompanying communication is
 manual too (§5.2) — no automatic "you've been removed" email. The cron also sends **one
 leadership digest per run** (to the Board list, subject `Non-payment digest: <a>
-approaching deadline, <b> overdue`) whenever there's ≥1 day-3 ("approaching deadline") or
+approaching deadline, <b> overdue`) whenever there's ≥1 row that passed day 3 since the last
+completed run ("approaching deadline") or
 day-7+ ("overdue") row, listing each by person/program/day-count so the board can decide to
 remove or reach out. Nothing sends when both lists are empty.
 

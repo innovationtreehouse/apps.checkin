@@ -15,7 +15,7 @@ export function HouseholdsTable({ filtered, ...rowActions }: HouseholdRowActions
             <Table.Th>Treehouse Member?</Table.Th>
             <Table.Th>Treehouse Member since</Table.Th>
             <Table.Th>Valid until</Table.Th>
-            <Table.Th>BG valid until</Table.Th>
+            <Table.Th>BG check lapse date</Table.Th>
             <Table.Th>Actions</Table.Th>
           </Table.Tr>
         </Table.Thead>

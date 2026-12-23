@@ -22,7 +22,6 @@ type MineRow = { id: number; name: string; participant: { id: number; name: stri
 type Roster = { id: number; rsvps: { personId: number; status: string }[] };
 
 describe("flow: RSVP to a program session", () => {
-    // First hit of each route compiles it under `next dev`, so the test outlasts the 20 s default.
     it("a household lead answers for an enrolled youth and the lead's roster follows", async () => {
         const lead = await loginAs("program.lead@example.com");
         const family = await loginAs("program.family@example.com");
@@ -95,5 +94,5 @@ describe("flow: RSVP to a program session", () => {
 
         // The refused answers left no rows behind.
         expect(await roster()).toEqual([expect.objectContaining({ personId: youthId, status: "NOT_ATTENDING" })]);
-    }, 60_000);
+    });
 });

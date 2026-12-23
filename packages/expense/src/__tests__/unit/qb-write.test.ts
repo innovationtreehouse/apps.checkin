@@ -1,13 +1,13 @@
 /** The QuickBooks entry composed from gateway-stripped rows — no database. */
 import { describe, it, expect } from "vitest";
-import { composeWrite } from "../../qb-write";
+import { composeWrite, paymentTypeOf } from "../../qb-write";
 
-const POSTING = { paymentType: "CreditCard" as const, paymentAccountId: "41" };
+const POSTING = { paymentType: "CreditCard" as const, paymentAccountId: "41", tipAccountId: null, feeAccountId: null };
 
 /** A two-line card charge as the gateway passes it. */
 function bag(expense: Record<string, unknown> = {}) {
   return {
-    Expense: { id: "e1", receiptDate: "2026-09-10", needsReimbursement: false, vendorName: "Acme", ...expense },
+    Expense: { id: "e1", receiptDate: "2026-09-10", needsReimbursement: false, vendorName: "Acme", tipCents: 0, feeCents: 0, ...expense },
     ExpenseLineItem: [
       { id: 1, description: "Plywood", resolvedQbAccount: "60", totalPriceCents: 700, allocatedTaxCents: 50, allocatedShippingCents: 20, allocatedDiscountCents: 10 },
       { id: 2, description: "Screws", resolvedQbAccount: "61", totalPriceCents: 300, allocatedTaxCents: null, allocatedShippingCents: null, allocatedDiscountCents: null },
@@ -35,7 +35,47 @@ describe("composeWrite", () => {
         },
       },
       lineAccounts: new Map([[1, "60"], [2, "61"]]),
+      tipAccountId: null, feeAccountId: null,
     });
+  });
+
+  it("posts a tip as its own line on the books map's tip account, in the Class of the line that books the most", () => {
+    const built = composeWrite(bag({ tipCents: 250 }), { ...POSTING, tipAccountId: "88" });
+    expect(built).toMatchObject({ write: { fields: { lines: [
+      { amountCents: 760, accountId: "60" },
+      { amountCents: 300, accountId: "61" },
+      { amountCents: 250, accountId: "88", classId: "97", description: "Tip" },
+    ] } } });
+    expect(built).toMatchObject({ lineAccounts: new Map([[1, "60"], [2, "61"]]), tipAccountId: "88" });
+  });
+
+  it("a tip with no tips account on the books map waits on finance", () => {
+    expect(composeWrite(bag({ tipCents: 250 }), POSTING)).toEqual({ unpostable: "the expense has a tip and the books map has no tips account" });
+  });
+
+  it("a tip the gateway stripped fails the post", () => {
+    const { tipCents: _stripped, ...expense } = bag().Expense;
+    expect(composeWrite({ ...bag(), Expense: expense }, POSTING)).toEqual({ error: "the expense's tip did not pass the outbound gateway" });
+  });
+
+  it("posts a fee as its own line on the books map's fees account, after the tip, in the Class of the line that books the most", () => {
+    const built = composeWrite(bag({ tipCents: 250, feeCents: 125 }), { ...POSTING, tipAccountId: "88", feeAccountId: "89" });
+    expect(built).toMatchObject({ write: { fields: { lines: [
+      { amountCents: 760, accountId: "60" },
+      { amountCents: 300, accountId: "61" },
+      { amountCents: 250, accountId: "88", classId: "97", description: "Tip" },
+      { amountCents: 125, accountId: "89", classId: "97", description: "Fee" },
+    ] } } });
+    expect(built).toMatchObject({ tipAccountId: "88", feeAccountId: "89" });
+  });
+
+  it("a fee with no fees account on the books map waits on finance", () => {
+    expect(composeWrite(bag({ feeCents: 125 }), POSTING)).toEqual({ unpostable: "the expense has a fee and the books map has no fees account" });
+  });
+
+  it("a fee the gateway stripped fails the post", () => {
+    const { feeCents: _stripped, ...expense } = bag().Expense;
+    expect(composeWrite({ ...bag(), Expense: expense }, POSTING)).toEqual({ error: "the expense's fee did not pass the outbound gateway" });
   });
 
   it("a reimbursement is a Bill to the reimbursee's Vendor", () => {
@@ -78,5 +118,11 @@ describe("composeWrite", () => {
   it("a field the write does not read never reaches it", () => {
     const built = composeWrite(bag({ reimbursementFor: "Pat Example" }), POSTING);
     expect(JSON.stringify("write" in built ? built.write : built)).not.toContain("Pat Example");
+  });
+});
+
+describe("how the payment account pays", () => {
+  it.each([["Credit Card", "CreditCard"], ["Bank", "Cash"], ["Accounts Payable", null], [undefined, null]])("an account of type %s pays by %s", (accountType, paymentType) => {
+    expect(paymentTypeOf(accountType)).toBe(paymentType);
   });
 });
