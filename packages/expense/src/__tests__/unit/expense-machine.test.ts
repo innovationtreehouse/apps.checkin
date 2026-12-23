@@ -52,6 +52,10 @@ describe("expense machine — legal vs illegal moves", () => {
     }
   });
 
+  it("lets finance settle only an expense that could not be prepared", () => {
+    expect(expenseMachine.events.settleByFinance).toMatchObject({ from: ["qb_error"], to: "qb_complete" });
+  });
+
   it("never leaves a final state", () => {
     for (const state of FINAL_STATES) {
       expect(Object.values(expenseMachine.events).some((spec) => spec.from.some((s) => s === state))).toBe(false);

@@ -570,12 +570,13 @@ export async function sweepExpenseQbStrays(orgId: string, posting: ExpensePostin
           logWarn("qb_sweep_unknown_key", { orgId, entity, qbTxnId: entry.Id });
           continue;
         }
-        const detail = `QuickBooks ${entity} ${entry.Id} carries this expense's key but is not linked to it; void it or link it`;
         const raised = await db.$transaction(async (tx) => {
           const current = await lockedExpense(tx, orgId, expenseId);
           if (current.qbMatchState === POSTING) return false;
           if (current.qbTxnEntity === entity && current.qbTxnId === entry.Id) return false;
-          return raiseStray(tx, expenseId, `${entity}:${entry.Id}`, detail);
+          // A skipped expense takes no link, and finance may have skipped it because this entry is its booking.
+          const answer = current.qbMatchState === "SKIPPED" ? "void it, or leave it if it is the real entry" : "void it or link it";
+          return raiseStray(tx, expenseId, `${entity}:${entry.Id}`, `QuickBooks ${entity} ${entry.Id} carries this expense's key but is not linked to it; ${answer}`);
         });
         if (raised) flagged++;
       }

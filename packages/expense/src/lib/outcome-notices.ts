@@ -45,13 +45,14 @@ export function owesOutcome(state: string): boolean {
 
 /**
  * Records the outcome's email as owed, inside the transition's transaction; a replay records
- * nothing more. A card charge's or a backfill's completion is recorded as owing nothing.
+ * nothing more. A card charge's or a backfill's completion is recorded as owing nothing, as is
+ * one finance settled as not to be booked (`notToBook`).
  */
-export async function oweOutcomeNotice(tx: Tx, expenseId: string, state: string): Promise<void> {
+export async function oweOutcomeNotice(tx: Tx, expenseId: string, state: string, notToBook = false): Promise<void> {
   const outcome = OUTCOME_OF[state];
   if (!outcome) return;
   const expense = await tx.expense.findUniqueOrThrow({ where: { id: expenseId }, select: { orgId: true, needsReimbursement: true, backfill: true } });
-  const owesNothing = outcome === "reimbursement_complete" && (!expense.needsReimbursement || expense.backfill);
+  const owesNothing = outcome === "reimbursement_complete" && (!expense.needsReimbursement || expense.backfill || notToBook);
   await tx.expenseOutcomeNotice.createMany({
     data: [{ orgId: expense.orgId, expenseId, event: outcome, doneAt: owesNothing ? new Date() : null }],
     skipDuplicates: true,
