@@ -1077,6 +1077,17 @@ describe('resetSigning', () => {
         }));
     });
 
+    it('a refused recall of a request that is still live fails the reset and keeps the request', async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue(open);
+        const refused = new Error('Zoho recallRequest failed (HTTP 400, Zoho code 4003)');
+        zohoSign.recallRequest.mockRejectedValue(refused);
+        zohoSign.getRequestStatus.mockResolvedValue('in_progress');
+
+        await expect(resetSigning(20, 9, 'x')).rejects.toBe(refused);
+
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
     it('clears a claim whose create never finished, without calling Zoho', async () => {
         prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...open, zohoEnvelopeId: null, zohoActionId: null });
         prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
