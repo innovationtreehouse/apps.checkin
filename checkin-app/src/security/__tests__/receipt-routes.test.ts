@@ -367,7 +367,7 @@ describe('the confirmation that signs a reimbursement', () => {
     it('admits any signed-in person, and shows the Board everyone\'s and anyone else their own', () => {
         for (const e of CONFIRMATION_ROUTES) {
             expect(getRoute(e)?.authorize).toBe('authenticated');
-            expect(getRoute(e)?.orderedView).toEqual([['isBoardMember', ['everyones:internal']], ['authenticated', ['their_own:internal']]]);
+            expect(getRoute(e)?.orderedView).toEqual([['isBoardMember', ['everyones:internal', 'their_own:personal']], ['authenticated', ['their_own:personal', 'their_own:internal']]]);
         }
     });
 
