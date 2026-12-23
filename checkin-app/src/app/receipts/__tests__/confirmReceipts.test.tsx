@@ -1,11 +1,13 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import ConfirmReceiptsPage from "@checkin/receipt/pages/confirm";
+import ConfirmReceiptsPage from "../confirm/page";
 
 let mockConfirmations: unknown[] = [];
 let mockReimbursed: unknown[] = [];
 const mockSend = jest.fn<Promise<boolean>, unknown[]>();
 
+// An adult with no membership and no role.
+jest.mock("next-auth/react", () => ({ useSession: () => ({ data: { user: { id: 2, ageBand: "adult" } } }) }));
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
   useLoad: (path: string) => ({ data: path === "/reimbursements" ? mockReimbursed : mockConfirmations, error: null, reload: jest.fn() }),
@@ -35,7 +37,7 @@ beforeEach(() => {
   mockSend.mockResolvedValue(true);
 });
 
-const wrap = (canOpenReceipts = true) => render(<MantineProvider><ConfirmReceiptsPage canOpenReceipts={canOpenReceipts} /></MantineProvider>);
+const wrap = () => render(<MantineProvider><ConfirmReceiptsPage /></MantineProvider>);
 
 describe("Receipts to confirm", () => {
   it("says so when nothing waits", () => {
@@ -88,11 +90,11 @@ describe("Reimbursements others uploaded for you", () => {
     expect(within(rowOf("Glue Depot")).getByText("Rejected: Duplicate of a card charge")).toBeInTheDocument();
   });
 
-  it.each([[true, "/receipts/g"], [false, null]])("links the row to its receipt only for someone the receipt page admits: %s", (canOpen, href) => {
+  it("links the row to its receipt for someone with no membership and no role", () => {
     mockConfirmations = [];
     mockReimbursed = [reimbursed()];
-    wrap(canOpen);
-    expect(within(rowOf("Glue Depot")).queryByRole("link", { name: "2026-10-02" })?.getAttribute("href") ?? null).toBe(href);
+    wrap();
+    expect(within(rowOf("Glue Depot")).getByRole("link", { name: "2026-10-02" })).toHaveAttribute("href", "/receipts/g");
   });
 
   it("says when nobody else has uploaded a reimbursement for the caller", () => {

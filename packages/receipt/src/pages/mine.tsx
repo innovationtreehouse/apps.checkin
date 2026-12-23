@@ -22,7 +22,7 @@ export default function MyReceiptsPage() {
       {mine.error && <Alert color="red" mb="md">{mine.error}</Alert>}
       {mine.data && <ReceiptTable rows={mine.data} paid flagMine />}
       <Title order={4} mt="xl" mb="md">Receipts others uploaded that pay you back</Title>
-      <ReimbursedList linked />
+      <ReimbursedList />
     </>
   );
 }

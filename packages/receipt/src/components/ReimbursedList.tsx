@@ -31,8 +31,8 @@ function paid(r: ReimbursedRow): string {
   return r.reimbursement.statusUnavailable ? "Payment status unavailable" : "Not yet paid";
 }
 
-/** Reimbursements someone else uploaded for the caller, read only: where each stands, and what finance and the approvers did with it. `linked` opens each receipt's page from its row. */
-export default function ReimbursedList({ linked }: { linked: boolean }) {
+/** Reimbursements someone else uploaded for the caller, read only: where each stands, and what finance and the approvers did with it. Each row opens its receipt. */
+export default function ReimbursedList() {
   const rows = useLoad<ReimbursedRow[]>("/reimbursements");
   if (rows.error) return <Alert color="red">{rows.error}</Alert>;
   if (!rows.data) return null;
@@ -55,7 +55,7 @@ export default function ReimbursedList({ linked }: { linked: boolean }) {
             return (
               <Table.Tr key={r.id}>
                 <Table.Td>
-                  {linked ? <Anchor component={Link} href={`/receipts/${r.id}`}>{r.receiptDate ?? "No date"}</Anchor> : (r.receiptDate ?? "—")}
+                  <Anchor component={Link} href={`/receipts/${r.id}`}>{r.receiptDate ?? "No date"}</Anchor>
                 </Table.Td>
                 <Table.Td>{r.retailer ?? "—"}</Table.Td>
                 <Table.Td>{formatCents(r.receiptTotalCents)}</Table.Td>
