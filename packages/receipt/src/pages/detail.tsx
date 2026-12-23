@@ -15,6 +15,7 @@ import { formatCents } from "@checkin/money";
 import { draftBalance, draftMath, draftProblem, EMPTY_DRAFT, hasTypedDetails, isDirty, planSave, type Draft, type ServerLine } from "../components/receiptDraft";
 import { returnQueue, reviewDetailHref, reviewHref } from "../components/reviewQueue";
 import { useReceipts } from "../components/useReceipts";
+import { RECEIPT_CONFIRM_NAV } from "../nav";
 import { day, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import type { DuplicateGroup } from "../lib/duplicateGroup";
 import { missingDetails } from "../lib/missingDetails";
@@ -144,9 +145,10 @@ const TERMINAL = new Set(["receipt_finalized", "discarded", "rejected"]);
 /**
  * /receipts/[id] — one receipt: its file, details and lines, and the actions its state allows the
  * caller. Opened from the host's finance queue at `queueBase` (`?queue=` present), a decision
- * returns to that queue.
+ * returns to that queue. A caller who can't submit receipts is here as the person reimbursed: My
+ * receipts and the reading switch refuse them, so the page links back to To confirm and skips the switch.
  */
-export default function ReceiptDetailPage({ queueBase }: { queueBase?: string }) {
+export default function ReceiptDetailPage({ queueBase, canSubmit = true }: { queueBase?: string; canSubmit?: boolean }) {
   const { formatDateTime } = useOrgTimeFormat();
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -159,7 +161,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   const receipt = { ...read, data: read.data?.ReceiptView ?? null };
   const stuckNotice = read.data?.ReceiptOutcomeNoticeView ?? null;
   const audit = useLoad<AuditRow[]>(isFinance || isBoard ? `/${id}/audit-logs` : null);
-  const ocrOff = useLoad<{ ocrEnabled: boolean }>("/settings/ocr").data?.ocrEnabled === false;
+  const ocrOff = useLoad<{ ocrEnabled: boolean }>(canSubmit ? "/settings/ocr" : null).data?.ocrEnabled === false;
   const open = receipt.data != null && !TERMINAL.has(receipt.data.state);
   const held = receipt.data?.state === "duplicate_flagged";
   const group = useLoad<DuplicateGroup>((isFinance || isBoard) && open ? `/${id}/duplicate-group` : null);
@@ -221,7 +223,9 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
 
   const back = fromReview
     ? { href: reviewHref(queueBase, returnQueue(queueParam, r.state)), label: "Finance review" }
-    : { href: "/receipts", label: "My receipts" };
+    : canSubmit
+      ? { href: "/receipts", label: "My receipts" }
+      : { href: RECEIPT_CONFIRM_NAV.href, label: RECEIPT_CONFIRM_NAV.name };
 
   const reasons = r.financialReviewReasons;
   const dateFlagged = reasons.includes("old_date") || reasons.includes("future_date");
