@@ -67,6 +67,18 @@ it("locks the attestation's process row (FOR UPDATE) before deleting it", async 
         .toBeLessThan(tx.backgroundCheckAttestation.delete.mock.invocationCallOrder[0]);
 });
 
+it.each([
+    ["a background-check reviewer", { isBackgroundCheckReviewer: true }],
+    ["a sysadmin who is not on the Board", { isSysadmin: true }],
+])("refuses %s, and removes nothing", async (_who, role) => {
+    mockSession.mockResolvedValue({ user: { id: 99, isBoardMember: false, ...role } });
+
+    const res = await DELETE(req({ reason: "dup identity" }), ctx);
+
+    expect(res.status).toBe(403);
+    expect(tx.backgroundCheckAttestation.delete).not.toHaveBeenCalled();
+});
+
 it("maps a concurrent double-delete's P2025 to 404, and writes no audit row", async () => {
     tx.backgroundCheckAttestation.delete.mockRejectedValue({ code: "P2025" });
 
