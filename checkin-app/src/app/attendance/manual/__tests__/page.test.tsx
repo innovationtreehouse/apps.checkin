@@ -5,6 +5,8 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn(), hide: jest.fn() } }));
 import { notifications } from "@mantine/notifications";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
+import { pinTimezone } from "@/test-helpers/tz";
+import { TimezoneProvider } from "@/components/TimezoneProvider";
 import ManualAttendance from "../page";
 
 beforeEach(() => {
@@ -84,5 +86,34 @@ describe("ManualAttendance", () => {
         expect(await screen.findByText("Couldn't load your household")).toBeInTheDocument();
         expect(screen.getByText("Household not found")).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Record Time Entry" })).toBeInTheDocument();
+    });
+});
+
+describe("ManualAttendance in a browser outside the organization's zone", () => {
+    pinTimezone("Asia/Tokyo");
+
+    it("judges \"in the future\" and saves by the organization's clock", async () => {
+        setSession({ id: 1 });
+        const fetchMock = mockFetchJson({ "/api/attendance/manual": { ok: true } });
+        // 12:00 noon in New York, already 2:00 AM the next day in Tokyo.
+        const now = jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-01-15T17:00:00.000Z"));
+        try {
+            renderWithProviders(<TimezoneProvider value="America/New_York"><ManualAttendance /></TimezoneProvider>);
+            const submit = screen.getByRole("button", { name: "Record Time Entry" });
+
+            fireEvent.change(screen.getByLabelText(/Arrival Time/), { target: { value: "2026-01-15T13:00" } });
+            fireEvent.change(screen.getByLabelText(/Departure Time/), { target: { value: "2026-01-15T14:00" } });
+            fireEvent.click(submit);
+            expect(await screen.findByText("Arrival time cannot be in the future.")).toBeInTheDocument();
+
+            fireEvent.change(screen.getByLabelText(/Arrival Time/), { target: { value: "2026-01-15T10:00" } });
+            fireEvent.change(screen.getByLabelText(/Departure Time/), { target: { value: "2026-01-15T11:00" } });
+            fireEvent.click(submit);
+            await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/attendance/manual", expect.objectContaining({
+                body: JSON.stringify({ arrivedAt: "2026-01-15T15:00:00.000Z", departedAt: "2026-01-15T16:00:00.000Z" }),
+            })));
+        } finally {
+            now.mockRestore();
+        }
     });
 });

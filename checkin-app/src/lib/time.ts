@@ -76,27 +76,40 @@ export function formatVisitRange(
 }
 
 /**
- * Format a date as a value for an <input type="datetime-local"> (yyyy-MM-ddTHH:mm).
- *
- * NOTE: datetime-local is inherently local, so this uses the BROWSER's timezone. It deliberately does
- * NOT use APP_TIMEZONE; switching to that would change the displayed value.
+ * An instant as the value of an <input type="datetime-local"> (yyyy-MM-ddTHH:mm), read in
+ * `timeZone`. The input itself has no zone, so the caller names it: the organization's.
+ * Returns '' for empty/invalid input.
  */
-export function toDatetimeLocal(date: Date | string | number | null | undefined): string {
+export function toDatetimeLocal(date: DateInput, timeZone: string): string {
     if (!date) return '';
     const d = new Date(date);
     if (Number.isNaN(d.getTime())) return '';
-    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    }).formatToParts(d);
+    const p = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+    return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
 
 /**
- * Parse an <input type="datetime-local"> value into a UTC ISO string. Inverse of toDatetimeLocal.
+ * Parse an <input type="datetime-local"> value typed in `timeZone` into a UTC ISO string.
+ * Resolves as browsers do for their own zone: a time that occurs twice when clocks go back is
+ * the first one, and a time skipped when they go forward moves forward by the gap.
  * Returns '' for empty/invalid input.
  */
-export function fromDatetimeLocal(value: string | null | undefined): string {
-    if (!value) return '';
-    const d = new Date(value);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toISOString();
+export function fromDatetimeLocal(value: string | null | undefined, timeZone: string): string {
+    if (!value || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return '';
+    const wall = Date.parse(`${value}Z`);
+    if (Number.isNaN(wall)) return '';
+    /** The instant `value` names under the offset in force `days` from it. */
+    const underOffset = (days: number) => {
+        const near = Math.floor(wall / 60_000) * 60_000 + days * 86_400_000;
+        return wall - (Date.parse(`${toDatetimeLocal(near, timeZone)}Z`) - near);
+    };
+    const before = underOffset(-1);
+    const after = underOffset(1);
+    const names = (instant: number) => toDatetimeLocal(instant, timeZone) === value.slice(0, 16);
+    return new Date(!names(before) && names(after) ? after : before).toISOString();
 }
 
 /**

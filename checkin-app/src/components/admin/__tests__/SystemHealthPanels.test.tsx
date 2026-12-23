@@ -478,7 +478,7 @@ describe("ProblemsBox", () => {
     });
     renderWithProviders(<ProblemsBox />);
 
-    fireEvent.click((await screen.findAllByRole("button", { name: "Dismiss" }))[2]);
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Dismiss note" }), { target: { value: "Re-sent by hand" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm dismiss" }));
 
@@ -507,6 +507,35 @@ describe("ProblemsBox", () => {
 
     await act(async () => {});
     expect(dismissBodies(fetchFn)).toEqual([{ library: "receipt", step: "flow", id: "r9", note: "Known legacy row" }]);
+  });
+
+  it.each([
+    ["income", "QuickBooks posting", "/income/reconciliation", "/income/reconciliation"],
+    ["income", "QuickBooks posting over cap", "/income/reconciliation", "/income/reconciliation"],
+    ["expense", "QuickBooks posting", "/expense/expenses/x1", "/expense/expenses/x1"],
+    ["expense", "QuickBooks processing", "/expense/expenses/x1", "/expense/expenses/x1"],
+    ["gifts", "QuickBooks posting", "/donations/in-kind/manual/1", "/donations/in-kind"],
+    ["workflow mapping", "apply", "/inventory/receiving/x1", "/inventory/receiving/x1"],
+  ])("offers Retry and the page that settles it, not Dismiss, for %s %s", async (library, step, href, settleAt) => {
+    setSession({ id: 1, isBoardMember: true });
+    const item = { library, id: "x1", step, href, failedAt: "2026-11-03T12:00:00.000Z", ...(step === "apply" ? { settledOnPage: true } : {}) };
+    mockFetchJson({ "/api/system-status/config-health": { problems: { items: [item], unread: [], notices: [] }, cronJobs: [] } });
+    renderWithProviders(<ProblemsBox />);
+
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "x1" })).toHaveAttribute("href", href);
+    expect(screen.getByRole("link", { name: "Settle it on its page" })).toHaveAttribute("href", settleAt);
+  });
+
+  it("keeps Dismiss for a receipt still applying", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const item = { library: "workflow mapping", id: "x1", step: "apply", href: "/inventory/receiving/x1", failedAt: "2026-11-03T12:00:00.000Z" };
+    mockFetchJson({ "/api/system-status/config-health": { problems: { items: [item], unread: [], notices: [] }, cronJobs: [] } });
+    renderWithProviders(<ProblemsBox />);
+
+    expect(await screen.findByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Settle it on its page" })).not.toBeInTheDocument();
   });
 
   it("shows Dismiss only where the viewer may retry", async () => {

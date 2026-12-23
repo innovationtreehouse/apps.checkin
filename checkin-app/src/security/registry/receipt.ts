@@ -44,8 +44,11 @@ defineRoute({ endpoint: 'GET /api/receipts/reimbursee-options', authorize: 'rece
 // membership or role; a Board member reads and confirms one whose reimbursee has
 // no account. Any signed-in person is admitted because the reimbursee can be
 // anyone named; the library refuses everyone but the reimbursee and that Board
-// member, and confirming grants nothing else.
-const CONFIRMATION_VIEW: readonly OrderedViewEntry[] = [['isBoardMember', ['everyones:internal']], ['authenticated', ['their_own:internal']]];
+// member, and confirming grants nothing else. `their_own:personal` shows the
+// signer the reason on their own note in lieu of a receipt. The Board entry holds
+// it too, because a Board member who is the person reimbursed matches that entry
+// first; it shows no Board member anyone else's reason here.
+const CONFIRMATION_VIEW: readonly OrderedViewEntry[] = [['isBoardMember', ['everyones:internal', 'their_own:personal']], ['authenticated', ['their_own:personal', 'their_own:internal']]];
 defineRoute({ endpoint: 'GET /api/receipts/confirmations', authorize: 'authenticated', envelope: null, returns: ['ReceiptConfirmationView', 'ReceiptConfirmationLineView'], orderedView: CONFIRMATION_VIEW, financeView: { records: [{ key: 'ReceiptConfirmationView', id: 'id', model: 'Receipt' }] } });
 defineRoute({ endpoint: 'POST /api/receipts/[id]/confirmation', authorize: 'authenticated', envelope: null, returns: ['ReceiptConfirmationView', 'ReceiptConfirmationLineView'], orderedView: CONFIRMATION_VIEW });
 
@@ -57,9 +60,12 @@ defineRoute({ endpoint: 'GET /api/receipts/reimbursements', authorize: 'authenti
 
 // Shared: a submitter on their own receipt, or FINANCE on any.
 defineRoute({ endpoint: 'GET /api/receipts/needs-attention', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_VIEW, financeView: { records: [{ key: 'ReceiptView', id: 'id', model: 'Receipt' }] } });
-defineRoute({ endpoint: 'GET /api/receipts/[id]', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView', 'ReceiptLineView', 'ReceiptDuplicateNotice', 'ReceiptOutcomeNoticeView'], orderedView: SHARED_READ_VIEW, financeView: { records: [{ key: 'ReceiptView', id: 'id', model: 'Receipt' }] } });
+// The person a receipt names as reimbursee opens it, its file and its rotation
+// whatever their membership or role (`receipt-viewer`), in the submitter view, so
+// no names. Every other action on a receipt keeps its own gate.
+defineRoute({ endpoint: 'GET /api/receipts/[id]', authorize: 'receipt-viewer', envelope: null, returns: ['ReceiptView', 'ReceiptLineView', 'ReceiptDuplicateNotice', 'ReceiptOutcomeNoticeView'], orderedView: SHARED_READ_VIEW, financeView: { records: [{ key: 'ReceiptView', id: 'id', model: 'Receipt' }] } });
 // Anyone who may view the receipt's file turns its image; a display setting, not an edit.
-defineRoute({ endpoint: 'PUT /api/receipts/[id]/rotation', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_READ_VIEW });
+defineRoute({ endpoint: 'PUT /api/receipts/[id]/rotation', authorize: 'receipt-viewer', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_READ_VIEW });
 defineRoute({ endpoint: 'PATCH /api/receipts/[id]', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptView'], orderedView: SHARED_VIEW });
 defineRoute({ endpoint: 'POST /api/receipts/[id]/line-items', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptLineView'], orderedView: SHARED_VIEW });
 defineRoute({ endpoint: 'PATCH /api/receipts/[id]/line-items/[lineItemId]', authorize: 'receipt-submitter', envelope: null, returns: ['ReceiptLineView'], orderedView: SHARED_VIEW });
@@ -171,7 +177,7 @@ defineRoute({
 // inline without one, text only as an attachment, nosniff on all.
 defineFileRoute({
     endpoint: 'GET /api/receipts/[id]/file',
-    authorize: 'receipt-submitter',
+    authorize: 'receipt-viewer',
     orderedView: [['isFinance', ['everyones:pii']], ['isBoardMember', ['everyones:pii']], ['authenticated', ['their_own:pii']]],
     file: { model: 'Receipt', field: 'fileBlob' },
 });

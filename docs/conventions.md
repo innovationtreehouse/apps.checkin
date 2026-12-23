@@ -181,8 +181,8 @@ are already gone.
   its local fields flips on the person's own birthday.
 
 - **A moment is displayed in the zone the organisation configured**, never one
-  compiled in. The exception is a native local-time input, which is local to
-  whoever is typing in it by definition.
+  compiled in and never the browser's. A `datetime-local` input is no exception:
+  it carries no zone, so `useOrgTime()` fills it and reads it in that zone.
   — *Principle: this codebase is not this organisation*
 
 - **A day is never taken from a moment.** Keeping the date part of "now" answers

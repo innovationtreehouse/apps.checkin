@@ -8,12 +8,14 @@ import { PageContainer } from "@/components/ui/PageContainer";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { departureError } from "@/lib/visitTimes";
+import { useOrgTime } from "@/components/TimezoneProvider";
 import { AttendanceTabs } from "../AttendanceTabs";
 
 import { PageLoader } from "@/components/ui/PageLoader";
 type HouseholdMember = { id: number; name: string | null; email: string };
 
 export default function ManualAttendance() {
+  const { fromDatetimeLocal } = useOrgTime();
   const { ready, loading: authLoading, user } = useRequireRole([]);
   const [arrivedAt, setArrived] = useState("");
   const [departedAt, setDeparted] = useState("");
@@ -28,16 +30,15 @@ export default function ManualAttendance() {
   const household = useLoad<{ household?: { householdMembers?: HouseholdMember[] } | null }>(ready && isLead ? "/api/household" : null);
   const members = household.data?.household?.householdMembers ?? [];
 
-  const validateTimes = () => {
+  const validateTimes = (arrival: string, departure: string) => {
     const now = Date.now();
     const fe: { arrivedAt?: string; departedAt?: string } = {};
-    const arr = new Date(arrivedAt);
     if (!arrivedAt) fe.arrivedAt = "Arrival time is required";
-    else if (isNaN(arr.getTime())) fe.arrivedAt = "Invalid arrival time";
-    else if (arr.getTime() > now + 5 * 60 * 1000) fe.arrivedAt = "Arrival time cannot be in the future.";
+    else if (!arrival) fe.arrivedAt = "Invalid arrival time";
+    else if (Date.parse(arrival) > now + 5 * 60 * 1000) fe.arrivedAt = "Arrival time cannot be in the future.";
     if (!departedAt) fe.departedAt = "Departure time is required";
-    else if (isNaN(Date.parse(departedAt))) fe.departedAt = "Invalid departure time";
-    else fe.departedAt = departureError(arrivedAt, departedAt);
+    else if (!departure) fe.departedAt = "Invalid departure time";
+    else fe.departedAt = departureError(arrival, departure);
     return fe;
   };
 
@@ -45,7 +46,9 @@ export default function ManualAttendance() {
     e.preventDefault();
     setFieldErrors({});
 
-    const fe = validateTimes();
+    const arrival = fromDatetimeLocal(arrivedAt);
+    const departure = fromDatetimeLocal(departedAt);
+    const fe = validateTimes(arrival, departure);
     if (fe.arrivedAt || fe.departedAt) {
       setFieldErrors(fe);
       return;
@@ -56,11 +59,9 @@ export default function ManualAttendance() {
     try {
       await api("/api/attendance/manual", {
         method: "POST",
-        // datetime-local gives a naive "YYYY-MM-DDTHH:mm" (no offset). Send a real
-        // instant so the server doesn't reparse it in ITS timezone (UTC in prod).
         body: JSON.stringify({
-          arrivedAt: new Date(arrivedAt).toISOString(),
-          departedAt: new Date(departedAt).toISOString(),
+          arrivedAt: arrival,
+          departedAt: departure,
           // Omitted = self. The server re-checks household scope regardless.
           ...(personId ? { personId: Number(personId) } : {}),
         }),

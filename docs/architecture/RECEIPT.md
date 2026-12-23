@@ -531,8 +531,10 @@ A captured email whose stored copy expires before it is processed stays listed, 
 answers 409 with the expiry message. It is never dropped silently: it leaves the list when it
 is processed or when a person dismisses it.
 
-Every stuck item on the Problems list, in any library, can be dismissed by whoever may retry it
-(`mayRetry`: the Board any step, a sysadmin any step outside the Board-only ones).
+A stuck item on the Problems list, in any library, can be dismissed by whoever may retry it
+(`mayRetry`: the Board any step, a sysadmin any step outside the Board-only ones), unless a person
+settles it on its own page (`settledOnPage`: the QuickBooks steps, and an apply in `apply_failed`).
+Such an item has no Dismiss, a dismissal sent anyway answers 409, and no earlier dismissal hides it.
 `POST /api/system-status/problems/dismiss` records the dismissal in the app's
 `ProblemDismissal` table against the item's `failedAt`, and the list leaves out an item
 dismissed at its current `failedAt`. An item that succeeds and later fails again carries a new

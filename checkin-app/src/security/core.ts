@@ -182,6 +182,10 @@ export type Authorize =
     // ACTIVE, or a Treehouse Volunteer (role holder or staff account) whatever
     // their age or membership. No background check.
     | 'receipt-submitter'
+    // Reading or turning receipt params.id: a 'receipt-submitter', or the person
+    // that receipt names as reimbursee, whatever their membership or role, read
+    // from the receipt database.
+    | 'receipt-viewer'
     // Catalog write admission: INVENTORY_MANAGER only.
     | 'inventory-manager'
     // FINANCE only. No sysadmin auto-admit: Finance Ops excludes
@@ -443,6 +447,7 @@ function authorizeNeeds(authorize: Authorize): Partial<CtxNeeds> {
         case 'self':
         case 'catalog-viewer':
         case 'receipt-submitter':
+        case 'receipt-viewer':
         case 'inventory-manager':
         case 'finance':
         case 'finance-or-board':
