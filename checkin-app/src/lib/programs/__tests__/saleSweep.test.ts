@@ -13,6 +13,7 @@ jest.mock('@/lib/prisma', () => ({
 jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn() }));
 jest.mock('@/lib/programs/storeClosed', () => ({ isProgramStoreClosed: jest.fn().mockResolvedValue(false) }));
 jest.mock('@/lib/shopify/stock', () => ({ setProgramProductOffSale: jest.fn() }));
+jest.mock('@/lib/shopify/products', () => ({ ensurePlaceNotice: jest.fn().mockResolvedValue(0) }));
 jest.mock('@/lib/shopify/client', () => ({ reportShopifyFailure: jest.fn() }));
 jest.mock('@/lib/emailRecipients', () => ({ emailList: jest.fn() }));
 
