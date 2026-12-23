@@ -1,6 +1,5 @@
 import type { DbClient } from "@/lib/db-client";
-import { closeRefusal } from "@/lib/membership/archive";
-import { openProcess } from "@/lib/membership/lifecycle";
+import { closeRefusal, openProcess } from "@/lib/membership/lifecycle";
 
 /** A merge subject's household, as far as its membership applications go. */
 export type ApplicationSubject = {
@@ -24,7 +23,7 @@ export async function applicationMergeBlock(db: DbClient, keepHouseholdId: numbe
         select: { id: true, status: true, paidAt: true },
     });
     if (!application) return null;
-    const wayOn = closeRefusal(application)
+    const wayOn = closeRefusal(application.status, !!application.paidAt)
         ? "As it stands it can't be closed. Swap which record is kept, then merge."
         : "Close it on the Applications page first, or swap which record is kept, then merge.";
     return `Cannot merge: the merged-away record is the last member of a household whose membership application #${application.id} is still open. The merge would leave that application with nobody in it. ${wayOn}`;
