@@ -1,3 +1,5 @@
+import { parseDateOnly } from "@/lib/time";
+
 export type VisitTimeResult = { ok: true; value: Date } | { ok: false; error: string };
 
 /**
@@ -12,8 +14,8 @@ export function parseVisitTime(
   field: "arrival" | "departure",
   now: Date,
 ): VisitTimeResult {
-  const d = new Date(input);
-  if (isNaN(d.getTime())) {
+  const d = parseDateOnly(input);
+  if (!d || isNaN(d.getTime())) {
     return { ok: false, error: `Invalid ${field} time` };
   }
   if (d.getTime() > now.getTime()) {

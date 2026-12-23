@@ -3,6 +3,7 @@ import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
 import { handler, badRequest, notFound, unauthorized, ApiResponseError } from "@/security/handler";
 import { appendPresenceEvent, classifyPresenceEvent, PresenceClass } from "@/lib/presence/events";
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
+import { parseDateOnly } from "@/lib/time";
 import { withinMaxDuration } from "@/lib/visitTimes";
 import { lockFacility } from "@/lib/facilityLock";
 import { resolveMergedPerson } from "@/lib/person/mergeChain";
@@ -63,7 +64,7 @@ export const POST = handler<{ id: string }>(
             return {};
         }
 
-        const parsedDeparted = typeof body.departedAt === 'string' ? new Date(body.departedAt) : null;
+        const parsedDeparted = typeof body.departedAt === 'string' ? parseDateOnly(body.departedAt) : null;
         if (!parsedDeparted || isNaN(parsedDeparted.getTime())) {
             throw badRequest("A departure time is required, as an ISO date string.");
         }
