@@ -2,9 +2,9 @@
  * Non-Prisma response models the expense library ships through handler()
  * (the catalogSyntheticClassifications.ts pattern).
  *
- * Counts, the injected bucket list, per-line sign-off status, the capital-seed
- * result and QuickBooks match candidates are not Prisma models, and handler()'s
- * stripper drops any bag key that isn't a known model. Who is reimbursed is `pii`
+ * Counts, the injected bucket list, per-line sign-off status and QuickBooks
+ * match candidates are not Prisma models, and handler()'s stripper drops any
+ * bag key that isn't a known model. Who is reimbursed is `pii`
  * wherever it appears: a candidate's `vendorRef` (on a Bill the vendor is the
  * reimbursee), a QuickBooks Vendor's name, and the reimbursee's id and name.
  * Stored error text (a queue reason's detail, a failed intake's reason) is
@@ -58,17 +58,6 @@ export const classifications = {
     seat: "internal",
     primary: "internal",
     noteRequired: "internal",
-  },
-  // POST /api/capital-assets/seed outcome.
-  ExpenseCapitalSeedResult: {
-    created: "internal",
-    skipped: "internal",
-    errors: "internal",
-  },
-  ExpenseCapitalSeedRow: {
-    assetNumber: "internal",
-    status: "internal",
-    error: "internal",
   },
   // A QuickBooks Purchase or Bill offered to finance as a match for a line.
   ExpenseQbCandidateView: {
@@ -153,9 +142,6 @@ export const classifications = {
 export const relations = {
   ExpenseLineSignoffStatus: {
     actions: { model: "ExpenseLineActionView", isList: true },
-  },
-  ExpenseCapitalSeedResult: {
-    results: { model: "ExpenseCapitalSeedRow", isList: true },
   },
 } as const;
 
