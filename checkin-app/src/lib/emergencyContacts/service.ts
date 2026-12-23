@@ -4,7 +4,7 @@ import { identityKeys, sameIdentity, identityMatchReason, cleanEmail, normalizeN
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { type DbClient, withTx } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
+import { rosterChanged } from "@/lib/rosterChanged";
 import { openProcess } from "@/lib/membership/lifecycle";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { householdHasValidContact, isValidContact, VALID_CONTACT_WHERE } from "./valid";
@@ -147,7 +147,7 @@ export async function createContact(client: Db, householdId: number, input: Cont
         return created;
     });
     // The privileged attendance roster carries contacts.
-    invalidateAttendanceCache();
+    rosterChanged();
     return result;
 }
 
@@ -177,7 +177,7 @@ export async function updateContact(client: Db, householdId: number, contactId: 
         return updated;
     });
     // The privileged attendance roster carries contacts.
-    invalidateAttendanceCache();
+    rosterChanged();
     return result;
 }
 
@@ -201,7 +201,7 @@ export async function deleteContact(db: Db, householdId: number, contactId: numb
         }
         await tx.emergencyContact.delete({ where: { id: contactId } });
     });
-    invalidateAttendanceCache();
+    rosterChanged();
 }
 
 /**
@@ -231,7 +231,7 @@ export async function upsertPrimaryContact(client: Db, householdId: number, fiel
         return writeOver(db, householdId, primary, fields);
     });
     // The privileged attendance roster carries contacts.
-    invalidateAttendanceCache();
+    rosterChanged();
     return result;
 }
 
@@ -263,7 +263,7 @@ export async function saveBoardContact(
         return { before, saved: await writeOver(db, householdId, before, { name, phone, email }) };
     });
     // The privileged attendance roster carries contacts.
-    invalidateAttendanceCache();
+    rosterChanged();
     return result;
 }
 
@@ -366,7 +366,7 @@ export async function reconcileHouseholdConflicts(db: Db, householdId: number): 
     }
     // Inside a caller's transaction this runs pre-commit; those callers
     // invalidate again after commit.
-    invalidateAttendanceCache();
+    rosterChanged();
     return freshlyFlagged;
 }
 

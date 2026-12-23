@@ -6,7 +6,7 @@ import { logBackendError } from "@/lib/logger";
 import { HouseholdLeadLimitError, HouseholdLeadYouthError, householdLeadsWhere } from "@/lib/household/leads";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { type EmergencyContactWarning, reconcileAndWarn } from "@/lib/emergencyContacts/service";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
+import { rosterChanged } from "@/lib/rosterChanged";
 import { acceptedAgeToCome, AGE_REQUIRED_REFUSAL, InvalidDobError, normalizeAdultDob } from "@/lib/person/adultDob";
 import { nameWrite } from "@/lib/person/name";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
@@ -220,7 +220,7 @@ export const POST = withAuth({ roles: ['isSysadmin', 'isBoardMember'] }, async (
             });
         }
 
-        invalidateAttendanceCache();
+        rosterChanged();
 
         return NextResponse.json({ success: true, participant: newParticipant, warning });
     } catch (error: unknown) {

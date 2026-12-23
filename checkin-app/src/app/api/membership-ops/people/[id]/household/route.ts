@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { logBackendError, logger } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
+import { rosterChanged } from "@/lib/rosterChanged";
 import { addHouseholdLead, HouseholdLeadAgeUnknownError, HouseholdLeadEmailError, HouseholdLeadLimitError, HouseholdLeadMismatchError, HouseholdLeadYouthError, householdLeadsWhere, removeHouseholdLead } from "@/lib/household/leads";
 import type { DbClient } from "@/lib/db-client";
 import { findSelfGrantRefusal, recordSelfGrantRefusal, type SelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
@@ -199,7 +199,7 @@ export const POST = withAuth<{ params: Promise<{ id: string }> }>(
             };
         });
 
-        invalidateAttendanceCache();
+        rosterChanged();
 
         return NextResponse.json({
             success: true,

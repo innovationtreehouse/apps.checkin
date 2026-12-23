@@ -1,10 +1,8 @@
 {
-  "checkin-app/src/lib/emergencyContacts/service.ts > checkin-app/src/lib/getFullAttendance.ts": 1,
   "checkin-app/src/lib/emergencyContacts/service.ts > checkin-app/src/lib/membership/lifecycle.ts": 1,
   "checkin-app/src/lib/finance/reconcile/exceptions.ts > checkin-app/src/lib/membership/boardAlerts.ts": 1,
   "checkin-app/src/lib/household/leads.ts > checkin-app/src/lib/membership/householdStatus.ts": 1,
   "checkin-app/src/lib/household/leads.ts > checkin-app/src/lib/membership/personAgreementTriggers.ts": 1,
-  "checkin-app/src/lib/membership/intake.ts > checkin-app/src/lib/getFullAttendance.ts": 1,
   "checkin-app/src/lib/person/merge/execute.ts > checkin-app/src/types/auth.ts": 1,
   "checkin-app/src/lib/person/merge/plan.ts > checkin-app/src/types/auth.ts": 1,
   "checkin-app/src/lib/programs/activateEnrollment.ts > checkin-app/src/lib/finance/reconcile/program.ts": 1,

@@ -8,7 +8,7 @@ import { leadHousehold } from "@/lib/household/leads";
 import { apiError } from "@/lib/api-response";
 import { ArchivedHouseholdError } from "@/lib/household/archiveGuard";
 import { personActor, recordAudit } from "@/lib/auditActor";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
+import { rosterChanged } from "@/lib/rosterChanged";
 import { handler, ApiResponseError, unauthorized } from "@/security/handler";
 
 export const GET = handler('GET /api/household/emergency-contacts', async ({ auth }) => {
@@ -45,7 +45,7 @@ export const POST = withAuth({}, async (req, auth) => {
             });
             return contact;
         });
-        invalidateAttendanceCache();
+        rosterChanged();
         return NextResponse.json({ contact: present(contact) }, { status: 201 });
     } catch (error) {
         if (error instanceof EmergencyContactError) return apiError(error.message, 400);
