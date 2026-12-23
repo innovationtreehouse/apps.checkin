@@ -1309,7 +1309,6 @@ describe('Program Participants API Integration Tests', () => {
                         status: 'PENDING',
                         feeHelpRequest: 'DENIED',
                         inventoryHeldAt: new Date(),
-                        paymentPlanDeniedAt: new Date(),
                     },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: commonId } }); // self-withdraw
@@ -1778,7 +1777,7 @@ describe('Program Participants API Integration Tests', () => {
             });
             try {
                 await fixtureClient.programParticipant.create({
-                    data: { programId: shopifyProgram.id, personId: commonId, status: 'PENDING', feeHelpRequest: 'DENIED', inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date() },
+                    data: { programId: shopifyProgram.id, personId: commonId, status: 'PENDING', feeHelpRequest: 'DENIED', inventoryHeldAt: new Date() },
                 });
                 (getServerSession as jest.Mock).mockResolvedValue({ user: { id: leadId } });
 

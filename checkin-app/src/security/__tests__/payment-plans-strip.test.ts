@@ -50,7 +50,7 @@ const row = {
     programId: 1,
     participantId: 2,
     status: 'PENDING',
-    isPaymentPlanRequested: true,
+    feeHelpRequest: 'OPEN',
     person: {
         id: 2, name: 'Member Name', email: 'member@x.test', dateOfBirth: '2000-01-01',
         household: {

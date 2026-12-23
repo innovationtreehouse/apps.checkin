@@ -95,12 +95,12 @@ describe('an order seat activates one person', () => {
         const b = await pendingChild();
         await fixtureClient.programParticipant.updateMany({
             where: { programId, personId: { in: [a, b] } },
-            data: { isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() },
+            data: { feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() },
         });
         // The daily check judged one order paying for both while both were pending; then the Board approves a.
         await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId, personId: a } },
-            data: { status: 'ACTIVE', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', inventoryHeldAt: null, seatTakenWithoutSaleAt: new Date() },
+            data: { status: 'ACTIVE', feeHelpRequest: 'NONE', inventoryHeldAt: null, seatTakenWithoutSaleAt: new Date() },
         });
 
         const res = await activateProgramEnrollment({ programId, personIds: [a, b], shopifyOrderId: oid, lines: [{ ...LINES[0], quantity: 2, currentQuantity: 2 }] });

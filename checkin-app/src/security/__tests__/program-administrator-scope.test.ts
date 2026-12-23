@@ -240,7 +240,7 @@ describe('the administrator roster view on GET /api/programs/[id]', () => {
             status: 'PENDING',
             pendingSince: '2026-11-01',
             reservedById: 1,
-            isPaymentPlanRequested: true,
+            feeHelpRequest: 'OPEN',
             shopifyOrderId: 'x',
         };
         expect(stripValue('ProgramParticipant', place, tokens, administrator)).toEqual({

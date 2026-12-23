@@ -39,7 +39,7 @@ export type _Governed = Expect<
         Governed,
         {
             OrgMembership: "status";
-            ProgramParticipant: "status" | "inventoryHeldAt" | "isPaymentPlanRequested" | "paymentPlanDeniedAt" | "feeHelpRequest";
+            ProgramParticipant: "status" | "inventoryHeldAt" | "feeHelpRequest";
             Person: "householdId" | "household" | "lastBackgroundCheck";
             Household: "householdMembers";
         }
@@ -68,13 +68,11 @@ export type _AppEnrollmentColumnsRefused = Expect<
         [
             Assignable<{ where: { programId: 1 }; data: { status: "WITHDRAWN" } }, EnrollmentUpdate>,
             Assignable<{ where: { programId: 1 }; data: { inventoryHeldAt: Date } }, EnrollmentUpdate>,
-            Assignable<{ where: { programId: 1 }; data: { isPaymentPlanRequested: true } }, EnrollmentUpdate>,
-            Assignable<{ where: { programId: 1 }; data: { paymentPlanDeniedAt: Date } }, EnrollmentUpdate>,
             Assignable<{ where: { programId: 1 }; data: { feeHelpRequest: "DENIED" } }, EnrollmentUpdate>,
             Assignable<{ where: EnrollmentKey; data: { status: "ACTIVE" } }, Parameters<AppEnrollment["update"]>[0]>,
             Assignable<{ data: { programId: 1; personId: 2; status: "ACTIVE" } }, Parameters<AppEnrollment["create"]>[0]>,
         ],
-        [false, false, false, false, false, false, false]
+        [false, false, false, false, false]
     >
 >;
 export type _AppEnrollmentOtherColumnsAccepted = Expect<Equal<Assignable<{ where: { programId: 1 }; data: { endedAt: null } }, EnrollmentUpdate>, true>>;
