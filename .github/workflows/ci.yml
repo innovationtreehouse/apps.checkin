@@ -200,10 +200,10 @@ jobs:
           # from re-running the package's own vitest suite. Root package.json /
           # package-lock.json is included: a shared dep bump (vitest, prisma,
           # testcontainers) can break these suites without touching a workspace.
-          # Package lint reads the root eslint.config.mjs; its plugins resolve through
-          # package-lock.json, already listed. Every package and function
-          # tsconfig extends the root tsconfig.base.json.
-          if grep -qE '^(packages/|[^/]+-function/|package(-lock)?\.json$|eslint\.config\.mjs$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$|\.github/actions/ecr-public-login/|scripts/check-prisma-layer-versions\.mjs$|scripts/vitest-junit-reporter\.mjs$|layers/prisma-runtime/nodejs/package(-lock)?\.json$)' <<<"$changed"; then
+          # Package lint reads the root eslint.config.mjs, the time rule and its baseline; its
+          # plugins resolve through package-lock.json, already listed. Every package
+          # and function tsconfig extends the root tsconfig.base.json.
+          if grep -qE '^(packages/|[^/]+-function/|package(-lock)?\.json$|eslint\.config\.mjs$|scripts/eslint-plugin-time\.mjs$|scripts/time-baseline\.json$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$|\.github/actions/ecr-public-login/|scripts/check-prisma-layer-versions\.mjs$|scripts/vitest-junit-reporter\.mjs$|layers/prisma-runtime/nodejs/package(-lock)?\.json$)' <<<"$changed"; then
             echo "A package/function workspace (or this workflow) changed — running the Vitest tier."
             echo "packages=true" >> "$GITHUB_OUTPUT"
           else
@@ -313,6 +313,10 @@ jobs:
 
       # Lint, the classification diff check, type check and route coverage
       # read source only, so shard 1 alone runs them.
+      - name: Test the time lint rule
+        if: needs.changes.outputs.app == 'true' && matrix.shard == 1
+        run: node scripts/test-eslint-plugin-time.mjs
+
       - name: Lint
         if: needs.changes.outputs.app == 'true' && matrix.shard == 1
         run: npm run lint
