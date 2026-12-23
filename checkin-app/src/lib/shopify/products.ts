@@ -157,7 +157,7 @@ async function noticeOrgName(): Promise<string | null> {
     try {
         return normalizeDonorLetterOrgName(await organizationName());
     } catch (error) {
-        console.error("[SHOPIFY] No organization name for the place notice:", error);
+        console.error("[Shopify] No organization name for the place notice:", error);
         return null;
     }
 }

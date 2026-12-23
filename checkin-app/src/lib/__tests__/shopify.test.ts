@@ -15,17 +15,12 @@ jest.mock('../prisma', () => ({
     default: {
         boardSettings: {
             findUnique: async () => ({ sysadminEmailAddress: 'admin@test.com', donorLetterOrgName: mockNames.saved })
-        }
+        },
+        org: { findUnique: async () => mockNames.registered && { name: mockNames.registered } },
     }
 }));
 /** The organization's name on Settings → Email, and in the org registry. */
 const mockNames: { saved: string | null; registered: string | null } = { saved: 'Example Makerspace', registered: null };
-jest.mock('../components/host', () => ({
-    getOrg: async () => {
-        if (!mockNames.registered) throw new Error('Org registry is empty');
-        return { id: 'org-1', name: mockNames.registered };
-    },
-}));
 
 jest.mock('../logger', () => ({
     logIntegrationError: jest.fn().mockResolvedValue(undefined),
