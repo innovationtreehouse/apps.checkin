@@ -63,6 +63,7 @@ services:
       GOOGLE_CLIENT_ID: flow-test    # present-but-dummy; persona-mint doesn't use them
       GOOGLE_CLIENT_SECRET: flow-test
       CRON_SECRET: flow-test-cron    # throwaway; the e2e specs read it inside this container
+      NEXT_DEV_DISK_CACHE: "off"     # .next is discarded with the container, so nothing would read the cache
     volumes:
       - ..:/repo
       # An anonymous volume hides the host's checkin-app/.next from the container; `down -v` discards it.
