@@ -2,8 +2,7 @@
 
 import { useLoad } from '@/lib/api';
 
-type StoreSettings = { programStoreClosedAt?: string | null };
-type MembershipSettingsAnswer = { settings?: StoreSettings & { BoardSettings?: StoreSettings } };
+type MembershipSettingsAnswer = { settings?: { BoardSettings?: { programStoreClosedAt?: string | null } } };
 
 /**
  * Whether the Board has closed the store to program seats, for a viewer who may
@@ -11,5 +10,5 @@ type MembershipSettingsAnswer = { settings?: StoreSettings & { BoardSettings?: S
  */
 export function useProgramStoreClosed(enabled: boolean): boolean {
   const { data } = useLoad<MembershipSettingsAnswer>(enabled ? '/api/settings/membership' : null);
-  return !!(data?.settings?.BoardSettings ?? data?.settings)?.programStoreClosedAt;
+  return !!data?.settings?.BoardSettings?.programStoreClosedAt;
 }

@@ -175,11 +175,6 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
 
     try {
         const body = await req.json();
-        // A create page from an older build sends bare memberPrice/nonMemberPrice; reading
-        // neither would save a paid program as free, so ask that page to reload.
-        if ('memberPrice' in body || 'nonMemberPrice' in body) {
-            return apiError(STALE_PRICE_PAGE_MESSAGE, 400);
-        }
         const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, orgMemberPrice, nonOrgMemberPrice, maxParticipants } = body;
 
         const parsedName = parseProgramName(body.name ?? "");
