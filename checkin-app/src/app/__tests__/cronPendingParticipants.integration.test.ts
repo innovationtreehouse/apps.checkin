@@ -126,15 +126,15 @@ describe('Cron Pending-Participants API Integration Tests', () => {
                     { programId, personId: ids.day6, status: 'PENDING', pendingSince: daysAgo(now, 6) },
                     { programId, personId: ids.day7, status: 'PENDING', pendingSince: daysAgo(now, 7) },
                     // A genuine held request stamps inventoryHeldAt (that's what the apply-time -1 does).
-                    { programId, personId: ids.plan, status: 'PENDING', pendingSince: daysAgo(now, 8), isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: daysAgo(now, 8) },
+                    { programId, personId: ids.plan, status: 'PENDING', pendingSince: daysAgo(now, 8), feeHelpRequest: 'OPEN', inventoryHeldAt: daysAgo(now, 8) },
                     // PENDING_HOLD_FAILED: the apply-time -1 failed, so the request is open but no seat is held.
                     // The open request still excludes it from the sweep — it is the board's
                     // problem (Shopify reconciliation queue), NEVER the applicant's, so it must survive.
-                    { programId, personId: ids.holdFailed, status: 'PENDING', pendingSince: daysAgo(now, 9), isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: null },
+                    { programId, personId: ids.holdFailed, status: 'PENDING', pendingSince: daysAgo(now, 9), feeHelpRequest: 'OPEN', inventoryHeldAt: null },
                     { programId, personId: ids.deniedUnheld, status: 'PENDING', pendingSince: daysAgo(now, 6), feeHelpRequest: 'DENIED' },
                     // Denied 10 days after enrolling: pendingSince is way past the 7-day
                     // overdue tier, but a held, denied place is never swept.
-                    { programId, personId: ids.denied, status: 'PENDING', pendingSince: daysAgo(now, 10), isPaymentPlanRequested: false, feeHelpRequest: 'DENIED', paymentPlanDeniedAt: daysAgo(now, 0), inventoryHeldAt: daysAgo(now, 10) },
+                    { programId, personId: ids.denied, status: 'PENDING', pendingSince: daysAgo(now, 10), feeHelpRequest: 'DENIED', inventoryHeldAt: daysAgo(now, 10) },
                 ]
             });
         });

@@ -127,12 +127,8 @@ describe('TRANSITIONS (as data)', () => {
 
 // ---- the machine -------------------------------------------------------------
 
-/** Every row shape as the machine reads it: the two retired flags are always at their defaults. */
-const DB_ROWS = enumerateEnrollmentRows().map((r) => ({
-    ...dbShape(r),
-    isPaymentPlanRequested: false,
-    paymentPlanDeniedAt: null,
-}));
+/** Every row shape as the machine reads it. */
+const DB_ROWS = enumerateEnrollmentRows().map(dbShape);
 
 describe('ENROLLMENT', () => {
     test('each admitting filter takes exactly its event\'s from-states, and each removal its own', () => {
@@ -142,18 +138,6 @@ describe('ENROLLMENT', () => {
     test('every filter uses only the operators the in-memory check reads', () => {
         const filters = [...Object.values(ENROLLMENT.steps).map((s) => s.where), ...Object.values(ENROLLMENT.removals).map((r) => r.where)];
         for (const where of filters) for (const row of DB_ROWS) expect(() => matchesWhere(row, where)).not.toThrow();
-    });
-
-    test('no filter reads the flags feeHelpRequest replaces', () => {
-        const filters = [...Object.values(ENROLLMENT.steps), ...Object.values(ENROLLMENT.removals)].map((s) => JSON.stringify(s.where));
-        for (const where of filters) expect(where).not.toMatch(/isPaymentPlanRequested|paymentPlanDeniedAt/);
-    });
-
-    test('no step or creation writes the flags feeHelpRequest replaces', () => {
-        for (const { data } of [...Object.values(ENROLLMENT.steps), ...Object.values(ENROLLMENT.creates)]) {
-            expect(Object.keys(data(D))).not.toEqual(expect.arrayContaining(['isPaymentPlanRequested']));
-            expect(Object.keys(data(D))).not.toEqual(expect.arrayContaining(['paymentPlanDeniedAt']));
-        }
     });
 
     test('names the same state as classify for every row shape', () => {

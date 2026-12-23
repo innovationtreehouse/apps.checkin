@@ -7,13 +7,12 @@ legal states and its transition table:
   `feeHelpRequest`): a
   participant's place in a program, from no place through payment or a scholarship
   hold to active. Two `CHECK` constraints make every combination
-  outside its named states unstorable. The retired columns `isPaymentPlanRequested`
-  and `paymentPlanDeniedAt` are neither written nor part of the state. It is a step machine: each event is a sequence of
+  outside its named states unstorable. It is a step machine: each event is a sequence of
   compare-and-set steps, run in order by `applySteps` in
   `src/lib/lifecycle/machine.ts`, which locks the row first. A place is created by
   `createAs` and deleted by `remove`. The commands in
   `src/lib/programs/enrollmentCommands.ts` are the only callers. The sealed client
-  makes a write of any of these five columns, or a delete of a row, anywhere else a
+  makes a write of any of these three columns, or a delete of a row, anywhere else a
   compile error; raw SQL is left to the raw-SQL scan, as for household status.
 - **Membership process** (`OrgMembershipProcess.status`): one application or
   renewal, from intake through review and payment to active or archived.

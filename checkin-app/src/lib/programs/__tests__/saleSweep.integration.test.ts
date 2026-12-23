@@ -280,7 +280,7 @@ describe('program sale sweep', () => {
         const open = await mkProgram('open', { startAt: day('2099-01-01') });
         for (const p of [ended, open]) {
             await fixtureClient.programParticipant.create({
-                data: { programId: p.id, personId: kid.id, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() },
+                data: { programId: p.id, personId: kid.id, status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() },
             });
         }
 

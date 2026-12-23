@@ -76,9 +76,8 @@ const ALL_LITERALS = [...new Set<string>([...PP_LITERALS, ...OMP_LITERALS])];
 // transition regardless of which flag it pairs with.
 const LIFECYCLE_FLAGS = [
     'inventoryHeldAt',
-    'paymentPlanDeniedAt',
-    'isPaymentPlanRequested',
     'feeHelpRequest', // ProgramParticipant
+    'isPaymentPlanRequested',
     'contractSignedAt',
     'bgConsentAt',
     'bgClearedAt',

@@ -193,9 +193,7 @@ export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
     key: ['programId', 'personId'],
     entity: 'personId',
     secondary: 'programId',
-    // No step writes isPaymentPlanRequested or paymentPlanDeniedAt, and neither decides a state;
-    // listing them keeps a command from writing them beside a move.
-    columns: ['status', 'inventoryHeldAt', 'isPaymentPlanRequested', 'paymentPlanDeniedAt', 'feeHelpRequest'],
+    columns: ['status', 'inventoryHeldAt', 'feeHelpRequest'],
     statuses: ['PENDING', 'ACTIVE', 'WITHDRAWN', 'RESERVED'],
     states: [...PENDING_STATES, 'ACTIVE', 'WITHDRAWN', 'RESERVED'],
     classify: (row) => classify(toRow(row)),

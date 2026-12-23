@@ -57,7 +57,7 @@ describe('two enrollment moves on one row', () => {
             data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(TAG), enrollmentStatus: 'OPEN' },
         })).id;
         await fixtureClient.programParticipant.create({
-            data: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() },
+            data: { programId, personId, status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() },
         });
     });
 

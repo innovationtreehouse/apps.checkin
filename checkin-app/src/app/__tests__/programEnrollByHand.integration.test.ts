@@ -90,7 +90,7 @@ describe('enroll by hand', () => {
         await fixtureClient.programParticipant.create({
             data: {
                 programId, personId, status: 'PENDING', pendingSince: new Date(),
-                ...(held && { isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() }),
+                ...(held && { feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() }),
             },
         });
     }
