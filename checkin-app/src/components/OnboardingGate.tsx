@@ -8,7 +8,7 @@ import { api, useLoad } from '@/lib/api';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { isValidEmail } from '@/lib/emergencyContacts/identity';
 import { isValidPhone, PHONE_ERROR } from '@/lib/phone';
-import type { OwedAge } from '@/lib/authClaims';
+import type { OwedAge } from '@/lib/programAge';
 import EmergencyContactNotice from '@/components/ui/EmergencyContactNotice';
 import {
   Alert,

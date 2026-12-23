@@ -1,15 +1,9 @@
 import type { JWT } from "next-auth/jwt";
 import type { AgeToCome, OrgMembershipStatus, PersonRoleKind } from "@/generated/prisma/client";
 import { orgMembershipStatusBlocksLogin, personRecordIsActiveOrgMember } from "@/lib/orgMembership";
-import { ageBand } from "@/lib/programAge";
+import { ageBand, type PersonOwingAge } from "@/lib/programAge";
 import { ROLE_FLAGS, rolesToFlags, type RoleFlag } from "@/lib/roles";
 import { KEYHOLDER_VOID_STATUSES } from "@/lib/visit/filters";
-
-/** A household member with no age on file, and the age group staff recorded for them, if any. */
-type PersonOwingAge = { id: number; name: string; ageToCome: AgeToCome | null };
-
-/** An age a household lead must give before opening any page. */
-export type OwedAge = PersonOwingAge & { ageToCome: AgeToCome };
 
 /** The participant fields the JWT carries, plus the household membership the login gate reads. */
 export type ClaimSourceParticipant = {
