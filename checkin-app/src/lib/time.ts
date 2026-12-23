@@ -76,25 +76,29 @@ export function formatVisitRange(
 }
 
 /**
- * Format a date as a value for an <input type="datetime-local"> (yyyy-MM-ddTHH:mm).
- *
- * NOTE: datetime-local is inherently local, so this uses the BROWSER's timezone. It deliberately does
- * NOT use APP_TIMEZONE; switching to that would change the displayed value.
+ * An instant as the value of an <input type="datetime-local"> (yyyy-MM-ddTHH:mm), read in
+ * `timeZone`. The input itself has no zone, so the caller names it: the organization's.
+ * Returns '' for empty/invalid input.
  */
-export function toDatetimeLocal(date: Date | string | number | null | undefined): string {
+export function toDatetimeLocal(date: DateInput, timeZone: string): string {
     if (!date) return '';
     const d = new Date(date);
     if (Number.isNaN(d.getTime())) return '';
-    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    }).formatToParts(d);
+    const p = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+    return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
 
 /**
- * Parse an <input type="datetime-local"> value into a UTC ISO string. Inverse of toDatetimeLocal.
- * Returns '' for empty/invalid input.
+ * Parse an <input type="datetime-local"> value typed in `timeZone` into a UTC ISO string.
+ * Inverse of toDatetimeLocal, except in the hour that repeats when clocks go back, where one
+ * value names two instants and this picks one. Returns '' for empty/invalid input.
  */
-export function fromDatetimeLocal(value: string | null | undefined): string {
+export function fromDatetimeLocal(value: string | null | undefined, timeZone: string): string {
     if (!value) return '';
-    const d = new Date(value);
+    const d = fromZonedTime(value, timeZone);
     if (Number.isNaN(d.getTime())) return '';
     return d.toISOString();
 }

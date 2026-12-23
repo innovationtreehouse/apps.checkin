@@ -9,6 +9,8 @@ import {
     formatDateTime,
     formatTime,
     formatVisitRange,
+    fromDatetimeLocal,
+    toDatetimeLocal,
     type DateInput,
 } from '@/lib/time';
 
@@ -40,7 +42,7 @@ export function useDisplayTimezone(): string {
 type ZoneFreeOptions = Omit<Intl.DateTimeFormatOptions, 'timeZone'>;
 
 /**
- * The instant formatters bound to this tree's configured zone — the client-side seam
+ * The instant formatters and `datetime-local` converters bound to this tree's configured zone — the client-side seam
  * for `lib/time`, whose raw formatters take the zone explicitly. Safe to call from
  * render bodies, memos and callbacks, since it returns plain functions.
  *
@@ -59,6 +61,10 @@ export function useOrgTime() {
                 formatDateTime(date, { ...options, timeZone }),
             formatVisitRange: (arrived: DateInput, departed?: DateInput) =>
                 formatVisitRange(arrived, departed, timeZone),
+            /** An instant as a `datetime-local` input's value, in this tree's zone. */
+            toDatetimeLocal: (date: DateInput) => toDatetimeLocal(date, timeZone),
+            /** The UTC ISO instant a `datetime-local` value names in this tree's zone; '' when empty or invalid. */
+            fromDatetimeLocal: (value: string | null | undefined) => fromDatetimeLocal(value, timeZone),
             /** Today's calendar day in this tree's zone, at UTC midnight (the `@db.Date` shape). */
             today: () => calendarDayIn(new Date(), timeZone),
         }),

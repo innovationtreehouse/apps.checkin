@@ -49,8 +49,8 @@ export function visitSpanError(arrived: Date, departed: Date): string | undefine
   return undefined;
 }
 
-/** What is wrong with a typed departure given its arrival, or undefined when either is
- * blank or unparsable or the pair is fine. Forms check "required" themselves. */
+/** What is wrong with a departure given its arrival, both ISO instants, or undefined when either
+ * is blank or unparsable or the pair is fine. Forms check "required" themselves. */
 export function departureError(arrivedAt: string, departedAt: string): string | undefined {
   if (!arrivedAt || !departedAt) return undefined;
   const arrived = new Date(arrivedAt);
