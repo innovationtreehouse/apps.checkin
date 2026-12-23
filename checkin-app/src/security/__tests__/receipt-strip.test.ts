@@ -196,6 +196,34 @@ describe('a note in lieu of a receipt: its reason and payment type', () => {
         const { noteReason: _reason, ...rest } = note;
         expect(stripValue('ReceiptView', note, INTERNAL_ONLY, ctx())).toEqual(rest);
     });
+
+    describe.each(['GET /api/receipts/confirmations', 'POST /api/receipts/[id]/confirmation'])('waiting for its signature, on %s', (endpoint) => {
+        const waiting = { id: 'r-1', reimburseePersonId: 9, noteReason: 'paid cash at a yard sale', notePaymentType: 'cash' };
+        const readAs = (role: Role, selfId: number) => {
+            const tokens = getRoute(endpoint)?.orderedView.find(([r]) => r === role)?.[1] ?? [];
+            return stripValue('ReceiptConfirmationView', waiting, tokens, { ...ctx(), selfId });
+        };
+
+        it.each(['authenticated', 'isBoardMember'] as const)('shows both to the person reimbursed, in the %s view', (role) => {
+            expect(readAs(role, 9)).toEqual(waiting);
+        });
+
+        it('shows neither to another signed-in person', () => {
+            expect(readAs('authenticated', 8)).toEqual({});
+        });
+
+        it("strips the reason of someone else's note from a Board member", () => {
+            const { noteReason: _reason, ...rest } = waiting;
+            expect(readAs('isBoardMember', 8)).toEqual(rest);
+        });
+
+        it('returns no other field above internal', () => {
+            const tiers: Record<string, Record<string, string>> = receiptSynthetic.classifications;
+            const aboveInternal = (getRoute(endpoint)?.returns ?? []).flatMap((model) =>
+                Object.entries(tiers[model]).filter(([, tier]) => tier !== 'internal').map(([field, tier]) => `${model}.${field}: ${tier}`));
+            expect(aboveInternal).toEqual(['ReceiptConfirmationView.noteReason: personal']);
+        });
+    });
 });
 
 describe('receipt audit change values', () => {
