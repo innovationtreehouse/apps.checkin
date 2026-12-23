@@ -14,7 +14,12 @@ describe("membership-audit/emergency-contacts page", () => {
 
   it("says why each household has no valid contact", async () => {
     const contact = { id: 1, name: "Aunt May", isPhoneMissing: false, memberName: null };
-    const household = (id: number, contacts: object[]) => ({ id, name: `Family ${id}`, leads: [], contacts });
+    const household = (id: number, contacts: object[]) => ({
+      id,
+      name: `Family ${id}`,
+      leads: [{ id, name: `Lead ${id}`, phone: "5551234567", email: `lead${id}@example.com` }],
+      contacts,
+    });
     mockFetchJson({
       "/api/membership-audit/households-missing-contact": {
         households: [
@@ -50,13 +55,14 @@ describe("membership-audit/emergency-contacts page", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
-  it("lists a household with no lead, and says it has none", async () => {
+  // A person merge can take the only member out of a household whose submitted application is still open.
+  it("lists a household with no members, and says it has no lead", async () => {
     mockFetchJson({
-      "/api/membership-audit/households-missing-contact": { households: [{ id: 7, name: "Leadless Family", leads: [], contacts: [] }] },
+      "/api/membership-audit/households-missing-contact": { households: [{ id: 7, name: "Empty Family", leads: [], contacts: [] }] },
     });
     renderWithProviders(<MissingEmergencyContactsPage />);
 
-    expect(await screen.findByText("Leadless Family")).toBeInTheDocument();
+    expect(await screen.findByText("Empty Family")).toBeInTheDocument();
     expect(screen.getByText("No designated leads found.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Edit household" })).toBeInTheDocument();
   });
