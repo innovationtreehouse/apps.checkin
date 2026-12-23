@@ -936,13 +936,13 @@ describe("the upcoming check lapses line", () => {
         const view = await upcomingCheckLapses(prisma, lapseSettings, today);
 
         expect(view.policySet && view.people.length).toBe(2);
-        expect(await lapseLines()).toEqual([{ text: "2 adults' background checks lapse before Sep 1, 2027", href: UPCOMING_LAPSES_HREF }]);
+        expect(await lapseLines()).toEqual([{ text: "2 adults' background checks lapse on Sep 1, 2027", href: UPCOMING_LAPSES_HREF }]);
     });
 
     it("reads one adult in the singular", async () => {
         orgToday.mockResolvedValue(day("2027-06-15"));
         findPeople.mockResolvedValue([{ id: 1, name: "A", householdId: 10, ...adult, lastBackgroundCheck: day("2025-07-10") }]);
-        expect((await lapseLines())[0]?.text).toBe("1 adult's background check lapses before Sep 1, 2027");
+        expect((await lapseLines())[0]?.text).toBe("1 adult's background check lapses on Sep 1, 2027");
     });
 
     it("shows from exactly three months before the boundary", async () => {
@@ -969,7 +969,7 @@ describe("the upcoming check lapses line", () => {
         expect(await lapseLines()).toEqual([]);
     });
 
-    it("shows nothing when no check lapses before the boundary", async () => {
+    it("shows nothing when no check lapses at the boundary", async () => {
         orgToday.mockResolvedValue(day("2027-06-15"));
         findPeople.mockResolvedValue([]);
         expect(await lapseLines()).toEqual([]);

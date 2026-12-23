@@ -518,6 +518,7 @@ describeDb("in-kind drain", () => {
     const id = await acceptedGift();
     qbo.refuseCloseRead = true;
     await expect(runInKindQbPosting(orgId)).resolves.toMatchObject({ waiting: 1, failed: 0, closeDateRead: false });
+    expect(failures).toEqual([expect.objectContaining({ lane: "in-kind-posting", detail: "books closing date" })]);
     expect(await posting(id)).toMatchObject({ matchState: "POST_FAILED", qbFirstFailedAt: null });
     expect(await stuckItems()).toEqual([]);
 

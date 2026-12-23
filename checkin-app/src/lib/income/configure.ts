@@ -121,7 +121,7 @@ const alerts: IncomeAlerts = {
   async sweepIncomplete({ since }) {
     const { emailListDecision } = await import("@/lib/emailOutbox");
     await emailListDecision("finance", "finance.incomeSweepIncomplete", {
-      since: since.toISOString().slice(0, 10),
+      since: await orgDay(since),
       actionLink: `${config.baseUrl()}/income/reconciliation`,
     });
   },

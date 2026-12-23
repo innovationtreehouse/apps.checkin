@@ -7,6 +7,7 @@ import {
     getEmbeddedSignUrl,
     getRequestStatus,
     recallRequest,
+    submitRequest,
     ZohoError,
     _resetTokenCache,
 } from "@/lib/membership/contract/zohoClient";
@@ -104,6 +105,74 @@ describe("zohoClient", () => {
                 },
             }),
         ).rejects.toBeInstanceOf(ZohoError);
+    });
+
+    it.each([
+        ["request id", { actions: [{ action_id: "act-1" }], document_ids: [{ document_id: "doc-1" }] }],
+        ["action id", { request_id: "req-1", actions: [], document_ids: [{ document_id: "doc-1" }] }],
+        ["document id", { request_id: "req-1", actions: [{ action_id: "act-1" }], document_ids: [] }],
+    ])("createRequest refuses a success that carries no %s, rather than storing half a request", async (_label, requests) => {
+        mockFetchOnce({ status: "success", requests });
+        const page = "https://app.example.com/membership";
+        await expect(
+            createRequest({
+                token: "t",
+                pdf: Buffer.from("x"),
+                filename: "a.pdf",
+                recipientEmail: "x@example.com",
+                recipientName: "X",
+                requestName: "Agreement",
+                expirationDays: 15,
+                redirectPages: { sign_completed: page, sign_success: page, sign_declined: page, sign_later: page },
+            }),
+        ).rejects.toBeInstanceOf(ZohoError);
+    });
+
+    describe("submitRequest", () => {
+        const submit = () => submitRequest({
+            token: "t",
+            requestId: "req-1",
+            actionId: "act-1",
+            documentId: "doc-1",
+            recipientEmail: "x@example.com",
+            recipientName: "Xan Signer",
+            lastPageNo: 3,
+            pageWidth: 600,
+            pageHeight: 800,
+            fieldSpecs: [
+                { field_type_name: "Signature", field_name: "Signature", field_label: "Signature", is_mandatory: true, x_pct: 10, y_pct: 50, w_pct: 20, h_pct: 5 },
+                { field_type_name: "Textfield", field_name: "PrintedName", field_label: "Printed Name", is_mandatory: true, x_pct: 10, y_pct: 75, w_pct: 20, h_pct: 5 },
+            ],
+            prefill: { PrintedName: "Xan Signer" },
+        });
+
+        it("places the fields on the last page for the one signer, who stays embedded", async () => {
+            mockFetchOnce({ status: "success" });
+            await submit();
+
+            const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+            expect(url).toBe("https://sign.zoho.com/api/v1/requests/req-1/submit");
+            expect(init.method).toBe("POST");
+            const { requests } = JSON.parse((init.body as FormData).get("data") as string);
+            expect(requests.actions).toEqual([{
+                action_id: "act-1",
+                recipient_name: "Xan Signer",
+                recipient_email: "x@example.com",
+                action_type: "SIGN",
+                is_embedded: true,
+                fields: [
+                    expect.objectContaining({ field_name: "Signature", document_id: "doc-1", page_no: 3, x_coord: 60, y_coord: 400, abs_width: 120, abs_height: 40, is_mandatory: true }),
+                    expect.objectContaining({ field_name: "PrintedName", document_id: "doc-1", page_no: 3, x_coord: 60, y_coord: 600, default_value: "Xan Signer" }),
+                ],
+            }]);
+        });
+
+        it("throws when Zoho refuses it, by HTTP status or in the body", async () => {
+            mockFetchOnce({ status: "failure" }, false, 400);
+            await expect(submit()).rejects.toBeInstanceOf(ZohoError);
+            mockFetchOnce({ status: "failure", message: "field outside the page" });
+            await expect(submit()).rejects.toThrow(/field outside the page/);
+        });
     });
 
     it("getEmbeddedSignUrl returns the sign_url and passes host", async () => {

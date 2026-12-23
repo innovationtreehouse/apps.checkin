@@ -19,6 +19,7 @@ import { logger } from "@/lib/logger";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const APPROACHING_DAY = 3;
+const OVERDUE_DAY = 7;
 
 /** Latest first, so the first one reached is the one due. */
 const WARNINGS = [
@@ -35,6 +36,7 @@ interface HouseholdWarning {
     programId: number;
     programName: string;
     pendingSince: Date;
+    daysLeft: number;
     key: PendingWarningKey;
 }
 
@@ -44,7 +46,7 @@ interface HouseholdWarning {
  * No household or no address → nothing to email. A warning that could not be written is logged,
  * the next run tries it again, and this run goes on to the next household.
  */
-async function notifyHousehold({ householdId, personId, personName, programId, programName, pendingSince, key }: HouseholdWarning): Promise<"sent" | "nothing" | "failed"> {
+async function notifyHousehold({ householdId, personId, personName, programId, programName, pendingSince, daysLeft, key }: HouseholdWarning): Promise<"sent" | "nothing" | "failed"> {
     if (!householdId) return "nothing";
     try {
         const emails = (await resolveHouseholdRecipients(householdId, personId)).map((r) => r.email);
@@ -62,8 +64,10 @@ async function notifyHousehold({ householdId, personId, personName, programId, p
             select: { id: true },
         });
         if (already) return "nothing";
+        // Only the day-3 copy has a {{daysLeft}} token; the other keys ignore the value.
+        const ctx = { programName, daysLeft: String(daysLeft) };
         // All addresses or none: one row marks the whole household as warned.
-        const ids = await prisma.$transaction((tx) => enqueueToEach(tx, emails, key, { programName }, whom, once));
+        const ids = await prisma.$transaction((tx) => enqueueToEach(tx, emails, key, ctx, whom, once));
         await deliverOutbox(ids);
         return "sent";
     } catch (err) {
@@ -129,7 +133,7 @@ export const GET = withCron(async () => {
             const diffTime = Math.abs(now.getTime() - record.pendingSince.getTime());
             const diffDays = Math.floor(diffTime / DAY_MS); // Calculate total full days
 
-            if (diffDays >= 7) {
+            if (diffDays >= OVERDUE_DAY) {
                 // Never auto-removed: flagged for the board to act on.
                 overdueCount++;
                 overdueDigest.push({ name: record.person.name ?? "(no name on file)", programName: record.program.name, diffDays });
@@ -144,6 +148,7 @@ export const GET = withCron(async () => {
                     programId: record.programId,
                     programName: record.program.name,
                     pendingSince: record.pendingSince,
+                    daysLeft: OVERDUE_DAY - diffDays,
                     key: due.key,
                 });
                 if (outcome === "sent") warnedCount++;

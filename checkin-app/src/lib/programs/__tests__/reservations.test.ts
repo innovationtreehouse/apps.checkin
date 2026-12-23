@@ -113,6 +113,15 @@ describe('confirming', () => {
         await expect(confirmReservation(run.id, KID.id, { id: LEAD.id })).rejects.toMatchObject({ status: 403 });
     });
 
+    it('asks someone of unknown age, for themself or as a lead, for a date of birth', async () => {
+        const unknown = { householdId: 4, dateOfBirth: null, isDeclaredAdult: false };
+        db.person.findUnique.mockResolvedValueOnce({ id: KID.id, ...unknown });
+        await expect(confirmReservation(run.id, KID.id, { id: KID.id })).rejects.toMatchObject({ status: 403, message: expect.stringContaining('Add your date of birth') });
+        db.person.findFirst.mockResolvedValue(unknown);
+        await expect(confirmReservation(run.id, KID.id, { id: LEAD.id })).rejects.toMatchObject({ status: 403, message: expect.stringContaining('Add your date of birth') });
+        expect(tx.programParticipant.updateMany).not.toHaveBeenCalled();
+    });
+
     it('lets a known-adult lead confirm a free run straight to ACTIVE', async () => {
         await confirmReservation(run.id, KID.id, { id: LEAD.id });
         expect(tx.programParticipant.updateMany.mock.calls[0][0]).toMatchObject({ where: { programId: run.id, personId: KID.id, AND: [{ status: 'RESERVED' }, {}] }, data: { status: 'ACTIVE' } });
@@ -253,6 +262,12 @@ describe('reserving', () => {
 });
 
 describe('carrying over the previous run', () => {
+    it('has nobody to offer on a run that follows no other', async () => {
+        db.program.findUnique.mockResolvedValue({ ...run, previousRunId: null });
+        expect(await carryOverCandidates(run.id)).toEqual([]);
+        expect(db.programParticipant.findMany).not.toHaveBeenCalled();
+    });
+
     it('gives each person a verdict, with paid and unpaid places ticked and withdrawn ones not', async () => {
         const PREVIOUS = 4;
         const roster = [

@@ -655,7 +655,10 @@ export async function runInKindQbPosting(orgId: string, now = new Date(), turn?:
   }
   const onAt = await switchInKindPostingOn(orgId, now);
   const close = await readCloseDate(client);
-  if (!close.ok) console.warn(`[bulk-donation] books closing date read failed; this in-kind run creates nothing: ${close.error}`);
+  if (!close.ok) {
+    console.warn("[bulk-donation] books closing date read failed; this in-kind run creates nothing", close.error);
+    bulkDonationRuntime.failed("in-kind-posting", close.error, "books closing date");
+  }
   const ctx = await inKindReadiness.readReadiness();
   const { ready, open } = await inKindReadiness.giftsToBook(orgId, ctx);
   const settings = await readDonationSettings(db, orgId);

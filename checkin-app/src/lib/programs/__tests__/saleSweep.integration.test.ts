@@ -107,6 +107,18 @@ describe('program sale sweep', () => {
         expect((await prisma.program.findUniqueOrThrow({ where: { id: due.id } })).saleEndedAt).toEqual(NOW);
     });
 
+    it('hides both products of a program made free, and not those of one priced but not yet synced', async () => {
+        const free = await mkProgram('madefree', { claimantShopifyProductId: 'claim-madefree' });
+        const priced = await mkProgram('repriced', { claimantShopifyProductId: 'claim-repriced' });
+        await prisma.program.updateMany({ where: { id: { in: [free.id, priced.id] } }, data: { shopifyVariantId: null } });
+        await prisma.program.update({ where: { id: priced.id }, data: { nonOrgMemberPriceCents: 5000 } });
+
+        await runSaleSweep(NOW);
+
+        expect(await prisma.program.findUniqueOrThrow({ where: { id: free.id } })).toMatchObject({ productHiddenAt: NOW, claimantProductHiddenAt: NOW });
+        expect(await prisma.program.findUniqueOrThrow({ where: { id: priced.id } })).toMatchObject({ productHiddenAt: null, claimantProductHiddenAt: null });
+    });
+
     // The DB may hold other (seeded) programs whose sale is also due; look only at ours.
     const oursHidden = () => offSale.mock.calls.map(([p]) => p.shopifyProductId).filter((id) => id?.startsWith('prod-'));
     const oursReported = () => report.mock.calls.map(([, , ctx]) => ctx.shopifyProductId).filter((id) => typeof id === 'string' && id.startsWith('prod-'));

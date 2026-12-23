@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { showError, showSuccess, showWarning, useViewer } from "@checkin/component-ui";
+import { showError, showSuccess, showWarning, useOrgTimeZone, useViewer } from "@checkin/component-ui";
 import { Alert, Anchor, Badge, Button, Group, Mark, Modal, Paper, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import DonationFields, { donorInput, NO_DONATION } from "../components/DonationFields";
 import DuplicateCompare, { type CompareReceipt } from "../components/DuplicateCompare";
@@ -152,6 +152,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   const queueParam = useSearchParams().get("queue");
   const fromReview = queueParam !== null && queueBase !== undefined;
   const viewer = useViewer();
+  const timeZone = useOrgTimeZone();
   const { isFinance, isBoard } = useRoles();
   const read = useLoad<ReceiptRead>(`/${id}`);
   const receipt = { ...read, data: read.data?.ReceiptView ?? null };
@@ -417,7 +418,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
       {own && r.duplicateNotice ? (
         <Alert color="yellow">
           You already sent this receipt on{" "}
-          <Anchor component={Link} href={`/receipts/${encodeURIComponent(r.duplicateNotice.matchId)}`}>{day(new Date(r.duplicateNotice.uploadedAt))}</Anchor>.
+          <Anchor component={Link} href={`/receipts/${encodeURIComponent(r.duplicateNotice.matchId)}`}>{day(new Date(r.duplicateNotice.uploadedAt), timeZone)}</Anchor>.
           {" "}You can discard this copy if it is the same purchase.
         </Alert>
       ) : (

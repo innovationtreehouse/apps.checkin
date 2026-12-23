@@ -22,8 +22,8 @@ TASK_DEFINITION="${1:?$USAGE}"
 OVERRIDES="${2:?$USAGE}"
 LABEL="${3:?$USAGE}"
 
-# Each wait gives up after 10 minutes. The whole job shares one hour of AWS
-# credentials, so a higher limit needs them renewed first.
+# Each wait gives up after 10 minutes. A workflow step keeps the one-hour AWS
+# credentials it started with, so callers renew them between long tasks.
 MAX_WAITS=3
 
 fail() {

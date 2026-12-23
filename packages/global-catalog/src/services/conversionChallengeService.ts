@@ -62,7 +62,7 @@ export async function submitChallenge(params: SubmitChallengeParams): Promise<Co
   });
 }
 
-export async function acceptChallenge(challengeId: number, userId: number): Promise<void> {
+export async function acceptChallenge(challengeId: number, userId: number, username?: string): Promise<void> {
   const challenge = await challengeRepo.findById(challengeId);
   if (!challenge) throw new ServiceError(404, "Challenge not found");
   let acceptedStatus: ConversionChallengeStatus;
@@ -87,7 +87,12 @@ export async function acceptChallenge(challengeId: number, userId: number): Prom
     // The reviewer decided on currentFactor, and the event publishes it as previousFactor.
     const moved = await tx.itemReference.updateMany({
       where: { id: challenge.itemReferenceId, conversionFactor: challenge.currentFactor },
-      data: { conversionFactor: challenge.proposedFactor, conversionVersion: { increment: 1 } },
+      data: {
+        conversionFactor: challenge.proposedFactor,
+        conversionVersion: { increment: 1 },
+        updatedByUserId: userId,
+        updatedByUsername: username ?? null,
+      },
     });
     if (moved.count === 0) throw new ServiceError(409, "The reference's factor changed after this challenge was submitted");
     const { conversionVersion: newVersion } = await tx.itemReference.findUniqueOrThrow({

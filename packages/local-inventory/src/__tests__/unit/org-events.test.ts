@@ -48,6 +48,13 @@ describeDb("S5 handler", () => {
     expect(await db.inventoryReceivedOrgEvent.findMany()).toMatchObject([{ id: 5, status: "processed" }]);
   });
 
+  it("records an event that decides no provisional as processed and changes nothing", async () => {
+    await orgEventConsumer.onOrgEvents([event(5, "conversion_challenge_rejected", { challengeId: 1, itemReferenceId: 2, proposedFactor: 3 })]);
+
+    expect(await db.inventoryReceivedOrgEvent.findMany()).toMatchObject([{ id: 5, status: "processed", failureReason: null }]);
+    expect(await db.inventoryProvisionalResolution.count()).toBe(0);
+  });
+
   it("records a payload that breaks the contract as failed, with its error and first failure time", async () => {
     await orgEventConsumer.onOrgEvents([event(6, "provisional_approved", { provisionalGtin13: PROV, realGtin13: 123 })]);
     const row = await db.inventoryReceivedOrgEvent.findFirst({ where: { id: 6 } });
@@ -353,6 +360,28 @@ describeDb("S5 catch-up: stored resolutions", () => {
       expect(await catchUpOrgEvents()).toMatchObject({ reconciled: 0, reconcileFailed: 0 });
       expect(spy).toHaveBeenCalledTimes(1);
       expect(await qty(PROV)).toBe(3);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("goes on past a failure it can't record, and tries that provisional again next run", async () => {
+    await orgEventConsumer.onOrgEvents([approved(5), rejected(6)]);
+    await pendingProvisionalWithStock(3);
+    await db.inventoryProvisionalItem.create({ data: { provisionalGtin13: PROV_2, name: "Gadget", usageBehavior: "Unknown", orgId: TEST_ORG_ID, status: "pending" } });
+    const status = async (gtin: string) => (await db.inventoryProvisionalItem.findFirst({ where: { provisionalGtin13: gtin } }))?.status;
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(getServices().provisionalItemService, "reconcileProvisionalOnCreate").mockRejectedValueOnce(new Error("boom"));
+    vi.spyOn(db.inventoryProvisionalItem, "updateMany").mockRejectedValueOnce(new Error("db blip"));
+
+    try {
+      expect(await catchUpOrgEvents()).toMatchObject({ reconciled: 1, reconcileFailed: 1 });
+      expect(await status(PROV)).toBe("pending");
+      expect(await status(PROV_2)).toBe("rejected");
+
+      expect(await catchUpOrgEvents()).toMatchObject({ reconciled: 1, reconcileFailed: 0 });
+      expect(await status(PROV)).toBe("approved");
+      expect(await qty(REAL)).toBe(3);
     } finally {
       vi.restoreAllMocks();
     }

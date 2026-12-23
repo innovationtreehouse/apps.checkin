@@ -1563,40 +1563,24 @@ describe('Individual Program API Integration Tests', () => {
             expect(data.error).toBe('A program cannot have a Shopify variant without a price on at least one tier');
         });
 
-        // ── Illegal direction 2: nulling both prices while a variant remains ──
-        it('rejects nulling the only priced tier while a variant remains stranded (400)', async () => {
+        // ── Clearing the last price makes the program free, so it drops the variant ──
+        it.each([
+            ['both prices', { orgMemberPriceCents: 2500, nonOrgMemberPriceCents: 3500 }, { orgMemberPrice: '', nonOrgMemberPrice: '' }],
+            ['the only price set', { orgMemberPriceCents: 2500, nonOrgMemberPriceCents: null }, { orgMemberPrice: '' }],
+        ])('drops the variant when a save clears %s', async (_label, stored, body) => {
+            await prisma.program.update({ where: { id: pricedWithVariantProgramId }, data: stored });
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
 
-            const req = new Request(`http://localhost:4000/api/programs/${pricedWithVariantProgramId}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ orgMemberPrice: '', nonOrgMemberPrice: '' }),
-            });
+            const req = new Request(`http://localhost:4000/api/programs/${pricedWithVariantProgramId}`, { method: 'PATCH', body: JSON.stringify(body) });
             const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
-            expect(res.status).toBe(400);
-            const data = await res.json();
-            expect(data.error).toBe('A program cannot have a Shopify variant without a price on at least one tier');
+            expect(res.status).toBe(200);
+            expect(await savedProgram(pricedWithVariantProgramId)).toMatchObject({ orgMemberPriceCents: null, nonOrgMemberPriceCents: null, shopifyVariantId: null });
 
-            const after = await prisma.program.findUnique({ where: { id: pricedWithVariantProgramId } });
-            expect(after?.orgMemberPriceCents).toBe(2500);
-        });
-
-        it('rejects a partial patch that nulls the last remaining priced tier (effective computation uses the OTHER tier already null)', async () => {
-            // pricedWithVariant has BOTH tiers priced; drop it to a single tier first
-            // so the next PATCH only needs to null the one remaining price to strand
-            // the variant — proving the guard reads the CURRENT row for the untouched
-            // field, not just the body.
-            await prisma.program.update({ where: { id: pricedWithVariantProgramId }, data: { nonOrgMemberPriceCents: null } });
-            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
-
-            const req = new Request(`http://localhost:4000/api/programs/${pricedWithVariantProgramId}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ orgMemberPrice: '' }),
+            // Restore the wired state for the tests below that depend on this fixture.
+            await prisma.program.update({
+                where: { id: pricedWithVariantProgramId },
+                data: { orgMemberPriceCents: 2500, nonOrgMemberPriceCents: 3500, shopifyVariantId: 'dev-mock-variant-invariant-guard' },
             });
-            const res = await PATCH(req as unknown as import("next/server").NextRequest, createParams(pricedWithVariantProgramId) as unknown as never);
-            expect(res.status).toBe(400);
-
-            // Restore both tiers for the tests below that depend on this fixture.
-            await prisma.program.update({ where: { id: pricedWithVariantProgramId }, data: { orgMemberPriceCents: 2500, nonOrgMemberPriceCents: 3500 } });
         });
 
         // ── Legal transitions ──

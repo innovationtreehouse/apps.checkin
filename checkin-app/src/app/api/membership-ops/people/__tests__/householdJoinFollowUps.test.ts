@@ -91,6 +91,17 @@ describe("POST /api/membership-ops/people — joining an existing household", ()
         expect(reconcile).toHaveBeenCalledWith(tx, 70);
     });
 
+    it("puts the person in the parent's household when the add also names another household", async () => {
+        (prisma.person.findUnique as jest.Mock).mockResolvedValue({ id: 7, householdId: 70 });
+        reconcile.mockResolvedValue(null);
+
+        const res = await post({ name: "Kid", dob: "2015-01-01", parentEmail: "parent@example.com", householdId: 99 });
+
+        expect(res.status).toBe(200);
+        expect(tx.person.create).toHaveBeenCalledTimes(1);
+        expect(tx.person.create.mock.calls[0][0].data).toMatchObject({ name: "Kid", householdId: 70 });
+    });
+
     it("clears no cache when the add is refused", async () => {
         tx.person.count.mockResolvedValueOnce(0);
 

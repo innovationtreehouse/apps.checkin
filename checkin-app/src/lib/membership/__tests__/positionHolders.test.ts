@@ -43,6 +43,7 @@ describe('positionHolders', () => {
         programInstance: none,
         budgetOwner: none,
         budgetOwnerTreasurer: none,
+        toolStatus: none,
         personRole: { findMany: async () => people.filter((p) => p.id !== 5).map((p) => ({ personId: p.id, role: 'KEYHOLDER' })) },
         person: { findMany: async () => people },
     } as unknown as DbClient;

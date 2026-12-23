@@ -16,6 +16,7 @@ jest.mock('@/lib/prisma', () => ({
 
 import { PATCH } from '../[id]/route';
 import { recordAudit } from '@/lib/auditActor';
+import { logBackendError } from '@/lib/logger';
 import { TOOL_UNNAMED } from '@/lib/shop/toolName';
 
 type Handler = (req: Request, auth: unknown, ctx?: unknown) => Promise<Response>;
@@ -71,11 +72,12 @@ describe('PATCH /api/shop/tools/[id]', () => {
         expect(auditEntry()).toMatchObject({ oldData: { name: '  ' }, newData: { name: 'Lathe' } });
     });
 
-    it('refuses an edit to a tool that does not exist and writes nothing', async () => {
+    it('answers 404 for a tool that does not exist and writes nothing', async () => {
         mockTx.tool.findUniqueOrThrow.mockRejectedValue(Object.assign(new Error('No record was found'), { code: 'P2025' }));
         const res = await edit({ name: 'Lathe' });
-        expect(res.status).toBe(500);
-        expect((await res.json()).error).toBe('Failed to update tool');
+        expect(res.status).toBe(404);
+        expect((await res.json()).error).toBe('Tool not found');
+        expect(logBackendError).not.toHaveBeenCalled();
         expect(mockTx.tool.update).not.toHaveBeenCalled();
         expect(recordAudit).not.toHaveBeenCalled();
     });

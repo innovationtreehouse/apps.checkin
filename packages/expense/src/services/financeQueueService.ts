@@ -6,7 +6,7 @@ import { CURRENCY_CODE, DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { db } from "../db";
 import type { ExpensePrincipal } from "../contract";
 import type { Expense } from "../generated/prisma/client";
-import { getOrgId } from "../runtime";
+import { getExpenseRuntime, getOrgId } from "../runtime";
 import { FLAG_KINDS, taxNeedsFinance } from "../lib/flags";
 import { POSTABLE_QB_STATES } from "../lib/expense-qb-poster";
 import type { QueueReason } from "../lib/reasons";
@@ -194,7 +194,7 @@ export async function financeQueueItems(principal: ExpensePrincipal, stopAbove =
 const reasonOrder = (code: string) => Object.keys(FINANCE_QUEUE_REASONS).indexOf(code);
 
 /** One row per record and tab, its reasons in that tab, sorted by reason and then oldest first. */
-function rowsOf(items: Item[], tab: FinanceQueueTabKey): FinanceQueueRow[] {
+async function rowsOf(items: Item[], tab: FinanceQueueTabKey): Promise<FinanceQueueRow[]> {
   const rows = new Map<string, { row: Omit<FinanceQueueRow, "waitingSince">; since: Date }>();
   for (const it of items.filter((i) => i.tab === tab)) {
     const key = it.expense ? `e:${it.expense.id}` : `r:${it.intake!.receiptId}`;
@@ -206,7 +206,7 @@ function rowsOf(items: Item[], tab: FinanceQueueTabKey): FinanceQueueRow[] {
     }
     const e = it.expense;
     const row = e
-      ? { expenseId: e.id, receiptId: null, vendorName: e.vendorName, date: e.receiptDate ?? e.submittedAt.toISOString().slice(0, 10), amountCents: e.receiptTotalCents, currency: e.currency }
+      ? { expenseId: e.id, receiptId: null, vendorName: e.vendorName, date: e.receiptDate ?? (await getExpenseRuntime().orgDay(e.submittedAt)), amountCents: e.receiptTotalCents, currency: e.currency }
       : { expenseId: null, receiptId: it.intake!.receiptId, vendorName: it.intake!.vendorName, date: it.intake!.date, amountCents: it.intake!.amountCents, currency: it.intake!.currency, failureReason: it.intake!.failureReason };
     rows.set(key, { row: { ...row, reasons: [it.reason] }, since: it.waitingSince });
   }

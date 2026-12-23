@@ -518,9 +518,10 @@ describe("Merge Participants API", () => {
                     });
                 },
             });
-            const realTransaction = prisma.$transaction.bind(prisma) as (fn: (tx: TxClient) => Promise<unknown>) => Promise<unknown>;
-            return jest.spyOn(prisma, "$transaction").mockImplementation((async (fn: (tx: TxClient) => Promise<unknown>) =>
-                realTransaction((tx) => fn(withHooks(tx)))) as unknown as typeof prisma.$transaction);
+            const realTransaction = prisma.$transaction.bind(prisma) as (fn: (tx: TxClient) => Promise<unknown>, options?: unknown) => Promise<unknown>;
+            // Once: the transaction client inherits this spy, and its savepoints must stay inside the merge's transaction.
+            return jest.spyOn(prisma, "$transaction").mockImplementationOnce((async (fn: (tx: TxClient) => Promise<unknown>, options?: unknown) =>
+                realTransaction((tx) => fn(withHooks(tx)), options)) as unknown as typeof prisma.$transaction);
         }
 
         // A level change between the in-lock recheck and the dedupe leaves the row behind.
@@ -547,6 +548,33 @@ describe("Merge Participants API", () => {
             expect(archived).toBe(false);
             await expectNotMerged(pMergeId);
             expect(await prisma.toolStatus.findUnique({ where: { personId_toolId: { personId: pMergeId, toolId: tool.id } } })).toMatchObject({ level: "CERTIFIED" });
+        });
+
+        it("puts back everything it moved when it fails partway for an unexpected reason", async () => {
+            const message = "merge test: archive write failed";
+            await prisma.personRole.create({ data: { personId: pMergeId, role: "KEYHOLDER" } });
+            await prisma.person.update({ where: { id: pMergeId }, data: { isKeyholder: true } });
+            const visit = await prisma.visit.create({ data: { personId: pMergeId, arrivedAt: new Date(Date.now() - 7200000), departedAt: new Date(Date.now() - 3600000) } });
+            const bothRecords = () => prisma.person.findMany({
+                where: { id: { in: [pKeepId, pMergeId] } },
+                select: { id: true, name: true, email: true, phone: true, isKeyholder: true, roles: { select: { role: true } } },
+                orderBy: { id: "asc" },
+            });
+            const before = await bothRecords();
+            // The archive row is written after every move, so all of them are in flight here.
+            const spy = hookMergeTransaction([{ model: "personMerge", method: "create", before: async () => { throw new Error(message); } }]);
+            try {
+                expect((await POST(mergeReq(pKeepId, pMergeId, { name: "merge", identity: "merge" }))).status).toBe(500);
+            } finally {
+                spy.mockRestore();
+            }
+            // The failure reached the archive step, and not an earlier one.
+            expect((await prisma.errorLog.deleteMany({ where: { message, route: "POST /api/membership-ops/people/merge" } })).count).toBe(1);
+
+            await expectNotMerged(pMergeId);
+            expect(await bothRecords()).toEqual(before);
+            expect((await prisma.visit.findUniqueOrThrow({ where: { id: visit.id } })).personId).toBe(pMergeId);
+            expect(await prisma.auditLog.count({ where: { tableName: "Person", affectedEntityId: pKeepId, secondaryAffectedEntity: pMergeId } })).toBe(0);
         });
 
         it("refuses with 409 when the merged-away record opens a visit after the recheck while the keeper has one open", async () => {
@@ -735,6 +763,19 @@ describe("Merge Participants API", () => {
         expect(newData.moved.programVolunteers).toEqual({ migrated: 0, deduped: 1 });
         expect(newData.moved.corporationLeads).toEqual({ migrated: 0, deduped: 1 });
         expect(newData.moved.corporationMembers).toEqual({ migrated: 0, deduped: 1 });
+    });
+
+    it("moves a volunteer placement only the merged-away record holds to the keeper", async () => {
+        const program = await prisma.program.create({ data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("Volunteer Move Program") } });
+        createdProgramId = program.id;
+        await prisma.programVolunteer.create({ data: { programId: program.id, personId: pMergeId } });
+
+        const res = await POST(mergeReq(pKeepId, pMergeId));
+        expect(res.status).toBe(200);
+
+        expect(await prisma.programVolunteer.findMany({ where: { programId: program.id }, select: { personId: true } })).toEqual([{ personId: pKeepId }]);
+        const log = await prisma.auditLog.findFirst({ where: { tableName: "Person", affectedEntityId: pKeepId, secondaryAffectedEntity: pMergeId } });
+        expect((log?.newData as { moved: { programVolunteers: unknown } }).moved.programVolunteers).toEqual({ migrated: 1, deduped: 0 });
     });
 
     it("dedupes a same-tool, same-level certification pair onto the keeper", async () => {
@@ -1217,6 +1258,16 @@ describe("Merge Participants API", () => {
         expect(data.error).toBe("Invalid participant IDs provided.");
     });
 
+    it("404s when either id names nobody, on the merge and on analyze, and leaves the other record alone", async () => {
+        const nobody = 2_000_000_000;
+        for (const [keepId, mergeId] of [[pKeepId, nobody], [nobody, pMergeId]]) {
+            expect((await POST(mergeReq(keepId, mergeId))).status).toBe(404);
+            expect((await analyzeGET(analyzeReq(keepId, mergeId))).status).toBe(404);
+        }
+        expect((await prisma.person.findUniqueOrThrow({ where: { id: pKeepId } })).email).toBe("keep@example.com");
+        await expectNotMerged(pMergeId);
+    });
+
     it("409s on double-merge / merging a merged-away record, both directions, and on analyze", async () => {
         const res1 = await POST(mergeReq(pKeepId, pMergeId));
         expect(res1.status).toBe(200);
@@ -1299,6 +1350,33 @@ describe("Merge Participants API", () => {
         const types = (data.collisions as { type: string }[]).map(c => c.type).sort();
         expect(types).toEqual(['programParticipant', 'toolStatus']);
         expect(data.collisions[0].message).toBeTruthy();
+    });
+
+    it("analyze warns of a shared upcoming RSVP and two open visits, and not of a shared past RSVP the merge dedupes", async () => {
+        const program = await prisma.program.create({ data: { leadMentorId: programLeaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName("RSVP Analysis Program") } });
+        createdProgramId = program.id;
+        const HOUR = 3600000;
+        const eventAt = (name: string, start: number) =>
+            prisma.event.create({ data: { programId: program.id, name, startAt: new Date(start), endAt: new Date(start + HOUR) } });
+        const upcoming = await eventAt("Upcoming Analysis Event", Date.now() + 24 * HOUR);
+        createdEventId = upcoming.id;
+        const past = await eventAt("Past Analysis Event", Date.now() - 24 * HOUR);
+        try {
+            for (const personId of [pKeepId, pMergeId]) {
+                await prisma.rSVP.create({ data: { eventId: upcoming.id, personId, status: "ATTENDING" } });
+                await prisma.rSVP.create({ data: { eventId: past.id, personId, status: "ATTENDING" } });
+                await prisma.visit.create({ data: { personId, arrivedAt: new Date() } });
+            }
+
+            const { collisions } = await (await analyzeGET(analyzeReq(pKeepId, pMergeId))).json();
+            expect(collisions).toEqual([
+                { type: "rsvp", message: expect.stringContaining("Upcoming Analysis Event") },
+                { type: "openVisit", message: expect.any(String) },
+            ]);
+        } finally {
+            await prisma.rSVP.deleteMany({ where: { eventId: past.id } });
+            await prisma.event.delete({ where: { id: past.id } });
+        }
     });
 
     it("concurrent double-merge: exactly one wins the row lock, the other 409s and rolls back", async () => {

@@ -98,6 +98,14 @@ describe("mail aliases", () => {
             expect(await prisma.personMailAlias.count({ where: { address: "work@example.com" } })).toBe(0);
         });
 
+        it("finds the person by exactly the sign-in email, ignoring case, when another differs only where it has an underscore", async () => {
+            const near = await signedIn("janexdoe");
+            await expect(add("work@example.com", `${TAG}.jane_doe@example.com`)).rejects.toMatchObject({ status: 404 });
+            const jane = await signedIn("jane_doe");
+            expect(await add("work@example.com", ` ${TAG}.Jane_Doe@Example.com `)).toMatchObject({ personId: jane.id });
+            expect(await prisma.personMailAlias.count({ where: { personId: near.id } })).toBe(0);
+        });
+
         it("refuses the receipt mailbox's own address", async () => {
             process.env.RECEIPT_MAILBOX_ADDRESS = "receipts@example.com";
             await expect(add("Receipts+x@example.com")).rejects.toMatchObject({ status: 409, message: expect.stringContaining("mailbox") });
@@ -320,6 +328,14 @@ describe("mail aliases", () => {
             const resolve = resolver();
             expect((await resolve("second@example.com"))?.id).toBe(pat.id);
             expect((await resolve(pat.email ?? ""))?.id).toBe(pat.id);
+        });
+
+        it("resolves a sign-in address with an underscore, in any case, when another person's differs only there", async () => {
+            const near = await signedIn("janexdoe");
+            const jane = await signedIn("jane_doe");
+            const resolve = resolver();
+            expect((await resolve(`${TAG}.Jane_Doe@Example.com`))?.id).toBe(jane.id);
+            expect((await resolve(near.email ?? ""))?.id).toBe(near.id);
         });
 
         it("resolves to nobody when an address matches two people", async () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useMemo } from 'react';
+import { OrgTimeZoneProvider } from '@checkin/component-ui';
 import {
     APP_TIMEZONE,
     calendarDayIn,
@@ -14,7 +15,8 @@ import {
 /**
  * Carries the organisation's configured display timezone (AppSettings.timezone) into
  * client components. The root layout (a server component) resolves it per request and
- * feeds it in here; leaf components read it via `useOrgTime()`.
+ * feeds it in here; leaf components read it via `useOrgTime()`, and library pages via
+ * component-ui's `useOrgTimeZone()`.
  *
  * Context rather than module state: on the server one module instance is shared by every
  * concurrent request, so an installed value belongs to whichever request wrote it last.
@@ -22,7 +24,12 @@ import {
 const TimezoneContext = createContext<string>(APP_TIMEZONE);
 
 export function TimezoneProvider({ value, children }: { value: string; children: React.ReactNode }) {
-    return <TimezoneContext.Provider value={value || APP_TIMEZONE}>{children}</TimezoneContext.Provider>;
+    const timeZone = value || APP_TIMEZONE;
+    return (
+        <TimezoneContext.Provider value={timeZone}>
+            <OrgTimeZoneProvider value={timeZone}>{children}</OrgTimeZoneProvider>
+        </TimezoneContext.Provider>
+    );
 }
 
 /** The organisation's display timezone for this render tree. */

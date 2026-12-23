@@ -354,6 +354,20 @@ describeDb("QB-2 posting — match before create", () => {
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "UNMATCHED", qbCreateAttemptedAt: null });
   });
 
+  it("a run that cannot read the closing date reports it to the on-failure port and leaves the expense waiting", async () => {
+    const { id } = await outboxed("2026-09-10");
+    const reports: FailureReport[] = [];
+    bindPorts({ quickbooks: { posting: async () => posting() }, onFailure: (r) => void reports.push(r) });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input).includes("Preferences") ? new Response("{}", { status: 500 }) : qbo.handle(input, init),
+    );
+
+    expect(await drainExpenseOutbox()).toMatchObject({ posted: 0, waiting: 1, failed: 0, closeDateRead: false });
+    expect(reports).toEqual([expect.objectContaining({ lane: "posting", kind: "system", detail: "books closing date" })]);
+    expect(await expenseRow(id)).toMatchObject({ qbMatchState: "UNMATCHED", qbCreateAttemptedAt: null });
+  });
+
   it("sends an expense dated on or before the books closing date to finance as UNBOOKED, with a flag when submitted after switch-on", async () => {
     const { id } = await outboxed("2026-09-10");
     qbo.closeDate = "2026-09-10";
@@ -918,20 +932,30 @@ describeDb("QB-2 posting — daily ceiling", () => {
     expect(await postExpenseToQb(ORG, id)).toBe("posted");
   });
 
-  it("creates from before UTC midnight do not count", async () => {
-    // One frozen clock seeds the rows and counts them, so the run cannot cross 00:00Z between the two.
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date() });
-    try {
-      const yesterday = new Date();
-      yesterday.setUTCHours(0, 0, 0, 0);
-      yesterday.setUTCMilliseconds(-1);
-      await createdAt(MAX_CREATES_PER_DAY, yesterday);
+  describe("counted from the org's midnight", () => {
+    /** Midnight on 1 June in Chicago. */
+    const midnight = new Date("2026-06-01T05:00:00Z");
+    beforeEach(() => bindPorts({ orgDay: chicagoDay, orgDayStart: async () => midnight, quickbooks: { posting: async () => posting() } }));
+    afterEach(() => void vi.useRealTimers());
+
+    it("creates from before the org's midnight do not count, though UTC is on the same day", async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-01T15:00:00Z") });
+      await createdAt(MAX_CREATES_PER_DAY, new Date(midnight.getTime() - 1));
       const { id } = await outboxed("2026-09-10");
 
       expect(await postExpenseToQb(ORG, id)).toBe("posted");
-    } finally {
-      vi.useRealTimers();
-    }
+    });
+
+    it("creates from earlier in the org's day still count in the evening, though UTC is on the next day", async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: CHICAGO_EVENING });
+      await createdAt(MAX_CREATES_PER_DAY, midnight);
+      const { id } = await outboxed("2026-09-10");
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      expect(await postExpenseToQb(ORG, id)).toBe("waiting");
+      expect(await drainExpenseOutbox()).toMatchObject({ posted: 0, capped: "day" });
+      expect(qbo.posts).toHaveLength(0);
+    });
   });
 
   it("the post right after sign-off respects the ceiling and leaves the expense for a later run", async () => {

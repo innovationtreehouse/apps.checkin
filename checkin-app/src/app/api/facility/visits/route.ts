@@ -12,6 +12,8 @@ import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
 import { lockFacility } from "@/lib/facilityLock";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
+import { assertStaffMayChangeVisitsOf } from "@/lib/visit/scope";
+import { ServiceError } from "@checkin/component-kit";
 import { visitLogFilter, visitLogPage } from "./visitLog";
 
 // Registry-governed (GET /api/facility/visits): admission anyRole
@@ -131,6 +133,7 @@ export const PATCH = withAuth(
                 const current = await tx.visit.findUnique({ where: { id: visitId }, select: VISIT_EDIT_SELECT });
                 if (!current || current.deletedAt) return { error: "Visit not found.", status: 404 as const };
                 if (!current.departedAt) return { error: OPEN_VISIT_REFUSAL, status: 409 as const };
+                await assertStaffMayChangeVisitsOf(tx, auth.user.id, current.personId);
 
                 const editedArrived = parsedArrived && !isUnchangedTime(parsedArrived, current.arrivedAt) ? parsedArrived : null;
                 const editedDeparted = parsedDeparted && !isUnchangedTime(parsedDeparted, current.departedAt) ? parsedDeparted : null;
@@ -206,6 +209,7 @@ export const PATCH = withAuth(
 
             return NextResponse.json({ visit: result.visit });
         } catch (error) {
+            if (error instanceof ServiceError) return apiError(error.message, error.status);
             logger.error("Update visit error:", error);
             return apiError("Internal Server Error", 500);
         }
@@ -236,6 +240,7 @@ export const DELETE = withAuth(
                 const current = await tx.visit.findUnique({ where: { id: visitId }, select: VISIT_EDIT_SELECT });
                 if (!current || current.deletedAt) return null;
                 if (!current.departedAt) return "open" as const;
+                await assertStaffMayChangeVisitsOf(tx, auth.user.id, current.personId);
 
                 const twoDeep = await twoDeepProbe(tx, correctionSpan(current, null));
                 // Tombstone, matching the member's own self-delete: a deleted visit
@@ -268,6 +273,7 @@ export const DELETE = withAuth(
 
             return NextResponse.json({ success: true });
         } catch (error) {
+            if (error instanceof ServiceError) return apiError(error.message, error.status);
             logger.error("Delete visit error:", error);
             return apiError("Internal Server Error", 500);
         }

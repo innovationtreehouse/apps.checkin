@@ -32,18 +32,20 @@ const ctx = (id: number) => ({ params: Promise.resolve({ id: String(id) }) });
 
 describe('visit writes roll back when their audit row is refused', () => {
     let actorId: number;
-    let householdId: number;
+    let memberId: number;
+    let householdIds: number[];
     const arrivedAt = new Date(Date.now() - 3 * HOUR);
     const departedAt = new Date(Date.now() - 2 * HOUR);
     const movedArrival = new Date(Date.now() - 4 * HOUR).toISOString();
 
-    const closedVisit = () => prisma.visit.create({
-        data: { personId: actorId, arrivedAt, departedAt, arrivedVia: 'SCANNER', departedVia: 'SCANNER' },
+    const closedVisit = (personId = actorId) => prisma.visit.create({
+        data: { personId, arrivedAt, departedAt, arrivedVia: 'SCANNER', departedVia: 'SCANNER' },
     });
 
     async function expectNoNewVisit() {
-        expect(await prisma.visit.count({ where: { personId: actorId } })).toBe(0);
-        expect(await prisma.presenceEvent.count({ where: { personId: actorId } })).toBe(0);
+        const where = { personId: { in: [actorId, memberId] } };
+        expect(await prisma.visit.count({ where })).toBe(0);
+        expect(await prisma.presenceEvent.count({ where })).toBe(0);
     }
 
     async function expectUntouched(visitId: number) {
@@ -64,7 +66,11 @@ describe('visit writes roll back when their audit row is refused', () => {
             },
         });
         actorId = actor.id;
-        householdId = actor.householdId;
+        const member = await fixtureClient.person.create({
+            data: { email: `member-${TAG}@example.com`, name: 'Audit Atomic Member', isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
+        });
+        memberId = member.id;
+        householdIds = [actor.householdId, member.householdId];
         (getServerSession as jest.Mock).mockResolvedValue({
             user: { id: actorId, name: actor.name, isSysadmin: true, isBoardMember: true, isKeyholder: true },
         });
@@ -87,16 +93,16 @@ describe('visit writes roll back when their audit row is refused', () => {
 
     afterEach(async () => {
         jest.restoreAllMocks();
-        await prisma.presenceEvent.deleteMany({ where: { personId: actorId } });
+        await prisma.presenceEvent.deleteMany({ where: { personId: { in: [actorId, memberId] } } });
         await prisma.rawBadgeLog.deleteMany({ where: { personId: actorId } });
-        await prisma.visit.deleteMany({ where: { personId: actorId } });
+        await prisma.visit.deleteMany({ where: { personId: { in: [actorId, memberId] } } });
     });
 
     afterAll(async () => {
         await prisma.$executeRawUnsafe('DROP TRIGGER visit_audit_atomic_refuse ON "AuditLog"');
         await prisma.$executeRawUnsafe('DROP FUNCTION visit_audit_atomic_refuse()');
-        await prisma.person.delete({ where: { id: actorId } });
-        await prisma.household.delete({ where: { id: householdId } });
+        await prisma.person.deleteMany({ where: { id: { in: [actorId, memberId] } } });
+        await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
     });
 
     it('POST /api/attendance/manual records no visit', async () => {
@@ -122,21 +128,21 @@ describe('visit writes roll back when their audit row is refused', () => {
     });
 
     it('PATCH /api/facility/visits keeps the old times', async () => {
-        const visit = await closedVisit();
+        const visit = await closedVisit(memberId);
         const res = await staffPatch(req('PATCH', '/api/facility/visits', { visitId: visit.id, arrivedAt: movedArrival }));
         expect(res.status).toBe(500);
         await expectUntouched(visit.id);
     });
 
     it('DELETE /api/facility/visits leaves the visit live', async () => {
-        const visit = await closedVisit();
+        const visit = await closedVisit(memberId);
         const res = await staffDelete(req('DELETE', '/api/facility/visits', { visitId: visit.id }));
         expect(res.status).toBe(500);
         await expectUntouched(visit.id);
     });
 
     it('POST /api/facility/visits/insert records no visit', async () => {
-        const res = await staffInsert(req('POST', '/api/facility/visits/insert', { personId: actorId, arrivedAt, departedAt }));
+        const res = await staffInsert(req('POST', '/api/facility/visits/insert', { personId: memberId, arrivedAt, departedAt }));
         expect(res.status).toBe(500);
         await expectNoNewVisit();
     });

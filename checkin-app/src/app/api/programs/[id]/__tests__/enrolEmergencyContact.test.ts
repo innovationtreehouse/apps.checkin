@@ -26,7 +26,7 @@ jest.mock("@/lib/auth", () => ({
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
-        program: { findUnique: jest.fn() },
+        program: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn() },
         person: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn() },
         programParticipant: { findUnique: jest.fn(), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(), updateMany: jest.fn() },
         emergencyContact: { count: jest.fn() },
@@ -70,7 +70,7 @@ jest.mock("@/lib/logger", () => ({
 }));
 
 const db = prisma as unknown as {
-    program: { findUnique: jest.Mock };
+    program: { findUnique: jest.Mock; findUniqueOrThrow: jest.Mock };
     person: { findUnique: jest.Mock; findFirst: jest.Mock; findMany: jest.Mock };
     programParticipant: { findUnique: jest.Mock; create: jest.Mock; updateMany: jest.Mock };
     emergencyContact: { count: jest.Mock };
@@ -96,6 +96,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     mockSession.user = LEAD;
     db.program.findUnique.mockResolvedValue(program);
+    db.program.findUniqueOrThrow.mockImplementation(() => db.program.findUnique());
     db.person.findUnique.mockResolvedValue({ dateOfBirth: new Date("2015-01-01"), isDeclaredAdult: false, householdId: HOUSEHOLD });
     db.person.findFirst.mockResolvedValue({ id: LEAD.id, dateOfBirth: null, isDeclaredAdult: true });
     // The household's rows, read for its id and, as its leads, for their ages.

@@ -1,9 +1,10 @@
 name: Deploy dev
 
-# Deploy the checkin app to the AWS dev environment on every merge to main.
-# Gated on CI: this fires only after the "CI" workflow succeeds for a push to
-# main, builds an ARM64 image, runs DB migrations, rolls out the ECS service,
-# and posts the result back onto the originating PR.
+# Deploy the checkin app to the AWS dev environment: the first merge to main after
+# a quiet window at once, later ones together on the next scheduled run
+# (docs/ops/dev-instance.md, "Deploys"). Ships only a commit whose "CI" push run
+# passed: builds an ARM64 image, runs DB migrations, rolls out the ECS service,
+# and posts the result on every PR it ships.
 #
 # Auth is GitHub OIDC (no static AWS keys) — assumes the checkin-deploy-dev role
 # defined in ~/projects/treehouse/aws/infra/modules/checkin/iam.tf.
@@ -18,26 +19,36 @@ on:
     workflows: ["CI"]
     types: [completed]
     branches: [main]
+  # One run per window; keep in step with WINDOW_MINUTES. GitHub delays runs
+  # scheduled at the top of the hour, so these avoid it.
+  schedule:
+    - cron: "7,37 * * * *"
+  # Deploys main now, without waiting for the window.
+  workflow_dispatch:
 
 permissions:
   id-token: write       # assume the deploy role via OIDC
   contents: read        # checkout
   packages: write       # push the image to ghcr.io
-  pull-requests: write  # comment on the originating PR
+  pull-requests: write  # comment on the PRs a deploy ships
+  actions: read         # find CI's passing runs and a running dev rebuild
+  statuses: write       # mark a commit deployed
 
 concurrency:
-  # Group PER COMMIT (not a single shared group): with one shared group, GitHub
-  # collapses queued runs to the latest when merges land back-to-back, so an
-  # intermediate commit's deploy gets cancelled before it runs — losing the signal
-  # for which change broke things. Per-commit, every merge's deploy runs to
-  # completion and its result is pinned to that commit (re-runs of the SAME commit
-  # still dedup). Trade-off: two near-simultaneous merges can deploy in parallel
-  # (last update-service wins); acceptable for dev, and worth it for the visibility.
-  group: checkin-deploy-dev-${{ github.event.workflow_run.head_sha }}
+  # One group, so one deploy runs and one run waits; a newer run replaces the
+  # waiting one. Nothing is lost by that: the gate picks what to ship when it
+  # starts, not from the event. A CI run that can't deploy gets a group of its own,
+  # so it never replaces a waiting run that can.
+  group: >-
+    checkin-deploy-dev${{ github.event_name == 'workflow_run' &&
+    (github.event.workflow_run.conclusion != 'success' || github.event.workflow_run.event != 'push') &&
+    format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false # never abandon a deploy mid-rollout
 
 env:
   AWS_REGION: us-east-2
+  WINDOW_MINUTES: 30
+  MAX_FAILURES: 3  # failed deploys of one commit before its retries stop
   IMAGE_REPO: ghcr.io/innovationtreehouse/checkin-dev
   ECS_CLUSTER: checkin-dev
   ECS_SERVICE: checkin-dev
@@ -48,22 +59,60 @@ env:
   APP_URL: https://ops-dev.innovationtreehouse.org
 
 jobs:
+  gate:
+    name: Decide whether to deploy
+    # A CI run counts only when it is a green push to main, not a PR's.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      deploy: ${{ steps.gate.outputs.deploy }}
+      target: ${{ steps.gate.outputs.target }}
+      prs: ${{ steps.gate.outputs.prs }}
+      commits: ${{ steps.gate.outputs.commits }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # This run may have waited behind a deploy, with more merges since.
+      - name: Fetch the current main
+        run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Decide
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -o pipefail
+          scripts/dev-deploy-gate.sh | tee -a "$GITHUB_STEP_SUMMARY"
+
   deploy:
     name: Build, migrate, roll out
-    # Only deploy a green push to main — skip CI runs from PRs / merge_group.
-    if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push'
+    needs: gate
+    if: needs.gate.outputs.deploy == 'true'
     runs-on: ubuntu-24.04-arm  # native ARM64 — task defs require arm64 images
+    timeout-minutes: 90  # a hung deploy would hold up every later one
     outputs:
       image_tag: ${{ steps.vars.outputs.sha }}
     steps:
       - name: Resolve deployed commit
         id: vars
         run: |
-          SHA='${{ github.event.workflow_run.head_sha }}'
+          SHA='${{ needs.gate.outputs.target }}'
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${SHA:0:7}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout deployed commit
         uses: actions/checkout@v5
@@ -110,6 +159,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The deployed commit can be older than this workflow file, so the image push
+      # and ECS task scripts come from the workflow's own commit. They are moved
+      # out of the workspace to keep the deployed checkout clean.
+      - name: Checkout this workflow's scripts
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow-scripts
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Move the scripts out of the workspace
+        run: |
+          set -euo pipefail
+          mv .workflow-scripts/scripts "$RUNNER_TEMP/workflow-scripts"
+          rm -rf .workflow-scripts
+
       - name: Build and push image
         id: build
         env:
@@ -124,25 +190,8 @@ jobs:
             --build-arg NEXT_PUBLIC_GIT_BRANCH="main" \
             -f checkin-app/Dockerfile \
             -t "$IMAGE" .
-          docker push "$IMAGE"
+          "$RUNNER_TEMP/workflow-scripts/ci-push-image.sh" "$IMAGE"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-
-      # The deployed commit can be older than this workflow file, so the ECS task
-      # script comes from the workflow's own commit. It is moved out of the
-      # workspace to keep the deployed checkout clean.
-      - name: Checkout this workflow's scripts
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .workflow-scripts
-          sparse-checkout: scripts
-          persist-credentials: false
-
-      - name: Move the scripts out of the workspace
-        run: |
-          set -euo pipefail
-          mv .workflow-scripts/scripts "$RUNNER_TEMP/workflow-scripts"
-          rm -rf .workflow-scripts
 
       - name: Run database migrations
         env:
@@ -186,6 +235,14 @@ jobs:
           # migration per release, retry loop below handles DB wake-up).
           ECS_SPOT=1 "$RUNNER_TEMP/workflow-scripts/run-ecs-task.sh" \
             "$MIGRATE_ARN" "$RUNNER_TEMP/migrate-overrides.json" "Database migration"
+
+      # Credentials last one hour, and the build plus a 30-minute migration can use
+      # most of it. The rollout and the steps after it start with a fresh hour.
+      - name: Renew AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Deploy to ECS
         env:
@@ -235,46 +292,83 @@ jobs:
         with:
           environment: dev
 
-      - name: Report result on the PR
-        if: always()
+      # The gate counts a commit as deployed only once it carries this status.
+      - name: Mark the commit deployed
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.vars.outputs.sha }}
-          SHORT_SHA: ${{ steps.vars.outputs.short_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
+            -f state=success -f context=dev-deploy \
+            -f description="Deployed to dev" -f target_url="$RUN_URL"
+
+      # The gate counts these to stop retrying a commit. A timeout reads as cancelled.
+      - name: Mark the deploy failed
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ needs.gate.outputs.target }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
+            -f state=failure -f context=dev-deploy \
+            -f description="Dev deploy failed" -f target_url="$RUN_URL"
+
+      - name: Report result on each PR
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ needs.gate.outputs.target }}
+          PRS: ${{ needs.gate.outputs.prs }}
+          COMMITS: ${{ needs.gate.outputs.commits }}
           STATUS: ${{ job.status }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          # Find the PR the merged commit came from. Empty for direct pushes.
-          PR=$(gh api "repos/${{ github.repository }}/commits/$SHA/pulls" \
-                 --jq '.[0].number' 2>/dev/null || true)
-          if [ -z "$PR" ] || [ "$PR" = "null" ]; then
-            echo "No PR associated with $SHA — skipping comment."
-            exit 0
-          fi
+          SHORT_SHA=${SHA:0:7}
+          FAILED_MARK='<!-- dev-deploy-failed -->'
+          SHIPPED=""
+          for pr in $PRS; do SHIPPED="$SHIPPED"$'\n'"- #$pr"; done
+          for sha in $COMMITS; do SHIPPED="$SHIPPED"$'\n'"- \`$sha\` (no PR)"; done
 
           if [ "$STATUS" = "success" ]; then
             BODY="### ✅ Deployed to dev
           Commit \`$SHORT_SHA\` is live on [$APP_URL]($APP_URL).
           - Image: \`$IMAGE_REPO:$SHORT_SHA\`
           - Migrations: applied · Service: stable
-          - [Deploy run]($RUN_URL)"
+          - [Deploy run]($RUN_URL)
+
+          Shipped in this deploy:
+          $SHIPPED"
           else
-            BODY="### ❌ Dev deploy failed
+            BODY="$FAILED_MARK
+          ### ❌ Dev deploy failed
           Commit \`$SHORT_SHA\` did **not** deploy to dev (status: \`$STATUS\`).
           - [Deploy run]($RUN_URL) — check the logs.
-          - The dev environment still runs the previous image."
+          - Scheduled runs try again until this commit has failed $MAX_FAILURES times. After that, a new merge or a manual run of Deploy dev tries again.
+          - Further failures are not posted here.
+
+          In this deploy:
+          $SHIPPED"
           fi
 
-          gh pr comment "$PR" --body "$BODY"
-          echo "Posted result on PR #$PR"
+          for pr in $PRS; do
+            # A failing deploy is retried every window, so a PR hears of it once.
+            if [ "$STATUS" != "success" ]; then
+              told=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$pr/comments" --jq '.[].body' || true)
+              if grep -qF -- "$FAILED_MARK" <<<"$told"; then continue; fi
+            fi
+            gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body "$BODY" \
+              || echo "::warning::could not comment on PR #$pr"
+          done
 
   # s-read rides every dev deploy: the checkin pipeline owns s-read deploys,
   # and deploy-s-read.yml's manual dispatch serves ad-hoc runs. Runs after the app is out; same commit; migrate-and-code mode.
   s-read:
     name: Deploy s-read (dev)
-    needs: deploy
+    needs: [gate, deploy]
     uses: ./.github/workflows/deploy-s-read.yml
     with:
       environment: dev
-      ref: ${{ github.event.workflow_run.head_sha }}
+      ref: ${{ needs.gate.outputs.target }}

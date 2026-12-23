@@ -56,6 +56,7 @@ describe("membership-ops/households page", () => {
     const { container } = renderWithProviders(<AdminHouseholdsPage />);
     await screen.findByText("The Smiths");
 
+    expect(screen.getByRole("columnheader", { name: "BG check lapse date" })).toBeInTheDocument();
     expect(container.textContent).toContain("Aug 15, 2024");
     expect(container.textContent).not.toContain("Aug 14, 2024");
   });

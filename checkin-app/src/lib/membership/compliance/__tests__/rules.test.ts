@@ -8,7 +8,7 @@ import { isBlanketStamp, mergeSourceIdentities, pickMergeSource, stampedLeads, t
 
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const program = (id: number, appliesToYear: number) => ({ id, name: `Program ${id}`, appliesToYear });
-const NO_POSITIONS = { budgetOwnersOwned: 0, budgetOwnerTreasurerships: 0, roles: 0 };
+const NO_POSITIONS = { budgetOwnersOwned: 0, budgetOwnerTreasurerships: 0, toolStatuses: 0, roles: 0 };
 const person = (over: Partial<ObligatedPerson> = {}): ObligatedPerson => ({
     programParticipants: [],
     programVolunteers: [],
@@ -23,6 +23,7 @@ describe("servedYear", () => {
     it.each([
         ["program places only: the latest program year", person({ programParticipants: [{ program: program(1, 2025) }], programsLed: [program(2, 2027)] }), 2027],
         ["a role holder with no program: the live year", person({ _count: { ...NO_POSITIONS, roles: 1 } }), 2026],
+        ["a program before the live year and a tool certifier: the live year wins", person({ programVolunteers: [{ isCore: false, program: program(6, 2025) }], _count: { ...NO_POSITIONS, toolStatuses: 1 } }), 2026],
         ["no attachment at all: the live year", person(), 2026],
         ["a program before the live year and a role: the live year wins", person({ instancesLed: [{ program: program(3, 2025) }], _count: { ...NO_POSITIONS, budgetOwnersOwned: 1 } }), 2026],
         ["an administered program's year counts", person({ programsAdministered: [{ program: program(5, 2027) }] }), 2027],

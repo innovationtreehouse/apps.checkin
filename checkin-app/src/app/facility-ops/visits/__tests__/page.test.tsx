@@ -2,7 +2,7 @@
 jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock({ followUrl: true }));
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- jest.mock factories run hoisted, before imports exist
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
-jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn() } }));
+jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn(), update: jest.fn() } }));
 
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { renderWithProviders, mockFetchJson as mockRoutes, setSearchParams, setSession, resetRtl, router } from "@/test-helpers/rtl";
@@ -153,6 +153,24 @@ describe("facility-ops/visits page", () => {
     expect(Object.fromEntries(listReads(fetchMock).at(-1) ?? [])).toMatchObject({ page: "2", q: "Val" });
     expect(router.push).not.toHaveBeenCalled();
     expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("shows why the server refused a removal, and keeps the visit listed", async () => {
+    setSession({ id: 1, isBoardMember: true });
+    const reads = mockVisits(() => visits);
+    const refusal = { error: "Use My Visits." };
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "DELETE"
+        ? { ok: false, status: 403, json: async () => refusal, text: async () => JSON.stringify(refusal) } as Response
+        : reads(input, init)) as unknown as typeof fetch;
+    renderWithProviders(<AdminVisitsPage />);
+    await screen.findByText("Val Volunteer");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Delete Visit Record" })).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(notifications.show).toHaveBeenCalledWith(expect.objectContaining({ message: refusal.error, color: "red" })));
+    expect(screen.getByText("Val Volunteer")).toBeInTheDocument();
   });
 
   it("loads and renders visit rows", async () => {

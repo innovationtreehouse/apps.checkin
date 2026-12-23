@@ -3,11 +3,10 @@ import { ExpenseReceivedOrgEventStatus, ReceivedExpensePayloadStatus } from "./g
 import type { Prisma } from "./generated/prisma/client";
 import { db } from "./db";
 import { getOrgId } from "./runtime";
-import { checkAndProcessExpense, retryQbPost } from "./lib/expense-qb-processor";
-import { FAILED_AGAIN } from "./lib/retry";
+import { retryQbPost } from "./lib/expense-qb-processor";
 import { retryOutcomeNotice, STUCK_NOTICE } from "./lib/outcome-notices";
 import type { Actor } from "./lib/workflow-engine";
-import { NO_SINGLE_ACCOUNT, retryRefusal } from "./services/holdService";
+import { NO_SINGLE_ACCOUNT, retryPreparation, retryRefusal } from "./services/holdService";
 import { retryCatalogEvent } from "./services/catalogEventConsumer";
 import { retryFailedPayload } from "./services/intakeService";
 
@@ -64,9 +63,7 @@ export async function retryStuckItem({ id, step }: { id: string; step: string },
     case QB_PROCESSING: {
       const orgId = await getOrgId();
       if (!(await db.expense.findFirst({ where: { id, orgId, stage: "qb_error" }, select: { id: true } }))) throw new ServiceError(404, "No failed QuickBooks processing for this expense");
-      await checkAndProcessExpense(orgId, id, by);
-      if (await db.expense.findFirst({ where: { id, stage: "qb_error" }, select: { id: true } })) throw new ServiceError(409, FAILED_AGAIN);
-      return;
+      return retryPreparation(orgId, id, by);
     }
     case QB_POSTING: {
       const orgId = await getOrgId();

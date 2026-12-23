@@ -24,12 +24,19 @@ import {
 import { orgToday } from '@/lib/appSettings';
 import { addHouseholdLead } from '@/lib/household/leads';
 import { markContractSigned } from '@/lib/membership/external';
+import { GET as MEMBERSHIP_GET } from '@/app/api/membership/route';
+import { PATCH as PROGRAM_PATCH } from '@/app/api/programs/[id]/route';
+import { POST as PARTICIPANTS_POST } from '@/app/api/programs/[id]/participants/route';
+import { POST as VOLUNTEERS_POST } from '@/app/api/programs/[id]/volunteers/route';
+import { getServerSession } from 'next-auth/next';
+import type { NextRequest } from 'next/server';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
+import { signedIn } from '@/test-helpers/signedIn';
 import { applicationTracks } from '@/test-helpers/applicationTracks'
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -390,6 +397,103 @@ describe('PERSON_AGREEMENT triggers', () => {
             const [opened] = await agreementsFor(person.id);
             expect(opened.membershipYear).toBe(PAID_YEAR + 1); // the year paid for, not the year applied for
         });
+    });
+
+    describe('taking part through the program routes', () => {
+        let boardId: number;
+
+        beforeAll(async () => {
+            const hh = await prisma.household.create({ data: { name: `${TAG} board` } });
+            boardId = (await fixtureClient.person.create({
+                data: { email: `board-${TAG}@example.com`, name: 'Board', householdId: hh.id, isDeclaredAdult: true, isHouseholdLead: true, isBoardMember: true },
+            })).id;
+        });
+
+        beforeEach(() => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isSysadmin: false, isBoardMember: true } });
+        });
+
+        /** A non-lead adult in a household that is already a member, with no agreement yet. */
+        async function memberAdult(slug: string) {
+            const hh = await makeMemberHousehold(slug);
+            await makePerson(`${slug}-lead`, hh.id, { dateOfBirth: AGE_30, isHouseholdLead: true });
+            const adult = await makePerson(`${slug}-adult`, hh.id, { dateOfBirth: AGE_30 });
+            expect(await agreementCountFor(adult.id)).toBe(0);
+            return adult.id;
+        }
+
+        async function openProgram(slug: string) {
+            const program = await prisma.program.create({
+                data: { leadMentorId: programLeaderId, appliesToYear: PAID_YEAR, ...fixtureProgramName(`${TAG} ${slug} program`), ...IN_THIS_YEAR, enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01') },
+            });
+            return program.id;
+        }
+
+        const send = (method: string, body: unknown) => new Request('http://localhost:4000/api/programs/x', { method, body: JSON.stringify(body) }) as unknown as NextRequest;
+        const params = (id: number) => ({ params: Promise.resolve({ id: String(id) }) });
+
+        async function expectOneOpened(personId: number) {
+            const agreements = await agreementsFor(personId);
+            expect(agreements).toHaveLength(1);
+            expect(agreements[0]).toMatchObject({ status: 'PENDING_EXTERNAL_ACTION', membershipYear: PAID_YEAR });
+        }
+
+        it('opens when they are made a volunteer', async () => {
+            const adultId = await memberAdult('route-volunteer');
+            const programId = await openProgram('route-volunteer');
+
+            const res = await VOLUNTEERS_POST(send('POST', { personId: adultId, acknowledgeCheck: true }), params(programId));
+
+            expect(res.status).toBe(200);
+            await expectOneOpened(adultId);
+        });
+
+        it('opens when they are enrolled', async () => {
+            const adultId = await memberAdult('route-enroll');
+            const programId = await openProgram('route-enroll');
+
+            const res = await PARTICIPANTS_POST(send('POST', { personId: adultId }), params(programId));
+
+            expect(res.status).toBe(200);
+            await expectOneOpened(adultId);
+        });
+
+        it("opens when a program's leader is changed to them", async () => {
+            // A new leader needs a current check, and none is current while no recheck interval is set.
+            await prisma.boardSettings.update({ where: { id: 1 }, data: { bgRecheckMonths: 29 } });
+            const adultId = await memberAdult('route-leader');
+            await fixtureClient.person.update({ where: { id: adultId }, data: { ...signedIn(), lastBackgroundCheck: NOW } });
+            const programId = await openProgram('route-leader');
+
+            const res = await PROGRAM_PATCH(send('PATCH', { leadMentorId: adultId }), params(programId));
+
+            expect(res.status).toBe(200);
+            expect((await prisma.program.findUniqueOrThrow({ where: { id: programId } })).leadMentorId).toBe(adultId);
+            await expectOneOpened(adultId);
+            await prisma.emailOutbox.deleteMany({ where: { recipientPersonId: { in: [adultId, programLeaderId] } } });
+        });
+    });
+
+    it('GET /api/membership shows an unsigned agreement to the person who owes it, not to their lead or another adult, until it is signed', async () => {
+        const hh = await makeMemberHousehold('shown-to');
+        const lead = await makePerson('shown-to-lead', hh.id, { dateOfBirth: AGE_30, isHouseholdLead: true });
+        const owes = await makePerson('shown-to-owes', hh.id, CHILD);
+        const other = await makePerson('shown-to-other', hh.id, CHILD);
+        const opened = await openPersonAgreementOnEngage(owes.id, NOW);
+
+        const shownTo = async (person: { id: number; isHouseholdLead: boolean }) => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: person.id, isSysadmin: false, isBoardMember: false, householdId: hh.id, householdLead: person.isHouseholdLead } });
+            const res = await MEMBERSHIP_GET(new Request('http://localhost:4000/api/membership') as unknown as NextRequest);
+            expect(res.status).toBe(200);
+            return (await res.json()).personAgreement ?? null;
+        };
+
+        expect(await shownTo(owes)).toMatchObject({ id: opened!.id, membershipYear: PAID_YEAR });
+        expect(await shownTo(lead)).toBeNull();
+        expect(await shownTo(other)).toBeNull();
+
+        await markContractSigned(opened!.id, owes.id);
+        expect(await shownTo(owes)).toBeNull();
     });
 
     it('signing completes it outright — ACTIVE, no payment or BG gate', async () => {

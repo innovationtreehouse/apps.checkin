@@ -7,8 +7,9 @@
  * here we keep auth assertions minimal and focus on audit + persistence.
  */
 
-import { PUT } from '@/app/api/admin/settings/localization/route';
+import { GET, PUT } from '@/app/api/admin/settings/localization/route';
 import { normalizeAuditData } from '@/lib/auditPayload';
+import { APP_SETTINGS_DEFAULTS, getAppSettings } from '@/lib/appSettings';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
@@ -22,9 +23,9 @@ function asAdmin(id: number) {
 function asUser(id: number) {
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id, isSysadmin: false } });
 }
-function jsonReq(body?: unknown) {
+function jsonReq(body?: unknown, method = 'PUT') {
     return new Request('http://localhost:4000/api/admin/settings/localization', {
-        method: 'PUT',
+        method,
         ...(body ? { body: JSON.stringify(body) } : {}),
     }) as never;
 }
@@ -57,7 +58,7 @@ describe('Localization settings API', () => {
         // restoring means DELETING the row this suite's PUTs created — leaving it
         // would leak America/New_York to whatever suite shares the worker next
         // (the intermittent eventsAPI 13:00-vs-12:00 failures in the merge queue).
-        if (prevSettings) await prisma.appSettings.update({ where: { id: 1 }, data: prevSettings });
+        if (prevSettings) await prisma.appSettings.upsert({ where: { id: 1 }, create: { id: 1, ...prevSettings }, update: prevSettings });
         else await prisma.appSettings.deleteMany({ where: { id: 1 } });
         await prisma.$disconnect();
     });
@@ -68,6 +69,21 @@ describe('Localization settings API', () => {
 
         asUser(plainId);
         expect((await PUT(jsonReq({ timezone: 'America/New_York' }))).status).toBe(403);
+    });
+
+    it('reads the defaults without creating the row, and the first save creates it', async () => {
+        asAdmin(adminId);
+        await prisma.appSettings.deleteMany({ where: { id: 1 } });
+
+        const res = await GET(jsonReq(undefined, 'GET'));
+        expect(res.status).toBe(200);
+        expect((await res.json()).settings).toMatchObject(APP_SETTINGS_DEFAULTS);
+        expect(await getAppSettings()).toEqual({ timezone: APP_SETTINGS_DEFAULTS.timezone, locale: APP_SETTINGS_DEFAULTS.locale });
+        expect(await prisma.appSettings.count()).toBe(0);
+
+        expect((await PUT(jsonReq({ locale: 'en-GB' }))).status).toBe(200);
+        expect(await prisma.appSettings.findUnique({ where: { id: 1 } })).toMatchObject({ ...APP_SETTINGS_DEFAULTS, locale: 'en-GB' });
+        await prisma.auditLog.deleteMany({ where: { actorId: adminId, tableName: 'AppSettings' } });
     });
 
     it('persists the update and writes one audit row', async () => {

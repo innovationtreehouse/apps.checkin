@@ -32,6 +32,7 @@ import { householdOf } from "@/lib/components/ports";
 import { householdWithMembership, IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { parsePersonName } from "@/lib/person/name";
 import { peopleWithoutAccount } from "@/lib/person/filters";
+import { sameAddress } from "@/lib/prismaEmailNormalize";
 import { config } from "@/lib/config";
 import { receiptFileStore } from "@/lib/receipt/fileStore";
 import { gmailAccessToken } from "@/lib/receipt/gmailToken";
@@ -125,7 +126,7 @@ async function submitterByEmail(rawAddress: string): Promise<ReceiptPrincipal | 
   const matches = await prisma.person.findMany({
     where: {
       ...SIGN_IN_VERIFIED_PERSON,
-      OR: [{ email: { equals: address, mode: "insensitive" } }, { mailAliases: { some: { address, approvedAt: { not: null } } } }],
+      OR: [{ email: sameAddress(address) }, { mailAliases: { some: { address, approvedAt: { not: null } } } }],
     },
     include: {
       mailAliases: { where: { address, approvedAt: { not: null } }, select: { id: true } },
@@ -283,6 +284,10 @@ async function orgDay(at: Date): Promise<string> {
   return formatDate(at, { timeZone: await resolveDisplayTimezone(), dateStyle: "medium" });
 }
 
+async function orgTimeZone(): Promise<string> {
+  return (await import("@/lib/appSettings")).resolveDisplayTimezone();
+}
+
 /** Today in the org's display time zone, as YYYY-MM-DD. */
 async function orgTodayIso(): Promise<string> {
   const { orgToday } = await import("@/lib/appSettings");
@@ -298,7 +303,7 @@ export function configureRuntime(): void {
     people: { submitterByEmail, rememberMailAlias, mailClaimant, dropMailClaim },
     personNames: { namesOf: personNames },
     problemDismissals: { withoutDismissed },
-    orgDates: { day: orgDay, today: orgTodayIso },
+    orgDates: { day: orgDay, today: orgTodayIso, timeZone: orgTimeZone },
     reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: peopleWithoutAccount, named: reimburseesNamed, addNonMemberAdult: addNonMemberReimbursee },
     alerts,
     mailbox: receiptMailbox(),

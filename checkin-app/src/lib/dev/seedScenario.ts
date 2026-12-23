@@ -17,7 +17,7 @@ import { setBucketOwner, setBucketTreasurer } from "@/lib/finance/budgetOwners";
 import { createTrustedAdult, decideReview, revokeReview, renewTrustedAdult } from "@/lib/trusted-adult/service";
 import { DEV_SEED_BUCKET_CLASSES, DEV_SEED_ORG_LEVEL_BUCKETS } from "@/lib/dev/linkNames";
 import type { ScholarshipRequestKind } from "@/generated/prisma/client";
-import { seedSignIn, type SeedProgram } from "@/lib/dev/seed-helpers";
+import { seedSignIn, seedToday, type SeedProgram } from "@/lib/dev/seed-helpers";
 
 // The dev scenario on top of seedBaseline: households in each membership state, program staff,
 // buckets for every Class the seed links, enrollments with payment-plan requests, and attendance.
@@ -43,8 +43,8 @@ export interface FamilySpec {
 }
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
-const yearsAgo = (years: number, extraDays = 0) => new Date(Date.now() - years * 365.25 * DAY_MS - extraDays * DAY_MS);
-export const monthsAgo = (months: number) => new Date(Date.now() - months * 30.4 * DAY_MS);
+const yearsBefore = (today: Date, years: number, extraDays = 0) => new Date(today.getTime() - Math.round(years * 365.25 + extraDays) * DAY_MS);
+const monthsBefore = (today: Date, months: number) => new Date(today.getTime() - Math.round(months * 30.4) * DAY_MS);
 
 const FAMILIES: FamilySpec[] = [
     {
@@ -174,13 +174,14 @@ export async function seedScenario(prisma: Db): Promise<void> {
 }
 
 export async function createFamily(prisma: Db, family: FamilySpec): Promise<Person[]> {
+    const today = await seedToday(prisma);
     const personData = (spec: PersonSpec, householdId: number) => ({
         name: spec.name,
         email: spec.email ?? null,
         phone: spec.phone ?? null,
-        dateOfBirth: yearsAgo(spec.age, spec.age === 17 ? -21 : 40),
+        dateOfBirth: yearsBefore(today, spec.age, spec.age === 17 ? -21 : 40),
         householdId,
-        lastBackgroundCheck: spec.age >= 18 && family.bgMonthsAgo !== undefined ? monthsAgo(family.bgMonthsAgo) : null,
+        lastBackgroundCheck: spec.age >= 18 && family.bgMonthsAgo !== undefined ? monthsBefore(today, family.bgMonthsAgo) : null,
     });
     // The household, its lead and the lead flag commit together, so the household never has members but no lead.
     const lead = await prisma.$transaction(async (tx) => {
@@ -250,7 +251,7 @@ export async function seedMembership(prisma: Db, family: FamilySpec, leadPerson:
     if (m === "volunteer") await prisma.orgMembership.update({ where: { id: membership.id }, data: { isVolunteerFamily: true } });
     if (m === "renewing") await createRenewalProcess(membership.id, year);
     if (family.bgExpiredAfter) {
-        await prisma.person.updateMany({ where: { householdId: leadPerson.householdId, lastBackgroundCheck: { not: null } }, data: { lastBackgroundCheck: monthsAgo(50) } });
+        await prisma.person.updateMany({ where: { householdId: leadPerson.householdId, lastBackgroundCheck: { not: null } }, data: { lastBackgroundCheck: monthsBefore(await seedToday(prisma), 50) } });
     }
 }
 

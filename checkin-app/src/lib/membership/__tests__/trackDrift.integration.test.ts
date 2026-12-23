@@ -192,6 +192,27 @@ describe('application-track drift report', () => {
         expect(await classesOf(id)).toEqual(['accepted-blocked-before-submit']);
     });
 
+    describe('a submitted application that is blocked', () => {
+        const move = (affectedEntityId: number, from: string, newData: Prisma.InputJsonObject) =>
+            prisma.auditLog.create({ data: { actorId: 0, actorSystem: `system:${TAG}`, action: 'EDIT', tableName: 'OrgMembershipProcess', affectedEntityId, oldData: { status: from }, newData, timestamp: T } });
+
+        it('is in step with no blocked time of its own when a rejected check review blocked it', async () => {
+            const f = await family();
+            const review = await seed({ kind: 'PERSON_BG', status: 'BLOCKED', subjectPersonId: f.adultId, blockedAt: T });
+            const id = await seed({ ...waiting(f), status: 'BLOCKED', checkGate: 'BLOCKED' });
+            await move(id, 'INTAKE', { status: 'PENDING_EXTERNAL_ACTION' });
+            await move(id, 'PENDING_EXTERNAL_ACTION', { status: 'BLOCKED', reason: 'check review rejected', blockingReviewIds: [review] });
+            expect(await classesOf(id)).toEqual([]);
+        });
+
+        it('track-blocked-at: needs one when anything else blocked it', async () => {
+            const id = await seed({ ...waiting(await family()), status: 'BLOCKED' });
+            await move(id, 'INTAKE', { status: 'PENDING_EXTERNAL_ACTION' });
+            await move(id, 'PENDING_EXTERNAL_ACTION', { status: 'BLOCKED' });
+            expect(await classesOf(id)).toEqual(['track-blocked-at']);
+        });
+    });
+
     it('accepted-check-fell-back: waiting for payment while no check is started', async () => {
         const id = await seed({ ...waiting(await family()), status: 'PENDING_PAYMENT', contractSignedAt: T });
         expect(await classesOf(id)).toEqual(['accepted-check-fell-back']);

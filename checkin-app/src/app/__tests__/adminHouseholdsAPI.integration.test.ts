@@ -37,7 +37,7 @@ describe('Admin Households API Integration Tests', () => {
     let testHousehold2Id: number;
     let testProgramId: number;
 
-    // BG "valid until" fixtures: a dedicated household with two leads
+    // BG check lapse date fixtures: a dedicated household with two leads
     // (B checked later than A) and a non-lead PERSON_BG-subject stand-in (C, latest
     // of all) plus a member with no check on file (D).
     let bgHouseholdId: number;
@@ -80,7 +80,7 @@ describe('Admin Households API Integration Tests', () => {
             where: { name: { contains: 'Households API Test' } }
         });
 
-        // BG "valid until" fixtures — created AFTER the leaked-state cleanup above (its
+        // BG check lapse date fixtures — created AFTER the leaked-state cleanup above (its
         // name/email patterns match "Households API Test"/"households-api-test", so
         // creating these first would just have them wiped out by the next few lines).
         const bgHousehold = await prisma.household.create({ data: { name: 'Households API Test BG' } });

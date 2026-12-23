@@ -26,6 +26,8 @@ interface ShopifyOrder {
     processed_at?: string | null;
     /** Coupons applied at checkout — the program member-code entitlement check below. */
     discount_codes?: { code?: string }[];
+    /** What the coupons took off the order. */
+    total_discounts?: string | null;
 }
 
 // Shopify Webhook for `orders/paid`.
@@ -45,6 +47,7 @@ export const POST = withWebhook({ provider: "shopify", verify: (req, rawBody) =>
             financialStatus: order.financial_status ?? null,
             cancelledAt: order.cancelled_at ? new Date(order.cancelled_at) : null,
             totalRefundedCents: 0,
+            discountCents: dollarsToCentsOrNull(order.total_discounts ?? undefined) ?? 0,
             lines: (order.line_items ?? []).map((li) => {
                 const quantity = li.quantity ?? 1;
                 return { variantId: String(li.variant_id), quantity, currentQuantity: li.current_quantity ?? quantity, ...(li.price && { unitPriceCents: dollarsToCentsOrNull(li.price) }) };

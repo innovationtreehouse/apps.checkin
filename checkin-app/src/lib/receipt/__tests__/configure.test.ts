@@ -451,6 +451,10 @@ describe('receipt runtime: Problems list dismissals', () => {
 });
 
 describe('receipt runtime: org dates', () => {
+    it("hands the library the org's display time zone", async () => {
+        await expect(boundConfig().orgDates?.timeZone()).resolves.toBe('America/Chicago');
+    });
+
     it("writes a day in the org's display time zone, not UTC", async () => {
         await expect(boundConfig().orgDates?.day(new Date('2026-11-12T03:00:00Z'))).resolves.toBe(
             new Date('2026-11-12T03:00:00Z').toLocaleDateString(undefined, { timeZone: 'America/Chicago', dateStyle: 'medium' }),

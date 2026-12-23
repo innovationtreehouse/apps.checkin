@@ -11,9 +11,13 @@ import { PEOPLE_PICKER_LIMIT, peoplePickerUrl } from '@/lib/peopleSearch';
 import { EntityPicker } from '@/components/admin/EntityPicker';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { membershipYearLabel } from '@/lib/programYear';
+import { fullPriceToShow } from '@/lib/programCheckout';
+import { isFreeProgram } from '@/lib/programs/freePlace';
 import { ProgramYearField, YearBoundaryError, formYearsTouched, type YearBoundary } from '../../ProgramYearField';
 import { ProgramShopifySection } from './ProgramShopifySection';
 import type { ProgramDetail, ParticipantOption } from './page';
+
+const priceText = (cents: number | null): string => (cents === null ? "" : String(cents / 100));
 
 function mentorLabel(name: string | null, email: string): string {
   const label = name || 'Unnamed';
@@ -43,9 +47,10 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   const [publiclyVisible, setPubliclyVisible] = useState(false);
   const [announceOnOpen, setAnnounceOnOpen] = useState(false);
   const [leadMentorIdInput, setLeadMentorIdInput] = useState("");
-  // Read-only here, so they follow the program even while the form has unsaved edits.
-  const orgMemberPrice = program.orgMemberPriceCents !== null ? String(program.orgMemberPriceCents / 100) : "";
-  const nonOrgMemberPrice = program.nonOrgMemberPriceCents !== null ? String(program.nonOrgMemberPriceCents / 100) : "";
+  // Null until edited, so an untouched price follows the program even while the form has unsaved edits.
+  const [freeEdit, setFreeEdit] = useState<boolean | null>(null);
+  const [memberPriceEdit, setMemberPriceEdit] = useState<string | null>(null);
+  const [fullPriceEdit, setFullPriceEdit] = useState<string | null>(null);
 
   // EntityPicker owns the transient query/results/loading; we keep only the selected id + its display label.
   const [mentorSearch, setMentorSearch] = useState("");
@@ -54,7 +59,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   const [saving, setSaving] = useState(false);
 
   // The form reseeds from a read only while it is unedited, so a late read never overwrites typing.
-  const generalForm = { startAt, endAt, yearChoice, offSaleAt, minAge, maxAge, maxParticipants, phase, enrollmentStatus, orgMemberOnly, publiclyVisible, announceOnOpen, leadMentorIdInput };
+  const generalForm = { startAt, endAt, yearChoice, offSaleAt, minAge, maxAge, maxParticipants, phase, enrollmentStatus, orgMemberOnly, publiclyVisible, announceOnOpen, leadMentorIdInput, freeEdit, memberPriceEdit, fullPriceEdit };
   const [seededGeneral, setSeededGeneral] = useState<typeof generalForm | null>(null);
 
   useSeedForm(program, !!seededGeneral && !shallowEqual(seededGeneral, generalForm), (data) => {
@@ -72,6 +77,9 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
       publiclyVisible: Boolean(data.publiclyVisible),
       announceOnOpen: Boolean(data.announceOnOpen),
       leadMentorIdInput: String(data.leadMentorId),
+      freeEdit: null,
+      memberPriceEdit: null,
+      fullPriceEdit: null,
     };
     setStartAt(form.startAt);
     setEndAt(form.endAt);
@@ -86,6 +94,9 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
     setPubliclyVisible(form.publiclyVisible);
     setAnnounceOnOpen(form.announceOnOpen);
     setLeadMentorIdInput(form.leadMentorIdInput);
+    setFreeEdit(null);
+    setMemberPriceEdit(null);
+    setFullPriceEdit(null);
     setSeededGeneral(form);
     setMentorSearch(data.leadMentor ? mentorLabel(data.leadMentor.name, data.leadMentor.email) : "");
     setIsEditingMentor(false);
@@ -108,6 +119,25 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
   const effectiveYear = candidateYear != null && years.includes(candidateYear) ? candidateYear : null;
 
   const statesYear = canStateYear && crossing;
+  const wasFree = isFreeProgram(program);
+  const isFree = freeEdit ?? wasFree;
+  const heldPlaces = program.participants.length;
+  const canEditPrices = isSysAdminOrBoard && heldPlaces === 0;
+  // Opening a paid members-only program sets its full price, even once places are held.
+  const opensToEveryone = program.orgMemberOnly && !orgMemberOnly && !wasFree && !isFree;
+  const canOpenToEveryone = isSysAdminOrBoard || wasFree || !program.orgMemberOnly;
+  const orgMemberPrice = memberPriceEdit ?? priceText(program.orgMemberPriceCents);
+  const nonOrgMemberPrice = fullPriceEdit ?? priceText(program.orgMemberOnly ? fullPriceToShow(program) : program.nonOrgMemberPriceCents);
+  const pricesEdited = freeEdit !== null || memberPriceEdit !== null || fullPriceEdit !== null;
+  const priceBody = isFree
+    ? freeEdit !== null && { orgMemberPrice: null, nonOrgMemberPrice: null }
+    : {
+      ...((memberPriceEdit !== null || freeEdit !== null) && { orgMemberPrice: orgMemberPrice || null }),
+      ...(!orgMemberOnly && (fullPriceEdit !== null || freeEdit !== null || opensToEveryone) && { nonOrgMemberPrice: nonOrgMemberPrice || null }),
+    };
+  const priceLockReason = !isSysAdminOrBoard ? "Only the Board can change the price."
+    : heldPlaces > 0 ? `The price is locked because ${heldPlaces} ${heldPlaces === 1 ? "person holds a place" : "people hold places"}, and every family pays the same price.`
+    : null;
 
   const handleSaveGeneral = (e: React.FormEvent) => {
     e.preventDefault();
@@ -146,8 +176,7 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
           maxParticipants: maxParticipants ? parseInt(maxParticipants) : null,
           phase, enrollmentStatus, orgMemberOnly, publiclyVisible: orgMemberOnly && publiclyVisible, announceOnOpen,
           leadMentorId: leadMentorIdInput ? parseInt(leadMentorIdInput) : null,
-          orgMemberPrice: orgMemberPrice || null,
-          nonOrgMemberPrice: nonOrgMemberPrice || null,
+          ...priceBody,
         })
       });
       const followUps = [saved?.warning, saved?.notice].filter((m): m is string => !!m);
@@ -162,9 +191,6 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
       setSaving(false);
     }
   };
-
-  // Pricing is fixed at creation; derive rather than track as state.
-  const isFree = program.orgMemberPriceCents === null && program.nonOrgMemberPriceCents === null;
 
   const downloadQr = () => {
     const url = `${window.location.origin}/programs/${program.id}`;
@@ -250,21 +276,22 @@ export function ProgramGeneralTab({ programId, program, isBoardMember, isSysAdmi
 
         <div>
           <NumberInput label="Max Participants (Optional)" value={maxParticipants} onChange={v => setMaxParticipants(String(v))} min={1} placeholder="Leave blank for unlimited" description="Sets the inventory limit on Shopify. Leave blank for unlimited enrollment." />
-          {(orgMemberPrice || nonOrgMemberPrice) && !maxParticipants && (
+          {!isFree && !maxParticipants && (
             <Alert color="yellow" variant="light" mt="xs">⚠️ No max participants set — Shopify will allow unlimited purchases for this program.</Alert>
           )}
         </div>
 
-        <Checkbox checked={isFree} disabled label="This is a free program (Pricing cannot be changed)" />
+        <Checkbox checked={isFree} onChange={e => setFreeEdit(e.currentTarget.checked === wasFree ? null : e.currentTarget.checked)} disabled={!canEditPrices} label="This is a free program" description={priceLockReason} />
 
         {!isFree && (
+          // Trimming leading zeros on blur would blank a typed 0, which is a price.
           <SimpleGrid cols={{ base: 1, sm: orgMemberOnly ? 1 : 2 }}>
-            <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} disabled />
-            {!orgMemberOnly && <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} disabled />}
+            <NumberInput label="Treehouse Member Price ($)" value={orgMemberPrice} onChange={v => setMemberPriceEdit(String(v))} min={0} decimalScale={2} trimLeadingZeroesOnBlur={false} disabled={!canEditPrices} required={pricesEdited} />
+            {!orgMemberOnly && <NumberInput label="Full Price ($)" value={nonOrgMemberPrice} onChange={v => setFullPriceEdit(String(v))} min={0} decimalScale={2} trimLeadingZeroesOnBlur={false} disabled={!canEditPrices && !(isSysAdminOrBoard && opensToEveryone)} required={pricesEdited || opensToEveryone} description={opensToEveryone ? "What non-members pay. People who already hold a place keep the price they claimed at." : undefined} />}
           </SimpleGrid>
         )}
 
-        <Checkbox checked={orgMemberOnly} onChange={e => setMemberOnly(e.currentTarget.checked)} label="Treehouse Members-Only Program" />
+        <Checkbox checked={orgMemberOnly} onChange={e => setMemberOnly(e.currentTarget.checked)} disabled={!canOpenToEveryone} label="Treehouse Members-Only Program" description={canOpenToEveryone ? undefined : "Only the Board can open a paid program to everyone, because that needs a full price."} />
 
         {orgMemberOnly && (
           <Checkbox

@@ -27,13 +27,19 @@ describe("enrollByHandIn", () => {
     const PROGRAM = { id: 7, maxParticipants: 10, shopifyVariantId: "v1", claimantShopifyVariantId: null, startAt: new Date("2027-03-01"), offSaleAt: null, saleEndedAt: null };
     const paid = { programId: 7, personId: 3, status: "ACTIVE", inventoryHeldAt: null, feeHelpRequest: "NONE", isPaymentPlanRequested: false, shopifyOrderId: "55" };
 
-    /** A transaction client holding `place`: an update lands only on a row with the status it asks for. Records every write that lands. */
-    function txWith(place: { status: string } | null, writes: string[]): TxClient {
+    type Place = { status: string; inventoryHeldAt: Date | null };
+    type PlaceFilter = { status?: string; inventoryHeldAt?: null | { not: null } };
+    const matches = (place: Place, { status, inventoryHeldAt }: PlaceFilter) =>
+        (status === undefined || status === place.status)
+        && (inventoryHeldAt === undefined || (inventoryHeldAt === null) === (place.inventoryHeldAt === null));
+
+    /** A transaction client holding `place`: an update lands only on a row with the status and the seat hold it asks for. Records every write that lands. */
+    function txWith(place: Place | null, writes: string[]): TxClient {
         const model = (name: string) => new Proxy({}, {
-            get: (_t, method: string) => async (args: { where?: { AND?: { status?: string }[] } }) => {
+            get: (_t, method: string) => async (args: { where?: { AND?: PlaceFilter[] } }) => {
                 if (method.startsWith("find")) return place;
                 if (method === "updateMany") {
-                    const count = place && (args.where?.AND ?? []).every((w) => w.status === undefined || w.status === place.status) ? 1 : 0;
+                    const count = place && (args.where?.AND ?? []).every((w) => matches(place, w)) ? 1 : 0;
                     if (count) writes.push(`${name}.${method}`);
                     return { count };
                 }
@@ -59,7 +65,9 @@ describe("enrollByHandIn", () => {
     it("activates a claim that is still unpaid", async () => {
         const writes: string[] = [];
         const unpaid = { ...paid, status: "PENDING", shopifyOrderId: null };
-        await enrollByHandIn(txWith(unpaid, writes), PROGRAM, 3, "OUTSIDE_PAYMENT", null, 99, "", new Date("2026-12-08"));
+        const { delta } = await enrollByHandIn(txWith(unpaid, writes), PROGRAM, 3, "OUTSIDE_PAYMENT", null, 99, "", new Date("2026-12-08"));
         expect(writes).toContain("programParticipant.updateMany");
+        // The place held no seat, so its seat comes off sale now.
+        expect(delta).toBe(-1);
     });
 });

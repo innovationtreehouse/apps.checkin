@@ -111,6 +111,31 @@ describe('POST /api/programs — name', () => {
         expect(mockProgramCreate).not.toHaveBeenCalled();
     });
 
+    it.each<[string, Record<string, unknown>, object | null | undefined, RegExp]>([
+        ['no leader', { leadMentorId: null }, undefined, /Leader is required/],
+        ['a leader who does not exist', {}, null, /Leader not found/],
+        ['a leader under 23', {}, { dateOfBirth: new Date('2020-01-01'), isDeclaredAdult: false, email: 'lead@example.com' }, /at least 23/],
+        ['a minimum age above the maximum', { minAge: 12, maxAge: 8 }, undefined, /minAge cannot exceed maxAge/],
+    ])('refuses %s, creating nothing', async (_label, fields, leader, message) => {
+        if (leader !== undefined) (prisma.person.findUnique as jest.Mock).mockResolvedValueOnce(leader);
+        const res = await post('Woodshop', fields);
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toMatch(message);
+        expect(mockProgramCreate).not.toHaveBeenCalled();
+    });
+
+    it('creates the program and warns when its Shopify stock could not be set', async () => {
+        const { createShopifySingleVariantProgram, createClaimantProduct } = jest.requireMock('@/lib/shopify/products');
+        createShopifySingleVariantProgram.mockResolvedValueOnce({ shopifyProductId: 'p1', shopifyVariantId: 'v1' });
+        createClaimantProduct.mockResolvedValueOnce({ claimantShopifyProductId: 'cp1', claimantShopifyVariantId: 'cv1' });
+        (jest.requireMock('@/lib/shopify/stock').adjustProgramInventory as jest.Mock).mockResolvedValueOnce(false);
+
+        const res = await post('Woodshop', { orgMemberPrice: '40', nonOrgMemberPrice: '50' });
+
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ success: true, program: { id: 45 }, warning: expect.stringMatching(/setting its Shopify stock failed/) });
+    });
+
     it('refuses a leader with no email on file, creating nothing', async () => {
         (prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ dateOfBirth: null, isDeclaredAdult: true, email: null });
         const res = await post('Woodshop');

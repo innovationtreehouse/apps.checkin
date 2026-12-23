@@ -20,7 +20,7 @@ import { api, useLoad } from "@/lib/api";
 import { normalizePhone, isValidEmail } from "@/lib/emergencyContacts/identity";
 import { useDisplayTimezone } from "@/components/TimezoneProvider";
 import { TrustedAdultContact } from "@/components/TrustedAdultContact";
-import { isAuthorizedApproval, reviewDay } from "@/lib/trusted-adult/filters";
+import { isAuthorizedApproval, renewalOpenBefore, reviewDay } from "@/lib/trusted-adult/filters";
 
 const STATUS_META: Record<string, { label: string; color: string }> = {
     PENDING_BOARD_REVIEW: { label: "Awaiting board review", color: "yellow" },
@@ -53,8 +53,6 @@ interface TrustedAdult {
     createdAt: string;
     reviews: Review[];
 }
-
-const EXPIRING_SOON_DAYS = 30;
 
 export default function TrustedAdultPanel() {
     const { data, error, reload } = useLoad<{ trustedAdults: TrustedAdult[] }>("/api/trusted-adults/mine");
@@ -235,7 +233,7 @@ export default function TrustedAdultPanel() {
                 const source = liveApproval ?? latest;
                 const reviewBy = source?.reviewBy ? new Date(source.reviewBy) : null;
                 const expiringSoon =
-                    reviewBy && effectiveStatus === "APPROVED" && reviewBy.getTime() - now < EXPIRING_SOON_DAYS * 86400000;
+                    reviewBy && effectiveStatus === "APPROVED" && reviewBy < renewalOpenBefore(new Date(now), timeZone);
                 const canResubmit = !changePending && (!!liveApproval || ["EXPIRED", "DENIED", "REVOKED"].includes(effectiveStatus));
                 // Mirrors renewTrustedAdult: a live approval renews only inside the expiry warning window.
                 const canRenew = canResubmit && (!liveApproval || !!expiringSoon);

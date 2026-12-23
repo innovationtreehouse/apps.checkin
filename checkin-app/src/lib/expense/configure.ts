@@ -18,7 +18,7 @@ import { dollarsToCents } from "@checkin/money";
 import { createVendor, type QboBill, type QboPurchase, type QboVendor } from "@checkin/quickbooks";
 import type { PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import { catalogEventsSince, getOrg } from "@/lib/components/host";
-import { budgetOwners, householdIds, householdOf, householdsOf, orgDay, quickBooksAccounts } from "@/lib/components/ports";
+import { budgetOwners, householdIds, householdOf, householdsOf, orgDay, orgDayStart, quickBooksAccounts } from "@/lib/components/ports";
 import { catalogReader } from "@/lib/catalog/reader";
 import { peopleWithoutAccount } from "@/lib/person/filters";
 import { BOOKS_MAP_ROLE_LABELS } from "@/lib/finance/booksMapLabels";
@@ -226,7 +226,7 @@ async function alertSweepIncomplete({ since }: { since: Date }): Promise<void> {
   const { postToList } = await import("@/lib/emailOutbox");
   const { config } = await import("@/lib/config");
   await postToList("finance", "finance.expenseSweepIncomplete", {
-    since: since.toISOString().slice(0, 10),
+    since: await orgDay(since),
     actionLink: `${config.baseUrl()}/expense/expenses`,
   });
 }
@@ -281,5 +281,6 @@ export function configureRuntime(): void {
     outbound: outboundCall,
     outcomeMail,
     orgDay,
+    orgDayStart,
   });
 }

@@ -5,8 +5,8 @@ import { hasKnownAge } from "@/lib/programAge";
 import { liveMembershipYear } from "@/lib/programYear";
 import { calculateAge } from "@/lib/time";
 
-/** A position that needs a current background check: seven program and bucket kinds, plus every role. */
-export type PositionKind = "VOLUNTEER" | "CORE_VOLUNTEER" | "PROGRAM_LEADER" | "PROGRAM_ADMINISTRATOR" | "RUN_LEADER" | "BUCKET_OWNER" | "BUCKET_TREASURER" | PersonRoleKind;
+/** A position that needs a current background check: the program, bucket and tool kinds, plus every role. */
+export type PositionKind = "VOLUNTEER" | "CORE_VOLUNTEER" | "PROGRAM_LEADER" | "PROGRAM_ADMINISTRATOR" | "RUN_LEADER" | "BUCKET_OWNER" | "BUCKET_TREASURER" | "TOOL_CERTIFIER" | PersonRoleKind;
 
 export type Position = { kind: PositionKind; label: string; year: number };
 
@@ -72,15 +72,15 @@ export function positionCheckStanding(
 /**
  * Every person holding a position that needs a current background check, one row
  * per person. Program positions serve in their program's year and stop counting once
- * the program ends; bucket places and roles serve in the live membership year. A
- * person known to be under 18 at the start of that year is left out, since a minor
- * is never checked; one with no age on file stays listed as NO_AGE. `today` is the
- * org's calendar day that picks the live year and judges a program's end.
+ * the program ends; bucket places, tool certifiers and roles serve in the live
+ * membership year. A person known to be under 18 at the start of that year is left
+ * out, since a minor is never checked; one with no age on file stays listed as NO_AGE.
+ * `today` is the org's calendar day that picks the live year and judges a program's end.
  */
 export async function positionHolders(db: DbClient, boundary: Date, recheckMonths: number, today: Date): Promise<PositionHolderRow[]> {
     const liveYear = liveMembershipYear(boundary, today)!;
     const runningProgram = runningProgramWhere(today);
-    const [volunteers, programs, administrators, runs, buckets, treasurers, roles] = await Promise.all([
+    const [volunteers, programs, administrators, runs, buckets, treasurers, certifiers, roles] = await Promise.all([
         db.programVolunteer.findMany({ where: { program: runningProgram }, select: { personId: true, isCore: true, program: { select: { name: true, appliesToYear: true } } } }),
         db.program.findMany({ where: runningProgram, select: { leadMentorId: true, name: true, appliesToYear: true } }),
         db.programAdministrator.findMany({ where: { program: runningProgram }, select: { personId: true, program: { select: { name: true, appliesToYear: true } } } }),
@@ -90,6 +90,7 @@ export async function positionHolders(db: DbClient, boundary: Date, recheckMonth
         }),
         db.budgetOwner.findMany({ where: { archivedAt: null, ownerId: { not: null } }, select: { ownerId: true, name: true } }),
         db.budgetOwnerTreasurer.findMany({ where: { budgetOwner: { archivedAt: null } }, select: { personId: true, budgetOwner: { select: { name: true } } } }),
+        db.toolStatus.findMany({ where: { level: "MAY_CERTIFY_OTHERS" }, select: { personId: true, tool: { select: { name: true } } } }),
         db.personRole.findMany({ select: { personId: true, role: true } }),
     ]);
 
@@ -103,6 +104,7 @@ export async function positionHolders(db: DbClient, boundary: Date, recheckMonth
     for (const r of runs) hold(r.leadMentorId, { kind: "RUN_LEADER", label: `Run leader: ${r.program.name} (${r.name})`, year: r.program.appliesToYear });
     for (const b of buckets) hold(b.ownerId!, { kind: "BUCKET_OWNER", label: `Bucket owner: ${b.name}`, year: liveYear });
     for (const t of treasurers) hold(t.personId, { kind: "BUCKET_TREASURER", label: `Bucket treasurer: ${t.budgetOwner.name}`, year: liveYear });
+    for (const c of certifiers) hold(c.personId, { kind: "TOOL_CERTIFIER", label: `Tool certifier: ${c.tool.name}`, year: liveYear });
     for (const r of roles) hold(r.personId, { kind: r.role, label: `Role: ${ROLE_LABEL[r.role]}`, year: liveYear });
 
     if (!held.size) return [];

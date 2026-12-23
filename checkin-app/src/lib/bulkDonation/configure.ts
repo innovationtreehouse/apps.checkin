@@ -88,7 +88,7 @@ function inKindQbPosting(): InKindQbPosting | undefined {
     async sweepIncomplete({ since }) {
       const { postToList } = await import("@/lib/emailOutbox");
       await postToList("finance", "finance.inKindSweepIncomplete", {
-        since: since.toISOString().slice(0, 10),
+        since: await orgDay(since),
         actionLink: `${config.baseUrl()}/donations/in-kind`,
       });
     },

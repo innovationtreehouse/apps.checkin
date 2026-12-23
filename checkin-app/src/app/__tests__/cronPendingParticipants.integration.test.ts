@@ -388,11 +388,13 @@ describe('Cron Pending-Participants API Integration Tests', () => {
 
         const warnings = async () => (await prisma.emailOutbox.findMany({ where: { recipient: TO } })).map((r) => r.templateKey);
 
-        it('sends the missed day-3 warning on day 4, once', async () => {
+        it('sends the missed day-3 warning on day 4, once, with 3 days left', async () => {
             process.env.CRON_SECRET = 'test-secret';
             await GET(mkReq('Bearer test-secret'));
             await GET(mkReq('Bearer test-secret'));
             expect(await warnings()).toEqual(['participant.pendingWarning.day3']);
+            const { subject } = await prisma.emailOutbox.findFirstOrThrow({ where: { recipient: TO } });
+            expect(subject).toBe('Please pay for Pending Cron Late Test Program within 3 days');
         });
 
         it('sends nothing when the warning is in the outbox under a random key', async () => {

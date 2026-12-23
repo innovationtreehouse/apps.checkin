@@ -139,6 +139,30 @@ describe('grantMembership opening an application', () => {
         expect(jest.mocked(prisma.auditLog.create).mock.calls[0][0].data.newData).toMatchObject({ membershipYear: data.membershipYear });
     });
 
+    describe('when another start wins the insert', () => {
+        const LOST = Object.assign(new Error('unique'), { code: 'P2002' });
+        type Found = Awaited<ReturnType<typeof prisma.orgMembershipProcess.findFirst>>;
+
+        beforeEach(() => {
+            findUnique.mockResolvedValue({ status: 'NONE' } as Membership);
+            jest.mocked(prisma.orgMembership.findUniqueOrThrow).mockResolvedValue({ id: 3, status: 'NONE' } as Awaited<ReturnType<typeof prisma.orgMembership.findUniqueOrThrow>>);
+            jest.mocked(prisma.$queryRaw).mockResolvedValue([{ status: 'NONE' }]);
+            jest.mocked(prisma.orgMembershipProcess.findMany).mockResolvedValue([]);
+            jest.mocked(prisma.orgMembershipProcess.create).mockRejectedValueOnce(LOST);
+        });
+
+        it("returns the winner's application, as one the grant did not open", async () => {
+            jest.mocked(prisma.orgMembershipProcess.findFirst).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 44, kind: 'INITIAL', status: 'INTAKE' } as Found);
+            await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, LIVE_YEAR, 'NONE')).resolves.toMatchObject({ paid: false, opened: false, process: { id: 44 } });
+            expect(prisma.auditLog.create).not.toHaveBeenCalled();
+        });
+
+        it('fails rather than reporting an application when no winner is found', async () => {
+            jest.mocked(prisma.orgMembershipProcess.findFirst).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+            await expect(grantMembership(7, { actorId: 99, reason: 'comp' }, LIVE_YEAR, 'NONE')).rejects.toBe(LOST);
+        });
+    });
+
     it.each(['NONE', 'ACTIVE'] as const)('inside the renewal window, refuses to open for the year in progress on a %s household', async (status) => {
         jest.useFakeTimers({ now: new Date(Date.UTC(2027, 6, 1)), doNotFake: ['nextTick', 'setImmediate'] });
         try {

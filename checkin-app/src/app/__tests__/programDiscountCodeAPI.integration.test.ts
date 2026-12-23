@@ -296,6 +296,44 @@ describe('POST /api/programs/[id]/discount-code — membership duration', () => 
         expect(mintSpy).not.toHaveBeenCalled();
     });
 
+    describe('places claimed before the program opened to everyone', () => {
+        const openedProgram = (places: { personId: number; claimedFullPriceCents: number | null }[]) => fixtureClient.program.create({
+            data: {
+                appliesToYear: boundary.getUTCFullYear(),
+                startAt: new Date('2026-01-01'),
+                leadMentorId: leaderId,
+                ...fixtureProgramName(`Opened Prog ${TAG} ${places.length}`), phase: 'UPCOMING', endAt: uncoveredEndAt,
+                shopifyVariantId: 'dev-mock-variant-discount-code-opened',
+                orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 7000,
+                participants: { create: places.map((p) => ({ ...p, status: 'PENDING' as const })) },
+            },
+        });
+
+        it('keep that price for a household whose membership does not cover the program', async () => {
+            const program = await openedProgram([{ personId: unsettledPersonId, claimedFullPriceCents: 4000 }]);
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: unsettledPersonId } });
+            const res = await post(program.id, [unsettledPersonId]);
+            expect(res.status).toBe(200);
+            expect(mintSpy).toHaveBeenCalledWith(expect.objectContaining({ id: program.id }), unsettledHouseholdId, 3000);
+        });
+
+        it('are not paid for in one checkout with a place at another price', async () => {
+            const sibling = await fixtureClient.person.create({
+                data: { email: `sibling-${TAG}@example.com`, name: 'Sibling', householdId: unsettledHouseholdId },
+                select: { id: true },
+            });
+            const program = await openedProgram([
+                { personId: unsettledPersonId, claimedFullPriceCents: 4000 },
+                { personId: sibling.id, claimedFullPriceCents: null },
+            ]);
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: unsettledPersonId } });
+            const res = await post(program.id, [unsettledPersonId, sibling.id]);
+            expect(res.status).toBe(400);
+            expect((await res.json()).error).toMatch(/different prices/);
+            expect(mintSpy).not.toHaveBeenCalled();
+        });
+    });
+
     it('refuses a checkout that names someone from another household', async () => {
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: settledPersonId } });
         const res = await post(coveredProgramId, [settledPersonId, nonMemberPersonId]);

@@ -212,6 +212,21 @@ describe("unentitledMemberCodeUse with a household-bound code", () => {
         expect(await unentitledMemberCodeUse(42, [1], ["PRG42-H5-ABCD1234"], "ord-1")).toBe(true);
     });
 
+    it("does not flag places claimed before the program opened to everyone, whatever the household's fee covers", async () => {
+        settledThrough.mockResolvedValue(false);
+        participants.mockResolvedValue([{ personId: 1, claimedFullPriceCents: 4000, person: { householdId: 5 } }]);
+        expect(await unentitledMemberCodeUse(42, [1], ["PRG42-H5-ABCD1234"], null)).toBe(false);
+    });
+
+    it("flags when only some of the places kept an earlier price", async () => {
+        settledThrough.mockResolvedValue(false);
+        participants.mockResolvedValue([
+            { personId: 1, claimedFullPriceCents: 4000, person: { householdId: 5 } },
+            { personId: 2, claimedFullPriceCents: null, person: { householdId: 5 } },
+        ]);
+        expect(await unentitledMemberCodeUse(42, [1, 2], ["PRG42-H5-ABCD1234"], null)).toBe(true);
+    });
+
     it("flags when nobody named is enrolled", async () => {
         participants.mockResolvedValue([]);
         settledThrough.mockResolvedValue(true);

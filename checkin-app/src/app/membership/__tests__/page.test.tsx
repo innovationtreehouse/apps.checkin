@@ -739,6 +739,30 @@ describe("membership page", () => {
     expect(window.location.search).toBe("");
   });
 
+  it("warns the person who owes an individual agreement that it is unsigned, until they return having signed it", async () => {
+    setSession({ id: 2 });
+    let signed = false;
+    mockFetchJson({
+      "/api/membership/contract/sync": () => { signed = true; return { status: { contractSigned: true } }; },
+      "/api/membership": () => state({
+        isLead: false, hasHousehold: true, membershipStatus: "ACTIVE",
+        personAgreement: signed ? null : { id: 41, started: true, membershipYear: 2026 },
+      }),
+    });
+    const warning = /individual membership agreement is unsigned/;
+    const beforeSigning = renderWithProviders(<MembershipPage />);
+    expect(await screen.findByText(warning)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume signing →" })).toBeInTheDocument();
+    beforeSigning.unmount();
+
+    window.history.pushState({}, "", "/membership?signed=1");
+    renderWithProviders(<MembershipPage />);
+
+    expect(await screen.findByText("You're a Treehouse Member 🎉", { exact: false })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(warning)).not.toBeInTheDocument());
+    expect(signed).toBe(true);
+  });
+
   it("shows a finalizing message when the sync response doesn't confirm signing yet", async () => {
     setSession({ id: 1 });
     window.history.pushState({}, "", "/membership?signed=1");

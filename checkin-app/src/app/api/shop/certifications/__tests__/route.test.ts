@@ -41,7 +41,7 @@ const personFindUnique = jest.fn();
 const ADULT = new Date('1980-01-01T00:00:00Z');
 const CURRENT_CHECK = { dateOfBirth: ADULT, lastBackgroundCheck: new Date('2026-01-01T00:00:00Z') };
 const tx = {
-    person: { findUnique: jest.fn() },
+    person: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn().mockResolvedValue({ householdJoinPending: false, _count: { accounts: 1 } }) },
     boardSettings: { findUnique: jest.fn().mockResolvedValue(null) },
     orgMembershipProcess: { findMany: jest.fn().mockResolvedValue([]) },
     toolStatus: {
@@ -366,6 +366,23 @@ describe('POST who may set a level', () => {
 
         expect(enqueueCertifierChange).not.toHaveBeenCalled();
         expect(deliverOutbox).toHaveBeenCalledWith([]);
+    });
+
+    it.each([
+        ['the level', () => tx.toolStatus.updateMany.mockRejectedValueOnce(new Error('write failed'))],
+        ['its audit row', () => tx.auditLog.create.mockRejectedValueOnce(new Error('write failed'))],
+    ])('rolls the change back and answers 500 when %s cannot be written', async (_label, failWrite) => {
+        signInAs({});
+        callerLevel('MAY_CERTIFY_OTHERS');
+        targetLevel('BASIC');
+        failWrite();
+
+        const res = await post('CERTIFIED');
+
+        expect(res.status).toBe(500);
+        expect(await res.json()).toMatchObject({ error: 'Failed to upsert certification' });
+        // The transaction rejecting is what leaves the level as it was.
+        await expect(transaction.mock.results[0].value).rejects.toThrow('write failed');
     });
 
     it('refuses a tool certifier granting the certifier level', async () => {
