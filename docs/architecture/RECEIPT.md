@@ -72,6 +72,33 @@ are the bytes received.
 | Stored bytes for the org | 500 MB |
 | OCR calls per person, counted from audit rows | 50 |
 
+## Signed notes
+
+A signed note stands in for a receipt that was lost or never given. It is a receipt
+with a `noteReason` and no file, and everything after its signature treats it as any
+other receipt. The upload route always needs a file, so it refuses a note: nobody can
+file one from the app yet.
+
+- **What it stores.** `noteReason` and `notePaymentType` on `receipt_details`; a
+  `CHECK` keeps both set or both null. `fileKey` is null, `mimeType` is empty and
+  `fileHash` is the hash of the receipt's own id, which matches no other file. A card
+  charge is always `org_card`; a reimbursement is cash, check, the purchaser's own
+  card, or other. A note needs typed details and can't be a gift of goods. The payment
+  type stays here; the reason goes to expense as `noteInLieuReason`.
+- **Who signs.** Only the purchaser: the person reimbursed, or the uploader on a card
+  charge. A Board member can't confirm it for someone with no account, before or after
+  the expense exists, and isn't shown it. The note waits until that person signs in.
+- **What signing is.** The confirmation step, `submitterConfirm` or
+  `confirmAsReimbursee`, sent with the text the signer read. `noteText` in
+  `src/lib/note.ts` words that text for both the page and the server. The server builds
+  it again under the edit lock and answers 409 when the two differ, so nobody signs a
+  note that changed while they read it. The confirmation's audit row keeps the text.
+- **What clears it.** Any change to the store, date, amounts, lines, payment type,
+  reason or person reimbursed, by anyone, the purchaser included. The clearing is
+  audited, and the note goes back to `submitter_review` to be signed again. A receipt's
+  own confirmation is looser: its confirmer's own edits keep it, and so does a changed
+  store.
+
 ## Duplicates
 
 A duplicate is stored and flagged, because `(orgId, fileHash)` on `Receipt` is a
@@ -200,7 +227,7 @@ first match:
 1. retailer, date or total missing: `submitter_review`
 2. a duplicate: `duplicate_flagged`
 3. no lines, or lines that do not balance: `validation_failed`
-4. mailed, read by OCR, or claiming reimbursement, and not yet reviewed: `submitter_review`
+4. mailed, read by OCR, claiming reimbursement, or a signed note, and not yet reviewed: `submitter_review`
 5. needing finance review and not approved: `financial_review`
 6. otherwise: `receipt_finalized`
 
@@ -580,7 +607,7 @@ is not yet paid, and a failed read shows as "status unavailable".
 
 ## File storage
 
-Every receipt and held mail item keeps its file in the store, under the row's
+Every receipt but a signed note, and every held mail item, keeps its file in the store, under the row's
 `file_key`. The `file_blob` column still exists, unread and unwritten, until its
 drop.
 

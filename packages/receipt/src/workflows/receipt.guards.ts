@@ -5,6 +5,7 @@ export type ReceiptMachineContext = {
   needsReimbursement: boolean;
   cameByEmail: boolean;
   readByOcr: boolean;
+  isNote: boolean;
   submitterReviewed: boolean;
   financialApproved: boolean;
   needsFinancialReview: boolean;
@@ -17,6 +18,7 @@ export const NEUTRAL_CONTEXT: ReceiptMachineContext = {
   needsReimbursement: false,
   cameByEmail: false,
   readByOcr: false,
+  isNote: false,
   submitterReviewed: false,
   financialApproved: false,
   needsFinancialReview: false,
@@ -29,8 +31,8 @@ export const receiptGuards = {
   isDuplicate:          (context: ReceiptMachineContext) => context.isDuplicate,
   mathInvalid:          (context: ReceiptMachineContext) => !context.mathValid,
   // Email cannot carry reimbursement, in-kind or donor, and OCR output is a proposal, so a mailed
-  // or machine-read receipt waits for its uploader to confirm it.
+  // or machine-read receipt waits for its uploader to confirm it. A note waits for its purchaser's signature.
   needsSubmitterReview: (context: ReceiptMachineContext) =>
-    (context.cameByEmail || context.readByOcr || context.needsReimbursement) && !context.submitterReviewed,
+    (context.cameByEmail || context.readByOcr || context.needsReimbursement || context.isNote) && !context.submitterReviewed,
   needsFinancialReview: (context: ReceiptMachineContext) => !context.financialApproved && context.needsFinancialReview,
 };

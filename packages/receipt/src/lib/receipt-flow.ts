@@ -14,6 +14,7 @@ import type { ReceiptEvent } from "../workflows/receipt.machine";
 import { runPipeline } from "../workflows/receipt.routing";
 import { disagreementText, receiptMath } from "./lineMath";
 import { missingDetails, missingDetailsNote } from "./missingDetails";
+import { isNote } from "./note";
 import { describeCorrection, submitterCorrections } from "./submitterCorrections";
 
 type ReviewSettings = Pick<ReceiptOrgSettings, "taxExempt" | "requireFinanceReviewWithTax" | "enforceReceiptAgeLimit" | "receiptAgeLimitDays">;
@@ -229,6 +230,7 @@ async function deliver(tx: Tx, receiptId: string, orgId: string, actor: Actor | 
           }
         : undefined,
     taxReviewRequired: taxReview,
+    noteInLieuReason: row.noteReason ?? undefined,
     lineItems: lineItems.map((li) => ({
       receiptLineItemId: li.id,
       lineNumber: li.lineNumber,
@@ -336,6 +338,7 @@ export async function runFullFlow(receiptId: string, actor: Actor | null): Promi
       needsReimbursement: row.needsReimbursement,
       cameByEmail: row.intakeSource === "email",
       readByOcr: row.ocrStartedAt !== null,
+      isNote: isNote(row),
       submitterReviewed: !!row.reviewedAt || isQbLinked,
       financialApproved: !!row.approvedAt,
       needsFinancialReview: taxReview || futureReview || (ageReview && !isQbLinked) || corrected,
