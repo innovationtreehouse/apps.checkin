@@ -33,6 +33,7 @@ import { SELF_GRANT_REFUSAL_MESSAGE } from "@/lib/membership/selfGrantGuard";
 import { emailAfterAssignment } from "@/lib/membership/positionCheck";
 import { CHECK_ACKNOWLEDGEMENT_CODE } from "@/lib/membership/positionCheckCode";
 import { programPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers, type CopySource } from "@/lib/programs/copy";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 import { parseDateOnly } from "@/lib/time";
 
 
@@ -96,7 +97,7 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
         andClauses.push({ endAt: { gte: today } });
     }
 
-    andClauses.push(...await visibleProgramClauses(user));
+    andClauses.push(...await visibleProgramClauses(user && { id: user.id, seesAll: hasAnyRole(user, SYSADMIN_OR_BOARD) }));
 
     const where = andClauses.length > 0 ? { AND: andClauses } : undefined;
 

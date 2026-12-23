@@ -341,7 +341,7 @@ async function buildingCounts(user: AuthenticatedUser): Promise<Pick<TodoCounts,
         user.householdId
             ? prisma.visit.count({ where: { departedAt: null, deletedAt: null, person: { householdId: user.householdId } } })
             : Promise.resolve(0),
-        visibleProgramClauses(user).then((visible) => prisma.program.count({ where: { AND: [{ phase: "RUNNING" }, ...visible] } })),
+        visibleProgramClauses({ id: user.id, seesAll: hasAnyRole(user, SYSADMIN_OR_BOARD) }).then((visible) => prisma.program.count({ where: { AND: [{ phase: "RUNNING" }, ...visible] } })),
         prisma.boardSettings.findUnique({ where: { id: 1 }, select: { releasedLibraries: true } }),
     ]);
     return {
