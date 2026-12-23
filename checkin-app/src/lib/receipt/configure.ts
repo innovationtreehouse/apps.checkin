@@ -31,7 +31,7 @@ import { getOrg, sessionUser } from "@/lib/components/host";
 import { householdOf } from "@/lib/components/ports";
 import { householdWithMembership, IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { parsePersonName } from "@/lib/person/name";
-import { peopleWithoutAccount } from "@/lib/person/filters";
+import { peopleWithoutAccount } from "@/lib/person/withoutAccount";
 import { sameAddress } from "@/lib/prismaEmailNormalize";
 import { config } from "@/lib/config";
 import { receiptFileStore } from "@/lib/receipt/fileStore";
