@@ -1,7 +1,8 @@
 "use client";
 import { formatCents } from "@checkin/money";
-import { Button, Checkbox, Divider, Fieldset, Group, Paper, Stack, Table, Text, TextInput } from "@mantine/core";
-import { MAX_LINE_ITEMS } from "../lib/schemas";
+import { Button, Checkbox, Divider, Fieldset, Group, Paper, Select, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
+import { isNote, REIMBURSED_PAYMENT_OPTIONS } from "../lib/note";
+import { MAX_LINE_ITEMS, MAX_NOTE_REASON } from "../lib/schemas";
 import {
   canAddLine,
   draftBalance,
@@ -113,6 +114,12 @@ export default function ReceiptEditor({ receipt, draft, onChange, taxNote, disab
             <TextInput label="Retailer" miw={200} value={header.retailer} onChange={(e) => setHeader("retailer", e.currentTarget.value)} />
             <TextInput label="Date" type="date" miw={160} value={header.receiptDate} onChange={(e) => setHeader("receiptDate", e.currentTarget.value)} />
           </Group>
+          {isNote(receipt) && (
+            <Textarea label="Why there is no receipt" autosize maxLength={MAX_NOTE_REASON} value={header.noteReason} onChange={(e) => setHeader("noteReason", e.currentTarget.value)} />
+          )}
+          {isNote(receipt) && receipt.needsReimbursement && (
+            <Select label="How it was paid" allowDeselect={false} data={REIMBURSED_PAYMENT_OPTIONS} value={header.notePaymentType} onChange={(v) => v && setHeader("notePaymentType", v)} />
+          )}
 
           <Table.ScrollContainer minWidth={820}>
             <Table>

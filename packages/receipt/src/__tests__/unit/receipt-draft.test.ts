@@ -194,6 +194,22 @@ describe("planSave", () => {
   });
 });
 
+describe("a signed note", () => {
+  const note: ServerReceipt = { ...receipt, noteReason: "Lost", notePaymentType: "cash", needsReimbursement: true };
+
+  it("sends its edited reason and payment type as text", () => {
+    expect(planSave(note, EMPTY_DRAFT)).toEqual([]);
+    expect(planSave(note, { ...EMPTY_DRAFT, header: { noteReason: " Yard sale ", notePaymentType: "check" } })).toEqual([
+      { path: "", method: "PATCH", body: { noteReason: "Yard sale", notePaymentType: "check" } },
+    ]);
+  });
+
+  it("keeps its reason; an ordinary receipt needs none", () => {
+    expect(draftProblem(note, { ...EMPTY_DRAFT, header: { noteReason: " " } })).toBe("The reason there is no receipt is required.");
+    expect(draftProblem(receipt, EMPTY_DRAFT)).toBeNull();
+  });
+});
+
 describe("draftProblem", () => {
   it("allows a complete draft", () => {
     expect(draftProblem(receipt, EMPTY_DRAFT)).toBeNull();

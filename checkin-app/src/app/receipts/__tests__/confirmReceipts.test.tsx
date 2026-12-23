@@ -8,7 +8,7 @@ const mockSend = jest.fn<Promise<boolean>, unknown[]>();
 
 jest.mock("@checkin/receipt/components/api", () => ({
   ...jest.requireActual("@checkin/receipt/components/api"),
-  useLoad: (path: string) => ({ data: path === "/reimbursements" ? mockReimbursed : mockConfirmations, error: null, reload: jest.fn() }),
+  useLoad: (path: string) => ({ data: path === "/reimbursements" ? mockReimbursed : path === "/api/profile" ? { profile: { name: "Pat Doe" } } : mockConfirmations, error: null, reload: jest.fn() }),
   send: (...args: unknown[]) => mockSend(...args),
 }));
 
@@ -25,7 +25,7 @@ beforeAll(() => {
 const confirmation = (over: Record<string, unknown> = {}) => ({
   id: "f", state: "receipt_finalized", retailer: "Fasteners Inc", receiptDate: "2026-10-01", currency: "USD", shippingCents: 0, taxCents: 0,
   discountCents: 0, receiptTotalCents: 1000, onBehalf: false, changedFields: [],
-  lineItems: [{ id: 1, lineNumber: 1, description: "Hinge", quantity: 2, totalPriceCents: 1000, isDelayed: false }],
+  lineItems: [{ id: 1, lineNumber: 1, description: "Hinge", quantity: 2, unitPriceCents: 500, totalPriceCents: 1000, isDelayed: false }],
   ...over,
 });
 
@@ -63,6 +63,21 @@ describe("Receipts to confirm", () => {
     fireEvent.change(screen.getByLabelText(/Why the Board confirms on their behalf/), { target: { value: "No email address" } });
     fireEvent.click(confirm);
     expect(mockSend).toHaveBeenCalledWith("/f/confirmation", "POST", { reason: "No email address" }, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true });
+  });
+});
+
+describe("A signed note to confirm", () => {
+  it("shows the person reimbursed the whole note, and sends the text they read as their signature", () => {
+    mockConfirmations = [confirmation({ noteReason: "Lost", notePaymentType: "cash", changedFields: ["reimbursee"] })];
+    wrap();
+    expect(screen.getByText(/Finance changed this receipt; sign it again/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "These lines and amounts are right" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sign this note" }));
+    const [path, method, body] = mockSend.mock.calls[0] as [string, string, { signedText: string }];
+    expect([path, method]).toEqual(["/f/confirmation", "POST"]);
+    expect(body.signedText).toContain("Purchaser: Pat Doe\nStore: Fasteners Inc");
+    expect(body.signedText).toContain("Item: Hinge, 2 × $5.00 = $10.00");
+    expect(body.signedText).toContain("Why there is no receipt: Lost");
   });
 });
 

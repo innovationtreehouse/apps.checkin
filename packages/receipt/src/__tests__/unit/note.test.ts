@@ -31,6 +31,10 @@ describe("the text a purchaser signs", () => {
       "I made this purchase for the organization with its card. The details above are true to the best of my knowledge. I don't have a receipt, for the reason given. I haven't submitted it another way.",
     );
   });
+
+  it("leaves out the purchaser for a reader not told who it is", () => {
+    expect(noteText(note, lines, null)).toBe(noteText(note, lines, "Pat Doe").replace("Purchaser: Pat Doe\n", ""));
+  });
 });
 
 describe("a note's input", () => {

@@ -1,6 +1,6 @@
 # Receipt pipeline
 
-A receipt enters `@checkin/receipt` by upload or mail, and is read and checked until it is
+A receipt enters `@checkin/receipt` by upload or mail, or as a signed note typed in its place, and is read and checked until it is
 finalized. `@checkin/workflow-mapping` then matches its lines to the catalog and sends it two
 ways: goods to `@checkin/local-inventory`, and money to `@checkin/expense`, or to
 `@checkin/bulk-donation` when the receipt records a gift of goods. Each money library runs its own

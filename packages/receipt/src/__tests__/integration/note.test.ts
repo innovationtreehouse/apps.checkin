@@ -93,17 +93,20 @@ describeDb("filing a note", () => {
     await expect(receiptService.upload(null, "", { details: manualDetails(), ...NOTE })).rejects.toMatchObject({ status: 400 });
   });
 
-  it.each([
-    ["with a file", true],
-    ["with no file", false],
-  ])("is refused by the upload route %s", async (_label, withFile) => {
-    const body = new FormData();
-    if (withFile) body.set("file", new File([new Uint8Array(textFile())], "r.txt", { type: "text/plain" }));
-    body.set("data", JSON.stringify({ details: manualDetails(), noteReason: LOST }));
-    const req = new Request("https://app.example.org/api/receipts/upload", { method: "POST", body });
-    const ctx = { req, params: {}, access: "submitter" as const, financeActorId: null, submitterActorId: ALICE.id };
-    await expect(routes.upload(async () => {})(ctx)).rejects.toMatchObject({ status: 400 });
+  it("the upload route files a note sent with no file, and refuses one sent with a file", async () => {
+    const send = (file?: File) => {
+      const body = new FormData();
+      if (file) body.set("file", file);
+      body.set("data", JSON.stringify({ details: manualDetails(), noteReason: LOST }));
+      const req = new Request("https://app.example.org/api/receipts/upload", { method: "POST", body });
+      return routes.upload(async () => {})({ req, params: {}, access: "submitter" as const, financeActorId: null, submitterActorId: ALICE.id });
+    };
+    await expect(send(new File([new Uint8Array(textFile())], "r.txt", { type: "text/plain" }))).rejects.toMatchObject({ status: 400 });
     expect(await db.receipt.count()).toBe(0);
+    await send();
+    const [{ id }] = await db.receipt.findMany();
+    expect(await stateOf(id)).toBe("submitter_review");
+    expect(await detailOf(id)).toMatchObject({ noteReason: LOST, notePaymentType: "org_card" });
   });
 
   it("the database refuses a reason with no payment type, and a payment type with no reason", async () => {

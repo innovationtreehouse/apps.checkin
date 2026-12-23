@@ -59,13 +59,13 @@ export const resetOcrAllowance: ReceiptRouteHandler = async ({ req, params }) =>
 
 /**
  * Multipart: `file` is the receipt, `data` an optional JSON string of the upload input. With
- * `data.details` the upload is manual; without, OCR reads the file in this request.
+ * `data.details` the upload is manual; without, OCR reads the file after the answer. A signed note
+ * sends `data.noteReason` and no `file`; the service refuses both together, and neither.
  * `checkDonor` is the host's refusal hook for a typed-in donor; it runs before anything is written.
  */
 export const upload = (checkDonor: DonorCheck): ReceiptRouteHandler => async ({ req }) => {
   const form = await readUploadForm(req);
   const file = form.get("file");
-  if (!(file instanceof File)) throw httpError(400, "A receipt file is required");
   const data = form.get("data");
   let input: unknown = {};
   if (typeof data === "string" && data.trim()) {
@@ -75,7 +75,8 @@ export const upload = (checkDonor: DonorCheck): ReceiptRouteHandler => async ({ 
       throw httpError(400, "data must be JSON");
     }
   }
-  return { ReceiptView: await receiptService.upload(Buffer.from(await file.arrayBuffer()), file.type, input, checkDonor) };
+  const [bytes, type] = file instanceof File ? [Buffer.from(await file.arrayBuffer()), file.type] : [null, ""];
+  return { ReceiptView: await receiptService.upload(bytes, type, input, checkDonor) };
 };
 
 /**

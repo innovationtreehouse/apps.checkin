@@ -5,6 +5,7 @@
 import { centsToDecimalString, dollarsToCents } from "@checkin/money";
 import { disagreementText, lineTotalAfterEdit, receiptMath, type ReceiptMath, type StoredLine } from "../lib/lineMath";
 import { MAX_LINE_QUANTITY } from "@checkin/receipt-types";
+import { isNote } from "../lib/note";
 import { MAX_LINE_DESCRIPTION, MAX_LINE_ITEMS, MAX_LINE_LABEL } from "../lib/schemas";
 
 export interface ServerLine {
@@ -29,6 +30,10 @@ export interface ServerReceipt {
   /** Absent until the receipt views carry it. */
   feeCents?: number | null;
   discountCents: number | null;
+  /** Set on a signed note: why there is no receipt, and how the purchase was paid. */
+  noteReason?: string | null;
+  notePaymentType?: string | null;
+  needsReimbursement?: boolean;
   lineItems: ServerLine[];
 }
 
@@ -52,7 +57,12 @@ export interface Header {
   fee: string;
   discount: string;
   receiptTotal: string;
+  noteReason: string;
+  notePaymentType: string;
 }
+
+/** The header fields sent as typed; the rest are dollar amounts. */
+const TEXT_FIELDS: ReadonlySet<keyof Header> = new Set(["retailer", "receiptDate", "noteReason", "notePaymentType"]);
 
 export interface AddedLine extends DraftLine {
   key: number;
@@ -115,6 +125,8 @@ export function headerFromServer(r: ServerReceipt): Header {
     discount: toDollars(r.discountCents),
     // A total OCR could not read stays blank, so the submitter types it rather than keeping $0.00.
     receiptTotal: r.receiptTotalCents === null ? "" : toDollars(r.receiptTotalCents),
+    noteReason: r.noteReason ?? "",
+    notePaymentType: r.notePaymentType ?? "",
   };
 }
 
@@ -200,6 +212,7 @@ export function draftProblem(r: ServerReceipt, draft: Draft): string | null {
   const lines = draftLines(r, draft);
   if (!header.retailer.trim()) return "The retailer is required.";
   if (!header.receiptDate.trim()) return "The date is required.";
+  if (isNote(r) && !header.noteReason.trim()) return "The reason there is no receipt is required.";
   if ([header.shipping, header.tax, header.tip, header.fee, header.discount, header.receiptTotal].some((v) => parseCents(v) === null)) {
     return "Shipping, tax, tip, fee, discount and total must be dollar amounts.";
   }
@@ -260,7 +273,7 @@ export function planSave(r: ServerReceipt, draft: Draft): SaveOp[] {
     const body: Record<string, unknown> = {};
     for (const f of headerFields) {
       const v = draft.header[f] ?? "";
-      body[f] = f === "retailer" || f === "receiptDate" ? v.trim() : dollarsOf(v);
+      body[f] = TEXT_FIELDS.has(f) ? v.trim() : dollarsOf(v);
     }
     ops.push({ path: "", method: "PATCH", body });
   }

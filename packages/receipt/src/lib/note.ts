@@ -13,10 +13,15 @@ export const NOTE_PAYMENT_LABELS = {
 } as const;
 export type NotePaymentType = keyof typeof NOTE_PAYMENT_LABELS;
 
+/** How a reimbursed purchase may have been paid, as a picker's options. */
+export const REIMBURSED_PAYMENT_OPTIONS = Object.entries(NOTE_PAYMENT_LABELS)
+  .filter(([value]) => value !== "org_card")
+  .map(([value, label]) => ({ value, label }));
+
 /** Whether a receipt is a signed note: its reason is what makes it one. */
 export const isNote = (r: { noteReason?: string | null }): boolean => r.noteReason != null;
 
-export const isPaymentType = (value: string | null): value is NotePaymentType => value !== null && Object.hasOwn(NOTE_PAYMENT_LABELS, value);
+export const isPaymentType = (value: string | null | undefined): value is NotePaymentType => value != null && Object.hasOwn(NOTE_PAYMENT_LABELS, value);
 
 /** What the purchaser declares by signing. */
 export function noteStatement(needsReimbursement: boolean): string {
@@ -31,14 +36,14 @@ export interface NoteDetails {
   retailer: string | null;
   receiptDate: string | null;
   currency: string;
-  shippingCents: number;
-  taxCents: number;
-  tipCents: number;
-  feeCents: number;
-  discountCents: number;
+  shippingCents: number | null;
+  taxCents: number | null;
+  tipCents: number | null;
+  feeCents?: number | null;
+  discountCents: number | null;
   receiptTotalCents: number | null;
-  noteReason: string | null;
-  notePaymentType: string | null;
+  noteReason?: string | null;
+  notePaymentType?: string | null;
 }
 export interface NoteLine {
   description: string;
@@ -47,8 +52,8 @@ export interface NoteLine {
   totalPriceCents: number;
 }
 
-/** The whole note as its purchaser reads and signs it. `lines` are in line order. */
-export function noteText(note: NoteDetails, lines: NoteLine[], purchaser: string): string {
+/** The whole note as its purchaser reads and signs it. `lines` are in line order. A null purchaser, for a reader not told who it is, leaves out that line. */
+export function noteText(note: NoteDetails, lines: NoteLine[], purchaser: string | null): string {
   const money = (cents: number | null) => formatCents(cents, note.currency);
   const extras = [
     ["Shipping", note.shippingCents],
@@ -58,7 +63,7 @@ export function noteText(note: NoteDetails, lines: NoteLine[], purchaser: string
     ["Discount", note.discountCents],
   ] as const;
   return [
-    `Purchaser: ${purchaser}`,
+    ...(purchaser === null ? [] : [`Purchaser: ${purchaser}`]),
     `Store: ${note.retailer ?? ""}`,
     `Date: ${note.receiptDate ?? ""}`,
     ...lines.map((l) => `Item: ${l.description}, ${l.quantity} × ${money(l.unitPriceCents)} = ${money(l.totalPriceCents)}`),

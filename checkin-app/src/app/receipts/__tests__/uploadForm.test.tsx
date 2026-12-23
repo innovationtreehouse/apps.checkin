@@ -303,3 +303,58 @@ describe("Marking a donation", () => {
     expect(data.donor).toEqual({ firstName: "Ada", lastName: "Lovelace", companyName: null, email: "ada@example.org" });
   });
 });
+
+describe("A note in place of a receipt", () => {
+  function renderNote() {
+    render(<MantineProvider><UploadPage /></MantineProvider>);
+    fireEvent.click(screen.getByLabelText("I don't have a receipt"));
+    type("Retailer", "Yard sale");
+    type("Date", "2026-10-01");
+    type("Total", "50");
+    type("Item 1 description", "Clamps");
+    type("Item 1 unit price", "50");
+  }
+  const submit = () => screen.getByRole("button", { name: "Continue" });
+
+  it("takes no file or donation, and files a card charge once a reason is given", async () => {
+    uploadMock.mockResolvedValue({ id: "n1" });
+    renderNote();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.queryByText("Read it for me")).not.toBeInTheDocument();
+    expect(screen.queryByText(/donat/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Paid with: The organization's card")).toBeInTheDocument();
+    expect(submit()).toBeDisabled();
+    type("Why is there no receipt?", " Lost ");
+    fireEvent.click(submit());
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/receipts/n1"));
+    const form = uploadMock.mock.calls[0][0];
+    expect(form.has("file")).toBe(false);
+    const data: Record<string, unknown> = JSON.parse(String(form.get("data")));
+    expect(data).toMatchObject({ noteReason: "Lost", needsReimbursement: false, isInKind: false, details: { retailer: "Yard sale", receiptTotal: "50" } });
+    expect(data).not.toHaveProperty("notePaymentType");
+  });
+
+  it("asks how a reimbursed purchase was paid, never offering the organization's card", async () => {
+    uploadMock.mockResolvedValue({ id: "n2" });
+    renderNote();
+    type("Why is there no receipt?", "Lost");
+    fireEvent.click(screen.getByLabelText("Someone needs to be reimbursed"));
+    expect(submit()).toBeDisabled();
+    fireEvent.click(screen.getByRole("textbox", { name: /How was it paid/ }));
+    expect(screen.queryByRole("option", { name: "The organization's card" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: "Cash" }));
+    fireEvent.click(submit());
+    await waitFor(() => expect(uploadMock).toHaveBeenCalled());
+    expect(JSON.parse(String(uploadMock.mock.calls[0][0].get("data")))).toMatchObject({ needsReimbursement: true, notePaymentType: "cash" });
+  });
+
+  it("leaves out a file picked before the box was checked", async () => {
+    uploadMock.mockResolvedValue({ id: "n3" });
+    renderManual();
+    fireEvent.click(screen.getByLabelText("I don't have a receipt"));
+    type("Why is there no receipt?", "Lost");
+    fireEvent.click(submit());
+    await waitFor(() => expect(uploadMock).toHaveBeenCalled());
+    expect(uploadMock.mock.calls[0][0].has("file")).toBe(false);
+  });
+});

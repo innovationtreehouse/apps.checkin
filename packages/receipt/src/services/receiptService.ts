@@ -324,7 +324,7 @@ const NOT_WAITING = "This receipt is not waiting for a confirmation";
 async function signedNoteText(client: Db | Tx, note: ReceiptRow, actor: ReceiptPrincipal, signedText: string | null): Promise<string> {
   const lines = await client.receiptLineItem.findMany({ where: { receiptId: note.id }, orderBy: { lineNumber: "asc" } });
   const text = noteText(note, lines, fullName(actor));
-  if (signedText !== text) throw new ServiceError(409, "This note is not as you read it. Open it again, then sign it");
+  if (signedText !== text) throw new ServiceError(409, "This note changed after you opened it. Read it again, then sign it");
   return text;
 }
 

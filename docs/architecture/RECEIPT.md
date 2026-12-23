@@ -44,7 +44,8 @@ such as its limit pre-check, does not reach import.
 - **Upload** (`POST /api/receipts/upload`). With details, the receipt starts at
   `uploaded` and the pipeline runs. With a file alone, it starts at `ocr_queued`,
   the request answers at once, and the reading runs after the answer. See
-  [OCR](#ocr).
+  [OCR](#ocr). With a note's reason and no file, it files a
+  [signed note](#signed-notes). A file and a note together are refused.
 - **Mail.** Each file a message yields enters at `ocr_queued` as an auto upload by
   its verified sender, or waits in the mail queue. See [Mail](#mail).
 - **Import** (`POST /api/receipts/import`, finance only). At most 50 receipts per
@@ -76,9 +77,12 @@ are the bytes received.
 
 A signed note stands in for a receipt that was lost or never given. It is a receipt
 with a `noteReason` and no file, and everything after its signature treats it as any
-other receipt. The upload route always needs a file, so it refuses a note: nobody can
-file one from the app yet.
+other receipt. The app doesn't write the note out as a text file: stored files are
+write-once, so the file would be wrong after the first correction.
 
+- **Who may start one.** Whoever may upload a receipt, with "I don't have a receipt" on
+  the upload page. A note can't be mailed in. No proof of payment is asked for; an
+  approver who doubts a note can ask for it before signing.
 - **What it stores.** `noteReason` and `notePaymentType` on `receipt_details`; a
   `CHECK` keeps both set or both null. `fileKey` is null, `mimeType` is empty and
   `fileHash` is the hash of the receipt's own id, which matches no other file. A card
@@ -87,7 +91,13 @@ file one from the app yet.
   type stays here; the reason goes to expense as `noteInLieuReason`.
 - **Who signs.** Only the purchaser: the person reimbursed, or the uploader on a card
   charge. A Board member can't confirm it for someone with no account, before or after
-  the expense exists, and isn't shown it. The note waits until that person signs in.
+  the expense exists, and isn't shown it. The note waits until that person signs in, so
+  a purchaser who won't sign in can't use one. The purchaser signs an uploader's note on
+  the receipt's own page (`/receipts/[id]`), and one someone else typed on "Receipts to
+  confirm".
+- **Where it shows.** `components/Note.tsx` shows the note's text wherever a receipt shows
+  its file: the receipt page and the duplicate comparison. A note has no file to fetch,
+  and its file route answers 404.
 - **What signing is.** The confirmation step, `submitterConfirm` or
   `confirmAsReimbursee`, sent with the text the signer read. `noteText` in
   `src/lib/note.ts` words that text for both the page and the server. The server builds
@@ -99,6 +109,17 @@ file one from the app yet.
   audited, and the note goes back to `submitter_review` to be signed again. A receipt's
   own confirmation is looser: its confirmer's own edits keep it, and so does a changed
   store.
+
+Accepted limits:
+
+- A receipt that turns up before the note is finalized replaces it: the person discards
+  the note and uploads the receipt. After that it can't be attached. The note stands, and
+  finance corrects QuickBooks by hand if the amount differs.
+- A note written from memory can get the store or date wrong, and the duplicate check then
+  finds no match. The purchaser signs that they haven't submitted the purchase another
+  way, and finance signs every note.
+- A paper note uploaded as a file looks like any receipt. Finance rejects it and asks for
+  a signed note.
 
 ## Duplicates
 

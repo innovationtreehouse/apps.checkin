@@ -100,10 +100,13 @@ export interface ReceiptConfirmation {
   feeCents?: number;
   discountCents: number;
   receiptTotalCents: number | null;
+  /** Set on a signed note: why there is no receipt, and how the purchase was paid. */
+  noteReason?: string | null;
+  notePaymentType?: string | null;
   onBehalf: boolean;
   /** The fields of the finance change that cleared the last confirmation; empty when none was given. */
   changedFields: string[];
-  lineItems: Array<{ id: number; lineNumber: number; description: string; quantity: number; totalPriceCents: number; isDelayed: boolean }>;
+  lineItems: Array<{ id: number; lineNumber: number; description: string; quantity: number; unitPriceCents: number; totalPriceCents: number; isDelayed: boolean }>;
 }
 
 export { isDiscardedDuplicate, receiptStateLabel, STATE_LABELS } from "../lib/stateLabels";

@@ -134,6 +134,7 @@ _**But payment-reconciliation is NOT a gap** — V5 found checkin already ships 
 5. 🟡 Carried Inventory-UNFINISHED gaps: manager-notify on new receipt (#3) is a nav count only (`packages/receipt/src/services/receiptService.ts:1649`), no email; no INDEX row · upload size / line-count cap ✅ (#7) — 10 MB file (`packages/receipt/src/lib/file-type.ts:2`), 413 past 11 MB body (`packages/receipt/src/routes/_shared.ts:7`), 200 lines (`packages/receipt/src/lib/schemas.ts:9`)
 6. ❌ **Card-statement ↔ receipt reconciliation** — "which transactions still lack a receipt" chase list (`FR8`, NOT in the port; today by hand + QB reconcile)
 7. ✅ Submitter-visible reimbursement status ("did I get paid back?") — "My receipts" (`FR3`, #1267)
+8. ✅ Signed note in place of a lost receipt: typed on the upload page, signed by its purchaser, held for the Board where policy asks (`checkin-app/flow-tests/note-in-lieu.flow.test.ts`) — `packages/receipt/src/lib/note.ts`, `packages/receipt/src/components/Note.tsx`; `/receipts/upload`
 
 ### A11. Catalog identify  (global-catalog-app)
 1. ✅ Item/GTIN catalog + categories (archive/unarchive lifecycle) (#1286) — `packages/global-catalog/src/routes/items.ts:119`, `packages/global-catalog/src/routes/categories.ts:63`

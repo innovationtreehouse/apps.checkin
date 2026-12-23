@@ -5,10 +5,12 @@ import { Alert, Anchor, Badge, Button, Group, Paper, SimpleGrid, Stack, Table, T
 import { useOrgTimeFormat } from "@checkin/component-ui";
 import { BASE, receiptStateLabel } from "./api";
 import { formatCents } from "@checkin/money";
+import Note from "./Note";
 import ReceiptFile from "./ReceiptFile";
 import { useRotation } from "./useRotation";
 import { describeKept, describeShort, EXPENSE_REJECTED, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import type { DuplicateGroup, DuplicateMember } from "../lib/duplicateGroup";
+import { isNote } from "../lib/note";
 import { retailerKey } from "../lib/retailer";
 
 export interface CompareLine {
@@ -36,20 +38,41 @@ export interface CompareReceipt {
   currency?: string;
   shippingCents: number | null;
   taxCents: number | null;
+  tipCents: number | null;
+  feeCents?: number | null;
   discountCents: number | null;
   receiptTotalCents: number | null;
   pushedAt?: string | null;
   isInKind: boolean;
   needsReimbursement: boolean;
+  reimbursementFor?: string | null;
+  /** Set on a signed note, which has no file. */
+  noteReason?: string | null;
+  notePaymentType?: string | null;
+  reviewedAt?: string | null;
   lineItems: CompareLine[];
 }
 
+/** The hash of a receipt's file; a signed note's stored hash is of no file, so it shows none. */
+const hashOf = (r: CompareReceipt | undefined) => (r && !isNote(r) ? r.fileHash : undefined);
+
 const fileHref = (r: CompareReceipt) => `${BASE}/${encodeURIComponent(r.id)}/file`;
 
-/** `turn` is the page's own rotation of this receipt, so its other copy on the page turns with it. */
-function FileView({ title, receipt, turn }: { title: string; receipt: CompareReceipt; turn?: [number, (by: number) => void] }) {
+/**
+ * A receipt's file, or its text when it is a signed note. `turn` is the page's own rotation of this
+ * receipt, so its other copy on the page turns with it.
+ */
+function FileView({ title, receipt, uploaderName, turn }: { title: string; receipt: CompareReceipt; uploaderName?: string | null; turn?: [number, (by: number) => void] }) {
   const own = useRotation(receipt.id, receipt.rotation);
   const [rotation, onRotate] = turn ?? own;
+  if (isNote(receipt)) {
+    return (
+      <Stack gap={4}>
+        <Text fw={500} size="sm">{title}</Text>
+        <Note note={receipt} lines={receipt.lineItems} purchaser={(receipt.needsReimbursement ? receipt.reimbursementFor : uploaderName) ?? null} signed={!!receipt.reviewedAt} />
+      </Stack>
+    );
+  }
   return (
     <Stack gap={4}>
       <Group justify="space-between">
@@ -77,7 +100,7 @@ const ROWS: Row[] = [
   { label: "Tax", value: (r) => formatCents(r.taxCents) },
   { label: "Discount", value: (r) => formatCents(r.discountCents) },
   { label: "Total", value: (r) => `${formatCents(r.receiptTotalCents)}${r.currency && r.currency !== "USD" ? ` ${r.currency}` : ""}` },
-  { label: "File type", value: (r) => r.mimeType },
+  { label: "File type", value: (r) => (isNote(r) ? "No file: signed note" : r.mimeType) },
   { label: "Uploaded", value: (r, formatDateTime) => formatDateTime(r.uploadedAt) },
 ];
 
@@ -297,13 +320,13 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
               })}
               <Table.Tr>
                 <Table.Td>File</Table.Td>
-                <Table.Td><Text size="xs" ff="monospace" title={receipt.fileHash}>{receipt.fileHash?.slice(0, 12) ?? "—"}</Text></Table.Td>
+                <Table.Td><Text size="xs" ff="monospace" title={hashOf(receipt)}>{hashOf(receipt)?.slice(0, 12) ?? "—"}</Text></Table.Td>
                 {others.map((m) => {
                   const o = loaded.get(m.id);
                   const matched = o != null && same(receipt.fileHash, o.fileHash);
                   return (
                     <Table.Td key={m.id} bg={matched ? "var(--mantine-color-blue-light)" : undefined}>
-                      <Text size="xs" ff="monospace" span title={o?.fileHash}>{o?.fileHash?.slice(0, 12) ?? "—"}</Text>
+                      <Text size="xs" ff="monospace" span title={hashOf(o)}>{hashOf(o)?.slice(0, 12) ?? "—"}</Text>
                       {matched && <Badge ml="xs" size="xs" color="blue">Same</Badge>}
                     </Table.Td>
                   );
@@ -342,10 +365,10 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
         </Table.ScrollContainer>
 
         <SimpleGrid cols={{ base: 1, md: columns }}>
-          <FileView title="This receipt's file" receipt={receipt} turn={turn} />
+          <FileView title={isNote(receipt) ? "This receipt's note" : "This receipt's file"} receipt={receipt} uploaderName={viewed?.uploaderName} turn={turn} />
           {others.map((m) => {
             const o = loaded.get(m.id);
-            return o ? <FileView key={m.id} title={`File of ${titleOf(m)}`} receipt={o} /> : <Text key={m.id} size="sm" c="dimmed">The file of {titleOf(m)} is not loaded.</Text>;
+            return o ? <FileView key={m.id} title={`${isNote(o) ? "Note" : "File"} of ${titleOf(m)}`} receipt={o} uploaderName={m.uploaderName} /> : <Text key={m.id} size="sm" c="dimmed">The file of {titleOf(m)} is not loaded.</Text>;
           })}
         </SimpleGrid>
 

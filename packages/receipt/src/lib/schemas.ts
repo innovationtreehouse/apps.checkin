@@ -43,8 +43,9 @@ const requiredText = (name: string, max: number) => z.string({ error: `${name} i
 /** A calendar date as the date picker sends it. */
 const isoDate = requiredText("The date", 50).refine(isIsoDate, { message: "The date must be a real date written YYYY-MM-DD" });
 
+export const MAX_NOTE_REASON = 500;
 /** Why there is no receipt, on a signed note in lieu of one. */
-const noteReason = requiredText("The reason there is no receipt", 500);
+const noteReason = requiredText("The reason there is no receipt", MAX_NOTE_REASON);
 const notePaymentType = z.enum(Object.keys(NOTE_PAYMENT_LABELS) as [NotePaymentType, ...NotePaymentType[]]);
 
 export const LineItemSchema = z.object({

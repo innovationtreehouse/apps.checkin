@@ -108,6 +108,20 @@ was made by email or at a meeting. Finance and the Board also see the note's rea
 from `services/earlierNotes.ts`, how many other notes the same purchaser had approved in
 the last 12 months. A bucket approver sees neither.
 
+A note at exactly the limit waits for the Board, the stricter reading of a policy that says
+only "below" and "over" $50. The limit doesn't apply to card charges: finance accepts the
+missing receipt by signing, unless the line needs the Board seat. An approved program
+budget doesn't count as the Board's decision on a reimbursement note, because it doesn't
+show that the Board accepted a missing receipt.
+
+Two things about notes are finance's to do by hand:
+
+- When the Board refuses, finance skips the expense with the refusal as its reason and
+  tells the person. The app sends no email.
+- The Treasurer or the Board may withdraw the right to be reimbursed on a note without the
+  Board (Financial Policy §IX.4). The app doesn't enforce a withdrawal, so finance holds
+  back its signature until the Board has agreed.
+
 ---
 
 ## What gets written

@@ -3,6 +3,8 @@ import { useState } from "react";
 import { Alert, Badge, Button, Paper, Stack, Table, Text, Textarea } from "@mantine/core";
 import { send, useLoad, type ReceiptConfirmation, type ReceiptListRow } from "./api";
 import { formatCents } from "@checkin/money";
+import { isNote } from "../lib/note";
+import { NoteToSign } from "./Note";
 
 /** A reimbursement's confirm is the submitter's signature on its lines and amounts. */
 export const CONFIRM_AS_READ = "These lines and amounts are right";
@@ -27,7 +29,8 @@ export function confirmedByReimbursee(r: Pick<ReceiptListRow, "needsReimbursemen
 
 /**
  * Reimbursements waiting for the caller to confirm them as read: as the person reimbursed, or as a
- * Board member on behalf of someone with no account, which takes the Board member's reason.
+ * Board member on behalf of someone with no account, which takes the Board member's reason. A
+ * signed note shows whole, to be signed by the person reimbursed alone.
  * Renders `empty` when none waits.
  */
 export default function ConfirmationList({ empty = null }: { empty?: React.ReactNode }) {
@@ -54,38 +57,44 @@ export default function ConfirmationList({ empty = null }: { empty?: React.React
             </Text>
             {c.changedFields.length > 0 && (
               <Alert color="orange">
-                Finance changed this receipt; confirm it again. Changed: {c.changedFields.map((f) => CHANGED_FIELD_LABELS[f] ?? f).join(", ")}.
+                Finance changed this receipt; {isNote(c) ? "sign" : "confirm"} it again. Changed: {c.changedFields.map((f) => CHANGED_FIELD_LABELS[f] ?? f).join(", ")}.
               </Alert>
             )}
-            <Table>
-              <Table.Thead>
-                <Table.Tr><Table.Th>Item</Table.Th><Table.Th>Qty</Table.Th><Table.Th>Total</Table.Th></Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {c.lineItems.map((l) => (
-                  <Table.Tr key={l.id}>
-                    <Table.Td>{l.description}</Table.Td>
-                    <Table.Td>{l.quantity}</Table.Td>
-                    <Table.Td>{formatCents(l.totalPriceCents)}</Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-            {c.onBehalf && (
-              <Textarea
-                label="Why the Board confirms on their behalf"
-                required
-                autosize
-                value={reasons[c.id] ?? ""}
-                onChange={(e) => {
-                  const value = e.currentTarget.value;
-                  setReasons((r) => ({ ...r, [c.id]: value }));
-                }}
-              />
+            {isNote(c) ? (
+              <NoteToSign path={`/${c.id}/confirmation`} note={{ ...c, needsReimbursement: true }} lines={c.lineItems} onSent={list.reload} />
+            ) : (
+              <>
+                <Table>
+                  <Table.Thead>
+                    <Table.Tr><Table.Th>Item</Table.Th><Table.Th>Qty</Table.Th><Table.Th>Total</Table.Th></Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {c.lineItems.map((l) => (
+                      <Table.Tr key={l.id}>
+                        <Table.Td>{l.description}</Table.Td>
+                        <Table.Td>{l.quantity}</Table.Td>
+                        <Table.Td>{formatCents(l.totalPriceCents)}</Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+                {c.onBehalf && (
+                  <Textarea
+                    label="Why the Board confirms on their behalf"
+                    required
+                    autosize
+                    value={reasons[c.id] ?? ""}
+                    onChange={(e) => {
+                      const value = e.currentTarget.value;
+                      setReasons((r) => ({ ...r, [c.id]: value }));
+                    }}
+                  />
+                )}
+                <Button size="xs" w="fit-content" disabled={c.onBehalf && !reasons[c.id]?.trim()} onClick={() => void confirm(c)}>
+                  {CONFIRM_AS_READ}
+                </Button>
+              </>
             )}
-            <Button size="xs" w="fit-content" disabled={c.onBehalf && !reasons[c.id]?.trim()} onClick={() => void confirm(c)}>
-              {CONFIRM_AS_READ}
-            </Button>
           </Stack>
         </Paper>
       ))}

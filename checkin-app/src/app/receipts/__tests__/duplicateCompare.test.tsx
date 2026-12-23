@@ -96,6 +96,18 @@ function row(label: string): HTMLElement {
   return found;
 }
 
+describe("a signed note in the compare", () => {
+  it("shows the note's text in place of a file, and no file hash", async () => {
+    mockLoads["/r0"] = { ...earlier, mimeType: "", noteReason: "Lost", notePaymentType: "org_card", reviewedAt: "2026-10-01T00:00:00Z" };
+    await wrap();
+    expect(screen.queryByRole("figure", { name: "File of match 1" })).not.toBeInTheDocument();
+    const note = screen.getByText(/Why there is no receipt: Lost/);
+    expect(note).toHaveTextContent("Purchaser: Pat Doe");
+    expect(row("File type")).toHaveTextContent("No file: signed note");
+    expect(within(row("File")).getAllByRole("cell")[2]).toHaveTextContent("—");
+  });
+});
+
 describe("the N-way compare", () => {
   it("turns both copies of this receipt's image together", async () => {
     await wrap();

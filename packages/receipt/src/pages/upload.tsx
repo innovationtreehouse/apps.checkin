@@ -15,13 +15,15 @@ import {
   Select,
   Stack,
   Text,
+  Textarea,
   TextInput,
   Title,
 } from "@mantine/core";
 import { DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { api, errorMessage, upload } from "../components/api";
 import DonationFields, { donorInput, NO_DONATION } from "../components/DonationFields";
-import { CURRENCY_CODE } from "../lib/schemas";
+import { NOTE_PAYMENT_LABELS, REIMBURSED_PAYMENT_OPTIONS } from "../lib/note";
+import { CURRENCY_CODE, MAX_NOTE_REASON } from "../lib/schemas";
 import { listWords, missingDetails } from "../lib/missingDetails";
 
 interface Line {
@@ -67,6 +69,8 @@ const SELF_LABEL = "Me";
  * uploader names who is reimbursed, themselves unless they pick someone else. Finance, operations
  * or the board may instead add someone who is not on file, as a non-member adult. When someone on
  * file has that name, nothing is stored until they pick them or add the new person anyway.
+ * "I don't have a receipt" files a signed note in its place: the details are typed, there is no
+ * file, and the receipt's own page is where its purchaser reads and signs it.
  */
 export default function UploadPage() {
   const router = useRouter();
@@ -76,6 +80,9 @@ export default function UploadPage() {
 
   const [file, setFile] = useState<File | null>(null);
   const [mode, setMode] = useState<"auto" | "manual">("auto");
+  const [noReceipt, setNoReceipt] = useState(false);
+  const [noteReason, setNoteReason] = useState("");
+  const [paidWith, setPaidWith] = useState<string | null>(null);
   const [retailer, setRetailer] = useState("");
   const [receiptDate, setReceiptDate] = useState("");
   const [currency, setCurrency] = useState(DEFAULT_CURRENCY);
@@ -98,20 +105,22 @@ export default function UploadPage() {
   const [donation, setDonation] = useState(NO_DONATION);
   const [busy, setBusy] = useState(false);
 
-  const isInKind = donation.isInKind;
+  const typed = noReceipt || mode === "manual";
+  const isInKind = !noReceipt && donation.isInKind;
   const donor = isInKind ? donorInput(donation) : null;
   const reimbursing = isAdult && !isInKind && needsReimbursement;
   const newPersonIncomplete = reimbursing && newPerson !== null && (!newPerson.name.trim() || !newPerson.isAdult);
   const currencyCode = currency.trim().toUpperCase() || DEFAULT_CURRENCY;
-  const currencyError = mode === "manual" && !CURRENCY_CODE.test(currencyCode) ? "Use a 3-letter currency code, like USD" : null;
+  const noteIncomplete = noReceipt && (!noteReason.trim() || (reimbursing && !paidWith));
+  const currencyError = typed && !CURRENCY_CODE.test(currencyCode) ? "Use a 3-letter currency code, like USD" : null;
 
   const setLine = (i: number, patch: Partial<Line>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
   async function submit(acknowledgeSameName = false) {
-    if (!file || currencyError) return;
-    const missing = mode === "manual" ? missingDetails({ retailer, receiptDate, receiptTotalCents: total === "" ? null : total }) : [];
+    if ((!file && !noReceipt) || currencyError) return;
+    const missing = typed ? missingDetails({ retailer, receiptDate, receiptTotalCents: total === "" ? null : total }) : [];
     if (missing.length > 0) {
-      showError(`Fill in the ${listWords(missing)}.`, { title: "Receipt not uploaded" });
+      showError(`Fill in the ${listWords(missing)}.`, { title: noReceipt ? "Note not saved" : "Receipt not uploaded" });
       return;
     }
     const data = {
@@ -120,7 +129,8 @@ export default function UploadPage() {
       ...(reimbursing && !newPerson && reimbursee ? { reimburseePersonId: reimbursee.id } : {}),
       isInKind,
       ...(donor ? { donor } : {}),
-      ...(mode === "manual"
+      ...(noReceipt ? { noteReason: noteReason.trim(), ...(reimbursing ? { notePaymentType: paidWith } : {}) } : {}),
+      ...(typed
         ? {
             details: {
               retailer,
@@ -145,7 +155,7 @@ export default function UploadPage() {
         : {}),
     };
     const form = new FormData();
-    form.append("file", file);
+    if (file && !noReceipt) form.append("file", file);
     form.append("data", JSON.stringify(data));
     setBusy(true);
     try {
@@ -157,7 +167,7 @@ export default function UploadPage() {
       });
       if (receipt) router.push(`/receipts/${receipt.id}`);
     } catch (err) {
-      showError(errorMessage(err), { title: "Upload failed" });
+      showError(errorMessage(err), { title: noReceipt ? "Note not saved" : "Upload failed" });
     } finally {
       setBusy(false);
     }
@@ -175,13 +185,23 @@ export default function UploadPage() {
       <Title order={3} mb="md">Upload a receipt</Title>
       <Paper withBorder p="md" maw={640}>
         <Stack>
-          <FileInput label="Receipt file" description="Photo, PDF or text, up to 10 MB" accept={ACCEPT} value={file} onChange={setFile} required />
-          <SegmentedControl
-            value={mode}
-            onChange={(v) => setMode(v === "manual" ? "manual" : "auto")}
-            data={[{ value: "auto", label: "Read it for me" }, { value: "manual", label: "I'll type the details" }]}
+          <Checkbox
+            label="I don't have a receipt"
+            description="Write a note in its place. The person who made the purchase signs it on the next page. Don't upload a photo of a paper note."
+            checked={noReceipt}
+            onChange={(e) => setNoReceipt(e.currentTarget.checked)}
           />
-          {mode === "manual" && (
+          {!noReceipt && (
+            <>
+              <FileInput label="Receipt file" description="Photo, PDF or text, up to 10 MB" accept={ACCEPT} value={file} onChange={setFile} required />
+              <SegmentedControl
+                value={mode}
+                onChange={(v) => setMode(v === "manual" ? "manual" : "auto")}
+                data={[{ value: "auto", label: "Read it for me" }, { value: "manual", label: "I'll type the details" }]}
+              />
+            </>
+          )}
+          {typed && (
             <>
               <TextInput label="Retailer" value={retailer} onChange={(e) => setRetailer(e.currentTarget.value)} required />
               <Group grow>
@@ -215,7 +235,18 @@ export default function UploadPage() {
               <Button variant="light" size="xs" w="fit-content" onClick={() => setLines([...lines, blankLine()])}>Add item</Button>
             </>
           )}
-          <DonationFields value={donation} onChange={setDonation} />
+          {noReceipt && (
+            <Textarea
+              label="Why is there no receipt?"
+              description="Such as lost, or paid cash at a yard sale. Finance and the Board read this, and so does the person reimbursed."
+              autosize
+              maxLength={MAX_NOTE_REASON}
+              value={noteReason}
+              onChange={(e) => setNoteReason(e.currentTarget.value)}
+              required
+            />
+          )}
+          {!noReceipt && <DonationFields value={donation} onChange={setDonation} />}
           {isAdult && !isInKind && (
             <Checkbox label="Someone needs to be reimbursed" checked={needsReimbursement} onChange={(e) => setNeedsReimbursement(e.currentTarget.checked)} />
           )}
@@ -263,7 +294,19 @@ export default function UploadPage() {
               )}
             </>
           )}
-          <Button onClick={() => void submit()} loading={busy} disabled={!file || !!currencyError || newPersonIncomplete || (isInKind && !donor)}>Upload</Button>
+          {noReceipt && (reimbursing ? (
+            <>
+              <Select label="How was it paid?" data={REIMBURSED_PAYMENT_OPTIONS} value={paidWith} onChange={setPaidWith} required />
+              {(reimbursee || newPerson) && (
+                <Text size="sm" c="dimmed">Only the person reimbursed can sign this note. It waits until they sign in and sign it.</Text>
+              )}
+            </>
+          ) : (
+            <Text size="sm">Paid with: {NOTE_PAYMENT_LABELS.org_card}</Text>
+          ))}
+          <Button onClick={() => void submit()} loading={busy} disabled={(!file && !noReceipt) || noteIncomplete || !!currencyError || newPersonIncomplete || (isInKind && !donor)}>
+            {noReceipt ? "Continue" : "Upload"}
+          </Button>
         </Stack>
       </Paper>
     </>

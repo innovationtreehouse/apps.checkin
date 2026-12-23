@@ -3,9 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { showError, showSuccess, showWarning, useOrgTimeFormat, useOrgTimeZone, useViewer } from "@checkin/component-ui";
-import { Alert, Anchor, Badge, Button, Group, Mark, Modal, Paper, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Group, Mark, Modal, Paper, Select, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import DonationFields, { donorInput, NO_DONATION } from "../components/DonationFields";
 import DuplicateCompare, { type CompareReceipt } from "../components/DuplicateCompare";
+import Note, { NoteBadge, NoteToSign } from "../components/Note";
 import ReceiptFile from "../components/ReceiptFile";
 import { useRotation } from "../components/useRotation";
 import ReceiptEditor from "../components/ReceiptEditor";
@@ -18,6 +19,7 @@ import { useReceipts } from "../components/useReceipts";
 import { day, REJECTED_AS_COPY } from "../lib/describeReceipt";
 import type { DuplicateGroup } from "../lib/duplicateGroup";
 import { missingDetails } from "../lib/missingDetails";
+import { isNote, REIMBURSED_PAYMENT_OPTIONS } from "../lib/note";
 import { OCR_OFF_NOTE } from "../lib/ocrOff";
 import { OCR_DELAYED } from "../lib/ocrAllowance";
 import AllowanceReset from "../components/AllowanceReset";
@@ -49,6 +51,10 @@ interface Receipt extends ReceiptListRow {
   receiptNumber?: string | null;
   orderNumber?: string | null;
   currency?: string;
+  /** Set on a signed note, which has no file. */
+  noteReason?: string | null;
+  notePaymentType?: string | null;
+  reviewedAt?: string | null;
   financialReviewReasons: string[];
   lineItems: ServerLine[];
   /** The viewer's own other copy of this receipt; never another person's. */
@@ -143,7 +149,7 @@ const TERMINAL = new Set(["receipt_finalized", "discarded", "rejected"]);
 
 /**
  * /receipts/[id] — one receipt: its file, details and lines, and the actions its state allows the
- * caller. Opened from the host's finance queue at `queueBase` (`?queue=` present), a decision
+ * caller. A signed note shows its text in place of the file, and its purchaser signs it here. Opened from the host's finance queue at `queueBase` (`?queue=` present), a decision
  * returns to that queue.
  */
 export default function ReceiptDetailPage({ queueBase }: { queueBase?: string }) {
@@ -210,6 +216,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   const [rejectReason, setRejectReason] = useState("");
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [saving, setSaving] = useState(false);
+  const [paidWith, setPaidWith] = useState<string | null>(null);
   const [confirmingRead, setConfirmingRead] = useState(false);
   // A ref, not state: a second click in the same tick must see the first save already running.
   const busy = useRef(false);
@@ -244,6 +251,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   const paysViewer = reimburseeConfirms && viewer?.id === r.reimburseePersonId;
   const decides = isFinance && !own && !paysViewer;
   const mayEdit = own || decides;
+  const noted = isNote(r);
   const isAdult = viewer?.ageBand === "adult";
   // `movesOn` marks an action that moves the receipt out of the queue it was opened from; `runsFlow` one that runs the intake flow.
   const act = async (path: string, method: string, body: unknown, success: string, failed: string, movesOn = false, runsFlow = false) => {
@@ -285,6 +293,9 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
   const hrefOf = (other: string) => reviewDetailHref(other, returnQueue(queueParam, r.state));
   const editing = EDITABLE.has(r.state) && !r.pushedAt && mayEdit;
   const dirty = editing && isDirty(r, draft);
+  const signsNote = noted && own && r.state === "submitter_review" && !reimburseeConfirms;
+  // Only finance and the Board read a reimbursee's name and the audit log, which names the uploader.
+  const purchaser = (r.needsReimbursement ? r.reimbursementFor : audit.data?.find((a) => a.userId === r.uploadedByUserId)?.username) ?? null;
   const totalsOff = r.state === "validation_failed";
   // A saved receipt whose lines already add up still needs a way out of Totals off.
   const savedAddsUp = totalsOff && draftMath(r, EMPTY_DRAFT)?.balanced === true;
@@ -396,6 +407,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
         <Title order={3}>{r.retailer ?? "Receipt"}</Title>
         <Group gap="xs">
           {r.isInKind && <Badge>Donation</Badge>}
+          {noted && <NoteBadge />}
           <Badge variant="light">{receiptStateLabel(r, { viewerIsSubmitter: own })}</Badge>
         </Group>
       </Group>
@@ -458,7 +470,22 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
 
       <Group align="flex-start" grow wrap="wrap">
         <Paper withBorder p="sm" miw={280}>
-          <ReceiptFile src={`${BASE}/${r.id}/file`} mimeType={r.mimeType} rotation={turn[0]} onRotate={turn[1]} />
+          {!noted ? (
+            <ReceiptFile src={`${BASE}/${r.id}/file`} mimeType={r.mimeType} rotation={turn[0]} onRotate={turn[1]} />
+          ) : signsNote ? (
+            <NoteToSign
+              path={`/${id}/submitter-confirm`}
+              note={r}
+              lines={r.lineItems}
+              blocked={dirty || saving ? "Save or undo your changes before you sign." : undefined}
+              onSent={() => {
+                receipt.reload();
+                audit.reload();
+              }}
+            />
+          ) : (
+            <Note note={r} lines={r.lineItems} purchaser={purchaser} signed={!!r.reviewedAt} />
+          )}
         </Paper>
         <Stack miw={280}>
           <Text>Date: <Flagged on={dateFlagged}>{r.receiptDate ?? "—"}</Flagged>{correctionNote(correctionOf("date"))}</Text>
@@ -499,14 +526,17 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
             {own && r.state === "submitter_review" && (
               <>
                 {reimburseeConfirms ? (
-                  <Text size="sm" c="dimmed">The person reimbursed confirms the lines and amounts.</Text>
-                ) : (
+                  <Text size="sm" c="dimmed">{noted ? "The person reimbursed signs this note." : "The person reimbursed confirms the lines and amounts."}</Text>
+                ) : !noted && (
                   <Button size="xs" disabled={saving} onClick={() => void afterSave(() => act("/submitter-confirm", "POST", {}, "Confirmed", "Couldn't confirm this receipt", false, true))}>
                     {r.needsReimbursement ? CONFIRM_AS_READ : "Confirm"}
                   </Button>
                 )}
+                {isAdult && noted && !r.needsReimbursement && (
+                  <Select size="xs" aria-label="How you paid" placeholder="How you paid" data={REIMBURSED_PAYMENT_OPTIONS} value={paidWith} onChange={setPaidWith} />
+                )}
                 {isAdult && !r.isInKind && (
-                  <Button size="xs" variant="light" disabled={saving} onClick={() => void afterSave(() => act("/reimbursement", "PUT", { needsReimbursement: !r.needsReimbursement }, "Updated", "Couldn't change who paid"))}>
+                  <Button size="xs" variant="light" disabled={saving || (noted && !r.needsReimbursement && !paidWith)} onClick={() => void afterSave(() => act("/reimbursement", "PUT", { needsReimbursement: !r.needsReimbursement, ...(noted && !r.needsReimbursement ? { notePaymentType: paidWith } : {}) }, "Updated", "Couldn't change who paid"))}>
                     {r.needsReimbursement ? "I didn't pay for this" : "I paid for this myself"}
                   </Button>
                 )}
@@ -527,7 +557,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
             )}
           </Group>
 
-          {own && editing && (
+          {own && editing && !noted && (
             <DonationPanel
               key={String(r.isInKind)}
               receipt={r}
@@ -567,7 +597,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
                 {r.state === "flow_error" && !paysViewer && (
                   <Button size="xs" w="fit-content" onClick={() => void act("/restart-flow", "POST", {}, "Restarted", "Couldn't restart this receipt", true)}>Restart</Button>
                 )}
-                {(r.state === "discarded" || r.state === "rejected") && (
+                {!noted && (r.state === "discarded" || r.state === "rejected") && (
                   <Group align="end">
                     <TextInput label="Why this file is never a receipt" value={note} onChange={(e) => setNote(e.currentTarget.value)} style={{ flex: 1 }} />
                     <Button size="xs" variant="light" color="red" disabled={!note.trim()} onClick={() => void act("/ignore-file", "POST", { reason: note }, "This file is ignored in mail from now on", "Couldn't ignore this file")}>
@@ -607,7 +637,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
         <Paper withBorder p="sm">
           <Text fw={500} size="sm" mb="xs">History</Text>
           {audit.data.map((a) => (
-            <Text key={a.id} size="xs">
+            <Text key={a.id} size="xs" style={{ whiteSpace: "pre-wrap" }}>
               {formatDateTime(a.changedAt)} · {a.username ?? "system"} · {a.action}{a.valueAfter ? ` (${a.valueAfter})` : ""}
             </Text>
           ))}
