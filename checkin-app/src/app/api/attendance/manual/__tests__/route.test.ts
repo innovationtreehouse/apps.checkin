@@ -19,7 +19,6 @@ jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/visit/scope", () => ({ visitSubject: jest.fn() }));
 jest.mock("@/lib/attendanceTransitions", () => ({ findAssociatedEventAt: jest.fn().mockResolvedValue(null) }));
 jest.mock("@/lib/household/archiveGuard", () => ({ lockLiveHouseholdsOf: jest.fn().mockResolvedValue(undefined) }));
-jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
 
 const tx = {
     $executeRaw: jest.fn(),

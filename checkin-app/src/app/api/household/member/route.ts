@@ -12,7 +12,6 @@ import { AGE_LEAD_ONLY_REFUSAL, AGE_REQUIRED_REFUSAL, changesAge, InvalidDobErro
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
 import { isYouthPerson } from "@/lib/programAge";
 import { apiError } from "@/lib/api-response";
-import { rosterChanged } from "@/lib/rosterChanged";
 import { getEmailSenderIdentity } from "@/lib/emailIdentity";
 import { lockedEmailHelp } from "@/lib/person/signInEmail";
 import { EMAIL_LOCK_RELATIONS, holdsEmailGrant } from "@/lib/person/emailLock";
@@ -224,7 +223,6 @@ export const PATCH = withAuth(
                 const emails = dob !== undefined ? await notifyBoardOfYouthLeads(tx, [targetHouseholdMember]) : [];
                 return { updatedHouseholdMember, leadRejection, deniedLead, warning, promoted, emails };
             });
-            rosterChanged();
             await deliverOutbox(emails);
             // A lead who already holds a current check can qualify the household's waiting application.
             if (promoted) await settleAfterEvent(householdId, "lead promotion", {}, { personId });

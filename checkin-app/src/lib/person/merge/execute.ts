@@ -13,7 +13,6 @@ import { lockAndFindDeniedHousehold } from "@/lib/membership/householdStatus";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { LEAD_WITH_EMAIL_REQUIRED, leavesNoLeadWithEmail } from "@/lib/household/leads";
 import { KIND_TO_FLAG, setRoleFlag, lockBoardRoles, trustStatus } from "@/lib/roles";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox, readdressUnsentEmails } from "@/lib/emailOutbox";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
@@ -332,7 +331,6 @@ export async function executeMerge(plan: MergePlan, actor: AuthenticatedUser): P
     await deliverOutbox(emails);
     await recallSigningRequests(recallRequestIds);
 
-    invalidateAttendanceCache();
 }
 
 /**

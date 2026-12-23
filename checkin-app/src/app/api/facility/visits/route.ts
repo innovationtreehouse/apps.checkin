@@ -8,7 +8,6 @@ import { apiError } from "@/lib/api-response";
 import { OPEN_VISIT_REFUSAL, parseVisitTime, visitSpanError, isUnchangedTime } from "@/lib/visitTimes";
 import { editSignificance, deleteSignificance } from "@/lib/visit/significance";
 import { handler } from "@/security/handler";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { correctCloseTime } from "@/lib/attendance/close";
 import { lockFacility } from "@/lib/facilityLock";
 import { findVisitOverlaps, openOverlapRefusal, overlapFlag } from "@/lib/visit/overlap";
@@ -207,7 +206,6 @@ export const PATCH = withAuth(
 
             if ('error' in result) return apiError(result.error, result.status);
             if ('openSince' in result) return apiError(await openOverlapRefusal(result.openSince), 409);
-            invalidateAttendanceCache();
 
             return NextResponse.json({ visit: result.visit });
         } catch (error) {
@@ -274,7 +272,6 @@ export const DELETE = withAuth(
 
             if (!removed) return apiError("Visit not found.", 404);
             if (removed === "open") return apiError(OPEN_VISIT_REFUSAL, 409);
-            invalidateAttendanceCache();
 
             return NextResponse.json({ success: true });
         } catch (error) {

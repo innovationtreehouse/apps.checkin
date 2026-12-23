@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 
-// ponytail: per-process, like kioskSeen and the attendance cache. One ECS task today.
+// ponytail: per-process, like kioskSeen. One ECS task today.
 const running = new Set<Date>();
 
 /** Runs the nightly job. Its close is not reported until the job has ended, so a reply naming it never lists people the job has yet to depart. */

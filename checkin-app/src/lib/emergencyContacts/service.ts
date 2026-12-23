@@ -3,7 +3,6 @@ import { identityKeys, sameIdentity, identityMatchReason, cleanEmail, normalizeN
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { type DbClient, withTx } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { rosterChanged } from "@/lib/rosterChanged";
 import { householdHasValidContact, isValidContact, VALID_CONTACT_WHERE } from "./valid";
 
 /**
@@ -124,7 +123,7 @@ export async function assertExternal(db: Db, householdId: number, input: Contact
 }
 
 export async function createContact(client: Db, householdId: number, input: ContactInput): Promise<EmergencyContact> {
-    const result = await withTx(client, async (db) => {
+    return withTx(client, async (db) => {
         await lockLiveHouseholds(db, [householdId]);
         requireComplete(input);
         await assertExternal(db, householdId, input);
@@ -143,13 +142,10 @@ export async function createContact(client: Db, householdId: number, input: Cont
         });
         return created;
     });
-    // The privileged attendance roster carries contacts.
-    rosterChanged();
-    return result;
 }
 
 export async function updateContact(client: Db, householdId: number, contactId: number, input: ContactInput): Promise<EmergencyContact> {
-    const result = await withTx(client, async (db) => {
+    return withTx(client, async (db) => {
         await lockLiveHouseholds(db, [householdId]);
         requireComplete(input);
         const existing = await db.emergencyContact.findFirst({ where: { id: contactId, householdId } });
@@ -173,9 +169,6 @@ export async function updateContact(client: Db, householdId: number, contactId: 
         });
         return updated;
     });
-    // The privileged attendance roster carries contacts.
-    rosterChanged();
-    return result;
 }
 
 /**
@@ -198,7 +191,6 @@ export async function deleteContact(db: Db, householdId: number, contactId: numb
         }
         await tx.emergencyContact.delete({ where: { id: contactId } });
     });
-    rosterChanged();
 }
 
 /**
@@ -219,7 +211,7 @@ export async function deleteContact(db: Db, householdId: number, contactId: numb
  * person: see {@link writeOver}.
  */
 export async function upsertPrimaryContact(client: Db, householdId: number, fields: PrimaryFields): Promise<EmergencyContact | null> {
-    const result = await withTx(client, async (db) => {
+    return withTx(client, async (db) => {
         await lockLiveHouseholds(db, [householdId]);
         const primary = await db.emergencyContact.findFirst({
             where: { householdId },
@@ -227,9 +219,6 @@ export async function upsertPrimaryContact(client: Db, householdId: number, fiel
         });
         return writeOver(db, householdId, primary, fields);
     });
-    // The privileged attendance roster carries contacts.
-    rosterChanged();
-    return result;
 }
 
 /**
@@ -245,7 +234,7 @@ export async function saveBoardContact(
     householdId: number,
     fields: PrimaryFields,
 ): Promise<{ before: EmergencyContact | null; saved: EmergencyContact | null } | null> {
-    const result = await withTx(client, async (db) => {
+    return withTx(client, async (db) => {
         await lockLiveHouseholds(db, [householdId]);
         const contacts = await listContacts(db, householdId);
         const shown = contacts.find(isValidContact);
@@ -259,9 +248,6 @@ export async function saveBoardContact(
         const before = shown ?? contacts[0] ?? null;
         return { before, saved: await writeOver(db, householdId, before, { name, phone, email }) };
     });
-    // The privileged attendance roster carries contacts.
-    rosterChanged();
-    return result;
 }
 
 type PrimaryFields = { name?: string | null; phone?: string | null; email?: string | null };
@@ -361,9 +347,6 @@ export async function reconcileHouseholdConflicts(db: Db, householdId: number): 
             await db.emergencyContact.update({ where: { id: ec.id }, data: { conflictParticipantId: match.id, conflictedAt: new Date() } });
         }
     }
-    // Inside a caller's transaction this runs pre-commit; those callers
-    // invalidate again after commit.
-    rosterChanged();
     return freshlyFlagged;
 }
 

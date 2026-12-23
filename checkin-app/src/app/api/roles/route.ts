@@ -21,7 +21,6 @@ import { kvaMinimumVersion, KVA_KIND } from "@/lib/membership/keyVolunteerProces
 import { recallSigningRequests } from "@/lib/membership/keyVolunteer";
 import { emailAfterAssignment, gatePositionCheck } from "@/lib/membership/positionCheck";
 import { personActor } from "@/lib/auditActor";
-import { rosterChanged } from "@/lib/rosterChanged";
 import { isYouthPerson } from "@/lib/programAge";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
@@ -232,8 +231,6 @@ export const PATCH = handler('PATCH /api/roles', async ({ req, auth }) => {
                 },
             };
         });
-        // isKeyholder drives the roster's keyholder count and the close logic.
-        rosterChanged();
         await recallSigningRequests(result.recallRequestIds);
         await emailAfterAssignment(result.checkAcknowledgementIds, actor.id);
         await deliverOutbox(result.emails);

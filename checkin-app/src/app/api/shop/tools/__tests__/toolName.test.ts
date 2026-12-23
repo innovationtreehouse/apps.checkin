@@ -11,7 +11,6 @@ jest.mock('@/lib/prisma', () => ({
 }));
 jest.mock('@/lib/logger', () => ({ logBackendError: jest.fn() }));
 jest.mock('@/lib/auditActor', () => ({ personActor: jest.fn(), recordAudit: jest.fn() }));
-jest.mock('@/lib/getKioskCertifications', () => ({ invalidateKioskCertificationsCache: jest.fn() }));
 
 import { POST } from '../route';
 import { PATCH } from '../[id]/route';

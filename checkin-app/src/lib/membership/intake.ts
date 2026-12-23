@@ -30,7 +30,6 @@ import { createPersonInHousehold } from "@/lib/person/householdCommands";
 import { nameWrite } from "@/lib/person/name";
 import type { TxClient } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { rosterChanged } from "@/lib/rosterChanged";
 import { notifyBoardOfYouthLeads } from "@/lib/membership/boardAlerts";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/membership/volunteerDesignation";
@@ -555,7 +554,6 @@ export async function saveIntake(userId: number, input: IntakeSaveInput) {
         throw e;
     }
 
-    rosterChanged();
     await deliverOutbox(emails);
     // These write through the root client, so they wait for the commit: a person
     // created above isn't visible to another connection until then.

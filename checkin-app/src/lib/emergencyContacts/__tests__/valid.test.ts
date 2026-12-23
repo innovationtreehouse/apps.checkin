@@ -2,7 +2,6 @@ import { isValidContact, VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/val
 import { createContact, updateContact, upsertPrimaryContact } from "@/lib/emergencyContacts/service";
 import type { DbClient } from "@/lib/db-client";
 
-jest.mock("@/lib/rosterChanged", () => ({ rosterChanged: jest.fn() }));
 
 type Contact = { name: string; phone: string; conflictParticipantId: number | null };
 
