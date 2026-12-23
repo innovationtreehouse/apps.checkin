@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
 import { ProgramCapacityError, ProgramOffSaleError } from "@/lib/program/capacity";
@@ -60,6 +60,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             return apiError(ALREADY_ENROLLED, 409);
         }
         logger.error("Enrollment creation error:", error);
+        await logBackendError(error, "POST /api/programs/[id]/participants");
         return apiError("Failed to enroll participant", 500);
     }
 });
@@ -95,6 +96,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
             return NextResponse.json({ success: true, idempotent: true });
         }
         logger.error("Enrollment deletion error:", error);
+        await logBackendError(error, "DELETE /api/programs/[id]/participants");
         return apiError("Failed to remove participant", 500);
     }
 });

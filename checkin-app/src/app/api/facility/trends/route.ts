@@ -1,4 +1,4 @@
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { getAppSettings } from "@/lib/appSettings";
 import { handler, ApiResponseError, badRequest } from "@/security/handler";
@@ -204,6 +204,7 @@ export const GET = handler(
         } catch (error) {
             if (error instanceof ApiResponseError) throw error;
             logger.error("Trends API error:", error);
+            await logBackendError(error, "GET /api/facility/trends");
             throw new ApiResponseError(500, "Internal Server Error");
         }
     }

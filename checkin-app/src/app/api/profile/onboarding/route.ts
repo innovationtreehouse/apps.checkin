@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from '@/lib/prisma';
 import { withAuth } from "@/lib/auth";
 import { upsertPrimaryContact, reconcileHouseholdConflicts, EmergencyContactError } from "@/lib/emergencyContacts/service";
@@ -23,7 +23,8 @@ export const POST = withAuth(
         let contactPhone: unknown;
 
         try {
-            const body = await req.json();
+            const body = await req.json().catch(() => null);
+            if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
             const { phone, emergencyContactName, emergencyContactPhone, emergencyContactEmail } = body;
             contactPhone = emergencyContactPhone;
 
@@ -71,6 +72,7 @@ export const POST = withAuth(
                 return NextResponse.json({ error: error.message, fields: contactFields(error, contactPhone) }, { status: 400 });
             }
             logger.error("Error saving onboarding details:", error);
+            await logBackendError(error, "POST /api/profile/onboarding");
             return apiError("Failed to save data", 500);
         }
     }
