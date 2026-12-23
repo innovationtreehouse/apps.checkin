@@ -235,23 +235,6 @@ describe('latest-run + clock steps', () => {
         expect(steps.get('later-repair')!.detail).toContain(`ADMIN ${status}`);
     });
 
-    it.each([['daily read', syncStatusMock], ['newest run', latestSyncRunMock]])(
-        'counting works but reading the %s fails → latest-run fails without the raw message, and the trigger is still probed',
-        async (_what, read) => {
-            read.mockRejectedValue(new Error('connection to db.example.internal lost'));
-            asBoard();
-            const body = await (await GET(req())).json();
-            // The verdict is a step's last entry: the daily read may already be reported when the newest run fails.
-            const last = (id: string) => (body.steps as DiagStep[]).filter((s) => s.id === id).at(-1)!;
-            expect(last('mirror-read').ok).toBe(true);
-            expect(last('latest-run').ok).toBe(false);
-            expect(last('latest-run').detail).toMatch(/reading the latest failed/i);
-            expect(last('latest-run').detail).not.toContain('db.example.internal');
-            expect(last('clock').ok).toBeNull();
-            expect(last('trigger-invoke').ok).toBe(true);
-        },
-    );
-
     it('no finished daily read yet → the daily-read step fails, saying so', async () => {
         syncStatusMock.mockResolvedValue({ scheduled: null, running: null, laterRepair: null });
         asBoard();
@@ -274,20 +257,22 @@ describe('latest-run + clock steps', () => {
 
     it('a failed status read fails latest-run, skips clock and is logged', async () => {
         const logged = jest.spyOn(logger, 'error').mockImplementation(() => {});
-        const failure = new Error('status read down');
+        const failure = new Error('connection to db.example.internal lost');
         syncStatusMock.mockRejectedValue(failure);
         asBoard();
         const steps = await stepsOf(await GET(req()));
         expect(steps.get('latest-run')!.ok).toBe(false);
         expect(steps.get('latest-run')!.detail).toMatch(/reading the latest failed/i);
+        expect(steps.get('latest-run')!.detail).not.toContain('db.example.internal');
         expect(steps.get('clock')!.ok).toBeNull();
+        expect(steps.get('trigger-invoke')!.ok).toBe(true);
         expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
         logged.mockRestore();
     });
 
     it('a failed latest-run read fails only the clock step and is logged', async () => {
         const logged = jest.spyOn(logger, 'error').mockImplementation(() => {});
-        const failure = new Error('latest read down');
+        const failure = new Error('connection to db.example.internal lost');
         latestSyncRunMock.mockRejectedValue(failure);
         asBoard();
         const steps = await stepsOf(await GET(req()));
@@ -295,6 +280,8 @@ describe('latest-run + clock steps', () => {
         expect(steps.get('latest-run')!.detail).toContain('INCREMENTAL COMPLETED');
         expect(steps.get('clock')!.ok).toBe(false);
         expect(steps.get('clock')!.detail).toMatch(/start time failed/i);
+        expect(steps.get('clock')!.detail).not.toContain('db.example.internal');
+        expect(steps.get('trigger-invoke')!.ok).toBe(true);
         expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
         logged.mockRestore();
     });
