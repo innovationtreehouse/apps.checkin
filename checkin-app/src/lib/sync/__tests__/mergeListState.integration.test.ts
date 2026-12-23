@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import prisma from "@/lib/prisma";
+import type { AuthenticatedUser } from "@/types/auth";
 import { executeMerge, prepareMerge } from "@/lib/person/merge/execute";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
 import { fixtureProgramName } from "@/test-helpers/programName";
@@ -15,13 +16,15 @@ describe("person merge and list-sync rows", () => {
     const mk = (personId: number, data: object, targetRef = ref) =>
         prisma.listSyncState.create({ data: { personId, targetKind: "NEWSLETTER", targetRef, ...data } });
 
+    const board = () => ({ id: actor, isSysadmin: false, isBoardMember: true }) as AuthenticatedUser;
+
     beforeEach(async () => {
         houseId = (await prisma.household.create({ data: { name: `${TAG} h` } })).id;
         actorHouseId = (await prisma.household.create({ data: { name: `${TAG} a` } })).id;
-        const p = (name: string, householdId: number) => fixtureClient.person.create({ data: { name: `${TAG} ${name}`, email: `${name}-${TAG}@example.com`, householdId } });
-        keep = (await p("keep", houseId)).id;
+        const p = (name: string, householdId: number, isHouseholdLead = false) => fixtureClient.person.create({ data: { name: `${TAG} ${name}`, email: `${name}-${TAG}@example.com`, householdId, isHouseholdLead } });
+        keep = (await p("keep", houseId, true)).id;
         gone = (await p("gone", houseId)).id;
-        actor = (await p("actor", actorHouseId)).id;
+        actor = (await p("actor", actorHouseId, true)).id;
     });
 
     afterEach(async () => {
@@ -37,7 +40,7 @@ describe("person merge and list-sync rows", () => {
     it("refuses when one side is OUT and the other applied, naming the list", async () => {
         await mk(keep, { appliedEmail: "k@example.com", appliedAt: new Date() });
         await mk(gone, { lastIntent: "OUT", lastIntentAt: new Date(), lastIntentSource: "APP" });
-        const r = await prepareMerge(null, keep, gone, CHOICES);
+        const r = await prepareMerge(board(), keep, gone, CHOICES);
         expect(r).toMatchObject({ refused: { status: 409 } });
         expect("refused" in r && r.refused.error).toContain(ref);
         expect(await prisma.person.count({ where: { id: gone } })).toBe(1);
@@ -48,12 +51,12 @@ describe("person merge and list-sync rows", () => {
         const keeperRow = await mk(keep, { lastIntent: "IN", lastIntentAt: new Date(), lastIntentSource: "APP" });
         await mk(gone, { lastIntent: "IN", lastIntentAt: new Date(), lastIntentSource: "APP" });
         await mk(gone, { lastIntent: "OUT", lastIntentAt: new Date(), lastIntentSource: "BOARD", lastIntentActorId: gone }, other);
-        const program = await fixtureClient.program.create({ data: { ...fixtureProgramName(`${TAG} p`), startAt: new Date(), endAt: new Date(), appliesToYear: 2026 } });
+        const program = await fixtureClient.program.create({ data: { ...fixtureProgramName(`${TAG} p`), startAt: new Date(), endAt: new Date(), appliesToYear: 2026, leadMentorId: actor } });
         await prisma.programExternalContact.create({ data: { programId: program.id, email: `x-${TAG}@example.org`, createdById: gone } });
 
-        const r = await prepareMerge(null, keep, gone, CHOICES);
+        const r = await prepareMerge(board(), keep, gone, CHOICES);
         if (!("plan" in r)) throw new Error(JSON.stringify(r));
-        await executeMerge(r.plan, null);
+        await executeMerge(r.plan, board());
 
         const rows = await prisma.listSyncState.findMany({ where: { personId: keep }, orderBy: { id: "asc" } });
         expect(rows.map((x) => x.targetRef).sort()).toEqual([other, ref].sort());

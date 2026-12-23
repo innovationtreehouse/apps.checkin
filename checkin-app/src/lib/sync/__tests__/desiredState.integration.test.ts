@@ -84,7 +84,7 @@ describe("computeDesiredState", () => {
         await person("shKid", shared, { dob: KID });
 
         const mk = (name: string, extra: object) => fixtureClient.program.create({
-            data: { ...fixtureProgramName(`${TAG} ${name}`), startAt: NOW, endAt: NOW, appliesToYear: 2026, phase: "RUNNING", ...extra },
+            data: { ...fixtureProgramName(`${TAG} ${name}`), startAt: NOW, endAt: NOW, appliesToYear: 2026, phase: "RUNNING", leadMentorId: id.leader, ...extra },
         });
         const prev = await mk("prev", {
             ...SUMMER,
