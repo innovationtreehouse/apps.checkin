@@ -139,6 +139,16 @@ describe("the N-way compare", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
+  it("leaves the decision to someone else in finance when the receipt pays the viewer back", async () => {
+    mockLoads["/r1"] = { ...flagged, needsReimbursement: true, reimburseePersonId: 2 };
+    mockLoads["/r1/duplicate-group"] = group([r0, r1], ["r2"]);
+    await wrap();
+    expect(screen.getByText("Someone else in finance decides whether a receipt that pays you back is a duplicate.")).toBeInTheDocument();
+    for (const name of [/^Not this one/, /^Reject/, "Undo", "Keep this one", "Different purchases"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
   it("lists dismissed matches in a strip with Undo, which deletes that decision", async () => {
     mockLoads["/r1/duplicate-group"] = group([r0, r1], ["r2"]);
     await wrap();

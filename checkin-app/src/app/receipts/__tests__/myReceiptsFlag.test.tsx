@@ -79,15 +79,15 @@ describe("My receipts", () => {
     expect(within(rowOf("Drills")).queryByText(/Received|Complete/)).not.toBeInTheDocument();
   });
 
-  it("lists, to read only, receipts someone else uploaded that pay the caller back, wherever they stand", () => {
+  it("lists, each opening its page, receipts someone else uploaded that pay the caller back, wherever they stand", () => {
     render(<MantineProvider><MyReceiptsPage /></MantineProvider>);
     expect(screen.getByText("Receipts others uploaded that pay you back")).toBeInTheDocument();
     expect(within(rowOf("Paint Co")).getByText("Finance review")).toBeInTheDocument();
     expect(within(rowOf("Quartz")).getByText("Needs submitter review")).toBeInTheDocument();
-    for (const retailer of ["Paint Co", "Quartz"]) {
+    for (const [retailer, id] of [["Paint Co", "p"], ["Quartz", "q"]]) {
       expect(within(rowOf(retailer)).queryByText("Needs you")).not.toBeInTheDocument();
       expect(within(rowOf(retailer)).queryByRole("button")).not.toBeInTheDocument();
-      expect(within(rowOf(retailer)).queryByRole("link")).not.toBeInTheDocument();
+      expect(within(rowOf(retailer)).getByRole("link", { name: "2026-10-02" })).toHaveAttribute("href", `/receipts/${id}`);
     }
   });
 });

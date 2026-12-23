@@ -238,13 +238,17 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
       ? corrections.map(describeCorrection).join("; ")
       : (REVIEW_REASON_LABELS[reason] ?? reason);
   const own = viewer?.id === r.uploadedByUserId;
-  const isAdult = viewer?.ageBand === "adult";
   const reimburseeConfirms = confirmedByReimbursee(r);
-  // `decides` marks an action that moves the receipt out of the queue it was opened from; `runsFlow` one that runs the intake flow.
-  const act = async (path: string, method: string, body: unknown, success: string, failed: string, decides = false, runsFlow = false) => {
+  // The server refuses the person reimbursed any edit or decision on a receipt someone else uploaded, finance or not.
+  const paysViewer = reimburseeConfirms && viewer?.id === r.reimburseePersonId;
+  const decides = isFinance && !own && !paysViewer;
+  const mayEdit = own || decides;
+  const isAdult = viewer?.ageBand === "adult";
+  // `movesOn` marks an action that moves the receipt out of the queue it was opened from; `runsFlow` one that runs the intake flow.
+  const act = async (path: string, method: string, body: unknown, success: string, failed: string, movesOn = false, runsFlow = false) => {
     const sent = runsFlow ? send(`/${id}${path}`, method, body, success, failed, { runsFlow }) : send(`/${id}${path}`, method, body, success, failed);
     if (await sent) {
-      if (decides && fromReview) {
+      if (movesOn && fromReview) {
         router.push(back.href);
         return;
       }
@@ -278,7 +282,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
     redrawCompare();
   };
   const hrefOf = (other: string) => reviewDetailHref(other, returnQueue(queueParam, r.state));
-  const editing = EDITABLE.has(r.state) && !r.pushedAt && (own || isFinance);
+  const editing = EDITABLE.has(r.state) && !r.pushedAt && mayEdit;
   const dirty = editing && isDirty(r, draft);
   const totalsOff = r.state === "validation_failed";
   // A saved receipt whose lines already add up still needs a way out of Totals off.
@@ -435,6 +439,7 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
           hrefOf={hrefOf}
           isFinance={isFinance}
           own={own}
+          paysViewer={paysViewer}
           onNotThisOne={(otherId) => void notThisOne(otherId)}
           onUndo={(otherId) => void undoNotThisOne(otherId)}
           onDifferentPurchases={() => void act("/different-purchases", "POST", { shownIds: liveIds }, "Recorded as different purchases", "Couldn't record different purchases", true).then(redrawCompare)}
@@ -506,13 +511,13 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
                 )}
               </>
             )}
-            {(own || isFinance) && r.state === "ocr_failed" && ocrOff && (
+            {mayEdit && r.state === "ocr_failed" && ocrOff && (
               <Text size="sm" c="dimmed">{OCR_OFF_NOTE}</Text>
             )}
-            {(own || isFinance) && r.state === "ocr_failed" && !ocrOff && (
+            {mayEdit && r.state === "ocr_failed" && !ocrOff && (
               <Button size="xs" variant="light" disabled={saving} onClick={() => (dirty || hasTypedDetails(r) ? setConfirmingRead(true) : void readAgain())}>Read it again</Button>
             )}
-            {isFinance && r.state === "ocr_queued" && ocrOff && (
+            {isFinance && !paysViewer && r.state === "ocr_queued" && ocrOff && (
               <Button size="xs" variant="light" disabled={saving} onClick={() => void act("/retry-ocr", "POST", {}, "Reading this receipt", "Couldn't read this receipt")}>Read this one</Button>
             )}
             {(isFinance || isBoard) && allowanceUsedUp && <AllowanceReset personId={r.uploadedByUserId} />}
@@ -541,23 +546,24 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
                     Stuck since {new Date(r.lastPushFailedAt).toLocaleString()}: {r.lastError ?? "no error recorded"}
                   </Text>
                 )}
-                {r.state === "financial_review" && !own && (
+                {r.state === "financial_review" && decides && (
                   <Button size="xs" w="fit-content" color="green" onClick={() => void act("/approve", "POST", {}, "Approved", "Couldn't approve this receipt", true, true)}>Approve</Button>
                 )}
-                {!TERMINAL.has(r.state) && !r.pushedAt && !own && (
+                {!TERMINAL.has(r.state) && !r.pushedAt && decides && (
                   <Group align="end" gap="xs">
                     <Textarea label="Reason to reject" autosize value={rejectReason} onChange={(e) => setRejectReason(e.currentTarget.value)} style={{ flex: 1 }} />
                     <Button size="xs" color="red" variant="light" disabled={saving || !rejectReason.trim()} onClick={() => void act("/reject", "POST", { reason: rejectReason.trim() }, "Rejected", "Couldn't reject this receipt", true)}>Reject</Button>
                   </Group>
                 )}
                 {r.state === "financial_review" && own && <Text size="sm" c="dimmed">Someone else in finance decides on your own receipt.</Text>}
-                {held && (isFinance || isBoard) && group.data && !comparing && !own && (
+                {r.state === "financial_review" && paysViewer && <Text size="sm" c="dimmed">Someone else in finance decides on a receipt that pays you back.</Text>}
+                {held && decides && group.data && !comparing && (
                   <Group gap="xs">
                     <Text size="sm">No other receipt matches this one now.</Text>
                     <Button size="xs" w="fit-content" onClick={() => void act("/different-purchases", "POST", { shownIds: [id] }, "Released from the duplicate hold", "Couldn't release this receipt", true)}>Different purchases</Button>
                   </Group>
                 )}
-                {r.state === "flow_error" && (
+                {r.state === "flow_error" && !paysViewer && (
                   <Button size="xs" w="fit-content" onClick={() => void act("/restart-flow", "POST", {}, "Restarted", "Couldn't restart this receipt", true)}>Restart</Button>
                 )}
                 {(r.state === "discarded" || r.state === "rejected") && (
