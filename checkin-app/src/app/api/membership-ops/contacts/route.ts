@@ -66,8 +66,9 @@ export const POST = withAuth({ roles: ['isBoardMember', 'isOperations'] }, async
         }
 
         const person = await prisma.$transaction(async (tx) => {
-            const person = await createParticipantWithHousehold({ name: name.trim(), email, ...age }, tx);
-            await recordAudit(tx, personActor(auth.user.id), {
+            const actor = personActor(auth.user.id);
+            const person = await createParticipantWithHousehold({ name: name.trim(), email, ...age }, { actor, cause: "contact_add" }, tx);
+            await recordAudit(tx, actor, {
                 action: "CREATE",
                 tableName: "Person",
                 affectedEntityId: person.id,

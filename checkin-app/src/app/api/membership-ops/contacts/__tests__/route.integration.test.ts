@@ -17,8 +17,9 @@ import { POST } from '@/app/api/membership-ops/contacts/route';
 import prisma from '@/lib/prisma';
 import { SAME_NAME_CODE } from '@checkin/component-kit/sameName';
 import { getServerSession } from 'next-auth/next';
-import { expectAuditRow } from '@/test-helpers/expectAuditRow';
+import { auditJson, expectAuditRow } from '@/test-helpers/expectAuditRow';
 import { UNCLAIMED_HOUSEHOLD_WHERE } from '@/lib/household/filters';
+import { canonicalizeEmail } from '@/lib/emailNormalize';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { sendEmail } from '@/lib/email';
 import { Client } from 'pg';
@@ -189,6 +190,20 @@ describe('POST /api/membership-ops/contacts', () => {
             secondaryAffectedEntity: created!.householdId!,
         });
         expect(log.actorId).toBe(boardId);
+    });
+
+    it("names the staff member when the new contact's address was someone's mail alias", async () => {
+        asSession({ id: opsId, isOperations: true });
+        const address = `alias-${CREATED_TAG}@example.com`;
+        const alias = await prisma.personMailAlias.create({ data: { personId: plainId, address, canonicalKey: canonicalizeEmail(address), addedById: plainId } });
+
+        const res = await POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name: 'Alias Contact', email: address }));
+        expect(res.status).toBe(200);
+
+        expect(await prisma.personMailAlias.findUnique({ where: { id: alias.id } })).toBeNull();
+        const log = await expectAuditRow(prisma, { action: 'DELETE', tableName: 'PersonMailAlias', affectedEntityId: alias.id, secondaryAffectedEntity: plainId });
+        expect(log).toMatchObject({ actorId: opsId, actorSystem: null });
+        expect(auditJson(log.newData)).toMatchObject({ cause: 'contact_add' });
     });
 
     it('catches a case-variant duplicate with the owner-named 409 (normalizeEmail)', async () => {
