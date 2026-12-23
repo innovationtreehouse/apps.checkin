@@ -9,7 +9,6 @@ import { PageContainer } from "@/components/ui/PageContainer";
 import { PageLoader } from "@/components/ui/PageLoader";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { api, useLoad } from "@/lib/api";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { AttendanceTabs } from "../AttendanceTabs";
 
@@ -45,7 +44,6 @@ export default function MyVisits() {
       await api(`/api/attendance/manual/${id}`, init);
       showSuccess(okMessage);
       setEditing(null);
-      notifyNavRefresh();
     } catch (err) {
       showError(errorMessage(err));
     } finally {

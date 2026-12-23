@@ -7,7 +7,6 @@ import { shallowEqual } from '@/components/UnsavedChangesProvider';
 import { useSeedForm } from '@/hooks/useSeedForm';
 import { api } from '@/lib/api';
 import { isProgramCheckoutBroken } from '@/lib/programCheckout';
-import { notifyNavRefresh } from '@/lib/nav-refresh';
 import type { ProgramDetail } from './page';
 
 export function ProgramShopifySection({ programId, program, storeClosed, isSysAdminOrBoard, reload }: {
@@ -45,7 +44,6 @@ export function ProgramShopifySection({ programId, program, storeClosed, isSysAd
         }),
       });
       showSuccess("Shopify identifiers saved.");
-      notifyNavRefresh();
       setSeededShopify(shopifyForm);
       await reload();
     } catch (e) {
@@ -61,7 +59,6 @@ export function ProgramShopifySection({ programId, program, storeClosed, isSysAd
       const data = await api<{ warning?: string }>(`/api/programs/${programId}/sync-shopify`, { method: 'POST' });
       if (data?.warning) showWarning(data.warning);
       else showSuccess("Shopify checkout configured.");
-      notifyNavRefresh();
       await reload();
     } catch (e) {
       showError(errorMessage(e));

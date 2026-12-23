@@ -4,7 +4,7 @@ import { ActionIcon, Button, Checkbox, Group, Modal, Table, Text, Textarea, Titl
 import { IconCheck, IconTrash } from "@tabler/icons-react";
 import { formatGtinDisplay } from "../lib/gtin";
 import {
-  api, CatalogNamesUnavailable, errorMessage, notifyNavCounts, useCanManage, useCatalogNames, useLoad, withProvisionalNames, type ProvisionalName,
+  api, CatalogNamesUnavailable, errorMessage, useCanManage, useCatalogNames, useLoad, withProvisionalNames, type ProvisionalName,
 } from "../components/api";
 import { LoadError, showError, showSuccess, useOrgTimeFormat } from "@checkin/component-ui";
 
@@ -37,7 +37,6 @@ export default function ReceiveQueuePage() {
     setBusy(true);
     try {
       await api(path, init);
-      notifyNavCounts();
       showSuccess(message);
       queue.reload();
       return true;

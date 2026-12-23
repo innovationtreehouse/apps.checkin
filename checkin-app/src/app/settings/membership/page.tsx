@@ -9,7 +9,6 @@ import { useSeedForm } from "@/hooks/useSeedForm";
 import { api, useLoad } from "@/lib/api";
 import { useUnsavedGuard, shallowEqual } from "@/components/UnsavedChangesProvider";
 import { useCheckinEnv, useDevMocks, useShopifyStoreDomain } from "@/components/EnvProvider";
-import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
 import { useSession } from "next-auth/react";
 import { LibraryReleaseCard } from "@/components/admin/LibraryReleaseCard";
@@ -146,7 +145,6 @@ export default function MembershipSettingsPage() {
       });
       showSuccess("Settings saved.");
       setBoundaryUnlocked(false);
-      notifyNavRefresh();
       setInitial(current);
       setSavedSlots(slots);
     } catch (e) { showError(errorMessage(e)); }

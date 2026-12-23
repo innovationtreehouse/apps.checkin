@@ -3,7 +3,7 @@
 import { useState, useMemo } from "react";
 import { Badge, Button, Card, Chip, Group, Stack, Switch, Text, TextInput, Title } from "@mantine/core";
 import { AlertBanner } from "@/components/admin/AlertBanner";
-import { errorMessage, LoadError, NETWORK_FAILURE_TEXT, showError, showSuccess } from "@checkin/component-ui";
+import { errorMessage, invalidateLoads, LoadError, NETWORK_FAILURE_TEXT, showError, showSuccess } from "@checkin/component-ui";
 import { api, useLoad } from "@/lib/api";
 import { DataTable, type DataTableColumn } from "@/components/admin/DataTable";
 import { useRequireRole } from "@/hooks/useRequireRole";
@@ -99,6 +99,7 @@ export default function VolunteerMembershipsPage() {
         setMatch(null);
         if (data.warning) { setWarning(data.warning); }
         else { showSuccess(confirmHouseholdId === undefined ? "Designation added." : "Household set as a volunteer household."); }
+        invalidateLoads();
         await reload();
       } else { setMatch(null); showError(typeof data.error === "string" ? data.error : errorMessage(data)); }
     } catch { showError(NETWORK_FAILURE_TEXT); }

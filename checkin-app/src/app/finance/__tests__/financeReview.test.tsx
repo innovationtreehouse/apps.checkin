@@ -220,14 +220,6 @@ describe("the receipt tabs", () => {
     expect(unselected).toContain("color: var(--mantine-color-black)");
   });
 
-  it("reloads the counts when a write tells the nav to refetch", () => {
-    wrap();
-    act(() => {
-      window.dispatchEvent(new Event("nav-counts-mutated"));
-    });
-    expect(mockReloadCounts).toHaveBeenCalled();
-  });
-
   it("points Not delivered at Part mapping › Apply failed when receipts failed to apply", async () => {
     mockSearch = new URLSearchParams("queue=not_pushed");
     fetchSpy.mockResolvedValue({ ok: true, status: 200, ...jsonBody({ apply_failed: 3 }) } as Response);

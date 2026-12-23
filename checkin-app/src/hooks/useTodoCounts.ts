@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { useViewer } from "@checkin/component-ui";
 import { POLL_IDLE_STOP_MS, usePolling } from "@/hooks/usePolling";
 import { useLoad } from "@/lib/api";
-import { NAV_COUNTS_EVENT } from "@/lib/nav-refresh";
 import type { TodoCounts, TodoCountsResponse } from "@/lib/nav/todoCounts";
 
 const REFRESH_MS = 60_000;
@@ -32,9 +31,9 @@ export function useTodoCounts(enabled: boolean): TodoCounts | null {
 }
 
 /**
- * Keeps the counts current: re-reads them on a path change, every minute while the tab is
- * visible and in use, and on NAV_COUNTS_EVENT. Mounted once, in AppFrame, so each trigger
- * sends one request.
+ * Keeps the counts current: re-reads them on a path change, and every minute while the tab is
+ * visible and in use. A save through api() re-reads them with every other load. Mounted once,
+ * in AppFrame, so each trigger sends one request.
  */
 export function useTodoCountsRefresh(enabled: boolean): void {
     const { reload } = useCountsLoad(enabled);
@@ -49,10 +48,4 @@ export function useTodoCountsRefresh(enabled: boolean): void {
     }, [pathname, reload]);
 
     usePolling(() => void reload(), REFRESH_MS, { idleStopMs: POLL_IDLE_STOP_MS, fireOnMount: false });
-
-    useEffect(() => {
-        const onEvent = () => void reload();
-        window.addEventListener(NAV_COUNTS_EVENT, onEvent);
-        return () => window.removeEventListener(NAV_COUNTS_EVENT, onEvent);
-    }, [reload]);
 }

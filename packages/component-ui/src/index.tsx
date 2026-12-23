@@ -313,11 +313,6 @@ export function SameNameWarning<P extends { id: number; name: string }>({ messag
   );
 }
 
-/** Tells the host nav to refetch its count pills after a write that changes them. */
-export function notifyNavCounts(): void {
-  if (typeof window !== "undefined") window.dispatchEvent(new Event("nav-counts-mutated"));
-}
-
 export const PAGE_SIZE = 50;
 
 /** `path` asking for one page of a paged list route. */

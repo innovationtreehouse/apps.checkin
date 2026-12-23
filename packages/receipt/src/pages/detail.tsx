@@ -355,7 +355,6 @@ export default function ReceiptDetailPage({ queueBase }: { queueBase?: string })
       showError(errorMessage(err), { title: saved ? "Saved, but couldn't resubmit" : "Couldn't resubmit this receipt" });
       return;
     }
-    window.dispatchEvent(new Event("nav-counts-mutated"));
     if (after.state === "flow_error") {
       showFlowFailed(saved ? "Saved and resubmitted" : "Resubmitted");
     } else if (after.state === "validation_failed") {

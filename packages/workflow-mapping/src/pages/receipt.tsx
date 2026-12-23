@@ -6,11 +6,11 @@ import { Alert, Anchor, Badge, Button, Group, NumberInput, Paper, Radio, ScrollA
 import { formatGtinDisplay } from "@checkin/gtin";
 import {
   CATALOG_SEARCH_DEBOUNCE_MS, CatalogNamesUnavailable, HttpError, MIN_CATALOG_SEARCH_LENGTH, NO_CATALOG_NAMES, catalogItemLabel, catalogSearchTerm, useCatalogSearch, withLookup, withProvisionalNames, provisionalLabel, type ProvisionalName,
-  clearError, showError, showSuccess, showWarning, type CatalogItem, type CatalogNames,
+  clearError, invalidateLoads, showError, showSuccess, showWarning, type CatalogItem, type CatalogNames,
   useOrgTimeFormat,
 } from "@checkin/component-ui";
 import { USAGE_BEHAVIORS } from "@checkin/receipt-types";
-import { LINE_STATUS_COLOR, LINE_STATUS_LABEL, api, stateColor, stateLabel, errorMessage, notifyNavCounts, useCanCloseOut, useCanManage, useLoad } from "../components/api";
+import { LINE_STATUS_COLOR, LINE_STATUS_LABEL, api, stateColor, stateLabel, errorMessage, useCanCloseOut, useCanManage, useLoad } from "../components/api";
 import { formatCents } from "@checkin/money";
 import { type LineFormFields, type LineFormKind, lineFormBody, lineFormStart, lineFormUnchanged } from "../lib/line-form";
 import { lineLockReason } from "../lib/line-lock";
@@ -177,8 +177,8 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
       return false;
     } finally {
       setBusy(false);
-      detail.reload();
-      notifyNavCounts();
+      // After a failure too: a refused step can still have moved the receipt.
+      invalidateLoads();
     }
   }
 
@@ -212,8 +212,8 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
       showError(errorMessage(err), { title: "Couldn't run matching" });
     } finally {
       setBusy(false);
-      detail.reload();
-      notifyNavCounts();
+      // After a failure too: a refused step can still have moved the receipt.
+      invalidateLoads();
     }
   }
 
