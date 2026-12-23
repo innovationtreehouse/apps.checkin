@@ -15,6 +15,7 @@
 import { setZohoEnvelope, findProcessByEnvelope, getOrCreateContractSigningUrl, advanceExternalIfComplete, closeEndedPersonAgreement, markContractSigned, pickUpMissedSignature, raiseDeniedClosedSignature, resetSigning, ExternalError } from '@/lib/membership/external';
 import { createHash } from 'node:crypto';
 import { SIGN_FIELDS } from '@/lib/membership/contract/signFields';
+import { openProcess } from '@/lib/membership/lifecycle';
 import { agreementBaselineVersion, agreementMinimum, currentAgreementVersion as currentAgreementVersionFn, lockAgreementMinimum } from '@/lib/membership/agreementVersions';
 
 const currentAgreementVersion = jest.mocked(currentAgreementVersionFn);
@@ -494,7 +495,7 @@ describe('getOrCreateContractSigningUrl', () => {
             data: { zohoSignerPersonId: 1, zohoClaimedAt: expect.any(Date) },
         });
         expect(prisma.orgMembershipProcess.updateMany).toHaveBeenNthCalledWith(2, {
-            where: { id: 20, zohoSignerPersonId: 1, zohoClaimedAt: expect.any(Date) },
+            where: { id: 20, zohoSignerPersonId: 1, zohoClaimedAt: expect.any(Date), ...openProcess.where },
             // The mock sends no PDF: the current version, no fingerprint.
             data: { zohoEnvelopeId: 'req-1', zohoActionId: 'act-1', agreementVersion: 8, agreementSha256: null, signatureSource: 'MOCK' },
         });
