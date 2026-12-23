@@ -107,7 +107,7 @@ function fakeDb(rows: Row[], opts: { beforeUpdate?: (row: Row) => void } = {}) {
                 return { count: hit.length };
             },
             create: async ({ data }: { data: Pick<Row, "programId" | "personId" | "status"> & Partial<Row> }) => {
-                const row = { inventoryHeldAt: null, feeHelpRequest: "NONE", endedAt: null, reservedById: null, ...data };
+                const row = { inventoryHeldAt: null, feeHelpRequest: "NONE" as const, endedAt: null, reservedById: null, ...data };
                 rows.push(row);
                 return { ...row };
             },
