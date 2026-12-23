@@ -1,4 +1,5 @@
 import type { DbClient } from "@/lib/db-client";
+import { closeRefusal } from "@/lib/membership/archive";
 import { openProcess } from "@/lib/membership/lifecycle";
 
 /** A merge subject's household, as far as its membership applications go. */
@@ -10,9 +11,9 @@ export type ApplicationSubject = {
 /**
  * Why this merge would leave an open household application with nobody in it, or null.
  * The merged-away record's household keeps its applications, so when that record is its
- * last member the application must be closed first, or the records swapped; a BLOCKED one
- * can't be closed. Assigning the kept record to the household doesn't help: the merged-away
- * record leads it, and a lead of others can't be merged away.
+ * last member the application must be closed first, or the records swapped; one that
+ * `closeRefusal` refuses leaves only the swap. Assigning the kept record to the household
+ * doesn't help: the merged-away record leads it, and a lead of others can't be merged away.
  */
 export async function applicationMergeBlock(db: DbClient, keepHouseholdId: number | undefined, merge: ApplicationSubject): Promise<string | null> {
     const { household } = merge;
@@ -20,11 +21,11 @@ export async function applicationMergeBlock(db: DbClient, keepHouseholdId: numbe
     if (household.householdMembers.some((m) => m.id !== merge.id)) return null;
     const application = await db.orgMembershipProcess.findFirst({
         where: { ...openProcess.where, orgMembership: { householdId: household.id } },
-        select: { id: true, status: true },
+        select: { id: true, status: true, paidAt: true },
     });
     if (!application) return null;
-    const wayOn = application.status === "BLOCKED"
-        ? "It is blocked by a rejected background check, so it can't be closed. Swap which record is kept, then merge."
+    const wayOn = closeRefusal(application)
+        ? "As it stands it can't be closed. Swap which record is kept, then merge."
         : "Close it on the Applications page first, or swap which record is kept, then merge.";
     return `Cannot merge: the merged-away record is the last member of a household whose membership application #${application.id} is still open. The merge would leave that application with nobody in it. ${wayOn}`;
 }

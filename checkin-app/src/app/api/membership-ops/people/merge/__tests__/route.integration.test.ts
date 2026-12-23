@@ -1046,8 +1046,12 @@ describe("Merge Participants API", () => {
                 expect(membershipBlock.bAsKeeper).toBeNull();
             });
 
-            it("says to swap a blocked application's records, not to close it, and the swapped merge goes through", async () => {
-                const applicationId = await aloneWithApplication("BLOCKED");
+            it.each([
+                ["blocked", "BLOCKED", {}],
+                ["paid but unsigned", "PENDING_EXTERNAL_ACTION", { paidAt: new Date() }],
+                ["paid and awaiting clearance", "PENDING_BG_CLEARANCE", {}],
+            ] as const)("says to swap, not to close, when the application is %s, and the swapped merge goes through", async (_label, status, extra) => {
+                const applicationId = await aloneWithApplication(status, extra);
 
                 const res = await POST(mergeReq(pKeepId, pMergeId));
                 expect(res.status).toBe(409);
