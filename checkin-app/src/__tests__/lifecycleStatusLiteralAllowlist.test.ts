@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { countProblems, type Allowlist } from '../../test-support/exactCounts';
 
 /**
  * Status-literal allowlist drift guard — the lifecycle
@@ -109,7 +110,7 @@ function isDefinitionModule(rel: string): boolean {
  * canonical constant (renewal's `{ in: [...IN_FLIGHT_RENEWAL] }` and the PERSON_BG
  * existence set's `...personBgOpen.where`, which carry no bare literal and cannot drift).
  */
-const ALLOWLIST: Record<string, string> = {
+const ALLOWLIST: Allowlist = {
     // ── CAS transition guards source their from-state status from the definition ──
     // The enrollment guards are the ENROLLMENT machine's steps, in its definition module.
     // The membership advanceExternal/beginRenewal/unarchive/membership-payment-plans guards
@@ -120,13 +121,13 @@ const ALLOWLIST: Record<string, string> = {
 
     // ── invariant-driven reconciler ──
     'lib/lifecycleDrift.ts':
-        'I1 heal query: where status=ACTIVE,inventoryHeldAt not null — the off-diagram violation set itself (has no StateSet; it is precisely what validate() rejects).',
+        [1, 'I1 heal query: where status=ACTIVE,inventoryHeldAt not null — the off-diagram violation set itself (has no StateSet; it is precisely what validate() rejects).'],
 
     // ── multi-status read / query filters (not on a StateSet.where) ──
     'lib/nav/todoCounts.ts':
-        'Dashboard counts: a status+flag probe — {PENDING_PAYMENT,isPaymentPlanRequested}; the incomplete-applications count excludes {INTAKE,PENDING_RENEWAL,BLOCKED}.',
+        [2, 'Dashboard counts: a status+flag probe — {PENDING_PAYMENT,isPaymentPlanRequested}; the incomplete-applications count excludes {INTAKE,PENDING_RENEWAL,BLOCKED}.'],
     'lib/finance/matchAudit.ts':
-        'Audit read queries: activation sweep (ACTIVE/PENDING_BG_CLEARANCE + ACTIVE participants) and the claim lookup excluding ARCHIVED/BLOCKED — report-only.',
+        [1, 'Audit read queries: activation sweep (ACTIVE/PENDING_BG_CLEARANCE + ACTIVE participants) and the claim lookup excluding ARCHIVED/BLOCKED — report-only.'],
 };
 
 // ── scanner ──────────────────────────────────────────────────────────────────
@@ -187,13 +188,14 @@ function captureObject(s: string, from: number): { text: string; end: number } |
  *  else-branch (e.g. `{ status: { notIn: [...] } }`) is invisible and the true
  *  multi-status filter goes unflagged. A `where` object is never followed by `:`,
  *  so a `: {` immediately after the first object unambiguously marks the else-branch. */
-function captureWhere(s: string, from: number): string | null {
+function captureWhere(s: string, from: number): { at: number; text: string }[] {
     const first = captureObject(s, from);
-    if (!first) return null;
+    if (!first) return [];
+    const then = { at: first.end - first.text.length, text: first.text };
     const m = /^\s*:\s*(?=\{)/.exec(s.slice(first.end));
-    if (!m) return first.text;
+    if (!m) return [then];
     const second = captureObject(s, first.end + m[0].length);
-    return second ? `${first.text}\n${second.text}` : first.text;
+    return second ? [then, { at: second.end - second.text.length, text: second.text }] : [then];
 }
 
 // `where: {`  or  `where: cond ? {`  (a ternary whose first branch is the filter)
@@ -203,61 +205,56 @@ const WHERE_RE = /where\s*:\s*(?:[A-Za-z_$][\w.$]*\s*\?\s*)?\{/g;
 const STATUS_VAL_RE = /status\s*:\s*(\{[^{}]*\}|'[^']*'|"[^"]*")/g;
 
 /** Files with a raw status where-literal on ProgramParticipant / OrgMembershipProcess. */
-function scan(): Set<string> {
-    const hits = new Set<string>();
+function scan(): Map<string, number[]> {
+    const hits = new Map<string, number[]>();
     for (const file of walk(SRC)) {
         const src = readFileSync(file, 'utf8');
         const rel = relative(SRC, file);
+        const found = new Set<number>(); // offsets, so a nested `where` counts a clause once
         WHERE_RE.lastIndex = 0;
         let wm: RegExpExecArray | null;
         while ((wm = WHERE_RE.exec(src))) {
-            const body = captureWhere(src, wm.index);
-            if (!body) continue;
+            const branches = captureWhere(src, wm.index);
             const pre = src.slice(Math.max(0, wm.index - 240), wm.index);
             const isPP = /\bprogramParticipant\b/.test(pre);
             const isOMP = /\borgMembershipProcess\b/.test(pre);
             // A lifecycle flag condition anywhere in this same `where` object turns a
             // bare status literal into a status+flag CAS combo.
-            const bodyHasFlag = LIFECYCLE_FLAGS.some((f) => new RegExp(`\\b${f}\\b`).test(body));
-            STATUS_VAL_RE.lastIndex = 0;
-            let vm: RegExpExecArray | null;
-            while ((vm = STATUS_VAL_RE.exec(body))) {
-                const expr = vm[1];
-                // A genuine multi-status SET: { in: [...] } / { notIn: [...] }. A bare
-                // literal, or a single { not: 'X' } exclusion, is not a set.
-                const isSet = expr[0] === '{' && /\b(?:in|notIn)\s*:/.test(expr);
-                for (const lit of ALL_LITERALS) {
-                    if (!new RegExp(`['"]${lit}['"]`).test(expr)) continue;
-                    const inScope =
-                        (OMP_DISTINCT as readonly string[]).includes(lit) || // unambiguous OMP literal
-                        (isPP && (PP_LITERALS as readonly string[]).includes(lit)) ||
-                        (isOMP && (OMP_LITERALS as readonly string[]).includes(lit));
-                    if (!inScope) continue;
-                    // Sharpened: only a real state-SET, or a status literal sitting
-                    // alongside a lifecycle flag (a status+flag CAS combo), carries
-                    // drift risk. A lone bare status literal is pure indirection.
-                    if (isSet || bodyHasFlag) hits.add(rel.split(sep).join('/'));
+            const bodyHasFlag = LIFECYCLE_FLAGS.some((f) => new RegExp(`\\b${f}\\b`).test(branches.map((b) => b.text).join('\n')));
+            for (const { at, text } of branches) {
+                STATUS_VAL_RE.lastIndex = 0;
+                let vm: RegExpExecArray | null;
+                while ((vm = STATUS_VAL_RE.exec(text))) {
+                    const expr = vm[1];
+                    // A genuine multi-status SET: { in: [...] } / { notIn: [...] }. A bare
+                    // literal, or a single { not: 'X' } exclusion, is not a set.
+                    const isSet = expr[0] === '{' && /\b(?:in|notIn)\s*:/.test(expr);
+                    for (const lit of ALL_LITERALS) {
+                        if (!new RegExp(`['"]${lit}['"]`).test(expr)) continue;
+                        const inScope =
+                            (OMP_DISTINCT as readonly string[]).includes(lit) || // unambiguous OMP literal
+                            (isPP && (PP_LITERALS as readonly string[]).includes(lit)) ||
+                            (isOMP && (OMP_LITERALS as readonly string[]).includes(lit));
+                        if (!inScope) continue;
+                        // Sharpened: only a real state-SET, or a status literal sitting
+                        // alongside a lifecycle flag (a status+flag CAS combo), carries
+                        // drift risk. A lone bare status literal is pure indirection.
+                        if (isSet || bodyHasFlag) found.add(at + vm.index);
+                    }
                 }
             }
+        }
+        const name = rel.split(sep).join('/');
+        if (found.size && !isDefinitionModule(name)) {
+            hits.set(name, [...found].sort((x, y) => x - y).map((i) => src.slice(0, i).split('\n').length));
         }
     }
     return hits;
 }
 
 describe('lifecycle status-literal allowlist drift guard', () => {
-    const flagged = [...scan()].filter((f) => !isDefinitionModule(f));
-    const known = new Set(Object.keys(ALLOWLIST));
-
-    it('no raw status where-literal outside the definition modules + allowlist', () => {
-        const unexpected = flagged.filter((f) => !known.has(f)).sort();
-        // A new one of these must consume a StateSet.where or be added to ALLOWLIST
-        // with a justification.
-        expect(unexpected).toEqual([]);
-    });
-
-    it('has no stale allowlist entry (a listed file no longer keeps a status where-literal)', () => {
-        const live = new Set(flagged);
-        const stale = [...known].filter((f) => !live.has(f)).sort();
-        expect(stale).toEqual([]);
+    it('raw status where-literals outside the definition modules appear only where ALLOWLIST says, at its exact counts', () => {
+        expect(countProblems(scan(), ALLOWLIST,
+            'Consume a StateSet.where, or raise the ALLOWLIST count with a justification.')).toEqual([]);
     });
 });
