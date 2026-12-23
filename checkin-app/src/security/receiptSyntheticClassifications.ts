@@ -15,7 +15,10 @@
  * decision. The line notes are approvers' free text, so the field is `personal`,
  * like `validationNotes`. A rejected receipt says whether its uploader has yet
  * to acknowledge the rejection (`rejectionUnacknowledged`), which keeps it in
- * their My receipts pill until they do. Tiers match the generated
+ * their My receipts pill until they do. On a signed note in lieu of a receipt,
+ * `noteReason` is why there is no receipt, free text that may say something
+ * personal, so it is `personal`; `notePaymentType` is how the purchase was paid
+ * (cash, check, own card, other), `internal`. Tiers match the generated
  * models field for field, for every column the view carries. No file column is listed, so the stripper drops one if
  * a projection ever passes it through: the file leaves only through the file
  * route (plan rule 7).
@@ -171,6 +174,8 @@ export const classifications = {
     copyOfId: "public",
     copyOfLabel: "pii",
     rotation: "internal",
+    noteReason: "personal",
+    notePaymentType: "internal",
   },
   ReceiptLineView: {
     id: "internal",
