@@ -118,14 +118,15 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
 
     // ANONYMOUS-ONLY cache (lib/staleCache): a signed-out caller's where-clause
     // varies only by `active` and the day, so each `active` value has its own
-    // entry. The day is not in the key: the first request after midnight still
-    // gets the last-good list, then the entry refreshes. A session (draft/mentor
+    // entry. The day is not in the key: a request just after midnight can get
+    // the previous day's list until the entry expires. A session (draft/mentor
     // visibility varies the payload) never touches the cache, so it cannot leak.
     //
     // ONLY the static rows are cached — never enrollment figures. The counts
     // come from a separate LIVE query raced against a short timeout: merged in
     // when the database answers, omitted entirely when it doesn't.
-    // Stale program names are fine; stale "spots taken" numbers are not.
+    // Old static rows are served only when the database is slow or down; stale
+    // "spots taken" numbers are never served.
     if (!user) {
         const { value: staticRows } = await staleWhileRevalidate(
             `programs:public:static:${activeOnly ? "active" : "all"}`,
