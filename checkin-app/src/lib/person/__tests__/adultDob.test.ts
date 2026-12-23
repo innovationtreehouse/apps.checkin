@@ -1,5 +1,6 @@
 import { acceptedAgeToCome, CHILD_DECLARATION_REFUSAL, changesAge, mayDeclareAges, normalizeAdultDob, over25Refusal, UNDER_18_DECLARATION_REFUSAL } from "@/lib/person/adultDob";
 import { APP_TIMEZONE, calendarDayIn } from "@/lib/time";
+import { pinTimezone } from "@/test-helpers/tz";
 
 const today = calendarDayIn(new Date(), APP_TIMEZONE);
 
@@ -70,14 +71,8 @@ describe("normalizeAdultDob", () => {
   // The 26th-birthday boundary decides a persisted DoB strip, so a UTC-midnight
   // DoB read through local calendar fields would destroy the date a day early.
   describe("26th-birthday boundary west of UTC", () => {
-    const realTz = process.env.TZ;
+    pinTimezone("America/Chicago");
     const DOB = "2000-07-24T00:00:00.000Z";
-    beforeAll(() => {
-      process.env.TZ = "America/Chicago";
-    });
-    afterAll(() => {
-      if (realTz === undefined) delete process.env.TZ; else process.env.TZ = realTz;
-    });
 
     it("keeps the DoB at noon on the day before the 26th birthday", () => {
       expect(normalizeAdultDob(DOB, calendarDayIn("2026-07-23T17:00:00.000Z", "America/Chicago"))).toEqual({ dateOfBirth: new Date(DOB), isDeclaredAdult: false, ageToCome: null });
