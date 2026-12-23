@@ -2,7 +2,7 @@
 import { Badge, Code, Table, Text, Title } from "@mantine/core";
 import { useLoad } from "../components/api";
 import { formatGtinDisplay } from "../lib/gtin";
-import { LoadError } from "@checkin/component-ui";
+import { LoadError, useOrgTimeFormat } from "@checkin/component-ui";
 import { FailedStepNote } from "../components/FailedStepNote";
 
 type Status = "pending" | "processed" | "failed";
@@ -35,6 +35,7 @@ function payloadSummary(raw: string): string {
 
 /** /inventory/org-events — catalog decisions about this org's provisional items, as received. */
 export default function OrgEventsPage() {
+  const { formatDateTime } = useOrgTimeFormat();
   const events = useLoad<EventRow[]>("/received-org-events");
   return (
     <>
@@ -62,7 +63,7 @@ export default function OrgEventsPage() {
                   <Table.Td><Code>{e.id}</Code></Table.Td>
                   <Table.Td>{e.eventType.replace(/_/g, " ")}</Table.Td>
                   <Table.Td><Text size="sm" c="dimmed">{payloadSummary(e.payload)}</Text></Table.Td>
-                  <Table.Td>{new Date(e.receivedAt).toLocaleString()}</Table.Td>
+                  <Table.Td>{formatDateTime(e.receivedAt)}</Table.Td>
                   <Table.Td><Badge size="sm" color={STATUS_COLOR[e.status]}>{e.status}</Badge></Table.Td>
                   <Table.Td>{e.failureReason ? <Text size="sm" c="red">{e.failureReason}</Text> : "—"}</Table.Td>
                 </Table.Tr>

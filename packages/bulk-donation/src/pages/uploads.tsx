@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Anchor, Button, FileInput, Group, Paper, Table, Text, Title } from "@mantine/core";
-import { act, api, paged, useCanWrite, useLoad, when } from "../components/api";
+import { act, api, paged, useCanWrite, useLoad, useWhen } from "../components/api";
 import { LoadError, Pager, useUrlPage } from "@checkin/component-ui";
 
 interface FileRow {
@@ -17,6 +17,7 @@ interface FileRow {
 
 /** /donations/uploads — import a Benevity CSV and see every past upload. */
 export default function UploadsPage() {
+  const when = useWhen();
   const canWrite = useCanWrite();
   const [page, setPage] = useUrlPage();
   const files = useLoad<FileRow[]>(paged("/uploaded-files", page), { keepPrevious: true });

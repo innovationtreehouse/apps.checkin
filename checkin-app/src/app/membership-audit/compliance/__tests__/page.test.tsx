@@ -106,6 +106,15 @@ describe("membership-audit/compliance page", () => {
     expect(container.textContent).not.toContain("Nov 29, 2026");
   });
 
+  it("dates a clearance in the organization's zone when the browser's is a day behind", async () => {
+    mockFetchJson({ "/api/membership-audit/compliance": { blanketStamped: [{ ...blanketStamped[0], bgClearedAt: "2026-07-14T20:00:00.000Z" }] } });
+    renderWithProviders(<ModalsProvider><CompliancePage /></ModalsProvider>, {
+      wrapper: ({ children }) => <TimezoneProvider value="Asia/Tokyo">{children}</TimezoneProvider>,
+    });
+
+    expect(await screen.findByText(/^Cleared \d/)).toHaveTextContent("Cleared 7/15/2026");
+  });
+
   it("renders the everyone-in-compliance empty state", async () => {
     mockFetchJson({ "/api/membership-audit/compliance": {} });
     renderPage();

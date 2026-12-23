@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { Card, Group, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
+import { useOrgTime } from "@/components/TimezoneProvider";
 import type { BlanketStampedRow } from "./compliance";
 
 // The board's cutoff for blanket-stamped background checks: a round date chosen to sit
@@ -16,6 +17,7 @@ export function BlanketStampedSection({ rows, clearedSince, onClearedSinceChange
   failure: ReactNode;
   stale: boolean;
 }) {
+  const { formatDate } = useOrgTime();
   return (
     <Stack gap="sm">
       <Title order={4}>Background-check dates to confirm</Title>
@@ -40,7 +42,7 @@ export function BlanketStampedSection({ rows, clearedSince, onClearedSinceChange
             <Card key={row.processId} withBorder radius="md" padding="lg">
               <Text fw={600} fz="lg">{row.householdName}</Text>
               <Text size="sm" c="dimmed" mb="xs">
-                Cleared {new Date(row.bgClearedAt).toLocaleDateString()}
+                Cleared {formatDate(row.bgClearedAt)}
                 {row.leads.some((l) => l.likelySubject)
                   ? ""
                   : row.consentRecorded

@@ -7,6 +7,7 @@ import { formatGtinDisplay } from "@checkin/gtin";
 import {
   CATALOG_SEARCH_DEBOUNCE_MS, CatalogNamesUnavailable, HttpError, MIN_CATALOG_SEARCH_LENGTH, NO_CATALOG_NAMES, catalogItemLabel, catalogSearchTerm, useCatalogSearch, withLookup, withProvisionalNames, provisionalLabel, type ProvisionalName,
   clearError, showError, showSuccess, showWarning, type CatalogItem, type CatalogNames,
+  useOrgTimeFormat,
 } from "@checkin/component-ui";
 import { USAGE_BEHAVIORS } from "@checkin/receipt-types";
 import { LINE_STATUS_COLOR, LINE_STATUS_LABEL, api, stateColor, stateLabel, errorMessage, notifyNavCounts, useCanCloseOut, useCanManage, useLoad } from "../components/api";
@@ -134,6 +135,7 @@ function sameVendorText(vendorName: string, receiptId: number, waiting: { id: nu
 }
 
 export default function ReceiptPage({ backHref = "/inventory/receiving" }: { backHref?: string }) {
+  const { formatDateTime } = useOrgTimeFormat();
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const canManage = useCanManage();
@@ -241,7 +243,7 @@ export default function ReceiptPage({ backHref = "/inventory/receiving" }: { bac
         <Field label="Shipping" value={formatCents(parsed.shippingCents, parsed.currency)} money />
         <Field label="Discount" value={formatCents(parsed.discountCents ? -parsed.discountCents : parsed.discountCents, parsed.currency)} money />
         <Field label="Receipt id" value={parsed.receiptId ?? "—"} mono />
-        <Field label="Received" value={new Date(receipt.createdAt).toLocaleString()} />
+        <Field label="Received" value={formatDateTime(receipt.createdAt)} />
       </Group>
       {receipt.matchingPendingSince && (
         <Text size="sm" c="dimmed" mb="md">{`Matching didn't run because ${matchingPendingReason(receipt)}. Run matching now, or map the lines by hand.`}</Text>
@@ -472,6 +474,7 @@ const LEG_OUTCOME: Readonly<Record<string, string>> = { applied: "Applied", ...D
 
 /** Which parts applied and how the rest were settled, with who closed the receipt and their note. */
 function ClosedOutSummary({ receiptId, legs }: { receiptId: number; legs: { leg: ApplyLeg; applied: boolean }[] }) {
+  const { formatDateTime } = useOrgTimeFormat();
   const log = useLoad<CloseOutRow[]>(`/audit-log?receiptId=${receiptId}`);
   const row = log.data?.find((r) => r.eventType === "receipt_closed_by_hand");
   const record = row ? closeOutRecord(row.details) : null;
@@ -484,7 +487,7 @@ function ClosedOutSummary({ receiptId, legs }: { receiptId: number; legs: { leg:
           </Text>
         ))}
         {record && <Text size="sm">Note: {record.note}</Text>}
-        {row && <Text size="xs" c="dimmed">{row.actorUsername ?? "Someone"} closed it on {new Date(row.createdAt).toLocaleString()}</Text>}
+        {row && <Text size="xs" c="dimmed">{row.actorUsername ?? "Someone"} closed it on {formatDateTime(row.createdAt)}</Text>}
         {log.error && <Text size="xs" c="red">{`Couldn't load the close-out record: ${log.error}`}</Text>}
       </Stack>
     </Alert>

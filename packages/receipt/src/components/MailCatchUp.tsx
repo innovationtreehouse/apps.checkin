@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Button, Group, Paper, Stack, Text } from "@mantine/core";
-import { showError, showWarning } from "@checkin/component-ui";
+import { showError, showWarning, useOrgTimeFormat } from "@checkin/component-ui";
 import { api, errorMessage, useLoad } from "./api";
 import { MAIL_CATCH_UP_CAP } from "../lib/mailCatchUpCap";
 
@@ -41,6 +41,7 @@ export function catchUpSummary(run: MailRunSummaryView): string {
  * goes on after the click answers; the panel polls while it runs, then reloads the queue via `onDone`.
  */
 export default function MailCatchUp({ onDone }: { onDone: () => void }) {
+  const { formatDateTime } = useOrgTimeFormat();
   const state = useLoad<MailCatchUpView>(PATH);
   const [starting, setStarting] = useState(false);
   const running = state.data?.status === "running";
@@ -86,7 +87,7 @@ export default function MailCatchUp({ onDone }: { onDone: () => void }) {
         </Text>
         {last && state.data?.lastRunAt && (
           <Text size="sm">
-            Last run, ended {new Date(state.data.lastRunAt).toLocaleString()}: {catchUpSummary(last)}
+            Last run, ended {formatDateTime(state.data.lastRunAt)}: {catchUpSummary(last)}
           </Text>
         )}
       </Stack>

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useViewer } from "@checkin/component-ui";
 import { Alert, Anchor, Badge, Button, Checkbox, Group, NumberInput, Paper, Radio, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
-import { act, api, useLoad, when } from "../components/api";
+import { act, api, useLoad, useWhen } from "../components/api";
 import { formatGtinDisplay } from "@checkin/gtin";
 import { dollarsToCents, formatCents } from "@checkin/money";
 import { freeLines } from "../lib/in-kind-value";
@@ -320,6 +320,7 @@ function QbPanel({ item, onDone }: { item: QueueItem; onDone: () => void }) {
 
 /** /donations/in-kind — every in-kind gift with something left to do, and finance's accept step. */
 export default function InKindQueuePage() {
+  const when = useWhen();
   const queue = useLoad<QueueItem[]>("/in-kind/queue");
   const owners = useLoad<Bucket[]>("/api/budget-owners");
   const { isFinance, isBoard } = useRoles();
