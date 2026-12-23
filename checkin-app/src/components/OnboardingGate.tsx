@@ -7,7 +7,7 @@ import { errorMessage, HttpError, showError } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { isValidEmail } from '@/lib/emergencyContacts/identity';
 import { isValidPhone, PHONE_ERROR } from '@/lib/phone';
-import type { OwedAge } from '@/lib/authClaims';
+import type { OwedAge } from '@/lib/programAge';
 import EmergencyContactNotice from '@/components/ui/EmergencyContactNotice';
 import {
   Alert,

@@ -55,7 +55,7 @@ pkg pg-dep '{"name":"@x/pg-dep","dependencies":{"pg":"*"}}'
 pkg lib '{"name":"@x/lib","library":true,"dependencies":{"@x/pg-dep":"*"}}'
 expect 1 "library depending on a shared package with plain pg fails"
 
-# The core areas of checkin-app/src/lib: household is in `people`, below `membership`.
+# The core areas of checkin-app/src: household is in `people`, below `membership`.
 LIB=checkin-app/src/lib
 LOW=$LIB/household/b.ts; HIGH=$LIB/membership/a.ts
 core_reset() {
@@ -90,6 +90,14 @@ core_reset
 echo "export const x = 1;" > "$T/$LIB/problems.ts"
 echo "import { x } from '@/lib/problems';" > "$T/$LOW"
 expect 1 "a core area importing an app file fails"
+
+core_reset
+mkdir -p "$T/checkin-app/src/types"
+echo "export type S = 1;" > "$T/checkin-app/src/types/auth.ts"
+echo "import type { S } from '@/types/auth';" > "$T/$LOW"
+expect 0 "a core area importing the session user type passes"
+echo "import type { b } from '@/lib/household/b';" > "$T/checkin-app/src/types/next-auth.d.ts"
+expect 1 "the session augmentation importing a later area fails"
 
 core_reset
 echo "import { b } from '@/lib/membership/a';" > "$T/$LIB/household/__tests__/b.test.ts"
