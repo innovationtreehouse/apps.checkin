@@ -15,7 +15,7 @@ import { renewalOffer } from '@/lib/membership/leadRenewal';
 import { membershipValidThrough } from '@/lib/orgMembership';
 import { ArchivedHouseholdError, lockLiveHouseholds } from '@/lib/household/archiveGuard';
 import { Prisma } from '@/generated/prisma/client';
-import { invalidateAttendanceCache } from '@/lib/getFullAttendance';
+import { rosterChanged } from '@/lib/rosterChanged';
 import { logger, logBackendError } from '@/lib/logger';
 
 const txMembershipProcess = { findMany: jest.fn(), create: jest.fn() };
@@ -80,7 +80,7 @@ jest.mock('@/lib/membership/householdStatus', () => ({
     lockAndFindDeniedHousehold: jest.fn(),
     raiseDeniedHouseholdActivity: jest.fn(),
 }));
-jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
+jest.mock('@/lib/rosterChanged', () => ({ rosterChanged: jest.fn() }));
 jest.mock('@/lib/membership/review', () => ({ applyVolunteerFamilyStatus: jest.fn() }));
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1079,7 +1079,7 @@ describe('saveIntake', () => {
             const result = await saveIntake(1, { secondaryParent: { id: 4, name: 'Parent' } });
 
             expect(result.rejections).toEqual([expect.objectContaining({ code: 'household_denied' })]);
-            expect(invalidateAttendanceCache).toHaveBeenCalled();
+            expect(rosterChanged).toHaveBeenCalled();
             const ref = expect.objectContaining({ householdId: 7, personId: 4 });
             expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('denied household raise'), ref, dbDown);
             expect(logBackendError).toHaveBeenCalledWith(dbDown, 'saveIntake denied household raise', ref);

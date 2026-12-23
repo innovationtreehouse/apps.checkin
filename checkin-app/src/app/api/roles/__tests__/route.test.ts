@@ -10,7 +10,7 @@ jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: je
 jest.mock('@/lib/appSettings', () => ({ ...jest.requireActual('@/lib/appSettings'), orgToday: jest.fn().mockResolvedValue(new Date('2026-12-19')) }));
 jest.mock('@/lib/changeNotices', () => ({ enqueueRoleChanges: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn() }));
-jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
+jest.mock('@/lib/rosterChanged', () => ({ rosterChanged: jest.fn() }));
 
 const patch = (body?: string) =>
     PATCH(new Request('http://localhost:4000/api/roles', { method: 'PATCH', ...(body === undefined ? {} : { body }) }) as unknown as import('next/server').NextRequest);

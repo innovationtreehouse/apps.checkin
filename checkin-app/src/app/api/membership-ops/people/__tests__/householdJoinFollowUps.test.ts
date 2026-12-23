@@ -10,7 +10,7 @@ import { getServerSession } from "next-auth/next";
 import prisma from "@/lib/prisma";
 import { POST } from "@/app/api/membership-ops/people/route";
 import { reconcileAndWarn } from "@/lib/emergencyContacts/service";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
+import { rosterChanged } from "@/lib/rosterChanged";
 import { createInOwnHousehold } from "@/lib/person/ownHousehold";
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
@@ -33,7 +33,7 @@ jest.mock("@/lib/person/mailAliases", () => ({ removeAliasesForSignInEmail: jest
 jest.mock("@/lib/person/mintId", () => ({ mintPersonId: jest.fn().mockResolvedValue(500) }));
 jest.mock("@/lib/person/ownHousehold", () => ({ createInOwnHousehold: jest.fn() }));
 jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileAndWarn: jest.fn() }));
-jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
+jest.mock("@/lib/rosterChanged", () => ({ rosterChanged: jest.fn() }));
 
 const reconcile = reconcileAndWarn as jest.Mock;
 const tx = { person: { create: jest.fn(), count: jest.fn().mockResolvedValue(1) }, auditLog: { create: jest.fn() } };
@@ -68,7 +68,7 @@ describe("POST /api/membership-ops/people — joining an existing household", ()
         expect(reconcile).toHaveBeenCalledWith(tx, 70);
         expect(reconcile.mock.invocationCallOrder[0]).toBeGreaterThan(tx.person.create.mock.invocationCallOrder[0]);
         expect((await res.json()).warning).toEqual(WARNING);
-        expect(invalidateAttendanceCache).toHaveBeenCalledTimes(1);
+        expect(rosterChanged).toHaveBeenCalledTimes(1);
     });
 
     it("returns no warning when no contact matches", async () => {
@@ -78,7 +78,7 @@ describe("POST /api/membership-ops/people — joining an existing household", ()
 
         expect(res.status).toBe(200);
         expect((await res.json()).warning).toBeNull();
-        expect(invalidateAttendanceCache).toHaveBeenCalledTimes(1);
+        expect(rosterChanged).toHaveBeenCalledTimes(1);
     });
 
     it("re-checks the parent's household when the add names a parent on file", async () => {
@@ -109,7 +109,7 @@ describe("POST /api/membership-ops/people — joining an existing household", ()
 
         expect(res.status).toBe(409);
         expect(reconcile).not.toHaveBeenCalled();
-        expect(invalidateAttendanceCache).not.toHaveBeenCalled();
+        expect(rosterChanged).not.toHaveBeenCalled();
     });
 });
 
@@ -122,6 +122,6 @@ describe("POST /api/membership-ops/people — a household of their own", () => {
         expect(res.status).toBe(200);
         expect(reconcile).not.toHaveBeenCalled();
         expect((await res.json()).warning).toBeNull();
-        expect(invalidateAttendanceCache).toHaveBeenCalledTimes(1);
+        expect(rosterChanged).toHaveBeenCalledTimes(1);
     });
 });
