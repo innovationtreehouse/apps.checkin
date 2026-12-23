@@ -1892,3 +1892,86 @@ describe("a full store refund on a denied household's paid application records i
         expect(await prisma.paymentException.findMany({ where: { processId }, select: { kind: true, status: true } })).toEqual([{ kind: "CANCELLED", status: "OPEN" }]);
     });
 });
+
+describe("running the check again", () => {
+    /** Three orders to act on: a missed membership payment, a missed program payment, and a second payment on a settled application. */
+    async function missedOrders(n: number) {
+        const member = await makeApplicant({ email: `again-mem-${n}-${TAG}@example.com`, status: "PENDING_PAYMENT", bgCleared: true });
+        const settled = await makeApplicant({ email: `again-dup-${n}-${TAG}@example.com`, status: "ACTIVE", bgCleared: true, paid: true, shopifyOrderId: `${TAG}-${n}0` });
+        const { programId, personId, variantId } = await makeProgramEnrollment({ email: `again-prg-${n}-${TAG}@example.com`, status: "PENDING" });
+        const [memberOrder, programOrder, secondOrder] = [1, 2, 3].map((i) => `${TAG}-${n}${i}`);
+        orderLines.mockResolvedValue([{ variantId, quantity: 1, currentQuantity: 1 }]);
+        const orders = [
+            order({ legacyId: memberOrder, noteAttributes: attrs({ Membership_Process_ID: String(member.processId) }) }),
+            order({ legacyId: programOrder, noteAttributes: await signedAttrs(programId, String(personId)) }),
+            order({ legacyId: secondOrder, noteAttributes: attrs({ Membership_Process_ID: String(settled.processId) }) }),
+        ];
+        const processIds = [member.processId, settled.processId];
+        const emailsBefore = await prisma.emailOutbox.count();
+
+        /** Everything a pass can write for these orders. */
+        const applied = async () => ({
+            applications: await prisma.orgMembershipProcess.findMany({ where: { id: { in: processIds } }, orderBy: { id: "asc" }, select: { status: true, paidAt: true, activatedAt: true, shopifyOrderId: true } }),
+            membership: await prisma.orgMembership.findUnique({ where: { id: member.membershipId }, select: { status: true } }),
+            places: await prisma.programParticipant.findMany({ where: { programId }, select: { status: true, shopifyOrderId: true } }),
+            seats: await prisma.programOrderSeat.count({ where: { programId } }),
+            payments: await prisma.membershipPayment.findMany({ where: { processId: { in: processIds } }, orderBy: { id: "asc" }, select: { shopifyOrderId: true, paying: true } }),
+            problems: await prisma.paymentException.findMany({ where: { shopifyOrderId: { in: [memberOrder, programOrder, secondOrder] } }, select: { kind: true, status: true, shopifyOrderId: true } }),
+            audits: await prisma.auditLog.count({
+                where: { OR: [
+                    { tableName: "OrgMembershipProcess", affectedEntityId: { in: processIds } },
+                    { tableName: "OrgMembership", affectedEntityId: member.membershipId },
+                    { tableName: "ProgramParticipant", affectedEntityId: personId, secondaryAffectedEntity: programId },
+                ] },
+            }),
+            emails: (await prisma.emailOutbox.count()) - emailsBefore,
+            stockChanges: adjustInventory.mock.calls.length,
+        });
+        const appliedOnce = {
+            applications: [{ status: "ACTIVE", shopifyOrderId: memberOrder }, { status: "ACTIVE", shopifyOrderId: `${TAG}-${n}0` }],
+            membership: { status: "ACTIVE" },
+            places: [{ status: "ACTIVE", shopifyOrderId: programOrder }],
+            seats: 1,
+            payments: [{ shopifyOrderId: memberOrder, paying: true }, { shopifyOrderId: secondOrder, paying: false }],
+            problems: [{ kind: "DUPLICATE_MEMBERSHIP_PAYMENT", status: "OPEN", shopifyOrderId: secondOrder }],
+        };
+        return { orders, applied, appliedOnce };
+    }
+
+    it("after a pass that crashed partway, applies nothing twice", async () => {
+        const { orders, applied, appliedOnce } = await missedOrders(95);
+        ordersSyncedAfter.mockResolvedValue(orders);
+        ordersByLegacyIds.mockRejectedValueOnce(new Error("mirror connection lost"));
+
+        await expect(runReconcile()).rejects.toThrow("mirror connection lost");
+        const afterCrash = await applied();
+        expect(afterCrash).toMatchObject(appliedOnce);
+        // The crash left the cursor where it was, so the rerun reads the same orders.
+        expect((await prisma.boardSettings.findUniqueOrThrow({ where: { id: 1 } })).shopifyReconcileCursorAt).toBeNull();
+
+        ordersByLegacyIds.mockResolvedValue(orders);
+        for (let run = 0; run < 2; run++) {
+            expect((await runReconcile()).ordersScanned).toBe(orders.length);
+            expect(await applied()).toEqual(afterCrash);
+        }
+    });
+
+    it("on the same copy of the store's orders, and on a rebuilt copy, applies nothing twice", async () => {
+        const { orders, applied, appliedOnce } = await missedOrders(96);
+        ordersSyncedAfter.mockResolvedValue(orders);
+        ordersByLegacyIds.mockResolvedValue(orders);
+
+        await runReconcile();
+        const once = await applied();
+        expect(once).toMatchObject(appliedOnce);
+
+        await runReconcile();
+        expect(await applied()).toEqual(once);
+
+        const rebuilt = orders.map((o) => ({ ...o, lastSyncedAt: new Date(), updatedAt: new Date() })).reverse();
+        ordersSyncedAfter.mockResolvedValue(rebuilt);
+        ordersByLegacyIds.mockResolvedValue(rebuilt);
+        await runReconcile();
+        expect(await applied()).toEqual(once);
+    });
+});

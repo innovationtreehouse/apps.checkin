@@ -359,6 +359,14 @@ describe('enroll by hand', () => {
         }
     });
 
+    it.each(['OUTSIDE_PAYMENT', 'COMP'] as const)('the Board enrolls by hand as %s while a scholarship request is open: the place is confirmed and the request closes', async (basis) => {
+        const c = await child();
+        await claim(c.id, true);
+        as(boardId, { isBoardMember: true });
+        expect((await post({ personId: c.id, basis })).status).toBe(200);
+        expect(await rowOf(c.id)).toMatchObject({ status: 'ACTIVE', enrollmentBasis: basis, feeHelpRequest: 'NONE', isPaymentPlanRequested: false });
+    });
+
     describe.each([
         ['OUTSIDE_PAYMENT', 0, true],
         ['COMP', 0, true],

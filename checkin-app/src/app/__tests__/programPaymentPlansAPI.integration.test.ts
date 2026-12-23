@@ -855,6 +855,10 @@ describe('Program payment-plan routes', () => {
                     { params: Promise.resolve({ id: String(scholarshipProgram.id) }) },
                 );
                 expect(requestRes.status).toBe(200);
+                // Asking confirms nothing: the place and its fee wait for finance.
+                expect(await prisma.programParticipant.findUnique({
+                    where: { programId_personId: { programId: scholarshipProgram.id, personId: selfId } },
+                })).toMatchObject({ status: 'PENDING', feeHelpRequest: 'OPEN', enrollmentBasis: null, shopifyOrderId: null });
 
                 // 3. Board approves via finance-ops — no Shopify checkout involved.
                 mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });

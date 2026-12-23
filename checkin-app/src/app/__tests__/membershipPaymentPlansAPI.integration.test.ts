@@ -420,6 +420,21 @@ describe('Membership payment-plan routes', () => {
             expect(proc?.scholarshipRequestKind).toBe('PAYMENT_PLAN');
         });
 
+        it.each(['SCHOLARSHIP', 'PAYMENT_PLAN'])('a %s request leaves the membership unactivated and its fee unsettled until finance approves', async (kind) => {
+            const fresh = await makeProc('AwaitsFinance', { requested: false, withLead: true });
+            const standing = async () => {
+                const proc = await prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: fresh.processId }, include: { orgMembership: true } });
+                return { application: proc.status, membership: proc.orgMembership?.status, paid: proc.paidAt !== null, payments: await prisma.membershipPayment.count({ where: { processId: fresh.processId } }) };
+            };
+            mockSession.mockResolvedValue({ user: { id: fresh.personId } });
+            expect((await RequestPost(requestReq({ processId: fresh.processId, kind }))).status).toBe(200);
+            expect(await standing()).toEqual({ application: 'PENDING_PAYMENT', membership: 'NONE', paid: false, payments: 0 });
+
+            mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
+            expect((await PlansPost(nextReq('http://localhost', { method: 'POST', body: JSON.stringify({ processId: fresh.processId, reason: 'Approved' }) }))).status).toBe(200);
+            expect(await standing()).toEqual({ application: 'ACTIVE', membership: 'ACTIVE', paid: true, payments: 1 });
+        });
+
         it.each([
             ['a board member', { isBoardMember: true }],
             ['a sysadmin', { isSysadmin: true }],

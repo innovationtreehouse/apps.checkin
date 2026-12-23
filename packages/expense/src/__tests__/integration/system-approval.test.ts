@@ -8,7 +8,7 @@ import { describeDb } from "../helpers/db";
 import { db } from "../../db";
 import { bindPorts, directory, principal, seedApproval, seedExpense, seedLineItem, seedOrgSettings, seedPartOwner, ORG } from "../helpers/seed";
 import { holdBucketLines, signLine } from "../../services/signoffService";
-import { assignOwner, financeAssign, raiseException } from "../../services/approvalService";
+import { approveLine, assignOwner, financeAssign, raiseException } from "../../services/approvalService";
 import { initFinancialFlow } from "../../lib/financial-flow";
 import type { LineItemOwnerApprovalStatus } from "../../generated/prisma/enums";
 
@@ -111,6 +111,19 @@ describeDb("changing a bucket's org-level flag", () => {
     expect(await approvalOf(approvalId)).toMatchObject({ status: "pending", budgetOwnerId: 7 });
     expect(await db.expenseLineSignoff.count({ where: { lineItemId: li } })).toBe(0);
     expect(await state(id)).toBe("owner_approval");
+  });
+
+  it("to a program bucket leaves it no approvers, so a Board member approves its line only with a reason", async () => {
+    const { id, approvalId } = await line({ state: "qb_pending", budgetOwnerId: 7, status: "approved" });
+    await holdBucketLines(7, false, async () => {});
+    bindPorts({ signoff: directory({ finance: [3, 4], board: [5] }) });
+    const board = principal(5, { isBoard: true });
+
+    await expect(approveLine(board, id, approvalId)).rejects.toMatchObject({ status: 400 });
+    expect(await approvalOf(approvalId)).toMatchObject({ status: "pending" });
+
+    await approveLine(board, id, approvalId, "No approver named yet");
+    expect(await approvalOf(approvalId)).toMatchObject({ status: "approved", decidedByUserId: 5, notes: "No approver named yet" });
   });
 
   it("to a program bucket keeps a fully signed line frozen, while an unsigned line on the same expense reopens", async () => {
