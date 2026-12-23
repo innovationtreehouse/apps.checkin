@@ -67,6 +67,7 @@ jest.mock('@/lib/prisma', () => {
     const db = {
         person: {
             findUnique: jest.fn().mockResolvedValue({ dateOfBirth: null, isDeclaredAdult: true, email: 'lead@example.com' }),
+            findUniqueOrThrow: jest.fn().mockResolvedValue({ householdJoinPending: false, _count: { accounts: 1 } }),
         },
         household: {
             count: jest.fn().mockResolvedValue(1),

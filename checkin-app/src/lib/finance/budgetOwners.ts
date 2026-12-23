@@ -10,6 +10,8 @@ import { config } from "@/lib/config";
 import { savedQuickBooksClasses } from "@/lib/finance/quickBooksLists";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
+import { SIGN_IN_VERIFIED_PERSON } from "@/lib/person/filters";
+import { positionRefusalFor } from "@/lib/person/positionEligibility";
 import { isServiceError, ServiceError } from "@checkin/component-kit";
 import { emailAfterAssignment, gatePositionCheck, type Position } from "@/lib/membership/positionCheck";
 import { QUICKBOOKS_LIST_STALE, UPDATE_NOW_HINT } from "@checkin/quickbooks";
@@ -247,7 +249,7 @@ function mayBeApprover(person: AgeFacts, today: Date): boolean {
 /** Every person the Board may name an approver, by name, for the owner and treasurer pickers. */
 export async function listApproverOptions() {
     const [people, today] = await Promise.all([
-        prisma.person.findMany({ where: IN_LIVE_HOUSEHOLD, select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }, orderBy: { name: "asc" } }),
+        prisma.person.findMany({ where: { ...IN_LIVE_HOUSEHOLD, ...SIGN_IN_VERIFIED_PERSON, householdJoinPending: false }, select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true }, orderBy: { name: "asc" } }),
         orgToday(),
     ]);
     return people.filter((p) => mayBeApprover(p, today)).map(({ id, name }) => ({ id, name }));
@@ -277,6 +279,8 @@ async function lockApproverOrRefuse(tx: TxClient, personId: number, today: Date)
     const person = await tx.person.findFirst({ where: { id: personId, ...IN_LIVE_HOUSEHOLD }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     if (!person) throw notFound("Person not found");
     if (!mayBeApprover(person, today)) throw new ApiResponseError(409, YOUTH_NOT_APPROVER);
+    const refusal = await positionRefusalFor(tx, personId);
+    if (refusal) throw new ApiResponseError(409, refusal);
 }
 
 /** Runs the background-check gate for naming `personId`, answering its 409 with the code the picker acknowledges. */

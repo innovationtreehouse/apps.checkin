@@ -49,6 +49,7 @@ describe('PATCH /api/roles through the real role rules', () => {
             $queryRaw: jest.fn().mockResolvedValue([{ archivedAt: null }]),
             person: {
                 findUnique: jest.fn(async ({ where }: { where: { id: number } }) => people.find((p) => p.id === where.id) ?? null),
+                findUniqueOrThrow: jest.fn().mockResolvedValue({ householdJoinPending: false, _count: { accounts: 1 } }),
                 findMany: jest.fn().mockResolvedValue([{ id: TARGET_ID, householdId: 2 }]),
                 update: jest.fn(),
             },
