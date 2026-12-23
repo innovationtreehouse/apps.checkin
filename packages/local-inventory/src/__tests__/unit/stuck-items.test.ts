@@ -1,16 +1,16 @@
-/** A failed inventory delta on the Problems list names its receipt or gift, links to its page, and retries by that name. */
+/** A failed inventory delta on the Problems list names its gift, links to the gift's page, and retries by that name; a receipt's is neither read nor retried. */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const FAILED_AT = new Date("2026-11-02T10:00:00Z");
-const state = vi.hoisted(() => ({ retried: [] as unknown[][] }));
+const state = vi.hoisted(() => ({ retried: [] as unknown[][], read: [] as unknown[] }));
 
 vi.mock("../../lib/db", () => ({
   db: {
     receivedInventoryDelta: {
-      findMany: async () => [
-        { sourceKey: "receipt:rcpt-1", receiptId: "rcpt-1", receivedAt: FAILED_AT, firstFailedAt: FAILED_AT },
-        { sourceKey: "donation:12", receiptId: null, receivedAt: FAILED_AT, firstFailedAt: null },
-      ],
+      findMany: async ({ where }: { where: unknown }) => {
+        state.read.push(where);
+        return [{ sourceKey: "donation:12", receivedAt: FAILED_AT, firstFailedAt: null }];
+      },
     },
     inventoryReceivedOrgEvent: { findMany: async () => [] },
     inventoryProvisionalItem: { findMany: async () => [] },
@@ -27,13 +27,14 @@ import { retryStuckItem, stuckItems } from "../../stuckItems";
 describe("inventory delta stuck items", () => {
   beforeEach(() => {
     state.retried = [];
+    state.read = [];
   });
 
-  it("lists a receipt's delta by receipt and a gift's by its donation key, each with its page", async () => {
+  it("lists a gift's delta by its donation key with its page, and reads no receipt's", async () => {
     expect(await stuckItems()).toEqual([
-      { id: "rcpt-1", step: "inventory delta", href: "/receipts/rcpt-1", failedAt: FAILED_AT },
       { id: "donation:12", step: "inventory delta", href: "/donations/in-kind/manual/12", failedAt: FAILED_AT },
     ]);
+    expect(state.read).toEqual([{ orgId: "org-1", status: "failed", receiptId: null }]);
   });
 
   it("retries a gift's delta by its donation key", async () => {
@@ -41,8 +42,8 @@ describe("inventory delta stuck items", () => {
     expect(state.retried).toEqual([["org-1", { sourceKey: "donation:12", receiptId: null }]]);
   });
 
-  it("retries a receipt's delta by its receipt id", async () => {
+  it("never matches a receipt's delta by its receipt id", async () => {
     await retryStuckItem({ id: "rcpt-1", step: "inventory delta" });
-    expect(state.retried).toEqual([["org-1", { receiptId: "rcpt-1" }]]);
+    expect(state.retried).toEqual([["org-1", { sourceKey: "rcpt-1", receiptId: null }]]);
   });
 });

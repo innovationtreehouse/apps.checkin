@@ -211,6 +211,9 @@ function usePartMappingIds(rows: ApplyRow[] | null, resolve: ReceivedReceiptIds 
   return ids;
 }
 
+const FAILED_APPLY_NOTE =
+  "These applies failed. An open one is on the Problems list in System Status until someone retries or settles it. A receipt closed out by hand stays failed here and is never applied again.";
+
 function AppliesView({ status, onStatus, onReceipt, receivedReceiptIds }: {
   status: StatusFilter; onStatus: (s: StatusFilter) => void; onReceipt: (id: string) => void; receivedReceiptIds?: ReceivedReceiptIds;
 }) {
@@ -238,7 +241,7 @@ function AppliesView({ status, onStatus, onReceipt, receivedReceiptIds }: {
           : rows.data.length === 0 ? <Text c="dimmed">{status === "failed" ? "No failed applies." : "No receipts or donations applied yet."}</Text>
             : (
               <>
-                {rows.data.some((r) => r.status === "failed") && <FailedStepNote />}
+                {rows.data.some((r) => r.status === "failed") && <FailedStepNote note={FAILED_APPLY_NOTE} />}
                 <Table striped highlightOnHover withTableBorder>
                   <Table.Thead>
                     <Table.Tr>
