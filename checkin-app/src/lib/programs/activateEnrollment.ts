@@ -7,7 +7,7 @@ import { activateOnPayment } from "@/lib/programs/enrollmentCommands";
 import { saleStockDelta } from "@/lib/programs/saleState";
 import { isOrderReversed, raisePaymentException, recordReversal } from "@/lib/finance/reconcile/exceptions";
 import { takeBackRestockedSeats } from "@/lib/finance/reconcile/reversals";
-import { orderEntitlesEnrollment, peopleSpentBy, surplusSeats, type EntitlementOrder, type Surplus } from "@/lib/finance/reconcile/program";
+import { orderEntitlesEnrollment, peopleSpentBy, surplusSeats, type EntitlementOrder, type Surplus } from "@/lib/programs/orderEntitlement";
 import type { Cause } from "@/lib/finance/reconcile/reasons";
 import type { PaymentExceptionKind } from "@/lib/finance/reconcile/exceptions";
 import { getsMemberPrice } from "@/lib/programs/memberPrice";
@@ -27,7 +27,7 @@ import { orgToday } from "@/lib/appSettings";
  * clearing the pending timer, stamping the paying order id, and squaring the
  * public variant's stock with the seats just filled (see {@link publicStockDelta}).
  *
- * Given the order, it judges it with orderEntitlesEnrollment (lib/finance/reconcile/program.ts)
+ * Given the order, it judges it with orderEntitlesEnrollment (lib/programs/orderEntitlement.ts)
  * under the program's lock, and an order not entitled there activates nobody and is raised.
  * Without it, callers must first establish the order pays for these people.
  * A reversed order activates nobody (see {@link refuseReversedActivation}).

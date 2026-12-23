@@ -7,7 +7,6 @@
   "checkin-app/src/lib/membership/intake.ts > checkin-app/src/lib/getFullAttendance.ts": 1,
   "checkin-app/src/lib/person/merge/execute.ts > checkin-app/src/types/auth.ts": 1,
   "checkin-app/src/lib/person/merge/plan.ts > checkin-app/src/types/auth.ts": 1,
-  "checkin-app/src/lib/programs/activateEnrollment.ts > checkin-app/src/lib/finance/reconcile/program.ts": 1,
   "checkin-app/src/lib/programs/activateEnrollment.ts > checkin-app/src/lib/finance/reconcile/reversals.ts": 1,
   "checkin-app/src/lib/programs/participantEnrollment.ts > checkin-app/src/types/auth.ts": 1,
   "checkin-app/src/lib/programs/storeSwitch.ts > checkin-app/src/lib/finance/matchAudit.ts": 1,
