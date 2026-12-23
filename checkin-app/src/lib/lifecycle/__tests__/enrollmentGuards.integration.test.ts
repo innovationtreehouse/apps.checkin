@@ -21,7 +21,7 @@ const TAG = 'enrollment-guards-test';
 const STAMP = new Date('2026-01-01T00:00:00Z');
 
 /** The feeHelpRequest each event leaves on a row it takes. */
-const FEE_HELP_AFTER: Record<EnrollmentEvent, FeeHelpRequest | null> = {
+const FEE_HELP_AFTER: Record<EnrollmentEvent, FeeHelpRequest> = {
     apply: 'OPEN',
     holdFailed: 'OPEN',
     holdFailedRetry: 'OPEN',
@@ -39,7 +39,6 @@ const FEE_HELP_AFTER: Record<EnrollmentEvent, FeeHelpRequest | null> = {
     reenrollComp: 'NONE',
     confirmPaid: 'NONE',
     confirmComp: 'NONE',
-    healStrandedHold: null,
 };
 
 describe('enrollment machine on real rows', () => {
@@ -70,13 +69,11 @@ describe('enrollment machine on real rows', () => {
 
     const key = () => ({ programId_personId: { programId, personId } });
 
-    /** The row shape as the database holds it, with the old flags a write leaves beside it. */
+    /** The row shape as the database holds it. */
     const dbRow = (shape: EnrollmentRow) => ({
         status: shape.status,
         inventoryHeldAt: shape.inventoryHeldAt ? STAMP : null,
         feeHelpRequest: shape.feeHelpRequest,
-        isPaymentPlanRequested: shape.feeHelpRequest === 'OPEN',
-        paymentPlanDeniedAt: shape.feeHelpRequest === 'DENIED' && shape.inventoryHeldAt ? STAMP : null,
     });
 
     async function seed(shape: EnrollmentRow) {
@@ -129,10 +126,9 @@ describe('enrollment machine on real rows', () => {
             feeHelp[from] = row.feeHelpRequest;
         }
         const from: readonly string[] = spec.from;
-        const feeHelpAfter = FEE_HELP_AFTER[event];
         expect([...admitted].sort()).toEqual([...from].sort());
         expect(landed).toEqual(Object.fromEntries(from.map((f) => [f, spec.to])));
-        if (feeHelpAfter) expect(feeHelp).toEqual(Object.fromEntries(from.map((f) => [f, feeHelpAfter])));
+        expect(feeHelp).toEqual(Object.fromEntries(from.map((f) => [f, FEE_HELP_AFTER[event]])));
         expect(refusedOffDiagram).toEqual([]);
     });
 
@@ -152,14 +148,12 @@ describe('enrollment machine on real rows', () => {
         expect(disagreements).toEqual([]);
     });
 
-    it('denyUnheld records DENIED while the old flags read as an unpaid claim', async () => {
+    it('denyUnheld lands on PENDING_DENIED', async () => {
         await seed(holdFailed);
         const moved = await applySteps(prisma, ENROLLMENT, { programId, personId }, 'denyUnheld', { record: 'none' });
         const row = await read();
         expect(moved.applied).toBe(true);
         expect(classify(toRow(row))).toBe('PENDING_DENIED');
-        expect(row.isPaymentPlanRequested).toBe(false);
-        expect(row.paymentPlanDeniedAt).toBeNull();
     });
 
     it('takeHold matches no refused place without a hold', async () => {
@@ -183,8 +177,8 @@ describe('enrollment machine on real rows', () => {
         const row = await read();
         expect(reapplied.applied).toBe(false);
         expect(withoutHold.applied).toBe(false);
-        expect({ inventoryHeldAt: row.inventoryHeldAt, isPaymentPlanRequested: row.isPaymentPlanRequested, feeHelpRequest: row.feeHelpRequest })
-            .toEqual({ inventoryHeldAt: null, isPaymentPlanRequested: false, feeHelpRequest: 'DENIED' });
+        expect({ inventoryHeldAt: row.inventoryHeldAt, feeHelpRequest: row.feeHelpRequest })
+            .toEqual({ inventoryHeldAt: null, feeHelpRequest: 'DENIED' });
     });
 
     it('withdrawing a held place clears the hold in the same write and reports it once', async () => {

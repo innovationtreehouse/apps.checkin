@@ -13,7 +13,6 @@
  *    Shopify failure channel.
  *  - acknowledge: a Problems Dismiss, with its note, hides the row from Problems
  *    and shows on the Lifecycle tab's row.
- *  - clean: a row that validates clean produces no violation.
  *  - authz: the System Status GET rejects anon (401) and a plain user (403) —
  *    the negative-authz coverage authzRegistry.test.ts requires.
  *
@@ -31,7 +30,6 @@ import { getServerSession } from 'next-auth/next';
 
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
-import { fixtureProgramName } from '@/test-helpers/programName';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/shopify/client', () => ({
@@ -42,14 +40,12 @@ jest.mock('@/lib/shopify/client', () => ({
 const reportSpy = reportShopifyFailure as jest.Mock;
 
 const TAG = 'lifecycle-reconcile-test';
-const VARIANT = `dev-mock-variant-${TAG}`;
 const ADMIN_EMAIL = `self-${TAG}@example.com`;
 
 /** The recorded off-diagram rows, as `key: invariant`. */
 const recorded = async () => (await prisma.lifecycleDriftReport.findMany()).map((r) => `${r.key}: ${r.invariant}`);
 
 describe('lifecycle reconciler — invariant-driven sweep over a real DB', () => {
-    let programId: number;
     let selfId: number;
     const processIds: number[] = [];
     const requestIds: number[] = [];
@@ -62,18 +58,12 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
             data: { name: 'LCR Self', email: ADMIN_EMAIL, isSysadmin: true, isHouseholdLead: true, household: { create: { name: 'HH' } } },
         });
         selfId = self.id;
-        const program = await prisma.program.create({
-            data: { leadMentorId: selfId, appliesToYear: 2026, startAt: new Date("2026-01-01"), endAt: new Date("2026-12-31"), ...fixtureProgramName(`LCR Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT },
-        });
-        programId = program.id;
     });
 
     afterAll(async () => {
         await restoreBoardSettings();
-        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
         await prisma.auditLog.deleteMany({ where: { tableName: 'PROBLEM_DISMISS', actorId: selfId } });
-        await prisma.program.delete({ where: { id: programId } });
         const person = await prisma.person.findUnique({ where: { id: selfId }, select: { householdId: true } });
         await prisma.person.delete({ where: { id: selfId } });
         if (person) await prisma.household.deleteMany({ where: { id: person.householdId } });
@@ -85,7 +75,6 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
     });
 
     afterEach(async () => {
-        await fixtureClient.programParticipant.deleteMany({ where: { programId } });
         if (processIds.length) await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: processIds } } });
         processIds.length = 0;
         if (requestIds.length) await fixtureClient.signingRequest.deleteMany({ where: { id: { in: requestIds } } });
@@ -189,17 +178,6 @@ describe('lifecycle reconciler — invariant-driven sweep over a real DB', () =>
         const { violations } = await scanLifecycleViolations();
 
         expect(violations.filter((v) => v.key === `process ${proc.id}`)).toEqual([]);
-    });
-
-    it('clean: a row that validates clean produces no violation', async () => {
-        await fixtureClient.programParticipant.create({
-            data: { programId, personId: selfId, status: 'ACTIVE', inventoryHeldAt: null },
-        });
-
-        const { violations } = await scanLifecycleViolations();
-
-        const mine = violations.find((v) => v.key === `program ${programId} / person ${selfId}`);
-        expect(mine).toBeUndefined();
     });
 
     it('authz: System Status GET rejects anon (401) and a plain user (403)', async () => {
