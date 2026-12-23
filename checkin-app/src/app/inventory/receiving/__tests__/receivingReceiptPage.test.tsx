@@ -388,6 +388,68 @@ describe("the receiving page for one receipt", () => {
     });
   });
 
+  describe("a line's stock count", () => {
+    const PART = "0011111111116";
+    const linked = (quantity: number, line: { conversionFactor: number; stockCount: number | null }) => {
+      const { lineItems } = baseDetail.WorkflowReceiptView;
+      detail = {
+        ...baseDetail,
+        WorkflowReceiptView: { ...baseDetail.WorkflowReceiptView, lineItems: [{ ...lineItems[0], quantity }, lineItems[1]] },
+        ReceivedReceiptLineStatus: [
+          { ...baseDetail.ReceivedReceiptLineStatus[0], recognitionStatus: "recognized", assignedGtin13: PART, ...line },
+          baseDetail.ReceivedReceiptLineStatus[1],
+        ],
+      };
+      mockApi.mockImplementation(async (path: string) => (path.startsWith("/api/catalog/items/") ? { gtin13: PART, name: "Fabric" } : null));
+    };
+    const form = () => within(screen.getByRole("region", { name: "Line 1 details" }));
+    const open = (button: string) => {
+      wrap();
+      fireEvent.click(within(screen.getByRole("row", { name: /Wood glue/ })).getByRole("button", { name: button }));
+    };
+    const saved = (body: object) => waitFor(() => expect(mockApi).toHaveBeenCalledWith("/receipts/7/lines/11/associate", expect.objectContaining({ body: JSON.stringify(body) })));
+
+    it("shows the math, suggests the nearest whole number and saves it as confirmed", async () => {
+      linked(2.5, { conversionFactor: 3, stockCount: null });
+      open("Set count");
+      expect(screen.getByText("Needs a stock count")).toBeInTheDocument();
+      expect(mappingCell(/Wood glue/)).toHaveTextContent("2.5 × 3 = 7.5");
+      expect(form().getByLabelText("Stock count")).toHaveValue("8");
+      fireEvent.click(form().getByRole("button", { name: "Save" }));
+      await saved({ gtin13: PART, conversionFactor: 3, stockCount: 8 });
+    });
+
+    it("can't be saved empty while the result isn't whole", async () => {
+      linked(2.5, { conversionFactor: 3, stockCount: null });
+      open("Set count");
+      fireEvent.change(form().getByLabelText("Stock count"), { target: { value: "" } });
+      expect(form().getByRole("button", { name: "Save" })).toBeDisabled();
+      await act(async () => {});
+    });
+
+    it("asks for no count when the result is whole, and takes one", async () => {
+      linked(2.5, { conversionFactor: 36, stockCount: null });
+      open("Change");
+      expect(screen.queryByText("Needs a stock count")).not.toBeInTheDocument();
+      expect(form().getByLabelText("Stock count")).toHaveValue("");
+      expect(form().getByRole("button", { name: "Save" })).toBeDisabled();
+      fireEvent.change(form().getByLabelText("Stock count"), { target: { value: "88" } });
+      fireEvent.click(form().getByRole("button", { name: "Save" }));
+      await saved({ gtin13: PART, conversionFactor: 36, stockCount: 88 });
+    });
+
+    it("drops the count when the factor changes", async () => {
+      linked(2.5, { conversionFactor: 3, stockCount: 9 });
+      open("Change");
+      expect(mappingCell(/Wood glue/)).toHaveTextContent("counted as 9");
+      expect(form().getByLabelText("Stock count")).toHaveValue("9");
+      fireEvent.change(form().getByLabelText("Units per receipt unit"), { target: { value: "36" } });
+      expect(form().getByLabelText("Stock count")).toHaveValue("");
+      fireEvent.click(form().getByRole("button", { name: "Save" }));
+      await saved({ gtin13: PART, conversionFactor: 36 });
+    });
+  });
+
   describe("the org's local-only and pending parts in the associate search", () => {
     const hub = { gtin13: "0022222222220", name: "Power Hub", category: { name: "Electronics" }, subcategory: { name: "Control" } };
     const localOnly = { gtin13: "0200002701237", name: "Power strip", status: "rejected" };
