@@ -159,6 +159,8 @@ export default function MergeParticipants() {
     const othersCount = (mergeParticipant.household?.householdMembers as { id: number }[] | undefined)?.filter((p) => p.id !== mergeParticipant.id).length || 0;
     isLeadWithOthers = !!isLead && othersCount > 0;
   }
+  // The server refuses each of these, so nobody is asked to choose fields for a merge that can't happen.
+  const isBlocked = isLeadWithOthers || !!membershipBlockReason || collisions.length > 0;
 
   return (
     <Stack maw={1000} mx="auto">
@@ -198,7 +200,7 @@ export default function MergeParticipants() {
                 <PersonStatsCard p={analyzedB} isKept={keepId === analyzedB.id} isLeadWithOthers={analyzedB.id !== keepId ? isLeadWithOthers : false} />
               </SimpleGrid>
 
-              {(conflicts.length > 0 || identityConflict) && keepParticipant && mergeParticipant && (
+              {!isBlocked && (conflicts.length > 0 || identityConflict) && keepParticipant && mergeParticipant && (
                 <ConflictResolver
                   keepParticipant={keepParticipant}
                   mergeParticipant={mergeParticipant}
@@ -210,7 +212,7 @@ export default function MergeParticipants() {
               )}
 
               <Group justify="flex-end">
-                <Button size="md" disabled={isLeadWithOthers || !!membershipBlockReason} onClick={() => setPreviewMode(true)}>
+                <Button size="md" disabled={isBlocked} onClick={() => setPreviewMode(true)}>
                   Proceed to Preview
                 </Button>
               </Group>
