@@ -169,6 +169,11 @@ sale sweep retries a product Shopify didn't confirm. The product ids stay, so pr
 program again and running Sync to Shopify finds the same products, sends the new price and
 leaves the public one hidden until someone re-lists it by hand.
 
+Both products' store descriptions carry a notice that buying the item does not reserve a
+place (`PLACE_NOTICE`, `lib/shopify/products.ts`). New products are created with it. The
+daily sale sweep adds it above the existing text on any paid, unfinished program's product
+that lacks it.
+
 ### Legacy two-variant shape (removed)
 
 An earlier design gave each program two variants with separate inventory pools kept in

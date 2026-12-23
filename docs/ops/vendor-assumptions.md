@@ -70,6 +70,7 @@ above. It imports nothing from the suites, so it needs no credentials.
 | SHOP-23 | The payouts summary field is `refundsFeeGross`, and an unknown field rejects the whole query. | `s-read-function/src/shopify/queries.ts` | covered: s-read's own sync fails on the first run after a rename |
 | SHOP-24 | GraphQL throttling follows the published cost-bucket formula. | `s-read-function/src/shopify/client.ts` | unchecked: Shopify's docs |
 | SHOP-25 | `inventoryAdjustQuantities` applies a signed delta to a variant's `available` count at the location, once the item is activated there. | `lib/shopify/stock.ts`, `adjustProgramInventory` | `product-inventory.shopify-live.ts` |
+| SHOP-26 | `productUpdate` sent only `descriptionHtml` changes the description and leaves status, price and stock alone, and `description` returns that text without its tags. | `lib/shopify/products.ts` `addPlaceNotice` | unchecked: Shopify's docs |
 
 Two tests in the Shopify suite guard app-side behaviour under their file's ID:
 the zero-amount mint (SHOP-09) and the free-program create (SHOP-08) make no
