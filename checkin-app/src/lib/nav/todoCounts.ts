@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { VALID_CONTACT_WHERE } from "@/lib/emergencyContacts/valid";
 import type { OrgMembershipProcessStatus, Prisma, TrustedAdultReviewStatus } from "@/generated/prisma/client";
 import type { AuthenticatedUser } from "@/types/auth";
-import { countHouseholdsMissingValidContact } from "@/lib/emergencyContacts/service";
+import { countHouseholdsMissingValidContact } from "@/lib/membership/householdsMissingContact";
 import { canReviewBackgroundChecks, reviewQueueCounts } from "@/lib/membership/review";
 import { awaitingBgReview, openProcess, refundableApplication, SETTLES_ON_SIGNATURE } from "@/lib/membership/lifecycle";
 import { getLeadConflicts } from "@/lib/attendanceConflicts";

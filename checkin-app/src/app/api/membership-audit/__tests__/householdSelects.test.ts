@@ -12,8 +12,8 @@ import { GET as unclaimedGET } from "@/app/api/membership-audit/unclaimed-househ
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
-jest.mock("@/lib/emergencyContacts/service", () => ({
-    ...jest.requireActual("@/lib/emergencyContacts/service"),
+jest.mock("@/lib/membership/householdsMissingContact", () => ({
+    ...jest.requireActual("@/lib/membership/householdsMissingContact"),
     findHouseholdsMissingValidContact: jest.fn().mockResolvedValue([10]),
 }));
 
