@@ -12,6 +12,7 @@ import { complianceHouseholds, householdReasons, revokedOrDeniedHouseholds, stal
 import { peopleOwingCheck, peopleWithDisputedCheck } from '@/lib/membership/compliance/people';
 import { loadCompliancePolicy, type CompliancePolicy } from '@/lib/membership/compliance/policy';
 import { blanketStampedChecks, mergeInheritedChecks } from '@/lib/membership/compliance/unnamedChecks';
+import { calendarDay, dayStartIn } from '@/lib/time';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
@@ -195,7 +196,7 @@ describe('compliance report library', () => {
         expect(row).toMatchObject({ householdId: id.stampedHh, bgClearedAt: CLEARED_AT.toISOString(), consentRecorded: true });
         expect(row?.leads.find((l) => l.personId === id.alex)?.likelySubject).toBe(true);
         expect(row?.leads.find((l) => l.personId === id.sam)?.likelySubject).toBe(false);
-        const after = await blanketStampedChecks(prisma, new Date('2026-08-01'));
+        const after = await blanketStampedChecks(prisma, dayStartIn(calendarDay(2026, 7, 1), 'UTC'));
         expect(after.some((r) => r.processId === id.clearedProcess)).toBe(false);
     });
 
