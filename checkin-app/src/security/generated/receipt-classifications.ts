@@ -61,6 +61,8 @@ export const classifications = {
         reviewedByUserId: 'internal',
         reviewedOnBehalfReason: 'personal',
         rejectionAcknowledgedAt: 'internal',
+        noteReason: 'personal',
+        notePaymentType: 'internal',
         qbTxnId: 'internal',
         qbEntity: 'internal',
         importSourceId: 'internal',

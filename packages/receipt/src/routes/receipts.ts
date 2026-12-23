@@ -134,7 +134,20 @@ export const retryOcr: ReceiptRouteHandler = async ({ params, access }) => ({ Re
 
 export const restartFlow: ReceiptRouteHandler = async ({ params }) => ({ ReceiptView: await receiptService.restartFlow(params.id) });
 
-export const submitterConfirm: ReceiptRouteHandler = async ({ params }) => ({ ReceiptView: await receiptService.submitterConfirm(params.id) });
+/** A confirmation's optional body: a Board member's reason, or the text of the note being signed. */
+async function confirmationBody(req: Request): Promise<{ reason: string | null; signedText: string | null }> {
+  const body: unknown = await req.json().catch(() => ({}));
+  const fields = new Map(typeof body === "object" && body !== null ? Object.entries(body) : []);
+  const text = (key: string) => {
+    const value: unknown = fields.get(key);
+    return typeof value === "string" ? value : null;
+  };
+  return { reason: text("reason"), signedText: text("signedText") };
+}
+
+export const submitterConfirm: ReceiptRouteHandler = async ({ req, params }) => ({
+  ReceiptView: await receiptService.submitterConfirm(params.id, (await confirmationBody(req)).signedText),
+});
 
 export const submitterDiscard: ReceiptRouteHandler = async ({ params }) => ({ ReceiptView: await receiptService.submitterDiscard(params.id) });
 
@@ -149,9 +162,8 @@ export const rotation: ReceiptRouteHandler = async ({ req, params, access }) => 
 });
 
 export const confirmation: ReceiptRouteHandler = async ({ req, params }) => {
-  const body: unknown = await req.json().catch(() => ({}));
-  const reason = typeof body === "object" && body !== null && "reason" in body && typeof body.reason === "string" ? body.reason : null;
-  return { ReceiptConfirmationView: await receiptService.confirmAsReimbursee(params.id, reason) };
+  const { reason, signedText } = await confirmationBody(req);
+  return { ReceiptConfirmationView: await receiptService.confirmAsReimbursee(params.id, reason, signedText) };
 };
 
 /** `checkDonor` as on `upload`. */

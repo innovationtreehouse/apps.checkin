@@ -44,7 +44,8 @@ export function toLineRows(lines: NewLine[]): Omit<Prisma.ReceiptLineItemCreateW
 export interface NewReceipt {
   orgId: string;
   actor: Actor;
-  file: Buffer;
+  /** Null for a signed note in lieu of a receipt, whose `mimeType` is empty. */
+  file: Buffer | null;
   mimeType: string;
   core?: Omit<Prisma.ReceiptCreateManyInput, "id" | "orgId" | "uploadedByUserId" | "fileKey" | "fileSize" | "fileHash" | "mimeType">;
   /** The details row; `state` is the machine's create state the receipt starts in. */
@@ -67,7 +68,7 @@ export interface NewReceipt {
 export async function insertReceipt(r: NewReceipt): Promise<string> {
   const id = randomUUID();
   // Refuses before storing anything in the common case; the check inside the transaction is the one that holds.
-  if (r.limits) await checkUploadLimits(db, r.orgId, r.actor.id, r.file.length, r.limits, r.mailLimit);
+  if (r.limits) await checkUploadLimits(db, r.orgId, r.actor.id, r.file?.length ?? 0, r.limits, r.mailLimit);
   const [fileKey] = await putFiles([id], [r]);
   await removingFilesOnFailure([fileKey], () => db.$transaction((tx) => insertInto(tx, id, fileKey, r)));
   return id;
@@ -88,11 +89,15 @@ export async function insertReceiptsTogether(rs: NewReceipt[], timeoutMs: number
   return ids;
 }
 
-/** Stores each file before its row exists, under its key. A failed put takes back the ones before it. */
-async function putFiles(ids: string[], rs: NewReceipt[]): Promise<string[]> {
-  const keys: string[] = [];
+/** Stores each file before its row exists, under its key; null for a receipt with none. A failed put takes back the ones before it. */
+async function putFiles(ids: string[], rs: NewReceipt[]): Promise<(string | null)[]> {
+  const keys: (string | null)[] = [];
   await removingFilesOnFailure(keys, async () => {
     for (const [i, r] of rs.entries()) {
+      if (!r.file) {
+        keys.push(null);
+        continue;
+      }
       const key = receiptFileKey(ids[i]);
       await fileStore().put(key, r.file, sha256Hex(r.file));
       keys.push(key);
@@ -101,7 +106,7 @@ async function putFiles(ids: string[], rs: NewReceipt[]): Promise<string[]> {
   return keys;
 }
 
-async function removingFilesOnFailure<T>(keys: string[], work: () => Promise<T>): Promise<T> {
+async function removingFilesOnFailure<T>(keys: (string | null)[], work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (err) {
@@ -110,9 +115,10 @@ async function removingFilesOnFailure<T>(keys: string[], work: () => Promise<T>)
   }
 }
 
-async function insertInto(tx: Tx, id: string, fileKey: string, r: NewReceipt): Promise<void> {
-  const fileHash = sha256Hex(r.file);
-  if (r.limits) await enforceUploadLimits(tx, r.orgId, r.actor.id, r.file.length, r.limits, r.mailLimit);
+async function insertInto(tx: Tx, id: string, fileKey: string | null, r: NewReceipt): Promise<void> {
+  // A receipt with no file hashes its own id, so it matches no other receipt's file.
+  const fileHash = sha256Hex(r.file ?? Buffer.from(id));
+  if (r.limits) await enforceUploadLimits(tx, r.orgId, r.actor.id, r.file?.length ?? 0, r.limits, r.mailLimit);
   await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${`${r.orgId}:${fileHash}`}, 0))`;
   await tx.receipt.create({
     data: {
@@ -121,7 +127,7 @@ async function insertInto(tx: Tx, id: string, fileKey: string, r: NewReceipt): P
       orgId: r.orgId,
       uploadedByUserId: r.actor.id,
       fileKey,
-      fileSize: r.file.length,
+      fileSize: r.file?.length ?? null,
       fileHash,
       mimeType: r.mimeType,
       lineItems: { create: toLineRows(r.lines) },

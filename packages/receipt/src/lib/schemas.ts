@@ -3,6 +3,7 @@ import { z } from "zod";
 import { dollarsToCents, dollarsToCentsOrNull } from "@checkin/money";
 import { CURRENCY_CODE, DEFAULT_CURRENCY, DonorEmailSchema, donorEmailRule, InKindDonorFieldsSchema, MAX_LINE_QUANTITY } from "@checkin/receipt-types";
 import { isIsoDate } from "./missingDetails";
+import { NOTE_PAYMENT_LABELS, type NotePaymentType } from "./note";
 
 export { CURRENCY_CODE };
 
@@ -41,6 +42,10 @@ export const LINE_COST_RANGE = { message: LINE_COST_MESSAGE, path: ["unitPrice"]
 const requiredText = (name: string, max: number) => z.string({ error: `${name} is required` }).trim().min(1, { message: `${name} is required` }).max(max);
 /** A calendar date as the date picker sends it. */
 const isoDate = requiredText("The date", 50).refine(isIsoDate, { message: "The date must be a real date written YYYY-MM-DD" });
+
+/** Why there is no receipt, on a signed note in lieu of one. */
+const noteReason = requiredText("The reason there is no receipt", 500);
+const notePaymentType = z.enum(Object.keys(NOTE_PAYMENT_LABELS) as [NotePaymentType, ...NotePaymentType[]]);
 
 export const LineItemSchema = z.object({
   description: z.string().min(1).max(MAX_LINE_DESCRIPTION),
@@ -101,10 +106,23 @@ export const UploadInputSchema = z
     newReimbursee: z.object({ name: z.string().trim().min(1).max(200), isAdult: z.literal(true), acknowledgeSameName: z.boolean().optional() }).strict().optional(),
     isInKind: z.boolean().default(false),
     donor: DonorInputSchema.optional(),
+    // Present ⇒ a signed note in lieu of a receipt, sent with typed details and no file.
+    noteReason: noteReason.optional(),
+    // How a reimbursed note was paid; a card-charge note is always the organization's card.
+    notePaymentType: notePaymentType.optional(),
   })
   .strict()
   .superRefine(inKindRules)
   .superRefine((input, ctx) => {
+    if (input.noteReason !== undefined && !input.details) {
+      ctx.addIssue({ code: "custom", path: ["details"], message: "A note needs its details typed" });
+    }
+    if (input.noteReason !== undefined && input.isInKind) {
+      ctx.addIssue({ code: "custom", path: ["isInKind"], message: "A note can't record a gift of goods" });
+    }
+    if (input.notePaymentType !== undefined && input.noteReason === undefined) {
+      ctx.addIssue({ code: "custom", path: ["noteReason"], message: "A note needs the reason there is no receipt" });
+    }
     if (input.reimburseePersonId !== undefined && !input.needsReimbursement) {
       ctx.addIssue({ code: "custom", path: ["reimburseePersonId"], message: "A reimbursee needs needsReimbursement" });
     }
@@ -121,6 +139,8 @@ export const InKindInputSchema = z
   .object({ isInKind: z.boolean(), donor: DonorInputSchema.optional() })
   .strict()
   .superRefine(inKindRules);
+
+export const ReimbursementInputSchema = z.object({ needsReimbursement: z.boolean(), notePaymentType: notePaymentType.optional() }).strict();
 
 export const RotationInputSchema = z.object({ rotation: z.literal([0, 90, 180, 270]) }).strict();
 
@@ -145,6 +165,8 @@ export const EditReceiptSchema = z
     fee: DollarsSchema.optional(),
     discount: DollarsSchema.optional(),
     receiptTotal: DollarsSchema.optional(),
+    noteReason: noteReason.optional(),
+    notePaymentType: notePaymentType.optional(),
   })
   .strict();
 
