@@ -25,7 +25,7 @@ const RULES = [
   [/^lib\/finance\/(reconcile\/|matchAudit\.ts$|paymentPlanHistory)/, 'payments'],
   [/^lib\/(programs?\/|shopify\/(stock|discounts)\.ts$|programAnnounce\.ts$|programCheckout\.ts$|scholarship)/, 'programs'],
 
-  [/^lib\/(membership\/|trusted-adult\/|emergencyContacts\/notifications\.ts$|(purchaseOutcomeMail|orgMembership|volunteer|changeNotices)\.ts$)/, 'membership'],
+  [/^lib\/(membership\/|trusted-adult\/|(purchaseOutcomeMail|orgMembership|volunteer|changeNotices)\.ts$)/, 'membership'],
 
   [/^lib\/(attendance|presence\/|visit\/(overlap|significance|scope)|getFull|getKiosk|kiosk-names|kioskSeen|kioskProtocolSeen|supervision|visitTimes|facilityLock|scanProtocol|postEventEmails|notifications\.ts$)/, 'attendance'],
 
