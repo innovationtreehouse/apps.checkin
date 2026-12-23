@@ -66,7 +66,9 @@ already in QuickBooks travels the same path with `backfill` set, and expense end
 Boot order and the binding itself are in `checkin-app/src/instrumentation.ts`, which only binds and
 touches no database. Reads also run backwards along this path: `lib/receipt/configure.ts` imports
 expense, workflow-mapping and bulk-donation to show the uploader what became of the purchase
-(`purchaseOutcomes`), the reimbursement's status, and its confirmations. The
+(`purchaseOutcomes`), the reimbursement's status, and its confirmations. An expense finance skipped
+reads "Complete" there only when it was booked by hand; any other skip reads "Closed by finance, not
+posted", without finance's reason. The
 injection seam is described in [COMPONENT_ARCHITECTURE.md](COMPONENT_ARCHITECTURE.md).
 
 ## Where to look when
