@@ -2062,15 +2062,16 @@ describe("running the check again", () => {
         const settled = await makeApplicant({ email: `again-dup-${n}-${TAG}@example.com`, status: "ACTIVE", bgCleared: true, paid: true, shopifyOrderId: `${TAG}-${n}0` });
         const { programId, personId, variantId } = await makeProgramEnrollment({ email: `again-prg-${n}-${TAG}@example.com`, status: "PENDING" });
         const [memberOrder, programOrder, secondOrder] = [1, 2, 3].map((i) => `${TAG}-${n}${i}`);
-        orderLines.mockResolvedValue([{ variantId, quantity: 1, currentQuantity: 1 }]);
         const orders = [
             order({ legacyId: memberOrder, noteAttributes: attrs({ Membership_Process_ID: String(member.processId) }) }),
             order({ legacyId: programOrder, noteAttributes: await signedAttrs(programId, String(personId)) }),
             order({ legacyId: secondOrder, noteAttributes: attrs({ Membership_Process_ID: String(settled.processId) }) }),
         ];
         // Each order still carries what it paid for: the program's seat, or the membership.
+        const boughtVariant = (orderGid: string) => (orderGid === orders[1].orderGid ? variantId : MEMBERSHIP_VARIANT);
+        orderLines.mockImplementation(async (orderGid: string) => [{ variantId: boughtVariant(orderGid), quantity: 1, currentQuantity: 1 }]);
         incomeOrderLines.mockImplementation(async (gids: string[]): Promise<IncomeMirrorLineRow[]> => gids.map((orderGid) => ({
-            orderGid, variantId: orderGid === orders[1].orderGid ? variantId : MEMBERSHIP_VARIANT, title: null, sku: null, quantity: 1, currentQuantity: 1, priceCents: 5000, discountCents: 0,
+            orderGid, variantId: boughtVariant(orderGid), title: null, sku: null, quantity: 1, currentQuantity: 1, priceCents: 5000, discountCents: 0,
         })));
         const processIds = [member.processId, settled.processId];
         const emailsBefore = await prisma.emailOutbox.count();
