@@ -1,7 +1,6 @@
-// Re-export stub: mounts an expense route factory under /api/expense/* through
-// checkin's handler(). The endpoint string MUST match its src/security/registry/expense.ts entry.
-import { handler } from "@/security/handler";
-import { expenseRoute } from "@/lib/expense/route";
-import { routes } from "@checkin/expense";
+import { ApiResponseError, handler } from "@/security/handler";
 
-export const POST = handler("POST /api/expense/capital-assets/seed", expenseRoute(routes.finance.capitalSeed));
+/** POST /api/expense/capital-assets/seed — refused for every caller its registry entry admits; it reads and writes nothing. */
+export const POST = handler("POST /api/expense/capital-assets/seed", async () => {
+  throw new ApiResponseError(410, "The capital asset import has been removed.");
+});

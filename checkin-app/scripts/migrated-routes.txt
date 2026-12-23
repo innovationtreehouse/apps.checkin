@@ -140,7 +140,6 @@ PUT /api/expense/ownership-map
 GET /api/expense/queue
 PUT /api/expense/expense-holds/[expenseId]/line-items/[lineItemId]/account
 POST /api/expense/expense-holds/[expenseId]/resubmit
-POST /api/expense/capital-assets/seed
 GET /api/expense/qb-exclusions
 POST /api/expense/qb-exclusions
 GET /api/expense/counts

@@ -789,7 +789,7 @@ enum CapitalAssetStatus {
 }
 
 // The highest asset number ever issued per org. A mint takes the next number and raises it in one
-// transaction, and its row lock serialises concurrent mints; a higher seeded number raises it too.
+// transaction, never below the register's highest number, and its row lock serialises concurrent mints.
 model CapitalAssetSequence {
   /// @sensitivity:internal
   orgId         String @id @map("org_id")
