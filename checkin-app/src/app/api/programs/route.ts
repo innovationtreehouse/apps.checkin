@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import type { Program } from "@/generated/prisma/client";
+import type { Prisma, Program } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
 import { ApiResponseError, handler } from "@/security/handler";
 import type { AuthenticatedUser } from "@/types/auth";
@@ -11,7 +11,6 @@ import { fullPriceToSave } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
 import { logBackendError } from "@/lib/logger";
-import { isMembershipFeeSettled } from "@/lib/orgMembership";
 import { dollarsToCentsOrNull } from "@checkin/money";
 import { apiError } from "@/lib/api-response";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
@@ -23,6 +22,7 @@ import { parseProgramName, resolveProgramYear } from "@/lib/programs/update";
 import { leaderEmailRefusal, programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
+import { visibleProgramClauses } from "@/lib/programs/visibility";
 import { orgToday } from "@/lib/appSettings";
 import { isLiveHousehold } from "@/lib/household/archived";
 import { ARCHIVED_HOUSEHOLD_REFUSAL, lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
@@ -90,29 +90,14 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
     const { searchParams } = new URL(req.url);
     const activeOnly = searchParams.get("active") === "true";
 
-    // The membership fee is settled, not "is a member": a paid household awaiting
-    // background clearance sees members-only programs too.
-    const isSysAdminOrBoard = hasAnyRole(user, SYSADMIN_OR_BOARD);
-    const canSeeMembersOnly = isSysAdminOrBoard || (user ? await isMembershipFeeSettled(user.id) : false);
-
     const today = await orgToday();
-    const andClauses: Record<string, unknown>[] = [];
+    const andClauses: Prisma.ProgramWhereInput[] = [];
 
     if (activeOnly) {
         andClauses.push({ endAt: { gte: today } });
     }
 
-    // A members-only program is hidden from non-members unless its leader opted
-    // it into the public catalogue (publiclyVisible) — enrollment stays gated.
-    if (!canSeeMembersOnly) {
-        andClauses.push({ OR: [{ orgMemberOnly: false }, { publiclyVisible: true }] });
-    }
-
-    if (!isSysAdminOrBoard) {
-        andClauses.push(user
-            ? { OR: [{ phase: { not: 'PLANNING' } }, { leadMentorId: user.id }] }
-            : { phase: { not: 'PLANNING' } });
-    }
+    andClauses.push(...await visibleProgramClauses(user));
 
     const where = andClauses.length > 0 ? { AND: andClauses } : undefined;
 
