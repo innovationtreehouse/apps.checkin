@@ -104,8 +104,6 @@ export const CompletedReceiptSchema = z.object({
   // The receipt org's settings hold this receipt's tax for finance review (tax-exempt org,
   // review-with-tax on, tax above zero, not in-kind).
   taxReviewRequired: z.boolean().optional(),
-  // Why there is no receipt, when a signed note stands in for one. Absent on an ordinary receipt.
-  noteInLieuReason: z.string().trim().min(1).optional(),
   lineItems: z.array(CompletedReceiptLineItemSchema).min(1),
 });
 

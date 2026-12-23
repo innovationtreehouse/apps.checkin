@@ -181,73 +181,20 @@ describe("the Board seat on a card charge", () => {
   });
 });
 
-const receipt = { needsReimbursement: false, receiptTotalCents: 10_000, noteInLieuOfReceipt: false, boardAuthorization: null };
-const program = { orgLevel: false, boardSeat: false };
-
 describe("a purchase of $2,000 or more", () => {
-  const held = (receiptTotalCents: number, boardReviewTotalCents: number, boardAuthorization: string | null) =>
-    needsBoardApproval({ ...receipt, receiptTotalCents, boardAuthorization }, [program], { ...limits, boardReviewTotalCents });
-
   it("is held until the Board's approval is recorded, whatever its kind or bucket", () => {
-    expect(held(199_999, 200_000, null)).toBe(false);
-    expect(held(200_000, 200_000, null)).toBe(true);
-    expect(held(200_000, 200_000, "FY27 robotics budget, line 12: competition kit")).toBe(false);
-    expect(needsBoardApproval({ ...receipt, needsReimbursement: true, receiptTotalCents: 200_000 }, [program], limits)).toBe(true);
+    expect(needsBoardApproval(199_999, 200_000, null)).toBe(false);
+    expect(needsBoardApproval(200_000, 200_000, null)).toBe(true);
+    expect(needsBoardApproval(200_000, 200_000, "FY27 robotics budget, line 12: competition kit")).toBe(false);
   });
 
   it("follows the Board-review total setting, not a fixed $2,000", () => {
-    expect(held(150_000, 100_000, null)).toBe(true);
-    expect(held(200_000, 250_000, null)).toBe(false);
+    expect(needsBoardApproval(150_000, 100_000, null)).toBe(true);
+    expect(needsBoardApproval(200_000, 250_000, null)).toBe(false);
   });
 
   it("a blank record counts as none", () => {
-    expect(held(200_000, 200_000, "  ")).toBe(true);
-  });
-});
-
-describe("a signed note in lieu of a receipt", () => {
-  const orgLevel = { orgLevel: true, boardSeat: false };
-  const note = { ...receipt, noteInLieuOfReceipt: true };
-  const reimbursement = { ...note, needsReimbursement: true };
-
-  describe("a reimbursement (§IX.2)", () => {
-    it.each([
-      ["$49.99 in a program bucket", 4_999, [program], false],
-      ["$50.00 in a program bucket", 5_000, [program], true],
-      ["$1.00 in an org-level bucket", 100, [orgLevel], true],
-      ["$50.00 in an org-level bucket", 5_000, [orgLevel], true],
-      ["$49.99 with one of two lines in an org-level bucket", 4_999, [program, orgLevel], true],
-    ])("%s", (_name, receiptTotalCents, lines, held) => {
-      expect(needsBoardApproval({ ...reimbursement, receiptTotalCents }, lines, limits)).toBe(held);
-      expect(needsBoardApproval({ ...reimbursement, receiptTotalCents, boardAuthorization: "Board vote, by email" }, lines, limits)).toBe(false);
-    });
-
-    it("follows the note limit setting", () => {
-      expect(needsBoardApproval({ ...reimbursement, receiptTotalCents: 2_500 }, [program], { ...limits, noteInLieuLimitCents: 2_500 })).toBe(true);
-      expect(needsBoardApproval({ ...reimbursement, receiptTotalCents: 7_499 }, [program], { ...limits, noteInLieuLimitCents: 7_500 })).toBe(false);
-    });
-  });
-
-  describe("a card charge (§XII.6)", () => {
-    /** The line's facts as the Board seat rule gives them. */
-    const line = (everyday: boolean, programBucket: boolean, authorization: string | null = null) => ({
-      orgLevel: !programBucket,
-      boardSeat: needsBoardSeat("card_charge", everyday, programBucket, authorization),
-    });
-
-    it.each([4_999, 5_000])("holds only an org-level line neither Everyday nor authorized, the same at %i cents", (receiptTotalCents) => {
-      const held = (l: ReturnType<typeof line>, boardAuthorization: string | null = null) => needsBoardApproval({ ...note, receiptTotalCents, boardAuthorization }, [l], limits);
-      expect(held(line(true, true))).toBe(false);
-      expect(held(line(false, true))).toBe(false);
-      expect(held(line(true, false))).toBe(false);
-      expect(held(line(false, false, "Board vote"), "Board vote")).toBe(false);
-      expect(held(line(false, false))).toBe(true);
-    });
-  });
-
-  it("the same expense with a receipt is not held", () => {
-    expect(needsBoardApproval({ ...receipt, needsReimbursement: true, receiptTotalCents: 5_000 }, [orgLevel], limits)).toBe(false);
-    expect(needsBoardApproval({ ...receipt, receiptTotalCents: 60_000 }, [{ orgLevel: true, boardSeat: true }], limits)).toBe(false);
+    expect(needsBoardApproval(200_000, 200_000, "  ")).toBe(true);
   });
 });
 

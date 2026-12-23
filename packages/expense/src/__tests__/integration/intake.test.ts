@@ -80,21 +80,6 @@ describeDb("S2 intake — all-recognized-gtin fixture", () => {
     expect(expense!.state).toBe("assign_ownership");
   });
 
-  it("a payload with a note's reason builds a flagged expense; one without builds an unflagged one", async () => {
-    await receiveCompletedReceipt({ ...allRecognized, noteInLieuReason: "lost" });
-    expect(await db.expense.findFirst({ where: { id: allRecognized.receiptId } })).toMatchObject({ noteInLieuOfReceipt: true, noteInLieuReason: "lost" });
-
-    await receiveCompletedReceipt(hasProvisional);
-    expect(await db.expense.findFirst({ where: { id: hasProvisional.receiptId } })).toMatchObject({ noteInLieuOfReceipt: false, noteInLieuReason: null });
-  });
-
-  it("the database refuses a note flag with no reason, and a reason with no flag", async () => {
-    await receiveCompletedReceipt(allRecognized);
-    const id = allRecognized.receiptId;
-    await expect(db.$executeRaw`UPDATE expenses SET note_in_lieu_of_receipt = true WHERE id = ${id}`).rejects.toThrow(/expenses_note_in_lieu_check|check constraint/);
-    await expect(db.$executeRaw`UPDATE expenses SET note_in_lieu_reason = 'lost' WHERE id = ${id}`).rejects.toThrow(/expenses_note_in_lieu_check|check constraint/);
-  });
-
   it("carries reimburseePersonId onto the expense; absent, the expense has no reimbursee", async () => {
     bindPorts({ signoff: directory({}) });
     await receiveCompletedReceipt({ ...allRecognized, needsReimbursement: true, reimburseePersonId: 9 });

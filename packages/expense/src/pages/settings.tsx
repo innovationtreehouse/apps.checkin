@@ -9,7 +9,6 @@ import { capitalThresholdsUnset } from "../lib/expense-rules";
 
 const FIELDS = [
   { key: "boardReviewTotalCents", label: "Board review: receipt total at or over (flagged, and held until the Board's approval is recorded)", min: 0.01 },
-  { key: "noteInLieuLimitCents", label: "Signed note instead of a receipt: reimbursement at or over (held until the Board's decision is recorded)", min: 0.01 },
   { key: "capitalTotalThresholdCents", label: "Capital review: receipt total at or over", min: 0 },
   { key: "capitalLineItemThresholdCents", label: "Capital review: unit price at or over", min: 0 },
   { key: "everydayTotalLimitCents", label: "Everyday card charge: total under", min: 0.01 },

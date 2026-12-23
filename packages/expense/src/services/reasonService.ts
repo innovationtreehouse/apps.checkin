@@ -7,8 +7,8 @@ import { getExpenseRuntime, getOrgId } from "../runtime";
 import { callerId } from "../lib/caller";
 import { REVIEW_KINDS, reviewKindOf } from "../lib/flags";
 import { deriveReasons, type DerivedReason, type QueueReason, type ReasonCode } from "../lib/reasons";
-import { CLOSED_STATES, blockedSeats, boardAuthorizationRefusal, reimburseeUnknown, type SignoffFacts } from "../lib/signoff";
-import { isConflicted, signoffFactsForExpense } from "../lib/signoff-facts";
+import { CLOSED_STATES, blockedSeats, boardAuthorizationRefusal, reimburseeUnknown } from "../lib/signoff";
+import { boardApprovalNeeded, isConflicted, filledSeatsByLine, signoffFactsByLine } from "../lib/signoff-facts";
 import { POSTABLE_QB_STATES, lastPostError } from "../lib/expense-qb-poster";
 import { reimburseeVendorId } from "./reimburseeVendorService";
 import { readExpenseSettings } from "./settingsService";
@@ -63,9 +63,10 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
   if (!expense) return [];
   const open = !CLOSED_STATES.has(expense.stage);
 
-  const signoff = open ? await signoffFactsForExpense(db, expense, { readOnly }) : null;
-  const facts = signoff?.byLine ?? new Map<number, SignoffFacts>();
-  const held = [...facts].flatMap(([lineId, f]) => blockedSeats(f, signoff?.filled.get(lineId) ?? []));
+  const [boardNeeded, facts, filled] = open
+    ? await Promise.all([boardApprovalNeeded(db, expense), signoffFactsByLine(db, expense, { readOnly }), filledSeatsByLine(db, expense.id)])
+    : [false, new Map(), new Map()];
+  const held = [...facts].flatMap(([lineId, f]) => blockedSeats(f, filled.get(lineId) ?? []));
   const lastFailure = expense.qbMatchState === "NEEDS_FINANCE" ? await lastPostError(expenseId) : null;
   const vendorLinked =
     expense.qbMatchState === "AMBIGUOUS" && expense.needsReimbursement && expense.reimburseePersonId !== null
@@ -79,7 +80,7 @@ export async function expenseReasons(principal: ExpensePrincipal, expenseId: str
     approvedTaxCents: expense.taxApproval?.taxCents ?? null,
     approvals: expense.approvals,
     heldLines: new Set(expense.holds.map((h) => h.lineItemId)).size,
-    boardApprovalNeeded: signoff?.boardApprovalNeeded ?? false,
+    boardApprovalNeeded: boardNeeded,
     signerHeld: held.length > 0,
     submitterHeld: held.includes("SUBMITTER"),
     lastPostError: lastFailure,
