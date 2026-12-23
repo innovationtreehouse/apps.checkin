@@ -55,6 +55,13 @@ describe("Receipts to confirm", () => {
     expect(mockSend).toHaveBeenCalledWith("/f/confirmation", "POST", {}, "Confirmed", "Couldn't confirm this receipt", { runsFlow: true });
   });
 
+  it("shows a receipt in another currency with its printed amounts and the dollars finance entered", () => {
+    mockConfirmations = [confirmation({ currency: "EUR", usdTotalCents: 1084 })];
+    wrap();
+    expect(screen.getAllByText(/€10\.00/).length).toBeGreaterThan(0);
+    expect(screen.getByText("$10.84")).toBeInTheDocument();
+  });
+
   it("names what finance changed, and asks a Board member for the reason before confirming on someone's behalf", () => {
     mockConfirmations = [confirmation({ onBehalf: true, changedFields: ["reimbursee", "currency"] })];
     wrap();

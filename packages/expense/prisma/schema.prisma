@@ -161,6 +161,13 @@ model Expense {
   /// @sensitivity:internal
   /// @financeMark
   receiptTotalCents  Int       @map("receipt_total_cents")
+  // The currency and total printed on a receipt that is not in US dollars; every other amount is in `currency`.
+  // Null on a receipt in US dollars.
+  /// @sensitivity:internal
+  originalCurrency   String?   @map("original_currency")
+  /// @sensitivity:internal
+  /// @financeMark
+  originalTotalCents Int?      @map("original_total_cents")
   /// @sensitivity:internal
   receiptDate        String?   @map("receipt_date")
   /// @sensitivity:internal
@@ -283,7 +290,7 @@ model ExpenseReceiptReview {
   // CompletedReceipt.taxReviewRequired; null when the receipt did not say.
   /// @sensitivity:internal
   taxReviewRequired Boolean?  @map("tax_review_required")
-  // The approval's FinancialReviewReason values: tax | old_date | future_date | submitter_correction.
+  // The approval's FinancialReviewReason values: tax | old_date | future_date | submitter_correction | foreign_currency.
   /// @sensitivity:internal
   reasons           String[]
   // The receipt's tax when finance approved it; the approval covers that amount only.

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canAddLine,
   draftBalance,
+  draftCurrency,
   draftMath,
   draftProblem,
   EMPTY_DRAFT,
@@ -166,6 +167,14 @@ describe("planSave", () => {
       { path: "/line-items/1", method: "DELETE" },
       { path: "/line-items/2", method: "DELETE" },
     ]);
+  });
+
+  it("sends a corrected currency, shows amounts in it, and refuses one that is not a code", () => {
+    const euros: ServerReceipt = { ...receipt, currency: "EUR" };
+    expect(planSave(euros, { ...EMPTY_DRAFT, header: { currency: "USD" } })).toEqual([{ path: "", method: "PATCH", body: { currency: "USD" } }]);
+    expect(draftCurrency(euros, { ...EMPTY_DRAFT, header: { currency: "USD" } })).toBe("USD");
+    expect(draftCurrency(euros, { ...EMPTY_DRAFT, header: { currency: "US" } })).toBe("EUR");
+    expect(draftProblem(euros, { ...EMPTY_DRAFT, header: { currency: "US" } })).toMatch(/3-letter code/);
   });
 
   it("sends a typed line total, and leaves a cleared one to the server", () => {

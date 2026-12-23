@@ -183,6 +183,8 @@ async function createExpense(receipt: CompletedReceipt): Promise<void> {
       feeCents: receipt.feeCents,
       discountCents: receipt.discountCents,
       receiptTotalCents: receipt.receiptTotalCents,
+      originalCurrency: receipt.originalCurrency ?? null,
+      originalTotalCents: receipt.originalTotalCents ?? null,
       receiptDate: receipt.receiptDate,
       needsReimbursement: receipt.needsReimbursement,
       reimbursementFor: receipt.reimbursementFor,

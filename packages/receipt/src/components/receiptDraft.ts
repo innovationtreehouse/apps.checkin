@@ -4,7 +4,7 @@
  */
 import { centsToDecimalString, dollarsToCents } from "@checkin/money";
 import { disagreementText, lineTotalAfterEdit, receiptMath, type ReceiptMath, type StoredLine } from "../lib/lineMath";
-import { MAX_LINE_QUANTITY } from "@checkin/receipt-types";
+import { CURRENCY_CODE, DEFAULT_CURRENCY, MAX_LINE_QUANTITY } from "@checkin/receipt-types";
 import { MAX_LINE_DESCRIPTION, MAX_LINE_ITEMS, MAX_LINE_LABEL } from "../lib/schemas";
 
 export interface ServerLine {
@@ -22,6 +22,7 @@ export interface ServerLine {
 export interface ServerReceipt {
   retailer: string | null;
   receiptDate: string | null;
+  currency?: string;
   receiptTotalCents: number | null;
   taxCents: number | null;
   shippingCents: number | null;
@@ -46,6 +47,7 @@ export interface DraftLine {
 export interface Header {
   retailer: string;
   receiptDate: string;
+  currency: string;
   shipping: string;
   tax: string;
   tip: string;
@@ -108,6 +110,7 @@ export function headerFromServer(r: ServerReceipt): Header {
     // Trimmed, so a stored value of only spaces shows as the blank it is and the save asks for it.
     retailer: (r.retailer ?? "").trim(),
     receiptDate: (r.receiptDate ?? "").trim(),
+    currency: r.currency ?? DEFAULT_CURRENCY,
     shipping: toDollars(r.shippingCents),
     tax: toDollars(r.taxCents),
     tip: toDollars(r.tipCents),
@@ -116,6 +119,12 @@ export function headerFromServer(r: ServerReceipt): Header {
     // A total OCR could not read stays blank, so the submitter types it rather than keeping $0.00.
     receiptTotal: r.receiptTotalCents === null ? "" : toDollars(r.receiptTotalCents),
   };
+}
+
+/** The draft's currency for showing amounts; a code still being typed shows them in the saved one. */
+export function draftCurrency(r: ServerReceipt, draft: Draft): string {
+  const typed = draftHeader(r, draft).currency;
+  return CURRENCY_CODE.test(typed) ? typed : (r.currency ?? DEFAULT_CURRENCY);
 }
 
 /** The receipt's lines as the draft shows them: kept server lines with edits applied, then added lines. */
@@ -177,7 +186,7 @@ export function draftBalance(r: ServerReceipt, draft: Draft): Balance {
   const differenceCents = calculatedCents === null || total === null ? null : calculatedCents - total;
   const readable = differenceCents === null ? null : (lines as StoredLine[]);
   const math = readable && total !== null ? receiptMath(readable, { shippingCents: shipping ?? 0, taxCents: tax ?? 0, tipCents: tip ?? 0, feeCents: fee ?? 0, discountCents: discount ?? 0 }, total) : null;
-  const disagreements = readable && math ? math.disagreeing.map((i) => disagreementText(readable[i], i)) : [];
+  const disagreements = readable && math ? math.disagreeing.map((i) => disagreementText(readable[i], i, draftCurrency(r, draft))) : [];
   return { lineTotalsCents, subtotalCents, calculatedCents, differenceCents, math, disagreements };
 }
 
@@ -200,6 +209,7 @@ export function draftProblem(r: ServerReceipt, draft: Draft): string | null {
   const lines = draftLines(r, draft);
   if (!header.retailer.trim()) return "The retailer is required.";
   if (!header.receiptDate.trim()) return "The date is required.";
+  if (!CURRENCY_CODE.test(header.currency)) return "The currency must be a 3-letter code, like USD.";
   if ([header.shipping, header.tax, header.tip, header.fee, header.discount, header.receiptTotal].some((v) => parseCents(v) === null)) {
     return "Shipping, tax, tip, fee, discount and total must be dollar amounts.";
   }
@@ -260,7 +270,7 @@ export function planSave(r: ServerReceipt, draft: Draft): SaveOp[] {
     const body: Record<string, unknown> = {};
     for (const f of headerFields) {
       const v = draft.header[f] ?? "";
-      body[f] = f === "retailer" || f === "receiptDate" ? v.trim() : dollarsOf(v);
+      body[f] = f === "retailer" || f === "receiptDate" || f === "currency" ? v.trim() : dollarsOf(v);
     }
     ops.push({ path: "", method: "PATCH", body });
   }
