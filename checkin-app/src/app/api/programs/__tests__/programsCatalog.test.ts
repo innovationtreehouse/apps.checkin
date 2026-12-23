@@ -203,6 +203,27 @@ describe("GET /api/programs", () => {
         expect(listReads).toHaveLength(2);
     });
 
+    it("gives a signed-out visitor the current price once the saved list is old, and the saved one if the read fails", async () => {
+        const clock = jest.spyOn(Date, "now");
+        const start = Date.now();
+        try {
+            await catalog(null);
+            findMany.mockImplementation(async ({ select }: Select) =>
+                select?._count ? [{ id: 11, _count: COUNTS }] : [{ ...dbRow(), nonOrgMemberPriceCents: 9000 }]);
+
+            clock.mockReturnValue(start + 12 * 60 * 60_000);
+            expect((await catalog(null)).body[0].nonOrgMemberPriceCents).toBe(9000);
+
+            findMany.mockRejectedValue(new Error("db down"));
+            clock.mockReturnValue(start + 24 * 60 * 60_000);
+            const { status, body } = await catalog(null);
+            expect(status).toBe(200);
+            expect(body[0].nonOrgMemberPriceCents).toBe(9000);
+        } finally {
+            clock.mockRestore();
+        }
+    });
+
     it("never sends leadMentorNotificationSettings to the Board", async () => {
         const { status, body } = await catalog({ id: 5, isBoardMember: true });
         expect(status).toBe(200);
