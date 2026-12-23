@@ -24,7 +24,7 @@ const send = (body: string) => (POST as unknown as (req: Request) => Promise<Res
 
 beforeEach(() => jest.clearAllMocks());
 
-it('runs the in-flight check and the create in one serializable transaction, and answers 409 to the create that loses', async () => {
+it('uses a serializable transaction, and answers 409 to the create that loses', async () => {
     transaction.mockRejectedValueOnce(Object.assign(new Error('write conflict'), { code: 'P2034' }));
     const res = await send(JSON.stringify({ emailType: 'opening' }));
     expect(res.status).toBe(409);
