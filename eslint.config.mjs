@@ -85,16 +85,16 @@ const routeFileImport = [
   },
 ];
 
-// Client code reads through useLoad and writes through api() from @/lib/api, so a
-// write re-reads every load on screen and a failure arrives as the route's words.
-const rawFetchGlobal = [
-  { name: "fetch", message: "Use api() or useLoad from @/lib/api." },
-];
-const rawFetchProperties = ["window", "globalThis", "self"].map((object) => ({
-  object,
-  property: "fetch",
-  message: "Use api() or useLoad from @/lib/api.",
-}));
+// Client code reads through useLoad and writes through api(), so a write re-reads
+// every load on screen and a failure arrives as the route's words. The app and the
+// packages bind those two in different places, so each names its own in the message.
+const rawFetchRules = (message) => ({
+  "no-restricted-globals": ["error", { name: "fetch", message }],
+  "no-restricted-properties": [
+    "error",
+    ...["window", "globalThis", "self"].map((object) => ({ object, property: "fetch", message })),
+  ],
+});
 
 // Files that still call fetch, one reason each.
 const rawFetchExemptions = [
@@ -114,6 +114,10 @@ const rawFetchExemptions = [
   "checkin-app/src/app/membership/KeyVolunteerAgreementPanel.tsx",
   // A 409 refusal carries the matching people, which HttpError cannot hold.
   "checkin-app/src/app/membership-ops/volunteer-memberships/page.tsx",
+  // The kit's own request function, which api() and useLoad call.
+  "packages/component-ui/src/http.ts",
+  // Shows a text file's body; api() and useLoad read only JSON.
+  "packages/receipt/src/components/ReceiptFile.tsx",
 ];
 
 const eslintConfig = defineConfig([
@@ -218,10 +222,13 @@ const eslintConfig = defineConfig([
       "**/*.test.{ts,tsx}",
       ...rawFetchExemptions,
     ],
-    rules: {
-      "no-restricted-globals": ["error", ...rawFetchGlobal],
-      "no-restricted-properties": ["error", ...rawFetchProperties],
-    },
+    rules: rawFetchRules("Use api() or useLoad from @/lib/api."),
+  },
+  {
+    // A package's client code. Its server code (lib, services, routes) calls outside services with fetch.
+    files: ["packages/*/src/{pages,components,hooks}/**/*.{ts,tsx}", "packages/component-ui/src/**/*.{ts,tsx}"],
+    ignores: ["**/__tests__/**", "**/*.test.{ts,tsx}", ...rawFetchExemptions],
+    rules: rawFetchRules("Use the package's api() or useLoad, bound with createClient from @checkin/component-ui."),
   },
   // API routes must log through @/lib/logger (console sink + logBackendError),
   // not raw console. Scoped to server routes only — client code can't use the
