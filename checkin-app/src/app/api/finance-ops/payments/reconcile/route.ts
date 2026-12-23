@@ -39,6 +39,7 @@ export const POST = handler(
                 },
             }));
         } catch (error) {
+            logger.error("Failed to run the Shopify payment check:", error);
             await logBackendError(error, "POST /api/finance-ops/payments/reconcile");
             throw new ApiResponseError(500, "Failed to refresh the payment problems");
         }

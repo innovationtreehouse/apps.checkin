@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { parseISO, isBefore, isEqual } from 'date-fns';
@@ -34,7 +34,8 @@ type NewEvent = {
 
 export const POST = withAuth({}, async (req, auth) => {
     try {
-        const body = await req.json();
+        const body = await req.json().catch(() => null);
+        if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
         const { name, description, programId, startDate, startTime, endTime, recurrence } = body;
 
         if (!name || !startDate || !startTime || !endTime) {
@@ -148,6 +149,7 @@ export const POST = withAuth({}, async (req, auth) => {
 
         return NextResponse.json({ success: true, count: insertedEvents.count });
     } catch (error: unknown) {
+        logger.error("Event creation error:", error);
         await logBackendError(error, "POST /api/events");
         return apiError("Failed to create event(s)", 500);
     }

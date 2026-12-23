@@ -5,7 +5,7 @@
 // decisions recorded here — a trail only a sysadmin can read cannot answer a
 // family six months on.
 import { NextResponse, type NextRequest } from "next/server";
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import type { Prisma } from "@/generated/prisma/client";
@@ -116,6 +116,7 @@ export const GET = withAuth(
                 systemActors: systemRows.map((s) => s.actorSystem).filter((s): s is string => s !== null),
             });
         } catch (error) {
+            logger.error("Failed to fetch audit logs:", error);
             await logBackendError(error, "GET /api/system-status/audit-log");
             return apiError("Failed to fetch audit logs", 500);
         }

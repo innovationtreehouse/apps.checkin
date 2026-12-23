@@ -93,7 +93,10 @@ describe('POST /api/finance-ops/payments/reconcile', () => {
     it('500 when the check throws', async () => {
         asBoard();
         reconcile.mockRejectedValue(new Error('mirror down'));
+        const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
         expect((await POST(req())).status).toBe(500);
+        expect(logged).toHaveBeenCalled();
+        logged.mockRestore();
         expect(logBackendError).toHaveBeenCalledWith(new Error('mirror down'), 'POST /api/finance-ops/payments/reconcile');
     });
 });

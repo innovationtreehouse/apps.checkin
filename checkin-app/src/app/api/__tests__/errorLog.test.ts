@@ -2,7 +2,8 @@
  * @jest-environment node
  *
  * An unexpected failure in a route that answers its own 500 reaches the error log the Board
- * reads on System Status, once and under the route's name. An expected refusal does not.
+ * reads on System Status, once and under the route's name, and is printed to the server's
+ * console. An expected refusal, a body that is not JSON included, is not recorded.
  */
 import type { NextRequest } from "next/server";
 import { getServerSession } from "next-auth/next";
@@ -192,21 +193,44 @@ const REFUSALS: { route: string; status: number; reads?: Record<string, unknown>
     { route: "POST /api/trusted-adults/[id]/hide", status: 404, reads: { "trustedAdult.findUnique": null } },
 ];
 
-function call({ route, handler, body, query = "", reads = {} }: RouteCase): Promise<Response> {
+const NOT_JSON = [
+    "PATCH /api/events/[id]",
+    "PATCH /api/events/[id]/rsvp",
+    "POST /api/events",
+    "PATCH /api/facility/visits",
+    "DELETE /api/facility/visits",
+    "POST /api/finance-ops/membership-payment-plans",
+    "POST /api/finance-ops/payment-plans/manual-hold",
+    "POST /api/finance-ops/payment-plans/refuse",
+    "POST /api/finance-ops/payment-plans",
+    "PUT /api/membership-ops/people/[id]",
+    "PATCH /api/membership/intake",
+    "POST /api/membership/request-payment-plan",
+    "POST /api/profile/onboarding",
+    "PATCH /api/profile",
+];
+
+function routeCaseFor(route: string): RouteCase {
+    const routeCase = ROUTES.find((r) => r.route === route);
+    if (!routeCase) throw new Error(`${route} is not in ROUTES`);
+    return routeCase;
+}
+
+function call({ route, handler, body, query = "", reads = {} }: RouteCase, rawBody = JSON.stringify(body)): Promise<Response> {
     mockReads = reads;
     const [method, path] = route.split(" ");
     const url = `http://localhost${path.replace("[id]", "3")}${query}`;
-    const request = new Request(url, { method, ...(body !== undefined && { body: JSON.stringify(body) }) });
+    const request = new Request(url, { method, body: rawBody });
     return handler(Object.assign(request, { nextUrl: new URL(url) }) as unknown as NextRequest, { params: Promise.resolve({ id: "3" }) });
 }
 
 const triggerFunction = process.env.S_READ_TRIGGER_FUNCTION;
+let printed: jest.SpyInstance;
 
 beforeEach(() => {
     jest.clearAllMocks();
     process.env.S_READ_TRIGGER_FUNCTION = "test-trigger";
-    // The intake error helper also writes an unexpected failure to the console.
-    jest.spyOn(console, "error").mockImplementation(() => {});
+    printed = jest.spyOn(console, "error").mockImplementation(() => {});
     jest.spyOn(config, "bgMockActive").mockReturnValue(true);
     jest.spyOn(config, "zohoAvailable").mockReturnValue(true);
     (getServerSession as jest.Mock).mockResolvedValue({
@@ -225,12 +249,18 @@ it.each(ROUTES)("$route records an unexpected failure once, under its own name",
     const res = await call(routeCase);
     expect(res.status).toBe(500);
     expect((logBackendError as jest.Mock).mock.calls).toEqual([[mockFailure, routeCase.route]]);
+    const lines = printed.mock.calls.map((args) => args.map(String).join(" "));
+    expect(lines).toContainEqual(expect.stringContaining(mockFailure.message));
 });
 
 it.each(REFUSALS)("$route does not record a refusal", async ({ route, status, reads, query }) => {
-    const routeCase = ROUTES.find((r) => r.route === route);
-    if (!routeCase) throw new Error(`${route} is not in ROUTES`);
-    const res = await call({ ...routeCase, reads, query });
+    const res = await call({ ...routeCaseFor(route), reads, query });
     expect(res.status).toBe(status);
+    expect(logBackendError).not.toHaveBeenCalled();
+});
+
+it.each(NOT_JSON)("%s answers 400 to a body that is not JSON, and does not record it", async (route) => {
+    const res = await call(routeCaseFor(route), "Jane Doe");
+    expect(res.status).toBe(400);
     expect(logBackendError).not.toHaveBeenCalled();
 });

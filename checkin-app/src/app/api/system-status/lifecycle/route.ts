@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
 import { scanLifecycleViolations, withAcknowledgements, withApplications } from "@/lib/lifecycleDrift";
@@ -19,6 +19,7 @@ export const GET = withAuth(
             const { violations, scanned } = await scanLifecycleViolations();
             return NextResponse.json({ violations: await withApplications(await withAcknowledgements(violations)), scanned });
         } catch (error) {
+            logger.error("Failed to scan lifecycle violations:", error);
             await logBackendError(error, "GET /api/system-status/lifecycle");
             return apiError("Internal Server Error", 500);
         }

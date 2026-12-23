@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import type { Session } from "next-auth";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
@@ -19,7 +19,8 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
             return apiError("Invalid event ID", 400);
         }
 
-        const body = await req.json();
+        const body = await req.json().catch(() => null);
+        if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
         const { status } = body;
 
         if (!status || !RSVP_STATUSES.includes(status)) {
@@ -100,6 +101,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
 
         return NextResponse.json({ success: true, rsvp });
     } catch (error) {
+        logger.error("RSVP update error:", error);
         await logBackendError(error, "PATCH /api/events/[id]/rsvp");
         return apiError("Failed to update RSVP", 500);
     }

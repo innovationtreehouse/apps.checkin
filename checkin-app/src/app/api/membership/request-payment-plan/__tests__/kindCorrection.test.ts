@@ -133,9 +133,12 @@ describe("the request's emails go through the outbox", () => {
         jest.mocked(prisma.orgMembershipProcess.findUnique).mockResolvedValue(fresh as never);
         jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null);
         jest.mocked(prisma.$transaction).mockRejectedValueOnce(new Error("commit failed"));
+        const logged = jest.spyOn(console, "error").mockImplementation(() => {});
 
         expect((await post({ kind: "SCHOLARSHIP" })).status).toBe(500);
         expect(deliverOutbox).not.toHaveBeenCalled();
+        expect(logged).toHaveBeenCalledWith("Membership payment plan request error:", expect.any(Error));
+        logged.mockRestore();
         expect(logBackendError).toHaveBeenCalledWith(new Error("commit failed"), "POST /api/membership/request-payment-plan");
     });
 });

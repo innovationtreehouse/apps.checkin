@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { correctionSpan, twoDeepProbe } from "@/lib/supervisionHistory";
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { withAuth } from "@/lib/auth";
@@ -97,7 +97,9 @@ export const PATCH = withAuth(
     { roles: ['isSysadmin', 'isBoardMember'] },
     async (req, auth) => {
         try {
-            const { visitId, arrivedAt, departedAt } = await req.json();
+            const body = await req.json().catch(() => null);
+            if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
+            const { visitId, arrivedAt, departedAt } = body;
 
             if (!visitId) {
                 return apiError("visitId is required.", 400);
@@ -210,6 +212,7 @@ export const PATCH = withAuth(
             return NextResponse.json({ visit: result.visit });
         } catch (error) {
             if (error instanceof ServiceError) return apiError(error.message, error.status);
+            logger.error("Update visit error:", error);
             await logBackendError(error, "PATCH /api/facility/visits");
             return apiError("Internal Server Error", 500);
         }
@@ -220,7 +223,9 @@ export const DELETE = withAuth(
     { roles: ['isSysadmin', 'isBoardMember'] },
     async (req, auth) => {
         try {
-            const { visitId } = await req.json();
+            const body = await req.json().catch(() => null);
+            if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
+            const { visitId } = body;
 
             if (!visitId) {
                 return apiError("visitId is required.", 400);
@@ -274,6 +279,7 @@ export const DELETE = withAuth(
             return NextResponse.json({ success: true });
         } catch (error) {
             if (error instanceof ServiceError) return apiError(error.message, error.status);
+            logger.error("Delete visit error:", error);
             await logBackendError(error, "DELETE /api/facility/visits");
             return apiError("Internal Server Error", 500);
         }

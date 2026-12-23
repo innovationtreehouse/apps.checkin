@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { leadMembersWhere } from "@/lib/household/leads";
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
 import { withAuth } from "@/lib/auth";
@@ -63,7 +63,8 @@ export const POST = withAuth(
     { roles: ['isFinance'] },
     async (req, auth) => {
         try {
-            const body = await req.json();
+            const body = await req.json().catch(() => null);
+            if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
             const processId = parseInt(body.processId, 10);
             const reason = typeof body.reason === "string" ? body.reason.trim() : "";
 
@@ -84,6 +85,7 @@ export const POST = withAuth(
             if (error instanceof PaymentError) {
                 return apiError(error.message, PAYMENT_ERROR_STATUS[error.code]);
             }
+            logger.error("Failed to approve membership payment plan:", error);
             await logBackendError(error, "POST /api/finance-ops/membership-payment-plans");
             return apiError("Failed to approve payment plan", 500);
         }

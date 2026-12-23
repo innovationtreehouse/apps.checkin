@@ -224,9 +224,14 @@ const KNOWN_INTENTIONAL = [
   /^Failed to fetch attendance:/,
   /^Search error:/,
   /^resolveHouseholdRecipients failed:/,
+  /^Renewal begin error:/,
+  /^Match audit failed:/,
+  /^Failed to trigger s-read sync:/,
+  /^Failed to read the s-read sync status:/,
   /^Failed to obtain Shopify access token:/,
   /^Participants page action failed:/,     // membership-ops/people/page.tsx catches
   /^Attendance action failed:/,            // attendance/current/page.tsx catches
+  /^Failed to update event:/,
   /^Zoho webhook received but ZOHO_WEBHOOK_SECRET is not configured\./,
   /^Zoho status sync failed for process/,
   /^Shopify webhook signature mismatch\./,

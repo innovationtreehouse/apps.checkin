@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { isPrismaError } from "@/lib/prismaUniqueViolation";
@@ -103,6 +103,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         if (isPrismaError(error, 'P2003')) {
             return apiError("Participant not found", 400);
         }
+        logger.error("Volunteer assignment error:", error);
         await logBackendError(error, "POST /api/programs/[id]/volunteers");
         return apiError("Failed to assign volunteer", 500);
     }
@@ -156,6 +157,7 @@ export const DELETE = withAuth({}, async (req, auth, { params }: { params: Promi
         if (isComponentHttpError(error)) {
             return apiError(error.message, error.status);
         }
+        logger.error("Volunteer removal error:", error);
         await logBackendError(error, "DELETE /api/programs/[id]/volunteers");
         return apiError("Failed to remove volunteer", 500);
     }
@@ -248,6 +250,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
         if (error instanceof ServiceError) {
             return serviceErrorResponse(error);
         }
+        logger.error("Volunteer toggle error:", error);
         await logBackendError(error, "PATCH /api/programs/[id]/volunteers");
         return apiError("Failed to toggle volunteer", 500);
     }

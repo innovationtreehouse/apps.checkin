@@ -1,6 +1,6 @@
 import { orgToday } from "@/lib/appSettings";
 import { isValidContact } from "@/lib/emergencyContacts/valid";
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from '@/lib/prisma';
 import { isYouthPerson } from "@/lib/programAge";
 import { handler, ApiResponseError, notFound, unauthorized } from "@/security/handler";
@@ -45,6 +45,7 @@ export const GET = handler(
             } };
         } catch (error) {
             if (error instanceof ApiResponseError) throw error;
+            logger.error("Error checking onboarding status:", error);
             await logBackendError(error, "GET /api/profile/onboarding-status");
             throw new ApiResponseError(500, "Failed to check status");
         }

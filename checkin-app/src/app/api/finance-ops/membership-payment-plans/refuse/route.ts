@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { apiError } from "@/lib/api-response";
@@ -95,6 +95,7 @@ export const POST = withAuth(
 
             return NextResponse.json({ success: true });
         } catch (error) {
+            logger.error("Failed to refuse membership payment plan:", error);
             await logBackendError(error, "POST /api/finance-ops/membership-payment-plans/refuse");
             return apiError("Failed to refuse payment plan", 500);
         }

@@ -1,4 +1,4 @@
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import type { Session } from "next-auth";
 import { handler, unauthorized, ApiResponseError } from "@/security/handler";
 import prisma from "@/lib/prisma";
@@ -82,6 +82,7 @@ export const GET = handler('GET /api/events/mine', async ({ auth }) => {
 
         return { MyEventRow: rows };
     } catch (error) {
+        logger.error("Failed to fetch user events:", error);
         await logBackendError(error, "GET /api/events/mine");
         throw new ApiResponseError(500, "Failed to fetch events");
     }

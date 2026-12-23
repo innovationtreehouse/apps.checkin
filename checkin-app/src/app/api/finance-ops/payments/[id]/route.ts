@@ -92,6 +92,7 @@ export const PATCH = withAuth<{ params: Promise<{ id: string }> }>(
             return NextResponse.json({ success: true });
         } catch (error) {
             if (error instanceof ServiceError) return apiError(error.message, error.status);
+            logger.error("Failed to update payment exception:", error);
             await logBackendError(error, "PATCH /api/finance-ops/payments/[id]");
             return apiError("Failed to update payment exception", 500);
         }

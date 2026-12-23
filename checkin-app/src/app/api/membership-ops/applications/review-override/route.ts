@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { boardReopenWrongPersonClose, boardResetReview, ReviewError } from "@/lib/membership/review";
 import { releaseDepartedRejection } from "@/lib/membership/settleHouseholdBg";
@@ -50,6 +50,7 @@ export const POST = withAuth({ roles: ["isBoardMember"] }, async (req, auth) => 
         if (error instanceof ReviewError) {
             return reviewErrorResponse(error);
         }
+        logger.error("Review override error:", error);
         await logBackendError(error, "POST /api/membership-ops/applications/review-override");
         return apiError("Internal Server Error", 500);
     }

@@ -227,6 +227,7 @@ export const GET = handler(
             }
             return { PeopleSearchPage: { people: formatted } };
         } catch (error) {
+            logger.error("Failed to fetch people:", error);
             await logBackendError(error, "GET /api/people/search");
             throw new ApiResponseError(500, "Failed to fetch people");
         }

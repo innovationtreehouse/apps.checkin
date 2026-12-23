@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { apiError } from "@/lib/api-response";
@@ -212,6 +212,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         if (isComponentHttpError(error)) {
             return apiError(error.message, error.status);
         }
+        logger.error("Payment plan request error:", error);
         await logBackendError(error, "POST /api/programs/[id]/request-payment-plan");
         return apiError("Failed to request payment plan", 500);
     }

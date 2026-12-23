@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import { certifyPaymentPlan, PaymentError } from "@/lib/membership/payment";
 import { apiError } from "@/lib/api-response";
@@ -40,6 +40,7 @@ export const POST = withAuth({ roles: ["isBoardMember"] }, async (req, auth) => 
         if (error instanceof PaymentError) {
             return paymentErrorResponse(error);
         }
+        logger.error("Certify payment error:", error);
         await logBackendError(error, "POST /api/membership-ops/applications/certify-payment");
         return apiError("Internal Server Error", 500);
     }

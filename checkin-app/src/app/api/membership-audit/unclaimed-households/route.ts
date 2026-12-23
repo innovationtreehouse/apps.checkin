@@ -1,4 +1,4 @@
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { handler, ApiResponseError } from "@/security/handler";
 import { UNCLAIMED_HOUSEHOLD_WHERE } from "@/lib/household/filters";
@@ -33,6 +33,7 @@ export const GET = handler(
 
             return { UnclaimedHousehold: result };
         } catch (error) {
+            logger.error("Failed to fetch unclaimed households:", error);
             await logBackendError(error, "GET /api/membership-audit/unclaimed-households");
             throw new ApiResponseError(500, "Failed to fetch unclaimed households");
         }

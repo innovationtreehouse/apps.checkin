@@ -1,4 +1,4 @@
-import { logBackendError } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { ensurePaymentLinkForUser, PaymentError } from "@/lib/membership/payment";
 import { handler, ApiResponseError, unauthorized } from "@/security/handler";
@@ -19,6 +19,7 @@ export const GET = handler("GET /api/membership/payment", async ({ auth }) => {
         if (error instanceof PaymentError) {
             throw new ApiResponseError(error.status, error.message, error.code);
         }
+        logger.error("Payment link error:", error);
         await logBackendError(error, "GET /api/membership/payment");
         throw new ApiResponseError(500, "Internal Server Error");
     }

@@ -79,7 +79,6 @@ describe('POST /api/membership/renew', () => {
         expect(res.status).toBe(500);
         expect(logBackendError).toHaveBeenCalledWith(new Error('db down'), 'POST /api/membership/renew');
     });
-
     it('opens the renewal when asked to open, and does not confirm one', async () => {
         mockSession.mockResolvedValue({ user: { id: 7 } });
         jest.mocked(openRenewalForUser).mockResolvedValue({ id: 50, kind: 'RENEWAL', status: 'PENDING_RENEWAL' } as Awaited<ReturnType<typeof openRenewalForUser>>);
