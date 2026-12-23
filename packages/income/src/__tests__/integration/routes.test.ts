@@ -100,7 +100,7 @@ describeDb("reconciliation queue", () => {
   it("answers another org's payout with 404 for candidates and resolve", async () => {
     const theirs = await openRow(ORG_B);
     await expect(routes.candidates({ req: get(), params: { id: String(theirs.id) } })).rejects.toMatchObject({ status: 404 });
-    await expect(routes.resolve({ req: post({ action: "dismiss", reason: "dup" }), params: { id: String(theirs.id) } })).rejects.toMatchObject({ status: 404 });
+    await expect(routes.resolve({ req: post({ action: "dismiss", basis: "not_to_book", reason: "dup" }), params: { id: String(theirs.id) } })).rejects.toMatchObject({ status: 404 });
     expect((await db.payoutReconciliation.findUniqueOrThrow({ where: { id: theirs.id } })).status).toBe("OPEN");
   });
 
@@ -111,11 +111,12 @@ describeDb("reconciliation queue", () => {
 
   it("dismisses as the principal, audits the reason, and answers a second dismiss with 409", async () => {
     const row = await openRow(ORG_A);
-    const out = await routes.resolve({ req: post({ action: "dismiss", reason: "Refunded in Shopify" }), params: { id: String(row.id) } });
+    const out = await routes.resolve({ req: post({ action: "dismiss", basis: "not_to_book", reason: "Refunded in Shopify" }), params: { id: String(row.id) } });
     expect(out.PayoutReconciliation).toMatchObject({ id: row.id, status: "RESOLVED", resolution: "DISMISSED", resolvedByUserId: FINANCE_ID, reason: "Refunded in Shopify" });
     const [entry] = await db.incomeAuditLog.findMany({ where: { orgId: ORG_A, action: "reconciliation.dismissed" } });
     expect(entry).toMatchObject({ actorUserId: FINANCE_ID, actorUsername: "fin", reason: "Refunded in Shopify" });
-    await expect(routes.resolve({ req: post({ action: "dismiss", reason: "again" }), params: { id: String(row.id) } })).rejects.toMatchObject({ status: 409 });
+    expect(JSON.parse(entry.after ?? "{}")).toMatchObject({ basis: "not_to_book" });
+    await expect(routes.resolve({ req: post({ action: "dismiss", basis: "not_to_book", reason: "again" }), params: { id: String(row.id) } })).rejects.toMatchObject({ status: 409 });
   });
 
   it("refuses a retry or book on a payout of the wrong kind with 409", async () => {

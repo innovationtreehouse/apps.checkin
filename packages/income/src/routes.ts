@@ -26,7 +26,12 @@ const resolveBody = z.discriminatedUnion(
   "action",
   [
     z.object({ action: z.literal("match"), reason: z.string({ error: "reason must be a string" }).optional(), depositId: requiredString("depositId") }),
-    z.object({ action: z.literal("dismiss"), reason: requiredString("reason") }),
+    z.object({
+      action: z.literal("dismiss"),
+      basis: z.enum(["booked_by_hand", "not_to_book"], { error: "basis must be booked_by_hand or not_to_book" }),
+      reason: requiredString("reason"),
+      checkedQuickBooks: z.boolean({ error: "checkedQuickBooks must be true or false" }).optional(),
+    }),
     z.object({ action: z.literal("retry") }),
     z.object({ action: z.literal("book") }),
     z.object({ action: z.literal("clear_note"), reason: requiredString("reason") }),

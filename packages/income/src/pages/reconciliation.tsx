@@ -1,9 +1,10 @@
 "use client";
 import { Fragment, useState } from "react";
-import { Anchor, Badge, Button, Code, Group, Table, Text, TextInput, Title } from "@mantine/core";
+import { Anchor, Badge, Button, Checkbox, Code, Group, Radio, Table, Text, TextInput, Title } from "@mantine/core";
 import { api, errorMessage, notifyNavCounts, useIsFinance, useLoad } from "../components/api";
 import { formatCents } from "@checkin/money";
-import { LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 
 interface ReconRow {
   id: number;
@@ -51,10 +52,16 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return api<T>(path, { method: "POST", body: JSON.stringify(body) });
 }
 
-/** One queue row's actions: on an open row, candidate deposits to match or exclude, skip, retry, book; on any row with an app note, clear it. */
+/**
+ * One queue row's actions: on an open row, candidate deposits to match or exclude, skip, retry, book; on any row with an app note, clear it.
+ * Once the app can't tell whether it booked the payout, finance may confirm they checked QuickBooks and skip anyway.
+ */
 function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
   const candidates = useLoad<Deposit[]>(`/reconciliation/${row.id}/candidates`);
+  const [basis, setBasis] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  const [unsure, setUnsure] = useState(false);
+  const [checkedQuickBooks, setCheckedQuickBooks] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function act(fn: () => Promise<unknown>, message: string) {
@@ -64,6 +71,7 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
       showSuccess(message);
       onDone();
     } catch (err) {
+      if (err instanceof HttpError && err.code === QUICKBOOKS_UNSURE) setUnsure(true);
       showError(errorMessage(err));
     } finally {
       setBusy(false);
@@ -121,9 +129,23 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
             </Table.Tbody>
           </Table>
         )}
+      <Radio.Group size="xs" label="Why skip it" value={basis} onChange={setBasis} mb="xs">
+        <Group gap="md" mt={4}>
+          <Radio size="xs" value="booked_by_hand" label="Booked by hand in QuickBooks" />
+          <Radio size="xs" value="not_to_book" label="Shouldn't be booked" />
+        </Group>
+      </Radio.Group>
+      {unsure && (
+        <Checkbox size="xs" mb="xs" label="I checked QuickBooks; skip anyway" checked={checkedQuickBooks} onChange={(e) => setCheckedQuickBooks(e.currentTarget.checked)} />
+      )}
       <Group gap="xs" align="end">
         <TextInput size="xs" label="Reason (skip, exclude, or match a deposit whose amount differs)" value={reason} onChange={(e) => setReason(e.currentTarget.value)} w={320} />
-        <Button size="xs" variant="default" disabled={busy} onClick={() => needReason() && resolve({ action: "dismiss", reason }, "Skipped")}>
+        <Button
+          size="xs"
+          variant="default"
+          disabled={busy || !basis || !reason.trim()}
+          onClick={() => resolve({ action: "dismiss", basis, reason, ...(checkedQuickBooks && { checkedQuickBooks }) }, "Skipped")}
+        >
           Skip
         </Button>
         {(row.kind === "POST_FAILED" || row.kind === "OVER_CAP") && (
