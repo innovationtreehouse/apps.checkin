@@ -50,7 +50,7 @@ describe.each([
     it("adds a contact whose address is on the organization's own domain", async () => {
         const email = `front-desk@${ORG_DOMAIN}`;
         expect((await post({ email, over25: true })).status).toBe(200);
-        expect(create).toHaveBeenCalledWith(expect.objectContaining({ email }), expect.anything());
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ email }), expect.anything(), expect.anything());
     });
 
     it.each([["a child", { ageToCome: "CHILD" }], ["no age at all", {}]])("refuses %s, creating nothing", async (_case, body) => {
