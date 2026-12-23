@@ -7,7 +7,6 @@
  * row records. Only the Zoho client and S3 are mocked, so the bytes reaching Zoho
  * are the adopted version's own.
  */
-import { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { PDFDocument } from 'pdf-lib';
 import { Client } from 'pg';
@@ -100,7 +99,7 @@ function whileCreating(during: () => Promise<unknown>) {
 
 async function sign(personId: number) {
     (getServerSession as jest.Mock).mockResolvedValue({ user: { id: personId, isSysadmin: false, isBoardMember: false } });
-    const res = await SIGN(new NextRequest('http://localhost:4000/api/membership/contract/sign', { method: 'POST' }));
+    const res = await SIGN(new Request('http://localhost:4000/api/membership/contract/sign', { method: 'POST' }) as unknown as Parameters<typeof SIGN>[0]);
     return { status: res.status, body: await res.json() };
 }
 
@@ -177,8 +176,9 @@ beforeEach(async () => {
     });
     created = 0;
     jest.clearAllMocks();
-    getAccessToken.mockResolvedValue('tok');
-    createRequest.mockImplementation(async () => {
+    // Reset, so a one-shot answer a failed test left unused can't reach the next one.
+    getAccessToken.mockReset().mockResolvedValue('tok');
+    createRequest.mockReset().mockImplementation(async () => {
         created++;
         return { requestId: REQUEST(created), actionId: `ACT-${created}`, documentId: `DOC-${created}` };
     });
