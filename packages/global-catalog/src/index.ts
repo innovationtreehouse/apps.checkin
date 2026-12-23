@@ -9,7 +9,7 @@ export * as conversionChallengeService from "./services/conversionChallengeServi
 export * as conflictResolutionService from "./services/conflictResolutionService";
 export * as orgEventService from "./services/orgEventService";
 export * as readService from "./services/readService";
-export { prisma, db, getPrisma } from "./db";
+export { db, getPrisma } from "./db";
 export { seedCatalog } from "./seed";
 export * from "./db/schema";
 

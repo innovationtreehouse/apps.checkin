@@ -1,6 +1,6 @@
 import { beforeAll, expect, it } from "vitest";
 import { describeDb } from "../helpers/db";
-import { initDb, prisma } from "../../db";
+import { db, initDb, prisma } from "../../db";
 import { resetDb } from "../helpers/db";
 import { recordTransition, emitOrgEvent, eventsSince, transactionWithEvents } from "../../services/orgEventService";
 import { configureCatalog } from "../../runtime";
@@ -13,7 +13,7 @@ beforeAll(async () => {
 describeDb("recordTransition", () => {
   it("inserts a workflow transition log row inside a transaction", async () => {
     await resetDb();
-    await prisma.$transaction(async (tx) => {
+    await db.$transaction(async (tx) => {
       await recordTransition(tx, "conversion_challenge", 42, "org-a", "pending", "accepted", 7);
     });
     const rows = await prisma.workflowTransitionLog.findMany();
@@ -29,7 +29,7 @@ describeDb("recordTransition", () => {
 
   it("stores optional note when provided", async () => {
     await resetDb();
-    await prisma.$transaction(async (tx) => {
+    await db.$transaction(async (tx) => {
       await recordTransition(tx, "reference_conflict", 1, "org-a", "open", "use_proposed", null, "admin override");
     });
     const rows = await prisma.workflowTransitionLog.findMany();
@@ -39,7 +39,7 @@ describeDb("recordTransition", () => {
 
   it("handles null userId and stores null in the log", async () => {
     await resetDb();
-    await prisma.$transaction(async (tx) => {
+    await db.$transaction(async (tx) => {
       await recordTransition(tx, "item_reference_proposal", 5, "org-a", "pending", "rejected", null);
     });
     const rows = await prisma.workflowTransitionLog.findMany();
@@ -50,7 +50,7 @@ describeDb("recordTransition", () => {
 describeDb("emitOrgEvent", () => {
   it("inserts an org event row with correct eventType and orgId", async () => {
     await resetDb();
-    await prisma.$transaction(async (tx) => {
+    await db.$transaction(async (tx) => {
       await emitOrgEvent(tx, "org-123", {
         eventType: "conversion_challenge_accepted",
         version: 1,
@@ -69,7 +69,7 @@ describeDb("emitOrgEvent", () => {
 
   it("serializes payload without the eventType field", async () => {
     await resetDb();
-    await prisma.$transaction(async (tx) => {
+    await db.$transaction(async (tx) => {
       await emitOrgEvent(tx, "org-456", {
         eventType: "conversion_challenge_rejected",
         version: 1,
@@ -87,7 +87,7 @@ describeDb("emitOrgEvent", () => {
 
   it("inserts separate rows for different orgs in same transaction", async () => {
     await resetDb();
-    await prisma.$transaction(async (tx) => {
+    await db.$transaction(async (tx) => {
       await emitOrgEvent(tx, "org-A", { eventType: "conversion_challenge_rejected", version: 1, challengeId: 1, itemReferenceId: 1, proposedFactor: 1 });
       await emitOrgEvent(tx, "org-B", { eventType: "conversion_challenge_rejected", version: 1, challengeId: 2, itemReferenceId: 2, proposedFactor: 2 });
     });

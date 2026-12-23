@@ -5,8 +5,7 @@
  * routes and services read it through the accessors below.
  */
 import { defineRuntime } from "@checkin/component-kit";
-import { db as defaultDb } from "./db";
-import type { PrismaClient } from "./generated/prisma/client";
+import { db as defaultDb, type Client } from "./db";
 import type { CatalogRuntimeConfig, CatalogPrincipal, OrgEventConsumer } from "./contract";
 
 export const catalogRuntime = defineRuntime<CatalogRuntimeConfig, CatalogPrincipal>("global-catalog");
@@ -29,6 +28,6 @@ export function getOrgEventConsumers(): Record<string, OrgEventConsumer> {
  * CATALOG_DATABASE_URL). The route repos and the services both use this
  * one client; there is no host-injected alternative (single catalog DB).
  */
-export function getDb(): PrismaClient {
+export function getDb(): Client {
   return defaultDb;
 }
