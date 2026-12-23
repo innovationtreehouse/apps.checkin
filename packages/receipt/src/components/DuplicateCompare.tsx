@@ -172,6 +172,8 @@ interface Props {
   isFinance: boolean;
   /** The caller uploaded this receipt, so someone else in finance decides it. */
   own: boolean;
+  /** This receipt pays the caller back, so someone else in finance decides it. */
+  paysViewer: boolean;
   onNotThisOne: (otherId: string) => void;
   onUndo: (otherId: string) => void;
   onDifferentPurchases: () => void;
@@ -187,13 +189,13 @@ interface Props {
  * decisions on each match and on the group. Rejecting this receipt, or its uploader discarding
  * it, sits with its other actions.
  */
-export default function DuplicateCompare({ receipt, group, loaded, loadErrors, onRetry, fresh, hrefOf, isFinance, own, onNotThisOne, onUndo, onDifferentPurchases, onKeepThisOne, onRejectMatch, onRejectAsCopy, turn }: Props) {
+export default function DuplicateCompare({ receipt, group, loaded, loadErrors, onRetry, fresh, hrefOf, isFinance, own, paysViewer, onNotThisOne, onUndo, onDifferentPurchases, onKeepThisOne, onRejectMatch, onRejectAsCopy, turn }: Props) {
   const others = group.members.filter((m) => m.id !== receipt.id);
   const viewed = group.members.find((m) => m.id === receipt.id);
   const titleOf = (m: DuplicateMember) => `match ${others.indexOf(m) + 1}`;
   const live = others.filter((m) => m.state !== "discarded");
   const allLoaded = live.every((m) => loaded.has(m.id));
-  const decides = isFinance && !own;
+  const decides = isFinance && !own && !paysViewer;
   const held = receipt.state === "duplicate_flagged";
   const giftAndReimbursement = live.some((m) => {
     const o = loaded.get(m.id);
@@ -357,6 +359,8 @@ export default function DuplicateCompare({ receipt, group, loaded, loadErrors, o
           <Text size="sm" c="dimmed">Finance decides whether this is a duplicate.</Text>
         ) : own ? (
           <Text size="sm" c="dimmed">Someone else in finance decides whether your own receipt is a duplicate.</Text>
+        ) : paysViewer ? (
+          <Text size="sm" c="dimmed">Someone else in finance decides whether a receipt that pays you back is a duplicate.</Text>
         ) : (
           allLoaded && (
             <Group gap="xs">

@@ -1,5 +1,6 @@
 "use client";
-import { Alert, Table, Text } from "@mantine/core";
+import Link from "next/link";
+import { Alert, Anchor, Table, Text } from "@mantine/core";
 import { latestOutcome, receiptStateLabel, useLoad, type PurchaseOutcomeView } from "./api";
 import { formatCents } from "@checkin/money";
 
@@ -30,8 +31,8 @@ function paid(r: ReimbursedRow): string {
   return r.reimbursement.statusUnavailable ? "Payment status unavailable" : "Not yet paid";
 }
 
-/** Reimbursements someone else uploaded for the caller, read only: where each stands, and what finance and the approvers did with it. */
-export default function ReimbursedList() {
+/** Reimbursements someone else uploaded for the caller, read only: where each stands, and what finance and the approvers did with it. `linked` opens each receipt's page from its row. */
+export default function ReimbursedList({ linked }: { linked: boolean }) {
   const rows = useLoad<ReimbursedRow[]>("/reimbursements");
   if (rows.error) return <Alert color="red">{rows.error}</Alert>;
   if (!rows.data) return null;
@@ -53,7 +54,9 @@ export default function ReimbursedList() {
             const s = status(r);
             return (
               <Table.Tr key={r.id}>
-                <Table.Td>{r.receiptDate ?? "—"}</Table.Td>
+                <Table.Td>
+                  {linked ? <Anchor component={Link} href={`/receipts/${r.id}`}>{r.receiptDate ?? "No date"}</Anchor> : (r.receiptDate ?? "—")}
+                </Table.Td>
                 <Table.Td>{r.retailer ?? "—"}</Table.Td>
                 <Table.Td>{formatCents(r.receiptTotalCents)}</Table.Td>
                 <Table.Td><Text size="sm" c={s.color}>{s.text}</Text></Table.Td>
