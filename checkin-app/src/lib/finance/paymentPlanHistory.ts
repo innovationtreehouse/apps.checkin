@@ -95,6 +95,7 @@ export async function programPaymentPlanHistory(page: number, showArchived: bool
         decisions.push({ id: `audit:${a.id}`, outcome, decidedAt: a.timestamp, decidedById: a.actorId, programId: a.secondaryAffectedEntity, personId: a.affectedEntityId });
     }
     // A record with any audited decision is told by its audit rows; its stamps hold only the latest state.
+    // A refusal writes no stamp, only its audit row: paymentPlanDeniedAt dates the refusals no audit row records.
     for (const p of stamped) {
         const key = `${p.programId}:${p.personId}`;
         if (audited.has(key)) continue;

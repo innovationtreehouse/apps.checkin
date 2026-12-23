@@ -135,7 +135,7 @@ describe('Program Lifecycle Integration Tests', () => {
         expect(dbRecord).toBeDefined();
         expect(dbRecord?.status).toBe('PENDING');
         expect(dbRecord?.pendingSince).toBeInstanceOf(Date);
-        expect(dbRecord?.isPaymentPlanRequested).toBe(false);
+        expect(dbRecord?.feeHelpRequest).toBe('NONE');
     });
 
     it('Should block Lead Mentors from manually adding participants', async () => {

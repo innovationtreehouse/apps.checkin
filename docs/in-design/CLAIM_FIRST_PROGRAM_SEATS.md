@@ -115,8 +115,8 @@ The second kind is what the holds screen's deny-without-a-hold button writes tod
 Before step 6, in order:
 
 1. A person clears the hold-failed queue. Until the fix ships, "clear" must not mean pressing that deny button, because it writes the second kind of row.
-2. A person resolves every denied-with-no-hold row, using the nightly `lifecycle-reconcile` report or a production query: keep the family on the normal path, or remove them with a stated decision.
-3. **Gate:** step 6 does not merge until `scanLifecycleViolations` reports no enrollment violations in production. Other off-diagram rows have the same problem: the merged states would name them without anyone having looked.
+2. A person resolves every denied-with-no-hold row, found as `PENDING` with no hold and `feeHelpRequest` `DENIED` (the nightly `lifecycle-reconcile` report does not list them): keep the family on the normal path, or remove them with a stated decision.
+3. Other off-diagram rows need no gate: the `CHECK` constraints on `ProgramParticipant` refuse them (`docs/in-design/FEE_HELP_REQUEST_COLUMN.md`).
 
 That proposal's step 0 and step 2 here are the same work, done once.
 
@@ -244,7 +244,7 @@ Per `docs/ops/DEPLOY_MIGRATION_ORDER_OF_OPERATIONS.md`. Each line is one PR unle
 | — | Window ends: turn off and re-count (section 6). Note removed | | Board and a person; expected |
 | — | Board review, then a separate decision | | Steps below only on a keep |
 | 5a | Keep only: switch on for good, with rule text and `PROGRAM_CAPACITY_AND_SCHOLARSHIPS.md` rewritten | | Board |
-| 5b | Clear hold-failed and denied-with-no-hold rows; confirm no enrollment violations (section 4) | | People; gate for step 6 |
+| 5b | Clear hold-failed and denied-with-no-hold rows (section 4) | | People; gate for step 6 |
 | 6 | Stock writer removed from callers, enrollment states reduced, switch treated as always on | 2, cut over | Includes scripts, seed, tests, `shopify-live` |
 | 7 | Stock screens, manual-hold route and outbound entries removed | 7, route kills | Boundary change ships as its own certified decommission PR |
 | 8 | A later `vX.Y.0` release, once 6 and 7 are fully rolled out: drop columns | 3, contract; 5, wrapped | Never with step 6 or 7 |
