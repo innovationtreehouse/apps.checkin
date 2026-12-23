@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
-import { dayStartIn, parseDay } from "@/lib/time";
+import { dayStartIn, parseDay, type Instant } from "@/lib/time";
 import { complianceReport } from "@/lib/membership/compliance/report";
 import { logBackendError } from "@/lib/logger";
 import { handler, ApiResponseError } from "@/security/handler";
@@ -8,7 +8,7 @@ import { handler, ApiResponseError } from "@/security/handler";
 export const dynamic = "force-dynamic";
 
 /** The moment a `YYYY-MM-DD` query value begins in the org's zone; absent, malformed or not on the calendar reads as null. */
-async function parseDayStartParam(value: string | null): Promise<Date | null> {
+async function parseDayStartParam(value: string | null): Promise<Instant | null> {
     const day = parseDay(value);
     return day ? dayStartIn(day, await resolveDisplayTimezone()) : null;
 }
