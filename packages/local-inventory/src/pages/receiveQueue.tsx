@@ -12,6 +12,8 @@ interface QueueRow {
   id: number;
   gtin13: string;
   quantity: number;
+  /** Set when `quantity` is the line's stock units instead of the receipt's quantity. */
+  receiptQuantity?: number | null;
   retailer: string;
   queuedAt: string;
   fulfilledAt: string | null;
@@ -89,7 +91,10 @@ export default function ReceiveQueuePage() {
                   <Table.Td>{item.retailer || "—"}</Table.Td>
                   <Table.Td>{names.get(item.gtin13) ?? <Text span c="dimmed" size="sm">Unknown</Text>}</Table.Td>
                   <Table.Td ff="monospace">{formatGtinDisplay(item.gtin13)}</Table.Td>
-                  <Table.Td>{item.quantity}</Table.Td>
+                  <Table.Td>
+                    {item.receiptQuantity ?? item.quantity}
+                    {item.receiptQuantity != null && <Text size="xs" c="dimmed">adds {item.quantity} to stock</Text>}
+                  </Table.Td>
                   <Table.Td>{formatDateTime(item.queuedAt)}</Table.Td>
                   <Table.Td>{item.fulfilledAt ? formatDateTime(item.fulfilledAt) : item.cancelledAt ? `Cancelled: ${item.cancelReason ?? "no reason recorded"}` : "—"}</Table.Td>
                   {canManage && (

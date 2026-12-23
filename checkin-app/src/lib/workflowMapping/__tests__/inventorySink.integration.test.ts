@@ -28,7 +28,7 @@ const { adminClient, withDb } = jest.requireActual<{
 }>('../../../../test/integrationDb');
 
 const ORG = { id: 'treehouse', name: 'Treehouse' };
-const GTIN = '0011111111116';
+const GTIN = '0011111111110';
 const runTag = `${process.env.TEST_RUN_ID ?? process.pid}_${process.env.JEST_WORKER_ID ?? '1'}`;
 const DBS = { wm: `wm_x4_${runTag}`, li: `li_x4_${runTag}` };
 const base = process.env.TEST_BASE_URL ?? process.env.DATABASE_URL ?? '';
@@ -98,7 +98,7 @@ afterAll(async () => {
 });
 
 /** A pending_review receipt whose lines are all resolved: line 1 recognized (×2 factor), line 2 delayed. */
-async function seedReceipt(receiptId: string): Promise<{ id: number; lineIds: number[] }> {
+async function seedReceipt(receiptId: string, bolts = { quantity: 3, conversionFactor: 2 }, nuts = { quantity: 4, conversionFactor: 1 }): Promise<{ id: number; lineIds: number[] }> {
     const receipt: CompletedReceipt = {
         receiptId,
         orgId: ORG.id,
@@ -119,8 +119,8 @@ async function seedReceipt(receiptId: string): Promise<{ id: number; lineIds: nu
         backfill: false,
         isInKind: false,
         lineItems: [
-            { receiptLineItemId: 1, lineNumber: 1, description: 'Bolts', partNumber: null, manufacturer: null, quantity: 3, unitPriceCents: 200, totalPriceCents: 600, isDelayed: false },
-            { receiptLineItemId: 2, lineNumber: 2, description: 'Nuts', partNumber: null, manufacturer: null, quantity: 4, unitPriceCents: 100, totalPriceCents: 400, isDelayed: true },
+            { receiptLineItemId: 1, lineNumber: 1, description: 'Bolts', partNumber: null, manufacturer: null, quantity: bolts.quantity, unitPriceCents: 200, totalPriceCents: 600, isDelayed: false },
+            { receiptLineItemId: 2, lineNumber: 2, description: 'Nuts', partNumber: null, manufacturer: null, quantity: nuts.quantity, unitPriceCents: 100, totalPriceCents: 400, isDelayed: true },
         ],
     };
     const row = await wm.receivedReceipt.create({
@@ -131,8 +131,8 @@ async function seedReceipt(receiptId: string): Promise<{ id: number; lineIds: nu
             receiptJson: JSON.stringify(receipt),
             lineStatuses: {
                 create: [
-                    { receiptLineItemId: 1, recognitionStatus: 'recognized', assignedGtin13: GTIN, conversionFactor: 2, conversionVersion: 1 },
-                    { receiptLineItemId: 2, recognitionStatus: 'recognized', assignedGtin13: GTIN, conversionFactor: 1, conversionVersion: 1 },
+                    { receiptLineItemId: 1, recognitionStatus: 'recognized', assignedGtin13: GTIN, conversionFactor: bolts.conversionFactor, conversionVersion: 1 },
+                    { receiptLineItemId: 2, recognitionStatus: 'recognized', assignedGtin13: GTIN, conversionFactor: nuts.conversionFactor, conversionVersion: 1 },
                 ],
             },
         },
@@ -212,6 +212,21 @@ describe('X4 InventorySink → local-inventory apply', () => {
         expect(row.state).toBe('apply_failed');
         expect(row.inventoryAppliedAt).toBeNull();
         expect(await stock()).toBe(applied);
+    });
+
+    it('loads part units whose conversion is whole, and a chosen count where it is not, now and on backorder', async () => {
+        const { id, lineIds } = await seedReceipt('x4-count', { quantity: 2.5, conversionFactor: 36 }, { quantity: 2.5, conversionFactor: 3 });
+        const before = await stock();
+        expense.fails = false;
+        await expect(receiptService.proceed(id)).rejects.toMatchObject({ message: expect.stringContaining('need a stock count') });
+
+        // The count settles the last line, so saving it sends the receipt on.
+        await lineItemService.associateGtin(id, lineIds[1], { gtin13: GTIN, conversionFactor: 3, stockCount: 8 });
+
+        expect((await legs(id)).state).toBe('resolved');
+        expect(await stock()).toBe(before + 90);
+        expect(await li.receiveQueue.findMany({ where: { orgId: ORG.id, receiptId: 'x4-count' } }))
+            .toEqual([expect.objectContaining({ quantity: 8, conversionFactor: 1, receiptQuantity: 2.5, receiptFactor: 3, stockCount: 8 })]);
     });
 
     it('refuses a delta for another org', async () => {
