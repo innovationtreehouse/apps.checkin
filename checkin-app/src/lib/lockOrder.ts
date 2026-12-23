@@ -6,6 +6,8 @@ import type { TxClient } from "@/lib/db-client";
  *
  *   Program → BOARD role rows → OrgMembership → Household → Person → OrgMembershipProcess / TrustedAdult → SigningRequest
  *
+ * An agreement's minimum (lockAgreementMinimum) is locked before any of these rows.
+ *
  * Each set is locked by ascending id. A path that already holds the OrgMembership
  * or Person rows a process belongs to may lock that process after its own, in any
  * order. A path that starts from a process reads it without a lock, takes the locks

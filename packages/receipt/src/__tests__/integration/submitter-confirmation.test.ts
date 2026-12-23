@@ -462,6 +462,19 @@ describeDb("what became of the purchase", () => {
     expect(await receiptService.listReimbursedToMe()).toEqual([]);
   });
 
+  it("the uploader and the person reimbursed both read that the goods were received, in their list and on the receipt; a third person cannot", async () => {
+    const received: PurchaseOutcome = { receiving: "received", openBackorders: 0, money: null, gift: null };
+    bindOutcomes(outcomes((ids) => new Map(ids.map((id) => [id, received]))));
+    const id = await finalizedFor(BOB.id);
+    expect((await receiptService.listMine()).find((r) => r.id === id)?.purchaseOutcome).toEqual(received);
+    expect((await receiptService.get(id, "submitter")).purchaseOutcome).toEqual(received);
+    actAs(BOB);
+    expect((await receiptService.listReimbursedToMe()).find((r) => r.id === id)?.purchaseOutcome).toEqual(received);
+    expect((await receiptService.get(id, "submitter")).purchaseOutcome).toEqual(received);
+    actAs(AUTHORIZER);
+    await expect(receiptService.get(id, "submitter")).rejects.toMatchObject({ status: 404 });
+  });
+
   it("the person reimbursed sees a receipt someone else uploaded at every stage; a third person never does, and neither one's own list gains it", async () => {
     bindOutcomes(outcomes(() => new Map()));
     const id = await uploadFor(BOB.id);

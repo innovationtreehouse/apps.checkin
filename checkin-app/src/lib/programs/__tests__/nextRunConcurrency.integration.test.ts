@@ -10,6 +10,7 @@ import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { signedIn } from '@/test-helpers/signedIn';
 
 jest.mock('@/lib/emailOutbox', () => ({ ...jest.requireActual('@/lib/emailOutbox'), deliverOutbox: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/membership/personAgreementTriggers', () => ({
@@ -22,7 +23,7 @@ let restoreBoardSettings: () => Promise<void> = async () => {};
 
 const person = async (name: string) => fixtureClient.person.create({
     data: {
-        name, email: `${name}-${TAG}@example.com`, isHouseholdLead: true, dateOfBirth: new Date('1985-04-01'), lastBackgroundCheck: new Date(),
+        ...signedIn(), name, email: `${name}-${TAG}@example.com`, isHouseholdLead: true, dateOfBirth: new Date('1985-04-01'), lastBackgroundCheck: new Date(),
         householdId: (await prisma.household.create({ data: { name: `${TAG} ${name}` } })).id,
     },
 });

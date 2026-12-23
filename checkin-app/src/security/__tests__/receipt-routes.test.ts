@@ -479,10 +479,10 @@ describe('the submitter view', () => {
         }
     });
 
-    it('returns the reimbursee the receipt and its lines, without donor or reimbursee names', () => {
+    it('returns the reimbursee the receipt, its lines and purchase outcome, without donor or reimbursee names', () => {
         const named = { ...row, reimburseePersonId: 9, lineItems: row.lineItems.map(l => ({ ...l, reimburseePersonId: 9 })) };
         const out = stripValue('ReceiptView', named, own, { selfId: 9 } as CallerContext) as Record<string, unknown>;
-        expect(out).toMatchObject({ id: 'r-1', receiptTotalCents: 6989, reimburseePersonId: 9 });
+        expect(out).toMatchObject({ id: 'r-1', receiptTotalCents: 6989, reimburseePersonId: 9, purchaseOutcome: row.purchaseOutcome });
         expect(out.lineItems).toEqual(named.lineItems);
         for (const f of ['reimbursementFor', 'donorFirstName', 'donorLastName', 'donorCompanyName']) {
             expect(out).not.toHaveProperty(f);

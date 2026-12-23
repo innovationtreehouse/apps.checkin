@@ -6,6 +6,7 @@ import { LIVE_KEYHOLDER, LIVE_VISIT } from "@/lib/visit/filters";
 import { MIN_SUPERVISING_ADULTS, supervisingAdultCount, supervisingAdultVisits, uncoveredYouth } from "@/lib/supervision";
 import { invalidateKioskCertificationsCache } from "@/lib/getKioskCertifications";
 import { invalidatableCache } from "@/lib/invalidatableCache";
+import { onRosterChanged } from "@/lib/rosterChanged";
 import { getKioskDisplayNames } from "@/lib/kiosk-names";
 import { LATE_CLOSE_SKEW_MS } from "@/lib/visitTimes";
 
@@ -42,8 +43,9 @@ import { LATE_CLOSE_SKEW_MS } from "@/lib/visitTimes";
  *
  * Per-process cache (see {@link invalidatableCache}): a GET hits the DB on a cold
  * miss, or after 60s while anyone is present. Writes that change the roster or a
- * present person's fields call `invalidateAttendanceCache` after commit. One ECS
- * task; a scale-to-zero relaunch starts empty.
+ * present person's fields call `invalidateAttendanceCache` after commit, or
+ * `rosterChanged` from code that may not import attendance. One ECS task; a
+ * scale-to-zero relaunch starts empty.
  */
 const occupied = (p: Awaited<ReturnType<typeof computeFullAttendance>>) => p.counts.total > 0;
 const kioskCache = invalidatableCache(() => computeFullAttendance(true), occupied);
@@ -55,6 +57,7 @@ export function invalidateAttendanceCache(): void {
     // Present-limited cert grid is occupancy; a check-in/out must refresh it too.
     invalidateKioskCertificationsCache();
 }
+onRosterChanged(invalidateAttendanceCache);
 
 export async function getFullAttendance(opts: { kiosk?: boolean } = {}) {
     return (opts.kiosk === true ? kioskCache : fullCache).get();

@@ -36,6 +36,7 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
+import { signedIn } from '@/test-helpers/signedIn';
 import { householdWithLead } from '@/test-helpers/householdLead';
 import { applicationTracks } from '@/test-helpers/applicationTracks'
 
@@ -462,7 +463,7 @@ describe('PERSON_AGREEMENT triggers', () => {
             // A new leader needs a current check, and none is current while no recheck interval is set.
             await prisma.boardSettings.update({ where: { id: 1 }, data: { bgRecheckMonths: 29 } });
             const adultId = await memberAdult('route-leader');
-            await fixtureClient.person.update({ where: { id: adultId }, data: { lastBackgroundCheck: NOW } });
+            await fixtureClient.person.update({ where: { id: adultId }, data: { ...signedIn(), lastBackgroundCheck: NOW } });
             const programId = await openProgram('route-leader');
 
             const res = await PROGRAM_PATCH(send('PATCH', { leadMentorId: adultId }), params(programId));

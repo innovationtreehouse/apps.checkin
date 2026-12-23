@@ -25,6 +25,7 @@ import { emailAfterAssignment, gatePositionCheck } from '@/lib/membership/positi
 import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { deliverOutbox, enqueueToPerson, type PersonNotice } from '@/lib/emailOutbox';
 import type { TemplateKey } from '@/lib/email-templates/registry';
+import { ANSWER_HOUSEHOLD_FIRST, SIGN_IN_FIRST } from '@/lib/person/positionEligibility';
 
 const households: Record<number, number> = { 1: 10, 2: 10, 3: 20, 4: 30, 5: 40 };
 const buckets: Record<number, { isOrgLevel: boolean; ownerId: number | null; archivedAt?: Date }> = {
@@ -43,7 +44,7 @@ const people = [
     { id: 24, name: 'Arch Adult', dateOfBirth: new Date('1980-05-01'), householdArchived: true },
 ];
 const tx = {
-    person: { findFirst: jest.fn() },
+    person: { findFirst: jest.fn(), findUniqueOrThrow: jest.fn().mockResolvedValue({ householdJoinPending: false, _count: { accounts: 1 } }) },
     budgetOwner: {
         create: jest.fn(),
         update: jest.fn(),
@@ -379,6 +380,23 @@ describe('listApproverOptions', () => {
             { id: 21, name: 'Ada Adult' },
             { id: 23, name: 'Una Unknown' },
         ]);
+    });
+});
+
+describe.each([
+    ['who never signed in', SIGN_IN_FIRST, { householdJoinPending: false, _count: { accounts: 0 } }],
+    ['with an open household question', ANSWER_HOUSEHOLD_FIRST, { householdJoinPending: true, _count: { accounts: 1 } }],
+])('naming someone %s', (_who, message, standing) => {
+    beforeEach(() => tx.person.findUniqueOrThrow.mockResolvedValueOnce(standing));
+
+    test('is refused as owner', async () => {
+        await expect(setBucketOwner(5, 9, 3)).rejects.toMatchObject({ status: 409, message });
+        nothingWritten();
+    });
+
+    test('is refused as treasurer', async () => {
+        await expect(setBucketTreasurer(5, 7, 3, true)).rejects.toMatchObject({ status: 409, message });
+        nothingWritten();
     });
 });
 

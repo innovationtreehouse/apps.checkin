@@ -52,6 +52,7 @@ import { canReviewBackgroundChecks } from "@/lib/membership/review";
 import { executeMerge, prepareMerge } from "@/lib/person/merge/execute";
 import type { OrgMembershipProcessStatus, OrgMembershipStatus } from "@/generated/prisma/client";
 import { fixtureClient } from "@/lib/dev/fixtureClient";
+import { signedIn } from "@/test-helpers/signedIn";
 import { toolNameFields } from "@/lib/shop/toolName";
 import { TEST_MEMBERSHIP_YEAR, testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
@@ -142,7 +143,7 @@ describe("Merge Participants API", () => {
         });
 
         const pKeep = await fixtureClient.person.create({
-            data: { name: "Keep User", email: "keep@example.com", householdId }
+            data: { ...signedIn(), name: "Keep User", email: "keep@example.com", householdId }
         });
         pKeepId = pKeep.id;
 
@@ -1234,7 +1235,7 @@ describe("Merge Participants API", () => {
 
             it("lets a board member move it with a reason", async () => {
                 expect((await POST(mergeReq(pKeepId, pMergeId))).status).toBe(200);
-                expect(await prisma.account.count({ where: { userId: pKeepId } })).toBe(1);
+                expect(await prisma.account.count({ where: { userId: pKeepId } })).toBe(2);
             });
         });
 

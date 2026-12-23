@@ -46,6 +46,10 @@ new-program form does: a "Free" checkbox, or the member and non-member prices.
 
 The copy reports what it left out or changed to whoever ran it.
 
+The next run is refused when its program leader has never signed in or has an
+unanswered household question: leading a new run is a newly given position of
+trust (`assertMayTakePosition`). Name another leader on the run first.
+
 **Staff background checks are audited, never enforced by removal.** A lapsed
 check removes nobody from the copy. The Board's compliance dashboard lists every
 check-obligated adult without a fresh check (program administrators included,

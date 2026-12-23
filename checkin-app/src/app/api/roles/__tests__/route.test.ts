@@ -10,7 +10,7 @@ jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: je
 jest.mock('@/lib/appSettings', () => ({ ...jest.requireActual('@/lib/appSettings'), orgToday: jest.fn().mockResolvedValue(new Date('2026-12-19')) }));
 jest.mock('@/lib/changeNotices', () => ({ enqueueRoleChanges: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/lib/emailOutbox', () => ({ deliverOutbox: jest.fn() }));
-jest.mock('@/lib/getFullAttendance', () => ({ invalidateAttendanceCache: jest.fn() }));
+jest.mock('@/lib/rosterChanged', () => ({ rosterChanged: jest.fn() }));
 
 const patch = (body?: string) =>
     PATCH(new Request('http://localhost:4000/api/roles', { method: 'PATCH', ...(body === undefined ? {} : { body }) }) as unknown as import('next/server').NextRequest);
@@ -49,6 +49,7 @@ describe('PATCH /api/roles through the real role rules', () => {
             $queryRaw: jest.fn().mockResolvedValue([{ archivedAt: null }]),
             person: {
                 findUnique: jest.fn(async ({ where }: { where: { id: number } }) => people.find((p) => p.id === where.id) ?? null),
+                findUniqueOrThrow: jest.fn().mockResolvedValue({ householdJoinPending: false, _count: { accounts: 1 } }),
                 findMany: jest.fn().mockResolvedValue([{ id: TARGET_ID, householdId: 2 }]),
                 update: jest.fn(),
             },
