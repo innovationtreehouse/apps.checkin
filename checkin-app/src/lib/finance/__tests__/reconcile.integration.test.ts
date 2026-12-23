@@ -16,7 +16,7 @@ import { recordPaymentException } from "@/lib/finance/reconcile/exceptions";
 import { enqueueBoardPaymentException } from "@/lib/membership/boardAlerts";
 import { refundableApplication } from "@/lib/membership/lifecycle";
 import { activateByProcessId } from "@/lib/membership/payment";
-import { orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/finance/reconcile/program";
+import { orderEntitlesEnrollment, type EntitlementOrder } from "@/lib/programs/orderEntitlement";
 import { activateProgramEnrollment } from "@/lib/programs/activateEnrollment";
 import { systemActor } from "@/lib/auditActor";
 import { signCheckout } from "@/lib/programs/checkoutSignature";

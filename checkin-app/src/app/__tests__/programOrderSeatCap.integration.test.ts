@@ -7,7 +7,7 @@
  */
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import { reenrollPlace } from '@/lib/programs/enrollmentCommands';
-import { orderEntitlesEnrollment } from '@/lib/finance/reconcile/program';
+import { orderEntitlesEnrollment } from '@/lib/programs/orderEntitlement';
 import { withdrawParticipant } from '@/lib/program/capacity';
 import { personActor } from '@/lib/auditActor';
 import prisma from '@/lib/prisma';
