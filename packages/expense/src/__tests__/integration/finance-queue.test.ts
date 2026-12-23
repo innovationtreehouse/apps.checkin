@@ -317,3 +317,29 @@ describeDb("finance queue — the Finance review pill", () => {
     expect(await financeQueueActionable(FINANCE, 99)).toBe(await pageActionable(FINANCE));
   });
 });
+
+describeDb("a line waiting on approval counts in one pill: its bucket approver's, or the Board's when no approver can act", () => {
+  const APPROVER = principal(2);
+  const OTHER_APPROVER = principal(4);
+
+  // 1 submitter · bucket 100 approved by 2 and 4 · bucket 101 approved by no one · 5 Board.
+  async function pillsFor(budgetOwnerId: number, conflicted: number[]) {
+    bindPorts({ signoff: directory({ approvers: { 100: [2, 4] }, finance: [3], board: [5], households: [[1, ...conflicted]] }) });
+    const id = await seedExpense({ state: "owner_approval" });
+    await seedApproval(id, await seedLineItem(id, { partNumber: null, manualQbAccount: "5000" }), { budgetOwnerId, status: "pending" });
+    return {
+      approver: await signoffsAwaitingCount(APPROVER),
+      otherApprover: await signoffsAwaitingCount(OTHER_APPROVER),
+      board: (await signoffsAwaitingCount(BOARD)) + (await financeQueueActionable(BOARD, 99)),
+    };
+  }
+
+  it.each([
+    ["counts for each approver, not the Board, while they can approve it", 100, [], { approver: 1, otherApprover: 1, board: 0 }],
+    ["counts for the one approver without a conflict of interest, not the Board", 100, [2], { approver: 0, otherApprover: 1, board: 0 }],
+    ["counts for the Board when every approver has a conflict of interest", 100, [2, 4], { approver: 0, otherApprover: 0, board: 1 }],
+    ["counts for the Board when the bucket has no approver", 101, [], { approver: 0, otherApprover: 0, board: 1 }],
+  ])("%s", async (_name, bucket, conflicted, pills) => {
+    expect(await pillsFor(bucket, conflicted)).toEqual(pills);
+  });
+});

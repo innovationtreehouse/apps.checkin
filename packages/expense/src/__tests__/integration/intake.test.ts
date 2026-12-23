@@ -12,6 +12,7 @@ import { receiveCompletedReceipt, replayReceivedPayloads, retryFailedPayload } f
 import { updateExpenseSettings } from "../../services/settingsService";
 import { storedTaxNeedsFinance } from "../../services/flagService";
 import { financeQueueRows } from "../../services/financeQueueService";
+import { lineKind } from "../../lib/signoff";
 import { ServiceError, type FailureReport } from "@checkin/component-kit";
 
 type Receipt = { receiptId: string; orgId: string; taxCents: number; lineItems: Array<{ gtin13?: string | null; isProvisional?: boolean }> };
@@ -395,5 +396,22 @@ describeDb("S2 intake — expense owns a payload once it is stored", () => {
 
     await expect(receiveCompletedReceipt({ ...allRecognized, taxCents: allRecognized.taxCents + 1, receiptTotalCents: 3001 })).rejects.toMatchObject({ status: 409 });
     expect(JSON.parse((await snapshot(allRecognized.receiptId)).payloads[0].payloadJson).taxCents).toBe(allRecognized.taxCents);
+  });
+});
+
+describeDb("S2 intake — what kind of expense a receipt makes", () => {
+  it.each([
+    ["a reimbursement receipt makes a reimbursement", { needsReimbursement: true, reimburseePersonId: 9 }, "reimbursement"],
+    ["a receipt nobody is reimbursed for makes a Treehouse Card charge", { needsReimbursement: false }, "card_charge"],
+    ["a receipt that names a person but is not a reimbursement makes a Treehouse Card charge", { needsReimbursement: false, reimbursementFor: "Pat Example", reimburseePersonId: 9 }, "card_charge"],
+  ])("%s, and no payment method is recorded", async (_name, over, kind) => {
+    bindPorts({ signoff: directory({}) });
+    await receiveCompletedReceipt({ ...allRecognized, ...over, paymentMethod: "personal Visa" });
+
+    const expense = await db.expense.findUniqueOrThrow({ where: { id: allRecognized.receiptId } });
+    expect(lineKind(expense)).toBe(kind);
+    expect(Object.keys(expense).filter((column) => /payment/i.test(column))).toEqual([]);
+    const { payloadJson } = await db.receivedExpensePayload.findUniqueOrThrow({ where: { receiptId: allRecognized.receiptId } });
+    expect(payloadJson).not.toMatch(/payment|Visa/i);
   });
 });
