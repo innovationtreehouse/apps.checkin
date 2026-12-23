@@ -5,7 +5,6 @@ import prisma from "@/lib/prisma";
 import type { Visit } from "@/generated/prisma/client";
 import type { TxClient } from "@/lib/db-client";
 import { findAssociatedEventAt } from "@/lib/attendanceTransitions";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { logBackendError } from "@/lib/logger";
 import { apiError } from "@/lib/api-response";
 import { visitSpanError } from "@/lib/visitTimes";
@@ -138,7 +137,6 @@ export const POST = withAuth({}, async (req, auth) => {
         if ('openSince' in result) return apiError(await openOverlapRefusal(result.openSince), 409);
         const { visit } = result;
 
-        invalidateAttendanceCache();
 
         return NextResponse.json({ message: "Manual visit recorded successfully.", visit }, { status: 201 });
     } catch (error: unknown) {

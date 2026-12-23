@@ -7,7 +7,6 @@ import { KEYHOLDER_IN_BUILDING, LIVE_VISIT, actsAsKeyholder } from "@/lib/visit/
 import { LATE_CLOSE_SKEW_MS, MAX_VISIT_MS } from "@/lib/visitTimes";
 import { MIN_SUPERVISING_ADULTS, supervisingAdultCount, supervisingAdultVisits, uncoveredYouthAroundDeparture, uncoveredYouthVisitIds } from "@/lib/supervision";
 import { isYouthPerson } from "@/lib/programAge";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { auditKioskLeave, closeVia, recordClose } from "@/lib/attendance/close";
 import { specTrace } from "@/lib/specTrace";
 import { personActor } from "@/lib/auditActor";
@@ -136,7 +135,6 @@ export async function processCheckin(
             associatedEventId: eventId
         },
     });
-    invalidateAttendanceCache();
     specTrace("VisitOpen", { p: participant.id, visitId: newVisit.id, t: arrivalTime.getTime(), live: !visitTime, fencedBy: null });
 
     // A youth arriving into a room short of supervision is WARNED, never blocked:
