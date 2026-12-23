@@ -1,4 +1,34 @@
-import { POSITION_LABELS, positionPageHref, type Position } from '../positionCheck';
+import prisma from '@/lib/prisma';
+import { sendTemplated } from '@/lib/email-templates/send';
+import { POSITION_LABELS, positionPageHref, sendCheckEmail, type Position } from '../positionCheck';
+
+jest.mock('@/lib/email-templates/send', () => ({ sendTemplated: jest.fn() }));
+
+describe('sendCheckEmail', () => {
+    const create = jest.fn();
+    let errors: jest.SpyInstance;
+
+    beforeEach(() => {
+        errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+        create.mockReset().mockResolvedValue({ id: 1 });
+        prisma.auditLog.create = create;
+        prisma.auditLog.findMany = jest.fn().mockResolvedValue([{ affectedEntityId: 8, newData: { position: 'KEYHOLDER' } }]);
+        prisma.person.findUnique = jest.fn().mockResolvedValue({ name: 'New Keyholder', email: 'keyholder@example.com' });
+    });
+    afterEach(() => errors.mockRestore());
+
+    it('records a send that throws as failed, so it stays on the Problems list to retry', async () => {
+        jest.mocked(sendTemplated).mockRejectedValue(new Error('provider down'));
+        await expect(sendCheckEmail([41, 42], 3)).resolves.toBe(false);
+        expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({ actorId: 3, affectedEntityId: 41, newData: { ok: false, ackIds: [41, 42] } }) });
+    });
+
+    it('reports the email sent even when its outcome could not be recorded', async () => {
+        jest.mocked(sendTemplated).mockResolvedValue(true);
+        create.mockRejectedValue(new Error('connection lost'));
+        await expect(sendCheckEmail([41], 3)).resolves.toBe(true);
+    });
+});
 
 describe('positionPageHref', () => {
     it('links a program position to its program', () => {

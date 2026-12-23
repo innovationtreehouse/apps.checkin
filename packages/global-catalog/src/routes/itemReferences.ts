@@ -76,11 +76,11 @@ export const list: CatalogRouteHandler = async ({ req }) => {
   if (!showArchived) where.archivedAt = null;
   if (q) {
     where.OR = [
-      { manufacturer: { contains: q } },
-      { retailer: { contains: q } },
-      { partNumber: { contains: q } },
-      { descriptionNormalized: { contains: q } },
-      { item: { name: { contains: q } } },
+      { manufacturer: { contains: q, mode: "insensitive" } },
+      { retailer: { contains: q, mode: "insensitive" } },
+      { partNumber: { contains: q, mode: "insensitive" } },
+      { descriptionNormalized: { contains: q, mode: "insensitive" } },
+      { item: { name: { contains: q, mode: "insensitive" } } },
       { gtin13: { contains: q } },
     ];
   }
@@ -162,16 +162,17 @@ export const update: CatalogRouteHandler = async ({ req, params }) => {
 
 export const archive: CatalogRouteHandler = async ({ params }) => {
   const id = parseId(params.id);
-  const r = refRepo();
-  const existing = await r.findById(id);
-  if (!existing) throw httpError(404, "Reference not found");
   const principal = await getPrincipal();
   return {
-    ItemReference: await r.updateItemReference(id, {
-      archivedAt: new Date(),
-      updatedAt: new Date(),
-      updatedByUserId: principal.id,
-      updatedByUsername: principal.name,
+    ItemReference: await withLockedReference(id, async (tx, repo, existing) => {
+      await assertItemNotArchived(tx, existing.gtin13);
+      if (existing.archivedAt) throw httpError(409, "Reference is already archived");
+      return repo.updateItemReference(id, {
+        archivedAt: new Date(),
+        updatedAt: new Date(),
+        updatedByUserId: principal.id,
+        updatedByUsername: principal.name,
+      });
     }),
   };
 };

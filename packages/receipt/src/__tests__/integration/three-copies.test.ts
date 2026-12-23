@@ -1,4 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
+import { db } from "../../db";
 import type { DuplicateMember } from "../../lib/duplicateGroup";
 import { receiptService } from "../../services/receiptService";
 import { describeDb } from "../helpers/db";
@@ -153,6 +154,29 @@ describeDb("three copies of one purchase", () => {
     expect(await statesOf(b.id, c.id)).toEqual(["duplicate_flagged", "duplicate_flagged"]);
     expect(await groupOf(b.id)).toEqual([a.id, b.id, c.id]);
     expect((await memberOf(b.id, a.id))?.label).toMatch(/^Rejected .*personal purchase/);
+  });
+
+  it.each([
+    ["reject_financial", /^Rejected on 22 Dec: personal purchase$/],
+    ["discarded", /^Withdrawn by its submitter on 22 Dec$/],
+  ])("dates an evening %s by the org's day, not the UTC day", async (action, label) => {
+    configure({
+      receiptSink: ports.receiptSink,
+      ocr: okOcr(),
+      orgDates: { day: async () => "", today: async () => "2026-12-23", timeZone: async () => "America/Chicago" },
+    });
+    const file = textFile();
+    const a = await uploadRead(file, "text/plain", action === "discarded" ? {} : { details: manualDetails({ receiptDate: "2999-01-01" }) });
+    if (action === "discarded") await receiptService.submitterDiscard(a.id);
+    else {
+      actAs(FINANCE);
+      await receiptService.rejectFinancial(a.id, "personal purchase");
+      actAs(ALICE);
+    }
+    await db.receiptAuditLog.updateMany({ where: { receiptId: a.id, action }, data: { changedAt: new Date("2026-12-23T01:30:00Z") } });
+    await upload(file);
+    const c = await upload(file);
+    expect((await memberOf(c.id, a.id))?.label).toMatch(label);
   });
 
   it("a re-upload of a copy's file is grouped with that copy and the original", async () => {

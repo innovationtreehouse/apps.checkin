@@ -81,6 +81,18 @@ describe('own-household grant guards', () => {
             expect(await lastRefusal()).toEqual({ reason: 'own_household', table: 'OrgMembership', subject: { householdId: ownHouseholdId }, attempted: { isVolunteerFamily: true } });
         });
 
+        it('refuses unflagging the actor’s own household, and audits the attempt', async () => {
+            await prisma.orgMembership.update({ where: { householdId: ownHouseholdId }, data: { isVolunteerFamily: true } });
+            try {
+                const res = await HOUSEHOLD_PATCH(jsonReq('PATCH', { isVolunteerFamily: false }) as never, params(ownHouseholdId));
+                expect(res.status).toBe(403);
+                expect((await prisma.orgMembership.findUnique({ where: { householdId: ownHouseholdId } }))?.isVolunteerFamily).toBe(true);
+                expect(await lastRefusal()).toEqual({ reason: 'own_household', table: 'OrgMembership', subject: { householdId: ownHouseholdId }, attempted: { isVolunteerFamily: false } });
+            } finally {
+                await prisma.orgMembership.update({ where: { householdId: ownHouseholdId }, data: { isVolunteerFamily: false } });
+            }
+        });
+
         it('allows an own-household edit that resends the unchanged flag', async () => {
             const res = await HOUSEHOLD_PATCH(jsonReq('PATCH', { name: `Own ${TAG} renamed`, isVolunteerFamily: false }) as never, params(ownHouseholdId));
             expect(res.status).toBe(200);

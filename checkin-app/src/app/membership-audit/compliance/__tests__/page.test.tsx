@@ -52,7 +52,7 @@ describe("membership-audit/compliance page", () => {
         upcomingLapses: {
           policySet: true,
           boundary: "2027-09-01T00:00:00.000Z",
-          people: [{ personId: 5, name: "Jo Lapse", householdId: 9, lastBackgroundCheck: "2025-07-10T00:00:00.000Z", lapsesOn: "2027-07-11T00:00:00.000Z" }],
+          people: [{ personId: 5, name: "Jo Lapse", householdId: 9, lastBackgroundCheck: "2025-07-10T00:00:00.000Z", lapsesOn: "2027-09-01T00:00:00.000Z" }],
         },
       },
     });
@@ -60,7 +60,8 @@ describe("membership-audit/compliance page", () => {
     await screen.findByText("Jo Lapse");
 
     expect(container.querySelector("#upcoming-lapses")).not.toBeNull();
-    expect(container.textContent).toContain("Lapses 7/11/2027 · Household #9");
+    expect(container.textContent).toContain("Checked 7/10/2025 · Household #9");
+    expect(screen.getByText("Lapses 9/1/2027")).toBeInTheDocument();
   });
 
   it("lists every program a person needing a check staffs, with their role on each", async () => {

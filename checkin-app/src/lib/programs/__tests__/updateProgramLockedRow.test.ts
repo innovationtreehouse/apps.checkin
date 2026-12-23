@@ -79,10 +79,12 @@ describe('a cap edit after a concurrent cap edit', () => {
 });
 
 describe('a price save after a concurrent price edit', () => {
-    it('pushes the price when it differs from the locked row', async () => {
+    it('refuses, saving and pushing nothing', async () => {
         rowAtWrite = { ...program, nonOrgMemberPriceCents: 6000 } as Program;
-        await updateProgram(program, { nonOrgMemberPrice: '50.00' }, actor);
-        expect(stock.syncProgramPrice).toHaveBeenCalledWith(expect.anything(), 5000);
+        const result = await updateProgram(program, { nonOrgMemberPrice: '70.00' }, actor);
+        expect(result).toMatchObject({ ok: false, refusal: 'conflict' });
+        expect(tx.program.update).not.toHaveBeenCalled();
+        expect(stock.syncProgramPrice).not.toHaveBeenCalled();
     });
 });
 

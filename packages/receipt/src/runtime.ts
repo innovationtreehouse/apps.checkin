@@ -120,6 +120,7 @@ export const inertProblemDismissals: ReceiptProblemDismissals = {
 export const inertOrgDates: ReceiptOrgDates = {
   day: async (at) => at.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" }),
   today: async () => new Date().toISOString().slice(0, 10),
+  timeZone: async () => "UTC",
 };
 
 export const inertOcr: OcrProvider = {

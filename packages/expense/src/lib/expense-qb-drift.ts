@@ -109,7 +109,7 @@ async function readEntry(posting: ExpensePosting, entity: string | null, qbTxnId
 async function closeResolvedDrift(expenseId: string, now: Date): Promise<boolean> {
   const open = await db.expenseFlag.findFirst({ where: { expenseId, kind: "QB_DRIFT", checkedOffAt: null } });
   if (!open) return false;
-  const notes = `Resolved in QuickBooks ${now.toISOString().slice(0, 10)}`;
+  const notes = `Resolved in QuickBooks ${await getExpenseRuntime().orgDay(now)}`;
   return db.$transaction(async (tx) => {
     const { count } = await tx.expenseFlag.updateMany({
       where: { id: open.id, checkedOffAt: null, observed: open.observed },

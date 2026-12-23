@@ -36,22 +36,22 @@ interface RunResult {
 }
 
 const KIND_HELP: Record<string, string> = {
-  NO_DEPOSIT: "No QuickBooks deposit matches this payout; book it, match it, or dismiss it with a reason",
+  NO_DEPOSIT: "No QuickBooks deposit matches this payout; book it, match it, or skip it with a reason",
   AMBIGUOUS_DEPOSIT: "More than one deposit could be this payout",
   TXN_SUM_MISMATCH: "The payout's transactions don't add up to its net",
   DRIFT: "The payout or its deposit changed after it was reconciled",
   POST_FAILED: "Creating the deposit failed",
   OVER_CAP: "Larger than the per-run cap, so it is never created automatically; retry to create it",
-  HAND_LOADED: "A payout from loaded history, which the app never books itself; book it by hand, then match it, or dismiss it with a reason",
-  PAYOUT_NOT_PAID: "The store no longer shows this payout as paid. If it is paid again the app takes it back; otherwise match it or dismiss it with a reason",
-  NEEDS_MAPPING: "Held for the reason below. Books itself on the next run once items are decided on the Items page, buckets are fixed and order lines arrive. A transaction with no order, or an order whose lines never arrive, stays held: book it by hand, then match it, or dismiss it with a reason",
+  HAND_LOADED: "A payout from loaded history, which the app never books itself; book it by hand, then match it, or skip it with a reason",
+  PAYOUT_NOT_PAID: "The store no longer shows this payout as paid. If it is paid again the app takes it back; otherwise match it or skip it with a reason",
+  NEEDS_MAPPING: "Held for the reason below. Books itself on the next run once items are decided on the Items page, buckets are fixed and order lines arrive. A transaction with no order, or an order whose lines never arrive, stays held: book it by hand, then match it, or skip it with a reason",
 };
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   return api<T>(path, { method: "POST", body: JSON.stringify(body) });
 }
 
-/** One queue row's actions: on an open row, candidate deposits to match or exclude, dismiss, retry, book; on any row with an app note, clear it. */
+/** One queue row's actions: on an open row, candidate deposits to match or exclude, skip, retry, book; on any row with an app note, clear it. */
 function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
   const candidates = useLoad<Deposit[]>(`/reconciliation/${row.id}/candidates`);
   const [reason, setReason] = useState("");
@@ -122,9 +122,9 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
           </Table>
         )}
       <Group gap="xs" align="end">
-        <TextInput size="xs" label="Reason (dismiss, exclude, or match a deposit whose amount differs)" value={reason} onChange={(e) => setReason(e.currentTarget.value)} w={320} />
-        <Button size="xs" variant="default" disabled={busy} onClick={() => needReason() && resolve({ action: "dismiss", reason }, "Dismissed")}>
-          Dismiss
+        <TextInput size="xs" label="Reason (skip, exclude, or match a deposit whose amount differs)" value={reason} onChange={(e) => setReason(e.currentTarget.value)} w={320} />
+        <Button size="xs" variant="default" disabled={busy} onClick={() => needReason() && resolve({ action: "dismiss", reason }, "Skipped")}>
+          Skip
         </Button>
         {(row.kind === "POST_FAILED" || row.kind === "OVER_CAP") && (
           <Button size="xs" variant="default" disabled={busy} onClick={() => resolve({ action: "retry" }, "Retried")}>Retry create</Button>

@@ -3,7 +3,7 @@
  *
  * A place claimed at a $0 member price, on Postgres: active at once, its seat
  * taken off sale with the claim and put back when the Board or a lead of the
- * household ends the place.
+ * household ends the place. Also a lead ending a place in a program free for everyone.
  * The stock push is mocked so each seat change is visible.
  */
 import prisma from '@/lib/prisma';
@@ -115,7 +115,7 @@ describe('a place at a $0 member price', () => {
     });
 
     describe('ended by the family', () => {
-        const PAID = { refused: { status: 403, error: 'This child has paid; ask the board to withdraw them.' } };
+        const BOARD_ONLY = { refused: { status: 403, error: 'Only the Board can withdraw this person from this program; ask them.' } };
         const leave = (personId: number, by: number, mode?: 'withdraw' | 'remove') => exitParticipant(programId, personId, { reason: '', mode }, actor(by));
         const claim = (kid: number) => enrollParticipant(programId, kid, plain, actor(member.lead));
 
@@ -163,7 +163,7 @@ describe('a place at a $0 member price', () => {
             await enrollParticipant(programId, kid, { ...plain, basis: 'COMP' }, actor(boardId, true));
             expect(await rowOf(kid)).toMatchObject({ status: 'ACTIVE', enrollmentBasis: 'COMP', claimedAtZeroPrice: false });
             expect(await zeroPricePlacesFor(programId, member.lead)).toEqual([]);
-            expect(await leave(kid, member.lead)).toEqual(PAID);
+            expect(await leave(kid, member.lead)).toEqual(BOARD_ONLY);
         });
 
         // A server on the previous release can leave the mark on a place that was since paid for or approved.
@@ -175,7 +175,74 @@ describe('a place at a $0 member price', () => {
             const [kid] = member.kids;
             await fixtureClient.programParticipant.create({ data: { programId, personId: kid, status: 'ACTIVE', claimedAtZeroPrice: true, ...columns } });
             expect(await zeroPricePlacesFor(programId, member.lead)).toEqual([]);
-            expect(await leave(kid, member.lead)).toEqual(PAID);
+            expect(await leave(kid, member.lead)).toEqual(BOARD_ONLY);
+        });
+    });
+
+    describe('in a program free for everyone', () => {
+        const BOARD_ONLY = { refused: { status: 403, error: 'Only the Board can withdraw this person from this program; ask them.' } };
+        const leave = (personId: number, by: number, mode?: 'withdraw' | 'remove') => exitParticipant(programId, personId, { reason: '', mode }, actor(by));
+        const setFullPrice = (nonOrgMemberPriceCents: number) => prisma.program.update({ where: { id: programId }, data: { nonOrgMemberPriceCents } });
+
+        beforeEach(() => setFullPrice(0));
+        afterEach(() => setFullPrice(5000));
+
+        it.each(['withdraw', 'remove'] as const)('a lead ends their child\'s place by %s', async (mode) => {
+            const [kid] = nonMember.kids;
+            await enrollParticipant(programId, kid, plain, actor(nonMember.lead));
+            expect(await rowOf(kid)).toMatchObject({ status: 'ACTIVE', enrollmentBasis: null, claimedAtZeroPrice: false });
+            expect(await zeroPricePlacesFor(programId, nonMember.lead)).toEqual([kid]);
+
+            expect(await leave(kid, nonMember.lead, mode)).toEqual({});
+            expect(await prisma.programParticipant.findUnique({ where: { programId_personId: { programId, personId: kid } }, select: { status: true } }))
+                .toEqual(mode === 'remove' ? null : { status: 'WITHDRAWN' });
+            expect(await zeroPricePlacesFor(programId, nonMember.lead)).toEqual([]);
+        });
+
+        it('refuses a sibling, a lead of another household and the child, and offers none of them the place', async () => {
+            const [kid, sibling] = nonMember.kids;
+            await enrollParticipant(programId, kid, plain, actor(nonMember.lead));
+            for (const by of [sibling, member.lead, kid]) {
+                expect(await zeroPricePlacesFor(programId, by)).toEqual([]);
+                expect(await leave(kid, by)).toMatchObject({ refused: { status: 403 } });
+            }
+            expect(await rowOf(kid)).toMatchObject({ status: 'ACTIVE' });
+        });
+
+        it('refuses the lead when the program is priced after the request read it as free', async () => {
+            const [kid] = nonMember.kids;
+            await enrollParticipant(programId, kid, plain, actor(nonMember.lead));
+            const readAsFree = await prisma.program.findUniqueOrThrow({ where: { id: programId } });
+            await setFullPrice(5000);
+            const read = jest.spyOn(prisma.program, 'findUnique').mockResolvedValueOnce(readAsFree);
+            try {
+                expect(await leave(kid, nonMember.lead)).toEqual(BOARD_ONLY);
+            } finally {
+                read.mockRestore();
+            }
+            expect(await zeroPricePlacesFor(programId, nonMember.lead)).toEqual([]);
+            expect(await rowOf(kid)).toMatchObject({ status: 'ACTIVE' });
+        });
+
+        it('a lead ends a place the Board comped while the program was priced, and its seat returns', async () => {
+            const [kid] = nonMember.kids;
+            await setFullPrice(5000);
+            await enrollParticipant(programId, kid, { ...plain, basis: 'COMP' }, actor(boardId, true));
+            await setFullPrice(0);
+            expect(await zeroPricePlacesFor(programId, nonMember.lead)).toEqual([kid]);
+            expect(await leave(kid, nonMember.lead)).toEqual({});
+            expect(deltas()).toEqual([-1, 1]);
+        });
+
+        it.each([
+            ['paid by a store order', { shopifyOrderId: '987655' }],
+            ['paid outside the store', { enrollmentBasis: 'OUTSIDE_PAYMENT' as const }],
+            ['approved for a plan or scholarship', { wasOrgMemberAtApproval: false }],
+        ])('refuses a place %s before the program became free', async (_label, columns) => {
+            const [kid] = nonMember.kids;
+            await fixtureClient.programParticipant.create({ data: { programId, personId: kid, status: 'ACTIVE', ...columns } });
+            expect(await zeroPricePlacesFor(programId, nonMember.lead)).toEqual([]);
+            expect(await leave(kid, nonMember.lead)).toEqual(BOARD_ONLY);
         });
     });
 

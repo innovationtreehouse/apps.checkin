@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
 import { recordBackgroundCheck } from "@/lib/person/backgroundCheckCommands";
 import { ServiceError } from "@checkin/component-kit";
-import { REVIEW_ERROR_STATUS } from "@/lib/domainErrorResponse";
+import { REVIEW_ERROR_STATUS } from "@/lib/membership/reviewErrorStatus";
 import { deliverOutbox, enqueueToHouseholdLeads, enqueueToList, withdrawOutbox } from "@/lib/emailOutbox";
 import { enqueueCongrats } from "@/lib/membership/payment";
 import { notifyBoardCheckRejected } from "@/lib/membership/boardAlerts";

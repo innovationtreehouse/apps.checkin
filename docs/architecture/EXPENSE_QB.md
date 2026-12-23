@@ -234,8 +234,8 @@ each also failing on its own:
 - `recoverStrandedQbExpenses`: expenses a crash left in `qb_pending` with no outbox
   row, at most 50. An expense that failed to prepare for QuickBooks (account
   resolution, the catalog, the outbox commit) is in `qb_error`, stuck with
-  `qbFirstFailedAt` and `qbLastError` until a person retries it from the Problems
-  list.
+  `qbFirstFailedAt` and `qbLastError` until finance retries it on the
+  expense's page or a person does from the Problems list.
 - `drainExpenseOutbox`: every outboxed expense not yet in QuickBooks, oldest receipt
   first, then the orphan sweep.
 - `checkQbDrift`: the drift check below.
@@ -281,7 +281,7 @@ to the on-failure port.
 | Limit | Value | What happens |
 |---|---|---|
 | Entries created per drain | `qbMaxCreatesPerRun`, 25 by default | The run stops and logs; the rest wait |
-| Entries created per UTC day | `qbMaxCreatesPerDay`, 50 by default, counted from `qb_created` audit rows | Posts wait, finance's "book it" included |
+| Entries created per day, from midnight in the organization's time zone | `qbMaxCreatesPerDay`, 50 by default, counted from `qb_created` audit rows | Posts wait, finance's "book it" included |
 | Drift reads per run | 25 | The slice moves each UTC day, so every entry is checked in turn |
 
 The two create limits and the match window are org settings, read once per drain run;

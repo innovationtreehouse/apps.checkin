@@ -65,6 +65,9 @@ export const isPostable = (r: Pick<PayoutReconciliation, "status" | "kind">) =>
 const isHeld = (r: Pick<PayoutReconciliation, "status" | "kind">) =>
   r.status === PayoutReconciliationStatus.OPEN && r.kind === RECON_KIND.NEEDS_MAPPING;
 
+const isStuck = (r: Pick<PayoutReconciliation, "status" | "kind">) =>
+  r.status === PayoutReconciliationStatus.OPEN && (r.kind === RECON_KIND.POST_FAILED || r.kind === RECON_KIND.OVER_CAP);
+
 /** The fields a post or hold writes; the expected deposit is the handing lane's, written only by intake. */
 type RowData = Partial<Omit<PayoutReconciliation, "expected">>;
 
@@ -169,7 +172,7 @@ export function currencyGap(payout: Pick<MirrorPayout, "currency">): string | nu
 
 /** What finance is told about a deposit with a line that names no account: one handed over before its lines named accounts or before fees reduced income. */
 export const NO_LINE_ACCOUNT =
-  "handed over before every line named its QuickBooks account (the giving-platform account rules, or fees taken from income), so the app can't tell which accounts it books to; book it by hand or dismiss it";
+  "handed over before every line named its QuickBooks account (the giving-platform account rules, or fees taken from income), so the app can't tell which accounts it books to; book it by hand or skip it";
 
 /** Why a Benevity deposit can't be built yet: a line without its account, or its unusable buckets; null when it can. */
 export function expectedGap(expected: ExpectedDeposit, problem: BucketProblem): string | null {
@@ -225,7 +228,7 @@ function holdForMapping(
     id,
     wait,
     (r) => postable(r) && !(isHeld(r) && r.reason === gap),
-    { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.NEEDS_MAPPING, reason: gap, qbFaultText: null },
+    { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.NEEDS_MAPPING, reason: gap, qbFaultText: null, qbFirstFailedAt: null },
     "reconciliation.needs_mapping",
     { ...actor, reason: gap },
   );
@@ -422,7 +425,12 @@ export async function postPayout(
     const mayLand = gate.mayCreate && current.payoutDate > gate.closedThrough;
     const claimed = await tx.payoutReconciliation.update({
       where: { id },
-      data: { postClaimedAt: claimedAt, qbCreateAttemptedAt: current.qbCreateAttemptedAt ?? (mayLand ? claimedAt : null) },
+      data: {
+        postClaimedAt: claimedAt,
+        qbCreateAttemptedAt: current.qbCreateAttemptedAt ?? (mayLand ? claimedAt : null),
+        // This write moves updatedAt, so a stuck payout with no first-failure time takes the one it was listed with.
+        qbFirstFailedAt: isStuck(current) ? (current.qbFirstFailedAt ?? current.updatedAt) : null,
+      },
     });
     return { row: claimed, attempted: current.qbCreateAttemptedAt };
   });
@@ -505,7 +513,7 @@ export async function postPayout(
     const settle = async (outcome: PostOutcome, action: string, data: RowData, reason?: string) => {
       const note = data.qbNote === undefined ? {} : { qbNote: nextNote(current.qbNote, data.depositId ?? null, data.qbNote) };
       const transient = outcome === "failed" ? {} : { qbTransientFailures: 0 };
-      const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbFaultText: null, ...transient, ...data, ...note, postClaimedAt: null } });
+      const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbFaultText: null, qbFirstFailedAt: null, ...transient, ...data, ...note, postClaimedAt: null } });
       await audit(tx, orgId, action, current, saved, { ...actor, reason });
       return { outcome, row: saved };
     };
@@ -551,7 +559,7 @@ export async function postPayout(
         }
         // The post failed whether or not this update commits, so the report stands either way.
         reportFailed(result);
-        return settle("failed", "reconciliation.post_failed", { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.POST_FAILED, reason: failureNote(result), qbFaultText: faultTextColumn(result) }, result.error);
+        return settle("failed", "reconciliation.post_failed", { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.POST_FAILED, reason: failureNote(result), qbFaultText: faultTextColumn(result), qbFirstFailedAt: current.qbFirstFailedAt ?? new Date() }, result.error);
     }
   });
 
@@ -581,7 +589,7 @@ async function parkOverCap(orgId: string, id: number, netCents: number, maxCents
     id,
     false,
     (r) => r.status === PayoutReconciliationStatus.WAITING || isHeld(r),
-    { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.OVER_CAP, reason: null, qbFaultText: null },
+    { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.OVER_CAP, reason: null, qbFaultText: null, qbFirstFailedAt: new Date() },
     "reconciliation.over_cap",
     { userId: null, reason: `net ${netCents} cents is over the per-run cap of ${maxCents}` },
   );

@@ -32,6 +32,7 @@ const booksMapAccounts = jest.fn();
 jest.mock("@/lib/finance/booksMap", () => ({ booksMap: { accounts: booksMapAccounts } }));
 const postToList = jest.fn().mockResolvedValue(undefined);
 jest.mock("@/lib/emailOutbox", () => ({ postToList }));
+jest.mock("@/lib/appSettings", () => ({ ...jest.requireActual("@/lib/appSettings"), resolveDisplayTimezone: async () => "America/Chicago" }));
 const postPurchaseOutcome = jest.fn();
 jest.mock("@/lib/purchaseOutcomeMail", () => ({ postPurchaseOutcome }));
 
@@ -358,6 +359,13 @@ describe("expense posting binding", () => {
     expect(postToList).toHaveBeenCalledTimes(1);
     expect(postToList.mock.calls[0].slice(0, 2)).toEqual(["finance", "finance.expenseSweepIncomplete"]);
     expect(postToList.mock.calls[0][2].since).toBe("2026-10-01");
+  });
+
+  it("dates the sweep email by the organization's day when UTC is already on the next one", async () => {
+    getQuickBooks.mockResolvedValue(clientWith("sandbox", "Bank"));
+    const bound = await (await ports()).posting();
+    await bound!.sweepIncomplete({ orgId: "org", since: new Date("2026-12-23T01:30:00Z") });
+    expect(postToList.mock.calls[0][2].since).toBe("2026-12-22");
   });
 
   it("throws when the sweep alert could not be written, so the sweep logs it", async () => {

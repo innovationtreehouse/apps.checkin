@@ -8,8 +8,8 @@
  * by authzRoleRejection.integration.test.ts — this file covers the success
  * path: the 30-day, always-30-entries daily bucketing, the median/p90/p99
  * percentile math over `scan_response_time` metrics, days with no samples
- * (count 0, percentiles 0), and the fire-and-forget prune of metrics older
- * than 30 days.
+ * (count 0, percentiles 0), and that a metric older than 30 days is left out
+ * but not deleted.
  */
 
 import { GET } from '@/app/api/system-status/health/route';
@@ -61,7 +61,7 @@ describe('System status health API', () => {
         metricIds.push(other.id);
 
         // A stale sample (35 days ago) — outside the 30-day window; must be excluded
-        // from the response AND get pruned by the route's fire-and-forget cleanup.
+        // from the response and left in place.
         const stale = await prisma.systemMetricLog.create({
             data: { metric: 'scan_response_time', value: 500, timestamp: new Date(Date.now() - 35 * 24 * 60 * 60 * 1000) },
         });
@@ -145,15 +145,12 @@ describe('System status health API', () => {
         });
     });
 
-    it('excludes samples older than 30 days from the response and prunes them', async () => {
+    it('excludes samples older than 30 days from the response without deleting them', async () => {
         const res = await callAsKeyholder();
         const data = await res.json();
         const total = data.days.reduce((s: number, d: { count: number }) => s + d.count, 0);
         expect(total).toBe(3); // only today's 3 scan_response_time rows
 
-        // The route's cleanup is fire-and-forget (not awaited) — give it a tick.
-        await new Promise((r) => setTimeout(r, 200));
-        const stillThere = await prisma.systemMetricLog.findUnique({ where: { id: staleMetricId } });
-        expect(stillThere).toBeNull();
+        expect(await prisma.systemMetricLog.findUnique({ where: { id: staleMetricId } })).not.toBeNull();
     });
 });

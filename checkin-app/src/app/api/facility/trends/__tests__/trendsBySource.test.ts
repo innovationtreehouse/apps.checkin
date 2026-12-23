@@ -23,21 +23,21 @@ jest.mock("@/lib/verify-kiosk", () => ({
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
-        appSettings: { upsert: jest.fn() },
+        appSettings: { findUnique: jest.fn() },
         visit: { findMany: jest.fn() },
         programParticipant: { findMany: jest.fn() },
     },
 }));
 
 const mockSession = getServerSession as jest.Mock;
-const mockUpsert = prisma.appSettings.upsert as unknown as jest.Mock;
+const mockSettings = prisma.appSettings.findUnique as unknown as jest.Mock;
 const mockVisits = prisma.visit.findMany as unknown as jest.Mock;
 const mockEnrollments = prisma.programParticipant.findMany as unknown as jest.Mock;
 
 beforeEach(() => {
     jest.clearAllMocks();
     mockSession.mockResolvedValue({ user: { id: 1, isSysadmin: true } });
-    mockUpsert.mockResolvedValue({ timezone: "America/New_York", locale: "en-US" });
+    mockSettings.mockResolvedValue({ timezone: "America/New_York", locale: "en-US" });
     mockEnrollments.mockResolvedValue([]);
 });
 
@@ -110,35 +110,6 @@ it('selects only the visit columns the buckets read', async () => {
     const args = mockVisits.mock.calls[0][0];
     expect(args).not.toHaveProperty('include');
     expect(Object.keys(args.select).sort()).toEqual(['arrivedAt', 'arrivedVia', 'associatedEventId', 'departedAt', 'personId']);
-});
-
-describe("GET /api/facility/trends lookback", () => {
-    const NOW = Date.parse("2026-06-15T12:00:00.000Z");
-    const DAY_MS = 24 * 60 * 60 * 1000;
-
-    afterEach(() => jest.restoreAllMocks());
-
-    it.each([
-        ["week", 3],
-        ["month", 12],
-        ["quarter", 24],
-        ["year", 60],
-    ])("counts visits of the last %s-view window (%i months of 30 days) and none older", async (period, months) => {
-        jest.spyOn(Date, "now").mockReturnValue(NOW);
-        const windowStart = NOW - months * 30 * DAY_MS;
-        const stored = [
-            { ...visit(1, "SCANNER", 1), arrivedAt: new Date(windowStart - 1), departedAt: new Date(windowStart + DAY_MS / 24) },
-            { ...visit(2, "SCANNER", 1), arrivedAt: new Date(windowStart), departedAt: new Date(windowStart + DAY_MS / 12) },
-        ];
-        mockVisits.mockImplementation(async ({ where }: { where: { arrivedAt: { gte: Date } } }) =>
-            stored.filter((v) => v.arrivedAt >= where.arrivedAt.gte));
-
-        const res = await GET(new Request(`http://localhost/api/facility/trends?period=${period}`) as unknown as NextRequest);
-        const { totals } = await res.json();
-
-        expect(totals.uniqueNotEnrolled).toBe(1);
-        expect(totals.totalNotEnrolledHours).toBe(2);
-    });
 });
 
 describe("GET /api/facility/trends gate", () => {

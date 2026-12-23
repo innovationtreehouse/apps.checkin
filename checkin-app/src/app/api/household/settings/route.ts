@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { upsertPrimaryContact, EmergencyContactError } from "@/lib/emergencyContacts/service";
@@ -69,7 +69,7 @@ export const PATCH = withAuth(
             if (error instanceof EmergencyContactError || error instanceof AddressValidationError) {
                 return apiError(error.message, 400);
             }
-            logger.error("Household Settings PATCH Error:", error);
+            await logBackendError(error, "PATCH /api/household/settings");
             return apiError("Internal Server Error", 500);
         }
     }

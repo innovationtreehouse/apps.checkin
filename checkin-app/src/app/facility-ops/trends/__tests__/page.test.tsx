@@ -5,6 +5,7 @@ jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders, mockFetchJson, setSession, resetRtl } from "@/test-helpers/rtl";
+import { TimezoneProvider } from "@/components/TimezoneProvider";
 import ParticipationTrendsPage from "../page";
 
 beforeAll(() => {
@@ -120,5 +121,40 @@ describe("facility-ops/trends page", () => {
     renderWithProviders(<ParticipationTrendsPage />);
 
     expect(await screen.findByText("No visit data found for this time range.")).toBeInTheDocument();
+  });
+
+  describe("the current period", () => {
+    afterEach(() => jest.useRealTimers());
+
+    // The second instant is still Dec 31, 2025 in the org's zone.
+    it.each([
+      ["2026-03-20T16:00:00Z", "week", "2026-03-08T05:00:00.000Z", "2026-03-15T04:00:00.000Z"],
+      ["2026-03-20T16:00:00Z", "month", "2026-02-01T05:00:00.000Z", "2026-03-01T05:00:00.000Z"],
+      ["2026-03-20T16:00:00Z", "quarter", "2025-10-01T04:00:00.000Z", "2026-01-01T05:00:00.000Z"],
+      ["2026-03-20T16:00:00Z", "year", "2025-01-01T05:00:00.000Z", "2026-01-01T05:00:00.000Z"],
+      ["2026-01-01T04:30:00Z", "week", "2025-12-21T05:00:00.000Z", "2025-12-28T05:00:00.000Z"],
+      ["2026-01-01T04:30:00Z", "month", "2025-11-01T04:00:00.000Z", "2025-12-01T05:00:00.000Z"],
+      ["2026-01-01T04:30:00Z", "quarter", "2025-07-01T04:00:00.000Z", "2025-10-01T04:00:00.000Z"],
+      ["2026-01-01T04:30:00Z", "year", "2024-01-01T05:00:00.000Z", "2025-01-01T05:00:00.000Z"],
+    ])("at %s only the current %s is marked so far", async (now, period, previous, current) => {
+      jest.useFakeTimers({ now: new Date(now), doNotFake: ["nextTick", "setImmediate"] });
+      setSession({ id: 1, isBoardMember: true });
+      const [bucket] = trendsData.buckets;
+      mockFetchJson({
+        "/api/programs": [],
+        "/api/facility/trends": {
+          ...trendsData,
+          period,
+          buckets: [
+            { ...bucket, label: "Previous", periodStart: previous },
+            { ...bucket, label: "Current", periodStart: current },
+          ],
+        },
+      });
+      renderWithProviders(<TimezoneProvider value="America/New_York"><ParticipationTrendsPage /></TimezoneProvider>);
+
+      expect(await screen.findByText("Current (so far)")).toBeInTheDocument();
+      expect(screen.getByText("Previous")).toBeInTheDocument();
+    });
   });
 });

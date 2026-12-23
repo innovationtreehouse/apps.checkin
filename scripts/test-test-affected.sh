@@ -18,6 +18,8 @@ setup() {
   cp "$SCRIPT" scripts/test-affected.mjs
   cp "$(dirname "$SCRIPT")/check-env-literals.mjs" scripts/
   touch scripts/env-literals-allowlist.txt
+  cp "$(dirname "$SCRIPT")"/check-{library-boundaries,core-areas}.mjs scripts/
+  mkdir -p checkin-app/prisma; echo 'model Person { id Int @id }' > checkin-app/prisma/schema.prisma
   echo '{"name":"root","workspaces":["checkin-app","packages/*"]}' > package.json
   # The fake jest scripts answer --listTests with every catalog test file, and pass when run.
   echo "const d = 'src/lib/catalog/'; for (const f of require('fs').readdirSync(d)) if (f.endsWith('.test.ts')) console.log(process.cwd() + '/' + d + f)" \

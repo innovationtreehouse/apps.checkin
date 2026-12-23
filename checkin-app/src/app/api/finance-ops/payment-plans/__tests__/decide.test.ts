@@ -4,11 +4,13 @@
 /**
  * Who decides a program scholarship / payment-plan request: POST approve and
  * POST refuse accept a finance holder, refuse one in the family's own household,
- * and refuse a Board member who is not finance.
+ * and refuse a Board member who is not finance. Both, and the Board's POST manual-hold,
+ * refuse a request that names no program and person.
  */
 import { getServerSession } from 'next-auth/next';
 import { POST as approve } from '../route';
 import { POST as refuse } from '../refuse/route';
+import { POST as manualHold } from '../manual-hold/route';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -46,8 +48,8 @@ jest.mock('@/lib/prisma', () => ({
 const mockSession = jest.mocked(getServerSession);
 const asUser = (user: Record<string, unknown>) => mockSession.mockResolvedValue({ user: { id: ACTOR, ...user } });
 
-const post = (path: string) =>
-    new Request(`http://localhost${path}`, { method: 'POST', body: JSON.stringify({ programId: PROGRAM, personId: KID }) });
+const post = (path: string, body: Record<string, unknown> = { programId: PROGRAM, personId: KID }) =>
+    new Request(`http://localhost${path}`, { method: 'POST', body: JSON.stringify(body) });
 
 const routes = [
     ['approve', approve, '/api/finance-ops/payment-plans'],
@@ -83,6 +85,30 @@ describe.each(routes)('POST %s', (_label, route, path) => {
     it('refuses a Board member who is not finance', async () => {
         asUser({ isBoardMember: true, isFinance: false });
         expect((await route(post(path))).status).toBe(403);
+        expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when the person has no pending request, and records nothing', async () => {
+        asUser({ isFinance: true });
+        tx.programParticipant.updateMany.mockResolvedValue({ count: 0 });
+        tx.programParticipant.findFirst.mockResolvedValue(null);
+        tx.programParticipant.findUnique.mockResolvedValue(null);
+        expect((await route(post(path))).status).toBe(409);
+        expect(tx.auditLog.create).not.toHaveBeenCalled();
+    });
+});
+
+describe.each([
+    ...routes.map(([label, route, path]) => [label, route, path, { isFinance: true }] as const),
+    ['manual-hold', manualHold, '/api/finance-ops/payment-plans/manual-hold', { isBoardMember: true }] as const,
+])('POST %s', (_label, route, path, role) => {
+    it.each([
+        ['no program', { personId: KID }],
+        ['no person', { programId: PROGRAM }],
+        ['a program that is not a number', { programId: 'abc', personId: KID }],
+    ])('refuses a request with %s', async (_what, body) => {
+        asUser(role);
+        expect((await route(post(path, body))).status).toBe(400);
         expect(prismaMock.$transaction).not.toHaveBeenCalled();
     });
 });

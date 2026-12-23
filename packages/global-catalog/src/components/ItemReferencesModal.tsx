@@ -114,8 +114,8 @@ function RefRow({ row: r, canEdit, onArchive, onChallenge, onEditingChange }: {
         <Table.Td>{r.conversionFactor}</Table.Td>
         <Table.Td>
           <Group gap={4}>
-            <Tooltip label="Save"><ActionIcon variant="subtle" color="green" size="sm" loading={saving} onClick={handleSave}><IconCheck size={14} /></ActionIcon></Tooltip>
-            <Tooltip label="Cancel"><ActionIcon variant="subtle" size="sm" onClick={() => { exitEdit(); setForm({ partNumber: r.partNumber ?? "", description: r.descriptionNormalized ?? "", manufacturer: r.manufacturer ?? "", retailer: r.retailer ?? "", url: r.url ?? "" }); }}><IconX size={14} /></ActionIcon></Tooltip>
+            <Tooltip label="Save"><ActionIcon aria-label="Save" variant="subtle" color="green" size="sm" loading={saving} onClick={handleSave}><IconCheck size={14} /></ActionIcon></Tooltip>
+            <Tooltip label="Cancel"><ActionIcon aria-label="Cancel" variant="subtle" size="sm" onClick={() => { exitEdit(); setForm({ partNumber: r.partNumber ?? "", description: r.descriptionNormalized ?? "", manufacturer: r.manufacturer ?? "", retailer: r.retailer ?? "", url: r.url ?? "" }); }}><IconX size={14} /></ActionIcon></Tooltip>
           </Group>
         </Table.Td>
       </Table.Tr>
@@ -139,8 +139,8 @@ function RefRow({ row: r, canEdit, onArchive, onChallenge, onEditingChange }: {
       <Table.Td>
         {canEdit && (
           <Group gap={4}>
-            <Tooltip label="Edit"><ActionIcon variant="subtle" size="sm" onClick={enterEdit}><IconEdit size={14} /></ActionIcon></Tooltip>
-            <Tooltip label="Archive"><ActionIcon variant="subtle" color="orange" size="sm" onClick={onArchive}><IconArchive size={14} /></ActionIcon></Tooltip>
+            <Tooltip label="Edit"><ActionIcon aria-label="Edit" variant="subtle" size="sm" onClick={enterEdit}><IconEdit size={14} /></ActionIcon></Tooltip>
+            <Tooltip label="Archive"><ActionIcon aria-label="Archive" variant="subtle" color="orange" size="sm" onClick={onArchive}><IconArchive size={14} /></ActionIcon></Tooltip>
             {!r.archivedAt && (
               <Tooltip label="Challenge"><ActionIcon variant="subtle" color="blue" size="sm" aria-label="Challenge" onClick={onChallenge}><IconScale size={14} /></ActionIcon></Tooltip>
             )}
@@ -242,8 +242,8 @@ export default function ItemReferencesModal({ item, opened, onClose, canEdit }: 
                 <Table.Td><Text c="dimmed" size="sm">auto</Text></Table.Td>
                 <Table.Td>
                   <Group gap={4}>
-                    <Tooltip label="Save"><ActionIcon variant="subtle" color="green" size="sm" loading={creating} disabled={!hasContent} onClick={handleCreate}><IconCheck size={14} /></ActionIcon></Tooltip>
-                    <Tooltip label="Cancel"><ActionIcon variant="subtle" size="sm" onClick={() => { setShowAdd(false); setAddForm(EMPTY_REF); }}><IconX size={14} /></ActionIcon></Tooltip>
+                    <Tooltip label="Save"><ActionIcon aria-label="Save" variant="subtle" color="green" size="sm" loading={creating} disabled={!hasContent} onClick={handleCreate}><IconCheck size={14} /></ActionIcon></Tooltip>
+                    <Tooltip label="Cancel"><ActionIcon aria-label="Cancel" variant="subtle" size="sm" onClick={() => { setShowAdd(false); setAddForm(EMPTY_REF); }}><IconX size={14} /></ActionIcon></Tooltip>
                   </Group>
                 </Table.Td>
               </Table.Tr>

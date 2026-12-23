@@ -59,12 +59,12 @@ function call(action = 'resolve') {
     return callWithBody(JSON.stringify({ action, note: 'done' }));
 }
 
-function callWithBody(body: string) {
+function callWithBody(body: string, id = '5') {
     const req = new Request('http://localhost/api/finance-ops/payments/5', { method: 'PATCH', body });
     const auth = { type: 'session', user: { id: ACTOR_ID, isBoardMember: true } };
     // The passthrough mock above takes (req, auth, ctx); the real wrapper's type takes (req, ctx).
     const handler = PATCH as unknown as (r: Request, a: unknown, c: unknown) => Promise<Response>;
-    return handler(req, auth, { params: Promise.resolve({ id: '5' }) });
+    return handler(req, auth, { params: Promise.resolve({ id }) });
 }
 
 describe('PATCH /api/finance-ops/payments/[id] — own-household guard', () => {
@@ -190,6 +190,13 @@ describe('PATCH /api/finance-ops/payments/[id] — request body', () => {
         expect(await res.json()).toMatchObject({ error: message });
         expect(prisma.paymentException.updateMany).not.toHaveBeenCalled();
         expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses an id that is not a number with a 400 and writes nothing', async () => {
+        const res = await callWithBody(JSON.stringify({ action: 'claim' }), 'abc');
+        expect(res.status).toBe(400);
+        expect(await res.json()).toMatchObject({ error: 'Invalid exception ID' });
+        expect(prisma.paymentException.updateMany).not.toHaveBeenCalled();
     });
 
     it('resolves with the trimmed note', async () => {

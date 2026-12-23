@@ -468,13 +468,13 @@ describe('trusted-adult pickup list safety', () => {
             sendEmail.mockClear();
 
             // Revokes the row just after the sweep has read it as lapsed.
-            type FindMany = (args: { where?: { reviewBy?: { lte?: Date; gt?: Date } } }) => Promise<unknown>;
+            type FindMany = (args: { where?: { reviewBy?: { lt?: Date } } }) => Promise<unknown>;
             const delegate = prisma.trustedAdultReview as unknown as { findMany: FindMany };
             const realFindMany = delegate.findMany.bind(delegate);
             let raced = false;
             jest.spyOn(delegate, 'findMany').mockImplementation(async (args) => {
                 const rows = await realFindMany(args);
-                const readsLapsed = !!args.where?.reviewBy?.lte && !args.where.reviewBy.gt;
+                const readsLapsed = !!args.where?.reviewBy?.lt;
                 if (readsLapsed && !raced) {
                     raced = true;
                     await prisma.trustedAdultReview.update({ where: { id: firstReviewId }, data: { status: 'REVOKED' } });

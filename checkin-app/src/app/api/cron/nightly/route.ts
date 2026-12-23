@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, purgeOldIntegrationErrors } from "@/lib/logger";
 import { withCron } from "@/lib/cronAuth";
 import prisma from "@/lib/prisma";
 import { processPostEventEmails } from "@/lib/postEventEmails";
@@ -28,6 +28,9 @@ import {
     sendReservationReminders,
     sendReservationSummaries,
 } from "@/lib/programs/reservationSweep";
+
+/** How long system metrics are kept: the window System Status → Health shows. */
+const METRIC_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The reservation steps in order; one that throws is counted and the rest still run. */
 async function runReservationSteps(now: Date) {
@@ -196,13 +199,15 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         // age-gated program can target anyone over 25 (MAX_PROGRAM_AGE), so a DoB for
         // a 26+ person is dead weight on our most-sensitive field. Strip it and set the
         // declared-adult flag so age gates / search / UI still see them as an adult.
-        // Runs nightly to catch members as they age in. Raw SQL so age is judged in the DB.
+        // Runs nightly to catch members as they age in. Raw SQL so age is judged in the DB,
+        // as of the organization's day, sent as text so the session's zone cannot shift it.
+        const today = (await orgToday(now)).toISOString().slice(0, 10);
         const purgedPeople = await prisma.$transaction(async (tx) => {
             const purged = await tx.$queryRaw<{ id: number }[]>`
                 UPDATE "Person"
                 SET "dateOfBirth" = NULL, "isDeclaredAdult" = true
                 WHERE "dateOfBirth" IS NOT NULL
-                  AND "dateOfBirth" <= (CURRENT_DATE - INTERVAL '26 years')
+                  AND "dateOfBirth" <= (${today}::date - INTERVAL '26 years')
                 RETURNING "id"`;
             // The row records that a date of birth was removed, never the date
             // itself: retention forbids keeping it past 25, and an audit row
@@ -281,6 +286,22 @@ export const GET = withCron(() => duringNightlyRun(async () => {
         } catch (err) {
             failed += 1;
             logger.error("Nightly cron: the Board's monthly supervision report could not be written:", err);
+        }
+
+        // 10. Delete system metrics past their retention.
+        try {
+            await prisma.systemMetricLog.deleteMany({ where: { timestamp: { lt: new Date(now.getTime() - METRIC_RETENTION_MS) } } });
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: old system metrics could not be deleted:", err);
+        }
+
+        // 11. Delete Link Status errors past their retention.
+        try {
+            await purgeOldIntegrationErrors(now);
+        } catch (err) {
+            failed += 1;
+            logger.error("Nightly cron: old integration errors could not be deleted:", err);
         }
 
         return NextResponse.json({

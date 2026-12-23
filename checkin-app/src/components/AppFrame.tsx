@@ -244,7 +244,7 @@ function AppFrameInner({ children }: { children: React.ReactNode }) {
         <Group h="100%" px="md" justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
             {showNav && (
-              <Burger opened={mobileOpened} onClick={toggleMobile} hiddenFrom="sm" size="sm" />
+              <Burger aria-label="Toggle navigation" aria-expanded={mobileOpened} opened={mobileOpened} onClick={toggleMobile} hiddenFrom="sm" size="sm" />
             )}
             {brandEl}
           </Group>

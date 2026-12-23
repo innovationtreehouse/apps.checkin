@@ -42,6 +42,10 @@ beforeAll(async () => {
     restoreBoardSettings = await snapshotBoardSettings();
     await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: BOARD_LIST }, create: { id: 1, boardEmailAddress: BOARD_LIST } });
 });
+// The digest lists a day-3 row once, by the first run after it; each test is that first run.
+beforeEach(async () => {
+    await prisma.cronRunLog.deleteMany({ where: { job: 'pending-participants' } });
+});
 afterAll(async () => {
     await prisma.emailOutbox.deleteMany({ where: { OR: [{ recipient: BOARD_LIST }, { recipient: { contains: 'pending-cron' } }] } });
     await restoreBoardSettings();
@@ -353,6 +357,55 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             expect(digest[0].html).toContain('action needed: remove the enrollment or contact the household');
         });
     });
+
+    describe('a run that comes late', () => {
+        let programId: number;
+        let householdId: number;
+        let personId: number;
+        const TO = 'late-pending-cron-late-test@example.com';
+
+        beforeAll(async () => {
+            const program = await prisma.program.create({
+                data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName('Pending Cron Late Test Program'), phase: 'UPCOMING', enrollmentStatus: 'OPEN' }
+            });
+            programId = program.id;
+            const household = await prisma.household.create({ data: { name: 'Late Test HH' } });
+            householdId = household.id;
+            personId = (await fixtureClient.person.create({ data: { email: TO, name: 'Late Lead', householdId, isHouseholdLead: true } })).id;
+            await fixtureClient.programParticipant.create({ data: { programId, personId, status: 'PENDING', pendingSince: daysAgo(Date.now(), 4) } });
+        });
+
+        beforeEach(async () => {
+            await prisma.emailOutbox.deleteMany({ where: { recipient: TO } });
+        });
+
+        afterAll(async () => {
+            await fixtureClient.programParticipant.deleteMany({ where: { programId } });
+            await prisma.person.deleteMany({ where: { id: personId } });
+            await prisma.program.deleteMany({ where: { id: programId } });
+            await prisma.household.deleteMany({ where: { id: householdId } });
+        });
+
+        const warnings = async () => (await prisma.emailOutbox.findMany({ where: { recipient: TO } })).map((r) => r.templateKey);
+
+        it('sends the missed day-3 warning on day 4, once, with 3 days left', async () => {
+            process.env.CRON_SECRET = 'test-secret';
+            await GET(mkReq('Bearer test-secret'));
+            await GET(mkReq('Bearer test-secret'));
+            expect(await warnings()).toEqual(['participant.pendingWarning.day3']);
+            const { subject } = await prisma.emailOutbox.findFirstOrThrow({ where: { recipient: TO } });
+            expect(subject).toBe('Please pay for Pending Cron Late Test Program within 3 days');
+        });
+
+        it('sends nothing when the warning is in the outbox under a random key', async () => {
+            process.env.CRON_SECRET = 'test-secret';
+            await GET(mkReq('Bearer test-secret'));
+            await prisma.emailOutbox.updateMany({ where: { recipient: TO }, data: { idempotencyKey: `outbox-late-test-${personId}` } });
+            await GET(mkReq('Bearer test-secret'));
+            expect(await warnings()).toEqual(['participant.pendingWarning.day3']);
+        });
+    });
+
     describe('an ended program', () => {
         let programId: number;
         let householdId: number;

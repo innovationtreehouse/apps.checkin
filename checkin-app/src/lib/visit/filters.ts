@@ -1,6 +1,6 @@
 import type { OrgMembershipStatus, Person, Prisma } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
-import { dayStartIn } from "@/lib/time";
+import { calendarDayIn, dayStartIn } from "@/lib/time";
 
 /**
  * A live (non-tombstoned) Visit. A deleted visit keeps its row (deletedAt +
@@ -20,6 +20,12 @@ export function arrivedWithinWeekOf(day: Date, timeZone: string): Prisma.DateTim
         gte: dayStartIn(new Date(day.getTime() - 7 * DAY_MS), timeZone),
         lt: dayStartIn(new Date(day.getTime() + 8 * DAY_MS), timeZone),
     };
+}
+
+/** Arrivals up to `now`, from the start of the day `days` calendar days before today, as days in `timeZone`. */
+export function arrivedInPastDays(days: number, now: Date, timeZone: string): Prisma.DateTimeFilter {
+    const today = calendarDayIn(now, timeZone);
+    return { gte: dayStartIn(new Date(today.getTime() - days * DAY_MS), timeZone), lte: now };
 }
 
 /** Household statuses whose keyholders hold no keyholder authority. */

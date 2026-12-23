@@ -63,6 +63,23 @@ beforeEach(() => {
 });
 
 describe('POST approve', () => {
+    it('refuses a request that names no application', async () => {
+        asUser({ isFinance: true });
+        const res = await approve(post('/api/finance-ops/membership-payment-plans', { reason: 'Plan agreed' }));
+        expect(res.status).toBe(400);
+        expect(certifyPaymentPlan).not.toHaveBeenCalled();
+    });
+
+    it('answers an unexpected failure with a 500 that hides its message', async () => {
+        asUser({ isFinance: true });
+        jest.mocked(certifyPaymentPlan).mockRejectedValueOnce(new Error('deadlock detected'));
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const res = await approve(approveReq());
+        errorSpy.mockRestore();
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: 'Failed to approve payment plan' });
+    });
+
     it('lets a finance holder decide, as a request decision', async () => {
         asUser({ isFinance: true });
         expect((await approve(approveReq())).status).toBe(200);
@@ -77,6 +94,23 @@ describe('POST approve', () => {
 });
 
 describe('POST refuse', () => {
+    it('refuses a body that is not JSON', async () => {
+        asUser({ isFinance: true });
+        const req = new Request('http://localhost/api/finance-ops/membership-payment-plans/refuse', { method: 'POST', body: '{' });
+        expect((await refuse(req)).status).toBe(400);
+        expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('answers an unexpected failure with a 500 that hides its message', async () => {
+        asUser({ isFinance: true });
+        prismaMock.$transaction.mockRejectedValueOnce(new Error('deadlock detected'));
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const res = await refuse(refuseReq());
+        errorSpy.mockRestore();
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: 'Failed to refuse payment plan' });
+    });
+
     it('lets a finance holder decide, recording them as the actor', async () => {
         asUser({ isFinance: true });
         expect((await refuse(refuseReq())).status).toBe(200);

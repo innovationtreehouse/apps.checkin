@@ -1,6 +1,6 @@
 // Account-mapping holds (NO_MATCH / MULTIPLE_MATCHES / NO_PART_NUMBER / NON_INVENTORY): FINANCE sets a held
-// line's account by hand, or fixes a rule, and resubmits. The same resubmit retries a failed QuickBooks post,
-// and books an UNBOOKED one (finance's "book it").
+// line's account by hand, or fixes a rule, and resubmits. The same resubmit retries a failed preparation or
+// QuickBooks post, and books an UNBOOKED one (finance's "book it").
 import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import { db } from "../db";
 import type { ExpensePrincipal } from "../contract";
@@ -11,6 +11,8 @@ import { lockExpense } from "../lib/signoff-facts";
 import { bookableTypes, refuseWrongType } from "../lib/account-types";
 import { writeAudit } from "../lib/audit";
 import { actorOf } from "../lib/caller";
+import { FAILED_AGAIN } from "../lib/retry";
+import type { Actor } from "../lib/workflow-engine";
 import { requireFinance } from "./approvalService";
 import { ServiceError } from "@checkin/component-kit";
 
@@ -79,6 +81,12 @@ export function retryRefusal(outcome: PostOutcome | "unbound"): ServiceError | n
 
 export const NO_SINGLE_ACCOUNT = "A line no longer resolves to one QuickBooks account; fix the account mapping first";
 
+/** Prepares the expense for QuickBooks for the person `by` who asked; one left in qb_error answers an error. */
+export async function retryPreparation(orgId: string, expenseId: string, by: Actor): Promise<void> {
+  await checkAndProcessExpense(orgId, expenseId, by);
+  if (await db.expense.findFirst({ where: { id: expenseId, orgId, stage: "qb_error" }, select: { id: true } })) throw new ServiceError(409, FAILED_AGAIN);
+}
+
 export async function resubmitHeldExpense(principal: ExpensePrincipal, expenseId: string): Promise<void> {
   requireFinance(principal);
   const orgId = await getOrgId();
@@ -94,5 +102,5 @@ export async function resubmitHeldExpense(principal: ExpensePrincipal, expenseId
     return;
   }
   await writeAudit(db, actorOf(principal), { expenseId, action: "hold_resubmitted" });
-  await checkAndProcessExpense(orgId, expenseId, actorOf(principal));
+  await retryPreparation(orgId, expenseId, actorOf(principal));
 }

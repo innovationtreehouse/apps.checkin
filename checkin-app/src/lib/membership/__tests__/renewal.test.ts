@@ -9,7 +9,7 @@
  *     signed each cycle), then the household is settled on its people's checks
  *     and the external advance is re-run.
  */
-import { beginRenewal, householdApplicationOpenOrBlockedWhere, grantableYears, RenewalError, bgFreshThreshold, bgValidUntilBoundary, membershipYearCycle, membershipYearCycleForLabel, coveredThrough, validThroughShown, runRenewalSweep } from '@/lib/membership/renewal';
+import { beginRenewal, createRenewalProcess, householdApplicationOpenOrBlockedWhere, grantableYears, RenewalError, bgFreshThreshold, bgValidUntilBoundary, membershipYearCycle, membershipYearCycleForLabel, coveredThrough, validThroughShown, runRenewalSweep } from '@/lib/membership/renewal';
 import { bgFreshThreshold as personBgFreshThreshold } from '@/lib/membership/personBgCheck';
 import { IN_FLIGHT_RENEWAL, handledThisCycleWhere } from '@/lib/membership/lifecycle';
 import { logger } from '@/lib/logger';
@@ -67,15 +67,15 @@ describe('bgFreshThreshold', () => {
         expect(bgFreshThreshold(boundary, 27)).toEqual(personBgFreshThreshold(boundary, 27));
     });
 
-    it.each([27, 29])('leaves a check dated after the cutoff valid past the boundary, and one dated before it not, at %i months', (months) => {
+    it.each([27, 29])('leaves a check dated on or after the cutoff valid past the boundary, and one dated before it not, at %i months', (months) => {
         const DAY = 86_400_000;
         for (let b = Date.UTC(2026, 0, 1); b < Date.UTC(2028, 0, 1); b += DAY) {
             const boundary = new Date(b);
             const settings = { orgMembershipYearBoundary: boundary, bgRecheckMonths: months };
             const cutoff = bgFreshThreshold(boundary, months)!.getTime();
-            for (const offset of [-4, -3, -2, -1, 1, 2, 3, 4]) {
+            for (const offset of [-4, -3, -2, -1, 0, 1, 2, 3, 4]) {
                 const validUntil = bgValidUntilBoundary(new Date(cutoff + offset * DAY), settings)!;
-                expect(validUntil.getTime() > b).toBe(offset > 0);
+                expect(validUntil.getTime() > b).toBe(offset >= 0);
             }
         }
     });
@@ -90,9 +90,20 @@ describe('bgValidUntilBoundary', () => {
         expect(bgValidUntilBoundary(last, settings)).toEqual(new Date(Date.UTC(2027, 7, 1)));
     });
 
-    it('expiry exactly on the boundary day (>= edge, time-of-day truncated) → same day, not next year', () => {
-        const last = new Date(Date.UTC(2026, 7, 1, 14, 32)); // 2026-08-01T14:32Z -> raw expiry 2027-08-01T14:32Z
-        expect(bgValidUntilBoundary(last, settings)).toEqual(new Date(Date.UTC(2027, 7, 1)));
+    it('check dated on the cutoff day, whatever its time → covers the year that boundary opens, so the next boundary', () => {
+        for (const last of ['2026-08-01T00:00:00Z', '2026-08-01T14:32:00Z']) {
+            expect(bgValidUntilBoundary(new Date(last), settings)).toEqual(new Date(Date.UTC(2028, 7, 1)));
+        }
+    });
+
+    it('check dated the day before the cutoff → that boundary', () => {
+        expect(bgValidUntilBoundary(new Date('2026-07-31T23:59:00Z'), settings)).toEqual(new Date(Date.UTC(2027, 7, 1)));
+    });
+
+    it('expiry rolled over a short month onto the boundary (Jan 31 + 1mo → Mar 1) → that boundary', () => {
+        const short = { orgMembershipYearBoundary: new Date('2000-03-01'), bgRecheckMonths: 1 };
+        expect(bgValidUntilBoundary(new Date('2026-01-31'), short)).toEqual(new Date('2026-03-01'));
+        expect(bgValidUntilBoundary(new Date('2026-02-01'), short)).toEqual(new Date('2027-03-01'));
     });
 
     it('late-in-year check whose raw expiry crosses the boundary → next year\'s boundary', () => {
@@ -426,6 +437,24 @@ describe("runRenewalSweep and an earlier year's renewal", () => {
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('payment recorded'), 3, 21);
         expect(mockTx.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
         expect(mockTx.orgMembershipProcess.create).not.toHaveBeenCalled();
+    });
+});
+
+describe('createRenewalProcess when the insert fails', () => {
+    beforeEach(() => {
+        mockTx.$queryRaw.mockResolvedValueOnce([{ status: 'ACTIVE', householdId: 5 }]);
+        mockTx.orgMembershipProcess.findFirst.mockResolvedValueOnce(null);
+    });
+
+    it('opens nothing and audits nothing when another open won the insert', async () => {
+        mockTx.orgMembershipProcess.create.mockRejectedValueOnce(Object.assign(new Error('unique'), { code: 'P2002' }));
+        await expect(createRenewalProcess(3, 2026)).resolves.toBeNull();
+        expect(mockTx.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('passes any other failure on, rather than reading it as a renewal already open', async () => {
+        mockTx.orgMembershipProcess.create.mockRejectedValueOnce(new Error('connection lost'));
+        await expect(createRenewalProcess(3, 2026)).rejects.toThrow('connection lost');
     });
 });
 

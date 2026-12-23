@@ -5,7 +5,8 @@ import { cronScheduleProblems, getCronJobStatuses, unscheduledCronRoutes, type C
 import type { TxClient } from "@/lib/db-client";
 import { emailList } from "@/lib/emailRecipients";
 import { dismissOutboxEmail, OUTBOX_LIBRARY, outboxStuckItems, retryOutboxEmail } from "@/lib/emailOutbox";
-import { clearUndeliverableAddress, retryUndeliverableAddress, UNDELIVERABLE_LIBRARY, undeliverableAddressItems } from "@/lib/emailUndeliverable";
+import { clearUndeliverableAddress, retryUndeliverableAddress, undeliverableAddressItems } from "@/lib/emailUndeliverable";
+import { UNDELIVERABLE_LIBRARY } from "@/lib/emailUndeliverableLabel";
 import { EMAIL_FAILURE_SOURCES, logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { shopifyReadErrorText, unreadLine } from "@/lib/problemsLines";
@@ -287,10 +288,10 @@ const COUNT_SOURCES: { library: string; notices: (now: Date, emailWindow: EmailW
     { library: "scheduled jobs", notices: async () => cronScheduleProblems().map((text) => ({ text, href: null })) },
 ];
 
-/** Where the compliance page lists the checks that lapse before the next membership year. */
+/** Where the compliance page lists the checks that lapse when the next membership year starts. */
 export const UPCOMING_LAPSES_HREF = "/membership-audit/compliance#upcoming-lapses";
 
-/** The count of check-obligated adults whose check lapses before the next membership year, inside the warning window. */
+/** The count of check-obligated adults whose check lapses when the next membership year starts, inside the warning window. */
 async function upcomingLapseNotices(now: Date): Promise<Notice[]> {
     const [settings, today] = await Promise.all([
         prisma.boardSettings.findUnique({ where: { id: 1 }, select: { orgMembershipYearBoundary: true, bgRecheckMonths: true } }),
@@ -301,8 +302,8 @@ async function upcomingLapseNotices(now: Date): Promise<Notice[]> {
     const lapses = await upcomingCheckLapses(prisma, settings, today);
     if (!lapses.policySet || lapses.people.length === 0) return [];
     const n = lapses.people.length;
-    const before = formatDateOnly(lapses.boundary, { dateStyle: "medium" });
-    const text = n === 1 ? `1 adult's background check lapses before ${before}` : `${n} adults' background checks lapse before ${before}`;
+    const on = formatDateOnly(lapses.boundary, { dateStyle: "medium" });
+    const text = n === 1 ? `1 adult's background check lapses on ${on}` : `${n} adults' background checks lapse on ${on}`;
     return [{ text, href: UPCOMING_LAPSES_HREF }];
 }
 
@@ -331,9 +332,9 @@ type ProblemDismisser = { userId: number };
 
 /**
  * Takes one listed item off the Problems list, kept against the item's current `failedAt`, with its PROBLEM_DISMISS
- * audit row in the same transaction. A failed step goes until it fails again and needs a note saying how it was
- * handled (400 without one); an alert is acknowledged until the next daily check, its note optional. An item not
- * listed now, already dismissed included, answers 404.
+ * audit row in the same transaction. A failed step stays off when a later retry fails, is listed again only if it
+ * succeeds and later fails, and needs a note saying how it was handled (400 without one); an alert is acknowledged
+ * until the next daily check, its note optional. An item not listed now, already dismissed included, answers 404.
  */
 export async function dismissProblem({ library, step, id }: { library: string; step: string; id: string }, by: ProblemDismisser, note?: string): Promise<void> {
     const source = SOURCES.find((s) => s.library === library && isWired(s));

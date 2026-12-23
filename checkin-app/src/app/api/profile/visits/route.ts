@@ -1,7 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import prisma from "@/lib/prisma";
-import { arrivedWithinWeekOf } from "@/lib/visit/filters";
+import { arrivedInPastDays, arrivedWithinWeekOf } from "@/lib/visit/filters";
 import { handler, unauthorized } from "@/security/handler";
 
 // Registry-governed (GET /api/profile/visits): admission 'authenticated';
@@ -24,10 +24,7 @@ export const GET = handler('GET /api/profile/visits', async ({ req, auth }) => {
         const day = new Date(filterDateStr);
         arrivedAt = arrivedWithinWeekOf(day, await resolveDisplayTimezone());
     } else {
-        const endDate = new Date();
-        const startDate = new Date(endDate);
-        startDate.setDate(endDate.getDate() - 14);
-        arrivedAt = { gte: startDate, lte: endDate };
+        arrivedAt = arrivedInPastDays(14, new Date(), await resolveDisplayTimezone());
     }
 
     // Row filter (security-critical, enforced in the query): own rows

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import type { TxClient } from "@/lib/db-client";
@@ -118,7 +118,7 @@ export const POST = withAuth(
                 await raiseDeniedHouseholdActivity({ householdId: error.householdId, personId: error.personId, what: "household lead promotion refused" });
                 return apiError(error.message, 409);
             }
-            logger.error("Household Lead POST Error:", error);
+            await logBackendError(error, "POST /api/household/lead");
             return apiError("Internal Server Error", 500);
         }
     }
@@ -193,7 +193,7 @@ export const DELETE = withAuth(
 
         } catch (error: unknown) {
             if (error instanceof ArchivedHouseholdError) return apiError(error.message, error.status);
-            logger.error("Household Lead DELETE Error:", error);
+            await logBackendError(error, "DELETE /api/household/lead");
             return apiError("Internal Server Error", 500);
         }
     }

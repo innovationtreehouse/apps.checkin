@@ -75,6 +75,44 @@ optimises by fetching its source over HTTP, so a gated image source returns a
 
 ---
 
+## Deploys
+
+`.github/workflows/deploy-dev.yml` ships `main` to dev, one deploy at a time. A
+deploy takes about 15 minutes. It ships the newest commit on `main` whose CI
+passed, so it carries every merge before that commit too.
+
+| What happens | When it deploys |
+|---|---|
+| A merge, and the last rollout started 30 minutes ago or more | At once |
+| A merge sooner than that | On the next scheduled run, at :07 and :37 |
+| A PR with the `deploy-now` label merges | At once |
+| Someone runs **Deploy dev** by hand (Actions → Deploy dev → Run workflow) | At once |
+
+"At once" still waits for a deploy that is already running. Nothing deploys while
+the dev database rebuild runs, or when dev already runs the newest passing commit.
+
+- **Put `deploy-now` on before the merge.** Adding it afterwards starts nothing;
+  run Deploy dev by hand instead.
+- **A manual run can show as cancelled.** One run waits behind a running deploy,
+  and a newer run replaces it. Run it again, or leave it to the next scheduled run.
+- **A failed deploy is tried again** on the next scheduled runs, until the same
+  commit has failed three times. After that a new merge or a manual run tries
+  again; `deploy-now` does not. Each PR is told of a failure once, and again when
+  it ships.
+- **Rolling dev back by hand lasts until the next scheduled run**, which ships
+  `main` again. Disable the workflow to hold dev on an older commit.
+
+A deploy that finishes puts a `dev-deploy` status on its commit. The gate
+(`scripts/dev-deploy-gate.sh`) reads what dev is running from ECS and trusts it
+only with that status, because ECS also shows an image whose rollout failed.
+
+The deploy starts from CI's run on the push to `main`. When the merge queue
+already passed that exact commit, that run skips the tests and passes in about a
+minute. It runs in full for a commit that did not come through the queue, and for
+one that changes `package-lock.json`, which refreshes the caches PR runs restore.
+
+---
+
 ## Signing in on a laptop
 
 `CHECKIN_ENV=local` has no Google identity: credentials are dummy and the only
@@ -236,8 +274,10 @@ as the migrate role on the latest migrate image:
 Every run, full reset or not, ends with the dev-data check in strict mode
 (below).
 
-Every dev row and the `DevLedger` history are lost. Run it while no Deploy dev
-run is migrating, then re-run Deploy dev.
+Every dev row and the `DevLedger` history are lost. Start it while no
+Deploy dev run is deploying: one that is already running is not stopped and can
+migrate mid-rebuild. No new deploy starts until the rebuild ends, and the next
+scheduled one ships `main`.
 
 ### Full reset
 

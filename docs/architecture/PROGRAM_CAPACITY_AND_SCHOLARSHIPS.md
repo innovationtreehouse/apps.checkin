@@ -115,6 +115,10 @@ the Board's to end, and the program's leader gains nothing. Paying for a place, 
 by hand, approving a request on it and re-enrolling it at a price all clear the mark. The
 program page offers "Give up this place" to an adult lead of the household only.
 
+In a program free for everyone, a lead may end any household member's active place that was
+never paid for or approved (`NEVER_PAID_FREE_PLACE`), a comp included. A place paid for or
+approved before the Board zeroed the price stays the Board's to end.
+
 An unpaid claim made while the place still needed a checkout stays unpaid. The family
 finishes it through the store with a discount code for the whole price.
 
@@ -140,6 +144,30 @@ item through a discount code.
 A paid members-only program created with only a member price saves that amount as its
 full price too (`fullPriceToSave`, `lib/programCheckout.ts`), so the store has a price to
 sell at and no discount code is needed. Sync to Shopify does the same for one that has none.
+
+### Changing a price
+
+The Board or a sysadmin can change a program's prices while nobody holds a place in it.
+Any place that isn't withdrawn locks them: unpaid, active, comped, on a payment plan or
+reserved (`judgePriceEdit` and `heldPlacesLock`, `lib/programs/priceEdit.ts`). The save
+counts places under the Program row lock that a claim also takes, and a claim re-reads the
+prices under it, so a claim and a price change can't both succeed. On a members-only
+program a new member price moves the full price with it.
+
+Opening a paid members-only program to everyone needs a full price in the same save, and
+held places don't stop that. Each held place then keeps the full price it was claimed
+under (`ProgramParticipant.claimedFullPriceCents`): an unpaid one's checkout gets a discount
+code down to that price even when the household's membership doesn't cover the program.
+Places at different prices are paid for in separate checkouts. A code is a fixed amount off,
+so one minted before the full price rose leaves the family paying the rise, and one minted
+after it, used on a checkout opened at the old price, takes off too much. Either payment
+seats them and is flagged to the Board with what they paid and what they owe
+(`claimedPriceMismatch`, `lib/programs/activateEnrollment.ts`).
+
+A program that becomes free drops both variants and sets both products to draft. The daily
+sale sweep retries a product Shopify didn't confirm. The product ids stay, so pricing the
+program again and running Sync to Shopify finds the same products, sends the new price and
+leaves the public one hidden until someone re-lists it by hand.
 
 ### Legacy two-variant shape (removed)
 
@@ -343,14 +371,16 @@ no one is emailed one by one instead.
 **4. Membership deny — parity closed, still silent.** The membership side now has both approve and deny (`POST /api/finance-ops/membership-payment-plans/refuse`). Denial clears `isPaymentPlanRequested` back to `false`; the process stays `PENDING_PAYMENT` and the household returns to normal pay-to-activate (membership holds no seat, so denial state is the cleared flag plus the audit row). Like every other request decision it sends **no automatic email** — the Scholarship Review Team communicates the denial manually.
 
 **5. The pending-participants cron never removes anyone — reviewer decision (core customer
-service, not a job for a computer).** Day-1/3/6 household warnings send to leads ∪
-participant, ungated (previously `[EMAIL DISPATCH]` log stubs while the kick really fired —
+service, not a job for a computer).** Each run sends a household the latest of its day-1/3/6
+warnings that is due and not yet sent, so a late or skipped run delays a warning instead of
+dropping it, and never sends two at once. Warnings go to leads ∪ participant, ungated (previously `[EMAIL DISPATCH]` log stubs while the kick really fired —
 now real sends). Day-7+ rows are classified `overdue`, not deleted; removal is a manual
 board action via `DELETE /api/programs/[id]/participants` (§3(a)), which routes through
 `deleteAndReleaseHold` or `withdrawParticipant` for the hold-ledger release. Any accompanying communication is
 manual too (§5.2) — no automatic "you've been removed" email. The cron also sends **one
 leadership digest per run** (to the Board list, subject `Non-payment digest: <a>
-approaching deadline, <b> overdue`) whenever there's ≥1 day-3 ("approaching deadline") or
+approaching deadline, <b> overdue`) whenever there's ≥1 row that passed day 3 since the last
+completed run ("approaching deadline") or
 day-7+ ("overdue") row, listing each by person/program/day-count so the board can decide to
 remove or reach out. Nothing sends when both lists are empty.
 

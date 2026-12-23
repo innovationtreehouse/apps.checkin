@@ -1101,6 +1101,92 @@ describe("ProgramDetailsPage", () => {
   });
 });
 
+describe("program prices", () => {
+  const MEMBER = "Treehouse Member Price ($)";
+  const FULL = "Full Price ($)";
+  const MEMBERS_ONLY = "Treehouse Members-Only Program";
+  const priced = { ...programData, participants: [], orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 5000, shopifyVariantId: "v1" };
+  const membersOnly = { ...priced, orgMemberOnly: true, nonOrgMemberPriceCents: 4000 };
+  const board = { id: 1, isBoardMember: true };
+
+  async function open(program: object, user: { id: number; isBoardMember?: boolean }) {
+    setSession(user);
+    const fetchMock = routedFetch([
+      { url: "/api/programs/1", method: "PATCH", result: { ok: true, body: {} } },
+      { url: "/api/programs/1", method: "GET", result: { ok: true, body: program } },
+    ]);
+    renderPage();
+    await screen.findByRole("heading", { name: "Robotics Club", level: 1 });
+    return async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
+      const isPatch = ([, init]: unknown[]) => (init as RequestInit | undefined)?.method === "PATCH";
+      await waitFor(() => expect(fetchMock.mock.calls.some(isPatch)).toBe(true));
+      return JSON.parse(String((fetchMock.mock.calls.find(isPatch)![1] as RequestInit).body));
+    };
+  }
+
+  it("lets the Board change a price while nobody holds a place, sending only what changed", async () => {
+    const save = await open(priced, board);
+    fireEvent.change(screen.getByLabelText(/^Full Price/), { target: { value: "60" } });
+    const body = await save();
+    expect(body).toMatchObject({ nonOrgMemberPrice: "60" });
+    expect(body).not.toHaveProperty("orgMemberPrice");
+  });
+
+  it("keeps a typed $0 price after leaving the field, and saves it", async () => {
+    const save = await open(priced, board);
+    for (const label of [/^Treehouse Member Price/, /^Full Price/]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: "0" } });
+      fireEvent.blur(screen.getByLabelText(label));
+      expect(screen.getByLabelText(label)).toHaveValue("0");
+    }
+    expect(await save()).toMatchObject({ orgMemberPrice: "0", nonOrgMemberPrice: "0" });
+  });
+
+  it("locks the prices, saying why, once people hold places", async () => {
+    await open({ ...priced, participants: programData.participants }, board);
+    expect(screen.getByLabelText(MEMBER)).toBeDisabled();
+    expect(screen.getByLabelText(FULL)).toBeDisabled();
+    expect(screen.getByText(/price is locked because 2 people hold places/)).toBeInTheDocument();
+  });
+
+  it("locks the prices for a leader, who can't open a paid members-only program either", async () => {
+    await open(membersOnly, { id: 5 });
+    expect(screen.getByLabelText(MEMBER)).toBeDisabled();
+    expect(screen.getByText("Only the Board can change the price.")).toBeInTheDocument();
+    expect(screen.getByLabelText(MEMBERS_ONLY)).toBeDisabled();
+  });
+
+  it("shows and sends only the member price on a members-only program", async () => {
+    const save = await open(membersOnly, board);
+    expect(screen.queryByLabelText(/^Full Price/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(MEMBER), { target: { value: "45" } });
+    const body = await save();
+    expect(body).toMatchObject({ orgMemberPrice: "45" });
+    expect(body).not.toHaveProperty("nonOrgMemberPrice");
+  });
+
+  it("asks for a full price to open a members-only program, even with places held", async () => {
+    const save = await open({ ...membersOnly, participants: programData.participants }, board);
+    fireEvent.click(screen.getByLabelText(MEMBERS_ONLY));
+    const full = screen.getByLabelText(/^Full Price/);
+    expect(full).toBeEnabled();
+    expect(full).toBeRequired();
+    expect(full).toHaveValue("");
+    expect(screen.getByLabelText(/^Treehouse Member Price/)).toBeDisabled();
+    fireEvent.change(full, { target: { value: "70" } });
+    const body = await save();
+    expect(body).toMatchObject({ orgMemberOnly: false, nonOrgMemberPrice: "70" });
+    expect(body).not.toHaveProperty("orgMemberPrice");
+  });
+
+  it("clears both prices when the Board makes a program free", async () => {
+    const save = await open(priced, board);
+    fireEvent.click(screen.getByLabelText("This is a free program"));
+    expect(await save()).toMatchObject({ orgMemberPrice: null, nonOrgMemberPrice: null });
+  });
+});
+
 describe("a load that lands while the Board is editing", () => {
   const patchBody = (fetchMock: jest.Mock) => {
     const call = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "PATCH");
@@ -1137,7 +1223,7 @@ describe("a load that lands while the Board is editing", () => {
     await waitFor(() => expect(patchBody(fetchMock)).toEqual(expect.objectContaining({ offSaleAt: "2026-01-03" })));
   });
 
-  it("saves the full price Sync to Shopify filled in while the form had unsaved edits", async () => {
+  it("sends no price from a form that never edited one, though Sync to Shopify filled the full price in meanwhile", async () => {
     setSession({ id: 1, isBoardMember: true });
     const stuck = { ...programData, orgMemberOnly: true, orgMemberPriceCents: 5000, nonOrgMemberPriceCents: null, shopifyVariantId: null };
     let synced = false;
@@ -1152,7 +1238,9 @@ describe("a load that lands while the Board is editing", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Sync to Shopify" })).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
-    await waitFor(() => expect(patchBody(fetchMock)).toEqual(expect.objectContaining({ offSaleAt: "2026-01-03", orgMemberPrice: "50", nonOrgMemberPrice: "50" })));
+    await waitFor(() => expect(patchBody(fetchMock)).toEqual(expect.objectContaining({ offSaleAt: "2026-01-03" })));
+    expect(patchBody(fetchMock)).not.toHaveProperty("orgMemberPrice");
+    expect(patchBody(fetchMock)).not.toHaveProperty("nonOrgMemberPrice");
   });
 
   it("keeps typed Shopify identifiers when a re-read with changed data answers after them", async () => {

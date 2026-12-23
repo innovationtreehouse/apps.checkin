@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { updateContact, deleteContact, present, EmergencyContactError } from "@/lib/emergencyContacts/service";
@@ -37,7 +37,7 @@ export const PATCH = withAuth({}, async (req, auth, { params }: { params: Promis
         if (error instanceof EmergencyContactError) {
             return apiError(error.message, error.code === "not_found" ? 404 : 400);
         }
-        logger.error("Emergency contact PATCH error:", error);
+        await logBackendError(error, "PATCH /api/household/emergency-contacts/[contactId]");
         return apiError("Internal Server Error", 500);
     }
 });
@@ -65,7 +65,7 @@ export const DELETE = withAuth({}, async (_req, auth, { params }: { params: Prom
         if (error instanceof EmergencyContactError) {
             return apiError(error.message, error.code === "not_found" ? 404 : 400);
         }
-        logger.error("Emergency contact DELETE error:", error);
+        await logBackendError(error, "DELETE /api/household/emergency-contacts/[contactId]");
         return apiError("Internal Server Error", 500);
     }
 });

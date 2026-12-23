@@ -16,7 +16,7 @@ import type { TxClient } from "@/lib/db-client";
 import { resolveDisplayTimezone } from "@/lib/appSettings";
 import { formatDate, parseDateOnly } from "@/lib/time";
 import { PAST_EVENT_CODE } from "@/lib/programs/eventRefusalCodes";
-import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 
 export interface EventEditor {
     id: number;

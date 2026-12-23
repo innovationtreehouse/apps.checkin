@@ -22,7 +22,7 @@ import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { expiringApprovals } from "@/lib/trusted-adult/filters";
 import { buildingLink } from "@/lib/kioskSeen";
 import { collectLibraryCounts, type LibraryCounts } from "@/lib/navLibraryCounts";
-import { orgToday } from "@/lib/appSettings";
+import { orgToday, resolveDisplayTimezone } from "@/lib/appSettings";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { householdLeadsWhere } from "@/lib/household/leads";
@@ -39,7 +39,7 @@ import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
  * Predicates are composed from the existing domain modules rather than re-derived:
  *   - membership phases   -> src/lib/membership/phases.ts (member-actionable set)
  *   - renewal             -> PENDING_RENEWAL (member clicks "begin renewal")
- *   - trusted-adult expiry  -> src/lib/trusted-adult/service.ts (WARN_LEAD_DAYS = 30)
+ *   - trusted-adult expiry  -> src/lib/trusted-adult/filters.ts (expiringApprovals)
  *   - emergency contact   -> same gap the onboarding-status route reports
  */
 
@@ -59,9 +59,6 @@ const MEMBER_ACTIONABLE_MEMBERSHIP: OrgMembershipProcessStatus[] = ["INTAKE", "P
 const BOARD_ACTIONABLE_MEMBERSHIP: OrgMembershipProcessStatus[] = ["BLOCKED"];
 
 const APPROVED_STATUSES: TrustedAdultReviewStatus[] = ["APPROVED"];
-
-// Same warning lead as runExpirySweep (src/lib/trusted-adult/service.ts).
-const WARN_LEAD_DAYS = 30;
 
 /** A single actionable item: what to do, and where to go to do it. */
 export type TodoItem = { key: string; label: string; href: string };
@@ -213,8 +210,6 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
     if (!user.householdId) return { household: householdTodos, programs: programTodos, programsAwaitingFinance };
 
     const now = new Date();
-    const warnThreshold = new Date(now);
-    warnThreshold.setUTCDate(warnThreshold.getUTCDate() + WARN_LEAD_DAYS);
 
     const householdId = user.householdId;
     const members = await prisma.person.findMany({
@@ -318,7 +313,7 @@ async function memberCounts(user: AuthenticatedUser): Promise<TodoCounts["member
     for (let i = 0; i < trustedAdultAction; i++) {
         householdTodos.push({ key: `trusted-adult-action-${i}`, label: "Respond to the board's request on a trusted adult", href: "/trusted-adults" });
     }
-    const trustedAdultExpiring = expiringApprovals(trustedAdultApprovals, now, warnThreshold).length;
+    const trustedAdultExpiring = expiringApprovals(trustedAdultApprovals, now, await resolveDisplayTimezone()).length;
     for (let i = 0; i < trustedAdultExpiring; i++) {
         householdTodos.push({ key: `trusted-adult-expiring-${i}`, label: "Renew an expiring trusted adult", href: "/trusted-adults" });
     }

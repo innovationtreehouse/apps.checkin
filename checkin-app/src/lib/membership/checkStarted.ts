@@ -11,7 +11,7 @@ import { fromWhere, openProcess, personBgOpen } from "@/lib/membership/lifecycle
 import { notifyReviewers } from "@/lib/membership/review";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { settleAfterEvent } from "@/lib/membership/settleHouseholdBg";
-import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 import { rolesToFlags } from "@/lib/roles";
 
 /**

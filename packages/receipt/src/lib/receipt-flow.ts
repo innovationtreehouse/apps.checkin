@@ -79,13 +79,18 @@ export async function financialReviewReasons(row: ReceiptRow, settings: ReceiptO
   return reasons;
 }
 
-/**
- * The org's settings, created with defaults on first read. ON CONFLICT DO NOTHING (skipDuplicates)
- * lets concurrent first reads all succeed, where an upsert's find-then-create would race.
- */
+/** The column defaults; an org with no settings row reads as these. */
+export const DEFAULT_RECEIPT_SETTINGS: Omit<ReceiptOrgSettings, "orgId"> = {
+  taxExempt: false,
+  requireFinanceReviewWithTax: true,
+  enforceReceiptAgeLimit: true,
+  receiptAgeLimitDays: 90,
+  ocrEnabled: true,
+};
+
+/** The org's settings, or the defaults while it has no row. */
 export async function getOrgSettings(orgId: string, client: Db | Tx = db): Promise<ReceiptOrgSettings> {
-  await client.receiptOrgSettings.createMany({ data: [{ orgId }], skipDuplicates: true });
-  return client.receiptOrgSettings.findUniqueOrThrow({ where: { orgId } });
+  return (await client.receiptOrgSettings.findUnique({ where: { orgId } })) ?? { orgId, ...DEFAULT_RECEIPT_SETTINGS };
 }
 
 /** The audit action of a mailed body discarded as a copy of a receipt from its own message. */

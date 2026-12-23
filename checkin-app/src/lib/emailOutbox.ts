@@ -8,7 +8,7 @@ import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
 import { householdLeadAddresses, isEmailList, listLabel, listTarget, type EmailList } from "@/lib/emailRecipients";
 import { logger } from "@/lib/logger";
 import prisma from "@/lib/prisma";
-import { normalizeEmail } from "@/lib/prismaEmailNormalize";
+import { normalizeEmail, sameAddress } from "@/lib/prismaEmailNormalize";
 
 /**
  * The email outbox: every decision-or-money email is a row, written with the decision and sent
@@ -605,7 +605,7 @@ export async function readdressUnsentEmails(db: DbClient, prior: string | null |
     const from = normalizeEmail(prior ?? "");
     const to = normalizeEmail(next ?? "");
     if (!from || from === to) return;
-    const where: Prisma.EmailOutboxWhereInput = { recipient: { equals: from, mode: "insensitive" }, list: null, status: { in: ["PENDING", "FAILED", "UNCONFIRMED"] } };
+    const where: Prisma.EmailOutboxWhereInput = { recipient: sameAddress(from), list: null, status: { in: ["PENDING", "FAILED", "UNCONFIRMED"] } };
     if (to) {
         await db.emailOutbox.updateMany({ where, data: { recipient: to } });
         return;

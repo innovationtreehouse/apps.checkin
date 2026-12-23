@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import type { MembershipPaymentKind } from "@/generated/prisma/client";
 import { ServiceError } from "@checkin/component-kit";
-import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
+import { PAYMENT_ERROR_STATUS } from "@/lib/membership/paymentErrorStatus";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { deliverOutbox, enqueueToHouseholdLeads } from "@/lib/emailOutbox";
 import { notifyBoardPaidReject } from "@/lib/membership/boardAlerts";

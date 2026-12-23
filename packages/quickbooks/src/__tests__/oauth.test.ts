@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { exchangeCode, refreshTokens, type OauthConfig } from "../oauth";
+import { authUrl, exchangeCode, refreshTokens, type OauthConfig } from "../oauth";
 import type { QboTokens } from "../types";
 
 const cfg: OauthConfig = { clientId: "id", clientSecret: "secret", redirectUri: "http://localhost/cb" };
@@ -24,6 +24,20 @@ const calls = [
   { name: "refreshTokens", run: () => refreshTokens(cfg, stored) },
   { name: "exchangeCode", run: () => exchangeCode(cfg, "code", "123") },
 ];
+
+describe("authUrl", () => {
+  it("asks Intuit for accounting access alone, carrying the caller's state and never the client secret", () => {
+    const url = new URL(authUrl(cfg, "state/1&x"));
+    expect(url.origin).toBe("https://appcenter.intuit.com");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      client_id: "id",
+      scope: "com.intuit.quickbooks.accounting",
+      redirect_uri: "http://localhost/cb",
+      response_type: "code",
+      state: "state/1&x",
+    });
+  });
+});
 
 describe.each(calls)("$name", ({ run }) => {
   it("returns the new tokens from a well-formed response", async () => {

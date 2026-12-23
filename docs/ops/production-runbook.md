@@ -187,6 +187,7 @@ only. An unset address gets nothing, and no one else is emailed instead.
 until a person retries or dismisses it.
 
 **Dismiss.** Whoever may retry an item may dismiss it instead, taking it off the
-list and out of the daily email. A dismissed item that later fails again is
-listed again. A captured email whose stored copy expired before it was processed
-stays listed as "expired, can't be replayed", with Dismiss only.
+list and out of the daily email. A dismissed item stays off the list when a later
+retry fails; it is listed again only if it succeeds and later fails. A captured
+email whose stored copy expired before it was processed stays listed as "expired,
+can't be replayed", with Dismiss only.

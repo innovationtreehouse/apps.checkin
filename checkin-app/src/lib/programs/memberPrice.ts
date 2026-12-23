@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMembership";
 import type { ByHandColumns } from "@/lib/programs/enrollmentCommands";
-import { isFreeAtMemberPrice } from "@/lib/programs/freePlace";
+import { FREE_PROGRAM_WHERE, isFreeAtMemberPrice } from "@/lib/programs/freePlace";
 import { householdPaymentViewer } from "@/lib/programs/paymentVisibility";
 
 /**
@@ -14,12 +14,20 @@ export const ZERO_PRICE_PLACE = {
     claimedAtZeroPrice: true, enrollmentBasis: "COMP", shopifyOrderId: null, wasOrgMemberAtApproval: null,
 } as const satisfies Prisma.ProgramParticipantWhereInput;
 
-/** The people in the viewer's household whose $0 place on this program the viewer may give up; none unless an adult lead. */
+/**
+ * An active place never paid for nor approved, in a program free today. The place's own columns
+ * decide "never paid", so one paid for before the Board zeroed the price stays the Board's to end.
+ */
+export const NEVER_PAID_FREE_PLACE: Prisma.ProgramParticipantWhereInput = {
+    program: FREE_PROGRAM_WHERE, shopifyOrderId: null, wasOrgMemberAtApproval: null, OR: [{ enrollmentBasis: null }, { enrollmentBasis: "COMP" }],
+};
+
+/** The people in the viewer's household whose place on this program cost nothing and the viewer may give up; none unless an adult lead. */
 export async function zeroPricePlacesFor(programId: number, viewerId: number): Promise<number[]> {
     const viewer = await householdPaymentViewer(viewerId);
     if (!viewer) return [];
     const rows = await prisma.programParticipant.findMany({
-        where: { programId, status: "ACTIVE", person: { householdId: viewer.householdId }, ...ZERO_PRICE_PLACE },
+        where: { programId, status: "ACTIVE", person: { householdId: viewer.householdId }, OR: [ZERO_PRICE_PLACE, NEVER_PAID_FREE_PLACE] },
         select: { personId: true },
     });
     return rows.map((r) => r.personId);

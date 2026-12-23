@@ -2,7 +2,7 @@
  * @jest-environment node
  */
 import { KindedError } from "@checkin/component-kit";
-import type { ConfigCheck } from "@/lib/configHealth";
+import type { ConfigCheck } from "@/lib/healthCheck";
 
 const tryBuildQuickBooks = jest.fn();
 jest.mock("@/lib/quickbooks/client", () => ({ tryBuildQuickBooks }));
@@ -30,7 +30,8 @@ const expenseOnAt = jest.fn();
 jest.mock("@checkin/expense", () => ({ qbPostingOnAt: expenseOnAt }));
 const postingSlotStatus = jest.fn();
 jest.mock("@/lib/finance/quickBooksPosting", () => ({ postingSlotStatus }));
-jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone: async () => "UTC" }));
+const resolveDisplayTimezone = jest.fn();
+jest.mock("@/lib/appSettings", () => ({ resolveDisplayTimezone }));
 const recordSignInFailure = jest.fn();
 const clearSignInFailure = jest.fn();
 jest.mock("@/lib/signInFailures", () => ({ recordSignInFailure, clearSignInFailure }));
@@ -68,6 +69,7 @@ beforeEach(() => {
     misTypedRoleAccounts.mockResolvedValue([]);
     quickBooksListsStatus.mockResolvedValue([]);
     postingSlotStatus.mockResolvedValue(FREE_SLOT);
+    resolveDisplayTimezone.mockResolvedValue("UTC");
 });
 afterEach(() => {
     process.env = { ...ENV };
@@ -271,6 +273,12 @@ describe("posting lane rows", () => {
         const r = await rows();
         expect(r["quickbooks-lane-income"]).toMatchObject({ ok: true, detail: "Bound. Posting switched on 2026-09-01." });
         expect(r["quickbooks-lane-donations"].detail).toContain("Posting switched on 2026-08-15.");
+    });
+
+    it("dates an evening switch-on by the organization's day, not the UTC day", async () => {
+        resolveDisplayTimezone.mockResolvedValue("America/Chicago");
+        expenseOnAt.mockResolvedValue(new Date("2026-12-23T01:30:00Z"));
+        expect((await rows())["quickbooks-lane-expenses"].detail).toBe("Bound. Posting switched on 2026-12-22.");
     });
 
     it("names each missing piece when unbound", async () => {
