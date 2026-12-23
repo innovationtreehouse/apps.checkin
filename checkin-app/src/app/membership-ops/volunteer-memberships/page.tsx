@@ -100,7 +100,6 @@ export default function VolunteerMembershipsPage() {
         if (data.warning) { setWarning(data.warning); }
         else { showSuccess(confirmHouseholdId === undefined ? "Designation added." : "Household set as a volunteer household."); }
         invalidateLoads();
-        await reload();
       } else { setMatch(null); showError(typeof data.error === "string" ? data.error : errorMessage(data)); }
     } catch { showError(NETWORK_FAILURE_TEXT); }
     finally { setSaving(false); }
