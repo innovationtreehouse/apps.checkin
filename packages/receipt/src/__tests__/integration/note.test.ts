@@ -177,7 +177,7 @@ describeDb("signing a note", () => {
     expect(await stateOf(id)).toBe("receipt_finalized");
   });
 
-  it("nor can a Board member confirm it again once the expense exists", async () => {
+  it("once the expense exists, only the purchaser confirms it again, on the text they read", async () => {
     const { id } = await owedNote(NO_ACCOUNT.id);
     actAs(NORA);
     await receiptService.confirmAsReimbursee(id, null, await textFor(id, NORA));
@@ -185,6 +185,13 @@ describeDb("signing a note", () => {
     actAs(BOARD);
     expect(await receiptService.listConfirmations()).toEqual([]);
     await expect(receiptService.confirmAsReimbursee(id, "no account")).rejects.toMatchObject({ status: 403 });
+    actAs(NORA);
+    await expect(receiptService.confirmAsReimbursee(id, null)).rejects.toMatchObject({ status: 409 });
+    const text = await textFor(id, NORA);
+    await receiptService.confirmAsReimbursee(id, null, text);
+    expect(await db.receiptAuditLog.findMany({ where: { receiptId: id, action: "submitter_reconfirmed" } })).toEqual([
+      expect.objectContaining({ userId: NORA.id, valueAfter: text }),
+    ]);
   });
 });
 

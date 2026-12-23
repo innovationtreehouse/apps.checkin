@@ -2,7 +2,7 @@ import { isServiceError, ServiceError } from "@checkin/component-kit";
 import { SAME_NAME_CODE, sameNameMessage } from "@checkin/component-kit/sameName";
 import { DEFAULT_CURRENCY, DONOR_NAME_MAX, DonorEmailSchema, InKindDonorFieldsSchema, NO_DONOR_EMAIL_LABEL, type ReceiptState } from "@checkin/receipt-types";
 import { z } from "zod";
-import { db, type ReceiptUpdate, type Tx } from "../db";
+import { db, type Db, type ReceiptUpdate, type Tx } from "../db";
 import type { Prisma } from "../generated/prisma/client";
 import {
   OcrDataSchema,
@@ -320,10 +320,18 @@ function keptPayment(note: ReceiptRow, needsReimbursement: boolean): NotePayment
 const NOTE_SIGNER_ONLY = "Only the person who made the purchase signs this note";
 const NOT_WAITING = "This receipt is not waiting for a confirmation";
 
+/** The text of a note `actor` signs, refused unless `signedText`, the note as they read it, is the note as it stands. */
+async function signedNoteText(client: Db | Tx, note: ReceiptRow, actor: ReceiptPrincipal, signedText: string | null): Promise<string> {
+  const lines = await client.receiptLineItem.findMany({ where: { receiptId: note.id }, orderBy: { lineNumber: "asc" } });
+  const text = noteText(note, lines, fullName(actor));
+  if (signedText !== text) throw new ServiceError(409, "This note is not as you read it. Open it again, then sign it");
+  return text;
+}
+
 /**
  * Records a confirmation from submitter review. On a note it is the purchaser's signature: the
- * person reimbursed, or the uploader on a card charge, and nobody for them. `signedText` is the note
- * as they read it, and must still be the note as it stands under the edit lock; the audit row keeps it.
+ * person reimbursed, or the uploader on a card charge, and nobody for them. The text they signed is
+ * checked under the edit lock, and the audit row keeps it.
  */
 async function confirmReview(
   row: ReceiptRow,
@@ -336,9 +344,7 @@ async function confirmReview(
   await db.$transaction(async (tx) => {
     const note = await lockForEdit(tx, row, IN_SUBMITTER_REVIEW, NOT_WAITING);
     if (actor.id !== (note.needsReimbursement ? note.reimburseePersonId : note.uploadedByUserId)) throw new ServiceError(403, NOTE_SIGNER_ONLY);
-    const lines = await tx.receiptLineItem.findMany({ where: { receiptId: row.id }, orderBy: { lineNumber: "asc" } });
-    const text = noteText(note, lines, fullName(actor));
-    if (signedText !== text) throw new ServiceError(409, "This note is not as you read it. Open it again, then sign it");
+    const text = await signedNoteText(tx, note, actor, signedText);
     await step(note, "confirmBySubmitter", { detail }, actor, "submitter_review_confirmed", text, tx);
   });
 }
@@ -1571,10 +1577,11 @@ export const receiptService = {
     const onBehalf = reason ? `on behalf of ${reimbursee}: ${reason}` : null;
 
     if (onExpense) {
+      const noteSigned = isNote(row) ? await signedNoteText(db, row, actor, signedText) : null;
       if (!(await ports().submitterConfirmations.confirm(id, onExpense.storedReimburseeId, actor, reason))) {
         throw new ServiceError(409, NOT_WAITING);
       }
-      await audit(db, id, actor, { action: "submitter_reconfirmed", valueAfter: onBehalf });
+      await audit(db, id, actor, { action: "submitter_reconfirmed", valueAfter: noteSigned ?? onBehalf });
     } else {
       if (row.state !== "submitter_review") throw new ServiceError(409, NOT_WAITING);
       const missing = missingDetails(row);

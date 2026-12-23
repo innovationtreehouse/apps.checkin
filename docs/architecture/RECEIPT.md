@@ -92,7 +92,8 @@ file one from the app yet.
   `confirmAsReimbursee`, sent with the text the signer read. `noteText` in
   `src/lib/note.ts` words that text for both the page and the server. The server builds
   it again under the edit lock and answers 409 when the two differ, so nobody signs a
-  note that changed while they read it. The confirmation's audit row keeps the text.
+  note that changed while they read it. The confirmation's audit row keeps the text. A
+  confirmation given again once the expense exists takes the same check.
 - **What clears it.** Any change to the store, date, amounts, lines, payment type,
   reason or person reimbursed, by anyone, the purchaser included. The clearing is
   audited, and the note goes back to `submitter_review` to be signed again. A receipt's
