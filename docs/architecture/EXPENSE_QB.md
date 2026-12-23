@@ -100,6 +100,11 @@ under the Class of the expense's largest line. An expense with one waits on fina
 (`NEEDS_FINANCE`) while its role has no account; the account posted is kept as
 `qbTipAccountId` or `qbFeeAccountId` for the drift check.
 
+The memo is the store's name. An expense booked on a signed note
+(`noteInLieuOfReceipt`) reads `<store> (note in lieu of receipt)`. The note's reason
+(`noteInLieuReason`) is `personal`, so the gateway below strips it and it is never
+sent. An entry finance booked by hand and the app matched keeps its own memo.
+
 The poster passes the rows through the outbound gateway (surface
 `quickbooks.create`) first, so `composeWrite` sees only the tiers that surface
 declares. A field it needs that did not pass fails the post. An expense whose own
