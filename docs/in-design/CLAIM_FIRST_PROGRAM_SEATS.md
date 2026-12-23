@@ -36,7 +36,7 @@ Redirects by hand avoid a new Shopify permission, and the count of live programs
 
 **To confirm on the dev store:** Shopify documents a redirect target as a full outside URL. I found nothing that says a redirect fires on a draft item's path. If it doesn't, the menu link is the only route and an old link shows the store's "not found" page. The design still works.
 
-**The hidden item is not locked.** Anyone with the link can buy it, and its id is in the public program list (owner accepted, 2026-10-12). So "nothing is bought first in the store" is true for shoppers, not for someone deliberately using the link. Such an order seats nobody and goes to a person, as the rules already say. It no longer costs a seat, because no stock exists to take.
+**The hidden item is not locked.** Anyone with the link can buy it, and its id is in the public program list (owner accepted, 2026-10-12). So "nothing is bought first in the store" is true for shoppers, not for someone deliberately using the link. Such an order seats nobody, and the daily check puts it on the Payment problems page for the Board. It no longer costs a seat, because no stock exists to take.
 
 ## 2. Who owns the count
 
@@ -87,7 +87,7 @@ Before the switch, in order:
 
 1. **Confirm the hidden item works by cart link.** #2023 left this to an owner test plan, and I found no recorded result. Real paid orders on a reserved-seat variant in production would prove it. If it fails, the fallback is a draft-order invoice per claim, and this design stops until that is built.
 2. **Give every unfinished paid program a reserved-seat item**, using the existing **Sync to Shopify** button. The switch refuses to hide an item without one, as the sale sweep does.
-3. **Clear store buyers who hold no row.** They hold money and a store unit, but the app counts no seat for them, so the app could sell that seat twice. The Board runs the match audit (`finance/matchAudit.ts`) and gives each unclaimed paid order a place or a refund. This is the one piece of cutover that needs people.
+3. **Clear store buyers who hold no row.** They hold money and a store unit, but the app counts no seat for them, so the app could sell that seat twice. The daily check raises each new one as a payment problem, but it does not re-read orders it has already passed, so the Board also runs the match audit (`finance/matchAudit.ts`) and gives each unclaimed paid order a place or a refund. This is the one piece of cutover that needs people.
 
 At the switch and after:
 
@@ -160,7 +160,7 @@ The refunded child keeps the seat until the Board acts, which can block a full p
 - A refund recorded during activation still activates (N2). Open PR #2913 fixes it; keep that PR.
 - A refund Shopify hasn't reported yet can still activate. That is a reporting gap, not a stock one.
 - Duplicate payments and overpaid orders are still raised.
-- An order on the hidden item with no cart details shows only in the on-demand match audit. No flag is raised, so the review must include the audit.
+- An order on the hidden item with no cart details is raised by the daily check as "Unclaimed seats" for the Board. An order the check passed before it did this shows only in the on-demand match audit, so the review must include the audit.
 
 The rows the failed-hold denial bug has already written do not go away by themselves; section 4 clears them. The open fixes for N3 and the failed-hold denial still matter until the contract step, because turn-off and the store-open periods around it need correct data. They become deletions after it.
 
@@ -179,7 +179,7 @@ The trial is all programs, in a narrow window with a set end date. A person turn
 
 **Turning it off, in order:**
 
-1. A Board member clears the switch. Stock writes resume. The action is refused while any public item's hide is unconfirmed (it retries the hides first), and while the match audit lists a paid program order nothing claims, or cannot run (Inventory ruling, 2026-11-15; model gaps C4 and the skipped clearing). Clearing what the audit lists is the people step before turn-off.
+1. A Board member clears the switch. Stock writes resume. The action is refused while any public item's hide is unconfirmed (it retries the hides first), and while the match audit lists a paid program order nothing claims (one already open as an "Unclaimed seats" payment problem included), or cannot run (Inventory ruling, 2026-11-15; model gaps C4 and the skipped clearing). Clearing what the audit lists is the people step before turn-off.
 2. The same action re-counts each program whose sale has not ended, using `setProgramInventory`: capacity minus seats taken. This path already exists; it settles any pending write and clears parked ones. It reports each program, and it clears `productHiddenAt` on that program so the later off-sale sweep hides the item again once it is re-listed. That clearing is new, and it happens only when Shopify confirms the re-count. The re-count reads Shopify only after it holds the Program row lock, and the switch's zero write takes the same lock, so a stale read can't leave stock at 0 with seats free (model gap C6).
 3. Only after a program's re-count is confirmed, a person re-lists its public item in Shopify. Stock is right before the item can sell. The rules already make re-listing a hand step.
 4. A person removes the menu link and any redirects.
@@ -208,7 +208,7 @@ No data migration is needed, and the refund rule stays on, as the Board decided 
 | Did the switch work on every program? | Hide results at turn-on; store check by a person | All hidden, no retries left |
 | Did turn-off restore the right numbers? | For each program, Shopify stock against capacity minus seats taken, after the re-count | Every one equal |
 | Could families claim and pay? | Claims and payments in the window, by program | Payments went through on the hidden item, and no failed checkouts were reported |
-| Did anyone buy around the app? | Match audit, unclaimed paid orders on hidden items | None or an explained few |
+| Did anyone buy around the app? | "Unclaimed seats" payment problems, and the match audit's unclaimed paid orders, on hidden items | None or an explained few |
 | Did people get stuck? | The Board tallies help requests about signing up | Few, each answered |
 | Were there stock alerts? | Board email | None during the window |
 

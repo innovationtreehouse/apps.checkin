@@ -66,6 +66,10 @@ item is traced to an activation, and every active membership and enrollment is
 traced back to an order, a board certification, or reported as having no payment
 basis. It reports; it raises nothing and changes nothing.
 
+The daily check already raises a paid program order nobody claimed as an "Unclaimed
+seats" payment problem, and the audit then lists that order as tracked. The check does
+not re-read orders it has already passed, so an older one shows only here.
+
 **Reading the output.**
 
 - Orders carrying none of the app's items — donations, merchandise — are out of

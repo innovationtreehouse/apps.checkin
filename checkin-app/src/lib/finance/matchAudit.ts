@@ -11,11 +11,13 @@ import { personNamesById } from "@/lib/person/archivedPeople";
  * Bidirectional Shopify ↔ activation match audit — the completeness check the
  * daily reconciler deliberately is not.
  *
- * The reconciler (reconcile.ts) is a cursor-driven recovery loop: it acts on
- * orders it can attribute and silently passes over the rest, and its reversal
- * pass only inspects activations that already carry an order id. That leaves
- * four populations nobody ever lists:
+ * The reconciler (reconcile/) is a cursor-driven recovery loop: it raises each paid
+ * program order nobody claimed once, as its cursor passes, but passes over a
+ * membership order it cannot attribute, and its reversal pass only inspects
+ * activations that already carry an order id. That leaves four populations
+ * nothing else lists in full:
  *   - paid membership/program orders claimed by nothing (money in, no access),
+ *     including program orders the cursor had already passed,
  *   - activations whose order id isn't in the mirror (recorded, unverifiable),
  *   - activations with NO payment basis at all (access, no money) — the
  *     ACTIVE_WITHOUT_PAYMENT case, which only this audit computes,
