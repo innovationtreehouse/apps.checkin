@@ -1,5 +1,5 @@
 import { resetTokenCache } from '../shopify/client';
-import { addPlaceNotice, createShopifySingleVariantProgram, createClaimantProduct, PLACE_NOTICE } from '../shopify/products';
+import { ensurePlaceNotice, createShopifySingleVariantProgram, createClaimantProduct } from '../shopify/products';
 import { syncProgramPrice, setProgramProductOffSale } from '../shopify/stock';
 import { mintMemberDiscountCode } from '../shopify/discounts';
 import { emailListDecision } from '../emailOutbox';
@@ -14,9 +14,17 @@ jest.mock('../prisma', () => ({
     __esModule: true,
     default: {
         boardSettings: {
-            findUnique: jest.fn().mockResolvedValue({ sysadminEmailAddress: 'admin@test.com' })
+            findUnique: async () => ({ sysadminEmailAddress: 'admin@test.com', donorLetterOrgName: mockNames.saved })
         }
     }
+}));
+/** The organization's name on Settings → Email, and in the org registry. */
+const mockNames: { saved: string | null; registered: string | null } = { saved: 'Example Makerspace', registered: null };
+jest.mock('../components/host', () => ({
+    getOrg: async () => {
+        if (!mockNames.registered) throw new Error('Org registry is empty');
+        return { id: 'org-1', name: mockNames.registered };
+    },
 }));
 
 jest.mock('../logger', () => ({
@@ -32,11 +40,11 @@ function mockTokenResponse(fetchMock: jest.Mock) {
     });
 }
 
-type StoreItem = { id: string; description: string; descriptionHtml: string };
+type StoreItem = { id: string; descriptionHtml: string };
+const noticeFor = (whose: string) => `<p>Claim a place in ${whose} app before you pay. Buying this item does not reserve or guarantee a place in the program. If a place was not claimed in the app first, your payment is subject to refund.</p>`;
 /** Shopify's answer to the description read. */
 const descriptions = (...nodes: (StoreItem | null)[]) => ({ ok: true, json: async () => ({ data: { nodes } }) });
-const item = (id: number, description = '', descriptionHtml = description && `<p>${description}</p>`): StoreItem =>
-    ({ id: `gid://shopify/Product/${id}`, description, descriptionHtml });
+const item = (id: number, descriptionHtml = ''): StoreItem => ({ id: `gid://shopify/Product/${id}`, descriptionHtml });
 const described = () => ({ ok: true, json: async () => ({ data: { productUpdate: { product: { id: 'x' }, userErrors: [] } } }) });
 const variablesOf = (fetchMock: jest.Mock, call: number) => JSON.parse((fetchMock.mock.calls[call][1] as RequestInit).body as string).variables;
 
@@ -311,7 +319,7 @@ describe('createShopifySingleVariantProgram', () => {
 
             expect(result).toEqual({ shopifyProductId: '701', shopifyVariantId: '801' });
             expect(fetchMock).toHaveBeenCalledTimes(4);
-            expect(variablesOf(fetchMock, 3)).toEqual({ product: { id: 'gid://shopify/Product/701', descriptionHtml: `<p>${PLACE_NOTICE}</p>` } });
+            expect(variablesOf(fetchMock, 3)).toEqual({ product: { id: 'gid://shopify/Product/701', descriptionHtml: `${noticeFor('the Example Makerspace')}` } });
             const lookupUrl = String(fetchMock.mock.calls[1][0]);
             expect(lookupUrl).toContain('/products.json?handle=checkin-program-7-robotics');
             expect((fetchMock.mock.calls[1][1] as RequestInit).method).toBe('GET');
@@ -323,7 +331,7 @@ describe('createShopifySingleVariantProgram', () => {
             fetchMock.mockResolvedValueOnce({ ok: false, status: 500, text: async () => 'boom' });
 
             expect(await createShopifySingleVariantProgram('Robotics', 3500, 10, handle)).toEqual({ shopifyProductId: '701', shopifyVariantId: '801' });
-            expect(logIntegrationError).toHaveBeenCalledWith('shopify', expect.any(Error), expect.objectContaining({ operation: 'addPlaceNotice' }));
+            expect(logIntegrationError).toHaveBeenCalledWith('shopify', expect.any(Error), expect.objectContaining({ operation: 'ensurePlaceNotice' }));
         });
 
         it('creates the product under the handle when none carries it yet', async () => {
@@ -544,7 +552,7 @@ describe('createClaimantProduct', () => {
 
             expect(result).toEqual({ claimantShopifyProductId: '720', claimantShopifyVariantId: '820' });
             expect(fetchMock).toHaveBeenCalledTimes(5);
-            expect(variablesOf(fetchMock, 4)).toEqual({ product: { id: 'gid://shopify/Product/720', descriptionHtml: `<p>${PLACE_NOTICE}</p>` } });
+            expect(variablesOf(fetchMock, 4)).toEqual({ product: { id: 'gid://shopify/Product/720', descriptionHtml: `${noticeFor('the Example Makerspace')}` } });
             expect(String(fetchMock.mock.calls[1][0])).toContain(`/products.json?handle=${handle}`);
             expect(String(fetchMock.mock.calls[2][0])).toContain('/graphql.json');
             const gql = JSON.parse((fetchMock.mock.calls[2][1] as RequestInit).body as string);
@@ -576,7 +584,7 @@ describe('createClaimantProduct', () => {
     });
 });
 
-describe('addPlaceNotice', () => {
+describe('ensurePlaceNotice', () => {
     let originalEnv: NodeJS.ProcessEnv;
     let fetchMock: jest.Mock;
 
@@ -589,43 +597,66 @@ describe('addPlaceNotice', () => {
         global.fetch = fetchMock;
         jest.clearAllMocks();
         resetTokenCache();
+        Object.assign(mockNames, { saved: 'Example Makerspace', registered: null });
         jest.spyOn(console, 'error').mockImplementation(() => {});
     });
 
     afterEach(() => {
         process.env = originalEnv;
+        Object.assign(mockNames, { saved: 'Example Makerspace', registered: null });
         jest.restoreAllMocks();
     });
 
     it('reads the items in one batch and puts the notice above what staff wrote', async () => {
         mockTokenResponse(fetchMock);
-        fetchMock.mockResolvedValueOnce(descriptions(item(1), item(2, 'Bring a laptop.')));
+        fetchMock.mockResolvedValueOnce(descriptions(item(1), item(2, '<p>Bring a laptop.</p>')));
         fetchMock.mockResolvedValueOnce(described());
         fetchMock.mockResolvedValueOnce(described());
 
-        expect(await addPlaceNotice(['1', '2'])).toBe(2);
+        expect(await ensurePlaceNotice(['1', '2'])).toBe(2);
 
         expect(variablesOf(fetchMock, 1)).toEqual({ ids: ['gid://shopify/Product/1', 'gid://shopify/Product/2'] });
-        expect(variablesOf(fetchMock, 2)).toEqual({ product: { id: 'gid://shopify/Product/1', descriptionHtml: `<p>${PLACE_NOTICE}</p>` } });
-        expect(variablesOf(fetchMock, 3)).toEqual({ product: { id: 'gid://shopify/Product/2', descriptionHtml: `<p>${PLACE_NOTICE}</p>\n<p>Bring a laptop.</p>` } });
+        expect(variablesOf(fetchMock, 2)).toEqual({ product: { id: 'gid://shopify/Product/1', descriptionHtml: `${noticeFor('the Example Makerspace')}` } });
+        expect(variablesOf(fetchMock, 3)).toEqual({ product: { id: 'gid://shopify/Product/2', descriptionHtml: `${noticeFor('the Example Makerspace')}\n<p>Bring a laptop.</p>` } });
     });
 
-    it('writes nothing when the notice is there, even re-spaced or below other text', async () => {
+    it('writes nothing when every item already carries the notice', async () => {
         mockTokenResponse(fetchMock);
-        fetchMock.mockResolvedValueOnce(descriptions(
-            item(1, PLACE_NOTICE),
-            item(2, `Bring a laptop.${PLACE_NOTICE.replace('. Buying', '.Buying').replace('a place', 'a\u00a0place')}`),
-        ));
+        fetchMock.mockResolvedValueOnce(descriptions(item(1, noticeFor('the Example Makerspace'))));
 
-        expect(await addPlaceNotice(['1', '2'])).toBe(0);
+        expect(await ensurePlaceNotice(['1'])).toBe(0);
         expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('after the setting changes, replaces the name in the notice and keeps the other text', async () => {
+        mockNames.saved = 'New Example Makerspace';
+        mockTokenResponse(fetchMock);
+        fetchMock.mockResolvedValueOnce(descriptions(item(1, `${noticeFor('the Example Makerspace')}\n<p>Bring a laptop.</p>`)));
+        fetchMock.mockResolvedValueOnce(described());
+
+        expect(await ensurePlaceNotice(['1'])).toBe(1);
+        expect(variablesOf(fetchMock, 2).product.descriptionHtml).toBe(`${noticeFor('the New Example Makerspace')}\n<p>Bring a laptop.</p>`);
+    });
+
+    it.each([
+        ['the registered name while the setting is blank', 'Registered Makerspace', 'the Registered Makerspace'],
+        ['"our app" when no name can be found', null, 'our'],
+    ])('names %s', async (_what, registered, whose) => {
+        mockNames.saved = null;
+        mockNames.registered = registered;
+        mockTokenResponse(fetchMock);
+        fetchMock.mockResolvedValueOnce(descriptions(item(1)));
+        fetchMock.mockResolvedValueOnce(described());
+
+        expect(await ensurePlaceNotice(['1'])).toBe(1);
+        expect(variablesOf(fetchMock, 2).product.descriptionHtml).toBe(noticeFor(whose));
     });
 
     it('skips an item Shopify no longer has, without an alert', async () => {
         mockTokenResponse(fetchMock);
         fetchMock.mockResolvedValueOnce(descriptions(null));
 
-        expect(await addPlaceNotice(['1'])).toBe(0);
+        expect(await ensurePlaceNotice(['1'])).toBe(0);
         expect(alerts()).toEqual([]);
     });
 
@@ -637,7 +668,7 @@ describe('addPlaceNotice', () => {
         fetchMock.mockResolvedValueOnce({ ok: false, status: 500, text: async () => 'second refusal' });
         fetchMock.mockResolvedValueOnce(described());
 
-        expect(await addPlaceNotice(['1', '2', '3'])).toBe(1);
+        expect(await ensurePlaceNotice(['1', '2', '3'])).toBe(1);
         expect(alerts()).toEqual([expect.stringMatching(/product 1: .*first refusal.*product 2: .*second refusal/)]);
     });
 
@@ -645,15 +676,15 @@ describe('addPlaceNotice', () => {
         mockTokenResponse(fetchMock);
         fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ errors: [{ message: 'Throttled' }] }) });
 
-        expect(await addPlaceNotice(['1'])).toBe(0);
+        expect(await ensurePlaceNotice(['1'])).toBe(0);
         expect(fetchMock).toHaveBeenCalledTimes(2);
         expect(alerts()).toEqual([expect.stringContaining('Throttled')]);
     });
 
     it('calls nothing on local, or for ids Shopify never issued', async () => {
-        expect(await addPlaceNotice(['dev-mock-product-robotics'])).toBe(0);
+        expect(await ensurePlaceNotice(['dev-mock-product-robotics'])).toBe(0);
         process.env.CHECKIN_ENV = 'local';
-        expect(await addPlaceNotice(['1'])).toBe(0);
+        expect(await ensurePlaceNotice(['1'])).toBe(0);
         expect(fetchMock).not.toHaveBeenCalled();
     });
 });

@@ -6,7 +6,7 @@
  */
 import crypto from 'crypto';
 import { resetTokenCache } from '../shopify/client';
-import { addPlaceNotice, createShopifySingleVariantProgram, createClaimantProduct, programProductHandle } from '../shopify/products';
+import { ensurePlaceNotice, createShopifySingleVariantProgram, createClaimantProduct, programProductHandle } from '../shopify/products';
 import { syncProgramPrice, setProgramProductOffSale } from '../shopify/stock';
 import { mintMemberDiscountCode } from '../shopify/discounts';
 import { LEAK, outboundLeak } from '@/test-helpers/outboundLeak';
@@ -14,7 +14,7 @@ import { LEAK, outboundLeak } from '@/test-helpers/outboundLeak';
 jest.mock('@/security/outbound', () =>
     jest.requireActual<typeof import('@/test-helpers/outboundLeak')>('@/test-helpers/outboundLeak').leakingOutboundModule());
 jest.mock('../email', () => ({ sendEmail: jest.fn().mockResolvedValue(true) }));
-jest.mock('../prisma', () => ({ __esModule: true, default: { person: { findMany: jest.fn().mockResolvedValue([]) } } }));
+jest.mock('../prisma', () => ({ __esModule: true, default: { person: { findMany: jest.fn().mockResolvedValue([]) }, boardSettings: { findUnique: async () => ({ donorLetterOrgName: 'Example Makerspace' }) } } }));
 jest.mock('../logger', () => ({ logIntegrationError: jest.fn().mockResolvedValue(undefined) }));
 
 const PROGRAM = {
@@ -40,7 +40,7 @@ function fakeShopify(): void {
         if (init.method === 'GET') return { ok: true, status: 200, json: async () => ({ products: [] }) };
         const body = String(init.body);
         if (body.includes('ProgramItemDescriptions')) {
-            return { ok: true, status: 200, json: async () => ({ data: { nodes: [{ id: 'gid://shopify/Product/4242', description: 'Bring a laptop.', descriptionHtml: '<p>Bring a laptop.</p>' }] } }) };
+            return { ok: true, status: 200, json: async () => ({ data: { nodes: [{ id: 'gid://shopify/Product/4242', descriptionHtml: '<p>Bring a laptop.</p>' }] } }) };
         }
         writes.push([url, String(init.method), body.replace(/^\{"query":"(?:[^"\\]|\\.)*"/, '{"query":"…"')]);
         if (body.includes('UnlistClaimantProduct')) {
@@ -63,7 +63,7 @@ async function writeAll(): Promise<void> {
     await syncProgramPrice(PROGRAM, 12500);
     await setProgramProductOffSale(PROGRAM);
     await mintMemberDiscountCode(PROGRAM, 9, 1000);
-    await addPlaceNotice([PROGRAM.shopifyProductId]);
+    await ensurePlaceNotice([PROGRAM.shopifyProductId]);
 }
 
 let originalEnv: NodeJS.ProcessEnv;
@@ -97,7 +97,7 @@ describe('Shopify write request bodies', () => {
         await createShopifySingleVariantProgram(PROGRAM.name, PROGRAM.nonOrgMemberPriceCents, PROGRAM.maxParticipants, programProductHandle(PROGRAM, 'public'));
         expect(writes).toEqual([[
             `${API}/products.json`, 'POST',
-            '{"product":{"title":"Robotics Program Enrollment","body_html":"<p>Claim a place in the Treehouse app before you pay. Buying this item does not reserve or guarantee a place in the program. If a place was not claimed in the app first, your payment is subject to refund.</p>","handle":"checkin-program-7-robotics","status":"active","product_type":"Educational Services","variants":[{"price":"35.00","requires_shipping":false,"inventory_management":"shopify","inventory_policy":"deny"}]}}',
+            '{"product":{"title":"Robotics Program Enrollment","body_html":"<p>Claim a place in the Example Makerspace app before you pay. Buying this item does not reserve or guarantee a place in the program. If a place was not claimed in the app first, your payment is subject to refund.</p>","handle":"checkin-program-7-robotics","status":"active","product_type":"Educational Services","variants":[{"price":"35.00","requires_shipping":false,"inventory_management":"shopify","inventory_policy":"deny"}]}}',
         ]]);
     });
 
@@ -105,7 +105,7 @@ describe('Shopify write request bodies', () => {
         await createShopifySingleVariantProgram(PROGRAM.name, PROGRAM.nonOrgMemberPriceCents);
         expect(writes).toEqual([[
             `${API}/products.json`, 'POST',
-            '{"product":{"title":"Robotics Program Enrollment","body_html":"<p>Claim a place in the Treehouse app before you pay. Buying this item does not reserve or guarantee a place in the program. If a place was not claimed in the app first, your payment is subject to refund.</p>","status":"active","product_type":"Educational Services","variants":[{"price":"35.00","requires_shipping":false,"inventory_management":null,"inventory_policy":"continue"}]}}',
+            '{"product":{"title":"Robotics Program Enrollment","body_html":"<p>Claim a place in the Example Makerspace app before you pay. Buying this item does not reserve or guarantee a place in the program. If a place was not claimed in the app first, your payment is subject to refund.</p>","status":"active","product_type":"Educational Services","variants":[{"price":"35.00","requires_shipping":false,"inventory_management":null,"inventory_policy":"continue"}]}}',
         ]]);
     });
 
@@ -114,7 +114,7 @@ describe('Shopify write request bodies', () => {
         expect(writes).toEqual([
             [
                 `${API}/products.json`, 'POST',
-                '{"product":{"title":"Robotics Program Enrollment (reserved seat)","body_html":"<p>Claim a place in the Treehouse app before you pay. Buying this item does not reserve or guarantee a place in the program. If a place was not claimed in the app first, your payment is subject to refund.</p>","handle":"checkin-program-7-robotics-reserved-seat","status":"draft","published":true,"product_type":"Educational Services","variants":[{"price":"35.00","requires_shipping":false,"inventory_management":null,"inventory_policy":"continue"}]}}',
+                '{"product":{"title":"Robotics Program Enrollment (reserved seat)","body_html":"<p>Claim a place in the Example Makerspace app before you pay. Buying this item does not reserve or guarantee a place in the program. If a place was not claimed in the app first, your payment is subject to refund.</p>","handle":"checkin-program-7-robotics-reserved-seat","status":"draft","published":true,"product_type":"Educational Services","variants":[{"price":"35.00","requires_shipping":false,"inventory_management":null,"inventory_policy":"continue"}]}}',
             ],
             [`${API}/graphql.json`, 'POST', '{"query":"…","variables":{"product":{"id":"gid://shopify/Product/710","status":"UNLISTED"}}}'],
         ]);
@@ -133,11 +133,11 @@ describe('Shopify write request bodies', () => {
         expect(writes).toEqual([[`${API}/products/4242.json`, 'PUT', '{"product":{"id":4242,"status":"draft"}}']]);
     });
 
-    it('addPlaceNotice: the description alone, with the staff text kept', async () => {
-        await addPlaceNotice([PROGRAM.shopifyProductId]);
+    it('ensurePlaceNotice: the description alone, with the staff text kept', async () => {
+        await ensurePlaceNotice([PROGRAM.shopifyProductId]);
         expect(writes).toEqual([[
             `${API}/graphql.json`, 'POST',
-            '{"query":"…","variables":{"product":{"id":"gid://shopify/Product/4242","descriptionHtml":"<p>Claim a place in the Treehouse app before you pay. Buying this item does not reserve or guarantee a place in the program. If a place was not claimed in the app first, your payment is subject to refund.</p>\\n<p>Bring a laptop.</p>"}}}',
+            '{"query":"…","variables":{"product":{"id":"gid://shopify/Product/4242","descriptionHtml":"<p>Claim a place in the Example Makerspace app before you pay. Buying this item does not reserve or guarantee a place in the program. If a place was not claimed in the app first, your payment is subject to refund.</p>\\n<p>Bring a laptop.</p>"}}}',
         ]]);
     });
 

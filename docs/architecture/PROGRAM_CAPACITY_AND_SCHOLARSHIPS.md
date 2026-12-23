@@ -170,9 +170,10 @@ program again and running Sync to Shopify finds the same products, sends the new
 leaves the public one hidden until someone re-lists it by hand.
 
 Both products' store descriptions carry a notice that buying the item does not reserve a
-place (`PLACE_NOTICE`, `lib/shopify/products.ts`). New products are created with it. The
-daily sale sweep adds it above the existing text on any paid, unfinished program's product
-that lacks it.
+place (`lib/shopify/placeNotice.ts`). It names the organization as set on Settings → Email,
+or as registered while that is blank. New products are created with it. The daily sale sweep
+adds it above the existing text on any paid, unfinished program's product that lacks it, and
+replaces the name in it after the setting changes.
 
 ### Legacy two-variant shape (removed)
 

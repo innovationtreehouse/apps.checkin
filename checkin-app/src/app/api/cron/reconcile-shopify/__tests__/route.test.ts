@@ -32,7 +32,7 @@ jest.mock('@/lib/components/host', () => ({ getOrg: jest.fn().mockResolvedValue(
 
 const SECRET = 'cron-secret-under-test';
 const RECONCILED = { configured: true, ordersScanned: 2, reversalsRaised: 0, failed: 0 };
-const SALE_SWEEP = { salesEnded: 0, productsHidden: 0, unpaidNotified: 0, noticesAdded: 0 };
+const SALE_SWEEP = { salesEnded: 0, productsHidden: 0, unpaidNotified: 0, noticesWritten: 0 };
 const INCOME = { status: 'unbound' as const };
 const PROGRAM_STOCK = { checked: 0, settled: 0 };
 const INVENTORY_EVENTS = { processed: 1, duplicate: 0, failed: 0, skipped: 0, reconciled: 0, reconcileFailed: 0, unprocessed: 0, unreadable: false };

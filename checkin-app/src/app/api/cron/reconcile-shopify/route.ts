@@ -67,8 +67,8 @@ function rowsFailed(outcome: object): number {
  * does nothing and the response carries `leaseHeld: true`.
  *
  * Also runs the program-sale sweep (lib/programs/saleSweep.ts): ends sales whose
- * off-sale date has arrived, emails the board unpaid claims a week later, and adds the
- * place notice to program store items that lack it.
+ * off-sale date has arrived, emails the board unpaid claims a week later, and keeps the
+ * place notice on program store items.
  *
  * Then matches paid payouts to QuickBooks deposits (the income library) on the
  * same fresh mirror. That step is isolated: its failure never fails checkin's

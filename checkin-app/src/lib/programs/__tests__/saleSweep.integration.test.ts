@@ -6,7 +6,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { runSaleSweep } from '@/lib/programs/saleSweep';
 import { deleteAndReleaseHold } from '@/lib/program/capacity';
 import { reportShopifyFailure } from '@/lib/shopify/client';
-import { addPlaceNotice } from '@/lib/shopify/products';
+import { ensurePlaceNotice } from '@/lib/shopify/products';
 import { setProgramProductOffSale, adjustProgramInventory } from '@/lib/shopify/stock';
 import { deliverOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
@@ -18,7 +18,7 @@ jest.mock('@/lib/shopify/stock', () => ({
     adjustProgramInventory: jest.fn().mockResolvedValue(true),
     changeProgramStockWith: jest.fn((...a: unknown[]) => jest.requireActual('@/test-helpers/stockWith').forwardStockWith(...a)),
 }));
-jest.mock('@/lib/shopify/products', () => ({ addPlaceNotice: jest.fn().mockResolvedValue(0) }));
+jest.mock('@/lib/shopify/products', () => ({ ensurePlaceNotice: jest.fn().mockResolvedValue(0) }));
 jest.mock('@/lib/shopify/client', () => ({
     reportShopifyFailure: jest.fn().mockResolvedValue(undefined),
 }));
@@ -128,11 +128,11 @@ describe('program sale sweep', () => {
         await mkProgram('noticefree', { claimantShopifyProductId: 'claim-noticefree' });
         await prisma.program.updateMany({ where: { id: { in: [paid.id, finished.id] } }, data: { nonOrgMemberPriceCents: 5000 } });
         await prisma.program.update({ where: { id: memberPriced.id }, data: { orgMemberPriceCents: 4000 } });
-        jest.mocked(addPlaceNotice).mockResolvedValueOnce(3);
+        jest.mocked(ensurePlaceNotice).mockResolvedValueOnce(3);
 
-        expect(await runSaleSweep(NOW)).toMatchObject({ noticesAdded: 3 });
+        expect(await runSaleSweep(NOW)).toMatchObject({ noticesWritten: 3 });
 
-        const asked = jest.mocked(addPlaceNotice).mock.calls[0][0].filter((id) => id.includes('notice'));
+        const asked = jest.mocked(ensurePlaceNotice).mock.calls[0][0].filter((id) => id.includes('notice'));
         expect(asked.sort()).toEqual(['claim-noticepaid', 'prod-noticemember', 'prod-noticepaid']);
     });
 
