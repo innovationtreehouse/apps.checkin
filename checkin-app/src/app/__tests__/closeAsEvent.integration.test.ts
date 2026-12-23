@@ -14,6 +14,9 @@ import { correctCloseTime, executePendingCloses } from '@/lib/attendance/close';
 import { getFullAttendance, invalidateAttendanceCache } from '@/lib/getFullAttendance';
 import type { Person, Visit } from '@/generated/prisma/client';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { roleRows } from '@/lib/dev/fixtureRoles';
+import { SUPERVISION_CONFIRM_DEADFRONT_MS } from '@/lib/attendance/scan';
+import { SCAN_PROTOCOL_VERSION } from '@/lib/scanProtocol';
 
 jest.mock('@/lib/auth', () => ({ authenticateRequest: jest.fn() }));
 jest.mock('@/lib/notifications', () => ({
@@ -38,6 +41,8 @@ describe('close as one recorded event (real DB)', () => {
     let k: Person;
     let k2: Person;
     let m: Person;
+    let board: Person;
+    let youth: Person;
     let people: Person[];
     let closeIdFloor: number;
 
@@ -48,7 +53,18 @@ describe('close as one recorded event (real DB)', () => {
         k = await mk('Key', true);
         k2 = await mk('Key2', true);
         m = await mk('Member', false);
-        people = [k, k2, m];
+        board = await fixtureClient.person.create({
+            data: {
+                name: 'Board', email: `board-${TAG}@example.com`, isDeclaredAdult: true, isKeyholder: false,
+                isBoardMember: true, roles: roleRows({ isBoardMember: true }),
+                isHouseholdLead: true, household: { create: { name: 'Test HH' } },
+            },
+        });
+        // In the Board member's household, so the Board member leaving takes away the youth's only cover.
+        youth = await fixtureClient.person.create({
+            data: { name: 'Youth', email: `youth-${TAG}@example.com`, dateOfBirth: at(12 * 365 * 24 * HOUR), householdId: board.householdId },
+        });
+        people = [k, k2, m, board, youth];
     });
 
     // The sweep is facility-wide: start every test from an empty building.
@@ -67,6 +83,7 @@ describe('close as one recorded event (real DB)', () => {
         const ids = people.map(p => p.id);
         const closes = { id: { gt: closeIdFloor } };
         await prisma.auditLog.deleteMany({ where: { tableName: 'FacilityClose', affectedEntityId: { gt: closeIdFloor } } });
+        await prisma.auditLog.deleteMany({ where: { actorId: { in: ids } } });
         await prisma.visit.updateMany({ where: { facilityClose: closes }, data: { facilityCloseId: null } });
         await prisma.facilityClose.deleteMany({ where: closes });
         await prisma.presenceEvent.deleteMany({ where: { personId: { in: ids } } });
@@ -256,6 +273,34 @@ describe('close as one recorded event (real DB)', () => {
 
         expect((await reload(kv)).departedVia).toBe('SCANNER');
         expect((await reload(mv)).departedAt).toBeNull();
+        expect(await closesSince()).toHaveLength(0);
+    });
+
+    it.each([
+        ['an ordinary badge', { protocolVersion: SCAN_PROTOCOL_VERSION }],
+        ['a badge from an older kiosk, where the server decides the close', {}],
+        ['a badge sent with a close request', { protocolVersion: SCAN_PROTOCOL_VERSION, close: 'confirmed' }],
+    ])('a Board member who is not a keyholder leaves one youth behind: the second badge checks out only the Board member and does not close the building (%s)', async (_, extra) => {
+        const boardVisit = await open(board, at(HOUR));
+        const youthVisit = await open(youth, at(HOUR));
+        const badgeOut = () => scan({ participantId: board.id, intent: 'OUT', ...extra });
+
+        const first = await badgeOut();
+        expect(first.status).toBe(400);
+        expect(await first.json()).toMatchObject({ type: 'warning' });
+        expect((await reload(boardVisit)).departedAt).toBeNull();
+        expect((await reload(youthVisit)).departedAt).toBeNull();
+        expect(await closesSince()).toHaveLength(0);
+
+        // Age the warning past the double-read floor, so the next badge confirms it.
+        await prisma.visit.update({
+            where: { id: boardVisit.id },
+            data: { supervisionWarnedAt: at(SUPERVISION_CONFIRM_DEADFRONT_MS + 1000) },
+        });
+        expect(await (await badgeOut()).json()).toMatchObject({ type: 'checkout', facilityClosed: false });
+
+        expect(await reload(boardVisit)).toMatchObject({ departedAt: expect.any(Date), departedVia: 'SCANNER' });
+        expect((await reload(youthVisit)).departedAt).toBeNull();
         expect(await closesSince()).toHaveLength(0);
     });
 
