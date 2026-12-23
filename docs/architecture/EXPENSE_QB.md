@@ -85,28 +85,7 @@ A `qb_complete` expense has usually reached the outbox, which doesn't mean it ha
 QuickBooks. `qbMatchState` tracks that. An expense flagged `backfill` was already
 booked by hand, so it lands on `qb_skipped` with no outbox row. An expense that finance
 matches or skips from `qb_error` goes to `qb_complete` with no outbox row either, so
-nothing posts it later. Finance's skip while the Board's decision is awaited does the
-same from any open stage.
-
-### Waiting for the Board's decision
-
-`needsBoardApproval` in `packages/expense/src/lib/signoff.ts` is the one rule for which
-expenses wait until the Board's decision is recorded. The posting hold, the sign-off
-panel, the form that records the decision and the finance queue all call it, so they
-can't disagree. An expense waits when any of these is true and no decision is recorded:
-
-- The receipt total is at or over `boardReviewTotalCents`.
-- It is a reimbursement on a signed note, and the total is at or over
-  `noteInLieuLimitCents` or any line is in an org-level bucket.
-- It is a card charge on a signed note, and any line needs the Board seat.
-
-`noteInLieuLimitCents` is $50 by default. Finance may lower it, or raise it back as far
-as $50; only the Board sets it higher.
-
-On a note, the form records the Board's decision in words, with its date and whether it
-was made by email or at a meeting. Finance and the Board also see the note's reason and,
-from `services/earlierNotes.ts`, how many other notes the same purchaser had approved in
-the last 12 months. A bucket approver sees neither.
+nothing posts it later.
 
 ---
 
@@ -122,11 +101,6 @@ spread: each posts as one more line, to the `EXPENSE_TIP` or `EXPENSE_FEES` acco
 under the Class of the expense's largest line. An expense with one waits on finance
 (`NEEDS_FINANCE`) while its role has no account; the account posted is kept as
 `qbTipAccountId` or `qbFeeAccountId` for the drift check.
-
-The memo is the store's name. An expense booked on a signed note
-(`noteInLieuOfReceipt`) reads `<store> (note in lieu of receipt)`. The note's reason
-(`noteInLieuReason`) is `personal`, so the gateway below strips it and it is never
-sent. An entry finance booked by hand and the app matched keeps its own memo.
 
 The poster passes the rows through the outbound gateway (surface
 `quickbooks.create`) first, so `composeWrite` sees only the tiers that surface
@@ -331,7 +305,7 @@ expense's state.
 | Pick a candidate | `matchExpenseToQb` | `MATCHED`; needs every sign-off |
 | Book it | `bookExpenseToQb` | One post with creating allowed; still matches first and stops at the closing date |
 | Retry | `retryQbPost` | Re-resolves accounts from the current mappings and the live catalog, posts once |
-| Skip, as booked by hand or not to be booked, with a reason | `skipExpenseQb` | `SKIPPED` for good; refused to a conflicted person. Also open while the expense waits for the Board's decision, but only as not to be booked |
+| Skip, as booked by hand or not to be booked, with a reason | `skipExpenseQb` | `SKIPPED` for good; refused to a conflicted person |
 | Exclude an entry, with a reason | `excludeQbTxn` | That id is never a candidate again for that entity type |
 | Link or create a Vendor | `reimburseeVendorService` | The reimbursee's Vendor is set; a same-name Vendor must be confirmed by picking it. Any finance holder may link, a conflicted one included |
 | Set an account on a held line | `setHeldLineAccount` | Clears the hold on resubmit |
@@ -346,9 +320,7 @@ confirmation and the refusal it answered. The confirmation overrides nothing els
 
 A match or skip of an expense in `qb_error` also moves it to `qb_complete` and resolves
 its open account holds, in the same transaction. It then owes the reimbursement email,
-except when finance skips it as not to be booked. A skip while the expense waits for the
-Board's decision closes it the same way; the wait is checked again under the expense lock,
-so a decision recorded first refuses the skip.
+except when finance skips it as not to be booked.
 
 Three questions have nothing else to record their answer, so they are flags closed
 with a required note: `QB_DUPLICATE_TO_VOID`, `QB_DRIFT` and `QB_POST_HELD`.

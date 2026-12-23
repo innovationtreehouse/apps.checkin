@@ -2,7 +2,7 @@ import { ExpenseHoldStatus, LineItemOwnerApprovalStatus } from "../generated/pri
 import type { Expense } from "../generated/prisma/client";
 import type { Db, Tx } from "../db";
 import { getExpenseRuntime } from "../runtime";
-import { CLOSED_STATES, isEveryday, lineKind, reimburseeUnknown, withinEverydayLimits, missingSeats, needsBoardApproval, needsBoardSeat, type FilledSeat, type Seat, type SignoffFacts, type StepSigner } from "./signoff";
+import { isEveryday, lineKind, reimburseeUnknown, withinEverydayLimits, missingSeats, needsBoardApproval, needsBoardSeat, type FilledSeat, type Seat, type SignoffFacts, type StepSigner } from "./signoff";
 import type { ExpenseSettings } from "../contract";
 import { readExpenseSettings } from "../services/settingsService";
 import { writeAudit } from "./audit";
@@ -19,7 +19,6 @@ type SignoffExpense = Pick<
   | "reimburseePersonId"
   | "needsReimbursement"
   | "receiptTotalCents"
-  | "noteInLieuOfReceipt"
   | "boardAuthorization"
   | "everydayWithinLimits"
 >;
@@ -247,11 +246,12 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
     );
     const filled = new Map<number, FilledSeat[]>();
     for (const r of seatsOf.get(expense.id) ?? []) filled.set(r.lineItemId, [...(filled.get(r.lineItemId) ?? []), { seat: r.seat as Seat, signerUserId: r.signerUserId }]);
+    const { boardReviewTotalCents } = await settings();
     out.set(expense.id, {
       byLine,
       filled,
       approvals: approvalOf,
-      boardApprovalNeeded: needsBoardApproval(expense, [...byLine.values()], await settings()),
+      boardApprovalNeeded: needsBoardApproval(expense.receiptTotalCents, boardReviewTotalCents, expense.boardAuthorization),
     });
   }
   return out;
@@ -262,7 +262,7 @@ export async function signoffFactsForExpenses(db: Db, expenses: SignoffExpense[]
  * `readOnly` is for counts, which must not freeze the Everyday check.
  */
 export async function signoffFactsByLine(db: Db, expense: SignoffExpense, { readOnly = false } = {}): Promise<Map<number, SignoffFacts>> {
-  return (await signoffFactsForExpense(db, expense, { readOnly })).byLine;
+  return (await signoffFactsForExpenses(db, [expense], { readOnly })).get(expense.id)!.byLine;
 }
 
 export async function filledSeatsByLine(db: Db, expenseId: string): Promise<Map<number, FilledSeat[]>> {
@@ -275,15 +275,10 @@ export async function filledSeatsByLine(db: Db, expenseId: string): Promise<Map<
 
 export type LineHold = Seat | "BOARD_APPROVAL";
 
-/** One expense's sign-off state, read as signoffFactsForExpenses reads it. */
-export async function signoffFactsForExpense(db: Db, expense: SignoffExpense, opts: { readOnly?: boolean } = {}): Promise<ExpenseSignoffFacts> {
-  return (await signoffFactsForExpenses(db, [expense], opts)).get(expense.id)!;
-}
-
-/** Whether the open expense waits for the Board's approval to be recorded. */
-export async function waitsForBoardApproval(db: Db, expense: SignoffExpense & Pick<Expense, "stage" | "backfill">): Promise<boolean> {
-  if (expense.backfill || CLOSED_STATES.has(expense.stage)) return false;
-  return (await signoffFactsForExpense(db, expense, { readOnly: true })).boardApprovalNeeded;
+/** Whether the expense is held for the Board's approval, against the org's current Board-review total. */
+export async function boardApprovalNeeded(db: Db, expense: Pick<SignoffExpense, "orgId" | "receiptTotalCents" | "boardAuthorization">): Promise<boolean> {
+  const { boardReviewTotalCents } = await readExpenseSettings(db, expense.orgId);
+  return needsBoardApproval(expense.receiptTotalCents, boardReviewTotalCents, expense.boardAuthorization);
 }
 
 /** What still holds a line: its unfilled seats, then the Board's approval when the expense needs it. */
@@ -314,7 +309,6 @@ export const OUTBOX_HOLD_FIELDS = {
   needsReimbursement: true,
   backfill: true,
   receiptTotalCents: true,
-  noteInLieuOfReceipt: true,
   boardAuthorization: true,
   everydayWithinLimits: true,
 } as const;

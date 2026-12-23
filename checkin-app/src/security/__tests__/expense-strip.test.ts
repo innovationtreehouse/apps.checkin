@@ -186,44 +186,6 @@ describe('expense stripper', () => {
         });
     });
 
-    describe('a signed note in lieu of a receipt, on the detail read', () => {
-        const route = () => getRoute('GET /api/expense/expenses/[id]');
-        const view = (role: string) => route()?.orderedView.find(([r]) => r === role)?.[1] ?? [];
-        const earlier = { count: 3 };
-
-        it('returns the count of earlier notes', () => {
-            expect(route()?.returns).toContain('ExpenseEarlierNotes');
-        });
-
-        it.each(['isFinance', 'isBoardMember'])('shows the count to the %s view', (role) => {
-            expect(strip('ExpenseEarlierNotes', earlier, view(role))).toEqual(earlier);
-        });
-
-        it('strips the count from a bucket approver', () => {
-            expect(strip('ExpenseEarlierNotes', earlier, view('authenticated'))).toEqual({});
-        });
-
-        it('strips the reason and the signer from a bucket approver, who keeps the mark', () => {
-            const note = {
-                id: 'e-1',
-                vendorName: 'Acme',
-                noteInLieuOfReceipt: true,
-                noteInLieuReason: 'paid cash at a yard sale',
-                submitterId: 7,
-                reimburseePersonId: 7,
-                reimbursementFor: 'Pat Doe',
-            };
-            expect(strip('Expense', note, view('authenticated'))).toEqual({ id: 'e-1', vendorName: 'Acme', noteInLieuOfReceipt: true });
-            const signoff = { id: 1, seat: 'SUBMITTER', signerUserId: 7, signerUsername: 'Pat Doe', signerHousehold: 4 };
-            expect(strip('ExpenseLineSignoff', signoff, view('authenticated'))).toEqual({ id: 1, seat: 'SUBMITTER' });
-        });
-
-        it.each(['isFinance', 'isBoardMember'])('shows the reason to the %s view', (role) => {
-            const note = { id: 'e-1', noteInLieuOfReceipt: true, noteInLieuReason: 'paid cash at a yard sale' };
-            expect(strip('Expense', note, view(role))).toEqual(note);
-        });
-    });
-
     it('an internal-only view strips who signed, through the line relation too', () => {
         const signoff = { id: 1, expenseId: 'e-1', lineItemId: 3, seat: 'TREASURER', signerUserId: 9, signerUsername: 'jordan' };
         expect(strip('ExpenseLineSignoff', signoff, INTERNAL_ONLY)).toEqual({ id: 1, expenseId: 'e-1', lineItemId: 3, seat: 'TREASURER' });
@@ -293,7 +255,7 @@ describe('expense stripper', () => {
     });
 
     it('a public-only view sees nothing, settings included', () => {
-        const settings = { orgId: 'treehouse', boardReviewTotalCents: 200000, noteInLieuLimitCents: 5000 };
+        const settings = { orgId: 'treehouse', boardReviewTotalCents: 200000 };
         expect(strip('ExpenseOrgSettings', settings, ['public'])).toEqual({});
         expect(strip('ExpenseOrgSettings', settings, INTERNAL_ONLY)).toEqual(settings);
         expect(strip('Expense', expense(), ['public'])).toEqual({});

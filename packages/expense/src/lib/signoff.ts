@@ -117,33 +117,14 @@ export function needsBoardSeat(kind: LineKind, everyday: boolean, programBucket:
   return kind === "card_charge" && !everyday && !programBucket && !boardAuthorization?.trim();
 }
 
-export interface BoardApprovalExpense {
-  needsReimbursement: boolean;
-  receiptTotalCents: number;
-  noteInLieuOfReceipt: boolean;
-  boardAuthorization: string | null;
-}
-
-export interface BoardApprovalLimits {
-  boardReviewTotalCents: number;
-  noteInLieuLimitCents: number;
-}
-
 /**
- * Whether the expense is held until the Board's approval of it is recorded in words. No signature
- * takes its place, and a blank record counts as none. Three things need it:
- * - a purchase at or over the Board-review total ($2,000 by policy, Procurement Policy Art. III),
- *   of either kind, in a program bucket or not;
- * - a reimbursement on a signed note at or over the note limit ($50 by policy), or with a line in
- *   an org-level bucket (Financial Policy §IX.2);
- * - a card charge on a signed note with a line that takes the Board seat of needsBoardSeat (§XII.6).
+ * A purchase at or over the Board-review total ($2,000 by policy, Procurement Policy Art. III), of
+ * either kind, is held until the Board's approval of it is recorded in words: a Board
+ * authorization, or the approved program-budget line that covers it. Being in a program bucket is
+ * not enough, and no signature takes its place; a blank record counts as none.
  */
-export function needsBoardApproval(expense: BoardApprovalExpense, lines: Pick<SignoffFacts, "orgLevel" | "boardSeat">[], limits: BoardApprovalLimits): boolean {
-  if (expense.boardAuthorization?.trim()) return false;
-  if (expense.receiptTotalCents >= limits.boardReviewTotalCents) return true;
-  if (!expense.noteInLieuOfReceipt) return false;
-  if (lineKind(expense) === "card_charge") return lines.some((l) => l.boardSeat);
-  return expense.receiptTotalCents >= limits.noteInLieuLimitCents || lines.some((l) => l.orgLevel);
+export function needsBoardApproval(receiptTotalCents: number, boardReviewTotalCents: number, boardAuthorization: string | null): boolean {
+  return receiptTotalCents >= boardReviewTotalCents && !boardAuthorization?.trim();
 }
 
 /** People the Treasurer seat refuses whatever the seat's state: conflicted, the reimbursee's setter, the bucket owner's household. */

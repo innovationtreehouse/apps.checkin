@@ -2,7 +2,7 @@ import { isServiceError, ServiceError } from "@checkin/component-kit";
 import { SAME_NAME_CODE, sameNameMessage } from "@checkin/component-kit/sameName";
 import { DEFAULT_CURRENCY, DONOR_NAME_MAX, DonorEmailSchema, InKindDonorFieldsSchema, NO_DONOR_EMAIL_LABEL, type ReceiptState } from "@checkin/receipt-types";
 import { z } from "zod";
-import { db, type Db, type ReceiptUpdate, type Tx } from "../db";
+import { db, type ReceiptUpdate, type Tx } from "../db";
 import type { Prisma } from "../generated/prisma/client";
 import {
   OcrDataSchema,
@@ -29,7 +29,6 @@ import { listFilterWhere, type ReceiptListFilter } from "../lib/listFilter";
 import { oweOutcomeNotice, sendOutcomeNotices } from "./outcomeNotices";
 import { BODY_COPY_DISCARDED, checkDuplicate, financialReviewReasons, getOrgSettings, pushReceipt, runFullFlow, SUBMITTER_CORRECTION_FIELDS } from "../lib/receipt-flow";
 import { listWords, missingDetails } from "../lib/missingDetails";
-import { isNote, isPaymentType, noteText, type NotePaymentType } from "../lib/note";
 import { READING_APPLIED } from "../lib/submitterCorrections";
 import {
   AddLineItemSchema,
@@ -38,7 +37,6 @@ import {
   InKindInputSchema,
   LINE_COST_MESSAGE,
   MAX_CENTS,
-  ReimbursementInputSchema,
   RotationInputSchema,
   toCents,
   UploadInputSchema,
@@ -277,15 +275,14 @@ async function writeAccess(row: ReceiptRow, access: Access, actor: ReceiptPrinci
   return "finance";
 }
 
-/** What a reimbursement's submitter claimed or is paid: receipt fields, and the lines as a whole. */
-const CLAIM_FIELDS: ReadonlySet<string> = new Set(["receiptDate", "currency", "shippingCents", "taxCents", "tipCents", "feeCents", "discountCents", "receiptTotalCents", "lineItems"]);
+/** Receipt fields that hold what a reimbursement's submitter claimed or is paid. */
+const CLAIM_FIELDS: ReadonlySet<string> = new Set(["receiptDate", "currency", "shippingCents", "taxCents", "tipCents", "feeCents", "discountCents", "receiptTotalCents"]);
 
 /**
  * Clears the submitter's confirmation of a reimbursement when anyone but the person whose
  * confirmation it is changes what was claimed or is paid, so the pipeline sends it back to their
- * review. That person is the reimbursee, or the uploader while no reimbursee is known. A signed
- * note's signature covers all of it, so any change by anyone, its purchaser included, clears that.
- * Audited naming the fields.
+ * review. That person is the reimbursee, or the uploader while no reimbursee is known. Audited
+ * naming the fields.
  */
 async function voidConfirmation(
   tx: Tx,
@@ -293,63 +290,14 @@ async function voidConfirmation(
   actor: ReceiptPrincipal,
   fields: string[],
 ): Promise<void> {
-  const note = isNote(row);
-  const cleared = note ? fields : fields.filter((f) => CLAIM_FIELDS.has(f));
-  if (!row.reviewedAt || cleared.length === 0) return;
-  if (!note && (actor.id === (row.reimburseePersonId ?? row.uploadedByUserId) || !row.needsReimbursement)) return;
+  if (actor.id === (row.reimburseePersonId ?? row.uploadedByUserId) || !row.needsReimbursement || !row.reviewedAt || fields.length === 0) return;
   await tx.receiptDetail.update({ where: { id: row.id }, data: { reviewedAt: null, reviewedByUserId: null, reviewedOnBehalfReason: null } });
   await audit(tx, row.id, actor, {
     action: "submitter_confirmation_voided",
-    fieldChanged: cleared.join(","),
+    fieldChanged: fields.join(","),
     valueBefore: row.reviewedAt.toISOString(),
   });
 }
-
-/** How a note's purchase was paid: the organization's card on a card charge, else what the purchaser chose. */
-function notePayment(needsReimbursement: boolean, chosen: NotePaymentType | undefined): NotePaymentType {
-  if (needsReimbursement && (!chosen || chosen === "org_card")) throw new ServiceError(400, "Say how the purchase was paid: cash, check, the purchaser's own card, or other");
-  if (!needsReimbursement && chosen && chosen !== "org_card") throw new ServiceError(400, "A purchase that nobody is reimbursed for was paid with the organization's card");
-  return chosen ?? "org_card";
-}
-
-/** A note's own payment type, while it stays a reimbursement and names one a person chose. */
-function keptPayment(note: ReceiptRow, needsReimbursement: boolean): NotePaymentType | undefined {
-  return needsReimbursement && isPaymentType(note.notePaymentType) ? note.notePaymentType : undefined;
-}
-
-const NOTE_SIGNER_ONLY = "Only the person who made the purchase signs this note";
-const NOT_WAITING = "This receipt is not waiting for a confirmation";
-
-/** The text of a note `actor` signs, refused unless `signedText`, the note as they read it, is the note as it stands. */
-async function signedNoteText(client: Db | Tx, note: ReceiptRow, actor: ReceiptPrincipal, signedText: string | null): Promise<string> {
-  const lines = await client.receiptLineItem.findMany({ where: { receiptId: note.id }, orderBy: { lineNumber: "asc" } });
-  const text = noteText(note, lines, fullName(actor));
-  if (signedText !== text) throw new ServiceError(409, "This note is not as you read it. Open it again, then sign it");
-  return text;
-}
-
-/**
- * Records a confirmation from submitter review. On a note it is the purchaser's signature: the
- * person reimbursed, or the uploader on a card charge, and nobody for them. The text they signed is
- * checked under the edit lock, and the audit row keeps it.
- */
-async function confirmReview(
-  row: ReceiptRow,
-  actor: ReceiptPrincipal,
-  detail: ReceiptMove["detail"],
-  signedText: string | null,
-  auditValue: string | null = null,
-): Promise<void> {
-  if (!isNote(row)) return step(row, "confirmBySubmitter", { detail }, actor, "submitter_review_confirmed", auditValue);
-  await db.$transaction(async (tx) => {
-    const note = await lockForEdit(tx, row, IN_SUBMITTER_REVIEW, NOT_WAITING);
-    if (actor.id !== (note.needsReimbursement ? note.reimburseePersonId : note.uploadedByUserId)) throw new ServiceError(403, NOTE_SIGNER_ONLY);
-    const text = await signedNoteText(tx, note, actor, signedText);
-    await step(note, "confirmBySubmitter", { detail }, actor, "submitter_review_confirmed", text, tx);
-  });
-}
-
-const fullName = (p: ReceiptPrincipal): string => p.name ?? `${p.firstName} ${p.lastName}`;
 
 /** The host's refusal hook for a typed-in donor (it throws to refuse). "I am the donor" never reaches it: the person deciding the gift is the independent check. */
 export type DonorCheck = (donor: { lastName: string }) => Promise<void>;
@@ -825,8 +773,6 @@ async function confirmationView(row: ReceiptRow & { reimburseePersonId: number }
     feeCents: row.feeCents,
     discountCents: row.discountCents,
     receiptTotalCents: row.receiptTotalCents,
-    noteReason: row.noteReason,
-    notePaymentType: row.notePaymentType,
     onBehalf,
     changedFields,
     lineItems: lines.map((li) => ({
@@ -846,7 +792,7 @@ async function confirmationView(row: ReceiptRow & { reimburseePersonId: number }
  * How `actor` may confirm this reimbursement: as the person reimbursed, or as a Board member on
  * behalf of a reimbursee with no account, if no party to the receipt; else null.
  */
-async function confirmerRole(row: Parties & Pick<ReceiptRow, "noteReason">, actor: ReceiptPrincipal): Promise<"self" | "on_behalf" | null> {
+async function confirmerRole(row: Parties, actor: ReceiptPrincipal): Promise<"self" | "on_behalf" | null> {
   const reimburseePersonId = row.reimburseePersonId;
   if (reimburseePersonId == null) return null;
   if (reimburseePersonId === actor.id) return "self";
@@ -854,12 +800,12 @@ async function confirmerRole(row: Parties & Pick<ReceiptRow, "noteReason">, acto
 }
 
 /**
- * The rows `actor` may confirm as a Board member on behalf of a reimbursee with no account: no
- * signed note, none reimbursing the actor, and none the actor or their household is party to. A party naming nobody
+ * The rows `actor` may confirm as a Board member on behalf of a reimbursee with no account: none
+ * reimbursing the actor, and none the actor or their household is party to. A party naming nobody
  * live refuses the row. Three host reads, however many rows.
  */
-async function confirmableOnBehalf<R extends Parties & Pick<ReceiptRow, "noteReason"> & { reimburseePersonId: number }>(rows: R[], actor: ReceiptPrincipal): Promise<R[]> {
-  const others = actor.isBoardMember ? rows.filter((r) => r.reimburseePersonId !== actor.id && !isNote(r)) : [];
+async function confirmableOnBehalf<R extends Parties & { reimburseePersonId: number }>(rows: R[], actor: ReceiptPrincipal): Promise<R[]> {
+  const others = actor.isBoardMember ? rows.filter((r) => r.reimburseePersonId !== actor.id) : [];
   if (others.length === 0) return [];
   const noAccount = new Set(await ports().reimbursees.withoutAccount([...new Set(others.map((r) => r.reimburseePersonId))]));
   const accountless = others.filter((r) => noAccount.has(r.reimburseePersonId));
@@ -1130,16 +1076,12 @@ export const receiptService = {
   /**
    * Upload a receipt. With `details` it is manual: insert at `uploaded` and run the pipeline.
    * Without, it is auto: insert at `ocr_queued` and answer, then read it after the response.
-   * A signed note in lieu of a receipt has a `noteReason` and a null `file`.
    */
-  async upload(file: Buffer | null, declaredType: string, rawInput: unknown, checkDonor?: DonorCheck) {
+  async upload(file: Buffer, declaredType: string, rawInput: unknown, checkDonor?: DonorCheck) {
     const actor = await requireActor();
     const input = parse(UploadInputSchema, rawInput);
-    if (!file && input.noteReason === undefined) throw new ServiceError(400, "A receipt file is required");
-    if (file && input.noteReason !== undefined) throw new ServiceError(400, "Send a receipt file or a note, not both");
-    const check = file ? checkReceiptFile(file, declaredType) : null;
-    if (check && !check.ok) throw new ServiceError(400, check.error);
-    const note = input.noteReason === undefined ? {} : { noteReason: input.noteReason, notePaymentType: notePayment(input.needsReimbursement, input.notePaymentType) };
+    const check = checkReceiptFile(file, declaredType);
+    if (!check.ok) throw new ServiceError(400, check.error);
     if (input.needsReimbursement && !actor.isAdult) throw new ServiceError(400, "Reimbursement is not available for this account");
     await checkTypedDonor(input, checkDonor);
 
@@ -1153,7 +1095,7 @@ export const receiptService = {
       orgId: await getOrgId(),
       actor,
       file,
-      mimeType: check?.mimeType ?? "",
+      mimeType: check.mimeType,
       core: { ...reimbursement, ...inKind, intakeSource: "upload" },
       detail: d
         ? {
@@ -1166,7 +1108,6 @@ export const receiptService = {
             feeCents: toCents(d.fee),
             discountCents: toCents(d.discount),
             receiptTotalCents: toCents(d.receiptTotal),
-            ...note,
             state: "uploaded",
           }
         : { state: "ocr_queued", ocrQueuedAt: new Date() },
@@ -1196,7 +1137,6 @@ export const receiptService = {
     const updates = parse(EditReceiptSchema, rawUpdates);
     const row = await loadForChange(id, access, actor);
     if (!EDITABLE.has(row.state)) throw new ServiceError(400, EDIT_STATE_MESSAGE);
-    if (!isNote(row) && (updates.noteReason !== undefined || updates.notePaymentType !== undefined)) throw new ServiceError(400, "This receipt is not a note");
     const asSubmitter = (await writeAccess(row, access, actor, "edit")) === "submitter";
 
     const next = {
@@ -1209,13 +1149,10 @@ export const receiptService = {
       feeCents: updates.fee === undefined ? undefined : toCents(updates.fee),
       discountCents: updates.discount === undefined ? undefined : toCents(updates.discount),
       receiptTotalCents: updates.receiptTotal === undefined ? undefined : toCents(updates.receiptTotal),
-      noteReason: updates.noteReason,
-      notePaymentType: updates.notePaymentType,
     };
 
     await db.$transaction(async (tx) => {
       const locked = await lockForEdit(tx, row, EDITABLE, EDIT_STATE_MESSAGE);
-      if (updates.notePaymentType) notePayment(locked.needsReimbursement, updates.notePaymentType);
       const changed = Object.entries(next).filter(
         ([k, v]) => v !== undefined && String(locked[k as keyof typeof next]) !== String(v),
       );
@@ -1224,7 +1161,7 @@ export const receiptService = {
       const reopensReview = asSubmitter && changed.some(([field]) => SUBMITTER_CORRECTION_FIELDS.includes(field));
       await tx.receiptDetail.update({ where: { id }, data: reopensReview ? { ...next, approvedAt: null } : next });
       if (reopensReview) await tx.receiptFinanceReview.deleteMany({ where: { receiptId: id } });
-      await voidConfirmation(tx, locked, actor, changed.map(([field]) => field));
+      await voidConfirmation(tx, locked, actor, changed.map(([field]) => field).filter((f) => CLAIM_FIELDS.has(f)));
       for (const [field, after] of changed) {
         await audit(tx, id, actor, {
           action: "field_edit",
@@ -1517,11 +1454,8 @@ export const receiptService = {
     return load(id, access, actor);
   },
 
-  /**
-   * The uploader confirms the receipt as read, which signs a note they are the purchaser of.
-   * A reimbursement for someone else is the reimbursee's to confirm.
-   */
-  async submitterConfirm(id: string, signedText: string | null = null) {
+  /** The uploader confirms the receipt as read. A reimbursement for someone else is the reimbursee's to confirm. */
+  async submitterConfirm(id: string) {
     const actor = await requireActor();
     const row = await loadForChange(id, "submitter", actor);
     if (row.needsReimbursement && !row.reimbursementFor?.trim()) {
@@ -1530,7 +1464,7 @@ export const receiptService = {
     const missing = missingDetails(row);
     if (missing.length > 0) throw new ServiceError(400, `Fill in the ${listWords(missing)} before confirming this receipt`);
     if (reimburseeConfirms(row)) throw new ServiceError(403, "The person reimbursed confirms this receipt");
-    await confirmReview(row, actor, { reviewedAt: new Date(), reviewedByUserId: actor.id, validationNotes: null }, signedText);
+    await step(row, "confirmBySubmitter", { detail: { reviewedAt: new Date(), reviewedByUserId: actor.id, validationNotes: null } }, actor, "submitter_review_confirmed");
     await runFlowLogged(id, actor);
     return toSubmitterView(await load(id, "submitter", actor));
   },
@@ -1559,35 +1493,33 @@ export const receiptService = {
   /**
    * The person reimbursed confirms the receipt as read, or a Board member does on behalf of a
    * reimbursee with no account, giving the reason. Before finance it moves the receipt on from
-   * submitter review; once the expense exists it signs the lines still waiting there. A note is
-   * signed by the person reimbursed alone, on the text they read.
+   * submitter review; once the expense exists it signs the lines still waiting there.
    */
-  async confirmAsReimbursee(id: string, rawReason?: string | null, signedText: string | null = null) {
+  async confirmAsReimbursee(id: string, rawReason?: string | null) {
     const actor = await requireActor();
     const row = await receiptRepo.find(id, await getOrgId());
     if (!row || !row.needsReimbursement) throw new ServiceError(404, "Receipt not found");
     // Once the expense exists, its reimbursee is the one confirming: finance may have named them there.
     const onExpense = row.pushedAt ? (await awaitedConfirmations()).find((a) => a.receiptId === id) : undefined;
     const reimbursee = row.pushedAt ? onExpense?.reimburseePersonId : row.reimburseePersonId;
-    if (reimbursee == null) throw new ServiceError(409, NOT_WAITING);
-    const role = await confirmerRole({ uploadedByUserId: row.uploadedByUserId, reimburseePersonId: reimbursee, noteReason: row.noteReason }, actor);
-    if (!role) throw new ServiceError(403, isNote(row) ? NOTE_SIGNER_ONLY : "Only the person reimbursed, or a Board member on behalf of someone with no account, confirms this receipt");
+    if (reimbursee == null) throw new ServiceError(409, "This receipt is not waiting for a confirmation");
+    const role = await confirmerRole({ uploadedByUserId: row.uploadedByUserId, reimburseePersonId: reimbursee }, actor);
+    if (!role) throw new ServiceError(403, "Only the person reimbursed, or a Board member on behalf of someone with no account, confirms this receipt");
     const reason = role === "on_behalf" ? rawReason?.trim() || null : null;
     if (role === "on_behalf" && !reason) throw new ServiceError(400, "A Board member confirming on the reimbursee's behalf gives the reason");
     const onBehalf = reason ? `on behalf of ${reimbursee}: ${reason}` : null;
 
     if (onExpense) {
-      const noteSigned = isNote(row) ? await signedNoteText(db, row, actor, signedText) : null;
       if (!(await ports().submitterConfirmations.confirm(id, onExpense.storedReimburseeId, actor, reason))) {
-        throw new ServiceError(409, NOT_WAITING);
+        throw new ServiceError(409, "This receipt is not waiting for a confirmation");
       }
-      await audit(db, id, actor, { action: "submitter_reconfirmed", valueAfter: noteSigned ?? onBehalf });
+      await audit(db, id, actor, { action: "submitter_reconfirmed", valueAfter: onBehalf });
     } else {
-      if (row.state !== "submitter_review") throw new ServiceError(409, NOT_WAITING);
+      if (row.state !== "submitter_review") throw new ServiceError(409, "This receipt is not waiting for a confirmation");
       const missing = missingDetails(row);
       if (missing.length > 0) throw new ServiceError(400, `Fill in the ${listWords(missing)} before confirming this receipt`);
       const detail = { reviewedAt: new Date(), reviewedByUserId: actor.id, reviewedOnBehalfReason: reason, validationNotes: null };
-      await confirmReview(row, actor, detail, signedText, onBehalf);
+      await step(row, "confirmBySubmitter", { detail }, actor, "submitter_review_confirmed", onBehalf);
       await runFlowLogged(id, actor);
     }
     const after = (await receiptRepo.find(id, row.orgId))!;
@@ -1604,17 +1536,13 @@ export const receiptService = {
     return toSubmitterView(await load(id, "submitter", actor));
   },
 
-  /**
-   * "I paid for this myself": ticking it names the uploader as reimbursee. On a note it also sets how
-   * the purchase was paid, and clears the signature.
-   */
+  /** "I paid for this myself": ticking it names the uploader as reimbursee. */
   async setReimbursement(id: string, rawInput: unknown) {
     const actor = await requireActor();
-    const { needsReimbursement, notePaymentType } = parse(ReimbursementInputSchema, rawInput);
+    const { needsReimbursement } = parse(z.object({ needsReimbursement: z.boolean() }).strict(), rawInput);
     const row = await loadForChange(id, "submitter", actor);
     const stateMessage = "Receipt is not in submitter_review state";
     if (row.state !== "submitter_review") throw new ServiceError(400, stateMessage);
-    if (!isNote(row) && notePaymentType !== undefined) throw new ServiceError(400, "This receipt is not a note");
     if (needsReimbursement && !actor.isAdult) throw new ServiceError(400, "Reimbursement is not available for this account");
 
     await db.$transaction(async (tx) => {
@@ -1642,18 +1570,6 @@ export const receiptService = {
           valueAfter: reimburseePersonId === null ? null : String(reimburseePersonId),
         });
       }
-      if (!isNote(locked)) return;
-      const paid = notePayment(needsReimbursement, notePaymentType ?? keptPayment(locked, needsReimbursement));
-      const changed = [
-        ...(locked.needsReimbursement !== needsReimbursement ? ["needsReimbursement"] : []),
-        ...(locked.reimburseePersonId !== reimburseePersonId ? ["reimburseePersonId"] : []),
-      ];
-      if (locked.notePaymentType !== paid) {
-        changed.push("notePaymentType");
-        await tx.receiptDetail.update({ where: { id }, data: { notePaymentType: paid } });
-        await audit(tx, id, actor, { action: "field_edit", fieldChanged: "notePaymentType", valueBefore: locked.notePaymentType, valueAfter: paid });
-      }
-      await voidConfirmation(tx, locked, actor, changed);
     });
     return toSubmitterView(await load(id, "submitter", actor));
   },
@@ -1664,7 +1580,6 @@ export const receiptService = {
     const input = parse(InKindInputSchema, rawInput);
     const row = await loadForChange(id, "submitter", actor);
     if (!EDITABLE.has(row.state)) throw new ServiceError(400, EDIT_STATE_MESSAGE);
-    if (input.isInKind && isNote(row)) throw new ServiceError(400, "A note can't record a gift of goods");
     await checkTypedDonor(input, checkDonor);
 
     const donor = input.isInKind && input.donor
@@ -1761,9 +1676,9 @@ export const receiptService = {
     const actor = await requireActor();
     const row = await loadToView(id, access, actor);
     const file = await db.receipt.findUniqueOrThrow({ where: { id }, select: { fileKey: true, mimeType: true } });
-    // A note has no file, and one retention deleted is expected to be gone: both answer 404 without logging an error.
-    const absent = !file.fileKey && (isNote(row) || (await db.receiptAuditLog.count({ where: { receiptId: id, action: RETENTION_FILE_DELETED } })) > 0);
-    const fileBlob = absent ? null : await readStoredFile(file.fileKey);
+    // A file retention deleted is expected to be gone, so it answers 404 without logging an error.
+    const retired = !file.fileKey && (await db.receiptAuditLog.count({ where: { receiptId: id, action: RETENTION_FILE_DELETED } })) > 0;
+    const fileBlob = retired ? null : await readStoredFile(file.fileKey);
     if (!fileBlob) throw new ServiceError(404, "Receipt file not found");
     await audit(db, id, actor, { action: "file_viewed" });
     return { fileBlob, mimeType: file.mimeType, uploadedByUserId: row.uploadedByUserId, reimburseePersonId: row.reimburseePersonId };

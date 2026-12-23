@@ -51,8 +51,6 @@ export async function seedExpense(opts?: {
   backfill?: boolean;
   reimburseePersonId?: number;
   submittedAt?: Date;
-  /** Makes the expense one on a signed note, with this reason for having no receipt. */
-  noteInLieuReason?: string;
 }): Promise<string> {
   const id = opts?.id ?? randomUUID();
   await unsealed().expense.create({
@@ -70,8 +68,6 @@ export async function seedExpense(opts?: {
       discountCents: opts?.discountCents ?? 0,
       receiptTotalCents: opts?.receiptTotalCents ?? 100,
       submittedAt: opts?.submittedAt ?? new Date(),
-      noteInLieuOfReceipt: opts?.noteInLieuReason !== undefined,
-      noteInLieuReason: opts?.noteInLieuReason ?? null,
       ...stateColumns(opts?.state ?? "pending"),
     },
   });

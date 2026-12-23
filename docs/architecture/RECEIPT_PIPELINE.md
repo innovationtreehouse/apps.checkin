@@ -14,13 +14,6 @@ The one flag that decides the money path is the receipt's `isInKind`. The upload
 upload or later while the receipt is open (`setInKind`); a mailed receipt starts without it.
 Workflow-mapping reads it when it pushes, and nothing else chooses the route.
 
-A signed note standing in for a lost receipt travels the same path. The optional
-`noteInLieuReason` on `CompletedReceipt` is what marks it: workflow-mapping passes it on unread, and
-expense intake stores it with `noteInLieuOfReceipt` set. A database `CHECK` keeps the flag true
-exactly when there is a reason. The flag decides when the expense waits for the Board
-(`EXPENSE_QB.md`, "Waiting for the Board's decision"). An ordinary receipt carries no reason.
-Receipt sends it once the purchaser has signed the note (`RECEIPT.md`, "Signed notes").
-
 ```mermaid
 flowchart TD
     U["Upload"] --> R

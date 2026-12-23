@@ -50,9 +50,9 @@ model ExpenseOrgSettings {
   // until the Board's approval is recorded. A single line's total never counts.
   /// @sensitivity:internal
   boardReviewTotalCents        Int    @default(200000) @map("board_review_total_cents")
-  // A reimbursement on a signed note at or over this is held until the Board's decision is recorded.
+  // Unused column awaiting its drop. Hidden from the client so no code reads or writes it before the column goes.
   /// @sensitivity:internal
-  noteInLieuLimitCents         Int    @default(5000) @map("note_in_lieu_limit_cents")
+  noteInLieuLimitCents         Int    @default(5000) @map("note_in_lieu_limit_cents") @ignore
   // A card charge is Everyday only when its receipt total is under this and no unit price is over the item limit.
   /// @sensitivity:internal
   everydayTotalLimitCents      Int    @default(50000) @map("everyday_total_limit_cents")
@@ -186,12 +186,12 @@ model Expense {
   // still run so the capital register is built.
   /// @sensitivity:internal
   backfill           Boolean   @default(false)
-  // A signed note stands in for the receipt; some notes are held until the Board's decision is recorded (needsBoardApproval).
+  // Unused columns awaiting their drop. Hidden from the client so no code reads or writes them before
+  // the columns go. A CHECK ties the flag to the reason being set; the defaults satisfy it.
   /// @sensitivity:internal
-  noteInLieuOfReceipt Boolean  @default(false) @map("note_in_lieu_of_receipt")
-  // The note's reason for having no receipt (CompletedReceipt.noteInLieuReason). A CHECK keeps it set exactly when noteInLieuOfReceipt is true.
+  noteInLieuOfReceipt Boolean  @default(false) @map("note_in_lieu_of_receipt") @ignore
   /// @sensitivity:personal
-  noteInLieuReason    String?  @map("note_in_lieu_reason")
+  noteInLieuReason    String?  @map("note_in_lieu_reason") @ignore
   // QuickBooks match state of the whole expense (one QB entry per expense):
   // UNMATCHED | POSTING | MATCHED | CREATED | AMBIGUOUS | UNBOOKED | POST_FAILED, or not sent:
   // SKIPPED (finance, with a reason, for good) | NOT_TEST_DATA (outside prod) | TEST_DATA_REFUSED (prod) |

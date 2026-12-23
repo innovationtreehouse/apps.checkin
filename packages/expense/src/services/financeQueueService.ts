@@ -79,8 +79,6 @@ function payloadFacts(payloadJson: string) {
 async function candidateIds(orgId: string): Promise<string[]> {
   const open = { orgId, stage: { notIn: [...CLOSED_STATES] } };
   const { boardReviewTotalCents } = await readExpenseSettings(db, orgId);
-  // Every expense needsBoardApproval may hold: a large purchase, and any signed note, since its lines decide the rest.
-  const mayNeedBoard = [{ receiptTotalCents: { gte: boardReviewTotalCents } }, { noteInLieuOfReceipt: true }];
   const outboxed = (await db.expenseEvent.findMany({ where: { orgId }, select: { expenseId: true } })).map((e) => e.expenseId);
   const id = { id: true } as const;
   const [steps, taxed, flagged, qb, board, unclassed] = await Promise.all([
@@ -102,7 +100,7 @@ async function candidateIds(orgId: string): Promise<string[]> {
     }),
     db.expenseFlag.findMany({ where: { orgId, checkedOffAt: null, kind: { in: [...FLAG_KINDS] } }, select: { expenseId: true } }),
     db.expense.findMany({ where: { orgId, qbMatchState: { in: ["NEEDS_FINANCE", "AMBIGUOUS", "UNBOOKED"] } }, select: id }),
-    db.expense.findMany({ where: { ...open, backfill: false, OR: mayNeedBoard }, select: id }),
+    db.expense.findMany({ where: { ...open, backfill: false, receiptTotalCents: { gte: boardReviewTotalCents } }, select: id }),
     db.expense.findMany({ where: { orgId, backfill: false, qbTxnId: null, qbMatchState: { in: POSTABLE_QB_STATES }, id: { in: outboxed } }, select: id }),
   ]);
   return [

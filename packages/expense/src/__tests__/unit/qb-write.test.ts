@@ -7,7 +7,7 @@ const POSTING = { paymentType: "CreditCard" as const, paymentAccountId: "41", ti
 /** A two-line card charge as the gateway passes it. */
 function bag(expense: Record<string, unknown> = {}) {
   return {
-    Expense: { id: "e1", receiptDate: "2026-09-10", needsReimbursement: false, vendorName: "Acme", noteInLieuOfReceipt: false, tipCents: 0, feeCents: 0, ...expense },
+    Expense: { id: "e1", receiptDate: "2026-09-10", needsReimbursement: false, vendorName: "Acme", tipCents: 0, feeCents: 0, ...expense },
     ExpenseLineItem: [
       { id: 1, description: "Plywood", resolvedQbAccount: "60", totalPriceCents: 700, allocatedTaxCents: 50, allocatedShippingCents: 20, allocatedDiscountCents: 10 },
       { id: 2, description: "Screws", resolvedQbAccount: "61", totalPriceCents: 300, allocatedTaxCents: null, allocatedShippingCents: null, allocatedDiscountCents: null },
@@ -37,24 +37,6 @@ describe("composeWrite", () => {
       lineAccounts: new Map([[1, "60"], [2, "61"]]),
       tipAccountId: null, feeAccountId: null,
     });
-  });
-
-  it.each([
-    ["a card charge", { needsReimbursement: false }],
-    ["a reimbursement", { needsReimbursement: true }],
-  ])("marks a note's memo and leaves a receipt's as the store's name: %s", (_label, kind) => {
-    expect(composeWrite(bag({ ...kind, noteInLieuOfReceipt: true }), POSTING)).toMatchObject({ write: { fields: { memo: "Acme (note in lieu of receipt)" } } });
-    expect(composeWrite(bag(kind), POSTING)).toMatchObject({ write: { fields: { memo: "Acme" } } });
-  });
-
-  it("with no store, a note's memo is the mark alone and a receipt has no memo", () => {
-    expect(composeWrite(bag({ vendorName: null, noteInLieuOfReceipt: true }), POSTING)).toMatchObject({ write: { fields: { memo: "(note in lieu of receipt)" } } });
-    expect(composeWrite(bag({ vendorName: null }), POSTING)).toHaveProperty("write.fields.memo", undefined);
-  });
-
-  it("a note mark the gateway stripped fails the post", () => {
-    const { noteInLieuOfReceipt: _stripped, ...expense } = bag().Expense;
-    expect(composeWrite({ ...bag(), Expense: expense }, POSTING)).toEqual({ error: "the expense's note mark did not pass the outbound gateway" });
   });
 
   it("posts a tip as its own line on the books map's tip account, in the Class of the line that books the most", () => {
