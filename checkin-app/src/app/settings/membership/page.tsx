@@ -54,6 +54,9 @@ const upcomingBoundaryLabel = (iso: string, today: Date) =>
 // Plain digits with an optional decimal point; Number() would also take "0x10" and "1e3".
 const PLAIN_DOLLARS = /^\s*\d*(\.\d*)?\s*$/;
 const typedDollarsToCents = (typed: string) => (PLAIN_DOLLARS.test(typed) ? dollarsToCentsOrNull(typed) : null);
+// A fee of 0 is unset: the family's payment page leaves the amount out.
+const feeUnset = (typed: string) => typedDollarsToCents(typed) === 0;
+const FEE_UNSET = "Not set — families see no fee amount.";
 
 export default function MembershipSettingsPage() {
   const [standardFee, setStandardFee] = useState("0");
@@ -105,9 +108,9 @@ export default function MembershipSettingsPage() {
     setFieldErrors({});
     const fe: { standardFee?: string; volunteerFee?: string } = {};
     const standardCents = typedDollarsToCents(standardFee);
-    if (standardCents === null || standardCents < 0) fe.standardFee = "Enter a dollar amount of 0 or more.";
+    if (standardCents === null || standardCents < 0) fe.standardFee = "Enter a dollar amount.";
     const volunteerCents = typedDollarsToCents(volunteerFee);
-    if (volunteerCents === null || volunteerCents < 0) fe.volunteerFee = "Enter a dollar amount of 0 or more.";
+    if (volunteerCents === null || volunteerCents < 0) fe.volunteerFee = "Enter a dollar amount.";
     const slotFe: Record<number, string> = {};
     slots.forEach((slot, i) => {
       const id = slot.variantId.trim();
@@ -215,7 +218,7 @@ export default function MembershipSettingsPage() {
                 leftSection="$"
                 inputMode="decimal"
                 w={160}
-                error={fieldErrors.standardFee}
+                error={fieldErrors.standardFee ?? (feeUnset(standardFee) ? FEE_UNSET : undefined)}
                 value={standardFee}
                 onChange={(e) => { setStandardFee(e.currentTarget.value); setFieldErrors((f) => ({ ...f, standardFee: undefined })); }}
               />
@@ -224,7 +227,7 @@ export default function MembershipSettingsPage() {
                 leftSection="$"
                 inputMode="decimal"
                 w={160}
-                error={fieldErrors.volunteerFee}
+                error={fieldErrors.volunteerFee ?? (feeUnset(volunteerFee) ? FEE_UNSET : undefined)}
                 value={volunteerFee}
                 onChange={(e) => { setVolunteerFee(e.currentTarget.value); setFieldErrors((f) => ({ ...f, volunteerFee: undefined })); }}
               />
@@ -260,7 +263,7 @@ export default function MembershipSettingsPage() {
             <Stack gap="md">
               <TextInput
                 label="Volunteer discount code"
-                description="Create this discount in Shopify, then paste the code here. It is appended to the checkout link for volunteer households only."
+                description="Create this discount in Shopify, then paste the code here. It is appended to the checkout link for volunteer households only, unless the two fees are equal."
                 placeholder="VOLUNTEER"
                 w={260}
                 error={discountCode.trim() === "" ? "Required for checkout — not configured." : undefined}

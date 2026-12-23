@@ -105,7 +105,7 @@ beforeAll(async () => {
     ({ ArchivedHouseholdError } = await import('@/lib/household/archiveGuard'));
     restoreBoardSettings = await (await import('@/test-helpers/boardSettings')).setMembershipYearBoundary();
     const board = await fixtureClient.person.create({
-        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
+        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
     await prisma.personRole.create({ data: { personId: board.id, role: 'BOARD' } });
     boardId = board.id;
@@ -212,6 +212,42 @@ describe('writes to an archived household answer 409', () => {
         expect((await prisma.person.findUniqueOrThrow({ where: { id: personId } })).householdId).toBe(householdId);
     });
 
+    describe('POST /api/membership-ops/people/merge: a merge of one of its members', () => {
+        const merge = async (keepId: number, mergeId: number) => {
+            const { POST } = await import('@/app/api/membership-ops/people/merge/route');
+            return POST(request('/api/membership-ops/people/merge', 'POST', { keepId, mergeId, fieldChoices: { name: 'keep', identity: 'keep' } }));
+        };
+        const expectBothKept = async (...ids: number[]) => {
+            expect(await prisma.person.count({ where: { id: { in: ids } } })).toBe(ids.length);
+            expect(await prisma.personMerge.count({ where: { fromId: { in: ids } } })).toBe(0);
+        };
+
+        it.each(['kept', 'merged-away'])('is refused when the %s record is in it', async (side) => {
+            const archived = (await archivedHousehold()).personId;
+            const live = (await household()).personId;
+            const res = await (side === 'kept' ? merge(archived, live) : merge(live, archived));
+            expect(res.status).toBe(400);
+            expect((await res.json()).error).toContain('archived');
+            await expectBothKept(archived, live);
+        });
+
+        it('is refused when the household is archived after the merge was checked', async () => {
+            const kept = await household();
+            const merged = await household();
+            const realTransaction = prisma.$transaction.bind(prisma) as (fn: unknown) => Promise<unknown>;
+            const spy = jest.spyOn(prisma, '$transaction').mockImplementationOnce((async (fn: unknown) => {
+                await archiveHousehold(merged.householdId, boardId);
+                return realTransaction(fn);
+            }) as unknown as typeof prisma.$transaction);
+            try {
+                await expectArchivedRefusal(await merge(kept.personId, merged.personId));
+            } finally {
+                spy.mockRestore();
+            }
+            await expectBothKept(kept.personId, merged.personId);
+        });
+    });
+
     it('POST /api/programs/[id]/volunteers: a volunteer place', async () => {
         const { POST } = await import('@/app/api/programs/[id]/volunteers/route');
         const { personId } = await archivedHousehold();
@@ -304,7 +340,7 @@ describe('writes an archived household still takes', () => {
         const { POST } = await import('@/app/api/membership/reviews/route');
         const { householdId, personId } = await archivedHousehold();
         const reviewer = await fixtureClient.person.create({
-            data: { email: `reviewer-${TAG}@example.com`, name: 'Reviewer', isBackgroundCheckReviewer: true, roles: { create: { role: 'BG_REVIEWER' } }, household: { create: { name: `Reviewer HH ${TAG}` } } },
+            data: { email: `reviewer-${TAG}@example.com`, name: 'Reviewer', isBackgroundCheckReviewer: true, roles: { create: { role: 'BG_REVIEWER' } }, isHouseholdLead: true, household: { create: { name: `Reviewer HH ${TAG}` } } },
         });
         householdIds.push(reviewer.householdId);
         const review = await fixtureClient.orgMembershipProcess.create({ data: { kind: 'PERSON_BG', subjectPersonId: personId, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW'), bgConsentAt: new Date() } });

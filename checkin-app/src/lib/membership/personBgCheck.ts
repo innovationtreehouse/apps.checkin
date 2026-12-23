@@ -1,4 +1,4 @@
-import { calculateAge } from "@/lib/time";
+import { type AgeFacts, ageBand } from "@/lib/programAge";
 
 /**
  * ┌─ 18+ program-people background-check POLICY (board-decided; not inferable from code) ─┐
@@ -34,19 +34,21 @@ import { calculateAge } from "@/lib/time";
  *   NEEDED      — ≥18 (as of the boundary) and NOT background-checked recently.
  *   FRESH       — check still valid at the boundary; already covered.
  *   MINOR       — under 18 as of the boundary; a minor cannot be checked.
- *   DOB_MISSING — no DOB and not declared 25+; age unknown, so we can neither
+ *   DOB_MISSING — no DOB, not declared 25+ and no age group recorded; age unknown, so we can neither
  *                 confirm ≥18 nor treat them as cleared. A data-hygiene item,
  *                 NOT a bg-needed item (never auto-check a possible minor).
  */
 export type PersonBgVerdict = "NEEDED" | "FRESH" | "MINOR" | "DOB_MISSING";
 
 /**
- * Freshness cutoff: boundary minus recheckMonths. Mirrors monthsBefore() in
- * renewal.ts (UTC month math) so per-person freshness matches the household's check standing.
+ * Freshness cutoff: boundary minus recheckMonths, in UTC. A target month too short for
+ * the boundary's day gives the 1st of the next month, so a later boundary never has an
+ * earlier cutoff and no check counts past its recheck period.
  */
 export function bgFreshThreshold(boundary: Date, recheckMonths: number): Date {
     const d = new Date(boundary);
     d.setUTCMonth(d.getUTCMonth() - recheckMonths);
+    if (d.getUTCDate() !== boundary.getUTCDate()) d.setUTCDate(1);
     return d;
 }
 
@@ -56,16 +58,15 @@ export function bgFreshThreshold(boundary: Date, recheckMonths: number): Date {
  * on the boundary counts as ≥18). `threshold` is bgFreshThreshold(boundary, months).
  */
 export function personBgVerdict(
-    person: { dateOfBirth: Date | null; isDeclaredAdult: boolean; lastBackgroundCheck: Date | null },
+    person: AgeFacts & { lastBackgroundCheck: Date | null },
     boundary: Date,
     threshold: Date,
 ): PersonBgVerdict {
     // Unknown age — cannot confirm ≥18, must not be treated as cleared.
-    if (!person.dateOfBirth && !person.isDeclaredAdult) return "DOB_MISSING";
-
-    // isDeclaredAdult = "25+, no DOB recorded" → definitely ≥18.
-    const isAdult = person.isDeclaredAdult || calculateAge(person.dateOfBirth!, boundary) >= 18;
-    if (!isAdult) return "MINOR";
+    // A recorded age group settles it while the exact age is owed.
+    const band = person.isDeclaredAdult ? "adult" : ageBand(person, boundary);
+    if (band === "unknown") return "DOB_MISSING";
+    if (band === "youth") return "MINOR";
 
     if (person.lastBackgroundCheck && person.lastBackgroundCheck >= threshold) return "FRESH";
     return "NEEDED";

@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { leadMembersWhere } from "@/lib/household/leads";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { orgToday } from "@/lib/appSettings";
 import { withAuth } from "@/lib/auth";
 import { handler } from "@/security/handler";
 import { apiError } from "@/lib/api-response";
-import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
+import { PAYMENT_ERROR_STATUS } from "@/lib/membership/paymentErrorStatus";
 import { certifyPaymentPlan, PaymentError } from "@/lib/membership/payment";
 import { liveMembershipYear } from "@/lib/membership/renewal";
 import { fromWhere } from "@/lib/membership/lifecycle";
@@ -63,7 +63,8 @@ export const POST = withAuth(
     { roles: ['isFinance'] },
     async (req, auth) => {
         try {
-            const body = await req.json();
+            const body = await req.json().catch(() => null);
+            if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
             const processId = parseInt(body.processId, 10);
             const reason = typeof body.reason === "string" ? body.reason.trim() : "";
 
@@ -85,6 +86,7 @@ export const POST = withAuth(
                 return apiError(error.message, PAYMENT_ERROR_STATUS[error.code]);
             }
             logger.error("Failed to approve membership payment plan:", error);
+            await logBackendError(error, "POST /api/finance-ops/membership-payment-plans");
             return apiError("Failed to approve payment plan", 500);
         }
     }

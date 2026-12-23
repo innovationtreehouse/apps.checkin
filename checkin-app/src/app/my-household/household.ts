@@ -1,10 +1,11 @@
 import type { StructuredAddress } from '@/lib/address';
 import type { BgStatus } from '@/lib/membership/bgStatus';
 import { isValidPhone, PHONE_ERROR } from '@/lib/phone';
-import { isValidEmail } from '@/lib/emergencyContacts/identity';
+import { EMAIL_ERROR, isValidEmail } from '@/lib/emergencyContacts/identity';
 import { calculateAge } from '@/lib/time';
+import type { AgeFacts } from '@/lib/programAge';
 
-export type HouseholdMember = { id: number; name?: string; nickname?: string | null; email?: string; dateOfBirth?: string; phone?: string; isDeclaredAdult?: boolean; allergies?: string | null; isHouseholdLead?: boolean; emailLocked?: boolean; bgStatus?: { personId: number; status?: BgStatus } };
+export type HouseholdMember = { id: number; name?: string; nickname?: string | null; email?: string; dateOfBirth?: string; phone?: string; isDeclaredAdult?: boolean; ageToCome?: AgeFacts['ageToCome']; allergies?: string | null; isHouseholdLead?: boolean; emailLocked?: boolean; bgStatus?: { personId: number; status?: BgStatus } };
 export type EmergencyContact = { id: number; name: string; phone: string; email?: string | null; relationship?: string | null; priority: number; invalid: boolean };
 export type OrgMembership = { status?: string; memberSince?: string; isVolunteerFamily?: boolean; notRenewingYear?: number | null };
 export type HouseholdData = {
@@ -20,7 +21,6 @@ export type MemberAnswer = { message?: string; warning?: { message: string } | n
 
 export type MemberFieldErrors = { name?: string; email?: string; dob?: string; phone?: string };
 
-export const EMAIL_ERROR = "Enter a valid email address.";
 const DOB_ERROR = "Date of birth is required for anyone under 25.";
 
 // Shared client validation for the member add/edit forms. Returns red-ring +
@@ -42,6 +42,7 @@ export function ageBadge(p: HouseholdMember, today: Date): { label: string; colo
     return age < 18 ? { label: `Age (${age})`, color: 'blue', variant: 'light' } : { label: 'Adult', color: 'gray', variant: 'light' };
   }
   if (p.isDeclaredAdult) return { label: 'Adult', color: 'gray', variant: 'light' };
+  if (p.ageToCome) return { label: p.ageToCome === 'ADULT' ? 'Adult, exact age needed' : 'Child, birthdate needed', color: 'red', variant: 'light' };
   return { label: 'Age Unavailable', color: 'red', variant: 'filled' };
 }
 

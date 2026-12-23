@@ -10,7 +10,7 @@ import { executePendingCloses } from '@/lib/attendance/close';
 import { sendProblemsDigest } from '@/lib/problems';
 import { GET } from '../route';
 
-jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn() } }));
+jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn(), systemMetricLog: { deleteMany: jest.fn() }, integrationErrorLog: { deleteMany: jest.fn() } } }));
 
 jest.mock('@/lib/cronAuth', () => ({ withCron: (handler: () => unknown) => handler }));
 jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn().mockResolvedValue(new Date('2026-01-01T00:00:00Z')) }));
@@ -64,6 +64,9 @@ describe('nightly cron transactions', () => {
         for (const { options } of [...sweep, ...checkout, ...purge]) {
             expect(options).toEqual(EXPLICIT);
         }
+        // The purge's only parameter is the organization's day, as text.
+        const [, ...params] = purge[0].tx.$queryRaw.mock.calls[0];
+        expect(params).toEqual(['2026-01-01']);
     });
 });
 

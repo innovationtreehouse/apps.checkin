@@ -41,7 +41,8 @@ let mockCatalogLists: Record<string, { data: unknown[] | null; error: string | n
 jest.mock("@checkin/workflow-mapping/components/api", () => ({
   ...jest.requireActual("@checkin/workflow-mapping/components/api"),
   api: (...args: unknown[]) => mockApi(...args),
-  useLoad: (path: string) => mockCatalogLists[path]
+  useLoad: (path: string | null) => path === null ? { data: null, error: null, reload: jest.fn() }
+    : mockCatalogLists[path]
     ? { ...mockCatalogLists[path], reload: jest.fn() }
     : { data: path === "/receipts/7" ? detail : path.startsWith("/audit-log") ? auditRows : [], error: null, reload: jest.fn() },
 }));
@@ -805,5 +806,54 @@ describe("Close out", () => {
     expect(screen.getByText("Note: Entered in QuickBooks")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close out" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry apply" })).not.toBeInTheDocument();
+  });
+});
+
+describe("This vendor is non-inventory", () => {
+  const button = () => screen.queryByRole("button", { name: "This vendor is non-inventory" });
+
+  it("asks first, then lists the vendor from this receipt", async () => {
+    mockApi.mockResolvedValue({ id: 7, state: "pending_review" });
+    wrap();
+    fireEvent.click(button()!);
+    expect(screen.getByText("Treat every receipt from Acme Supply as non-inventory?")).toBeInTheDocument();
+    expect(mockApi).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "List vendor" }));
+    await waitFor(() => expect(mockApi).toHaveBeenCalledWith("/receipts/7/non-inventory-vendor", { method: "POST" }));
+  });
+
+  it("says how many other waiting receipts from the vendor it changes, matching on the reduced name", () => {
+    mockCatalogLists["/receipts?state=pending_review"] = {
+      data: [{ id: 7, vendorName: "Acme Supply" }, { id: 8, vendorName: "ACME SUPPLY, INC." }, { id: 9, vendorName: "Acme Supply Co" }, { id: 10, vendorName: "Other Store" }],
+      error: null,
+    };
+    wrap();
+    fireEvent.click(button()!);
+    expect(screen.getByText(/Every line on this receipt and 2 other waiting receipts from this vendor is marked non-inventory, replacing any part match/)).toBeInTheDocument();
+  });
+
+  it("Cancel sends nothing", () => {
+    wrap();
+    fireEvent.click(button()!);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/Treat every receipt from/)).not.toBeInTheDocument();
+    expect(mockApi).not.toHaveBeenCalled();
+  });
+
+  it("is not offered to a viewer who isn't an inventory manager, on a receipt past mapping, or without a vendor name", () => {
+    mockIsManager = false;
+    const { unmount } = wrap();
+    expect(button()).not.toBeInTheDocument();
+    unmount();
+
+    mockIsManager = true;
+    detail = { ...baseDetail, ReceivedReceipt: { ...receipt, state: "resolved" } };
+    const second = wrap();
+    expect(button()).not.toBeInTheDocument();
+    second.unmount();
+
+    detail = { ...baseDetail, WorkflowReceiptView: { ...baseDetail.WorkflowReceiptView, vendorName: null as unknown as string } };
+    wrap();
+    expect(button()).not.toBeInTheDocument();
   });
 });

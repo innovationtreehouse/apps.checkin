@@ -77,6 +77,73 @@ describe('setProgramProductOffSale', () => {
     });
 });
 
+describe('with Shopify set up', () => {
+    let originalEnv: NodeJS.ProcessEnv;
+    let fetchMock: jest.Mock;
+
+    beforeEach(() => {
+        originalEnv = { ...process.env };
+        process.env.SHOPIFY_STORE_DOMAIN = 'test.myshopify.com';
+        process.env.SHOPIFY_CLIENT_ID = 'test_client_id';
+        process.env.SHOPIFY_CLIENT_SECRET = 'test_client_secret';
+        fetchMock = jest.fn();
+        global.fetch = fetchMock;
+        jest.clearAllMocks();
+        resetTokenCache();
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        process.env = originalEnv;
+        jest.restoreAllMocks();
+    });
+
+    it('takes a product off sale by setting that product to draft', async () => {
+        mockTokenResponse(fetchMock);
+        fetchMock.mockResolvedValueOnce({ ok: true, status: 200 });
+
+        expect(await setProgramProductOffSale({ shopifyProductId: '4242' })).toBe(true);
+
+        const [url, init] = fetchMock.mock.calls[1];
+        expect(url).toMatch(/\/products\/4242\.json$/);
+        expect(init.method).toBe('PUT');
+        expect(JSON.parse(init.body)).toEqual({ product: { id: 4242, status: 'draft' } });
+        expect(alerts()).toEqual([]);
+    });
+
+    it.each([
+        ['refuses the change', () => fetchMock.mockResolvedValueOnce({ ok: false, status: 500, text: async () => 'store error' }), 'store error'],
+        ['cannot be reached', () => fetchMock.mockRejectedValueOnce(new Error('socket hang up')), 'socket hang up'],
+    ])('reports a product still on sale when Shopify %s, so the sweep retries', async (_label, fail, detail) => {
+        mockTokenResponse(fetchMock);
+        fail();
+
+        expect(await setProgramProductOffSale({ shopifyProductId: '4242' })).toBe(false);
+
+        expect(alerts()).toEqual([expect.stringContaining(detail)]);
+        expect(alerts()[0]).toContain('retried on the next daily run');
+    });
+
+    it('sends no product change without a token when the token exchange cannot be reached', async () => {
+        fetchMock.mockRejectedValue(new Error('socket hang up'));
+
+        expect(await setProgramProductOffSale({ shopifyProductId: '4242' })).toBe(false);
+
+        expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['https://test.myshopify.com/admin/oauth/access_token']);
+        expect(alerts()).toHaveLength(1);
+    });
+
+    it('returns no reserved-seat product, and alerts, when Shopify refuses to create it', async () => {
+        mockTokenResponse(fetchMock);
+        fetchMock.mockResolvedValueOnce({ ok: false, status: 422, text: async () => 'title taken' });
+
+        expect(await createClaimantProduct('Robotics', 5000)).toBeNull();
+
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(alerts()).toEqual([expect.stringContaining('title taken')]);
+    });
+});
+
 describe('createShopifySingleVariantProgram', () => {
     let originalEnv: NodeJS.ProcessEnv;
     let fetchMock: jest.Mock;

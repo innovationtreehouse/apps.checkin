@@ -167,8 +167,8 @@ export default function CompliancePage() {
             <Anchor component={Link} href="/membership-audit/turning-18">The 18+ roster</Anchor>{" "}
             judges age <b>as of the start of the Membership Year</b>, because that is the cohort the
             board plans the year around. Both are right for their own purpose, so the two lists
-            will not match: anyone with a birthday between today and the next Membership Year start
-            appears here but not there.
+            will not match: someone who turns 18 between today and the next Membership Year start
+            is listed there now, and can appear here only once they turn 18.
           </Text>
         </Alert>
       )}

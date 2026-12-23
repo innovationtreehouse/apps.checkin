@@ -1,7 +1,7 @@
 /**
  * Creates the dev store's `dev-seed` catalog that the dev reset's link step looks up, where missing:
  * the membership product with a variant per membership year, each seeded program's products, and the
- * volunteer discount code (docs/in-design/DEV_RESET.md, "Shopify dev store"). Never changes or deletes
+ * volunteer discount code (docs/ops/dev-instance.md, "Setup scripts"). Never changes or deletes
  * anything, so it is safe to run again; run it whenever the reset reports a product, variant or code
  * it cannot find.
  *

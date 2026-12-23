@@ -9,6 +9,7 @@ const counts = (leads: number, nonLeads: number, households: number) => {
     prisma.household.count = jest.fn().mockResolvedValue(households);
 };
 
+const LIVE = { household: { archivedAt: null } };
 const NO_AGE = { dateOfBirth: null, isDeclaredAdult: false };
 
 describe('noAgeCheck', () => {
@@ -20,8 +21,8 @@ describe('noAgeCheck', () => {
             ok: true,
             detail: '0 household leads and 0 non-leads, in 0 households',
         });
-        expect(prisma.person.count).toHaveBeenCalledWith({ where: { ...NO_AGE, isHouseholdLead: true } });
-        expect(prisma.person.count).toHaveBeenCalledWith({ where: { ...NO_AGE, isHouseholdLead: false } });
+        expect(prisma.person.count).toHaveBeenCalledWith({ where: { ...LIVE, ...NO_AGE, isHouseholdLead: true } });
+        expect(prisma.person.count).toHaveBeenCalledWith({ where: { ...LIVE, ...NO_AGE, isHouseholdLead: false } });
         expect(prisma.household.count).toHaveBeenCalledWith({ where: { householdMembers: { some: NO_AGE } } });
     });
 
@@ -30,6 +31,7 @@ describe('noAgeCheck', () => {
         const row = await noAgeCheck();
         expect(row.ok).toBe(false);
         expect(row.detail).toBe("1 household lead and 3 non-leads, in 2 households. Each is asked at their own or their lead's next sign-in.");
+        expect(row.href).toBe('/membership-ops/people?filter=noAge');
     });
 
     it('fails, naming the error, when the count cannot be read', async () => {

@@ -50,10 +50,10 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
         await prisma.person.deleteMany({ where: { id: { in: staleIds } } });
 
         adminId = (await fixtureClient.person.create({
-            data: { email: 'admin-price-shopify-sync-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: 'Test HH' } } },
+            data: { email: 'admin-price-shopify-sync-test@example.com', name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         })).id;
         leadId = (await fixtureClient.person.create({
-            data: { email: 'lead-price-shopify-sync-test@example.com', name: 'Lead', isDeclaredAdult: true, household: { create: { name: 'Test HH' } } },
+            data: { email: 'lead-price-shopify-sync-test@example.com', name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         })).id;
     });
 
@@ -116,6 +116,55 @@ describe('PATCH /api/programs/[id] — Shopify price sync', () => {
         for (const [, init] of puts) {
             expect(JSON.parse((init as RequestInit).body as string).variant.price).toBe('125.50');
         }
+    });
+
+    const productPuts = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/products/'));
+
+    it('takes both store products off sale when the program is made free', async () => {
+        const program = await createProgram('made-free');
+
+        const res = await patch(program.id, { orgMemberPrice: '', nonOrgMemberPrice: '' });
+
+        expect(res.status).toBe(200);
+        expect((await res.json()).warning).toBeUndefined();
+        expect(productPuts().map(([url]) => String(url))).toEqual([
+            expect.stringContaining('/products/501.json'),
+            expect.stringContaining('/products/502.json'),
+        ]);
+        for (const [, init] of productPuts()) {
+            expect(JSON.parse((init as RequestInit).body as string).product.status).toBe('draft');
+        }
+        expect(variantPuts()).toEqual([]);
+        expect(await prisma.program.findUniqueOrThrow({ where: { id: program.id } })).toMatchObject({
+            shopifyVariantId: null, claimantShopifyVariantId: null, shopifyProductId: '501', claimantShopifyProductId: '502',
+            productHiddenAt: expect.any(Date), claimantProductHiddenAt: expect.any(Date),
+        });
+    });
+
+    it('saves the program as free but warns, leaving the products unmarked, when Shopify rejects the hide', async () => {
+        const program = await createProgram('made-free-rejected');
+        fetchMock.mockImplementation(async (url: string) => String(url).includes('oauth')
+            ? { ok: true, json: async () => ({ access_token: 'test_token', expires_in: 86400 }) }
+            : { ok: false, status: 500, text: async () => 'boom' });
+
+        const res = await patch(program.id, { orgMemberPrice: '', nonOrgMemberPrice: '' });
+
+        expect(res.status).toBe(200);
+        expect((await res.json()).warning).toContain('may still be selling it');
+        expect(await prisma.program.findUniqueOrThrow({ where: { id: program.id } })).toMatchObject({
+            orgMemberPriceCents: null, productHiddenAt: null, claimantProductHiddenAt: null,
+        });
+    });
+
+    it('sends a members-only program\'s new member price to both variants, as its full price', async () => {
+        const program = await createProgram('members-only');
+        await prisma.program.update({ where: { id: program.id }, data: { orgMemberOnly: true, nonOrgMemberPriceCents: 8000 } });
+
+        const res = await patch(program.id, { orgMemberPrice: '90' });
+
+        expect(res.status).toBe(200);
+        expect(variantPuts().map(([, init]) => JSON.parse((init as RequestInit).body as string).variant.price)).toEqual(['90.00', '90.00']);
+        expect((await prisma.program.findUniqueOrThrow({ where: { id: program.id } })).nonOrgMemberPriceCents).toBe(9000);
     });
 
     it('does not touch Shopify when only the member price changes', async () => {

@@ -55,7 +55,7 @@ model ReceivedReceipt {
   /// @sensitivity:internal
   receiptId       String   @unique @map("receipt_id")
   /// @sensitivity:public
-  state           String   @default("pending_review")
+  state           ReceivedReceiptState @default(pending_review)
   /// @sensitivity:personal
   /// @financeMark
   receiptJson     String   @map("receipt_json")
@@ -95,6 +95,14 @@ model ReceivedReceipt {
   lineStatuses ReceivedReceiptLineStatus[]
 
   @@map("received_receipts")
+}
+
+enum ReceivedReceiptState {
+  pending_review
+  applying
+  apply_failed
+  resolved
+  closed_by_hand
 }
 
 model ReceivedReceiptLineStatus {
@@ -156,4 +164,26 @@ model WorkflowAuditLog {
   createdAt         DateTime @default(now()) @map("created_at")
 
   @@map("workflow_audit_log")
+}
+
+// A vendor whose receipts are never inventory: every line arrives marked non-inventory and the
+// receipt skips receiving. vendorKey is vendorKeyOf(vendorName), the form receipts match on.
+model NonInventoryVendor {
+  /// @sensitivity:public
+  id            Int      @id @default(autoincrement())
+  /// @sensitivity:internal
+  orgId         String   @map("org_id")
+  /// @sensitivity:internal
+  vendorName    String   @map("vendor_name")
+  /// @sensitivity:internal
+  vendorKey     String   @map("vendor_key")
+  /// @sensitivity:internal
+  addedByUserId Int      @map("added_by_user_id")
+  /// @sensitivity:internal
+  addedByName   String?  @map("added_by_name")
+  /// @sensitivity:public
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@unique([orgId, vendorKey], name: "niv_org_key_unique")
+  @@map("non_inventory_vendors")
 }

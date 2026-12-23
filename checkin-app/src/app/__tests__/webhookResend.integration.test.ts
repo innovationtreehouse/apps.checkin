@@ -63,7 +63,7 @@ describe('POST /api/webhooks/resend', () => {
     beforeAll(async () => {
         prevSecret = process.env.RESEND_WEBHOOK_SECRET;
         const p = await fixtureClient.person.create({
-            data: { name: `Resend Webhook Test ${TAG}`, email, household: { create: { name: 'Test HH' } } },
+            data: { name: `Resend Webhook Test ${TAG}`, email, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         personId = p.id;
         householdId = p.householdId;

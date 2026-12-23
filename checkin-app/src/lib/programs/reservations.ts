@@ -10,15 +10,17 @@ import { householdHasAdultLead, householdLeadsWhere } from "@/lib/household/lead
 import { NO_ADULT_LEAD_REFUSAL } from "@/lib/household/adultLead";
 import { householdMayEnrol, NO_EMERGENCY_CONTACT_TO_ENROL } from "@/lib/emergencyContacts/service";
 import { isMembershipFeeSettledThrough, programCoverageDate } from "@/lib/orgMembership";
-import { checkProgramAge, isKnownAdult } from "@/lib/programAge";
+import { type AgeFacts, ageBand, checkProgramAge, isKnownAdult } from "@/lib/programAge";
 import { deleteAndReleaseHold, lockProgramForClaim, ProgramCapacityError } from "@/lib/program/capacity";
 import { confirmReservedPlace, removeEnrollment, reservePlace } from "@/lib/programs/enrollmentCommands";
+import { isFreeProgram } from "@/lib/programs/freePlace";
+import { isMemberPlaceFree, memberPlaceSeat } from "@/lib/programs/memberPrice";
 import { isProgramCheckoutBroken } from "@/lib/programCheckout";
 import { isProgramStoreClosed } from "@/lib/programs/storeClosed";
 import { sendNotification } from "@/lib/notifications";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { insideReminderWindow, reservationRefusal } from "@/lib/programs/reservationRules";
-import { lockProgramRow } from "@/lib/shopify/stock";
+import { changeProgramStockWith, lockProgramRow } from "@/lib/shopify/stock";
 
 /** How a person on the previous run stands against the new one. Only "eligible" and "membership" may be reserved. */
 export type CarryOverVerdict = "eligible" | "membership" | "too young" | "too old" | "no date of birth" | "already on run" | "withdrew from run" | "household archived";
@@ -57,14 +59,14 @@ function verdictRefusal(verdict: CarryOverVerdict, name: string | null): string 
     }
 }
 
-type Person = { id: number; name: string | null; dateOfBirth: Date | null; isDeclaredAdult: boolean; household: { archivedAt: Date | null } | null };
+type Person = AgeFacts & { id: number; name: string | null; household: { archivedAt: Date | null } | null };
 
 /** Each person's verdict against `run`; people missing from the database are left out. */
 async function verdictsFor(run: Program, personIds: readonly number[]): Promise<Map<number, { person: Person; verdict: CarryOverVerdict }>> {
     const [people, rows, coverage] = await Promise.all([
         prisma.person.findMany({
             where: { id: { in: [...personIds] } },
-            select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, household: { select: { archivedAt: true } } },
+            select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, household: { select: { archivedAt: true } } },
         }),
         prisma.programParticipant.findMany({ where: { programId: run.id, personId: { in: [...personIds] } }, select: { personId: true, status: true } }),
         run.orgMemberOnly ? programCoverageDate(run) : Promise.resolve(null),
@@ -286,20 +288,20 @@ export type FamilyActor = { id: number };
  * session's stale age or household never decides it.
  */
 async function assertActsForFamily(actor: FamilyActor, personId: number, today: Date): Promise<{ householdId: number }> {
-    const person = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true, dateOfBirth: true, isDeclaredAdult: true } });
+    const person = await prisma.person.findUnique({ where: { id: personId }, select: { householdId: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     if (!person) throw new ServiceError(404, "Person not found");
     if (actor.id === personId) {
         if (!isKnownAdult(person, today)) {
-            throw new ServiceError(403, person.dateOfBirth
+            throw new ServiceError(403, ageBand(person, today) === "youth"
                 ? "A household lead confirms a place for someone under 18."
                 : "Add your date of birth (or confirm you are over 25) before confirming your place.");
         }
         return { householdId: person.householdId };
     }
-    const lead = await prisma.person.findFirst({ where: { id: actor.id, ...householdLeadsWhere(person.householdId) }, select: { dateOfBirth: true, isDeclaredAdult: true } });
+    const lead = await prisma.person.findFirst({ where: { id: actor.id, ...householdLeadsWhere(person.householdId) }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     if (!lead) throw new ServiceError(403, "Only the person or a lead of their household acts on this place.");
     if (!isKnownAdult(lead, today)) {
-        throw new ServiceError(403, lead.dateOfBirth
+        throw new ServiceError(403, ageBand(lead, today) === "youth"
             ? "A household lead under 18 can't confirm a place."
             : "Add your date of birth (or confirm you are over 25) before confirming a place.");
     }
@@ -313,7 +315,7 @@ async function reservedRow(programId: number, personId: number): Promise<void> {
 
 /**
  * The family confirms a reservation: their own enroll checks run here, and the
- * place becomes an ordinary claim, PENDING on a priced run or ACTIVE on a free one.
+ * place becomes an ordinary claim, ACTIVE when the family owes nothing, else PENDING.
  */
 export async function confirmReservation(programId: number, personId: number, actor: FamilyActor): Promise<ProgramParticipant> {
     const run = await loadRun(programId);
@@ -329,17 +331,19 @@ export async function confirmReservation(programId: number, personId: number, ac
     if (run.orgMemberOnly && !(await isMembershipFeeSettledThrough(personId, await programCoverageDate(run)))) {
         throw new ServiceError(409, "This run is for Treehouse Members, and the household's membership does not cover its year yet. Renew, then confirm.");
     }
-    const isFree = (run.orgMemberPriceCents ?? 0) === 0 && (run.nonOrgMemberPriceCents ?? 0) === 0;
-    if (!isFree && isProgramCheckoutBroken(run, await isProgramStoreClosed())) {
+    const memberPlaceFree = await isMemberPlaceFree(run, personId);
+    const owesNothing = memberPlaceFree || isFreeProgram(run);
+    if (!owesNothing && isProgramCheckoutBroken(run, await isProgramStoreClosed())) {
         throw new ServiceError(409, "This run has a price but no payment link yet, so the place can't be confirmed. Ask the program's leader to tell the Board.");
     }
 
-    const row = await prisma.$transaction(async (tx) => {
+    const { result: row } = await changeProgramStockWith(run, "confirm-reservation", async (tx) => {
         await lockLiveHouseholdsOf(tx, [personId]);
-        const confirmed = await confirmReservedPlace(tx, { programId, personId }, isFree, actor.id);
+        const seat = memberPlaceFree ? memberPlaceSeat(run) : { columns: {}, delta: 0 };
+        const confirmed = await confirmReservedPlace(tx, { programId, personId }, owesNothing, actor.id, seat.columns);
         if (!confirmed) throw new ServiceError(409, "This place changed meanwhile. Reload and try again.");
-        return confirmed;
-    });
+        return { result: confirmed, delta: seat.delta };
+    }, { inRequest: true });
     await sendNotification(personId, "PROGRAM_ENROLLMENT", { programName: run.name });
     await openPersonAgreementOnEngage(personId);
     return row;

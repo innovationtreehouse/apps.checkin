@@ -472,6 +472,7 @@ const EDGE_INCLUDE_ALLOWLIST: Record<string, string> = {
     'events/mine': 'query-shaped — self + own household only (activityMembers → where participantId in memberIds)',
     'facility/trends': 'admin-role-gated — sysadmin/board/operations',
     'facility/visits': 'admin-role-gated — sysadmin/board',
+    'facility/visits/count': 'admin-role-gated — registry authorize sysadmin/board; returns only the total, no rows',
     'finance-ops/payment-plans': 'admin-role-gated — registry authorize finance-or-board',
     'finance-ops/payments': 'admin-role-gated — registry authorize finance-or-board; reads ProgramParticipant only to word a problem\'s reason (seats used, who holds a paid seat), never returns its rows',
     'finance-ops/payment-plans/past': 'admin-role-gated — registry authorize finance-or-board',

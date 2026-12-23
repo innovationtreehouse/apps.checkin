@@ -75,6 +75,15 @@ const rawNotificationImport = [
   },
 ];
 
+// A route file pulls server code with it, so shared types live in src/types or a lib module. The
+// regex covers the `@/` alias and relative paths.
+const routeFileImport = [
+  {
+    regex: "(^@/app/|/app/|^(\\.\\.?/)+)api/(.*/)?route(\\.[jt]sx?)?$",
+    message: "Do not import an API route file outside src/app/api — move the shared type or helper to src/types or src/lib.",
+  },
+];
+
 // Client code reads through useLoad and writes through api() from @/lib/api, so a
 // write re-reads every load on screen and a failure arrives as the route's words.
 const rawFetchGlobal = [
@@ -141,6 +150,18 @@ const eslintConfig = defineConfig([
       ],
     },
   },
+  // The no-restricted-imports blocks below replace this rule for their files, so each restates it.
+  {
+    files: ["**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+    ignores: [
+      "**/__tests__/**",
+      "**/*.test.{ts,tsx}",
+      "checkin-app/{e2e,flow-tests,kiosk-flow,shopify-live,test,tests,test-support}/**",
+    ],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: routeFileImport }],
+    },
+  },
   {
     // The root layout mounts the Notifications provider; tests render it to read messages.
     files: ["checkin-app/src/**/*.{ts,tsx}"],
@@ -150,12 +171,20 @@ const eslintConfig = defineConfig([
       "**/*.test.{ts,tsx}",
     ],
     rules: {
+      "no-restricted-imports": ["error", { paths: rawNotificationImport, patterns: routeFileImport }],
+    },
+  },
+  {
+    // Routes import from each other.
+    files: ["checkin-app/src/app/api/**/*.{ts,tsx}"],
+    ignores: ["**/__tests__/**", "**/*.test.{ts,tsx}"],
+    rules: {
       "no-restricted-imports": ["error", { paths: rawNotificationImport }],
     },
   },
   {
-    // dangerouslySetInnerHTML skips React's escaping, so app code never renders raw HTML.
-    files: ["checkin-app/src/**/*.{ts,tsx}"],
+    // dangerouslySetInnerHTML skips React's escaping, so app and package code never render raw HTML.
+    files: ["checkin-app/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
     rules: { "react/no-danger": "error" },
   },
   {
@@ -163,7 +192,7 @@ const eslintConfig = defineConfig([
     files: ["packages/*/src/**/*.{ts,tsx}"],
     ignores: ["packages/component-ui/**", "**/__tests__/**", "**/*.test.{ts,tsx}"],
     rules: {
-      "no-restricted-imports": ["error", { paths: rawNotificationImport }],
+      "no-restricted-imports": ["error", { paths: rawNotificationImport, patterns: routeFileImport }],
     },
   },
   {

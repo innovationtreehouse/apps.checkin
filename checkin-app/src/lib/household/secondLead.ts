@@ -1,17 +1,15 @@
-import { calculateAge } from "@/lib/time";
+import { type AgeFacts, isKnownAdult, isYouthPerson } from "@/lib/programAge";
 
-type Age = { dateOfBirth?: Date | string | null; isDeclaredAdult?: boolean | null };
-type Member = Age & { id: number; isHouseholdLead?: boolean | null };
+type Member = AgeFacts & { id: number; isHouseholdLead?: boolean | null };
 
-/** 18 or over on `today`, an org calendar day: a DOB that says so, or the over-25 declaration. */
-export function isAdultAsOf(person: Age, today: Date): boolean {
-    if (person.dateOfBirth) return calculateAge(person.dateOfBirth, today) >= 18;
-    return !!person.isDeclaredAdult;
+/** 18 or over on `today`, an org calendar day ({@link isKnownAdult}). */
+export function isAdultAsOf(person: AgeFacts, today: Date): boolean {
+    return isKnownAdult(person, today);
 }
 
-/** A DOB on file that puts the person under 18 on `today`. An unknown age is not a known minor. */
-export function isMinorAsOf(person: Age, today: Date): boolean {
-    return !!person.dateOfBirth && calculateAge(person.dateOfBirth, today) < 18;
+/** Under 18 on `today`, by DOB or as a recorded child. An unknown age is not a known minor. */
+export function isMinorAsOf(person: AgeFacts, today: Date): boolean {
+    return isYouthPerson(person, today);
 }
 
 /**

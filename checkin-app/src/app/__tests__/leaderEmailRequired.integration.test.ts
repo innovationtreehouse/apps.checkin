@@ -20,6 +20,7 @@ import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -35,10 +36,11 @@ const asBoard = () => signedInAs(boardId, { isSysadmin: false, isBoardMember: tr
 const json = (url: string, method: string, body: unknown) =>
     new Request(url, { method, body: JSON.stringify(body) }) as unknown as NextRequest;
 
+/** Has its own lead, who has no email, so a person added to it is refused as a program leader rather than as a lead. */
 async function household() {
-    const h = await prisma.household.create({ data: { name: `${TAG} household ${++seq}` } });
-    householdIds.push(h.id);
-    return h.id;
+    const id = await householdWithLead(fixtureClient, { name: `${TAG} household ${++seq}` });
+    householdIds.push(id);
+    return id;
 }
 
 async function person(householdId: number, data: { email?: string | null; googleId?: string; isHouseholdLead?: boolean; householdJoinPending?: boolean } = {}) {

@@ -1,6 +1,7 @@
 import { it, expect, beforeEach, afterEach } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
+import { PayoutReconciliationStatus } from "../../generated/prisma/enums";
 import { configureIncome } from "../../runtime";
 import { runReconcile, lockReconciliation, collectPayouts, incomeKey } from "../../lib/reconcile";
 import { reconciliationService } from "../../services/reconciliationService";
@@ -170,7 +171,7 @@ describeDb("runReconcile — automatic transitions", () => {
   });
 
   it("the database refuses a second claim on the same deposit", async () => {
-    const base = { orgId: ORG_A, payoutDate: "2026-06-01", payoutNetCents: 1, status: "MATCHED" };
+    const base = { orgId: ORG_A, payoutDate: "2026-06-01", payoutNetCents: 1, status: PayoutReconciliationStatus.MATCHED };
     await db.payoutReconciliation.create({ data: { ...base, payoutGid: "P1", depositId: "D1" } });
     await expect(
       db.payoutReconciliation.create({ data: { ...base, payoutGid: "P2", depositId: "D1" } }),
@@ -240,7 +241,7 @@ describeDb("runReconcile — drift", () => {
   async function dismissed() {
     payout("P1", "2026-06-01", 97);
     await runReconcile(ORG_A, NOW);
-    await reconciliationService.dismiss(ORG_A, (await rowFor("P1")).id, "booked as a transfer", { userId: 1 });
+    await reconciliationService.dismiss(ORG_A, (await rowFor("P1")).id, { basis: "booked_by_hand", reason: "booked as a transfer" }, { userId: 1 });
   }
 
   it("reopens as DRIFT when the matched deposit disappears", async () => {
@@ -392,20 +393,20 @@ describeDb("reconciliationService — finance actions", () => {
 
   it("dismiss requires a reason, then resolves", async () => {
     const row = await openRow();
-    await expect(reconciliationService.dismiss(ORG_A, row.id, "  ", { userId: 1 })).rejects.toMatchObject({
+    await expect(reconciliationService.dismiss(ORG_A, row.id, { basis: "not_to_book", reason: "  " }, { userId: 1 })).rejects.toMatchObject({
       status: 400,
     });
-    const saved = await reconciliationService.dismiss(ORG_A, row.id, "booked as a transfer", { userId: 1 });
+    const saved = await reconciliationService.dismiss(ORG_A, row.id, { basis: "booked_by_hand", reason: "booked as a transfer" }, { userId: 1 });
     expect(saved).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED", reason: "booked as a transfer" });
   });
 
   it("resolving a settled row is a 409; another org's row is a 404", async () => {
     const row = await openRow();
-    await reconciliationService.dismiss(ORG_A, row.id, "x", { userId: 1 });
-    await expect(reconciliationService.dismiss(ORG_A, row.id, "y", { userId: 1 })).rejects.toMatchObject({
+    await reconciliationService.dismiss(ORG_A, row.id, { basis: "not_to_book", reason: "x" }, { userId: 1 });
+    await expect(reconciliationService.dismiss(ORG_A, row.id, { basis: "not_to_book", reason: "y" }, { userId: 1 })).rejects.toMatchObject({
       status: 409,
     });
-    await expect(reconciliationService.dismiss(ORG_B, row.id, "y", { userId: 1 })).rejects.toMatchObject({
+    await expect(reconciliationService.dismiss(ORG_B, row.id, { basis: "not_to_book", reason: "y" }, { userId: 1 })).rejects.toMatchObject({
       status: 404,
     });
   });
@@ -645,14 +646,16 @@ describeDb("seedIncomeDev", () => {
       ["OPEN", "NO_DEPOSIT", null, null, null, null],
       ["WAITING", null, null, null, null, null],
       ["OPEN", "TXN_SUM_MISMATCH", null, null, null, null],
-      ["MATCHED", null, expect.stringMatching(/^DEP-s4-[0-9a-z]{4}$/), 12000, "matched", "AUTO"],
-      ["POSTED", null, expect.stringMatching(/^DEP-s5-[0-9a-z]{4}$/), 8650, "created", "AUTO"],
-      ["RESOLVED", null, expect.stringMatching(/^DEP-s6-[0-9a-z]{4}$/), 27000, "matched", "MANUAL"],
+      ["MATCHED", null, expect.stringMatching(/^DEP-s4-[0-9a-z]{3}$/), 12000, "matched", "AUTO"],
+      ["POSTED", null, expect.stringMatching(/^DEP-s5-[0-9a-z]{3}$/), 8650, "created", "AUTO"],
+      ["RESOLVED", null, expect.stringMatching(/^DEP-s6-[0-9a-z]{3}$/), 27000, "matched", "MANUAL"],
     ]);
     expect(rows[5]).toMatchObject({ payoutNetCents: 27500, reason: expect.any(String), resolvedAt: expect.any(Date) });
-    const run = rows[0].payoutGid.slice(-4);
-    expect(rows.map((r) => r.payoutGid)).toEqual([1, 2, 3, 4, 5, 6].map((n) => `gid://shopify/ShopifyPaymentsPayout/s${n}-${run}`));
-    expect(rows.map((r) => rowKey(r))).toEqual(rows.map((r) => `income:${r.payoutGid}`));
+    const run = rows[0].payoutGid.slice(-3);
+    expect(rows.map((r) => r.payoutGid)).toEqual([1, 2, 3, 4, 5, 6].map((n) => `gid://shopify/ShopifyPaymentsPayout/s${n}${run}`));
+    const keys = rows.map((r) => rowKey(r));
+    for (const key of keys) expect(key).toMatch(/^income:h:[0-9a-f]{32}$/);
+    expect(new Set(keys).size).toBe(rows.length);
   });
 
   it("gives the payouts a new suffix once the old rows are gone", async () => {

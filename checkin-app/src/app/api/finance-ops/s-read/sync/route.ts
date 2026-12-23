@@ -1,5 +1,5 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { ApiResponseError, handler } from "@/security/handler";
 import { config } from "@/lib/config";
 import prisma from "@/lib/prisma";
@@ -76,6 +76,7 @@ export const POST = handler(
             return { SReadSyncTrigger: { success: true } };
         } catch (error) {
             logger.error("Failed to trigger s-read sync:", error);
+            await logBackendError(error, "POST /api/finance-ops/s-read/sync");
             throw new ApiResponseError(500, "Failed to start the Shopify sync");
         }
     },
@@ -109,6 +110,7 @@ export const GET = handler(
             return { SyncRun: await latestSyncRun() };
         } catch (error) {
             logger.error("Failed to read the s-read sync status:", error);
+            await logBackendError(error, "GET /api/finance-ops/s-read/sync");
             throw new ApiResponseError(500, "Failed to read the Shopify sync status");
         }
     },

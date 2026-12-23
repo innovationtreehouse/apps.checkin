@@ -219,6 +219,18 @@ describe("QuickBooksClient", () => {
     expect(sql(2)).toBe("SELECT * FROM Vendor WHERE DisplayName = 'O\\'Reilly'");
   });
 
+  it("reads one active account by id, and asks nothing for an id QuickBooks cannot hold", async () => {
+    const client = new QuickBooksClient(tokens, sandbox);
+    const card = { Id: "41", Name: "Card", FullyQualifiedName: "Card", AccountType: "Credit Card" };
+    respond("Account", [card]);
+    respond("Account", []);
+    await expect(client.accountById("41")).resolves.toEqual(card);
+    await expect(client.accountById("42")).resolves.toBeNull();
+    await expect(client.accountById("4' OR Id > '0")).resolves.toBeNull();
+    expect(sql(0)).toBe("SELECT * FROM Account WHERE Id = '41' AND Active = true");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("searches Vendors by part of their DisplayName and reads one by id", async () => {
     const client = new QuickBooksClient(tokens, sandbox);
     respond("Vendor", [{ Id: "3", DisplayName: "Pat O'Neil" }]);
@@ -247,6 +259,8 @@ describe("QuickBooksClient", () => {
   it.each([
     ["billsByIds", "Bill"],
     ["purchasesByIds", "Purchase"],
+    ["depositsByIds", "Deposit"],
+    ["journalEntriesByIds", "JournalEntry"],
   ] as const)("%s looks %s rows up by escaped id", async (method, entity) => {
     const client = new QuickBooksClient(tokens, sandbox);
     respond(entity, [{ Id: "7", TxnDate: "2025-04-01", TotalAmt: 5 }]);

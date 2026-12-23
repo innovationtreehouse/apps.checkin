@@ -62,17 +62,22 @@
  *
  * OpsHousehold — a household in either answer: Household's id, name,
  * archivedAt and address at Household's tiers; the primary valid contact's
- * name and phone at EmergencyContact's `personal`; `bgValidUntil`, from lead
+ * name, phone and email at EmergencyContact's `personal`; `bgValidUntil`, from lead
  * check dates, `internal`; `awaitingPayment`, `applicationStep` and
  * `settledForComingYear`, from process status, `internal`; `awaitingPaymentYear`,
  * the year the application awaiting payment was opened for,
- * a membership year at OrgMembershipProcess.appliesToYear's `public`; `notRenewing`, from
+ * a membership year at OrgMembershipProcess.appliesToYear's `public`; `reactivatesYear`,
+ * the membership year a grant would make a revoked household active again for, `internal`
+ * since it says that year was paid and the check still stands; `notRenewing`, from
  * OrgMembership.notRenewingYear and its audit row, `internal`; and
- * `validUntil`, `public`.
+ * `validUntil`, `public`. `lastRevoke`, on a revoked household the Board can
+ * reactivate, is when, by whom (a name) and why it was revoked, read from the
+ * audit log, `internal` as a whole like AuditLog.newData.
  *
  * OpsHouseholdMember — a member: Person's id, name, email, isBoardMember,
  * emailUndeliverableAt, isHouseholdLead, lastBackgroundCheck, dateOfBirth and
- * isDeclaredAdult at Person's tiers; `bgValidUntil` and `disputed`, from the check date and the
+ * isDeclaredAdult at Person's tiers; `ageToCome`, the age group staff recorded while the
+ * exact age is owed, `personal` like the date of birth; `bgValidUntil` and `disputed`, from the check date and the
  * check reviews, `internal`. Its `programParticipants` are OpsMemberEnrollment
  * rows (ProgramParticipant.status) with an OpsEnrollmentProgram (Program's id
  * and name).
@@ -186,13 +191,16 @@ export const classifications = {
     postalCode: "internal",
     emergencyContactName: "personal",
     emergencyContactPhone: "personal",
+    emergencyContactEmail: "personal",
     bgValidUntil: "internal",
     awaitingPayment: "internal",
     awaitingPaymentYear: "public",
     applicationStep: "internal",
     settledForComingYear: "internal",
+    reactivatesYear: "internal",
     notRenewing: "internal",
     validUntil: "public",
+    lastRevoke: "internal",
   },
   OpsHouseholdMember: {
     id: "public",
@@ -204,6 +212,7 @@ export const classifications = {
     lastBackgroundCheck: "internal",
     dateOfBirth: "personal",
     isDeclaredAdult: "internal",
+    ageToCome: "personal",
     bgValidUntil: "internal",
     disputed: "internal",
   },

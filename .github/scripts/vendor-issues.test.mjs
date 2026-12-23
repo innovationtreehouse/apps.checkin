@@ -4,7 +4,20 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CHECKOUT, couldNotRunTitle, failingTitle, mergeReports, parseRegister, plan, vendorReports } from './vendor-issues.mjs';
+import {
+    CHECKOUT,
+    applyActions,
+    couldNotRunTitle,
+    failingTitle,
+    manualReminder,
+    manualTitle,
+    mergeReports,
+    openIssues,
+    parseRegister,
+    plan,
+    previousReports,
+    vendorReports,
+} from './vendor-issues.mjs';
 
 const register = parseRegister(
     [
@@ -82,6 +95,20 @@ test('no sample opens only after three reports in a row without the ID', () => {
     const thrice = plan({ register, run, open: new Map(), vendors: shopify({ report: only01, previous: [only01, only01] }) });
     assert.deepEqual(kinds(thrice), [`create ${failingTitle('SHOP-03')}`]);
     assert.match(thrice[0].body, /No sample/);
+});
+
+test('a failing reset check opens its own issue and holds back No sample for the tests it skipped', () => {
+    const reset = parseRegister(
+        ['| QBO-03 | Sandbox only. | `qbo.ts` | `x.qbo-live.ts` |', '| QBO-19 | Not reset. | `qbo.ts` | `reset.qbo-live.ts` |'].join('\n'),
+    );
+    const skipped = report(['[QBO-19] intact', 'failed'], ['[QBO-03] a', 'pending']);
+    const actions = plan({
+        register: reset,
+        run,
+        open: new Map(),
+        vendors: { quickbooks: { result: 'failure', report: skipped, previous: [skipped, skipped] } },
+    });
+    assert.deepEqual(kinds(actions), [`create ${failingTitle('QBO-19')}`]);
 });
 
 const playwright = (...tests) => ({
@@ -184,4 +211,88 @@ test('a gmail report is read from its folder; a skipped message check counts tow
     });
     assert.deepEqual(kinds(actions), [`close ${failingTitle('GMAIL-01')}`, `create ${failingTitle('GMAIL-02')}`, `create ${failingTitle('GMAIL-10')}`]);
     assert.match(actions.find((a) => a.title === failingTitle('GMAIL-02')).body, /No sample/);
+});
+
+test('the quarter opens one manual-checks issue listing every manual: row, none once it exists', () => {
+    const reg = parseRegister(
+        [
+            '| QBO-01 | Minor version served. | `client.ts` | manual: quarterly, Intuit\'s page |',
+            '| QBO-03 | Sandbox only. | `qbo.ts` | `x.qbo-live.ts` |',
+            '| QBO-14 | 500,000 calls a month. | `pacer.ts` | manual: quarterly, dashboard |',
+        ].join('\n'),
+    );
+    const date = new Date('2026-12-21T08:17:00Z');
+    assert.equal(manualTitle(date), 'Manual vendor checks due 2026-Q4');
+    assert.equal(manualTitle(new Date('2027-01-04T08:17:00Z')), 'Manual vendor checks due 2027-Q1');
+    const action = manualReminder({ register: reg, date, exists: false });
+    assert.equal(action.kind, 'create');
+    assert.equal(action.title, 'Manual vendor checks due 2026-Q4');
+    assert.match(action.body, /\*\*QBO-01\*\*: Minor version served\./);
+    assert.match(action.body, /\*\*QBO-14\*\*/);
+    assert.doesNotMatch(action.body, /QBO-03/);
+    assert.equal(manualReminder({ register: reg, date, exists: true }), null);
+    assert.equal(manualReminder({ register, date, exists: false }), null);
+});
+
+test('open issues are read from every page, leaving out pull requests', () => {
+    const calls = [];
+    const pages = Array.from({ length: 6 }, (_, p) =>
+        Array.from({ length: 100 }, (_, i) => ({ number: p * 100 + i, title: `Issue ${p * 100 + i}` })),
+    );
+    pages[5].push({ number: 9999, title: 'A pull request', pull_request: {} });
+    const open = openIssues((args) => {
+        calls.push(args);
+        return JSON.stringify(pages);
+    });
+    assert.equal(open.size, 600);
+    assert.equal(open.get('Issue 599'), 599);
+    assert.equal(open.has('A pull request'), false);
+    assert.ok(calls[0].includes('--paginate') && calls[0].includes('--slurp'));
+});
+
+test('a failed action does not stop the ones after it, and is returned', () => {
+    const ran = [];
+    const actions = [
+        { kind: 'create', title: 'A', body: 'a' },
+        { kind: 'comment', title: 'B', body: 'b' },
+        { kind: 'close', title: 'C', body: 'c' },
+    ];
+    const failed = applyActions(actions, new Map([['B', 2], ['C', 3]]), (args) => {
+        ran.push(args.slice(0, 2).join(' '));
+        if (args[1] === 'comment') throw new Error('HTTP 502');
+    });
+    assert.deepEqual(ran, ['label create', 'issue create', 'issue comment', 'issue close']);
+    assert.deepEqual(failed, [actions[1]]);
+});
+
+test('a failed label create is returned and the issues are still attempted', () => {
+    const ran = [];
+    const failed = applyActions([{ kind: 'create', title: 'A', body: 'a' }], new Map(), (args) => {
+        ran.push(args[0]);
+        if (args[0] === 'label') throw new Error('HTTP 403');
+    });
+    assert.deepEqual(ran, ['label', 'issue']);
+    assert.deepEqual(failed, [{ kind: 'label', title: 'vendor-assumption' }]);
+});
+
+test('earlier reports: a run with no report gives null; a failed download is named', () => {
+    const fake = (artifacts, downloadFails) => (args) => {
+        if (args[0] === 'api' && args[1].includes('/workflows/')) {
+            return JSON.stringify({ workflow_runs: [{ id: 30 }, { id: 20 }, { id: 10 }] });
+        }
+        if (args[0] === 'api') return JSON.stringify({ total_count: artifacts[args[1].split('/')[5]] });
+        if (downloadFails.includes(args[2])) throw new Error('HTTP 500');
+        const dir = args[args.indexOf('-D') + 1];
+        writeFileSync(join(dir, 'report.json'), JSON.stringify(report(['[SHOP-01] a', 'passed'])));
+        return '';
+    };
+    const ok = previousReports('shopify', 30, fake({ 20: 1, 10: 0 }, []));
+    assert.equal(ok.reports.length, 2);
+    assert.ok(ok.reports[0].testResults);
+    assert.equal(ok.reports[1], null);
+    assert.deepEqual(ok.failed, []);
+
+    const broken = previousReports('shopify', 30, fake({ 20: 1, 10: 1 }, ['10']));
+    assert.equal(broken.reports[1], null);
+    assert.deepEqual(broken.failed, ['10']);
 });

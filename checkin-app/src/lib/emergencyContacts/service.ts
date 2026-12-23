@@ -1,11 +1,12 @@
 import prisma from "@/lib/prisma";
-import type { EmergencyContact } from "@/generated/prisma/client";
-import { identityKeys, sameIdentity, identityMatchReason, cleanEmail, normalizePhone } from "./identity";
+import type { EmergencyContact, Prisma } from "@/generated/prisma/client";
+import { identityKeys, sameIdentity, identityMatchReason, cleanEmail, normalizeName, normalizePhone, isValidEmail, EMAIL_ERROR } from "./identity";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { type DbClient, withTx } from "@/lib/db-client";
 import { lockLiveHouseholds } from "@/lib/household/archiveGuard";
 import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
 import { openProcess } from "@/lib/membership/lifecycle";
+import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { householdHasValidContact, isValidContact, VALID_CONTACT_WHERE } from "./valid";
 
 /**
@@ -216,61 +217,102 @@ export async function deleteContact(db: Db, householdId: number, contactId: numb
  * (a "real" contact), at which point a successful check also clears any stale
  * conflict flag. The submit-time floor ({@link householdHasValidContact}) is
  * what guarantees a complete, valid contact before a household advances.
+ *
+ * A contact that doesn't count passes on no email or relationship to a different
+ * person: see {@link writeOver}.
  */
-export async function upsertPrimaryContact(
-    client: Db,
-    householdId: number,
-    fields: { name?: string | null; phone?: string | null; email?: string | null },
-): Promise<EmergencyContact | null> {
+export async function upsertPrimaryContact(client: Db, householdId: number, fields: PrimaryFields): Promise<EmergencyContact | null> {
     const result = await withTx(client, async (db) => {
         await lockLiveHouseholds(db, [householdId]);
         const primary = await db.emergencyContact.findFirst({
             where: { householdId },
             orderBy: [{ priority: "asc" }, { id: "asc" }],
         });
-
-        // A field the caller never sent is not an instruction to clear it: absent
-        // keys fall back to what is stored, so a form that collects a subset of the
-        // contact can't blank the rest.
-        const sent = (v: string | null | undefined) => (v == null ? undefined : v.trim());
-        const name = sent(fields.name) ?? primary?.name.trim() ?? "";
-        const phone = sent(fields.phone) ?? primary?.phone.trim() ?? "";
-        const email = (sent(fields.email) ?? primary?.email ?? "") || null;
-        if (!name && !phone && !email) return null;
-
-        if (phone && !isValidPhone(phone)) {
-            throw new EmergencyContactError("incomplete", PHONE_ERROR);
-        }
-
-        const complete = !!name && !!phone;
-        // Blanking a field is not a delete path: refuse a save that would strip the
-        // name or phone off a contact that has both.
-        if (!complete && primary?.name.trim() && primary.phone.trim()) {
-            throw new EmergencyContactError(
-                "incomplete",
-                "An emergency contact needs both a name and a phone number. To take this contact off the household, remove it instead of clearing it.",
-            );
-        }
-
-        if (complete) await assertExternal(db, householdId, { name, phone, email });
-
-        const data = {
-            name,
-            phone: formatPhone(phone),
-            email,
-            phoneDigits: normalizePhone(phone),
-            emailNorm: cleanEmail(email),
-            ...(complete && { conflictParticipantId: null, conflictedAt: null }),
-        };
-
-        const saved = primary
-            ? await db.emergencyContact.update({ where: { id: primary.id }, data })
-            : await db.emergencyContact.create({ data: { householdId, priority: 0, ...data } });
-        return saved;
+        return writeOver(db, householdId, primary, fields);
     });
     // The privileged attendance roster carries contacts.
     invalidateAttendanceCache();
     return result;
+}
+
+/**
+ * The Board editor's save. Its form shows the household's first valid contact,
+ * or blank fields when there is none, so it edits that contact or else writes
+ * over the primary one. Unlike {@link upsertPrimaryContact} it refuses a
+ * half-filled contact, and a new malformed email. Blank fields on a household with no valid contact are the
+ * form as it opened, so they write nothing and return null. `before` is the
+ * contact as it stood, for the audit row.
+ */
+export async function saveBoardContact(
+    client: Db,
+    householdId: number,
+    fields: PrimaryFields,
+): Promise<{ before: EmergencyContact | null; saved: EmergencyContact | null } | null> {
+    const result = await withTx(client, async (db) => {
+        await lockLiveHouseholds(db, [householdId]);
+        const contacts = await listContacts(db, householdId);
+        const shown = contacts.find(isValidContact);
+        const name = fields.name ?? shown?.name ?? "";
+        const phone = fields.phone ?? shown?.phone ?? "";
+        const email = fields.email?.trim();
+        if (!shown && !name.trim() && !phone.trim() && !email) return null;
+        requireComplete({ name, phone });
+        // The form re-sends the stored email on every save, so a malformed one already on file must not block other edits.
+        if (email && email !== shown?.email?.trim() && !isValidEmail(email)) throw new EmergencyContactError("incomplete", EMAIL_ERROR);
+        const before = shown ?? contacts[0] ?? null;
+        return { before, saved: await writeOver(db, householdId, before, { name, phone, email }) };
+    });
+    // The privileged attendance roster carries contacts.
+    invalidateAttendanceCache();
+    return result;
+}
+
+type PrimaryFields = { name?: string | null; phone?: string | null; email?: string | null };
+
+/** Writes the fields over `stored`, or creates a contact when there is none. The caller holds the household lock. */
+async function writeOver(db: Db, householdId: number, stored: EmergencyContact | null, fields: PrimaryFields): Promise<EmergencyContact | null> {
+    // A field the caller never sent is not an instruction to clear it: absent
+    // keys fall back to what is stored, so a form that collects a subset of the
+    // contact can't blank the rest.
+    const sent = (v: string | null | undefined) => (v == null ? undefined : v.trim());
+    const name = sent(fields.name) ?? stored?.name.trim() ?? "";
+    const phone = sent(fields.phone) ?? stored?.phone.trim() ?? "";
+    // A new name over a contact that doesn't count is a different person. A flagged
+    // contact's email may be the member match itself, so it carries over to nobody.
+    const replaced = !!stored && !isValidContact(stored) && !!name && normalizeName(name) !== normalizeName(stored.name);
+    const keepsEmail = !replaced && stored?.conflictParticipantId == null;
+    const email = (sent(fields.email) ?? (keepsEmail ? stored?.email : null) ?? "") || null;
+    if (!name && !phone && !email) return null;
+
+    if (phone && !isValidPhone(phone)) {
+        throw new EmergencyContactError("incomplete", PHONE_ERROR);
+    }
+
+    const complete = !!name && !!phone;
+    // Blanking a field is not a delete path: refuse a save that would strip the
+    // name or phone off a contact that has both.
+    if (!complete && stored?.name.trim() && stored.phone.trim()) {
+        throw new EmergencyContactError(
+            "incomplete",
+            "An emergency contact needs both a name and a phone number. To take this contact off the household, remove it instead of clearing it.",
+        );
+    }
+
+    if (complete) await assertExternal(db, householdId, { name, phone, email });
+
+    const data = {
+        name,
+        phone: formatPhone(phone),
+        email,
+        phoneDigits: normalizePhone(phone),
+        emailNorm: cleanEmail(email),
+        ...(replaced && { relationship: null }),
+        ...(complete && { conflictParticipantId: null, conflictedAt: null }),
+    };
+
+    return stored
+        ? db.emergencyContact.update({ where: { id: stored.id }, data })
+        : db.emergencyContact.create({ data: { householdId, priority: 0, ...data } });
 }
 
 export function listContacts(db: Db, householdId: number): Promise<EmergencyContact[]> {
@@ -282,10 +324,6 @@ export function listValidContacts(db: Db, householdId: number): Promise<Emergenc
         where: { householdId, ...VALID_CONTACT_WHERE },
         orderBy: [{ priority: "asc" }, { id: "asc" }],
     });
-}
-
-export async function getPrimaryValidContact(db: Db, householdId: number): Promise<EmergencyContact | null> {
-    return (await listValidContacts(db, householdId))[0] ?? null;
 }
 
 export { householdHasValidContact };
@@ -353,30 +391,31 @@ export async function reconcileAndWarn(db: Db, householdId: number): Promise<Eme
 }
 
 /**
- * The predicate behind both the notification count and the Membership Audit list
- * view: member/in-intake households with zero valid emergency contacts (the
- * "lead didn't remediate" alarm). A household is in scope when it has an ACTIVE
- * membership or an in-flight membership process. Returns the household ids so
- * callers can either count them or hydrate them.
+ * Households that must have a valid emergency contact: an ACTIVE membership, a
+ * submitted application still open, or someone holding a place in an unfinished
+ * program, member or not. Never a denied or an archived household.
+ */
+const NEEDS_CONTACT_WHERE: Prisma.HouseholdWhereInput = {
+    archivedAt: null,
+    NOT: { orgMembership: { is: { status: "DENIED" } } },
+    OR: [
+        { orgMembership: { is: { status: "ACTIVE" } } },
+        { orgMembership: { is: { processes: { some: { ...openProcess.where, submittedAt: { not: null } } } } } },
+        { householdMembers: { some: { programParticipants: { some: { program: { phase: { not: "FINISHED" } }, ...ENROLLED_PARTICIPANT } } } } },
+    ],
+};
+
+/**
+ * The predicate behind the notification count, the menu count and the Membership
+ * Audit list: households in {@link NEEDS_CONTACT_WHERE} with zero valid emergency
+ * contacts. Returns the household ids so callers can either count or hydrate them.
  */
 export async function findHouseholdsMissingValidContact(db: Db = prisma): Promise<number[]> {
-    const scoped = await db.household.findMany({
-        where: {
-            orgMembership: { is: { OR: [{ status: "ACTIVE" }, { processes: { some: openProcess.where } }] } },
-        },
+    const households = await db.household.findMany({
+        where: { ...NEEDS_CONTACT_WHERE, emergencyContacts: { none: VALID_CONTACT_WHERE } },
         select: { id: true },
     });
-    if (scoped.length === 0) return [];
-    const withValid = await db.emergencyContact.findMany({
-        where: {
-            householdId: { in: scoped.map((h) => h.id) },
-            ...VALID_CONTACT_WHERE,
-        },
-        select: { householdId: true },
-        distinct: ["householdId"],
-    });
-    const validSet = new Set(withValid.map((c) => c.householdId));
-    return scoped.filter((h) => !validSet.has(h.id)).map((h) => h.id);
+    return households.map((h) => h.id);
 }
 
 export async function countHouseholdsMissingValidContact(db: Db = prisma): Promise<number> {

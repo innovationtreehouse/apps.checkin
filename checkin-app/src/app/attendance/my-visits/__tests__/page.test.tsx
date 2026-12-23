@@ -4,8 +4,9 @@ jest.mock("next/navigation", () => require("@/test-helpers/rtl").navMock());
 jest.mock("next-auth/react", () => require("@/test-helpers/rtl").authMock());
 jest.mock("@mantine/notifications", () => ({ notifications: { show: jest.fn() } }));
 
-import { screen, fireEvent, waitFor } from "@testing-library/react";
-import { renderWithProviders, mockFetchJson, setSession, setPathname, resetRtl, router } from "@/test-helpers/rtl";
+import { screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { ModalsProvider } from "@mantine/modals";
+import { renderWithProviders, mockFetchJson, setSession, setPathname, resetRtl, router, pressFromKeyboard } from "@/test-helpers/rtl";
 import { notifications } from "@mantine/notifications";
 import MyVisits from "../page";
 
@@ -83,11 +84,13 @@ describe("attendance/my-visits page", () => {
   it("deletes a visit after confirmation", async () => {
     setSession({ id: 1 });
     const fetchMock = mockRoutes();
-    window.confirm = jest.fn().mockReturnValue(true);
-    renderWithProviders(<MyVisits />);
+    renderWithProviders(<ModalsProvider><MyVisits /></ModalsProvider>);
     await screen.findByText("Open Gym");
 
     fireEvent.click(screen.getAllByRole("button", { name: "Delete visit" })[0]);
+    const dialog = await screen.findByRole("dialog", { name: "Delete this visit?" });
+    expect(dialog).toHaveTextContent(/your visit on 1\/1\/2026/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete visit" }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith("/api/attendance/manual/1", expect.objectContaining({ method: "DELETE" })),
@@ -97,14 +100,17 @@ describe("attendance/my-visits page", () => {
     );
   });
 
-  it("does not delete when the confirmation is dismissed", async () => {
+  it("does not delete when the confirmation is cancelled, and returns focus to the button", async () => {
     setSession({ id: 1 });
     const fetchMock = mockRoutes();
-    window.confirm = jest.fn().mockReturnValue(false);
-    renderWithProviders(<MyVisits />);
+    renderWithProviders(<ModalsProvider><MyVisits /></ModalsProvider>);
     await screen.findByText("Open Gym");
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Delete visit" })[0]);
+    const trigger = screen.getAllByRole("button", { name: "Delete visit" })[0];
+    pressFromKeyboard(trigger);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
 
     expect(fetchMock).not.toHaveBeenCalledWith("/api/attendance/manual/1", expect.objectContaining({ method: "DELETE" }));
   });

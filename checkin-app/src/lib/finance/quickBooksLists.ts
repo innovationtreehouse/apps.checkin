@@ -59,7 +59,7 @@ export async function savedQuickBooksAccounts(): Promise<SavedAccount[]> {
 // Stand-in accounts for CHECKIN_ENV=local: the dev seed's names, with digit ids as the role form
 // requires, and one inactive account so the inactive path can be tried locally.
 export const LOCAL_QUICKBOOKS_ACCOUNTS = [
-    ...DEV_SEED_ACCOUNTS.map((a, i) => ({ id: String(8001 + i), ...a, active: true })),
+    ...DEV_SEED_ACCOUNTS.map(({ name, accountType }, i) => ({ id: String(8001 + i), name, accountType, active: true })),
     { id: "8900", name: "Old savings", accountType: "Bank", active: false },
 ];
 

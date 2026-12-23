@@ -109,7 +109,6 @@ const admin = (over: Partial<NonNullable<TodoCounts['admin']>> = {}): TodoCounts
     trustedAdults: 0,
     householdsMissingContact: 0,
     unclaimedHouseholds: 0,
-    brokenHouseholds: 0,
     brokenEmails: 0,
     settingsMisconfig: 0,
     programsMisconfig: 0,
@@ -293,9 +292,7 @@ describe('tabBadgeFor', () => {
     ]);
   });
 
-  it('broken-households tab is red (board action, blocking), the other audit tabs gray', () => {
-    expect(tabBadgeFor('/membership-audit/broken', admin({ brokenHouseholds: 2 })))
-      .toEqual({ count: 2, color: 'red', label: '2 households without a lead' });
+  it('audit tabs are gray', () => {
     expect(tabBadgeFor('/membership-audit/emergency-contacts', admin({ householdsMissingContact: 1 })))
       .toEqual({ count: 1, color: 'gray', label: '1 household missing an emergency contact' });
     expect(tabBadgeFor('/membership-audit/unclaimed', admin({ unclaimedHouseholds: 3 })))
@@ -309,7 +306,6 @@ describe('tabBadgeFor', () => {
 
   it('hides action/gap tabs at zero', () => {
     expect(tabBadgeFor('/membership-ops/applications', admin())).toBeNull();
-    expect(tabBadgeFor('/membership-audit/broken', admin())).toBeNull();
   });
 
   it('finance-ops tabs badge their own queue (green), hidden at zero', () => {
@@ -395,7 +391,7 @@ describe('sectionTabBadge — grouped tabs', () => {
 });
 
 // The /membership-audit section badge is a roll-up of its tabs; keep them in lockstep.
-// Red section total == broken tab; gray section total == emergency + unclaimed tabs.
+// Gray section total == emergency + unclaimed tabs.
 describe('system-status infra-health badge', () => {
   it('no badge when the payload has no configHealth (non-admin) or zero issues', () => {
     expect(navBadgeFor('/system-status', base)).toEqual([]);
@@ -423,26 +419,23 @@ describe('system-status infra-health badge', () => {
     expect(badges).toEqual([{ count: 5, color: 'red', label: '2 config issues, 3 cron jobs unhealthy' }]);
   });
 
-  it('adds Problems stuck over a day to the same pill, itemized', () => {
+  it('adds Problems stuck over a day or unread to the same pill, itemized', () => {
     expect(navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 0, unhealthyCronJobs: 0, stuckProblems: 1 } }))
-      .toEqual([{ count: 1, color: 'red', label: '1 problem stuck over a day' }]);
+      .toEqual([{ count: 1, color: 'red', label: '1 problem stuck over a day or unread' }]);
     expect(navBadgeFor('/system-status', { ...base, configHealth: { openIssues: 1, unhealthyCronJobs: 2, stuckProblems: 4 } }))
-      .toEqual([{ count: 7, color: 'red', label: '1 config issue, 2 cron jobs unhealthy, 4 problems stuck over a day' }]);
+      .toEqual([{ count: 7, color: 'red', label: '1 config issue, 2 cron jobs unhealthy, 4 problems stuck over a day or unread' }]);
   });
 });
 
 describe('membership-audit nav ↔ tab agreement', () => {
   it('section badges equal the sum of their tab badges', () => {
-    const counts = admin({ brokenHouseholds: 2, householdsMissingContact: 3, unclaimedHouseholds: 4 });
+    const counts = admin({ householdsMissingContact: 3, unclaimedHouseholds: 4 });
     const nav = navBadgeFor('/membership-audit', counts);
-    const navRed = nav.find((b) => b.color === 'red')?.count ?? 0;
     const navGray = nav.find((b) => b.color === 'gray')?.count ?? 0;
 
-    const broken = tabBadgeFor('/membership-audit/broken', counts)?.count ?? 0;
     const emergency = tabBadgeFor('/membership-audit/emergency-contacts', counts)?.count ?? 0;
     const unclaimed = tabBadgeFor('/membership-audit/unclaimed', counts)?.count ?? 0;
 
-    expect(navRed).toBe(broken);
     expect(navGray).toBe(emergency + unclaimed);
   });
 });

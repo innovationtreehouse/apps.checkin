@@ -71,7 +71,7 @@ async function setCheckPolicy() {
 async function board(): Promise<number> {
     const n = seq++;
     const p = await fixtureClient.person.create({
-        data: { email: `board-${n}-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board ${n} ${TAG}` } }, roles: { create: [{ role: 'BOARD' }] } },
+        data: { email: `board-${n}-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board ${n} ${TAG}` } }, roles: { create: [{ role: 'BOARD' }] } },
     });
     return p.id;
 }
@@ -83,9 +83,8 @@ async function family(status: 'NONE' | 'ACTIVE' = 'NONE') {
         data: { name: `Family ${n} ${TAG}`, line1: '123 Test St', city: 'Austin', state: 'TX', postalCode: '78701' },
     });
     const lead = await fixtureClient.person.create({
-        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, householdId: household.id },
+        data: { email: `lead-${n}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, isHouseholdLead: true, householdId: household.id },
     });
-    await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const adult = await fixtureClient.person.create({
         data: { email: `adult-${n}-${TAG}@example.com`, name: 'Other Adult', isDeclaredAdult: true, householdId: household.id },
     });

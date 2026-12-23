@@ -5,7 +5,7 @@
  * No actor may grant their own household a volunteer discount or a
  * background-check date, under any role: the household volunteer flag, the
  * volunteer-designation allowlist. The participant edit writes no
- * background-check date at all.
+ * background-check date at all. Their own household's emergency contact is theirs to edit.
  */
 
 import { PATCH as HOUSEHOLD_PATCH } from '@/app/api/membership-ops/households/[id]/route';
@@ -16,6 +16,7 @@ import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
 import { SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -49,17 +50,15 @@ describe('own-household grant guards', () => {
 
     beforeAll(async () => {
         await wipe();
-        const own = await fixtureClient.household.create({
-            data: { name: `Own ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } },
+        ownHouseholdId = await householdWithLead(fixtureClient, {
+            name: `Own ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } },
         });
-        const other = await fixtureClient.household.create({
-            data: { name: `Other ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } } },
+        otherHouseholdId = await householdWithLead(fixtureClient, {
+            name: `Other ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE', isVolunteerFamily: false } },
         });
-        ownHouseholdId = own.id;
-        otherHouseholdId = other.id;
-        actorId = (await fixtureClient.person.create({ data: { email: `actor-${TAG}@gmail.com`, name: 'Actor', isBoardMember: true, isSysadmin: true, householdId: own.id } })).id;
-        spouseId = (await fixtureClient.person.create({ data: { email: `spouse-${TAG}@gmail.com`, name: 'Spouse', householdId: own.id } })).id;
-        outsiderId = (await fixtureClient.person.create({ data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', householdId: other.id } })).id;
+        actorId = (await fixtureClient.person.create({ data: { email: `actor-${TAG}@gmail.com`, name: 'Actor', isBoardMember: true, isSysadmin: true, householdId: ownHouseholdId } })).id;
+        spouseId = (await fixtureClient.person.create({ data: { email: `spouse-${TAG}@gmail.com`, name: 'Spouse', householdId: ownHouseholdId } })).id;
+        outsiderId = (await fixtureClient.person.create({ data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', householdId: otherHouseholdId } })).id;
         await prisma.account.create({ data: { userId: outsiderId, type: 'oauth', provider: 'google', providerAccountId: `${TAG}-${outsiderId}` } });
     });
 
@@ -81,6 +80,18 @@ describe('own-household grant guards', () => {
             expect(await lastRefusal()).toEqual({ reason: 'own_household', table: 'OrgMembership', subject: { householdId: ownHouseholdId }, attempted: { isVolunteerFamily: true } });
         });
 
+        it('refuses unflagging the actor’s own household, and audits the attempt', async () => {
+            await prisma.orgMembership.update({ where: { householdId: ownHouseholdId }, data: { isVolunteerFamily: true } });
+            try {
+                const res = await HOUSEHOLD_PATCH(jsonReq('PATCH', { isVolunteerFamily: false }) as never, params(ownHouseholdId));
+                expect(res.status).toBe(403);
+                expect((await prisma.orgMembership.findUnique({ where: { householdId: ownHouseholdId } }))?.isVolunteerFamily).toBe(true);
+                expect(await lastRefusal()).toEqual({ reason: 'own_household', table: 'OrgMembership', subject: { householdId: ownHouseholdId }, attempted: { isVolunteerFamily: false } });
+            } finally {
+                await prisma.orgMembership.update({ where: { householdId: ownHouseholdId }, data: { isVolunteerFamily: false } });
+            }
+        });
+
         it('allows an own-household edit that resends the unchanged flag', async () => {
             const res = await HOUSEHOLD_PATCH(jsonReq('PATCH', { name: `Own ${TAG} renamed`, isVolunteerFamily: false }) as never, params(ownHouseholdId));
             expect(res.status).toBe(200);
@@ -90,6 +101,21 @@ describe('own-household grant guards', () => {
             const res = await HOUSEHOLD_PATCH(jsonReq('PATCH', { isVolunteerFamily: true }) as never, params(otherHouseholdId));
             expect(res.status).toBe(200);
             expect((await prisma.orgMembership.findUnique({ where: { householdId: otherHouseholdId } }))?.isVolunteerFamily).toBe(true);
+        });
+    });
+
+    describe('household emergency contact PATCH', () => {
+        it.each([
+            ['a Board member', { isSysadmin: false, isBoardMember: true }, 'Dana Board'],
+            ['a sysadmin', { isSysadmin: true, isBoardMember: false }, 'Dana Sysadmin'],
+        ])('lets %s save the contact of their own household', async (_label, roles, name) => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: actorId, ...roles } });
+            const refusals = () => prisma.auditLog.count({ where: { actorId, tableName: SELF_GRANT_REFUSAL_TABLE } });
+            const before = await refusals();
+            const res = await HOUSEHOLD_PATCH(jsonReq('PATCH', { emergencyContactName: name, emergencyContactPhone: '555-555-2000' }) as never, params(ownHouseholdId));
+            expect(res.status).toBe(200);
+            expect(await prisma.emergencyContact.count({ where: { householdId: ownHouseholdId, name } })).toBe(1);
+            expect(await refusals()).toBe(before);
         });
     });
 

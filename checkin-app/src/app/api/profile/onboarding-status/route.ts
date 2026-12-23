@@ -1,8 +1,8 @@
 import { orgToday } from "@/lib/appSettings";
 import { isValidContact } from "@/lib/emergencyContacts/valid";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from '@/lib/prisma';
-import { isYouth } from "@/lib/time";
+import { isYouthPerson } from "@/lib/programAge";
 import { handler, ApiResponseError, notFound, unauthorized } from "@/security/handler";
 
 export const GET = handler(
@@ -26,7 +26,7 @@ export const GET = handler(
             }
 
             // Youth are never required to provide a phone number
-            const needsPhone = !user.phone && !isYouth(user.dateOfBirth, await orgToday());
+            const needsPhone = !user.phone && !isYouthPerson(user, await orgToday());
             const isLead = user.isHouseholdLead;
 
             // A lead needs a contact when no valid (non-member, complete) one exists.
@@ -46,6 +46,7 @@ export const GET = handler(
         } catch (error) {
             if (error instanceof ApiResponseError) throw error;
             logger.error("Error checking onboarding status:", error);
+            await logBackendError(error, "GET /api/profile/onboarding-status");
             throw new ApiResponseError(500, "Failed to check status");
         }
     }

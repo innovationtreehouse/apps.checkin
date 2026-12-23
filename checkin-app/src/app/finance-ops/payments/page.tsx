@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Stack } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { clearError, errorMessage, HttpError, LoadError, showError, showSuccess } from '@checkin/component-ui';
+import { clearError, errorMessage, HttpError, showError, showSuccess } from '@checkin/component-ui';
 import { api } from '@/lib/api';
 import { useRequireRole } from '@/hooks/useRequireRole';
 import { hasAnyRole } from '@/lib/nav/gates';
@@ -15,6 +15,13 @@ import type { PaymentException, SyncRun, SyncStatus } from './payments';
 import { PaymentProblemsTable } from './PaymentProblemsTable';
 import { PaymentsSyncHeader } from './PaymentsSyncHeader';
 import { ResolveProblemModal } from './ResolveProblemModal';
+
+const DONE_MESSAGES = {
+  claim: "Claimed. It stays on this list until it's marked as handled.",
+  unclaim: 'Unclaimed. Anyone on the Board can claim it.',
+  resolve: 'Marked as handled and removed from this list.',
+  dispute_won: 'Dispute recorded as won.',
+} as const;
 
 // Mirrors POST /api/finance-ops/payments/reconcile.
 type ReconcileRun = { configured: boolean; ordersScanned: number; reversalsRaised: number; failed: number };
@@ -52,7 +59,7 @@ export default function PaymentProblemsPage() {
 
   const [rows, setRows] = useState<PaymentException[]>([]);
   const [loading, setLoading] = useState(true);
-  // The latest rows load's failure; while set, LoadError stands in for the table.
+  // The latest rows load's failure; while set, it shows in place of the table.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [resolveOpened, { open: openResolve, close: closeResolve }] = useDisclosure(false);
   const [pendingResolve, setPendingResolve] = useState<PaymentException | null>(null);
@@ -123,13 +130,13 @@ export default function PaymentProblemsPage() {
     }
   }, [ready, fetchRows, fetchSyncStatus]);
 
-  const patch = async (id: number, action: 'acknowledge' | 'resolve' | 'dispute_won', noteText?: string) => {
+  const patch = async (id: number, action: keyof typeof DONE_MESSAGES, noteText?: string) => {
     setBusyId(id);
     try {
       await api(`/api/finance-ops/payments/${id}`, { method: 'PATCH', body: JSON.stringify({ action, note: noteText }) });
       await fetchRows();
       notifyNavRefresh();
-      showSuccess(action === 'acknowledge' ? 'Payment problem acknowledged.' : action === 'dispute_won' ? 'Dispute recorded as won.' : 'Payment problem resolved.');
+      showSuccess(DONE_MESSAGES[action]);
     } catch (e) {
       showError(errorMessage(e));
       if (e instanceof HttpError && e.status === 409) fetchRows();
@@ -271,15 +278,12 @@ export default function PaymentProblemsPage() {
         onSync={triggerSync}
       />
 
-      {loadError ? (
-        <LoadError what="the payment problems" message={loadError} onRetry={() => void fetchRows()} />
-      ) : (
-        <PaymentProblemsTable
-          rows={rows}
-          busyId={busyId}
-          actions={isBoard ? { onAcknowledge: (id) => patch(id, 'acknowledge'), onResolve: (row) => handleResolve(row), onDisputeWon: (row) => handleResolve(row, true) } : null}
-        />
-      )}
+      <PaymentProblemsTable
+        rows={rows}
+        error={loadError ? { what: 'the payment problems', message: loadError, onRetry: () => void fetchRows() } : null}
+        busyId={busyId}
+        actions={isBoard ? { onClaim: (id) => patch(id, 'claim'), onUnclaim: (id) => patch(id, 'unclaim'), onResolve: (row) => handleResolve(row), onDisputeWon: (row) => handleResolve(row, true) } : null}
+      />
 
       {isBoard && (
         <>

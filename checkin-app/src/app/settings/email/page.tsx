@@ -11,6 +11,7 @@ import { SETTINGS_ADMIN_ROLES } from "@/lib/nav/sections/settings";
 import { isValidEmailHeader, parseEmailHeaderList } from "@/lib/emailHeader";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { normalizeTaxIdNumber } from "@/lib/taxIdNumber";
+import { DONOR_LETTER_ORG_NAME_MAX_LEN, normalizeDonorLetterOrgName } from "@/lib/donorLetterOrgName";
 import { REGISTRY } from "@/lib/email-templates/registry";
 
 const ACK_MEMBERSHIP = REGISTRY["scholarship.ackMembership"];
@@ -25,6 +26,7 @@ interface Settings {
   bgReviewerEmailAddress: string | null;
   financeContactEmail: string | null;
   taxIdNumber: string | null;
+  donorLetterOrgName: string | null;
   financeAlertEmailBouncedAt: string | null;
   boardEmailBouncedAt: string | null;
   sysadminEmailBouncedAt: string | null;
@@ -84,6 +86,7 @@ export default function EmailSettingsPage() {
   const [bgReviewerList, setBgReviewerList] = useState("");
   const [financeContact, setFinanceContact] = useState("");
   const [taxId, setTaxId] = useState("");
+  const [orgName, setOrgName] = useState("");
   const [ackSubject, setAckSubject] = useState("");
   const [ackMembershipBody, setAckMembershipBody] = useState("");
   const [ackProgramBody, setAckProgramBody] = useState("");
@@ -98,6 +101,8 @@ export default function EmailSettingsPage() {
 
   const { data: settingsData, error: settingsError, reload: reloadSettings } = useLoad<{ settings: Settings }>(ready ? "/api/settings/email" : null);
   const { data: templatesData, error: templatesError, reload: reloadTemplates } = useLoad<{ templates: TemplateRow[] }>(ready ? "/api/settings/templates" : null);
+  const { data: registryOrg } = useLoad<{ org?: { name: string } }>(ready ? "/api/settings/email/org-name" : null);
+  const registryName = registryOrg?.org?.name;
   const data = useMemo(
     () => (settingsData && templatesData ? { settings: settingsData.settings, templates: templatesData.templates } : null),
     [settingsData, templatesData],
@@ -148,6 +153,7 @@ export default function EmailSettingsPage() {
           bgReviewerEmailAddress: reviewers || null,
           financeContactEmail: contact || null,
           taxIdNumber: ein || null,
+          donorLetterOrgName: normalizeDonorLetterOrgName(orgName),
           scholarshipAckSubject: ackSubject.trim() || null,
           scholarshipAckMembershipBody: ackMembershipBody.trim() || null,
           scholarshipAckProgramBody: ackProgramBody.trim() || null,
@@ -172,7 +178,7 @@ export default function EmailSettingsPage() {
     } catch (e) { showError(errorMessage(e)); }
   };
 
-  const current = { emailFrom, emailReplyTo, financeAlert, boardAddress, sysadminList, bgReviewerList, financeContact, taxId, ackSubject, ackMembershipBody, ackProgramBody };
+  const current = { emailFrom, emailReplyTo, financeAlert, boardAddress, sysadminList, bgReviewerList, financeContact, taxId, orgName, ackSubject, ackMembershipBody, ackProgramBody };
   const isDirty = !!initial && !shallowEqual(initial, current);
   useUnsavedGuard(isDirty);
   useSeedForm(data, isDirty, ({ settings, templates }) => {
@@ -185,6 +191,7 @@ export default function EmailSettingsPage() {
       bgReviewerList: settings.bgReviewerEmailAddress ?? "",
       financeContact: settings.financeContactEmail ?? "",
       taxId: settings.taxIdNumber ?? "",
+      orgName: settings.donorLetterOrgName ?? "",
       ackSubject: savedPart(templates, "scholarship.ackMembership", "subject"),
       ackMembershipBody: savedPart(templates, "scholarship.ackMembership", "body"),
       ackProgramBody: savedPart(templates, "scholarship.ackProgram", "body"),
@@ -197,6 +204,7 @@ export default function EmailSettingsPage() {
     setBgReviewerList(snap.bgReviewerList);
     setFinanceContact(snap.financeContact);
     setTaxId(snap.taxId);
+    setOrgName(snap.orgName);
     setAckSubject(snap.ackSubject);
     setAckMembershipBody(snap.ackMembershipBody);
     setAckProgramBody(snap.ackProgramBody);
@@ -258,7 +266,7 @@ export default function EmailSettingsPage() {
             />
             <TextInput
               label="Reply-To address"
-              description="Where replies go. Comma-separated for multiple addresses. Blank = replies go to the From address."
+              description="Where replies go. Comma-separated for multiple addresses. Blank = the environment Reply-To, or the From address if there is none."
               placeholder="info@example.com, ops@example.com"
               w={440}
               value={emailReplyTo}
@@ -323,6 +331,15 @@ export default function EmailSettingsPage() {
               value={taxId}
               error={fieldErrors.taxId}
               onChange={(e) => { setTaxId(e.currentTarget.value); setFieldErrors((f) => ({ ...f, taxId: undefined })); }}
+            />
+            <TextInput
+              label="Organization name"
+              description={`The name donors see in the thank-you letter for a gift of goods. Blank = ${registryName ? `"${registryName}"` : "the organization's registered name in this app"}.`}
+              placeholder={registryName}
+              maxLength={DONOR_LETTER_ORG_NAME_MAX_LEN}
+              w={440}
+              value={orgName}
+              onChange={(e) => setOrgName(e.currentTarget.value)}
             />
             <TextInput
               label="Scholarship ACK subject"

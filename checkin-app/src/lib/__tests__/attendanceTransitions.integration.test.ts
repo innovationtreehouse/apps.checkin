@@ -35,7 +35,7 @@ describe('attendanceTransitions', () => {
         programId = program.id;
 
         const p = await fixtureClient.person.create({
-            data: { name: 'AT Enrolled', email: `enrolled-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: 'AT Enrolled', email: `enrolled-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         participantId = p.id;
         householdIds.push(p.householdId);
@@ -44,7 +44,7 @@ describe('attendanceTransitions', () => {
         });
 
         const u = await fixtureClient.person.create({
-            data: { name: 'AT Unenrolled', email: `unenrolled-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: 'AT Unenrolled', email: `unenrolled-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         unenrolledId = u.id;
         householdIds.push(u.householdId);

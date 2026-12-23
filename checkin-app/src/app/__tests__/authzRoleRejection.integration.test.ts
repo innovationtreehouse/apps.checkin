@@ -39,10 +39,10 @@ import { GET as NOTIFICATIONS_GET } from '@/app/api/notifications/route';
 import { POST as CONTRACT_SYNC_POST } from '@/app/api/membership/contract/sync/route';
 import { POST as ONBOARDING_POST } from '@/app/api/profile/onboarding/route';
 // ---- routes filled in by the authz drift-guard sweep ----------------------
-import { GET as BROKEN_HH_GET } from '@/app/api/admin/broken-households/route';
 import { GET as LOCALIZATION_GET, PUT as LOCALIZATION_PUT } from '@/app/api/admin/settings/localization/route';
 import { GET as BADGES_GET } from '@/app/api/facility/badges/route';
 import { GET as FAC_VISITS_GET, PATCH as FAC_VISITS_PATCH, DELETE as FAC_VISITS_DELETE } from '@/app/api/facility/visits/route';
+import { GET as FAC_VISITS_COUNT_GET } from '@/app/api/facility/visits/count/route';
 import { POST as FAC_VISITS_INSERT_POST } from '@/app/api/facility/visits/insert/route';
 import { GET as MISSING_CONTACT_GET } from '@/app/api/membership-audit/households-missing-contact/route';
 import { GET as UNCLAIMED_GET } from '@/app/api/membership-audit/unclaimed-households/route';
@@ -70,6 +70,7 @@ import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -124,11 +125,11 @@ describe('Protected-route role rejection', () => {
 
     beforeAll(async () => {
         await wipe();
-        plainHh = (await prisma.household.create({ data: { name: `Plain HH ${TAG}` } })).id;
+        plainHh = await householdWithLead(fixtureClient, { name: `Plain HH ${TAG}` });
         plainId = (await fixtureClient.person.create({ data: { name: `Plain ${TAG}`, householdId: plainHh } })).id;
         // A real event so events/[id] GET reaches its in-handler staff gate.
         const progLeadHh = (await prisma.household.create({ data: { name: `Prog Lead HH ${TAG}` } })).id;
-        const progLeadId = (await fixtureClient.person.create({ data: { name: `ProgLead ${TAG}`, householdId: progLeadHh } })).id;
+        const progLeadId = (await fixtureClient.person.create({ data: { name: `ProgLead ${TAG}`, isHouseholdLead: true, householdId: progLeadHh } })).id;
         const prog = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Prog ${TAG}`), leadMentorId: progLeadId } });
         programId = prog.id;
         eventId = (await prisma.event.create({
@@ -139,12 +140,12 @@ describe('Protected-route role rejection', () => {
         // plus foreignLead who leads a SEPARATE program (privileged elsewhere, but
         // not staff of ownedEvent — the cross-program attacker).
         const ownerHh = (await prisma.household.create({ data: { name: `Owner HH ${TAG}` } })).id;
-        ownerLeadId = (await fixtureClient.person.create({ data: { name: `OwnerLead ${TAG}`, householdId: ownerHh } })).id;
+        ownerLeadId = (await fixtureClient.person.create({ data: { name: `OwnerLead ${TAG}`, isHouseholdLead: true, householdId: ownerHh } })).id;
         const ownedProgram = await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Owned Prog ${TAG}`), leadMentorId: ownerLeadId } });
         ownedEventId = (await prisma.event.create({
             data: { programId: ownedProgram.id, name: `Owned Evt ${TAG}`, startAt: new Date('2030-02-01T10:00:00Z'), endAt: new Date('2030-02-01T12:00:00Z') },
         })).id;
-        const foreignHh = (await prisma.household.create({ data: { name: `Foreign HH ${TAG}` } })).id;
+        const foreignHh = await householdWithLead(fixtureClient, { name: `Foreign HH ${TAG}` });
         foreignLeadId = (await fixtureClient.person.create({ data: { name: `ForeignLead ${TAG}`, householdId: foreignHh } })).id;
         await prisma.program.create({ data: { appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Foreign Prog ${TAG}`), leadMentorId: foreignLeadId } });
     });
@@ -179,7 +180,6 @@ describe('Protected-route role rejection', () => {
         // The withAuth roles gate fires before any body/param work, so dummy
         // params and empty bodies reach it. All gated on isSysadmin|isBoardMember
         // unless noted.
-        { name: 'GET /api/admin/broken-households', invoke: () => BROKEN_HH_GET(nreq('http://localhost/api/admin/broken-households')) },
         { name: 'GET /api/admin/settings/localization', invoke: () => LOCALIZATION_GET(nreq('http://localhost/api/admin/settings/localization')) },
         { name: 'PUT /api/admin/settings/localization (sysadmin-only)', invoke: () => LOCALIZATION_PUT(nreq('http://localhost/api/admin/settings/localization', 'PUT', {})) },
         { name: 'GET /api/facility/badges', invoke: () => BADGES_GET(nreq('http://localhost/api/facility/badges')) },
@@ -189,6 +189,7 @@ describe('Protected-route role rejection', () => {
         { name: 'PATCH /api/finance-ops/payments/[id]', invoke: () => FIN_PAYMENTS_PATCH(nreq('http://localhost/api/finance-ops/payments/1', 'PATCH', {}), idCtx(1)) },
         { name: 'POST /api/finance-ops/payments/reconcile', invoke: () => FIN_PAYMENTS_RECONCILE_POST(nreq('http://localhost/api/finance-ops/payments/reconcile', 'POST', {})) },
         { name: 'GET /api/facility/visits', invoke: () => FAC_VISITS_GET(nreq('http://localhost/api/facility/visits')) },
+        { name: 'GET /api/facility/visits/count', invoke: () => FAC_VISITS_COUNT_GET(nreq('http://localhost/api/facility/visits/count')) },
         { name: 'PATCH /api/facility/visits', invoke: () => FAC_VISITS_PATCH(nreq('http://localhost/api/facility/visits', 'PATCH', {})) },
         { name: 'DELETE /api/facility/visits', invoke: () => FAC_VISITS_DELETE(nreq('http://localhost/api/facility/visits', 'DELETE', {})) },
         // Staff insert-for-others: personId comes from the body, so the role gate
@@ -297,6 +298,7 @@ describe('Protected-route role rejection', () => {
     const facilityOpsWithheldNames = [
         'GET /api/facility/badges',
         'GET /api/facility/visits',
+        'GET /api/facility/visits/count',
         'PATCH /api/facility/visits',
         'DELETE /api/facility/visits',
         'POST /api/facility/visits/insert',

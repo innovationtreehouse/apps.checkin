@@ -72,11 +72,12 @@ The other workspaces are **shared packages** (`money`, `gtin`, `receipt-types`,
 | Changed file is in | Local tests |
 |---|---|
 | a library package | tsc for the package, checkin, and each consumer with a `typecheck` script; eslint on the changed files; that library's vitest unit tier; the area's app tests; the library-boundary check |
-| a library's checkin paths | tsc for checkin; eslint on the changed files; the area's app tests |
+| a library's checkin paths | tsc for checkin; eslint on the changed files; the library-boundary check; the area's app tests |
 | a shared package | eslint on the changed files; vitest unit for the package and its consumers; tsc for the package, checkin, and each consumer with a `typecheck` script; the app unit tests related to checkin files that import it |
 | security or boundary files (`src/security/`, `src/middleware.ts`, `prisma/schema.prisma`, `tests/security/`) | everything the area needs, plus the whole security unit tier |
-| checkin core | tsc for checkin; eslint on the changed files; app unit tests related to the changed files, found by jest's related-tests search |
+| checkin core | tsc for checkin; eslint on the changed files; the library-boundary check; app unit tests related to the changed files, found by jest's related-tests search |
 | anything under `checkin-app/` or `packages/` | also every source scanner (below), outside the caps |
+| `.github/scripts/<name>.mjs` or `<name>.test.mjs`, when `<name>.test.mjs` exists | `node --test .github/scripts/<name>.test.mjs` |
 | docs, CI, deploy, root scripts | nothing |
 
 - **Fan-out follows runtime dependencies only.** A change to package A tests
@@ -99,20 +100,33 @@ The other workspaces are **shared packages** (`money`, `gtin`, `receipt-types`,
 
 ## Light tier (default)
 
-1. `prisma generate` for checkin, if the worktree has no generated client yet.
+The environment-literals check runs for every diff. Then:
+
+1. `prisma generate`, client generators only, for checkin and each package with
+   its own schema whose generated client is missing or older than the schema.
+   When nothing changed this step is not planned.
 2. `tsc --noEmit` for checkin and each affected workspace with a `typecheck`
    script, which covers the `packages/*` and `*-function` workspaces that CI
    type-checks.
 3. eslint, with no warnings allowed, on the changed checkin files and the
    changed `packages/*` files. Package files use the root config, as CI's
    `lint:packages` does.
-4. The library-boundary check, if a library or the test harness changed.
+4. The library-boundary check, if a library, checkin or the test harness changed.
+   For checkin it checks the import order between the core areas of
+   `src/lib`; `scripts/check-core-areas.mjs` holds the order and the rule.
 5. `vitest run` for each affected workspace, with `PG_TEST_HARNESS=off` and every
    `*DATABASE_URL` variable removed. The harness starts no container and each
    database suite skips itself.
 6. Jest unit tests as an explicit file list, built with `--listTests` so jest's
    own ignore list still applies. The list is the area's tests, plus the
    source scanners below.
+
+Before these, each changed `.github/scripts/<name>.mjs` or `<name>.test.mjs`
+that has a `<name>.test.mjs` beside it runs that test with `node --test`. A new
+script with a test file beside it is picked up with no edit to the script. A
+script with no test file runs nothing and counts as not mapped. CI runs these
+tests in the `ci.yml` scripts job, one named step per test file, so a new test
+file needs its own step there too.
 
 ### Source scanners
 
@@ -135,9 +149,19 @@ A scanner is found only by those calls in the test file itself. Write a new
 scanner so the test file calls `readFileSync` or `readdirSync`, not a shared
 helper or the async `fs` API, or `test:affected` won't find it.
 
+A worktree with no install of its own (no `node_modules/.package-lock.json`)
+takes its packages from the `node_modules` above it, usually the main
+checkout's, whose `@checkin/*` links point at that checkout's older source.
+Before running, the command links each workspace into the worktree's own
+`node_modules`, as `npm install` would, so tsc and jest read this checkout's
+packages. Third-party packages still come from above; the run says where, and
+warns when that install's `package-lock.json` differs from this checkout's.
+Then `npm ci` at the worktree root gives it an install of its own. With no
+`node_modules` anywhere above, it refuses (exit 3).
+
 Typical warm times: a library-package change about 8 s, a library-wiring change
 about 6 s, a shared-package change about 20 s. A fresh worktree adds about 6 s
-for `prisma generate` and about 13 s for a cold checkin tsc.
+for `prisma generate` of every schema and about 13 s for a cold checkin tsc.
 
 ## `--db`
 

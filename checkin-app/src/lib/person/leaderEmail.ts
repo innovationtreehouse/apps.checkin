@@ -1,3 +1,5 @@
+import type { AgeToCome } from "@/generated/prisma/client";
+import { isKnownAdult } from "@/lib/programAge";
 import { calculateAge } from "@/lib/time";
 
 /** Board ruling B15: program leaders see a participant's own email from age 13. */
@@ -23,15 +25,14 @@ export function rosterPerson<P extends { email: string | null; dateOfBirth: Date
 
 /**
  * A participant's own phone ships only for an adult at the program's start: 18+
- * by date of birth, or declared over 25 with none on file. Unknown age is not
- * adult. The declaration is read here and never leaves.
+ * by date of birth, or with none on file, declared over 25 or recorded as an adult.
+ * Unknown age is not adult. The declaration and age group are read here and never leave.
  */
-export function adultPhoneOnly<P extends { phone: string | null; dateOfBirth: Date | null; isDeclaredAdult: boolean | null }>(
-    { isDeclaredAdult, ...person }: P,
+export function adultPhoneOnly<P extends { phone: string | null; dateOfBirth: Date | null; isDeclaredAdult: boolean | null; ageToCome: AgeToCome | null }>(
+    { isDeclaredAdult, ageToCome, ...person }: P,
     programStart: Date,
-): Omit<P, "isDeclaredAdult"> {
-    const adult = person.dateOfBirth ? calculateAge(person.dateOfBirth, programStart) >= 18 : !!isDeclaredAdult;
-    return adult ? person : { ...person, phone: null };
+): Omit<P, "isDeclaredAdult" | "ageToCome"> {
+    return isKnownAdult({ dateOfBirth: person.dateOfBirth, isDeclaredAdult, ageToCome }, programStart) ? person : { ...person, phone: null };
 }
 
 /** The enrolled participants whose email the viewer may not see, wherever the response lists them. */

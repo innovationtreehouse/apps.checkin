@@ -62,11 +62,11 @@ describe('New-program announce notification trigger', () => {
         await prisma.person.deleteMany({ where: { id: { in: existingUserIds } } });
 
         const admin = await fixtureClient.person.create({
-            data: { email: 'admin-announce-notify-test@example.com', name: 'Admin', isSysadmin: true, household: { create: { name: "Test HH" } } },
+            data: { email: 'admin-announce-notify-test@example.com', name: 'Admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         adminId = admin.id;
         const lead = await fixtureClient.person.create({
-            data: { email: 'lead-announce-notify-test@example.com', name: 'Lead', household: { create: { name: "Test HH" } } },
+            data: { email: 'lead-announce-notify-test@example.com', name: 'Lead', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         leadId = lead.id;
     });

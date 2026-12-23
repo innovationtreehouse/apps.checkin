@@ -31,6 +31,7 @@ import { checkAndProcessExpense, recoverStrandedQbExpenses } from "../../lib/exp
 import { advanceWorkflowInTx } from "../../lib/workflow-engine";
 import { retryStuckItem, stuckItems } from "../../stuckItems";
 import { resubmitHeldExpense, setHeldLineAccount } from "../../services/holdService";
+import { finance as financeRoutes } from "../../routes";
 
 /** Default catalog: one category/subcategory, every part resolves cleanly. */
 function catalogResolvesAll(gtinByItemId: Record<number, string>) {
@@ -106,6 +107,31 @@ describeDb("checkAndProcessExpense — negative / hold paths", () => {
     expect(holds).toHaveLength(1);
     expect(holds[0]).toMatchObject({ reason: "NO_MATCH", status: "PENDING", lineItemId: li });
     expect(await eventsFor(id)).toHaveLength(0);
+  });
+
+  it("holds a line for finance once the only rule matching it is deleted", async () => {
+    const booked = await seedExpense({ state: "qb_pending" });
+    const bookedLine = await seedLineItem(booked, { partNumber: "PN-1", totalPriceCents: 100 });
+    const later = await seedExpense({ state: "qb_pending" });
+    const laterLine = await seedLineItem(later, { partNumber: "PN-1", totalPriceCents: 100 });
+    catalogResolvesAll({ [bookedLine]: "0000000000017", [laterLine]: "0000000000017" });
+    await seedAccountMapping({ qbAccount: "4000" });
+    await signAllLines(booked);
+    await signAllLines(later);
+    await checkAndProcessExpense(ORG, booked);
+    expect(await stateOf(booked)).toBe("qb_complete");
+
+    const rule = await db.accountMapping.findFirstOrThrow({ where: { orgId: ORG } });
+    await financeRoutes.deleteAccountMapping({
+      req: new Request("http://test/api/expense", { method: "DELETE" }),
+      params: { id: String(rule.id) },
+      principal: principal(500, { isFinance: true }),
+    });
+    await checkAndProcessExpense(ORG, later);
+
+    expect(await stateOf(later)).toBe("qb_on_hold");
+    expect(await holdsFor(later)).toMatchObject([{ reason: "NO_MATCH", status: "PENDING", lineItemId: laterLine }]);
+    expect(await eventsFor(later)).toHaveLength(0);
   });
 
   it("a failed move to qb_on_hold rolls the holds back with it", async () => {
@@ -489,6 +515,25 @@ describeDb("checkAndProcessExpense — failure path", () => {
 
     expect(await db.expense.findUniqueOrThrow({ where: { id } })).toMatchObject({ state: "qb_error", qbFirstFailedAt });
     expect(await stuckItems()).toEqual([{ id, step: "QuickBooks processing", href: `/expense/expenses/${id}`, failedAt: qbFirstFailedAt }]);
+  });
+
+  it("finance's resubmit answers an error and keeps the first failure time when it fails again, then moves on once the catalog reads", async () => {
+    const id = await seedExpense({ state: "qb_pending" });
+    const li = await seedLineItem(id, { partNumber: "PN-1", totalPriceCents: 100 });
+    await seedAccountMapping({ qbAccount: "4000" });
+    await signAllLines(id);
+    catalogResolvesAll({ [li]: "0000000000017" });
+    inv.lookupItems.mockRejectedValueOnce(catalogDown()).mockRejectedValueOnce(catalogDown());
+    await checkAndProcessExpense(ORG, id);
+    const { qbFirstFailedAt } = await db.expense.findUniqueOrThrow({ where: { id } });
+    const finance = principal(500, { isFinance: true });
+
+    await new Promise((r) => setTimeout(r, 5));
+    await expect(resubmitHeldExpense(finance, id)).rejects.toMatchObject({ status: 409, message: "Retried, and it failed again; the item's page shows why" });
+    expect(await db.expense.findUniqueOrThrow({ where: { id } })).toMatchObject({ state: "qb_error", qbFirstFailedAt });
+
+    await resubmitHeldExpense(finance, id);
+    expect(await db.expense.findUniqueOrThrow({ where: { id } })).toMatchObject({ state: "qb_complete", qbFirstFailedAt: null, qbLastError: null });
   });
 
   it("ignores an expense that is not in a QB-processable state", async () => {

@@ -18,7 +18,7 @@ import { dollarsToCents } from "@checkin/money";
 import { createVendor, type QboBill, type QboPurchase, type QboVendor } from "@checkin/quickbooks";
 import type { PersonRoleKind, Prisma } from "@/generated/prisma/client";
 import { catalogEventsSince, getOrg } from "@/lib/components/host";
-import { budgetOwners, householdIds, householdOf, householdsOf, quickBooksAccounts } from "@/lib/components/ports";
+import { budgetOwners, householdIds, householdOf, householdsOf, orgDay, orgDayStart, quickBooksAccounts } from "@/lib/components/ports";
 import { catalogReader } from "@/lib/catalog/reader";
 import { peopleWithoutAccount } from "@/lib/person/filters";
 import { BOOKS_MAP_ROLE_LABELS } from "@/lib/finance/booksMapLabels";
@@ -92,7 +92,7 @@ export const signoff: SignoffDirectory = {
 
   async isAdult(personId) {
     const [{ isKnownAdult }, { orgToday }] = await Promise.all([import("@/lib/programAge"), import("@/lib/appSettings")]);
-    const person = await (await db()).person.findFirst({ where: { id: personId }, select: { dateOfBirth: true, isDeclaredAdult: true } });
+    const person = await (await db()).person.findFirst({ where: { id: personId }, select: { dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } });
     return person !== null && isKnownAdult(person, await orgToday());
   },
 
@@ -100,11 +100,16 @@ export const signoff: SignoffDirectory = {
     const [{ isKnownAdult }, { orgToday }] = await Promise.all([import("@/lib/programAge"), import("@/lib/appSettings")]);
     const matches = await (await db()).person.findMany({
       where: { name: { contains: query, mode: "insensitive" }, household: { archivedAt: null } },
-      select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true },
+      select: { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true },
       orderBy: [{ name: "asc" }, { id: "asc" }],
     });
     const today = await orgToday();
     return matches.filter((p) => isKnownAdult(p, today)).slice(0, limit).map(({ id, name }) => ({ personId: id, name }));
+  },
+
+  async possibleAdultsNamed(name) {
+    const { possibleAdultsNamed } = await import("@/lib/person/sameName");
+    return (await possibleAdultsNamed(await db(), name)).map(({ id, ...rest }) => ({ personId: id, ...rest }));
   },
 
   async addNonMemberAdult(name, actorId) {
@@ -191,6 +196,16 @@ async function paymentAccountId(): Promise<string | null> {
   return (await (await import("@/lib/finance/booksMap")).booksMap.accounts()).EXPENSE_PAYMENT ?? null;
 }
 
+/** The account an expense's tip books to, as finance set it on the books map. */
+async function tipAccountId(): Promise<string | null> {
+  return (await (await import("@/lib/finance/booksMap")).booksMap.accounts()).EXPENSE_TIP ?? null;
+}
+
+/** The account an expense's fee books to, as finance set it on the books map. */
+async function feeAccountId(): Promise<string | null> {
+  return (await (await import("@/lib/finance/booksMap")).booksMap.accounts()).EXPENSE_FEES ?? null;
+}
+
 /** Finance hears once about each refused account and type: the outbox keeps one row per key, across restarts and processes. */
 async function alertRefusedAccount(accountId: string, accountType: string | undefined): Promise<void> {
   const { postToList } = await import("@/lib/emailOutbox");
@@ -211,7 +226,7 @@ async function alertSweepIncomplete({ since }: { since: Date }): Promise<void> {
   const { postToList } = await import("@/lib/emailOutbox");
   const { config } = await import("@/lib/config");
   await postToList("finance", "finance.expenseSweepIncomplete", {
-    since: since.toISOString().slice(0, 10),
+    since: await orgDay(since),
     actionLink: `${config.baseUrl()}/expense/expenses`,
   });
 }
@@ -224,13 +239,13 @@ async function resolvePosting(): Promise<PostingResolution> {
   if (!accountId) return { missing: `no account picked for: ${BOOKS_MAP_ROLE_LABELS.EXPENSE_PAYMENT}` };
   const client = await getQuickBooks();
   if (!client) return { missing: "a QuickBooks connection" };
-  const accountType = (await client.accounts()).find((a) => a.Id === accountId)?.AccountType;
+  const accountType = (await client.accountById(accountId))?.AccountType;
   const paymentType = paymentTypeOf(accountType);
   if (!paymentType) {
     const is = accountType ? `a ${accountType} account` : "not in QuickBooks";
     return { missing: `a Bank or Credit Card account for ${BOOKS_MAP_ROLE_LABELS.EXPENSE_PAYMENT} (the one picked is ${is})`, refused: { accountId, accountType } };
   }
-  return { posting: { client, paymentAccountId: accountId, paymentType, prod: client.env === "production", sweepIncomplete: alertSweepIncomplete } };
+  return { posting: { client, paymentAccountId: accountId, paymentType, tipAccountId: await tipAccountId(), feeAccountId: await feeAccountId(), prod: client.env === "production", sweepIncomplete: alertSweepIncomplete } };
 }
 
 async function posting(): Promise<ExpensePosting | null> {
@@ -265,5 +280,7 @@ export function configureRuntime(): void {
     quickbooks: { reader: qbReader, refs: { paymentAccountId, vendorIdFor: reimburseeVendorId }, vendors: qbVendors, posting, accounts: quickBooksAccounts },
     outbound: outboundCall,
     outcomeMail,
+    orgDay,
+    orgDayStart,
   });
 }

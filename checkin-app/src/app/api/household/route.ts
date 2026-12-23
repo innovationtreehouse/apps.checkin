@@ -20,7 +20,7 @@ import { isDesignatedEmail, designatedEmailRefusalForBoard } from "@/lib/members
 import { removeAliasesForSignInEmail } from "@/lib/person/mailAliases";
 import { personActor } from "@/lib/auditActor";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
-import { isYouth } from "@/lib/time";
+import { isKnownAdult } from "@/lib/programAge";
 import { noteStands } from "@/lib/membership/notRenewing";
 import { bgStatus } from "@/lib/membership/bgStatus";
 import { isRecheckPolicySet } from "@/lib/membership/bgRecheckPolicy";
@@ -72,7 +72,7 @@ export const GET = handler('GET /api/household', async ({ auth }) => {
                 _count, budgetOwnersOwned, budgetOwnerTreasurerships, instancesLed,
                 household: _household, lastBackgroundCheck, canAccessStaging, ...peer
             } = m;
-            const isAdult = m.isDeclaredAdult || (!!m.dateOfBirth && !isYouth(m.dateOfBirth, today));
+            const isAdult = isKnownAdult(m, today);
             // Every adult carries bgStatus while the policy is set, so its presence says nothing about a check
             // on file. Only the computed status leaves, never the date; the stripper keeps it for the person and their lead.
             if (!settings || !bgTracked || !isAdult) return { ...peer, emailLocked: isEmailLocked(m) };

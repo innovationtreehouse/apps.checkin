@@ -160,7 +160,7 @@ case; these are places where nothing would notice if the code changed.
 |---|---|---|
 | Receipt sweeps write stages without asking the machine. One move (`auto_upload` → `ocr_failed`) is a legal edge; the other (`uploaded` → `flow_error`) is not in the machine at all. | `sweepInterruptedOcr`, `sweepStuckUploaded` in `receipt/src/services/catchUp.ts` | open; held for receipt's migration |
 | The receipt intake flow writes `flow_error` when its checks throw. The machine has a `flow_error` state with edges out, but no edge into it. | `runFullFlow` in `receipt/src/lib/receipt-flow.ts` | open; held for receipt's migration |
-| Workflow-mapping settles a push without asking the machine. Its moves (`applying` → `resolved` or `apply_failed`) are legal edges, guarded by a compare-and-set on the claim. | `settleIfApplying` in `workflow-mapping/src/lib/apply-receipt.ts` | open; held for workflow-mapping's migration |
+| Workflow-mapping settles a push without asking the machine. Its moves (`applying` → `resolved` or `apply_failed`) are legal edges, guarded by a compare-and-set on the claim. | `settleIfApplying` in `workflow-mapping/src/lib/apply-receipt.ts` | closed by step 3 |
 | An expense move the machine refuses was written anyway: `resolveNextState` returns the current state for an unhandled event, and the writer saved it and logged an audit row. | `advanceWorkflowInTx` in `expense/src/lib/workflow-engine.ts` | fix open (#4236) |
 | A machine nothing used. | received-org-event, local-inventory | deletion open (#4237) |
 | Repository writers that take any update, stage included, and have no callers. | `updateReferenceConflict` (item-reference repository), `update` (conversion-challenge repository), global-catalog | deletion open (#4240) |
@@ -388,7 +388,7 @@ recorded zero divergence for the step it builds on.
 | 0 | Engine extraction: the client's types and the audit writer (section 1, items 1 and 4) | Everything else depends on it. | The app's whole lifecycle suite passes unchanged against the moved engine, `sealed.test.ts` and its compile-error cases included; no app caller changes. The same compile-error cases run against one package's client, to show the seal holds over a second `TypeMap`. |
 | 1 | Receipt, with the engine's row key and tenant scope (section 1, items 2 and 3) | The hardest case (routing, sweeps, the `flow_error` writes) and the strongest regression net: its services were replayed against Postgres, not only the machine. Doing it first proves the routing design where it is hardest. Its string key and `orgId` scope are the first users of the row key and the scope. | An exhaustive equivalence test: for every source state and every combination of the nine context flags (512 per state), `route` + the event's destination equals the old machine's `resolveNextState`. Committed, run once against both, then the old machine is deleted. |
 | 2 | Expense | Three routed choices, and the illegal-move gap (#4236) is the case `apply` refuses by construction. | The same exhaustive equivalence test over its context flags. |
-| 3 | Workflow-mapping | Small; the `settleIfApplying` writer becomes `apply` with `where: { applyClaimedAt }`, which is the same compare-and-set. | Claim-race tests already in the package pass unchanged. |
+| 3 | Workflow-mapping | Small. `settleIfApplying` has two callers that move the receipt, to `resolved` and to `apply_failed`; each becomes `apply` with `where: { applyClaimedAt }`, which is the same compare-and-set. Its other use records a failure that leaves the receipt `applying`, so that stays an ordinary write. A retry from `applying` goes back to `applying`, for which the engine writes nothing, so `retryApply` keeps its own conditional write and audit row for it. Intake creates a receipt in `pending_review` or `applying`, so the machine declares two start states. | Claim-race tests already in the package pass unchanged. |
 | 4 | Global catalog (4) and local inventory (2) | Single-destination events, apart from two one-guard choices; mostly mechanical. The two uncalled repository writers are deleted, and the sealed client keeps them deleted. | Per-machine transition tests, rewritten against the transition table. |
 | 5 | Disbursement | Already has the guarantees in hand-written form, so the least to gain; and its snapshot-plus-delete shape needs the step-machine engine's `remove` or a design of its own. Decided late, once the earlier steps have landed (open question 3). | Its concurrency tests (serializable retries, version conflicts) pass unchanged. |
 | 6 | Remove `xstate` | After the last machine moves. | `@checkin/workflows` and the `xstate` dependency are deleted; nothing imports them. |
@@ -411,7 +411,8 @@ For one machine, in order:
    `ocr_failed`; `uploadStalled`, `uploaded` → `flow_error`), so the diagram shows
    them. The old xstate definition and its tests are deleted in the same change.
 2. **A database constraint on the stage column**: a `CHECK` in the machine's own
-   release, then an enum column over the next three (section 5).
+   release, then an enum column over the next three (section 5). Workflow-mapping
+   converts its column to an enum in its own release instead.
 3. **Generated artifacts.** The package's machines are rendered into
    `docs/generated/lifecycle/` by the shared renderer, and a drift test in the
    package's own Vitest suite compares them. The package's database tier, which
@@ -445,21 +446,30 @@ three things hold:
   so `ADD CONSTRAINT … CHECK` with its full scan under lock is acceptable; a large
   one would take `NOT VALID` and a later `VALIDATE CONSTRAINT`.
 
-**Converting the column in place from `String` to a Prisma enum is not safe.**
-`ALTER COLUMN … TYPE "ReceiptState" USING state::"ReceiptState"` rewrites the
-table under an exclusive lock, which is acceptable at this size. The concern is
-the old code. Its client believes the column is text and binds text parameters.
-I believe, but have not verified, that Postgres refuses both `WHERE state = $1`
-and `SET state = $1` when `$1` is typed `text` and the column is an enum, with no
-implicit cast; if so, every stage read and write in the old code fails for the
-whole drain window. The app has never made this conversion: its enums were
-created with their columns, and the one later type change (`VisitSource`)
-swapped one enum for another.
+**Workflow-mapping converts its column in place from `String` to an enum, in one
+release.** [Decision — owner] It has no second column, no `mirror` and no
+`CHECK`: the enum is the constraint. The migration drops the default, runs
+`ALTER COLUMN … TYPE "ReceivedReceiptState" USING "state"::"ReceivedReceiptState"`
+and sets the default back, in one transaction. This is safe for three reasons:
 
-The enum is worth having all the same: `defineMachine` checks a machine's states
-against its enum at compile time, which is a stronger tie than a database-tier
-test reading a `CHECK` back. So each machine reaches it by expand and contract,
-over four releases, with a new enum column beside the text one. The text
+- The old code's queries work against the converted column. Its client believes
+  the column is text, but the driver adapter sends a string parameter without a
+  type, so Postgres reads it as the enum. #4529 converted six expense status
+  columns this way, with a test that runs the old client's inserts, filters,
+  updates and groupings against them. Workflow-mapping has the same test for its
+  own queries, the claim and settle writes included.
+- Every state the old code writes is one of the enum's values.
+- A row holding any other value makes the cast fail, and the transaction rolls
+  back with the column unchanged.
+
+The rewrite holds an exclusive lock on the table, which is acceptable at this
+size. The decision covers workflow-mapping only: receipt and expense still finish
+the four releases below, and it changes nothing for disbursement.
+
+**Every other machine reaches the enum by expand and contract.** The enum is worth
+having: `defineMachine` checks a machine's states against its enum at compile
+time, which is a stronger tie than a database-tier test reading a `CHECK` back.
+Each takes four releases, with a new enum column beside the text one. The text
 field is `@ignore`d one release before its column drops, as the receipt
 package did when it dropped its duplicate columns: Prisma's default select names
 every field not marked `@ignore`, so a field still in the client fails every
@@ -584,9 +594,10 @@ its smallest features. The convergence costs more once and nothing after.
 
 ## Open questions
 
-1. **Enum, or `CHECK` only?** [Decision — owner] The enum, reached by the
-   multi-release sequence in section 5, with no trial on dev first. A change
-   that takes several releases to reach prod is already normal here.
+1. **Enum, or `CHECK` only?** [Decision — owner] The enum, with no trial on dev
+   first, by the multi-release sequence in section 5. A change that takes several
+   releases to reach prod is already normal here. Workflow-mapping is the
+   exception: it converts its column in place, in one release.
 2. **Should the behaviour replays become a test tier in the repo?** [Decision —
    owner] No. They stay outside the repo; the migration's coordinator runs them
    before and after each step, and no PR that depends on a proof starts until

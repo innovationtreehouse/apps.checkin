@@ -2,7 +2,8 @@
  * @jest-environment node
  *
  * The profile PATCH stores notification settings only when every key is an
- * email kind the Communication page lists, set to a boolean.
+ * email kind the Communication page lists, set to a boolean. A youth may save
+ * their own settings and nothing else.
  */
 
 import type { NextRequest } from "next/server";
@@ -16,7 +17,9 @@ jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() } }));
 jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
 jest.mock("@/lib/membership/boardAlerts", () => ({ notifyBoardOfYouthLeads: jest.fn().mockResolvedValue([]) }));
+jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileHouseholdConflicts: jest.fn() }));
 const tx = {
+    $queryRaw: jest.fn(),
     person: { update: jest.fn() },
     auditLog: { create: jest.fn() },
 };
@@ -50,6 +53,7 @@ describe("PATCH /api/profile — notification settings", () => {
             emailDependentCheckins: false,
             notifyNewPrograms: false,
             emailPurchaseOutcomes: true,
+            emailHandEnrollments: false,
         };
         const res = await patch({ notificationSettings: settings });
         expect(res.status).toBe(200);
@@ -74,5 +78,49 @@ describe("PATCH /api/profile — notification settings", () => {
         const res = await patch({ name: "Me" });
         expect(res.status).toBe(200);
         expect(update.mock.calls[0][0].data.notificationSettings).toBeUndefined();
+    });
+});
+
+describe("PATCH /api/profile — a youth", () => {
+    const settings = { notifyNewPrograms: false };
+
+    describe.each([
+        ["with a birth date under 18", { dateOfBirth: new Date(new Date().getFullYear() - 14, 0, 1), isDeclaredAdult: false, ageToCome: null }],
+        ["recorded as a child whose birth date is to come", { dateOfBirth: null, isDeclaredAdult: false, ageToCome: "CHILD" }],
+    ])("%s", (_label, age) => {
+        beforeEach(() => findMe.mockResolvedValue({ ...age, householdId: null }));
+
+        it("saves their own notification settings and nothing else", async () => {
+            expect((await patch({ notificationSettings: settings })).status).toBe(200);
+            expect(update).toHaveBeenCalledTimes(1);
+            const { where, data } = update.mock.calls[0][0];
+            expect(where).toEqual({ id: 3 });
+            expect(JSON.parse(JSON.stringify(data))).toEqual({ notificationSettings: settings });
+        });
+
+        it.each([
+            ["a name", { name: "Me" }],
+            ["a phone", { phone: "555-555-2000" }],
+            ["a birth date", { dob: "1990-01-01" }],
+            ["a name with a choice", { name: "Me", notificationSettings: settings }],
+            ["a phone with a choice", { phone: "555-555-2000", notificationSettings: settings }],
+            ["a birth date with a choice", { dob: "1990-01-01", notificationSettings: settings }],
+            ["nothing", {}],
+        ])("is refused whole when sending %s", async (_field, body) => {
+            const res = await patch(body);
+            expect(res.status).toBe(403);
+            expect((await res.json()).error).toBe("Youth profiles are read-only.");
+            expect(update).not.toHaveBeenCalled();
+        });
+
+        it("is refused a setting the page does not list", async () => {
+            expect((await patch({ notificationSettings: { foo: true } })).status).toBe(400);
+            expect(update).not.toHaveBeenCalled();
+        });
+    });
+
+    it("does not limit an adult, who saves a name and a choice together", async () => {
+        expect((await patch({ name: "Me", notificationSettings: settings })).status).toBe(200);
+        expect(update.mock.calls[0][0].data).toMatchObject({ name: "Me", notificationSettings: settings });
     });
 });

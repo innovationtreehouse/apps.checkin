@@ -19,16 +19,16 @@ describe('householdOf', () => {
         await prisma.household.deleteMany({ where: { name: { contains: TAG } } });
     }
 
-    const person = async (name: string, householdId: number) =>
-        (await fixtureClient.person.create({ data: { name, email: `${name}-${TAG}@example.com`, householdId } })).id;
+    const person = async (name: string, householdId: number, isHouseholdLead = false) =>
+        (await fixtureClient.person.create({ data: { name, email: `${name}-${TAG}@example.com`, householdId, isHouseholdLead } })).id;
 
     beforeAll(async () => {
         await wipe();
         const first = await prisma.household.create({ data: { name: `First ${TAG}` } });
         const second = await prisma.household.create({ data: { name: `Second ${TAG}` } });
-        adaId = await person('ada', first.id);
+        adaId = await person('ada', first.id, true);
         benId = await person('ben', first.id);
-        cyId = await person('cy', second.id);
+        cyId = await person('cy', second.id, true);
         dotId = await person('dot', second.id);
     });
 

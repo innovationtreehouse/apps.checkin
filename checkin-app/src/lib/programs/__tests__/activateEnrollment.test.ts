@@ -1,16 +1,17 @@
 import prisma from "@/lib/prisma";
 import { adjustProgramInventory } from "@/lib/shopify/stock";
 import { isOrderReversed, raisePaymentException, recordReversal } from "@/lib/finance/reconcile/exceptions";
+import { getsMemberPrice } from "@/lib/programs/memberPrice";
 import { takeBackRestockedSeats } from "@/lib/finance/reconcile/reversals";
 import { activateProgramEnrollment, priceMismatch, publicStockDelta } from "../activateEnrollment";
 
-type Row = { personId: number; status: "PENDING" | "ACTIVE"; inventoryHeldAt: Date | null; shopifyOrderId?: string | null };
+type Row = { personId: number; status: "PENDING" | "ACTIVE"; inventoryHeldAt: Date | null; shopifyOrderId?: string | null; claimedFullPriceCents?: number };
 // The participant rows the guarded writes act on; findUnique serves a separate
 // snapshot so a test can make a read go stale.
 const mockRows = new Map<number, Row>();
 const mockSnapshots = new Map<number, Row>();
 const mockStock: number[] = [];
-// People an earlier activation of the order seated: what seatsSpentBy reads back.
+// People an earlier activation of the order seated: what peopleSpentBy reads back.
 const mockSpent: { personId: number }[] = [];
 // Seats written to ProgramOrderSeat on the activation's transaction.
 const mockSeatWrites: { shopifyOrderId: string; programId: number; personId: number }[] = [];
@@ -21,28 +22,26 @@ jest.mock("@/lib/prisma", () => {
         $queryRawUnsafe: jest.fn(async () => []),
         program: { findUnique: jest.fn() },
         person: { findUnique: jest.fn(async () => ({ name: "Ava" })), findMany: jest.fn(async () => [{ householdId: 1 }]) },
-        auditLog: { findMany: jest.fn(async () => []) },
         programOrderSeat: {
+            findMany: jest.fn(async () => mockSpent),
             createMany: jest.fn(async ({ data }: { data: typeof mockSeatWrites }) => { mockSeatWrites.push(...data); return { count: data.length }; }),
         },
         programParticipant: {
             // The order check counts the named people still awaiting payment.
             count: jest.fn(async ({ where }: { where: { personId: { in: number[] } } }) =>
                 [...mockRows.values()].filter((r) => r.status === "PENDING" && where.personId.in.includes(r.personId)).length),
-            // peopleSpentBy asks by order; surplusSeats asks for the named people who are active.
-            findMany: jest.fn(async ({ where }: { where: { shopifyOrderId?: string; personId?: { in: number[] } } }) =>
-                where.shopifyOrderId !== undefined
-                    ? mockSpent
-                    : [...mockRows.values()]
-                        .filter((r) => r.status === "ACTIVE" && where.personId?.in.includes(r.personId))
-                        .map((r) => ({ personId: r.personId, shopifyOrderId: r.shopifyOrderId ?? null }))),
+            // surplusSeats asks for the named people who are active.
+            findMany: jest.fn(async ({ where }: { where: { personId: { in: number[] } } }) =>
+                [...mockRows.values()]
+                    .filter((r) => r.status === "ACTIVE" && where.personId.in.includes(r.personId))
+                    .map((r) => ({ personId: r.personId, shopifyOrderId: r.shopifyOrderId ?? null, claimedFullPriceCents: r.claimedFullPriceCents ?? null }))),
             findUnique: jest.fn(async ({ where }: { where: { programId_personId: { personId: number } } }) => {
                 const id = where.programId_personId.personId;
                 return mockSnapshots.get(id) ?? mockRows.get(id) ?? null;
             }),
             findFirst: jest.fn(async ({ where }: { where: { personId: number } }) => {
                 const row = mockRows.get(where.personId);
-                return row && { isPaymentPlanRequested: false, paymentPlanDeniedAt: null, ...row };
+                return row && { feeHelpRequest: row.inventoryHeldAt ? "OPEN" : "NONE", ...row };
             }),
             // The engine's compare-and-set: the row's key, and the step's filter first in AND.
             updateMany: jest.fn(async ({ where, data }: { where: { personId: number; AND: Filter[] }; data: Partial<Row> }) => {
@@ -74,6 +73,7 @@ jest.mock("@/lib/finance/reconcile/exceptions", () => ({
     recordReversal: jest.fn(),
 }));
 
+jest.mock("@/lib/programs/memberPrice", () => ({ getsMemberPrice: jest.fn().mockResolvedValue(false) }));
 jest.mock("@/lib/programs/checkoutSignature", () => ({ verifyCheckout: jest.fn(() => true) }));
 
 jest.mock("@/lib/finance/reconcile/reversals", () => ({
@@ -299,6 +299,70 @@ describe("a seat paid at a price other than the program's", () => {
     });
 });
 
+describe("a place claimed before the program opened to everyone", () => {
+    // Claimed at $50, with a $10 member code; the full price then rose to $70.
+    const opened = { ...program, orgMemberPriceCents: 4000, nonOrgMemberPriceCents: 7000 };
+    const pay = (unitPriceCents: number, discountCents: number, personIds = [1]) => {
+        const lines = [{ variantId: "pub", quantity: personIds.length, currentQuantity: personIds.length, unitPriceCents }];
+        return activateProgramEnrollment({
+            programId: 7, personIds, shopifyOrderId: "5", lines,
+            order: { financialStatus: "PAID", cancelledAt: null, totalRefundedCents: 0, discountCents, legacyId: "5", checkoutSig: "sig", lines },
+        });
+    };
+    const flagged = (text: string) => expect(raisePaymentException).toHaveBeenCalledWith("AMOUNT_MISMATCH", expect.objectContaining({ personId: 1, reason: expect.stringContaining(text) }));
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockRows.clear();
+        mockSnapshots.clear();
+        mockStock.length = 0;
+        mockSpent.length = 0;
+        (prisma.program.findUnique as jest.Mock).mockResolvedValue(opened);
+        (getsMemberPrice as jest.Mock).mockResolvedValue(false);
+        for (const personId of [1, 2]) mockRows.set(personId, { personId, status: "PENDING", inventoryHeldAt: null, claimedFullPriceCents: 5000 });
+    });
+
+    it("is seated and raised when a code minted before the rise leaves it paying more", async () => {
+        expect((await pay(7000, 1000)).activatedCount).toBe(1);
+        flagged("Paid $60.00 for a place that owes $50.00");
+    });
+
+    it("is raised against the member price when the household gets that", async () => {
+        (getsMemberPrice as jest.Mock).mockResolvedValue(true);
+        await pay(7000, 2000);
+        flagged("Paid $50.00 for a place that owes $40.00");
+    });
+
+    it("is raised when a code minted after the rise is used on a checkout opened at the old price", async () => {
+        expect((await pay(5000, 2000)).activatedCount).toBe(1);
+        flagged("Paid $30.00 for a place that owes $50.00");
+    });
+
+    it("owes the full price when the program opened below the price it was claimed at", async () => {
+        (prisma.program.findUnique as jest.Mock).mockResolvedValue({ ...opened, orgMemberPriceCents: 3000, nonOrgMemberPriceCents: 4500 });
+        await pay(4500, 0);
+        expect(raisePaymentException).not.toHaveBeenCalled();
+    });
+
+    it("reads a discount larger than the seats' price as nothing paid", async () => {
+        await pay(5000, 6000);
+        flagged("Paid $0.00 for a place that owes $50.00");
+    });
+
+    it("adds up every place in the order", async () => {
+        await pay(7000, 2000, [1, 2]);
+        flagged("Paid $120.00 for 2 places that owe $100.00");
+    });
+
+    it.each([
+        ["a code minted after the rise", 7000, 2000],
+        ["a checkout opened at the old price", 5000, 0],
+    ])("raises nothing for %s", async (_label, unitPriceCents, discountCents) => {
+        await pay(unitPriceCents, discountCents);
+        expect(raisePaymentException).not.toHaveBeenCalled();
+    });
+});
+
 describe("priceMismatch", () => {
     const p = { shopifyVariantId: "pub", claimantShopifyVariantId: "claim", nonOrgMemberPriceCents: 8000 };
 
@@ -313,7 +377,7 @@ describe("priceMismatch", () => {
 
 describe("activateProgramEnrollment judges the order under the lock", () => {
     const paidOrder = (quantity: number) => ({
-        financialStatus: "PAID", cancelledAt: null, totalRefundedCents: 0, legacyId: "5", checkoutSig: "sig",
+        financialStatus: "PAID", cancelledAt: null, totalRefundedCents: 0, discountCents: 0, legacyId: "5", checkoutSig: "sig",
         lines: [{ variantId: "pub", quantity, currentQuantity: quantity }],
     });
 

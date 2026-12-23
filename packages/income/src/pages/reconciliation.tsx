@@ -1,9 +1,10 @@
 "use client";
 import { Fragment, useState } from "react";
-import { Anchor, Badge, Button, Code, Group, Table, Text, TextInput, Title } from "@mantine/core";
+import { Anchor, Badge, Button, Checkbox, Code, Group, Radio, Table, Text, TextInput, Title } from "@mantine/core";
 import { api, errorMessage, notifyNavCounts, useIsFinance, useLoad } from "../components/api";
 import { formatCents } from "@checkin/money";
-import { LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { HttpError, LoadError, showError, showSuccess } from "@checkin/component-ui";
+import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 
 interface ReconRow {
   id: number;
@@ -36,25 +37,31 @@ interface RunResult {
 }
 
 const KIND_HELP: Record<string, string> = {
-  NO_DEPOSIT: "No QuickBooks deposit matches this payout; book it, match it, or dismiss it with a reason",
+  NO_DEPOSIT: "No QuickBooks deposit matches this payout; book it, match it, or skip it with a reason",
   AMBIGUOUS_DEPOSIT: "More than one deposit could be this payout",
   TXN_SUM_MISMATCH: "The payout's transactions don't add up to its net",
   DRIFT: "The payout or its deposit changed after it was reconciled",
   POST_FAILED: "Creating the deposit failed",
   OVER_CAP: "Larger than the per-run cap, so it is never created automatically; retry to create it",
-  HAND_LOADED: "A payout from loaded history, which the app never books itself; book it by hand, then match it, or dismiss it with a reason",
-  PAYOUT_NOT_PAID: "The store no longer shows this payout as paid. If it is paid again the app takes it back; otherwise match it or dismiss it with a reason",
-  NEEDS_MAPPING: "Held for the reason below. Books itself on the next run once items are decided on the Items page, buckets are fixed and order lines arrive. A transaction with no order, or an order whose lines never arrive, stays held: book it by hand, then match it, or dismiss it with a reason",
+  HAND_LOADED: "A payout from loaded history, which the app never books itself; book it by hand, then match it, or skip it with a reason",
+  PAYOUT_NOT_PAID: "The store no longer shows this payout as paid. If it is paid again the app takes it back; otherwise match it or skip it with a reason",
+  NEEDS_MAPPING: "Held for the reason below. Books itself on the next run once items are decided on the Items page, buckets are fixed and order lines arrive. A transaction with no order, or an order whose lines never arrive, stays held: book it by hand, then match it, or skip it with a reason",
 };
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   return api<T>(path, { method: "POST", body: JSON.stringify(body) });
 }
 
-/** One queue row's actions: on an open row, candidate deposits to match or exclude, dismiss, retry, book; on any row with an app note, clear it. */
+/**
+ * One queue row's actions: on an open row, candidate deposits to match or exclude, skip, retry, book; on any row with an app note, clear it.
+ * Once the app can't tell whether it booked the payout, finance may confirm they checked QuickBooks and skip anyway.
+ */
 function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
   const candidates = useLoad<Deposit[]>(`/reconciliation/${row.id}/candidates`);
+  const [basis, setBasis] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  const [unsure, setUnsure] = useState(false);
+  const [checkedQuickBooks, setCheckedQuickBooks] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function act(fn: () => Promise<unknown>, message: string) {
@@ -64,6 +71,7 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
       showSuccess(message);
       onDone();
     } catch (err) {
+      if (err instanceof HttpError && err.code === QUICKBOOKS_UNSURE) setUnsure(true);
       showError(errorMessage(err));
     } finally {
       setBusy(false);
@@ -121,10 +129,24 @@ function RowActions({ row, onDone }: { row: ReconRow; onDone: () => void }) {
             </Table.Tbody>
           </Table>
         )}
+      <Radio.Group size="xs" label="Why skip it" value={basis} onChange={setBasis} mb="xs">
+        <Group gap="md" mt={4}>
+          <Radio size="xs" value="booked_by_hand" label="Booked by hand in QuickBooks" />
+          <Radio size="xs" value="not_to_book" label="Shouldn't be booked" />
+        </Group>
+      </Radio.Group>
+      {unsure && (
+        <Checkbox size="xs" mb="xs" label="I checked QuickBooks; skip anyway" checked={checkedQuickBooks} onChange={(e) => setCheckedQuickBooks(e.currentTarget.checked)} />
+      )}
       <Group gap="xs" align="end">
-        <TextInput size="xs" label="Reason (dismiss, exclude, or match a deposit whose amount differs)" value={reason} onChange={(e) => setReason(e.currentTarget.value)} w={320} />
-        <Button size="xs" variant="default" disabled={busy} onClick={() => needReason() && resolve({ action: "dismiss", reason }, "Dismissed")}>
-          Dismiss
+        <TextInput size="xs" label="Reason (skip, exclude, or match a deposit whose amount differs)" value={reason} onChange={(e) => setReason(e.currentTarget.value)} w={320} />
+        <Button
+          size="xs"
+          variant="default"
+          disabled={busy || !basis || !reason.trim()}
+          onClick={() => resolve({ action: "dismiss", basis, reason, ...(checkedQuickBooks && { checkedQuickBooks }) }, "Skipped")}
+        >
+          Skip
         </Button>
         {(row.kind === "POST_FAILED" || row.kind === "OVER_CAP") && (
           <Button size="xs" variant="default" disabled={busy} onClick={() => resolve({ action: "retry" }, "Retried")}>Retry create</Button>
@@ -205,7 +227,7 @@ export default function ReconciliationPage() {
                     </Table.Td>
                     <Table.Td>
                       {isFinance && (
-                        <Anchor size="sm" onClick={() => setOpen(open === row.id ? null : row.id)}>
+                        <Anchor component="button" type="button" size="sm" onClick={() => setOpen(open === row.id ? null : row.id)}>
                           {open === row.id ? "Close" : "Resolve"}
                         </Anchor>
                       )}

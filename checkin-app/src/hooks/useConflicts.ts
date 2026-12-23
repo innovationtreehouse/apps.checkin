@@ -2,7 +2,7 @@
 
 import { useLoad } from "@/lib/api";
 import type { AttendanceConflict } from "@/lib/attendanceConflicts";
-import type { ConflictsResponse } from "@/app/api/my-programs/conflicts/route";
+import type { ConflictsResponse } from "@/types/conflicts";
 
 /** Conflicts for the current lead, one shared read for the subtab badge and the list. null until loaded / disabled. */
 export function useConflicts(enabled: boolean): { conflicts: AttendanceConflict[] | null; error: string | null; refresh: () => Promise<void> } {

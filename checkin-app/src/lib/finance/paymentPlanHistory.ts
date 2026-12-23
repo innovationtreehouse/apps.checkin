@@ -10,12 +10,15 @@ type Decision = { id: string; outcome: PaymentPlanOutcome; decidedAt: Date | nul
 /**
  * Outcome a program decision's audit row records, or null for any other ProgramParticipant
  * edit. A decision writes only the fields it changed; a withdrawal or refund writes the
- * whole row, ids included, so a row carrying `personId` is never a decision.
+ * whole row, ids included, so a row carrying `personId` is never a decision. A decision
+ * closes the request in isPaymentPlanRequested, in feeHelpRequest, or in both.
  */
 export function programAuditOutcome(newData: Prisma.JsonValue | null): PaymentPlanOutcome | null {
-    if (jsonField(newData, "isPaymentPlanRequested") !== false || jsonField(newData, "personId") !== undefined) return null;
+    const feeHelpRequest = jsonField(newData, "feeHelpRequest");
+    const closed = jsonField(newData, "isPaymentPlanRequested") === false || feeHelpRequest === "NONE" || feeHelpRequest === "DENIED";
+    if (!closed || jsonField(newData, "personId") !== undefined) return null;
     if (jsonField(newData, "status") === "ACTIVE" && typeof jsonField(newData, "wasOrgMemberAtApproval") === "boolean") return "APPROVED";
-    if (typeof jsonField(newData, "paymentPlanDeniedAt") === "string") return "REFUSED";
+    if (feeHelpRequest === "DENIED" || typeof jsonField(newData, "paymentPlanDeniedAt") === "string") return "REFUSED";
     if (jsonField(newData, "reason") === "payment_plan_denied_no_hold") return "REFUSED";
     return null;
 }
@@ -27,13 +30,18 @@ export function membershipAuditOutcome(newData: Prisma.JsonValue | null): Paymen
     return null;
 }
 
-/** Newest first; a decision known only from a stamp without a date sorts last. */
+/**
+ * Newest first; a decision known only from a stamp without a date sorts last. Ties break on
+ * the id, so each page request sees the same order whatever order the database returned.
+ */
 function newestFirst(a: Decision, b: Decision): number {
-    return (b.decidedAt?.getTime() ?? -Infinity) - (a.decidedAt?.getTime() ?? -Infinity);
+    const at = (d: Decision) => d.decidedAt?.getTime() ?? -Infinity;
+    return at(b) - at(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-function pageOf<T extends Decision>(rows: T[], page: number): T[] {
-    return rows.sort(newestFirst).slice(page * PAST_PAGE_SIZE, (page + 1) * PAST_PAGE_SIZE);
+/** One page, sorted on a copy so the caller's array keeps its order. */
+function pageOf<T extends Decision>(rows: readonly T[], page: number): T[] {
+    return [...rows].sort(newestFirst).slice(page * PAST_PAGE_SIZE, (page + 1) * PAST_PAGE_SIZE);
 }
 
 async function personNames(ids: Iterable<number>) {
@@ -46,12 +54,19 @@ async function personNames(ids: Iterable<number>) {
 export const PROGRAM_DECISION_AUDIT: Prisma.AuditLogWhereInput = {
     tableName: "ProgramParticipant",
     AND: [
-        { newData: { path: ["isPaymentPlanRequested"], equals: false } },
+        {
+            OR: [
+                { newData: { path: ["isPaymentPlanRequested"], equals: false } },
+                { newData: { path: ["feeHelpRequest"], equals: "NONE" } },
+                { newData: { path: ["feeHelpRequest"], equals: "DENIED" } },
+            ],
+        },
         { newData: { path: ["personId"], equals: Prisma.DbNull } },
     ],
     OR: [
         { AND: [{ newData: { path: ["status"], equals: "ACTIVE" } }, { newData: { path: ["wasOrgMemberAtApproval"], equals: true } }] },
         { AND: [{ newData: { path: ["status"], equals: "ACTIVE" } }, { newData: { path: ["wasOrgMemberAtApproval"], equals: false } }] },
+        { newData: { path: ["feeHelpRequest"], equals: "DENIED" } },
         { newData: { path: ["paymentPlanDeniedAt"], string_contains: "T" } },
         { newData: { path: ["reason"], equals: "payment_plan_denied_no_hold" } },
     ],

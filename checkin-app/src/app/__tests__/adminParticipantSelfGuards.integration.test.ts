@@ -18,6 +18,7 @@ import { getServerSession } from 'next-auth/next';
 import { OWN_HOUSEHOLD_EMAIL_CHANGE_REFUSAL, SELF_GRANT_REFUSAL_TABLE } from '@/lib/membership/selfGrantGuard';
 import { saveIntake } from '@/lib/membership/intake';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -33,6 +34,7 @@ const actAs = (id: number, roles: { isSysadmin?: boolean; isBoardMember?: boolea
 describe('admin participant routes keep the own-household and denied rules', () => {
     let boardId: number, sysadminId: number, spouseId: number, outsiderId: number, deniedMemberId: number;
     let ownHouseholdId: number, otherHouseholdId: number, deniedHouseholdId: number;
+    let deniedLeadId: number;
 
     async function wipe() {
         const hhs = await prisma.household.findMany({ where: { name: { contains: TAG } }, select: { id: true } });
@@ -57,15 +59,18 @@ describe('admin participant routes keep the own-household and denied rules', () 
         const own = await fixtureClient.household.create({ data: { name: `Own ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } });
         const other = await fixtureClient.household.create({ data: { name: `Other ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } });
         const denied = await fixtureClient.household.create({ data: { name: `Denied ${TAG}`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'DENIED' } } } });
-        const sysadminHh = await prisma.household.create({ data: { name: `Sysadmin ${TAG}` } });
         ownHouseholdId = own.id;
         otherHouseholdId = other.id;
         deniedHouseholdId = denied.id;
+        // The people under test start as ordinary members, beside a lead of their household.
+        await fixtureClient.person.create({ data: { email: `own-lead-${TAG}@example.com`, name: 'Own Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: own.id } });
+        await fixtureClient.person.create({ data: { email: `other-lead-${TAG}@example.com`, name: 'Other Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: other.id } });
+        deniedLeadId = (await fixtureClient.person.create({ data: { email: `denied-lead-${TAG}@example.com`, name: 'Denied Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: denied.id } })).id;
         boardId = (await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isSysadmin: true, isDeclaredAdult: true, householdId: own.id } })).id;
         spouseId = (await fixtureClient.person.create({ data: { email: `spouse-${TAG}@example.com`, name: 'Spouse', isDeclaredAdult: true, householdId: own.id } })).id;
         outsiderId = (await fixtureClient.person.create({ data: { email: `outsider-${TAG}@example.com`, name: 'Outsider', isDeclaredAdult: true, householdId: other.id } })).id;
         deniedMemberId = (await fixtureClient.person.create({ data: { email: `denied-${TAG}@example.com`, name: 'Denied', isDeclaredAdult: true, householdId: denied.id } })).id;
-        sysadminId = (await fixtureClient.person.create({ data: { email: `sysadmin-${TAG}@example.com`, name: 'Sysadmin', isSysadmin: true, householdId: sysadminHh.id } })).id;
+        sysadminId = (await fixtureClient.person.create({ data: { email: `sysadmin-${TAG}@example.com`, name: 'Sysadmin', isSysadmin: true, householdId: await householdWithLead(fixtureClient, { name: `Sysadmin ${TAG}` }) } })).id;
     });
 
     afterAll(async () => {
@@ -139,11 +144,10 @@ describe('admin participant routes keep the own-household and denied rules', () 
             const res = await PARTICIPANT_POST(jsonReq('POST', { name: `Denied add ${TAG}`, householdId: deniedHouseholdId, over25: true }));
             expect(res.status).toBe(409);
             expect(await prisma.person.count({ where: { name: `Denied add ${TAG}` } })).toBe(0);
-            expect(await prisma.paymentException.count({ where: { kind: 'DENIED_HOUSEHOLD_ACTIVITY', personId: deniedMemberId } })).toBe(1);
+            expect(await prisma.paymentException.count({ where: { kind: 'DENIED_HOUSEHOLD_ACTIVITY', personId: deniedLeadId } })).toBe(1);
         });
 
         it('adds a person to another household', async () => {
-            await fixtureClient.person.create({ data: { email: `other-lead-${TAG}@example.com`, name: 'Other Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: otherHouseholdId } });
             const res = await PARTICIPANT_POST(jsonReq('POST', { name: `Joined ${TAG}`, householdId: otherHouseholdId, over25: true }));
             expect(res.status).toBe(200);
             expect((await prisma.person.findFirst({ where: { name: `Joined ${TAG}` } }))?.householdId).toBe(otherHouseholdId);
@@ -159,8 +163,7 @@ describe('admin participant routes keep the own-household and denied rules', () 
         });
 
         it('saves the edit but makes nobody a lead of a DENIED household', async () => {
-            const lead = await fixtureClient.person.create({ data: { email: `denied-lead-${TAG}@example.com`, name: 'Denied Lead', isDeclaredAdult: true, isHouseholdLead: true, householdId: deniedHouseholdId } });
-            actAs(lead.id, {});
+            actAs(deniedLeadId, {});
             const res = await MEMBER_PATCH(jsonReq('PATCH', { personId: deniedMemberId, isLead: true, name: 'Denied Renamed' }));
             expect(res.status).toBe(200);
             expect((await res.json()).leadRejection).toMatch(/denied membership/);
@@ -218,6 +221,8 @@ describe('admin participant routes keep the own-household and denied rules', () 
 
         it('lets a lead promote within their own household', async () => {
             await prisma.person.update({ where: { id: spouseId }, data: { isHouseholdLead: true } });
+            // Room under the two-lead limit for the promotion below.
+            await prisma.person.updateMany({ where: { householdId: ownHouseholdId, id: { not: spouseId } }, data: { isHouseholdLead: false } });
             actAs(spouseId, {});
             const res = await LEAD_POST(jsonReq('POST', { personId: boardId }));
             expect(res.status).toBe(200);

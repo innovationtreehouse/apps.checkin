@@ -2,7 +2,7 @@ import prisma from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import type { MembershipPaymentKind } from "@/generated/prisma/client";
 import { ServiceError } from "@checkin/component-kit";
-import { PAYMENT_ERROR_STATUS } from "@/lib/domainErrorResponse";
+import { PAYMENT_ERROR_STATUS } from "@/lib/membership/paymentErrorStatus";
 import { hasHouseholdConflict } from "@/lib/conflictOfInterest";
 import { deliverOutbox, enqueueToHouseholdLeads } from "@/lib/emailOutbox";
 import { notifyBoardPaidReject } from "@/lib/membership/boardAlerts";
@@ -78,13 +78,14 @@ export async function yearVariantId(year: number | null): Promise<string | null>
     return row?.shopifyVariantId ?? (config.shopifyMockActive() ? DEV_MOCK_MEMBERSHIP_VARIANT_ID : null);
 }
 
-/** Why a checkout can't be built for an application's year: the year ended, it has no product, or the store couldn't be asked. */
-type Unavailable = "ended" | "no_product" | "unreachable";
+/** Why a checkout can't be built: the application's year ended or has no product, the store couldn't be asked, or a volunteer family's price needs a discount code that isn't set. */
+type Unavailable = "ended" | "no_product" | "unreachable" | "no_volunteer_code";
 
 /** What the family's payment page shows in place of a link for an application for `year`. */
 export function paymentUnavailableMessage(year: number, why: Unavailable): string {
     if (why === "ended") return `This application is for ${membershipYearLabel(year)}, which has ended. Please contact the Board.`;
     if (why === "unreachable") return "We couldn't reach the store to build your payment link. Please try again in a few minutes.";
+    if (why === "no_volunteer_code") return "Online payment at the volunteer price isn't set up yet. Please contact the Board.";
     return `Payment for ${membershipYearLabel(year)} isn't available right now. Please contact the Board.`;
 }
 
@@ -134,13 +135,15 @@ export async function membershipProductProblems(): Promise<MembershipProductProb
     return problems.filter((p): p is MembershipProductProblem => p !== null);
 }
 
+/** `amountCents` is 0 when the fee setting is unset. */
 export type PaymentLink = { amountCents: number; checkoutUrl: string | null; unavailable: string | null };
 
 /**
  * Resolve the membership fee amount and the Shopify checkout link for a process in
  * PENDING_PAYMENT. The link sells the application's own year's variant, with the
- * volunteer discount code appended for volunteer households. An application whose
- * year has ended, or whose year has no product, gets no link and says why. With no
+ * volunteer discount code appended for volunteer households unless the two fees are equal. An application whose
+ * year has ended, or whose year has no product, gets no link and says why; so does a
+ * volunteer household whose fee needs a discount code that isn't set. With no
  * boundary or store domain configured, returns the amount with a null link.
  */
 export async function ensurePaymentLink(processId: number): Promise<PaymentLink> {
@@ -152,7 +155,8 @@ export async function ensurePaymentLink(processId: number): Promise<PaymentLink>
     if (!membership) throw new PaymentError("not_found", "Membership not found.");
 
     const settings = await prisma.boardSettings.findUnique({ where: { id: 1 } });
-    const amountCents = membership.isVolunteerFamily ? settings?.volunteerMembershipFeeCents ?? 0 : settings?.standardMembershipFeeCents ?? 0;
+    const standardCents = settings?.standardMembershipFeeCents ?? 0;
+    const amountCents = membership.isVolunteerFamily ? settings?.volunteerMembershipFeeCents ?? 0 : standardCents;
 
     const boundary = settings?.orgMembershipYearBoundary;
     const year = householdYear(proc);
@@ -168,7 +172,13 @@ export async function ensurePaymentLink(processId: number): Promise<PaymentLink>
     if (problem) return { amountCents, checkoutUrl: null, unavailable: paymentUnavailableMessage(year, problem.cause === "unreachable" ? "unreachable" : "no_product") };
 
     // Anyone holding this code can redeem it; reconciliation flags unentitled use afterwards.
-    const discountCode = membership.isVolunteerFamily ? settings?.volunteerFamilyDiscountCode ?? null : null;
+    // Equal fees mean the volunteer price is the standard price, so the code would undercut the fee shown; two unset fees say nothing.
+    const discounted = membership.isVolunteerFamily && (amountCents !== standardCents || amountCents === 0);
+    const discountCode = discounted ? settings?.volunteerFamilyDiscountCode?.trim() || null : null;
+    // Without the code, checkout charges a volunteer household the standard price.
+    if (membership.isVolunteerFamily && !discountCode && amountCents !== standardCents) {
+        return { amountCents, checkoutUrl: null, unavailable: paymentUnavailableMessage(year, "no_volunteer_code") };
+    }
     return { amountCents, checkoutUrl: buildMembershipCheckoutUrl(storeDomain, variantId, processId, discountCode), unavailable: null };
 }
 
@@ -305,6 +315,7 @@ async function settle(
         }
         if (opts.shopifyOrderId && (await isOrderReversed(tx, opts.shopifyOrderId))) return { outcome: "refunded" as const };
         const now = new Date();
+        // The year this payment bought: the year it names, else the application's own.
         const paidYear = appliesToYear ?? appliedForYear;
         // DENIED before "already paid": any money reaching a denied household goes to the Board as DENIED activity.
         if (membership.status === "DENIED") {
@@ -339,7 +350,7 @@ async function settle(
         const paymentReversedAt = await orderReversalRecordedAt(tx, opts.shopifyOrderId ?? process.shopifyOrderId);
         const grantAudit = {
             ...(isGrant ? { grantedYear: opts.grantedYear, reason: opts.reason ?? null } : {}),
-            ...(opts.via === "manual" ? { appliesToYear, membershipYear: appliedForYear, ...(yearMismatch ? { acknowledgeYearMismatch: true } : {}) } : {}),
+            ...(opts.via === "manual" ? { appliesToYear: paidYear, membershipYear: appliedForYear, ...(yearMismatch ? { acknowledgeYearMismatch: true } : {}) } : {}),
         };
 
         if (process.status === "BLOCKED") {
@@ -349,11 +360,11 @@ async function settle(
                 await auditNoItem(tx, processId, "BLOCKED", opts.shopifyOrderId);
                 return { outcome: "no_item" as const };
             }
-            await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear });
+            await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear: paidYear });
             // Stays BLOCKED (stageEnteredAt untouched); refund needed.
             const { count } = await tx.orgMembershipProcess.updateMany({
                 where: { id: processId, ...fromWhere("BLOCKED"), paidAt: null },
-                data: { paidAt: now, paymentReversedAt, appliesToYear, ...payMeta },
+                data: { paidAt: now, paymentReversedAt, appliesToYear: paidYear, ...payMeta },
             });
             if (count === 0) return { outcome: "nothing_due" as const };
             await recordPayingRow(tx, { ...payingRow, planRequestId: null });
@@ -382,7 +393,7 @@ async function settle(
             return { outcome: "no_item" as const };
         }
         // The gate is judged against the year this payment records, before the status is written.
-        await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear });
+        await refreshCheckGates(tx, [membership.householdId], { processId, appliesToYear: paidYear });
 
         // Every adult's standing is re-read under the locks: a rejection since the check
         // was stamped holds the payment unactivated, and settle then blocks it.
@@ -402,7 +413,7 @@ async function settle(
         const { count } = await tx.orgMembershipProcess.updateMany({
             where: { id: processId, ...fromWhere("PENDING_PAYMENT"), paidAt: null, ...(closesRequest ? { isPaymentPlanRequested: true } : {}) },
             // Leaving PENDING_PAYMENT ends any payment-plan request, approved or not.
-            data: { paidAt: now, paymentReversedAt, stageEnteredAt: now, appliesToYear, ...payMeta, status: activating ? "ACTIVE" : heldAt, ...(activating ? { activatedAt: now } : {}), isPaymentPlanRequested: false, ...(disputed ? { bgClearedAt: null } : {}) },
+            data: { paidAt: now, paymentReversedAt, stageEnteredAt: now, appliesToYear: paidYear, ...payMeta, status: activating ? "ACTIVE" : heldAt, ...(activating ? { activatedAt: now } : {}), isPaymentPlanRequested: false, ...(disputed ? { bgClearedAt: null } : {}) },
         });
         // Under the row lock the status can't have moved; if it did, roll the household write back.
         if (count === 0) throw new PaymentError("wrong_phase", "This application is not awaiting payment.");

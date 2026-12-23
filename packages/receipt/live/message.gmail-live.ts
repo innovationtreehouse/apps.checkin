@@ -1,16 +1,27 @@
-// GMAIL-02, 09 and 10: checks on the newest inbound message of the last SAMPLE_DAYS days. With no
-// such message each test is skipped, which the report job counts as "no sample". Read-only: the
-// GMAIL-02 label change names no label, so it changes nothing even if Gmail allowed it.
+// GMAIL-02, 09 and 10: checks on the newest message of the last SAMPLE_DAYS days sent from
+// outside Google. With no such message each test is skipped, which the report job counts as "no
+// sample". Read-only: the GMAIL-02 label change names no label, so it changes nothing even if
+// Gmail allowed it.
 import { describe, expect, it, type TestContext } from "vitest";
 import { parseRawMail } from "../src/lib/rawMail";
-import { googleResults } from "../src/services/mailIntake";
+import { fromAddress, googleResults } from "../src/services/mailIntake";
 import { SAMPLE_DAYS, live } from "./target";
 
 const { reader, probe } = live();
+
+// Google's own notices to the mailbox are delivered inside Google and carry no Authentication-Results.
+const fromGoogle = (address: string | null) => /@(.+\.)?google\.com$/i.test(address ?? "");
+
 let newestRead: Promise<string | undefined> | undefined;
+async function newestFromOutside(): Promise<string | undefined> {
+  for (const id of (await reader.listRecent(SAMPLE_DAYS)).reverse()) {
+    if (!fromGoogle(fromAddress((await headersOf(id)).headers))) return id;
+  }
+  return undefined;
+}
 // Read inside each test, not in a beforeAll: a failed hook marks every test skipped, which reads as no sample.
 const newest = async (ctx: TestContext): Promise<string> => {
-  const id = await (newestRead ??= reader.listRecent(SAMPLE_DAYS).then((ids) => ids.at(-1)));
+  const id = await (newestRead ??= newestFromOutside());
   if (!id) ctx.skip();
   return id!;
 };
@@ -19,7 +30,7 @@ const headersOf = async (id: string) => {
   return { raw, headers: (await parseRawMail(id, internalDate, raw)).payload.headers ?? [] };
 };
 
-describe("the newest inbound message", () => {
+describe("the newest message from outside Google", () => {
   it("[GMAIL-02] changing its labels with the token is refused with 403", async (ctx) => {
     expect(await probe.labelChangeStatus(await newest(ctx))).toBe(403);
   });

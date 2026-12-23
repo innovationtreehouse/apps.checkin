@@ -1,6 +1,7 @@
 import { MAX_CREATES_PER_RUN_CEILING, SWEEP_DAYS, appKeysOf, ownEntryOf, faultTextColumn, findOrCreate, isThrottled, retryNextRun, runDrain, postFailure, postFailureError, type BooksMapRole, type PostFailure, type PostingTurn, type FindOrCreateResult, type QuickBooksClient, type TxnWrite, type WaitingToPost, type WriteLine } from "@checkin/quickbooks";
 import { db, isUniqueConstraintError } from "../db";
 import type { PayoutReconciliation } from "../generated/prisma/client";
+import { PayoutReconciliationStatus } from "../generated/prisma/enums";
 import type { MirrorBalanceTxn, MirrorOrderLine, MirrorPayout, PayoutMirror, QbDeposit } from "../contract";
 import { getIncomeConfig, incomeRuntime, orgDay } from "../runtime";
 import { readIncomeSettings } from "../services/settingsService";
@@ -24,7 +25,6 @@ import {
   RECON_KIND,
   RECON_ORIGIN,
   RECON_RESOLUTION,
-  RECON_STATUS,
   addDays,
   answeredEntryRef,
   audit,
@@ -58,12 +58,15 @@ export interface DrainResult {
 
 /** WAITING and NEEDS_MAPPING rows are the drain's; POST_FAILED and OVER_CAP rows move only on finance's retry. */
 export const isPostable = (r: Pick<PayoutReconciliation, "status" | "kind">) =>
-  r.status === RECON_STATUS.WAITING ||
-  (r.status === RECON_STATUS.OPEN &&
+  r.status === PayoutReconciliationStatus.WAITING ||
+  (r.status === PayoutReconciliationStatus.OPEN &&
     (r.kind === RECON_KIND.POST_FAILED || r.kind === RECON_KIND.OVER_CAP || r.kind === RECON_KIND.NEEDS_MAPPING));
 
 const isHeld = (r: Pick<PayoutReconciliation, "status" | "kind">) =>
-  r.status === RECON_STATUS.OPEN && r.kind === RECON_KIND.NEEDS_MAPPING;
+  r.status === PayoutReconciliationStatus.OPEN && r.kind === RECON_KIND.NEEDS_MAPPING;
+
+const isStuck = (r: Pick<PayoutReconciliation, "status" | "kind">) =>
+  r.status === PayoutReconciliationStatus.OPEN && (r.kind === RECON_KIND.POST_FAILED || r.kind === RECON_KIND.OVER_CAP);
 
 /** The fields a post or hold writes; the expected deposit is the handing lane's, written only by intake. */
 type RowData = Partial<Omit<PayoutReconciliation, "expected">>;
@@ -169,7 +172,7 @@ export function currencyGap(payout: Pick<MirrorPayout, "currency">): string | nu
 
 /** What finance is told about a deposit with a line that names no account: one handed over before its lines named accounts or before fees reduced income. */
 export const NO_LINE_ACCOUNT =
-  "handed over before every line named its QuickBooks account (the giving-platform account rules, or fees taken from income), so the app can't tell which accounts it books to; book it by hand or dismiss it";
+  "handed over before every line named its QuickBooks account (the giving-platform account rules, or fees taken from income), so the app can't tell which accounts it books to; book it by hand or skip it";
 
 /** Why a Benevity deposit can't be built yet: a line without its account, or its unusable buckets; null when it can. */
 export function expectedGap(expected: ExpectedDeposit, problem: BucketProblem): string | null {
@@ -225,7 +228,7 @@ function holdForMapping(
     id,
     wait,
     (r) => postable(r) && !(isHeld(r) && r.reason === gap),
-    { status: RECON_STATUS.OPEN, kind: RECON_KIND.NEEDS_MAPPING, reason: gap, qbFaultText: null },
+    { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.NEEDS_MAPPING, reason: gap, qbFaultText: null, qbFirstFailedAt: null },
     "reconciliation.needs_mapping",
     { ...actor, reason: gap },
   );
@@ -332,7 +335,7 @@ const sameDeposit = (a: PayoutReconciliation, b: PayoutReconciliation) =>
 /** A deposit the post saw, held as created (its key) or matched. */
 function holdingData(d: QbDeposit, origin: string): RowData {
   return {
-    status: origin === RECON_ORIGIN.CREATED ? RECON_STATUS.POSTED : RECON_STATUS.MATCHED,
+    status: origin === RECON_ORIGIN.CREATED ? PayoutReconciliationStatus.POSTED : PayoutReconciliationStatus.MATCHED,
     kind: null,
     resolution: RECON_RESOLUTION.AUTO,
     origin,
@@ -372,7 +375,7 @@ export async function postPayout(
   const { mirror, posting } = getIncomeConfig();
   if (!posting) throw new Error("income posting is not enabled");
   const postable = (r: PayoutReconciliation) =>
-    isPostable(r) || (!!opts.book && r.status === RECON_STATUS.OPEN && r.kind === RECON_KIND.NO_DEPOSIT);
+    isPostable(r) || (!!opts.book && r.status === PayoutReconciliationStatus.OPEN && r.kind === RECON_KIND.NO_DEPOSIT);
   const row = await db.payoutReconciliation.findUniqueOrThrow({ where: { id } });
   if (!postable(row)) return { outcome: "waiting", row };
 
@@ -422,7 +425,12 @@ export async function postPayout(
     const mayLand = gate.mayCreate && current.payoutDate > gate.closedThrough;
     const claimed = await tx.payoutReconciliation.update({
       where: { id },
-      data: { postClaimedAt: claimedAt, qbCreateAttemptedAt: current.qbCreateAttemptedAt ?? (mayLand ? claimedAt : null) },
+      data: {
+        postClaimedAt: claimedAt,
+        qbCreateAttemptedAt: current.qbCreateAttemptedAt ?? (mayLand ? claimedAt : null),
+        // This write moves updatedAt, so a stuck payout with no first-failure time takes the one it was listed with.
+        qbFirstFailedAt: isStuck(current) ? (current.qbFirstFailedAt ?? current.updatedAt) : null,
+      },
     });
     return { row: claimed, attempted: current.qbCreateAttemptedAt };
   });
@@ -505,17 +513,17 @@ export async function postPayout(
     const settle = async (outcome: PostOutcome, action: string, data: RowData, reason?: string) => {
       const note = data.qbNote === undefined ? {} : { qbNote: nextNote(current.qbNote, data.depositId ?? null, data.qbNote) };
       const transient = outcome === "failed" ? {} : { qbTransientFailures: 0 };
-      const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbFaultText: null, ...transient, ...data, ...note, postClaimedAt: null } });
+      const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbFaultText: null, qbFirstFailedAt: null, ...transient, ...data, ...note, postClaimedAt: null } });
       await audit(tx, orgId, action, current, saved, { ...actor, reason });
       return { outcome, row: saved };
     };
     const toQueue = (kind: string, note: string | null) =>
-      settle("queued", "reconciliation.opened", { status: RECON_STATUS.OPEN, kind, reason: null, qbNote: note }, note ?? undefined);
+      settle("queued", "reconciliation.opened", { status: PayoutReconciliationStatus.OPEN, kind, reason: null, qbNote: note }, note ?? undefined);
 
     switch (result.kind) {
       case "created":
         return settle("posted", "reconciliation.posted", {
-          status: RECON_STATUS.POSTED,
+          status: PayoutReconciliationStatus.POSTED,
           kind: null,
           resolution: RECON_RESOLUTION.AUTO,
           origin: RECON_ORIGIN.CREATED,
@@ -551,7 +559,7 @@ export async function postPayout(
         }
         // The post failed whether or not this update commits, so the report stands either way.
         reportFailed(result);
-        return settle("failed", "reconciliation.post_failed", { status: RECON_STATUS.OPEN, kind: RECON_KIND.POST_FAILED, reason: failureNote(result), qbFaultText: faultTextColumn(result) }, result.error);
+        return settle("failed", "reconciliation.post_failed", { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.POST_FAILED, reason: failureNote(result), qbFaultText: faultTextColumn(result), qbFirstFailedAt: current.qbFirstFailedAt ?? new Date() }, result.error);
     }
   });
 
@@ -580,8 +588,8 @@ async function parkOverCap(orgId: string, id: number, netCents: number, maxCents
     orgId,
     id,
     false,
-    (r) => r.status === RECON_STATUS.WAITING || isHeld(r),
-    { status: RECON_STATUS.OPEN, kind: RECON_KIND.OVER_CAP, reason: null, qbFaultText: null },
+    (r) => r.status === PayoutReconciliationStatus.WAITING || isHeld(r),
+    { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.OVER_CAP, reason: null, qbFaultText: null, qbFirstFailedAt: new Date() },
     "reconciliation.over_cap",
     { userId: null, reason: `net ${netCents} cents is over the per-run cap of ${maxCents}` },
   );
@@ -616,7 +624,7 @@ export async function closedThroughOf(closeDate: string | null, onAt: Date | nul
  */
 export async function incomeWaitingToPost(orgId: string): Promise<WaitingToPost[]> {
   const on = await postingOnAt(orgId);
-  const rows = await db.payoutReconciliation.findMany({ where: { orgId, status: RECON_STATUS.WAITING }, select: { id: true, source: true, createdAt: true } });
+  const rows = await db.payoutReconciliation.findMany({ where: { orgId, status: PayoutReconciliationStatus.WAITING }, select: { id: true, source: true, createdAt: true } });
   return rows.flatMap((r) => {
     const onAt = stampOf(on, r.source);
     return onAt && r.createdAt > onAt ? [{ id: String(r.id), readyAt: r.createdAt }] : [];
@@ -644,7 +652,7 @@ export async function drainIncomeOutbox(orgId: string, now: Date = new Date(), t
   const dueWhere = {
     orgId,
     ...(shopifyPosts ? {} : { source: DEPOSIT_SOURCE.BENEVITY }),
-    OR: [{ status: RECON_STATUS.WAITING }, { status: RECON_STATUS.OPEN, kind: RECON_KIND.NEEDS_MAPPING }],
+    OR: [{ status: PayoutReconciliationStatus.WAITING }, { status: PayoutReconciliationStatus.OPEN, kind: RECON_KIND.NEEDS_MAPPING }],
   };
   const benevityDue = (await db.payoutReconciliation.count({ where: { ...dueWhere, source: DEPOSIT_SOURCE.BENEVITY } })) > 0;
   if (!shopifyPosts && !benevityDue) return { reconcile, post: mirror ? "gated" : "unbound" };
@@ -662,7 +670,8 @@ export async function drainIncomeOutbox(orgId: string, now: Date = new Date(), t
   let closeDate: string | null;
   try {
     closeDate = await posting.client.bookCloseDate();
-  } catch {
+  } catch (err) {
+    incomeRuntime.failed("deposit-build", err, "books closing date");
     return { reconcile, post: "unreadable" };
   }
 
@@ -776,8 +785,8 @@ export type SweepResult = { status: "unbound" } | { status: "ran"; read: number;
  * The daily orphan sweep: one read of every deposit QuickBooks created since the oldest
  * attempt in the last SWEEP_DAYS, and a queue note on each payout whose key an entry carries
  * but which does not hold that entry. A capped read alerts finance that some entries went
- * unseen. Reads QuickBooks only; finance voids or links what it reports. Unconfigured or
- * unbound, it reads nothing.
+ * unseen. Reads QuickBooks only; finance voids or links what it reports, or on a skipped payout,
+ * which takes no link, voids it or clears the note. Unconfigured or unbound, it reads nothing.
  */
 export async function runIncomeOrphanSweep(orgId: string, now: Date = new Date()): Promise<SweepResult> {
   const { posting, alerts } = incomeRuntime.configured() ?? {};
@@ -794,7 +803,11 @@ export async function runIncomeOrphanSweep(orgId: string, now: Date = new Date()
   const rows = await db.payoutReconciliation.findMany({ where: { orgId }, select: { id: true, orgId: true, source: true, payoutGid: true } });
   const byKey = new Map(rows.map((r) => [rowKey(r), r.id] as const));
   let flagged = 0;
-  const note = (e: { Id: string }) => `app entry ${e.Id} is not linked; void or link it`;
+  const stray = (e: { Id: string }) => `app entry ${e.Id} is not linked`;
+  const noteOn = (row: { resolution: string | null }, e: { Id: string }) =>
+    row.resolution === RECON_RESOLUTION.DISMISSED
+      ? `${stray(e)} and was found after this payout was skipped; void it in QuickBooks, or clear this note to leave it there`
+      : `${stray(e)}; void or link it`;
   for (const e of entries) {
     // A voided entry keeps its memo at a zero total.
     if (e.TotalAmt === 0) continue;
@@ -805,10 +818,11 @@ export async function runIncomeOrphanSweep(orgId: string, now: Date = new Date()
       const noted = await db.$transaction(async (tx) => {
         await lockReconciliation(tx, orgId, true);
         const row = await tx.payoutReconciliation.findUniqueOrThrow({ where: { id } });
-        if (row.depositId === e.Id || isClaimed(row, now.getTime()) || row.qbNote?.includes(note(e))) return false;
+        if (row.depositId === e.Id || isClaimed(row, now.getTime()) || row.qbNote?.includes(stray(e))) return false;
         if (await financeAnswered(tx, orgId, id, e.Id)) return false;
-        const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbNote: nextNote(row.qbNote, null, note(e)) } });
-        await audit(tx, orgId, "reconciliation.orphan_entry", row, saved, { userId: null, reason: note(e) });
+        const note = noteOn(row, e);
+        const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbNote: nextNote(row.qbNote, null, note) } });
+        await audit(tx, orgId, "reconciliation.orphan_entry", row, saved, { userId: null, reason: note });
         return true;
       });
       if (noted) flagged++;

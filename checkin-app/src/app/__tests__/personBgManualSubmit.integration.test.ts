@@ -31,6 +31,7 @@ import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // The reviewer ping is exercised (notifyReviewers) but must not hit Resend.
@@ -54,7 +55,7 @@ function getReq() {
 }
 
 async function makeHousehold(slug: string) {
-    return prisma.household.create({ data: { name: `${TAG} ${slug}` } });
+    return { id: await householdWithLead(fixtureClient, { name: `${TAG} ${slug}` }) };
 }
 async function makePerson(slug: string, householdId: number, data: Partial<{ dateOfBirth: Date | null; lastBackgroundCheck: Date | null; isBackgroundCheckReviewer: boolean; isBoardMember: boolean }> = {}) {
     return fixtureClient.person.create({
@@ -115,7 +116,7 @@ async function cleanup() {
     await prisma.program.deleteMany({ where: { id: { in: progIds } } });
     await deleteProcessesWithDependents(fixtureClient, { where: { id: { in: pids } } });
     await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: ids } });
-    await prisma.person.deleteMany({ where: { OR: [{ householdId: { in: ids } }, { id: { in: peopleIds } }] } });
+    await prisma.person.deleteMany({ where: { householdId: { in: [...ids, ...peopleHhIds] } } });
     await prisma.household.deleteMany({ where: { id: { in: [...ids, ...peopleHhIds] } } });
 }
 
@@ -207,8 +208,7 @@ describe('manual PERSON_BG submit + queue gating + e2e', () => {
         // so an empty-name household is the real "no household context" case).
         // name is NOT NULL; "" is the empty sentinel and the render's falsy check
         // (`household?.name ? … : "No household on file"`) treats it like a missing name.
-        const namelessHh = await prisma.household.create({ data: { name: "" } });
-        const orphan = await makePerson('queue-orphan', namelessHh.id, { dateOfBirth: ADULT_DOB });
+        const orphan = await makePerson('queue-orphan', await householdWithLead(fixtureClient, { name: "" }), { dateOfBirth: ADULT_DOB });
         const orphanBg = await fixtureClient.orgMembershipProcess.create({
             data: { kind: 'PERSON_BG', subjectPersonId: orphan.id, orgMembershipId: null, ...applicationTracks('PERSON_BG', 'PENDING_BG_REVIEW') },
         });

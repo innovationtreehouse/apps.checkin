@@ -2,9 +2,8 @@
  * @jest-environment node
  */
 /**
- * A participant exit and its audit row commit together. A removal's audit is the
- * only record that its order spent a seat (seatsSpentBy), so a failed audit
- * write rolls the exit back rather than leaving a removal nobody can count.
+ * A participant exit and its audit row commit together: a failed audit write
+ * rolls the exit back rather than leaving an exit with no record of who made it.
  */
 
 import { deleteAndReleaseHold, withdrawParticipant } from '@/lib/program/capacity';
@@ -38,8 +37,8 @@ describe('participant exit and its audit commit together', () => {
 
     beforeEach(async () => {
         await wipe();
-        personId = (await fixtureClient.person.create({ data: { email: `kid-${TAG}@example.com`, name: 'kid', household: { create: { name: TAG } } } })).id;
-        const leaderId = (await fixtureClient.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'lead', household: { create: { name: TAG } } } })).id;
+        personId = (await fixtureClient.person.create({ data: { email: `kid-${TAG}@example.com`, name: 'kid', isHouseholdLead: true, household: { create: { name: TAG } } } })).id;
+        const leaderId = (await fixtureClient.person.create({ data: { email: `lead-${TAG}@example.com`, name: 'lead', isHouseholdLead: true, household: { create: { name: TAG } } } })).id;
         programId = (await prisma.program.create({
             data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2027-12-31'), ...fixtureProgramName(TAG), maxParticipants: 10 },
         })).id;
@@ -110,7 +109,7 @@ describe('participant exit and its audit commit together', () => {
         );
 
         beforeEach(async () => {
-            adminId = (await fixtureClient.person.create({ data: { email: `admin-${TAG}@example.com`, name: 'admin', isSysadmin: true, household: { create: { name: TAG } } } })).id;
+            adminId = (await fixtureClient.person.create({ data: { email: `admin-${TAG}@example.com`, name: 'admin', isSysadmin: true, isHouseholdLead: true, household: { create: { name: TAG } } } })).id;
             await fixtureClient.programParticipant.update({ where: { programId_personId: { programId, personId } }, data: { status: 'PENDING', shopifyOrderId: null } });
             (getServerSession as jest.Mock).mockResolvedValue({ user: { id: adminId, isSysadmin: true } });
             consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -126,6 +125,8 @@ describe('participant exit and its audit commit together', () => {
             const res = await remove(mode);
             expect(res.status).toBe(500);
             expect(consoleError).toHaveBeenCalledWith('Enrollment deletion error:', expect.objectContaining({ message: 'audit write failed' }));
+            const { count } = await prisma.errorLog.deleteMany({ where: { route: 'DELETE /api/programs/[id]/participants', message: 'audit write failed' } });
+            expect(count).toBe(1);
 
             expect((await enrollment())?.status).toBe('PENDING');
             expect(await audits()).toBe(0);

@@ -33,7 +33,7 @@ const TAG = 'review-after-commit-test';
 
 async function makeReviewer(label: string) {
     const p = await fixtureClient.person.create({
-        data: { email: `${label}-${TAG}@example.com`, name: label, isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }), household: { create: { name: `${label} HH ${TAG}` } } },
+        data: { email: `${label}-${TAG}@example.com`, name: label, isBackgroundCheckReviewer: true, roles: roleRows({ isBackgroundCheckReviewer: true }), isHouseholdLead: true, household: { create: { name: `${label} HH ${TAG}` } } },
     });
     return p.id;
 }

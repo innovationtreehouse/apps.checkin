@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Local per-area test runner (docs/ops/per-library-testing.md).
 // Maps the files changed against a base ref to areas and runs only the light
-// tiers for those areas, serially: tsc, eslint (checkin and packages), vitest unit (no DB container),
+// tiers for those areas, serially: the environment-literals check, the .github/scripts node tests, tsc, eslint (checkin and packages), vitest unit (no DB container),
 // the related checkin jest unit tests, and the jest tests that read source from disk. Heavier tiers are opt-in and scoped
 // to the area. CI still runs every suite; this never replaces it.
 //
@@ -10,8 +10,8 @@
 // Usage: node scripts/test-affected.mjs [--base <ref>] [--db] [--flow] [--wide] [--dry-run]
 //        node scripts/test-affected.mjs --all --yes
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
 const app = join(root, 'checkin-app');
@@ -162,6 +162,14 @@ for (const file of changed) {
   for (const c of consumers) fanOut.add(c);
   if (consumers.has('checkin-app')) for (const d of [ws.dir, ...consumers]) reachesApp.add(d);
 }
+// A .github/scripts/<name>.mjs script with a <name>.test.mjs beside it: either file's change runs that test.
+const GH_SCRIPT = /^\.github\/scripts\/([^/]+?)(\.test)?\.mjs$/;
+const ghScriptTest = (f) => {
+  const name = f.match(GH_SCRIPT)?.[1];
+  return name && existsSync(join(root, `.github/scripts/${name}.test.mjs`)) ? `.github/scripts/${name}.test.mjs` : null;
+};
+const ghScriptTests = [...new Set(other.map(ghScriptTest).filter(Boolean))].sort();
+const unmapped = other.filter((f) => !ghScriptTest(f));
 const libs = LIBRARIES.filter((l) => areas.has(l.key));
 const reached = new Set([...touched, ...fanOut]);
 const appReached = reached.has('checkin-app');
@@ -222,8 +230,23 @@ const strippedDbEnv = () => {
 
 const scanners = scannerList();
 
-// A fresh worktree has no checkin Prisma client (CI generates it before tsc).
-if ((appReached || scanners.length) && !existsSync(join(app, 'src/generated/prisma'))) add('prisma generate checkin-app', 'npx', ['prisma', 'generate'], app);
+// Repo-wide and instant, so it runs for any diff (docs/conventions.md, environment values).
+add('environment literals', 'node', ['scripts/check-env-literals.mjs'], root);
+for (const t of ghScriptTests) add(`node --test ${t}`, 'node', ['--test', t], root);
+
+// Regenerates each workspace's Prisma clients when missing or older than the schema (CI generates them before tsc).
+// Only the client generators run, so the committed security maps are never rewritten.
+if (reached.size || scanners.length) {
+  for (const w of workspaces) {
+    const schema = join(root, w.dir, 'prisma/schema.prisma');
+    if (!existsSync(schema)) continue;
+    const clients = [...readFileSync(schema, 'utf8').matchAll(/generator\s+(\w+)\s*\{([^}]*)\}/g)]
+      .filter(([, , body]) => /provider\s*=\s*"prisma-client(-js)?"/.test(body))
+      .map(([, name, body]) => ({ name, out: join(root, w.dir, 'prisma', body.match(/output\s*=\s*"([^"]+)"/)?.[1] ?? '') }));
+    const stale = clients.some(({ out }) => !existsSync(join(out, 'client.ts')) || statSync(join(out, 'client.ts')).mtimeMs < statSync(schema).mtimeMs);
+    if (stale) add(`prisma generate ${w.dir}`, 'npx', ['prisma', 'generate', ...clients.flatMap((c) => ['--generator', c.name])], join(root, w.dir));
+  }
+}
 for (const dir of [...reached].sort()) {
   const w = byDir.get(dir);
   // Type-check only what CI type-checks: checkin and the workspaces with a typecheck script.
@@ -234,7 +257,7 @@ if (lintFiles.length) add('eslint (changed checkin-app files)', 'npx', ['eslint'
 // CI lints every package from the root config (`npm run lint:packages`); its rules are per-file, so the changed files suffice.
 const pkgLintFiles = changed.filter((f) => f.startsWith('packages/') && existsSync(join(root, f)) && /\.(c|m)?(t|j)sx?$/.test(f));
 if (pkgLintFiles.length) add('eslint (changed packages/* files)', 'npx', ['eslint', '--max-warnings', '0', '--no-warn-ignored', ...pkgLintFiles], root);
-if (touched.has('packages/pg-test-harness') || [...touched].some((d) => byDir.get(d)?.library)) {
+if (touched.has('checkin-app') || touched.has('packages/pg-test-harness') || [...touched].some((d) => byDir.get(d)?.library)) {
   add('library boundaries', 'node', ['scripts/check-library-boundaries.mjs'], root);
 }
 for (const dir of [...reached].sort()) {
@@ -283,7 +306,7 @@ console.log(`Library areas: ${libs.map((l) => l.key).join(', ') || '(none)'}`);
 console.log(`Workspaces changed: ${[...touched].sort().join(', ') || '(none)'}`);
 console.log(`Fan-out consumers: ${[...fanOut].filter((d) => !touched.has(d)).sort().join(', ') || '(none)'}`);
 console.log(`Security tier: ${security ? 'yes' : 'no'}`);
-if (other.length) console.log(`Not mapped to a test (docs, CI, deploy, scripts): ${other.length} file(s)`);
+if (unmapped.length) console.log(`Not mapped to a test (docs, CI, deploy, scripts): ${unmapped.length} file(s)`);
 if (opts.flow && !libs.some((l) => l.flows.length)) console.log('--flow: no flow test is mapped to these areas; CI runs the flow suite.');
 console.log('\nPlan:');
 steps.forEach((s, i) => {
@@ -295,6 +318,25 @@ if (unit.length) console.log(`\njest unit files (* = source scanner):\n  ${unit.
 const skipped = skippedNotes.join(' ');
 if (skipped) console.log(`\nSkipped: ${skipped}`);
 if (opts.dry) process.exit(skipped ? 2 : 0);
+
+// A worktree with no install of its own resolves packages from a node_modules above it, whose
+// workspace links point at another checkout's source. Links this checkout's workspaces, as npm install does.
+if (!existsSync(join(root, 'node_modules/.package-lock.json'))) {
+  let up = dirname(root);
+  while (!existsSync(join(up, 'node_modules')) && up !== dirname(up)) up = dirname(up);
+  if (!existsSync(join(up, 'node_modules'))) die(`no node_modules here or above ${root}. Run \`npm ci\` at the repo root.`);
+  for (const w of workspaces) {
+    const link = join(root, 'node_modules', w.name);
+    if (lstatSync(link, { throwIfNoEntry: false })) continue;
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(relative(dirname(link), join(root, w.dir)), link);
+  }
+  const lock = (d) => (existsSync(join(d, 'package-lock.json')) ? readFileSync(join(d, 'package-lock.json'), 'utf8') : '');
+  console.log(`\nWorkspace packages: linked to this checkout. Third-party packages: ${join(up, 'node_modules')}.`);
+  if (lock(up) !== lock(root)) {
+    console.log('  Its package-lock.json differs from this checkout\'s, so a dependency error may be an install mismatch: `npm ci` at the repo root gives this checkout its own.');
+  }
+}
 
 const results = [];
 const t0 = Date.now();

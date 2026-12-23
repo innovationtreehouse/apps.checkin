@@ -3,7 +3,6 @@ import type { TxClient } from "@/lib/db-client";
 import { maskRecipient } from "@/lib/emailTransport";
 import prisma from "@/lib/prisma";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
-import { UNDELIVERABLE_LIBRARY } from "@/lib/problemsLines";
 
 /**
  * Addresses the mail provider reported as bounced or complained (`Person.emailUndeliverableAt`).
@@ -11,7 +10,6 @@ import { UNDELIVERABLE_LIBRARY } from "@/lib/problemsLines";
  * the flag from the Problems list.
  */
 
-export { UNDELIVERABLE_LIBRARY };
 export const UNDELIVERABLE_STEP = "undeliverable address";
 
 /** Each person whose address is flagged, as an alert raised when the provider reported it; Mark address good clears the flag. */

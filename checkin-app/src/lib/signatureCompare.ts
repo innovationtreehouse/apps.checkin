@@ -1,7 +1,6 @@
 import crypto from "crypto";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
-import type { WebhookVerifyResult } from "@/lib/webhookAuth";
 
 /**
  * Constant-time string equality. Both sides are hashed to a fixed length first,
@@ -16,6 +15,10 @@ export function constantTimeEqual(a: string, b: string): boolean {
         crypto.createHash("sha256").update(b).digest(),
     );
 }
+
+export type WebhookVerifyResult =
+    | { ok: true }
+    | { ok: false; status: number; error: string };
 
 export type ShopifyHmacRejection = "missing signature" | "signature mismatch";
 

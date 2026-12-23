@@ -35,7 +35,7 @@ describe('Auto-Association and Checkout Chunking Logic', () => {
 
         // Setup User
         const user = await fixtureClient.person.create({
-            data: { email: 'auto-assoc-test@example.com', name: 'Auto Assoc Tester', household: { create: { name: "Test HH" } } }
+            data: { email: 'auto-assoc-test@example.com', name: 'Auto Assoc Tester', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
         });
         participantId = user.id;
         householdId = user.householdId;

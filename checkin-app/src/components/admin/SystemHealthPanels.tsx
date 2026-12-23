@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useSession } from "next-auth/react";
 import { Anchor, Badge, Button, Card, Center, Code, Group, List, Loader, Stack, Text, TextInput, Title } from "@mantine/core";
-import type { ConfigCheck } from "@/lib/configHealth";
+import type { ConfigCheck } from "@/lib/healthCheck";
 import { LoadError, showError } from "@checkin/component-ui";
 import { useLoad } from "@/lib/api";
+import { notifyNavRefresh } from "@/lib/nav-refresh";
 import { dismissLabels, DISMISS_NOTE_MAX, unreadLine } from "@/lib/problemsLines";
 import { mayRetry } from "@/lib/problemsRetryRoles";
 
@@ -201,6 +202,7 @@ export function ProblemsBox() {
     setRetried({ summary: `${ok} of ${items.length} retried;${dismissedPart} ${stillStuck} still stuck.`, dismissed });
     setRetrying(null);
     await load();
+    notifyNavRefresh();
   };
 
   const dismiss = async (i: StuckItem, note: string) => {
@@ -217,6 +219,7 @@ export function ProblemsBox() {
     setDismissing(null);
     setNoting(null);
     await load();
+    notifyNavRefresh();
   };
 
   const busy = retrying !== null || dismissing !== null;
@@ -475,111 +478,20 @@ export function SReadDiagnosticsBox() {
   );
 }
 
-type GithubCommit = {
-  sha: string;
-  html_url: string;
-  commit: { message: string };
-};
-
 export function SystemVersionBox() {
-  const [currentVersion, setCurrentVersion] = useState<string | null>(null);
-  const [latestVersion, setLatestVersion] = useState<string | null>(null);
-  const [commits, setCommits] = useState<GithubCommit[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    async function checkVersion() {
-      try {
-        const localRes = await fetch('/api/system-status/kiosk-version');
-        const localData = await localRes.json();
-        const currentSha = localData.version;
-        setCurrentVersion(currentSha);
-
-        if (currentSha && currentSha !== 'dev') {
-          const ghRes = await fetch('https://api.github.com/repos/innovationtreehouse/apps.checkin/commits/main');
-          if (!ghRes.ok) throw new Error('Failed to fetch latest version from GitHub');
-
-          const ghData = await ghRes.json();
-          const latestSha = ghData.sha;
-          setLatestVersion(latestSha);
-
-          if (latestSha && currentSha !== latestSha && !latestSha.startsWith(currentSha)) {
-            const compRes = await fetch(`https://api.github.com/repos/innovationtreehouse/apps.checkin/compare/${currentSha}...main`);
-            if (compRes.ok) {
-              const compData = await compRes.json();
-              if (compData.commits) {
-                setCommits(compData.commits);
-              }
-            }
-          }
-        }
-      } catch (err) {
-        console.error("Failed to check version:", err);
-        setError("Unable to verify updates");
-      } finally {
-        setLoading(false);
-      }
-    }
-    checkVersion();
-  }, []);
-
-  if (loading) {
-    return (
-      <Card withBorder radius="md" padding="lg">
-        <Title order={4} mb="xs">System Version</Title>
-        <Text c="dimmed">Checking for updates...</Text>
-      </Card>
-    );
-  }
-
-  const isMismatch = currentVersion && latestVersion && !latestVersion.startsWith(currentVersion) && currentVersion !== latestVersion;
+  const { data, error, reload } = useLoad<{ version?: string }>("/api/system-status/kiosk-version");
 
   return (
     <Card withBorder radius="md" padding="lg">
-      <Group gap="sm" mb="xs">
-        <Title order={4}>System Version</Title>
-        {isMismatch && <Badge color="red" circle title="Update Available" />}
-      </Group>
-
-      <Text c="dimmed" mb="md">
-        Current launched version: <Code>{currentVersion?.substring(0, 7) || 'Unknown'}</Code>
-      </Text>
-
+      <Title order={4} mb="xs">System Version</Title>
       {error ? (
-        <Text c="yellow">{error}</Text>
-      ) : isMismatch ? (
-        <Stack>
-          <Text c="red" fw={700}>
-            Update Available! (Latest: <Code>{latestVersion?.substring(0, 7)}</Code>)
-          </Text>
-
-          <Anchor
-            href={`https://github.com/innovationtreehouse/apps.checkin/compare/${currentVersion}...main`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Upgrade Now
-          </Anchor>
-
-          {commits.length > 0 && (
-            <Card withBorder radius="sm" p="md">
-              <Title order={5} mb="xs">Summary of changes:</Title>
-              <List size="sm" spacing="xs">
-                {commits.map((c) => (
-                  <List.Item key={c.sha}>
-                    <Anchor href={c.html_url} target="_blank" rel="noopener noreferrer">
-                      <Code>{c.sha.substring(0, 7)}</Code>
-                    </Anchor>
-                    {' - '}{c.commit.message.split('\n')[0]}
-                  </List.Item>
-                ))}
-              </List>
-            </Card>
-          )}
-        </Stack>
+        <LoadError what="the version" message={error} onRetry={reload} />
+      ) : !data ? (
+        <Loader size="sm" />
       ) : (
-        <Text c="green" fw={700}>✓ System is up to date</Text>
+        <Text c="dimmed">
+          Current launched version: <Code>{data.version?.substring(0, 7) || 'Unknown'}</Code>
+        </Text>
       )}
     </Card>
   );

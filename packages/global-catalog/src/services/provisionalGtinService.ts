@@ -3,7 +3,7 @@ import { createProposalRepository } from "../repositories/proposal";
 import { createCatalogRepository } from "../repositories/catalog";
 import { nextProvisionalSequenceId } from "../db/sequence";
 import { usageBehaviorEnum } from "../db/schema";
-import type { ProvisionalItem, ProvisionalItemStatus, UsageBehavior } from "../db/schema";
+import { ItemReferenceProposalStatus, ProvisionalItemStatus, type ProvisionalItem, type UsageBehavior } from "../db/schema";
 import { buildProvisionalGtin13, isProvisionalGtin13, parseProvisionalSequence } from "../lib/gtin";
 import { ServiceError } from "@checkin/component-kit";
 import { reviewTransitionError } from "./categoryService";
@@ -80,22 +80,24 @@ export async function createProvisionalItem(
     manufacturer: params.manufacturer ?? null,
     retailer: params.retailer ?? null,
     conversionFactor: params.conversionFactor ?? 1,
-    status: "pending",
+    status: ProvisionalItemStatus.pending,
   });
 }
 
 export function approveProvisionalProposal(
   proposalId: number,
   userId: number,
-  overrides: ApproveProvisionalProposalOverrides
+  overrides: ApproveProvisionalProposalOverrides,
+  username?: string
 ): Promise<{ realGtin13: string }> {
-  return conflictOnUniqueRace(() => approveOnce(proposalId, userId, overrides), ITEM_NAME_TAKEN);
+  return conflictOnUniqueRace(() => approveOnce(proposalId, userId, overrides, username), ITEM_NAME_TAKEN);
 }
 
 async function approveOnce(
   proposalId: number,
   userId: number,
-  overrides: ApproveProvisionalProposalOverrides
+  overrides: ApproveProvisionalProposalOverrides,
+  username?: string
 ): Promise<{ realGtin13: string }> {
   const proposal = await proposalRepo.findProvisionalItemById(proposalId);
   if (!proposal) throw new ServiceError(404, "Proposal not found");
@@ -110,9 +112,9 @@ async function approveOnce(
 
   let approvedStatus: ProvisionalItemStatus;
   try {
-    approvedStatus = assertProvisionalProposalTransition(proposal.status as ProvisionalItemStatus, "APPROVE", approvalContext);
+    approvedStatus = assertProvisionalProposalTransition(proposal.status, "APPROVE", approvalContext);
   } catch (err) {
-    throw reviewTransitionError(err, proposal.status !== "pending", ALREADY_REVIEWED);
+    throw reviewTransitionError(err, proposal.status !== ProvisionalItemStatus.pending, ALREADY_REVIEWED);
   }
 
   const finalName = overrides.name ?? proposal.proposedName;
@@ -137,7 +139,7 @@ async function approveOnce(
     const claimed = await proposalRepo.transitionProvisionalItem(tx, proposalId, proposal.status, { status: approvedStatus, reviewedByUserId: userId, reviewedAt: now });
     if (claimed === 0) throw new ServiceError(409, ALREADY_REVIEWED);
 
-    const created = await allocateAndInsertItem(itemCtx, tx, userId);
+    const created = await allocateAndInsertItem(itemCtx, tx, userId, username);
     await tx.provisionalItem.update({ where: { id: proposalId }, data: { resultGtin13: created.gtin13 } });
 
     await proposalRepo.createProvisionalItemMappingLog(tx, {
@@ -173,7 +175,7 @@ async function approveOnce(
           manufacturer: proposal.manufacturer?.trim() || null,
           retailer: proposal.retailer?.trim() || null,
           conversionFactor: proposal.conversionFactor,
-          status: "pending",
+          status: ItemReferenceProposalStatus.pending,
         },
       });
     }
@@ -191,9 +193,9 @@ export async function rejectProvisionalProposal(
   if (!proposal) throw new ServiceError(404, "Proposal not found");
   let rejectedStatus: ProvisionalItemStatus;
   try {
-    rejectedStatus = assertProvisionalProposalTransition(proposal.status as ProvisionalItemStatus, "REJECT");
+    rejectedStatus = assertProvisionalProposalTransition(proposal.status, "REJECT");
   } catch (err) {
-    throw reviewTransitionError(err, proposal.status !== "pending", ALREADY_REVIEWED);
+    throw reviewTransitionError(err, proposal.status !== ProvisionalItemStatus.pending, ALREADY_REVIEWED);
   }
 
   const now = new Date();
@@ -219,10 +221,11 @@ export async function mapProvisionalToExisting(
   if (!proposal) throw new ServiceError(404, "Proposal not found");
   let mappedStatus: ProvisionalItemStatus;
   try {
-    mappedStatus = assertProvisionalProposalTransition(proposal.status as ProvisionalItemStatus, "MAP_TO_EXISTING");
+    mappedStatus = assertProvisionalProposalTransition(proposal.status, "MAP_TO_EXISTING");
   } catch (err) {
-    throw reviewTransitionError(err, proposal.status !== "pending", ALREADY_REVIEWED);
+    throw reviewTransitionError(err, proposal.status !== ProvisionalItemStatus.pending, ALREADY_REVIEWED);
   }
+  if (!(await catalogRepo.findActiveItemByGtin13(realGtin13))) throw new ServiceError(400, "Item not found in catalog");
 
   const now = new Date();
   await transactionWithEvents(async (tx) => {

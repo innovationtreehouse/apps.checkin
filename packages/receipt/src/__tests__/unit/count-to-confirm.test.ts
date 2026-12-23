@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Prisma } from "../../generated/prisma/client";
-import { ports } from "../../runtime";
+import { ports, requireActor } from "../../runtime";
 import { receiptRepo } from "../../repositories/receipt";
 import { receiptService } from "../../services/receiptService";
 
@@ -24,7 +24,12 @@ interface Row {
   uploadedByUserId: number;
   reimburseePersonId: number | null;
   state: string;
+  retailer: string | null;
+  receiptDate: string | null;
+  receiptTotalCents: number | null;
 }
+
+const DETAILS = { retailer: "Acme", receiptDate: "2026-10-01", receiptTotalCents: 2000 };
 
 let rows: Row[] = [];
 let awaiting: Array<{ receiptId: string; reimburseePersonId: number; changedFields: string[] }> = [];
@@ -54,6 +59,7 @@ vi.mock("../../runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../runtime")>()),
   getOrgId: vi.fn().mockResolvedValue("org-1"),
   ports: vi.fn(),
+  requireActor: vi.fn(),
 }));
 
 type IdFilter = number | string | null | { in?: Array<number | string>; notIn?: number[]; not?: null };
@@ -92,13 +98,13 @@ vi.mock("../../repositories/receipt", async (importOriginal) => ({
 
 /** A reimbursement waiting in submitter review. */
 function inReview(id: string, uploadedByUserId: number, reimburseePersonId: number | null, over: Partial<Row> = {}): Row {
-  return { id, orgId: "org-1", needsReimbursement: true, uploadedByUserId, reimburseePersonId, state: "submitter_review", ...over };
+  return { id, orgId: "org-1", needsReimbursement: true, uploadedByUserId, reimburseePersonId, state: "submitter_review", ...DETAILS, ...over };
 }
 
 /** A reimbursement whose expense waits for a confirmation from `onExpense`. */
 function sent(id: string, uploadedByUserId: number, onExpense: number): Row {
   awaiting.push({ receiptId: id, reimburseePersonId: onExpense, changedFields: [] });
-  return { id, orgId: "org-1", needsReimbursement: true, uploadedByUserId, reimburseePersonId: onExpense, state: "finalized" };
+  return { id, orgId: "org-1", needsReimbursement: true, uploadedByUserId, reimburseePersonId: onExpense, state: "finalized", ...DETAILS };
 }
 
 function seed(): Row[] {
@@ -157,6 +163,48 @@ describe("countToConfirm counts the reimbursements waiting on the viewer", () =>
     rows = [inReview("has-account", UPLOADER, MEMBER)];
     awaiting = [];
     expect(await receiptService.countToConfirm(BOARD, true)).toBe(0);
+  });
+});
+
+describe("a person who cannot submit receipts confirms their own uploads", () => {
+  const listed = async (id: number, cannotSubmit: boolean) => {
+    vi.mocked(requireActor).mockResolvedValue({ id, name: null, firstName: "", lastName: "", isAdult: true, cannotSubmit });
+    return (await receiptService.listConfirmations()).map((c) => c.id);
+  };
+
+  beforeEach(() => {
+    vi.mocked(receiptRepo.listLineItems).mockResolvedValue([]);
+    awaiting = [];
+    rows = [inReview("own", MEMBER, MEMBER), inReview("by-other", UPLOADER, MEMBER)];
+  });
+
+  it("lists and counts each once", async () => {
+    expect((await listed(MEMBER, true)).sort()).toEqual(["by-other", "own"]);
+    expect(await receiptService.countToConfirm(MEMBER, false, true)).toBe(2);
+  });
+
+  it("leaves a submitter's own upload to the receipt's own page", async () => {
+    expect(await listed(MEMBER, false)).toEqual(["by-other"]);
+    expect(await receiptService.countToConfirm(MEMBER, false, false)).toBe(1);
+  });
+
+  it("finds an upload held under an id merged into them", async () => {
+    rows = [inReview("merged", MERGED_AWAY, SURVIVOR)];
+    expect(await listed(SURVIVOR, true)).toEqual(["merged"]);
+    expect(await receiptService.countToConfirm(SURVIVOR, false, true)).toBe(1);
+  });
+
+  it.each([
+    ["the uploader is not the person reimbursed", { reimburseePersonId: UPLOADER }],
+    ["it is no reimbursement", { needsReimbursement: false, reimburseePersonId: null }],
+    ["it is past submitter review", { state: "finance_review" }],
+    ["it has no retailer", { retailer: " " }],
+    ["it has no date", { receiptDate: null }],
+    ["it has no total", { receiptTotalCents: null }],
+  ])("neither lists nor counts it when %s", async (_why, over) => {
+    rows = [inReview("own", MEMBER, MEMBER, over)];
+    expect(await listed(MEMBER, true)).toEqual([]);
+    expect(await receiptService.countToConfirm(MEMBER, false, true)).toBe(0);
   });
 });
 

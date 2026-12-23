@@ -1,3 +1,4 @@
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import { db, type Tx } from "../db";
 import { createPartOwnerRepository } from "../repositories/partOwner";
 import { getExpenseRuntime } from "../runtime";
@@ -35,8 +36,8 @@ export interface BucketFlip {
  * approver. Reimbursements and backfills keep their approvals.
  */
 export async function deriveSystemApprovals(tx: Tx, actor: Actor, expenseId: string, flip?: BucketFlip): Promise<void> {
-  const expense = (await tx.expense.findUnique({ where: { id: expenseId }, select: { needsReimbursement: true, backfill: true, state: true } }))!;
-  if (expense.needsReimbursement || expense.backfill || CLOSED_STATES.has(expense.state)) return;
+  const expense = (await tx.expense.findUnique({ where: { id: expenseId }, select: { needsReimbursement: true, backfill: true, stage: true } }))!;
+  if (expense.needsReimbursement || expense.backfill || CLOSED_STATES.has(expense.stage)) return;
   const approvals = await tx.lineItemOwnerApproval.findMany({ where: { expenseId, budgetOwnerId: { not: null } }, orderBy: { id: "asc" } });
   const orgLevel = async (bucketId: number) =>
     flip?.bucketId === bucketId ? flip.orgLevel : (await getExpenseRuntime().signoff.bucketApprovers(bucketId)).orgLevel;
@@ -44,9 +45,9 @@ export async function deriveSystemApprovals(tx: Tx, actor: Actor, expenseId: str
   for (const a of approvals) {
     const org = await orgLevel(a.budgetOwnerId!);
     if (org && APPROVABLE_STATUSES.has(a.status)) {
-      await tx.lineItemOwnerApproval.update({ where: { id: a.id }, data: { status: "approved", decidedAt: new Date(), decidedByUserId: null, notes: null } });
-      await writeAudit(tx, actor, { expenseId, action: "line_item_approved_org_level", lineItemId: a.lineItemId, valueBefore: a.status, valueAfter: "approved" });
-    } else if (!org && a.status === "approved" && a.decidedByUserId === null) {
+      await tx.lineItemOwnerApproval.update({ where: { id: a.id }, data: { status: LineItemOwnerApprovalStatus.approved, decidedAt: new Date(), decidedByUserId: null, notes: null } });
+      await writeAudit(tx, actor, { expenseId, action: "line_item_approved_org_level", lineItemId: a.lineItemId, valueBefore: a.status, valueAfter: LineItemOwnerApprovalStatus.approved });
+    } else if (!org && a.status === LineItemOwnerApprovalStatus.approved && a.decidedByUserId === null) {
       reopen.push(a.lineItemId);
     }
   }
@@ -77,8 +78,8 @@ export async function initFinancialFlow(expenseId: string, orgId: string, backfi
   await db.$transaction(async (tx) => {
     // Row-locking claim on the pending expense: a concurrent caller waits here, then finds it started.
     await lockExpense(tx, expenseId);
-    const claimed = await tx.expense.findUnique({ where: { id: expenseId }, select: { state: true } });
-    if (claimed?.state !== "pending") return;
+    const claimed = await tx.expense.findUnique({ where: { id: expenseId }, select: { stage: true } });
+    if (claimed?.stage !== "pending") return;
     for (const bucketId of new Set([...resolvedOwners.values()].filter((o): o is number => o !== null).sort((a, b) => a - b))) {
       await lockBucketLines(tx, bucketId);
     }
@@ -89,7 +90,7 @@ export async function initFinancialFlow(expenseId: string, orgId: string, backfi
           expenseId,
           lineItemId: li.id,
           budgetOwnerId: resolvedOwners.get(li.id) ?? null,
-          status: backfill ? "approved" : "pending",
+          status: backfill ? LineItemOwnerApprovalStatus.approved : LineItemOwnerApprovalStatus.pending,
           decidedAt: backfill ? now : null,
           notes: backfill ? "backfill: already booked in QuickBooks" : null,
         },
@@ -109,7 +110,7 @@ export async function initFinancialFlow(expenseId: string, orgId: string, backfi
 
 export async function checkOwnershipAutoTransition(expenseId: string, actor: Actor): Promise<void> {
   const expense = await db.expense.findFirst({ where: { id: expenseId } });
-  if (!expense || expense.state !== "assign_ownership") return;
+  if (!expense || expense.stage !== "assign_ownership") return;
 
   const approvals = await db.lineItemOwnerApproval.findMany({ where: { expenseId } });
 
@@ -132,7 +133,7 @@ export async function checkOwnershipAutoTransition(expenseId: string, actor: Act
 
 export async function checkApprovalAutoTransition(expenseId: string, actor: Actor): Promise<void> {
   const expense = await db.expense.findFirst({ where: { id: expenseId } });
-  if (!expense || expense.state !== "owner_approval") return;
+  if (!expense || expense.stage !== "owner_approval") return;
 
   const approvals = await db.lineItemOwnerApproval.findMany({ where: { expenseId } });
 

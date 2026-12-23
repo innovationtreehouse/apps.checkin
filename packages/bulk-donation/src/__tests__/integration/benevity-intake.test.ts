@@ -8,6 +8,7 @@ import { db } from "../../db";
 import { parseBenevityCsv } from "../../lib/csv-parser";
 import { uploadedFileService } from "../../services/uploadedFileService";
 import { transactionService } from "../../services/transactionService";
+import { commentRuleService } from "../../services/commentRuleService";
 import { getNavCounts } from "../../services/navCountsService";
 import { ServiceError } from "@checkin/component-kit";
 import { makeAccountMapRule, configureTestRuntime, TEST_ORG_ID } from "../helpers/factories";
@@ -191,6 +192,22 @@ describeDb("comment rules apply at upload", () => {
     const rule = await db.transactionCommentRule.findFirstOrThrow({ where: { orgId, comment: "Robotics team" } });
     const evt = await db.workflowEvent.findFirstOrThrow({ where: { orgId, eventType: "OWNER_ASSIGNED", entityId: String(t4.id) } });
     expect(JSON.parse(evt.payload!)).toEqual({ budgetOwnerId: 201, viaCommentRule: true, commentRuleId: rule.id });
+  });
+
+  it("a deleted rule leaves the gifts it placed, and a later gift with its comment waits unassigned", async () => {
+    await upload(FILE);
+    const t1 = await db.transaction.findFirstOrThrow({ where: { orgId, transactionId: "T-1" } });
+    await transactionService.assignOwner(orgId, t1.id, 201, true, AUDIT);
+    const rule = await db.transactionCommentRule.findFirstOrThrow({ where: { orgId, comment: "Robotics team" } });
+    const placed = () => db.transaction.findMany({ where: { orgId, donorComment: "Robotics team", budgetOwnerId: 201 }, orderBy: { id: "asc" }, select: { transactionId: true } });
+
+    await commentRuleService.deleteCommentRule(orgId, rule.id, AUDIT);
+    await upload(["D-2,2026-09-08,Acme Corp,T-4,5.00,0,0,check,standard,Bo,Kim,Robotics team"]);
+
+    expect(await placed()).toEqual([{ transactionId: "T-1" }, { transactionId: "T-2" }]);
+    const t4 = await db.transaction.findFirstOrThrow({ where: { orgId, transactionId: "T-4" } });
+    expect(t4).toMatchObject({ budgetOwnerId: null, isOrganizationalLevel: false });
+    expect((await getNavCounts(orgId)).unassignedQueue).toBe(1);
   });
 
   it("a rule pointing at an archived owner leaves the gift unassigned", async () => {

@@ -36,3 +36,10 @@ describe('the sale sweep reads the day in the org zone', () => {
         findMany.mockClear();
     });
 });
+
+it('reports a database failure to its caller instead of throwing', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.mocked(orgToday).mockResolvedValue(new Date('2026-10-12T00:00:00Z'));
+    findMany.mockRejectedValueOnce(new Error('db down'));
+    expect(await runSaleSweep(NOW)).toEqual({ error: 'db down' });
+});

@@ -8,7 +8,7 @@ import { runPersonAgreementSweep } from '@/lib/membership/personAgreementTrigger
 import { nightlySchedule } from '@/lib/attendance/nightlySchedule';
 import { GET } from '../route';
 
-jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn() } }));
+jest.mock('@/lib/prisma', () => ({ __esModule: true, default: { $transaction: jest.fn(), systemMetricLog: { deleteMany: jest.fn() }, integrationErrorLog: { deleteMany: jest.fn() } } }));
 jest.mock('@/lib/cronAuth', () => ({ withCron: (handler: () => unknown) => handler }));
 jest.mock('@/lib/appSettings', () => ({ orgToday: jest.fn().mockResolvedValue(new Date('2026-01-01T00:00:00Z')) }));
 jest.mock('@/lib/programs/reservationSweep', () => {

@@ -49,6 +49,17 @@ export function useViewer(): Viewer | null {
   return viewer;
 }
 
+const OrgTimeZoneContext = createContext("UTC");
+
+/** The host's one source of the organization's display time zone for package UIs. */
+export function OrgTimeZoneProvider({ value, children }: { value: string; children: ReactNode }) {
+  return <OrgTimeZoneContext.Provider value={value}>{children}</OrgTimeZoneContext.Provider>;
+}
+
+/** The time zone to show a moment in; UTC where no host provides one. */
+export function useOrgTimeZone(): string {
+  return useContext(OrgTimeZoneContext);
+}
 
 export interface Loaded<T> {
   data: T | null;
@@ -262,6 +273,30 @@ export function refusalMessage(e: unknown, { onRefreshed }: { onRefreshed?: () =
       {message}
       <QuickBooksListsRefresh onRefreshed={onRefreshed} />
     </>
+  );
+}
+
+/**
+ * Asks before adding a new person whose name someone on file already has. `people` are the
+ * matches the viewer may pick in place of adding; a screen with nothing to pick leaves them out.
+ */
+export function SameNameWarning<P extends { id: number; name: string }>({ message, people = [], onPick, onAddAnyway, busy }: {
+  message: string;
+  people?: readonly P[];
+  onPick?: (person: P) => void;
+  onAddAnyway: () => void;
+  busy?: boolean;
+}) {
+  return (
+    <Alert color="yellow" variant="light" title="Already on file?">
+      <Text size="sm" mb="xs">{message}</Text>
+      <Group gap="xs">
+        {onPick && people.map((p) => (
+          <Button key={p.id} type="button" size="xs" disabled={busy} onClick={() => onPick(p)}>Use {p.name} (#{p.id})</Button>
+        ))}
+        <Button type="button" size="xs" variant="default" loading={busy} onClick={onAddAnyway}>Add a new person anyway</Button>
+      </Group>
+    </Alert>
   );
 }
 

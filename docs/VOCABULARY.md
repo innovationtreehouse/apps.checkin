@@ -80,7 +80,7 @@ Program roles (all Treehouse Volunteers):
 
 - **Keyholder** (`isKeyholder`) — a **board-anointed policy role**: a Member who can open a Treehouse Facility; carries facility-rules/emergency responsibility. A standing role, not a presence status (attendance code merely reads it).
 - **Board Member** (`isBoardMember`) — a governance role; **distinct from the OrgMembership "Treehouse Member"** (a Board Member need not be a Treehouse Member). Not the bare-`member` this dictionary bans.
-- **Treehouse Account** — an internal org-domain (`@innovationtreehouse.org`) account; not a real Member Family. `isTreehouseAccount` *(rename pending from `isStaffAccount`)*. `TrustedAdultOrigin.STAFF_ENTERED` is a kept known name with no writer: old rows may carry it, and nothing sets it.
+- **Treehouse Account** — an internal org-domain (`ORG_DOMAIN`) account; not a real Member Family. `isTreehouseAccount` *(rename pending from `isStaffAccount`)*. `TrustedAdultOrigin.STAFF_ENTERED` is a kept known name with no writer: old rows may carry it, and nothing sets it.
 - **Admin** — ⚠️ **UNRESOLVED / do not rely on.** "admin" is a loose derived label (no `isAdmin` column) that means `isSysadmin` in some files and `isSysadmin || isBoardMember` in others. Security-sensitive; deferred to its own discussion (issue #1551).
 - **Review / Reviewer** — the BG-reviewer role, the membership review queue, and `BackgroundCheckAttestation.reviewer` are **one concept**, defined under [Background check](#background-check). Trusted-adult review keeps its own **review** + **decider** (`TrustedAdultReview.decidedBy`) — one board member's decision with recorded reasoning, not a two-of-N attestation. **Scholarship Review Team** (see Money) is a third, unrelated.
 
@@ -109,10 +109,12 @@ Rules:
 
 **Payment vs relief** (keep separate):
 - **Manual payment** — payment landed **outside Shopify** (recorded in QuickBooks), so a membership activates without a Shopify order. `via: "manual"` / `manualPaymentById`. **Not** a comp.
-- **Payment Plan** — installments (`isPaymentPlanRequested`, kind `PAYMENT_PLAN`).
+- **Payment Plan** — installments (`ScholarshipRequestKind.PAYMENT_PLAN`).
 - **Scholarship** — a board comp (fee waived). Named in code as `ScholarshipRequestKind.SCHOLARSHIP`.
-- **`isPaymentPlanRequested` is the umbrella flag**, not the payment-plan half: it means
-  "this household asked for help with a fee" and is set by a scholarship request too.
+- **Fee-help request** — the umbrella for both: "this household asked for help with a fee".
+  On a program place it is `ProgramParticipant.feeHelpRequest` (`NONE`, `OPEN`, `DENIED`);
+  on a membership application it is the flag `OrgMembershipProcess.isPaymentPlanRequested`,
+  which a scholarship request sets too.
   Which ask it was lives in `scholarshipRequestKind` (`SCHOLARSHIP` / `PAYMENT_PLAN` /
   `UNSURE`, null on requests predating the column). Granted terms stay out of the app.
 - **Scholarship Review Team** — the recipients of scholarship / payment-plan request
@@ -120,7 +122,7 @@ Rules:
   sent. The canonical UI/copy term — **retire "Finance Committee"** for this concept.
 
 **Bucket vs account** (two separate QuickBooks dimensions). Every booked line has an account; a line has a bucket only when it belongs to one. General income and organization-level gifts book with no bucket, so with no Class:
-- **Bucket** — a budget that spending, income or a gift is booked to; posts under its **QuickBooks Class** (`quickBooksClassId`, empty until finance sets it, and lines in a bucket without one wait). Answers *whose budget*. `BudgetOwner`. Buckets are created and mapped to a Class on **Budgets**; a line is assigned to one on the expense's **Assign bucket** step or by **Part Buckets** (expenses), on **Item Categories** (income), and on the donation **Unassigned** and **In-kind Queue** screens (gifts). Retire "budget owner" in UI copy.
+- **Bucket** — a budget that spending, income or a gift is booked to; posts under its **QuickBooks Class** (`quickBooksClassId`, empty until finance sets it, and lines in a bucket without one wait). Answers *whose budget*. `BudgetOwner`. Buckets are created and mapped to a Class on **Budgets**; a line is assigned to one on the expense's **Assign bucket** step or by **Part Buckets** (expenses), on **Item Categories** (income), and on the donation **Unassigned** and **In-kind Queue** screens (gifts). Retire "budget owner" in UI copy. In code a bucket's id is `budgetOwnerId`, never a bare `ownerId`: `BudgetOwner.ownerId` is the person who owns the bucket.
 - **QuickBooks account** — the chart-of-accounts entry. Answers *what the money was spent on* (supplies, equipment). For expenses: `ExpenseQbAccount`; screens: QuickBooks Accounts, and **Account mapping** (rules that pick the account for a line).
 - **Part buckets** — the bucket a part's spending goes to, by barcode (`PartOwnerMap`). It picks a bucket, not an account.
 

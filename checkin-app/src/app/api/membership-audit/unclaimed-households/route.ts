@@ -1,7 +1,7 @@
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { handler, ApiResponseError } from "@/security/handler";
-import { UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE } from "@/lib/household/filters";
+import { UNCLAIMED_HOUSEHOLD_WHERE } from "@/lib/household/filters";
 
 export const dynamic = 'force-dynamic';
 
@@ -9,17 +9,11 @@ export const GET = handler(
     'GET /api/membership-audit/unclaimed-households',
     async () => {
         try {
-            // Two kinds of household land here:
-            //   1. Unclaimed-with-lead: a lead has an email to chase, but no lead has
-            //      signed in with Google yet (a claimed lead covers the whole household,
-            //      even if a student member never signs in).
-            //   2. Broken: no household lead at all. These also show on
-            //      /membership-ops/broken and must show here too — no email requirement,
-            //      since a broken household may have no contactable member yet.
+            // A lead has an email to chase, but no lead has signed in with Google yet.
             // Mirrors the unclaimedHouseholds nav count in /api/nav/todo-counts —
             // shared predicate so the list and the badge can't drift.
             const households = await prisma.household.findMany({
-                where: UNCLAIMED_OR_BROKEN_HOUSEHOLD_WHERE,
+                where: UNCLAIMED_HOUSEHOLD_WHERE,
                 select: {
                     id: true,
                     name: true,
@@ -40,6 +34,7 @@ export const GET = handler(
             return { UnclaimedHousehold: result };
         } catch (error) {
             logger.error("Failed to fetch unclaimed households:", error);
+            await logBackendError(error, "GET /api/membership-audit/unclaimed-households");
             throw new ApiResponseError(500, "Failed to fetch unclaimed households");
         }
     }

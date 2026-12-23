@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CompletedReceiptSchema } from "@checkin/receipt-types";
 import { db } from "../../db";
+import { sha256Hex } from "../../lib/fileStorage";
 import { pushReceipt } from "../../lib/receipt-flow";
 import { receiptService } from "../../services/receiptService";
 import { drainOcrQueue } from "../../services/ocrDrain";
 import { OCR_INTERRUPTED_AFTER_MS, sweepInterruptedOcr } from "../../services/catchUp";
 import { describeDb, placeIn } from "../helpers/db";
-import { ALICE, BOB, FINANCE, MINOR, actAs, actions, clearAll, configure, failingOcr, manualDetails, okOcr, recordingPorts, settleReads, stateOf, textFile, uploadRead, retryRead } from "../helpers/setup";
+import { ALICE, BOB, FINANCE, MINOR, actAs, actions, clearAll, configure, failingOcr, manualDetails, okOcr, recordingPorts, settleReads, stateOf, TEST_ORG_ID, textFile, uploadRead, retryRead } from "../helpers/setup";
 
 let ports: ReturnType<typeof recordingPorts>;
 
@@ -24,6 +25,16 @@ describeDb("manual upload", () => {
     expect(ports.calls.pushes).toHaveLength(1);
     const payload = CompletedReceiptSchema.parse(ports.calls.pushes[0]);
     expect(payload).toMatchObject({ receiptId: r.id, submitterId: ALICE.id, receiptTotalCents: 2000, isInKind: false, backfill: false });
+  });
+
+  it("takes a file on the mailbox ignore list like any other", async () => {
+    const file = textFile();
+    const fileHash = sha256Hex(file);
+    await db.receiptIgnoredFile.create({ data: { orgId: TEST_ORG_ID, fileHash, reason: "newsletter logo", addedByUserId: FINANCE.id } });
+    const r = await uploadRead(file, "text/plain", { details: manualDetails() });
+    expect(r.state).toBe("receipt_finalized");
+    expect(await db.receipt.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ fileHash });
+    expect(ports.calls.pushes).toEqual([expect.objectContaining({ receiptId: r.id })]);
   });
 
   it("records a failed push instead of dropping it: pushedAt stays null, audited", async () => {
@@ -83,12 +94,14 @@ describeDb("manual upload", () => {
       search: async () => [],
       byId: async (id: number) => people.get(id) ?? null,
       withoutAccount: async () => [],
+      named: async (name: string) => namesakes.filter((p) => p.name.toLowerCase() === name.toLowerCase()),
       addNonMemberAdult: async (name: string) => {
         added.push(name);
         return { id: 555, name };
       },
     };
     let added: string[] = [];
+    const namesakes = [{ id: BOB.id, name: "Bob Baker", isAdult: true }, { id: 77, name: "Una Known", isAdult: false }];
     beforeEach(() => {
       added = [];
       configure({ receiptSink: ports.receiptSink, reimbursees });
@@ -137,6 +150,43 @@ describeDb("manual upload", () => {
       expect(added).toEqual(["Dana Field"]);
       expect(r).toMatchObject({ uploadedByUserId: ALICE.id, reimburseePersonId: 555, reimbursementFor: "Dana Field" });
       expect(await db.receiptAuditLog.findFirst({ where: { receiptId: r.id, action: "reimbursee_named" } })).toMatchObject({ valueAfter: "555" });
+    });
+
+    it("adds nobody and stores nothing for a name an adult on file has, until the uploader acknowledges it", async () => {
+      actAs({ ...ALICE, addsPeople: true });
+      const upload = (extra: Record<string, unknown> = {}) =>
+        uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true, newReimbursee: { name: "bob baker", isAdult: true, ...extra } });
+      await expect(upload()).rejects.toMatchObject({ status: 409, code: "SAME_NAME_ACKNOWLEDGEMENT_REQUIRED" });
+      expect(added).toEqual([]);
+      expect(await db.receipt.count()).toBe(0);
+      expect(await receiptService.reimburseesNamed("bob baker")).toEqual([{ id: BOB.id, name: "Bob Baker" }]);
+
+      expect(await upload({ acknowledgeSameName: true })).toMatchObject({ reimburseePersonId: 555 });
+      expect(added).toEqual(["bob baker"]);
+    });
+
+    it("warns about someone with no age on file, who can't be picked, and stores nothing until acknowledged", async () => {
+      actAs({ ...ALICE, addsPeople: true });
+      const upload = (extra: Record<string, unknown> = {}) =>
+        uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true, newReimbursee: { name: "Una Known", isAdult: true, ...extra } });
+      await expect(upload()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("can't be picked until their age is recorded") });
+      expect(await receiptService.reimburseesNamed("Una Known")).toEqual([]);
+      expect(added).toEqual([]);
+      expect(await db.receipt.count()).toBe(0);
+      await upload({ acknowledgeSameName: true });
+      expect(added).toEqual(["Una Known"]);
+    });
+
+    it("keeps the added non-member when the daily limit then refuses the upload, with no receipt naming them", async () => {
+      configure({ receiptSink: ports.receiptSink, reimbursees, limits: { uploadsPerPersonPerDay: 1 } });
+      actAs({ ...ALICE, addsPeople: true });
+      const first = await uploadRead(textFile(), "text/plain", { details: manualDetails() });
+      await expect(
+        uploadRead(textFile(), "text/plain", { details: manualDetails(), needsReimbursement: true, newReimbursee: { name: "Dana Field", isAdult: true } }),
+      ).rejects.toMatchObject({ status: 429 });
+      expect(added).toEqual(["Dana Field"]);
+      expect(await db.receipt.findMany({ select: { id: true } })).toEqual([{ id: first.id }]);
+      expect(ports.calls.pushes.map((p) => p.receiptId)).toEqual([first.id]);
     });
 
     it("refuses to add a non-member for an uploader without finance, operations or the board, and adds nobody", async () => {

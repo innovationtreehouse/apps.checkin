@@ -8,13 +8,14 @@
  * by authzRoleRejection.integration.test.ts — this file covers the success
  * path: the 30-day, always-30-entries daily bucketing, the median/p90/p99
  * percentile math over `scan_response_time` metrics, days with no samples
- * (count 0, percentiles 0), and the fire-and-forget prune of metrics older
- * than 30 days.
+ * (count 0, percentiles 0), and that a metric older than 30 days is left out
+ * but not deleted.
  */
 
 import { GET } from '@/app/api/system-status/health/route';
 import prisma from '@/lib/prisma';
 import { resolveDisplayTimezone } from '@/lib/appSettings';
+import { calendarDayIn, dayStartIn } from '@/lib/time';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 
@@ -32,7 +33,7 @@ describe('System status health API', () => {
 
     beforeAll(async () => {
         const keyholder = await fixtureClient.person.create({
-            data: { email: `keyholder-${TAG}@example.com`, name: 'Keyholder', isKeyholder: true, household: { create: { name: "Test HH" } } },
+            data: { email: `keyholder-${TAG}@example.com`, name: 'Keyholder', isKeyholder: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         keyholderId = keyholder.id;
         householdId = keyholder.householdId;
@@ -60,7 +61,7 @@ describe('System status health API', () => {
         metricIds.push(other.id);
 
         // A stale sample (35 days ago) — outside the 30-day window; must be excluded
-        // from the response AND get pruned by the route's fire-and-forget cleanup.
+        // from the response and left in place.
         const stale = await prisma.systemMetricLog.create({
             data: { metric: 'scan_response_time', value: 500, timestamp: new Date(Date.now() - 35 * 24 * 60 * 60 * 1000) },
         });
@@ -102,15 +103,54 @@ describe('System status health API', () => {
         expect(emptyDay.p99).toBe(0);
     });
 
-    it('excludes samples older than 30 days from the response and prunes them', async () => {
+    describe('with samples on earlier days', () => {
+        const extraIds: number[] = [];
+        const record = async (value: number, timestamp: Date) => {
+            const row = await prisma.systemMetricLog.create({ data: { metric: 'scan_response_time', value, timestamp } });
+            extraIds.push(row.id);
+        };
+        const daysBack = async (n: number) => {
+            const day = calendarDayIn(new Date(), await resolveDisplayTimezone());
+            day.setUTCDate(day.getUTCDate() - n);
+            return day;
+        };
+        const statsFor = async (day: Date) => {
+            const { days } = await (await callAsKeyholder()).json();
+            return days.find((d: { date: string }) => d.date === day.toISOString().slice(0, 10));
+        };
+
+        afterEach(async () => {
+            await prisma.systemMetricLog.deleteMany({ where: { id: { in: extraIds.splice(0) } } });
+        });
+
+        it('interpolates between samples and rounds to whole milliseconds', async () => {
+            const day = await daysBack(3);
+            const start = dayStartIn(day, await resolveDisplayTimezone()).getTime();
+            for (const [i, value] of [901, 10, 455, 3, 80, 310, 20, 130, 45, 200].entries()) {
+                await record(value, new Date(start + (i + 1) * 60_000));
+            }
+
+            // Ranks 4.5, 8.1 and 8.91 of the sorted samples: 105, 499.6 and 860.86.
+            expect(await statsFor(day)).toMatchObject({ count: 10, median: 105, p90: 500, p99: 861 });
+        });
+
+        it('splits days at midnight in the org time zone', async () => {
+            const day = await daysBack(6);
+            const midnight = dayStartIn(day, await resolveDisplayTimezone());
+            await record(40, new Date(midnight.getTime() - 1));
+            await record(70, midnight);
+
+            expect(await statsFor(await daysBack(7))).toMatchObject({ count: 1, median: 40 });
+            expect(await statsFor(day)).toMatchObject({ count: 1, median: 70 });
+        });
+    });
+
+    it('excludes samples older than 30 days from the response without deleting them', async () => {
         const res = await callAsKeyholder();
         const data = await res.json();
         const total = data.days.reduce((s: number, d: { count: number }) => s + d.count, 0);
         expect(total).toBe(3); // only today's 3 scan_response_time rows
 
-        // The route's cleanup is fire-and-forget (not awaited) — give it a tick.
-        await new Promise((r) => setTimeout(r, 200));
-        const stillThere = await prisma.systemMetricLog.findUnique({ where: { id: staleMetricId } });
-        expect(stillThere).toBeNull();
+        expect(await prisma.systemMetricLog.findUnique({ where: { id: staleMetricId } })).not.toBeNull();
     });
 });

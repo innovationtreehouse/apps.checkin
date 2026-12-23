@@ -27,9 +27,11 @@ export default function PaymentPanel({ processId, bgCleared, saving, setSaving, 
       <Title order={2} mb="sm">Membership fee</Title>
       {payment ? (
         <>
-          <Text c="dimmed">
-            Your annual household membership fee is <strong>{formatCents(payment.amountCents)}</strong>.
-          </Text>
+          {payment.amountCents > 0 && (
+            <Text c="dimmed">
+              Your annual household membership fee is <strong>{formatCents(payment.amountCents)}</strong>.
+            </Text>
+          )}
           {awaitingPayment ? (
             <Stack gap="xs" mt="md" align="flex-start">
               <Text>

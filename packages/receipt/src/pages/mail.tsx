@@ -22,6 +22,12 @@ interface MailItem {
   heldAt: string | null;
 }
 
+/** An address a person added as theirs that finance has not yet approved. */
+interface Claim {
+  address: string;
+  person: { id: number; name: string };
+}
+
 const MAILBOX_KEEPS_ORIGINAL = "A discarded item's original email stays in the org mailbox, findable by its sender and date.";
 
 /** Held items the daily run discards within the warning window, soonest first, each with its sender, arrival and discard date. */
@@ -111,7 +117,31 @@ function ReleaseAllButton({ ids, label, onDone }: { ids: number[]; label: string
   );
 }
 
-function MailItemCard({ item, onDone }: { item: MailItem; onDone: () => void }) {
+/** Who claimed a held item's sender address: one press approves it from this mail, or says it is not theirs. */
+function ClaimActions({ item, claim, act }: { item: MailItem; claim: Claim; act: (verb: string, body: unknown, success: string, failed: string) => Promise<void> }) {
+  const passed = item.dmarcVerdict === "pass";
+  return (
+    <Alert color="blue" title={`${claim.person.name} added this address as theirs`}>
+      <Stack gap="xs">
+        <Text size="sm">
+          {passed
+            ? "Approve makes this mail their receipt and confirms the address as theirs. Not theirs discards this mail and removes their claim. They are emailed either way."
+            : "Its sender check did not pass, so this mail can't confirm the address. Assign it below to make it a receipt without confirming the address, or say it is not theirs."}
+        </Text>
+        <Group>
+          {passed && (
+            <Button onClick={() => act("assign", { claimed: true }, `Receipt created; this address is now ${claim.person.name}'s`, "Couldn't approve this address")}>Approve</Button>
+          )}
+          <Button color="red" variant="light" onClick={() => act("discard", { reason: "Not the claimant's", notTheirs: true }, "Discarded; their claim is removed", "Couldn't discard this mail and remove the claim")}>
+            Not theirs
+          </Button>
+        </Group>
+      </Stack>
+    </Alert>
+  );
+}
+
+function MailItemCard({ item, claim, onDone }: { item: MailItem; claim: Claim | undefined; onDone: () => void }) {
   const [email, setEmail] = useState("");
   const [reason, setReason] = useState("");
   const path = `/mail-items/${item.id}`;
@@ -130,6 +160,7 @@ function MailItemCard({ item, onDone }: { item: MailItem; onDone: () => void }) 
           <Text size="sm" c="dimmed">Discarded automatically on {heldMailDiscardAt(item.heldAt).toLocaleDateString()} unless assigned or discarded first.</Text>
         )}
         <Text size="sm">{DMARC_VERDICTS[item.dmarcVerdict ?? ""] ?? "Sender check: not recorded"}</Text>
+        {claim && item.status === "held" && !item.refusal && <ClaimActions item={item} claim={claim} act={act} />}
         {item.refusal ? (
           <Stack gap={4}>
             {item.refusal.map((r) => (
@@ -294,16 +325,20 @@ function CapturedEmails({ emails, onDone }: { emails: CapturedEmail[]; onDone: (
  * discarded automatically, and those due within the warning window are listed at the top. Discarding can also add
  * the file to the ignore list, listed below the queue. "Catch up now" reads the mailbox without
  * waiting for the daily run. Captured emails not yet processed are listed first, each with
- * "Process again" until its stored copy expires. FINANCE only.
+ * "Process again" until its stored copy expires. Held mail from an address a person added as theirs
+ * names them, with "Approve" and "Not theirs". FINANCE only.
  */
 export default function ReceiptMailQueuePage() {
   const items = useLoad<MailItem[]>("/mail-items");
   const ignored = useLoad<IgnoredFile[]>("/ignored-files");
   const captured = useLoad<CapturedEmail[]>("/mail-messages");
+  const claims = useLoad<Claim[]>("/mail-items/claims");
   const reload = () => {
     items.reload();
     ignored.reload();
+    claims.reload();
   };
+  const claimOf = new Map((claims.data ?? []).map((c) => [c.address, c]));
   const reloadMail = () => {
     captured.reload();
     items.reload();
@@ -312,7 +347,7 @@ export default function ReceiptMailQueuePage() {
   const held = items.data?.filter((i) => i.status !== "deferred") ?? [];
   const bySender = new Map<string, MailItem[]>();
   for (const i of deferred) bySender.set(i.senderAddress, [...(bySender.get(i.senderAddress) ?? []), i]);
-  const card = (item: MailItem) => <MailItemCard key={item.id} item={item} onDone={reload} />;
+  const card = (item: MailItem) => <MailItemCard key={item.id} item={item} claim={claimOf.get(item.senderAddress.toLowerCase())} onDone={reload} />;
   return (
     <>
       <Title order={3} mb="md">Incoming receipt queue</Title>
@@ -320,6 +355,7 @@ export default function ReceiptMailQueuePage() {
       {items.error && <Alert color="red" mb="md">{items.error}</Alert>}
       {ignored.error && <Alert color="red" mb="md">{ignored.error}</Alert>}
       {captured.error && <Alert color="red" mb="md">{captured.error}</Alert>}
+      {claims.error && <Alert color="red" mb="md">{claims.error}</Alert>}
       <DiscardWarning items={items.data ?? []} />
       <CapturedEmails emails={captured.data ?? []} onDone={reloadMail} />
       {items.data?.length === 0 && <Text c="dimmed">No held mail.</Text>}

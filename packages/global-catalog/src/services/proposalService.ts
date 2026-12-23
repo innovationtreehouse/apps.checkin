@@ -4,7 +4,7 @@ import { createProposalRepository } from "../repositories/proposal";
 import { createCatalogRepository } from "../repositories/catalog";
 import { createConversionChallengeRepository } from "../repositories/conversionChallenge";
 import { createItemReferenceRepository } from "../repositories/itemReference";
-import type { ItemReferenceProposal, ItemReferenceProposalStatus } from "../db/schema";
+import { ItemReferenceProposalStatus, type ItemReferenceProposal } from "../db/schema";
 
 const proposalRepo = createProposalRepository(db);
 const catalogRepo = createCatalogRepository(db);
@@ -55,7 +55,7 @@ export async function createItemReferenceProposal(
     retailer: params.retailer?.trim() || null,
     manufacturer: params.manufacturer?.trim() || null,
     conversionFactor: params.conversionFactor ?? 1.0,
-    status: "pending",
+    status: ItemReferenceProposalStatus.pending,
   });
 }
 
@@ -120,9 +120,9 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
   if (!proposal) throw new ServiceError(404, "Proposal not found");
   let approvedStatus: ItemReferenceProposalStatus;
   try {
-    approvedStatus = assertItemReferenceProposalTransition(proposal.status as ItemReferenceProposalStatus, "APPROVE");
+    approvedStatus = assertItemReferenceProposalTransition(proposal.status, "APPROVE");
   } catch (err) {
-    throw reviewTransitionError(err, proposal.status !== "pending", "Proposal was already reviewed");
+    throw reviewTransitionError(err, proposal.status !== ItemReferenceProposalStatus.pending, "Proposal was already reviewed");
   }
 
   const matchClause = buildSupersessionMatchClause(proposal);
@@ -137,7 +137,7 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
     const itemArchived = await isItemArchived(tx, proposal.gtin13);
     if (!itemArchived) await assertNoReferenceConflict(tx, proposal.gtin13, proposal);
     const supersededWhere: Prisma.ItemReferenceProposalWhereInput | undefined = matchClause
-      ? { status: "pending", id: { not: proposalId }, ...(itemArchived ? { gtin13: proposal.gtin13 } : {}), ...matchClause }
+      ? { status: ItemReferenceProposalStatus.pending, id: { not: proposalId }, ...(itemArchived ? { gtin13: proposal.gtin13 } : {}), ...matchClause }
       : undefined;
 
     await tx.itemReference.create({
@@ -168,7 +168,7 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
     });
 
     if (supersededWhere) {
-      const supersededStatus = assertItemReferenceProposalTransition("pending", "SUPERSEDE");
+      const supersededStatus = assertItemReferenceProposalTransition(ItemReferenceProposalStatus.pending, "SUPERSEDE");
       const toSupersede = await proposalRepo.findManyItemReferenceProposalsToSupersede(tx, supersededWhere);
       if (toSupersede.length > 0) {
         await proposalRepo.updateManyItemReferenceProposals(tx, supersededWhere, {
@@ -179,7 +179,7 @@ export async function approveItemReferenceProposal(proposalId: number, userId: n
           supersededByProposalId: proposalId,
         });
         for (const row of toSupersede) {
-          await recordTransition(tx, "item_reference_proposal", row.id, row.orgId, "pending", supersededStatus, userId, `Superseded by approved proposal #${proposalId}`);
+          await recordTransition(tx, "item_reference_proposal", row.id, row.orgId, ItemReferenceProposalStatus.pending, supersededStatus, userId, `Superseded by approved proposal #${proposalId}`);
           await emitOrgEvent(tx, row.orgId, {
             eventType: "item_reference_proposal_superseded",
             version: 1,
@@ -201,9 +201,9 @@ export async function rejectItemReferenceProposal(
   if (!proposal) throw new ServiceError(404, "Proposal not found");
   let rejectedStatus: ItemReferenceProposalStatus;
   try {
-    rejectedStatus = assertItemReferenceProposalTransition(proposal.status as ItemReferenceProposalStatus, "REJECT");
+    rejectedStatus = assertItemReferenceProposalTransition(proposal.status, "REJECT");
   } catch (err) {
-    throw reviewTransitionError(err, proposal.status !== "pending", "Proposal was already reviewed");
+    throw reviewTransitionError(err, proposal.status !== ItemReferenceProposalStatus.pending, "Proposal was already reviewed");
   }
 
   await transactionWithEvents(async (tx) => {

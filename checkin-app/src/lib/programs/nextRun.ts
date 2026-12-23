@@ -14,7 +14,8 @@ import { enqueueNewProgramLeader } from "@/lib/changeNotices";
 import { deliverOutbox } from "@/lib/emailOutbox";
 import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib/programs/nameKey";
 import { parseProgramName, resolveProgramYear } from "@/lib/programs/update";
-import { copyPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers } from "@/lib/programs/copy";
+import { programPriceRefusal, copyVolunteers, countLapsedChecks, enqueueCopiedCoreVolunteers, lapsedCheckMessage, loadCopySource, refuseCopiedVolunteers } from "@/lib/programs/copy";
+import { fullPriceToSave } from "@/lib/programCheckout";
 import { parseDateOnly } from "@/lib/time";
 
 /** The "Start next run" form: the new run's dates and price, and optionally its name and stated year. */
@@ -69,8 +70,12 @@ export async function startNextRun(previousId: number, form: NextRunForm, actor:
     if (!year.ok) throw new ServiceError(year.refusal === "forbidden" ? 403 : 400, year.message);
 
     const orgMemberCents = dollarsToCentsOrNull(form.orgMemberPrice != null ? String(form.orgMemberPrice) : undefined);
-    const nonOrgMemberCents = dollarsToCentsOrNull(form.nonOrgMemberPrice != null ? String(form.nonOrgMemberPrice) : undefined);
-    const priceRefusal = copyPriceRefusal({ free: form.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: previous.orgMemberOnly });
+    const nonOrgMemberCents = fullPriceToSave({
+        orgMemberOnly: previous.orgMemberOnly,
+        orgMemberPriceCents: orgMemberCents,
+        nonOrgMemberPriceCents: dollarsToCentsOrNull(form.nonOrgMemberPrice != null ? String(form.nonOrgMemberPrice) : undefined),
+    });
+    const priceRefusal = programPriceRefusal({ free: form.free, orgMemberCents, nonOrgMemberCents, orgMemberOnly: previous.orgMemberOnly });
     if (priceRefusal) throw new ServiceError(400, priceRefusal);
 
     const source = await loadCopySource(previousId);

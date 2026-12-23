@@ -117,6 +117,14 @@ describe('withCron run ledger', () => {
         expect(create.mock.calls[0][0].data).toMatchObject({ job: 'reconcile-shopify', success: false, error: 'HTTP 503' });
     });
 
+    it('records a clean run for a response that is not JSON', async () => {
+        const handler = jest.fn().mockResolvedValue(new Response('done'));
+        const res = await withCron(handler)(authed('http://localhost/api/cron/nightly'));
+
+        expect(await res.text()).toBe('done');
+        expect(create.mock.calls[0][0].data).toMatchObject({ job: 'nightly', success: true, error: null });
+    });
+
     // A sweep that isolates per-row failures answers 200 with counts, so the status
     // cannot see them. Without reading the count, a night that checked nobody out
     // lands in the ledger as a clean success and the System Status pill stays green.

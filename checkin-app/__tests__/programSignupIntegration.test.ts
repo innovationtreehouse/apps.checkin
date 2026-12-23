@@ -72,6 +72,8 @@ jest.mock('@/lib/prisma', () => {
     program: {
       create: jest.fn(),
       findUnique: jest.fn(),
+      // The claim re-reads the prices under the program's lock.
+      findUniqueOrThrow: jest.fn((args: unknown): unknown => mock.program.findUnique(args)),
       // The program edit's admission reads the caller's led and core-volunteer programs.
       findMany: jest.fn().mockResolvedValue([]),
       update: jest.fn(),
@@ -107,6 +109,7 @@ jest.mock('@/lib/prisma', () => {
       create: jest.fn(),
     },
     programOrderSeat: {
+      findMany: jest.fn().mockResolvedValue([]),
       createMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     boardSettings: {
@@ -114,7 +117,7 @@ jest.mock('@/lib/prisma', () => {
     },
     appSettings: {
       // Event creation reads the org timezone via getAppSettings().
-      upsert: jest.fn().mockResolvedValue({ id: 1, timezone: 'America/Chicago', locale: 'en-US' }),
+      findUnique: jest.fn().mockResolvedValue({ id: 1, timezone: 'America/Chicago', locale: 'en-US' }),
     },
     // Enroll route wraps the insert in $transaction + a FOR UPDATE
     // capacity check; run the callback against this same mock as the tx client.
@@ -160,6 +163,7 @@ describe('Full Program Signup Integration Flow', () => {
                 name: 'Integration Test Program',
                 startAt: '2026-01-01',
                 endAt: '2026-06-30',
+                free: false,
                 orgMemberPrice: 50,
                 nonOrgMemberPrice: 100,
                 leadMentorId: mentorId,
@@ -261,7 +265,7 @@ describe('Full Program Signup Integration Flow', () => {
         // 8. Shopify Webhook call
         (prisma.programParticipant.findUnique as jest.Mock).mockResolvedValue({ programId, personId: childParticipantId, status: 'PENDING' });
         (prisma.programParticipant.findFirst as jest.Mock).mockResolvedValue({
-            programId, personId: childParticipantId, status: 'PENDING', inventoryHeldAt: null, isPaymentPlanRequested: false, paymentPlanDeniedAt: null,
+            programId, personId: childParticipantId, status: 'PENDING', inventoryHeldAt: null, feeHelpRequest: 'NONE',
         });
         // The app's checkout sells the claimant variant; a paid line on it counts as a seat.
         (prisma.program.findUnique as jest.Mock).mockResolvedValue({ id: programId, shopifyVariantId: 'mock-variant-id', claimantShopifyVariantId: 'mock-claimant-variant-id' });

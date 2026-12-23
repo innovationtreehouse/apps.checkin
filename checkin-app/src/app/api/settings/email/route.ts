@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
+import type { BoardSettings } from "@/generated/prisma/client";
 import { apiError } from "@/lib/api-response";
+import { BOARD_SETTINGS_DEFAULTS } from "@/lib/boardSettings";
 import { isValidEmailHeader, parseEmailHeaderList } from "@/lib/emailHeader";
 import { isValidEmail } from "@/lib/emergencyContacts/identity";
 import { handler } from "@/security/handler";
@@ -9,6 +11,7 @@ import { personActor, recordAudit } from "@/lib/auditActor";
 import { unknownTokenError, writeTemplateFields, type FieldTargets } from "@/lib/email-templates/settingsFields";
 import { clearedBounces, isListAddressField } from "@/lib/emailRecipients";
 import { normalizeTaxIdNumber } from "@/lib/taxIdNumber";
+import { DONOR_LETTER_ORG_NAME_MAX_LEN, normalizeDonorLetterOrgName } from "@/lib/donorLetterOrgName";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +24,7 @@ const SELECT = {
     bgReviewerEmailAddress: true,
     financeContactEmail: true,
     taxIdNumber: true,
+    donorLetterOrgName: true,
     financeAlertEmailBouncedAt: true,
     boardEmailBouncedAt: true,
     sysadminEmailBouncedAt: true,
@@ -43,8 +47,21 @@ const ACK_TARGETS: FieldTargets<AckField> = {
     scholarshipAckProgramBody: [{ key: "scholarship.ackProgram", part: "body" }],
 };
 
-function readSettings() {
-    return prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {}, select: SELECT });
+type EmailSettings = Pick<BoardSettings, keyof typeof SELECT>;
+
+function defaultSettings(): EmailSettings {
+    const {
+        emailFromAddress, emailReplyToAddress, financeAlertEmailAddress, boardEmailAddress, sysadminEmailAddress, bgReviewerEmailAddress,
+        financeContactEmail, taxIdNumber, donorLetterOrgName, financeAlertEmailBouncedAt, boardEmailBouncedAt, sysadminEmailBouncedAt, bgReviewerEmailBouncedAt,
+    } = BOARD_SETTINGS_DEFAULTS;
+    return {
+        emailFromAddress, emailReplyToAddress, financeAlertEmailAddress, boardEmailAddress, sysadminEmailAddress, bgReviewerEmailAddress,
+        financeContactEmail, taxIdNumber, donorLetterOrgName, financeAlertEmailBouncedAt, boardEmailBouncedAt, sysadminEmailBouncedAt, bgReviewerEmailBouncedAt,
+    };
+}
+
+async function readSettings(): Promise<EmailSettings> {
+    return (await prisma.boardSettings.findUnique({ where: { id: 1 }, select: SELECT })) ?? defaultSettings();
 }
 
 /** GET /api/settings/email — outbound-email sender identity (BoardSettings singleton).
@@ -61,13 +78,14 @@ export const GET = handler('GET /api/settings/email', async () => {
  * `EmailTemplate` rows; the subject is all three ACK rows').
  * Body may include emailFromAddress, emailReplyToAddress,
  * financeAlertEmailAddress, boardEmailAddress, sysadminEmailAddress, bgReviewerEmailAddress,
- * financeContactEmail, taxIdNumber (string|null), scholarshipAckSubject, scholarshipAckMembershipBody, and
+ * financeContactEmail, taxIdNumber, donorLetterOrgName (string|null), scholarshipAckSubject, scholarshipAckMembershipBody, and
  * scholarshipAckProgramBody. emailFromAddress is a single address shape (bare or
  * `Name <addr@domain>`). emailReplyToAddress may be a
  * comma-separated list of one or more addresses, each in that same shape (e.g.
- * "info@x.org, ops@x.org") — replies can fan out to more than one inbox.
+ * "info@example.org, ops@example.org") — replies can fan out to more than one inbox.
  * The five group and contact addresses are each one bare address. taxIdNumber is the org's EIN,
- * nine digits stored as `NN-NNNNNNN`; no donor letter is sent while it is unset. The ACK
+ * nine digits stored as `NN-NNNNNNN`; no donor letter is sent while it is unset. donorLetterOrgName is
+ * the organization's name in that letter; while it is unset the letter states Org.name. The ACK
  * subject/bodies are plain text (HTML-escaped when sent, not interpreted as markup) capped at
  * ACK_BODY_MAX_LEN chars. A malformed value rejects the whole update (400) so the
  * previous value survives. Blank/empty clears back to null (env default From; no
@@ -85,6 +103,7 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         bgReviewerEmailAddress?: string | null;
         financeContactEmail?: string | null;
         taxIdNumber?: string | null;
+        donorLetterOrgName?: string | null;
         scholarshipAckSubject?: string | null;
         scholarshipAckMembershipBody?: string | null;
         scholarshipAckProgramBody?: string | null;
@@ -120,6 +139,13 @@ export const PUT = withAuth({ roles: ["isSysadmin", "isBoardMember"] }, async (r
         const ein = raw ? normalizeTaxIdNumber(raw) : null;
         if (raw && !ein) return apiError("taxIdNumber must be nine digits, as NN-NNNNNNN", 400);
         data.taxIdNumber = ein;
+    }
+    if (body.donorLetterOrgName !== undefined) {
+        const orgName = normalizeDonorLetterOrgName(body.donorLetterOrgName);
+        if (orgName && orgName.length > DONOR_LETTER_ORG_NAME_MAX_LEN) {
+            return apiError(`donorLetterOrgName must be ${DONOR_LETTER_ORG_NAME_MAX_LEN} characters or fewer`, 400);
+        }
+        data.donorLetterOrgName = orgName;
     }
     const ack: Partial<Record<AckField, string | null>> = {};
     for (const field of ACK_FIELDS) {

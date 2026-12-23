@@ -11,6 +11,8 @@ import { POST as BOARD_EXTERNAL } from '@/app/api/membership-ops/applications/ex
 import { POST as BOARD_MARK_STARTED } from '@/app/api/membership-audit/person-bg/route';
 import { GET as ADMIN_LIST } from '@/app/api/membership-ops/applications/route';
 import { GET as MEMBERSHIP_GET } from '@/app/api/membership/route';
+import { POST as CONTRACT_SIGN } from '@/app/api/membership/contract/sign/route';
+import { POST as CONTRACT_SYNC } from '@/app/api/membership/contract/sync/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { roleRows } from '@/lib/dev/fixtureRoles';
@@ -19,6 +21,7 @@ import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 // Advancing to PENDING_BG_REVIEW pings reviewers; don't hit Resend in tests.
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -90,16 +93,16 @@ describe('Membership EXTERNAL phase API', () => {
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
-        await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG } } } } } });
     }
 
     beforeAll(async () => {
         process.env.ZOHO_WEBHOOK_SECRET = SECRET;
         await wipe();
 
-        const board = await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: "Test HH" } } } });
+        const board = await fixtureClient.person.create({ data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), isHouseholdLead: true, household: { create: { name: "Test HH" } } } });
         boardId = board.id;
-        const user = await fixtureClient.person.create({ data: { email: `user-${TAG}@example.com`, name: 'User', household: { create: { name: "Test HH" } } } });
+        const user = await fixtureClient.person.create({ data: { email: `user-${TAG}@example.com`, name: 'User', householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) } });
         plainUserId = user.id;
 
         const a = await makeProcess(`A ${TAG}`, 'zoho-A');
@@ -114,7 +117,7 @@ describe('Membership EXTERNAL phase API', () => {
     afterAll(async () => {
         await wipe();
         // boardId/userId households
-        await prisma.person.deleteMany({ where: { email: { contains: TAG } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG } } } } } });
         if (prevSecret === undefined) delete process.env.ZOHO_WEBHOOK_SECRET;
         else process.env.ZOHO_WEBHOOK_SECRET = prevSecret;
         await prisma.$disconnect();
@@ -251,6 +254,34 @@ describe('Membership EXTERNAL phase API', () => {
         expect(await auditCount()).toBe(1);
     });
 
+    it.each<[string, (requestId: string) => Promise<Response>]>([
+        ["the signing service's notice", (requestId) => ZOHO_WEBHOOK(zohoReq({ requests: { request_id: requestId, request_status: 'completed' } }, SECRET))],
+        ["the lead's return from signing", () => CONTRACT_SYNC(new Request('http://localhost:4000/api/membership/contract/sync', { method: 'POST' }))],
+    ])('the recorded signature names the lead the request was addressed to, through %s', async (label, recordSignature) => {
+        const hh = await prisma.household.create({ data: { name: `Signer ${label} ${TAG}` } });
+        const makeLead = (n: number) => fixtureClient.person.create({ data: { name: `Lead ${n}`, email: `signer-${n}-${hh.id}-${TAG}@example.com`, householdId: hh.id, isHouseholdLead: true, isDeclaredAdult: true } });
+        await makeLead(1);
+        const signer = await makeLead(2);
+        const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
+        const { id: processId } = await fixtureClient.orgMembershipProcess.create({
+            data: { orgMembershipId: membership.id, kind: 'INITIAL', membershipYear: TEST_MEMBERSHIP_YEAR, ...applicationTracks('INITIAL', 'PENDING_EXTERNAL_ACTION') },
+        });
+        const stored = () => prisma.orgMembershipProcess.findUniqueOrThrow({ where: { id: processId }, include: { signingRequest: { select: { claimedById: true, signedById: true } } } });
+
+        asUser(signer.id);
+        expect((await CONTRACT_SIGN(new Request('http://localhost:4000/api/membership/contract/sign', { method: 'POST' }))).status).toBe(200);
+        const sent = await stored();
+        expect(sent.contractSignedAt).toBeNull();
+        expect(sent.signingRequest).toEqual({ claimedById: signer.id, signedById: null }); // addressed, not yet signed
+
+        expect((await recordSignature(sent.zohoEnvelopeId!)).status).toBe(200);
+
+        const signed = await stored();
+        expect(signed.contractSignedAt).not.toBeNull();
+        expect(signed.zohoSignerPersonId).toBe(signer.id);
+        expect(signed.signingRequest?.signedById).toBe(signer.id);
+    });
+
     it('ignores a non-completed Zoho event without changing state', async () => {
         const res = await ZOHO_WEBHOOK(zohoReq({ requests: { request_id: 'zoho-B', request_status: 'inprogress' } }, SECRET));
         expect(res.status).toBe(200);
@@ -328,7 +359,7 @@ describe('Membership EXTERNAL phase — background-check step', () => {
             await prisma.person.deleteMany({ where: { householdId: { in: ids } } });
             await prisma.household.deleteMany({ where: { id: { in: ids } } });
         }
-        await prisma.person.deleteMany({ where: { email: { contains: TAG2 } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG2 } } } } } });
     }
 
     beforeAll(async () => {
@@ -336,7 +367,7 @@ describe('Membership EXTERNAL phase — background-check step', () => {
         process.env.AVERITY_CONSENT_URL = AVERITY_URL;
         await wipe2();
 
-        const board = await fixtureClient.person.create({ data: { email: `board-${TAG2}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: "Test HH" } } } });
+        const board = await fixtureClient.person.create({ data: { email: `board-${TAG2}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), isHouseholdLead: true, household: { create: { name: "Test HH" } } } });
         boardId2 = board.id;
 
         // Applicant household with an in-flight process already past the contract:
@@ -354,7 +385,7 @@ describe('Membership EXTERNAL phase — background-check step', () => {
 
     afterAll(async () => {
         await wipe2();
-        await prisma.person.deleteMany({ where: { email: { contains: TAG2 } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { email: { contains: TAG2 } } } } } });
         if (prevAverity === undefined) delete process.env.AVERITY_CONSENT_URL;
         else process.env.AVERITY_CONSENT_URL = prevAverity;
     });

@@ -58,6 +58,15 @@ export const classifications = {
         details: 'internal',
         createdAt: 'public',
     },
+    NonInventoryVendor: {
+        id: 'public',
+        orgId: 'internal',
+        vendorName: 'internal',
+        vendorKey: 'internal',
+        addedByUserId: 'internal',
+        addedByName: 'internal',
+        createdAt: 'public',
+    },
 } as const;
 
 export const relations = {
@@ -72,6 +81,8 @@ export const relations = {
         receivedReceipt: { model: 'ReceivedReceipt', isList: false },
     },
     WorkflowAuditLog: {
+    },
+    NonInventoryVendor: {
     },
 } as const;
 

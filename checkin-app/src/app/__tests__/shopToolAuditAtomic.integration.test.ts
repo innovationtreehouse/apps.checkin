@@ -37,6 +37,7 @@ describe('tool writes commit with their audit row', () => {
             name: who,
             isSysadmin: true,
             isBoardMember: true,
+            isHouseholdLead: true,
             household: { create: { name: 'Test HH' } },
         },
     });
@@ -102,5 +103,18 @@ describe('tool writes commit with their audit row', () => {
                 newData: { id: toolId, name: `${TOOL_NAME} edited`, safetyGuide: null },
             }),
         ]);
+    });
+
+    it('saves two safety guides sent at once, keeps the later one, and audits both', async () => {
+        signInAs(actorId);
+        const { id } = await prisma.tool.create({ data: toolNameFields(`${TOOL_NAME} guide`) });
+        const guides = ['https://example.com/guide-a', 'https://example.com/guide-b'];
+        const saves = await Promise.all(guides.map((safetyGuide) => editTool(req('PATCH', { safetyGuide }), ctx(id))));
+        expect(saves.map((res) => res.status)).toEqual([200, 200]);
+
+        const rows = await prisma.auditLog.findMany({ where: { tableName: 'Tool', affectedEntityId: id, action: 'EDIT' }, orderBy: { id: 'asc' } });
+        const audited = rows.map((row) => (row.newData as { safetyGuide: string }).safetyGuide);
+        expect([...audited].sort()).toEqual(guides);
+        expect((await prisma.tool.findUniqueOrThrow({ where: { id } })).safetyGuide).toBe(audited[1]);
     });
 });

@@ -59,10 +59,16 @@ export async function allocateAndInsertItem(
   createdByUserId?: number,
   createdByUsername?: string
 ): Promise<CreatedItem> {
-  // Holds the category row until tx ends, so its letter can't change under the Part ID built from it.
-  const [category] = await tx.$queryRaw<{ letter: string }[]>`SELECT letter FROM categories WHERE id = ${ctx.categoryId} FOR SHARE`;
+  // Holds the category and subcategory rows until tx ends, so neither can be archived, nor the letter change, under the new item.
+  const [category] = await tx.$queryRaw<{ letter: string; archived: boolean }[]>`
+    SELECT letter, archived_at IS NOT NULL AS archived FROM categories WHERE id = ${ctx.categoryId} FOR SHARE`;
   if (!category) throw new ServiceError(404, "Category not found");
-  const { number: subcategoryNumber } = await tx.subcategory.findUniqueOrThrow({ where: { id: ctx.subcategoryId }, select: { number: true } });
+  if (category.archived) throw new ServiceError(409, "This category is archived, so new items can't be added to it");
+  const [subcategory] = await tx.$queryRaw<{ number: number; archived: boolean }[]>`
+    SELECT number, archived_at IS NOT NULL AS archived FROM subcategories WHERE id = ${ctx.subcategoryId} FOR SHARE`;
+  if (!subcategory) throw new ServiceError(404, "Subcategory not found");
+  if (subcategory.archived) throw new ServiceError(409, "This subcategory is archived, so new items can't be added to it");
+  const subcategoryNumber = subcategory.number;
 
   // Part IDs encode the subcategory number, not its id, so archived subcategories with that number count too.
   const agg = await tx.item.aggregate({

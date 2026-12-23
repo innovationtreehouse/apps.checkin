@@ -3,6 +3,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import type { PrismaClient, Prisma } from "@checkin/s-ingest-core/client";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
+import { sameAddress } from "@/lib/prismaEmailNormalize";
 
 /**
  * Read-only bridge to the s-read `shopify_read` Postgres — the mirror the
@@ -483,7 +484,7 @@ export async function ordersByCustomerEmails(emails: string[]): Promise<MirrorOr
     const db = await getClient();
     if (!db) return [];
     const rows = await db.shopOrder.findMany({
-        where: { test: false, AND: [apiSource(), { OR: wanted.map((email) => ({ customerEmail: { equals: email, mode: "insensitive" as const } })) }] },
+        where: { test: false, AND: [apiSource(), { OR: wanted.map((email) => ({ customerEmail: sameAddress(email) })) }] },
         orderBy: { legacyId: { sort: "asc", nulls: "last" } },
         select: ORDER_SELECT,
     });

@@ -42,11 +42,11 @@ describe('Scan replay — clientEventId dedup and freshness window (real DB)', (
     beforeAll(async () => {
         (authenticateRequest as jest.Mock).mockResolvedValue({ type: 'kiosk' });
         keyholder = await fixtureClient.person.create({
-            data: { name: 'Replay Key', email: `key-${TAG}@example.com`, isKeyholder: true, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Replay Key', email: `key-${TAG}@example.com`, isKeyholder: true, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         householdIds.push(keyholder.householdId);
         member = await fixtureClient.person.create({
-            data: { name: 'Replay Member', email: `member-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Replay Member', email: `member-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         householdIds.push(member.householdId);
 
@@ -485,6 +485,22 @@ describe('Scan replay — clientEventId dedup and freshness window (real DB)', (
             expect(f.departedVia).toBe('SCANNER');
             expect((await prisma.visit.findUniqueOrThrow({ where: { id: later.id } })).departedAt).toBeNull();
             expect(await reasonOf('evt-t-ooo-out')).toBe('out_of_order');
+        });
+
+        it('an out-of-order OUT departs the visit open at its time, though another visit has a later departure', async () => {
+            const open = await prisma.visit.create({ data: {
+                personId: member.id, arrivedAt: new Date(Date.now() - 90 * MIN), arrivedVia: 'SCANNER', arrivedLive: false,
+            } });
+            const otherDeparted = new Date(Date.now() - 20 * MIN);
+            const other = await prisma.visit.create({ data: {
+                personId: member.id, arrivedAt: new Date(Date.now() - 120 * MIN), arrivedVia: 'TYPED', departedAt: otherDeparted, departedVia: 'TYPED',
+            } });
+            const at = new Date(Date.now() - 40 * MIN);
+            expect((await (await replayOf('evt-t-ooo-open', at, 'OUT')).json()).type).toBe('checkout');
+
+            expect((await prisma.visit.findUniqueOrThrow({ where: { id: open.id } })).departedAt?.getTime()).toBe(at.getTime());
+            expect((await prisma.visit.findUniqueOrThrow({ where: { id: other.id } })).departedAt?.getTime()).toBe(otherDeparted.getTime());
+            expect(await reasonOf('evt-t-ooo-open')).toBe('out_of_order');
         });
 
         it('an out-of-order OUT before a later visit\'s arrival never departs that visit', async () => {

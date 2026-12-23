@@ -6,10 +6,10 @@ import type { ExpensePrincipal, QbVendorClient, QbVendorOption } from "../contra
 import { assertOrg, getExpenseRuntime, getOrgId } from "../runtime";
 import { actorOf } from "../lib/caller";
 import { writeAudit } from "../lib/audit";
-import { isConflicted } from "../lib/signoff-facts";
 import { QB_OFF } from "../lib/expense-constants";
 import { liveIdOf, reimburseeVendorLink, storedIdsFor } from "../lib/livePeople";
 import { ServiceError } from "@checkin/component-kit";
+import { qbKey } from "@checkin/quickbooks";
 
 /** A Vendor QuickBooks already has, by id, or one found or created under the reimbursee's own name. */
 export type VendorChoice = { qbVendorId: string } | { createForReimbursee: true };
@@ -55,18 +55,12 @@ export async function reimburseeVendorId(personId: number): Promise<string | nul
   return (await reimburseeVendorLink(db, await getOrgId(), personId))?.qbVendorId ?? null;
 }
 
-/** Whether the actor is this person or shares a household with them. */
-async function sameHousehold(personId: number, actorId: number): Promise<boolean> {
-  return [personId, ...(await getExpenseRuntime().signoff.householdOf([personId]))].includes(actorId);
-}
-
 /**
  * Links the expense's reimbursee to a QuickBooks Vendor: one picked by id, which QuickBooks must
  * know, or one created under the name on the reimbursee's Person record, never free text. A create
- * that finds an unlinked Vendor already holding that name links nothing: finance picks it instead. The setter may not be the submitter, the reimbursee, or in either one's
- * household, nor land on a Vendor already linked to their own household; each such refusal is
- * audited on the expense. Expenses of the reimbursee parked for want of a Vendor go back to the
- * outbox.
+ * that finds an unlinked Vendor already holding that name links nothing: finance picks it instead.
+ * Any finance holder may link, the submitter and the reimbursee included: the link approves nothing.
+ * Expenses of the reimbursee parked for want of a Vendor go back to the outbox.
  */
 export async function linkReimburseeVendor(
   orgId: string,
@@ -87,21 +81,13 @@ export async function linkReimburseeVendor(
     throw new ServiceError(409, "The reimbursee already has a QuickBooks Vendor");
   }
 
-  const refuse = async (reason: string): Promise<never> => {
-    await writeAudit(db, actor, { expenseId, action: "reimbursee_vendor_refused", notes: reason });
-    throw new ServiceError(403, reason);
-  };
-  if (await isConflicted(expense, actor.userId)) {
-    await refuse("You cannot link a Vendor on an expense that you or your household submitted or would be reimbursed for");
-  }
-
   const qb = await openQuickBooks();
   let vendor: QbVendorOption | null;
   let foundByName = false;
   if ("createForReimbursee" in choice) {
     const name = await getExpenseRuntime().people.nameOf(personId);
     if (!name?.trim()) throw new ServiceError(409, "The reimbursee has no name to give a new Vendor");
-    const result = await qb.findOrCreate(name, `reimbursee-vendor-${orgId}-${personId}`);
+    const result = await qb.findOrCreate(name, qbKey("reimbursee", `${orgId}-${personId}`));
     vendor = result;
     foundByName = !result.created;
   } else {
@@ -110,9 +96,7 @@ export async function linkReimburseeVendor(
   }
   const { id: qbVendorId, displayName } = vendor;
 
-  const holder = await db.expenseReimburseeVendor.findFirst({ where: { orgId, qbVendorId } });
-  if (holder) {
-    if (await sameHousehold(await liveIdOf(holder.reimburseePersonId), actor.userId)) await refuse("That QuickBooks Vendor is linked to you or your household");
+  if (await db.expenseReimburseeVendor.findFirst({ where: { orgId, qbVendorId } })) {
     throw new ServiceError(409, "That QuickBooks Vendor is already linked to another person");
   }
   // A same-name Vendor may be someone else; finance confirms it through a pick instead.

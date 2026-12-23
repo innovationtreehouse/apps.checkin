@@ -115,6 +115,7 @@ describe('receipt donor and reimbursee names', () => {
     it('an internal-only view keeps money and ids and strips the names and free text', () => {
         const out = stripValue('ReceiptView', receiptView(), INTERNAL_ONLY, ctx()) as Record<string, unknown>;
         expect(out.receiptTotalCents).toBe(6989);
+        expect(out.state).toBe('financial_review');
         expect(out.reimburseePersonId).toBe(7);
         expect(out.isInKind).toBe(true);
         expect(out.lineItems).toEqual([{ id: 1, receiptId: 'r-1', lineNumber: 1, description: 'Arduino', totalPriceCents: 6989 }]);
@@ -203,7 +204,14 @@ describe('ReceiptView tiering', () => {
         // The rejection acknowledgement reaches the view as the `rejectionUnacknowledged` flag.
         const detail = omit(receiptGenerated.classifications.ReceiptDetail, 'id', 'orgId', 'reviewedByUserId', 'reviewedOnBehalfReason', 'rejectionAcknowledgedAt', 'ocrQueuedAt', 'stage');
         const view = omit(receiptSynthetic.classifications.ReceiptView, 'copyOfId', 'copyOfLabel', 'financialReviewReasons', 'complete', 'reimbursement', 'lastPushFailedAt', 'purchaseOutcome', 'rejectionUnacknowledged');
-        expect(view).toEqual({ ...receipt, ...detail });
+        // The view's `state` is the `stage` column.
+        expect(view).toEqual({ ...receipt, ...detail, state: receiptGenerated.classifications.ReceiptDetail.stage });
+    });
+
+    it.each(['ReceiptView', 'ReceiptConfirmationView'] as const)('%s carries the fee and marks it as finance data', (model) => {
+        const row = { id: 'r-1', tipCents: 250, feeCents: 125 };
+        expect(stripValue(model, row, INTERNAL_ONLY, ctx())).toEqual(row);
+        expect(receiptSynthetic.marks[model]).toContain('feeCents');
     });
 
     it('ReceiptLineView is ReceiptLineItem plus the owner stamps', () => {

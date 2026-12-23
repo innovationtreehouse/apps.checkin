@@ -1,6 +1,7 @@
 import { archiveHousehold, unarchiveOnSignIn } from "@/lib/household/archiveAction";
 import { withArchivedHouseholds } from "@/lib/household/archived";
 import { orgToday } from "@/lib/appSettings";
+import { countOpenApplications } from "@/lib/membership/archive";
 
 jest.mock("@/lib/household/archived", () => ({ withArchivedHouseholds: jest.fn() }));
 jest.mock("@/lib/appSettings", () => ({ orgToday: jest.fn() }));
@@ -59,6 +60,21 @@ describe("archiveHousehold own-household refusal", () => {
         await expect(archiveHousehold(7, 1)).resolves.toEqual({ id: 7 });
         expect(tx.person.findUnique).toHaveBeenCalledWith({ where: { id: 1 }, select: { householdId: true } });
         expect(tx.household.updateMany).toHaveBeenCalled();
+    });
+});
+
+describe("archiveHousehold when the household starts an application meanwhile", () => {
+    it("asks for a reload, and archives nothing", async () => {
+        tx.orgMembership.findUnique.mockResolvedValue({ id: 5 });
+        tx.$queryRaw.mockResolvedValueOnce([{ status: "NONE" }]);
+        // None was open when the applications were locked; one is now.
+        jest.mocked(countOpenApplications).mockResolvedValueOnce(1);
+
+        await expect(archiveHousehold(7, 1)).rejects.toMatchObject({
+            status: 409,
+            message: "This household started an application while you were looking at it. Reload and try again.",
+        });
+        expect(tx.household.updateMany).not.toHaveBeenCalled();
     });
 });
 

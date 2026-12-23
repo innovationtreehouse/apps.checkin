@@ -3,7 +3,7 @@ import type { ItemReferenceProposalStatus } from "../db/schema";
 import type { ItemReferenceProposalEvent, ItemReferenceProposalEventType } from "./item-reference-proposal.events";
 import { makeWorkflowInvariants } from '@checkin/workflows';
 
-// States mirror itemReferenceProposalStatusEnum from db/schema.
+// States mirror the ItemReferenceProposalStatus enum.
 
 export const itemReferenceProposalMachine = setup({
   types: {

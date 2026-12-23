@@ -1,5 +1,6 @@
 import { ServiceError, type StuckItem } from "@checkin/component-kit";
 import { db } from "./lib/db";
+import { InventoryProvisionalItemStatus, InventoryReceivedOrgEventStatus, ReceivedInventoryDeltaStatus } from "./lib/db/schema";
 import { retryOrgEvent, retryProvisionalReconcile } from "./lib/services/orgEventConsumer";
 import { getOrgId, getServices } from "./runtime";
 
@@ -22,9 +23,9 @@ function deltaHref({ receiptId, sourceKey }: { receiptId: string | null; sourceK
 export async function stuckItems(): Promise<StuckItem[]> {
   const orgId = await getOrgId();
   const [deltas, events, provisionals] = await Promise.all([
-    db.receivedInventoryDelta.findMany({ where: { orgId, status: "failed" }, select: { sourceKey: true, receiptId: true, receivedAt: true, firstFailedAt: true } }),
-    db.inventoryReceivedOrgEvent.findMany({ where: { orgId, status: "failed" }, select: { id: true, receivedAt: true, firstFailedAt: true } }),
-    db.inventoryProvisionalItem.findMany({ where: { orgId, status: "pending", reconcileFirstFailedAt: { not: null } }, select: { provisionalGtin13: true, reconcileFirstFailedAt: true } }),
+    db.receivedInventoryDelta.findMany({ where: { orgId, status: ReceivedInventoryDeltaStatus.failed }, select: { sourceKey: true, receiptId: true, receivedAt: true, firstFailedAt: true } }),
+    db.inventoryReceivedOrgEvent.findMany({ where: { orgId, status: InventoryReceivedOrgEventStatus.failed }, select: { id: true, receivedAt: true, firstFailedAt: true } }),
+    db.inventoryProvisionalItem.findMany({ where: { orgId, status: InventoryProvisionalItemStatus.pending, reconcileFirstFailedAt: { not: null } }, select: { provisionalGtin13: true, reconcileFirstFailedAt: true } }),
   ]);
   return [
     ...deltas.map((d) => ({ id: d.receiptId ?? d.sourceKey, step: DELTA, href: deltaHref(d), failedAt: d.firstFailedAt ?? d.receivedAt })),

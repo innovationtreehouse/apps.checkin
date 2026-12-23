@@ -12,9 +12,14 @@ import { POST } from '@/app/api/system-status/unsynced-scans/[id]/route';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth/next';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { sendEmail } from '@/lib/email';
+import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
+import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/auth-options', () => ({ authOptions: {} }));
+jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
 
 const TAG = 'unsynced-record-test';
 const mockSession = getServerSession as jest.Mock;
@@ -34,12 +39,12 @@ describe('unsynced-scans record resolution (real DB)', () => {
 
     beforeAll(async () => {
         const keyholder = await fixtureClient.person.create({
-            data: { name: 'Record Key', email: `key-${TAG}@example.com`, isKeyholder: true, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Record Key', email: `key-${TAG}@example.com`, isKeyholder: true, isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         keyholderId = keyholder.id;
         householdIds.push(keyholder.householdId);
         const member = await fixtureClient.person.create({
-            data: { name: 'Record Member', email: `member-${TAG}@example.com`, household: { create: { name: 'Test HH' } } },
+            data: { name: 'Record Member', email: `member-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: 'Test HH' } } },
         });
         memberId = member.id;
         householdIds.push(member.householdId);
@@ -221,5 +226,89 @@ describe('unsynced-scans record resolution (real DB)', () => {
         expect(res.status).toBe(200);
         expect(await prisma.visit.count({ where: { personId: memberId } })).toBe(0);
         expect((await prisma.rawBadgeLog.findUnique({ where: { id: row.id } }))?.reviewedAt).not.toBeNull();
+    });
+
+    describe('a youth scan recorded into a room two cleared adults of different households were in', () => {
+        const ARRIVED = new Date('2026-08-20T19:14:00.000Z');
+        const DEPARTED = new Date('2026-08-20T21:00:00.000Z');
+        const adultIds: number[] = [];
+        const roomHouseholdIds: number[] = [];
+        let youthId: number;
+        let restoreBoardSettings: () => Promise<void>;
+
+        beforeAll(async () => {
+            restoreBoardSettings = await snapshotBoardSettings();
+            const policy = { bgRecheckMonths: 120, orgMembershipYearBoundary: new Date('2000-08-01') };
+            await prisma.boardSettings.upsert({ where: { id: 1 }, create: { id: 1, ...policy }, update: policy });
+
+            for (const key of ['adult-one', 'adult-two']) {
+                const adult = await fixtureClient.person.create({
+                    data: {
+                        name: key, email: `${key}-${TAG}@example.com`, isDeclaredAdult: true, lastBackgroundCheck: new Date('2026-06-01'), isHouseholdLead: true,
+                        household: { create: { name: `${key} ${TAG}`, orgMembership: { create: { memberSince: new Date('2026-01-01'), status: 'ACTIVE' } } } },
+                    },
+                });
+                adultIds.push(adult.id);
+                roomHouseholdIds.push(adult.householdId);
+            }
+            const youth = await fixtureClient.person.create({
+                data: { name: 'Record Youth', email: `youth-${TAG}@example.com`, dateOfBirth: new Date('2015-01-01'), householdId: await householdWithLead(fixtureClient, { name: `youth ${TAG}` }) },
+            });
+            youthId = youth.id;
+            roomHouseholdIds.push(youth.householdId);
+        });
+
+        afterEach(async () => {
+            const personId = { in: [...adultIds, youthId] };
+            await prisma.auditLog.deleteMany({ where: { tableName: 'Visit', secondaryAffectedEntity: youthId } });
+            await prisma.presenceEvent.deleteMany({ where: { personId } });
+            await prisma.visit.deleteMany({ where: { personId } });
+            await prisma.rawBadgeLog.deleteMany({ where: { personId } });
+        });
+
+        afterAll(async () => {
+            const householdId = { in: roomHouseholdIds };
+            await deleteMembershipsWithDependents(fixtureClient, { householdId });
+            await prisma.person.deleteMany({ where: { householdId } });
+            await prisma.household.deleteMany({ where: { id: householdId } });
+            await restoreBoardSettings();
+        });
+
+        /** Records the youth's parked scan, with the second adult gone at `secondLeft`; returns the visit's audit payload. */
+        async function recordYouthScan(secondLeft: Date) {
+            const arrivedAt = new Date('2026-08-20T19:00:00.000Z');
+            await prisma.visit.createMany({
+                data: [
+                    { personId: adultIds[0], arrivedAt, departedAt: new Date('2026-08-20T21:30:00.000Z') },
+                    { personId: adultIds[1], arrivedAt, departedAt: secondLeft },
+                ],
+            });
+            const row = await park({ personId: youthId });
+            const outboxBefore = await prisma.emailOutbox.count();
+            (sendEmail as jest.Mock).mockClear();
+
+            const res = await POST(req(row.id, { action: 'record', departedAt: DEPARTED.toISOString() }), ctx(row.id));
+
+            // An empty answer carries no supervision warning.
+            expect(res.status).toBe(200);
+            expect(await res.json()).toEqual({});
+            expect(sendEmail).not.toHaveBeenCalled();
+            expect(await prisma.emailOutbox.count()).toBe(outboxBefore);
+
+            const visit = await prisma.visit.findFirstOrThrow({ where: { personId: youthId } });
+            expect(visit).toMatchObject({ arrivedAt: ARRIVED, departedAt: DEPARTED });
+            const audit = await prisma.auditLog.findFirstOrThrow({ where: { tableName: 'Visit', affectedEntityId: visit.id } });
+            expect(audit.newData).toMatchObject({ type: 'parked_scan_resolution', rawBadgeLogId: row.id });
+            return audit.newData;
+        }
+
+        it('notes on the audit row when the room was first short, and raises nothing', async () => {
+            const secondLeft = new Date('2026-08-20T20:00:00.000Z');
+            expect(await recordYouthScan(secondLeft)).toHaveProperty('twoDeepShortAt', secondLeft.toISOString());
+        });
+
+        it('notes no shortfall on the audit row when both adults stayed throughout', async () => {
+            expect(await recordYouthScan(new Date('2026-08-20T21:30:00.000Z'))).not.toHaveProperty('twoDeepShortAt');
+        });
     });
 });

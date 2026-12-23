@@ -13,7 +13,8 @@
  */
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import { getFullAttendance } from '@/lib/getFullAttendance';
+import { sendEmail } from '@/lib/email';
+import { getFullAttendance, invalidateAttendanceCache } from '@/lib/getFullAttendance';
 import { processCheckin, processCheckout, type ScanOutcome } from '@/lib/attendance/scan';
 import { toResponse } from '@/app/api/scan/scanResponse';
 import { supervisingAdultCount, supervisingAdultVisits } from '@/lib/supervision';
@@ -22,6 +23,7 @@ import { orgToday } from '@/lib/appSettings';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 /** A scan service's outcome as the kiosk receives it. */
 const wire = async (outcome: Promise<ScanOutcome>) => toResponse(await outcome, { signedRequest: true });
@@ -29,6 +31,8 @@ const wire = async (outcome: Promise<ScanOutcome>) => toResponse(await outcome, 
 jest.mock('@/lib/notifications', () => ({
     sendCheckinNotifications: jest.fn().mockResolvedValue(undefined),
 }));
+
+jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
 
 const TAG = 'supervision-test';
 const HOUR = 60 * 60 * 1000;
@@ -55,6 +59,7 @@ describe('supervising adults (integration)', () => {
                 isDeclaredAdult: true,
                 isKeyholder: opts.isKeyholder ?? false,
                 lastBackgroundCheck: opts.cleared === false ? null : CLEARED,
+                isHouseholdLead: true,
                 household: { create: { name: `${key} HH ${TAG}` } },
             },
         });
@@ -105,7 +110,7 @@ describe('supervising adults (integration)', () => {
                 name: 'fay',
                 email: `fay-${TAG}@example.com`,
                 dateOfBirth: new Date('2015-01-01'),
-                household: { create: { name: `fay HH ${TAG}` } },
+                householdId: await householdWithLead(fixtureClient, { name: `fay HH ${TAG}` }),
             },
         });
         householdIds.push(people.fay.householdId);
@@ -160,7 +165,7 @@ describe('supervising adults (integration)', () => {
         await prisma.event.deleteMany({ where: { programId: { in: programIds } } });
         await prisma.program.deleteMany({ where: { id: { in: programIds } } });
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
-        await prisma.person.deleteMany({ where: { id: { in: ids } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: ids } } } } } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
         // A row this suite created must go, or its policy leaks into suites that expect none.
         if (savedSettings) {
@@ -244,6 +249,42 @@ describe('supervising adults (integration)', () => {
             await checkIn('fay');
 
             expect((await getFullAttendance()).safety.isTwoDeepViolation).toBe(true);
+        });
+    });
+
+    describe('an adult who never badged out', () => {
+        it('counts, and shows as here, until their visit is ended', async () => {
+            await checkIn('ann');
+            const fay = await checkIn('fay');
+            const ben = await prisma.visit.create({ data: { personId: people.ben.id, arrivedAt: new Date(Date.now() - 20 * HOUR) } });
+            invalidateAttendanceCache();
+
+            expect(await count()).toBe(2);
+            const { attendance, safety } = await getFullAttendance();
+            expect(attendance.map((v) => v.participant.id)).toContain(people.ben.id);
+            expect(safety.isTwoDeepViolation).toBe(false);
+
+            const today = await orgToday();
+            expect((await processCheckout(people.fay, fay.id, today)).kind).toBe('checkout');
+            expect((await processCheckout(people.ben, ben.id, today)).kind).toBe('checkout');
+            expect(await count()).toBe(1);
+        });
+    });
+
+    describe('a shortfall', () => {
+        it('shows on the scan, the kiosk and the attendance page, and emails nobody', async () => {
+            await checkIn('ann');
+            jest.mocked(sendEmail).mockClear();
+            const queued = await prisma.emailOutbox.count();
+
+            const body = await (await wire(processCheckin(people.fay, await orgToday()))).json();
+            expect(body.warning).toMatch(/fewer than 2 supervising adults/i);
+            invalidateAttendanceCache();
+            expect((await getFullAttendance({ kiosk: true })).safety.isTwoDeepViolation).toBe(true);
+            expect((await getFullAttendance()).safety.isTwoDeepViolation).toBe(true);
+
+            expect(sendEmail).not.toHaveBeenCalled();
+            expect(await prisma.emailOutbox.count()).toBe(queued);
         });
     });
 

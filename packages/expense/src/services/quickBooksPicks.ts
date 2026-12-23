@@ -1,3 +1,4 @@
+import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import { accountTypeRefusal, type QboAccountSummary } from "@checkin/quickbooks";
 import { db } from "../db";
 import { getOrgId } from "../runtime";
@@ -24,8 +25,8 @@ export async function misTypedQuickBooksPicks(accounts: readonly QboAccountSumma
     db.expenseLineItem.findMany({
       where: {
         manualQbAccount: { not: null },
-        expense: { orgId, backfill: false, state: { not: "rejected" }, qbMatchState: { notIn: [...IN_QUICKBOOKS] } },
-        OR: [{ expense: { qbMatchState: { in: [...WAITING_ON_FINANCE] } } }, { holds: { some: { status: "PENDING" } } }],
+        expense: { orgId, backfill: false, stage: { not: "rejected" }, qbMatchState: { notIn: [...IN_QUICKBOOKS] } },
+        OR: [{ expense: { qbMatchState: { in: [...WAITING_ON_FINANCE] } } }, { holds: { some: { status: ExpenseHoldStatus.PENDING } } }],
       },
       select: { expenseId: true, lineNumber: true, isCapital: true, manualQbAccount: true },
       orderBy: [{ expenseId: "asc" }, { lineNumber: "asc" }],

@@ -111,6 +111,11 @@ export function getInKindQbPosting(): InKindQbPosting | undefined {
   return requireRuntime().inKindQb;
 }
 
+/** The day a moment falls on in the org's time zone, the calendar gifts are dated in. */
+export async function orgDay(at: Date): Promise<string> {
+  return requireRuntime().orgDay?.(at) ?? at.toISOString().slice(0, 10);
+}
+
 /** The host's mail out for donor letters; undefined until the host binds it, and nothing is handed over. */
 export function getDonorLetterMail(): DonorLetterMail | undefined {
   return requireRuntime().donorLetters;

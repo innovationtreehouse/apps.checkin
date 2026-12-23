@@ -24,14 +24,12 @@ type Application = {
 
 const OVERSIGHT_VIEWS = [
     "/api/membership-audit/compliance",
-    "/api/admin/broken-households",
     "/api/system-status/lifecycle",
     "/api/membership-ops/applications",
     "/api/membership-ops/applications?archived=1",
 ];
 
 describe("flow: Board oversight", () => {
-    // First hit of each route compiles it under `next dev`, so the test outlasts the 20 s default.
     it("the Board reads its oversight views and closes an unpaid application; a non-Board member is refused", async () => {
         const board = await loginAs("boardmember@example.com");
         const applicant = await loginAs("parent.family3@example.com");
@@ -66,10 +64,6 @@ describe("flow: Board oversight", () => {
             reasons: expect.arrayContaining(["STALE_BG"]),
             leads: [expect.objectContaining({ name: "Tool Certifier" })],
         }));
-
-        const broken = await api<{ households: unknown[] }>(board, "/api/admin/broken-households");
-        expect(broken.status).toBe(200);
-        expect(Array.isArray(broken.json.households)).toBe(true);
 
         const drift = await api<{ violations: unknown[]; scanned: number }>(board, "/api/system-status/lifecycle");
         expect(drift.status).toBe(200);
@@ -118,5 +112,5 @@ describe("flow: Board oversight", () => {
         expect(again.status).toBe(200);
         expect(again.json.outcome).toEqual({ status: "ARCHIVED" });
         expect(inList(await applications(board, true))?.status).toBe("ARCHIVED");
-    }, 60_000);
+    });
 });

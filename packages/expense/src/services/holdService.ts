@@ -1,6 +1,7 @@
 // Account-mapping holds (NO_MATCH / MULTIPLE_MATCHES / NO_PART_NUMBER / NON_INVENTORY): FINANCE sets a held
-// line's account by hand, or fixes a rule, and resubmits. The same resubmit retries a failed QuickBooks post,
-// and books an UNBOOKED one (finance's "book it").
+// line's account by hand, or fixes a rule, and resubmits. The same resubmit retries a failed preparation or
+// QuickBooks post, and books an UNBOOKED one (finance's "book it").
+import { ExpenseHoldStatus } from "../generated/prisma/enums";
 import { db } from "../db";
 import type { ExpensePrincipal } from "../contract";
 import { getOrgId } from "../runtime";
@@ -10,6 +11,8 @@ import { lockExpense } from "../lib/signoff-facts";
 import { bookableTypes, refuseWrongType } from "../lib/account-types";
 import { writeAudit } from "../lib/audit";
 import { actorOf } from "../lib/caller";
+import { FAILED_AGAIN } from "../lib/retry";
+import type { Actor } from "../lib/workflow-engine";
 import { requireFinance } from "./approvalService";
 import { ServiceError } from "@checkin/component-kit";
 
@@ -36,7 +39,7 @@ export async function setHeldLineAccount(
     const { qbMatchState } = await tx.expense.findUniqueOrThrow({ where: { id: expenseId }, select: { qbMatchState: true } });
     if (IN_QUICKBOOKS.has(qbMatchState)) throw new ServiceError(409, "already posted to QuickBooks; correct it there");
     // An account set by hand wins over every rule, so it goes only on a held line or an expense finance must fix.
-    if (!WAITING_ON_FINANCE.has(qbMatchState) && !(await tx.expenseHold.findFirst({ where: { expenseId, lineItemId, status: "PENDING" }, select: { id: true } }))) {
+    if (!WAITING_ON_FINANCE.has(qbMatchState) && !(await tx.expenseHold.findFirst({ where: { expenseId, lineItemId, status: ExpenseHoldStatus.PENDING }, select: { id: true } }))) {
       throw new ServiceError(409, "This line isn't held for an account; fix the account rule instead");
     }
     const { resolvedQbAccount } = await tx.expenseLineItem.findUniqueOrThrow({ where: { id: lineItemId }, select: { resolvedQbAccount: true } });
@@ -78,6 +81,12 @@ export function retryRefusal(outcome: PostOutcome | "unbound"): ServiceError | n
 
 export const NO_SINGLE_ACCOUNT = "A line no longer resolves to one QuickBooks account; fix the account mapping first";
 
+/** Prepares the expense for QuickBooks for the person `by` who asked; one left in qb_error answers an error. */
+export async function retryPreparation(orgId: string, expenseId: string, by: Actor): Promise<void> {
+  await checkAndProcessExpense(orgId, expenseId, by);
+  if (await db.expense.findFirst({ where: { id: expenseId, orgId, stage: "qb_error" }, select: { id: true } })) throw new ServiceError(409, FAILED_AGAIN);
+}
+
 export async function resubmitHeldExpense(principal: ExpensePrincipal, expenseId: string): Promise<void> {
   requireFinance(principal);
   const orgId = await getOrgId();
@@ -93,5 +102,5 @@ export async function resubmitHeldExpense(principal: ExpensePrincipal, expenseId
     return;
   }
   await writeAudit(db, actorOf(principal), { expenseId, action: "hold_resubmitted" });
-  await checkAndProcessExpense(orgId, expenseId, actorOf(principal));
+  await retryPreparation(orgId, expenseId, actorOf(principal));
 }

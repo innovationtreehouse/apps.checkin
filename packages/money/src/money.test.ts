@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { centsToDecimalString, centsToDollars, dollarsToCents, dollarsToCentsOrNull, sumCents, formatCents, formatUSD } from "./index";
+import { centsToDecimalString, centsToDollars, dollarsToCents, dollarsToCentsOrNull, sumCents, formatCents } from "./index";
 
 describe("centsToDollars", () => {
   it("round-trips through dollarsToCents", () => {
@@ -95,16 +95,6 @@ describe("formatCents", () => {
   it("defaults to USD for empty currency", () => expect(formatCents(990, "")).toBe("$9.90"));
   it("returns em-dash for null", () => expect(formatCents(null)).toBe("—"));
   it("returns em-dash for undefined", () => expect(formatCents(undefined)).toBe("—"));
-});
-
-describe("formatUSD (deprecated alias of formatCents)", () => {
-  it("formats a positive cents value", () => expect(formatUSD(10000)).toBe("$100.00"));
-  it("formats sub-dollar cents", () => { expect(formatUSD(100)).toBe("$1.00"); expect(formatUSD(5)).toBe("$0.05"); });
-  it("formats zero", () => expect(formatUSD(0)).toBe("$0.00"));
-  it("formats negative cents", () => expect(formatUSD(-2550)).toBe("-$25.50"));
-  it("returns em-dash for null", () => expect(formatUSD(null)).toBe("—"));
-  it("returns em-dash for undefined", () => expect(formatUSD(undefined)).toBe("—"));
-  it("is the same function as formatCents", () => expect(formatUSD).toBe(formatCents));
 });
 
 describe("centsToDecimalString", () => {

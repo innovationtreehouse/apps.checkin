@@ -61,9 +61,10 @@ export interface IntakeState extends IntakePrefill {
 }
 
 export interface MembershipPayment {
+  /** 0 when the Board hasn't set the fee. */
   amountCents: number;
   checkoutUrl: string | null;
-  // Why there is no link for the application's year (ended, or no product), to show the family.
+  // Why there is no link, to show the family.
   unavailable?: string | null;
   financeContactEmail: string | null;
 }

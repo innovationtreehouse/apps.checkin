@@ -11,11 +11,13 @@ import { toApiResponseError } from "@/lib/components/route";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { adultPhoneOnly, emailWithheldParticipants, rosterHousehold, rosterPerson, withholdEmail } from "@/lib/person/leaderEmail";
 import { householdPaymentViewer } from "@/lib/programs/paymentVisibility";
+import { zeroPricePlacesFor } from "@/lib/programs/memberPrice";
 import { authorizeProgramEdit, updateProgram, type ProgramPatch, type ProgramRefusal } from "@/lib/programs/update";
 import { DEADLINE_ACKNOWLEDGEMENT_CODE } from "@/lib/programs/reservationRules";
 import { enrollmentClosedBy } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
 import { calculateAge } from "@/lib/time";
+import { peopleLackingCurrentCheck } from "@/lib/membership/positionCheck";
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 // ORDER MATTERS: this export sits ABOVE getProgram so the routeAuthDrift
@@ -26,7 +28,7 @@ import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 // generated from /// @sensitivity comments) — it has no channel for a
 // viewer-computed scalar that isn't a real Program column, and adding one
 // would mean a schema change this feature doesn't get. So viewerIsMember /
-// viewerMemberPricingEligible / viewerHasAdultLead are computed AFTER the registry response comes
+// viewerMemberPricingEligible / viewerHasAdultLead / viewerZeroPricePlaces are computed AFTER the registry response comes
 // back and merged on top, session callers only, as is enrollmentClosedBy for
 // every caller — the registry envelope above
 // (roster shaping, per-tier stripping) runs completely untouched first.
@@ -52,26 +54,37 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     // viewerMemberPricingEligible answers the pricing question, which also covers a
     // paid household still awaiting background clearance. viewerHasAdultLead is false
     // while no lead of the viewer's household is a known adult, so nobody in it enrolls.
-    const [viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead] = await Promise.all([
+    // viewerZeroPricePlaces names the viewer's own household only, whatever role they hold here.
+    const [viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead, viewerZeroPricePlaces] = await Promise.all([
         isActiveOrgMember(auth.user.id),
         isMembershipFeeSettledThrough(auth.user.id, coverageDate),
         personHouseholdHasAdultLead(prisma, auth.user.id, today),
+        zeroPricePlacesFor(body.id, auth.user.id),
     ]);
-    return NextResponse.json({ ...body, ...closure, viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead });
+    return NextResponse.json({ ...body, ...closure, viewerIsMember, viewerMemberPricingEligible, viewerHasAdultLead, viewerZeroPricePlaces });
 }
 
 type ProgramBody = {
+    id: number;
     startAt: string; endAt: string; appliesToYear: number; offSaleAt: string | null;
     enrollmentStatus: 'OPEN' | 'CLOSED'; maxParticipants: number | null; _count?: { participants?: number };
 };
 
 type RosterAge = { personId: number; age?: number | null };
-type ProgramBag = { Program: ProgramBody & { participants?: { personId: number }[] }; ProgramRosterAge: RosterAge[]; ProgramReservationSetup: { remindersSaved: boolean; viewerAdministers: boolean } };
+type StaffCheck = { personId: number; programId: number; bgCheckLapsed?: boolean };
+type ProgramBag = {
+    Program: ProgramBody & { participants?: { personId: number }[] };
+    ProgramRosterAge: RosterAge[];
+    ProgramReservationSetup: { remindersSaved: boolean; viewerAdministers: boolean };
+    ProgramStaffCheck: StaffCheck[];
+};
 
 // Each roster row carries `age` only where the stripper kept it: null is an unknown date of birth.
-function withRosterAges({ Program, ProgramRosterAge, ProgramReservationSetup }: ProgramBag): ProgramBag['Program'] & ProgramBag['ProgramReservationSetup'] {
+// staffChecks lists only the entries whose flag the stripper kept for this caller.
+function withRosterAges({ Program, ProgramRosterAge, ProgramReservationSetup, ProgramStaffCheck }: ProgramBag) {
     const { remindersSaved, viewerAdministers } = ProgramReservationSetup;
-    return { ...withAges({ Program, ProgramRosterAge }), remindersSaved, viewerAdministers };
+    const staffChecks = ProgramStaffCheck.filter(c => 'bgCheckLapsed' in c);
+    return { ...withAges({ Program, ProgramRosterAge }), remindersSaved, viewerAdministers, staffChecks };
 }
 
 function withAges({ Program, ProgramRosterAge }: Pick<ProgramBag, 'Program' | 'ProgramRosterAge'>): ProgramBag['Program'] {
@@ -192,6 +205,7 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
                                       phone: true,
                                       dateOfBirth: true,
                                       isDeclaredAdult: true,
+                                      ageToCome: true,
                                       householdId: true,
                                       household: {
                                           select: {
@@ -250,7 +264,7 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
     }
 
     // Anonymous and non-enrolled callers get the catalog fields and counts only.
-    if (!rosterBag) return { Program: run, ProgramRosterAge: [], ProgramReservationSetup: setup };
+    if (!rosterBag) return { Program: run, ProgramRosterAge: [], ProgramReservationSetup: setup, ProgramStaffCheck: [] };
 
     const viewerIsLeader = (isLeadMentor || isCoreVolunteer || isAdministrator) && !isSysAdminOrBoard;
     const today = await orgToday();
@@ -266,7 +280,9 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
 
     if (seesWholeProgram) {
         const volunteers = rosterBag.volunteers.map(v => ({ ...v, person: withholdEmail(v.person, emailWithheldFrom) }));
-        return { Program: { ...run, volunteers, participants: roster }, ProgramRosterAge: ages, ProgramReservationSetup: setup };
+        // A finished run's staff need no badge, and its old leader keeps no view of their checks.
+        const staffChecks = program.phase === 'FINISHED' ? [] : await staffCheckEntries(programId, rosterBag.volunteers, today);
+        return { Program: { ...run, volunteers, participants: roster }, ProgramRosterAge: ages, ProgramReservationSetup: setup, ProgramStaffCheck: staffChecks };
     }
 
     // The enrolled household's view. Payment status (status = paid vs not paid yet)
@@ -290,9 +306,16 @@ const getProgram = handler<{ id: string }>(ENDPOINT, async ({ auth, params, role
         if (seesPayment(row)) return { ...row, status, pendingSince };
         return status === 'RESERVED' && inHousehold(row) ? { ...row, status } : row;
     });
-    return { Program: { ...run, volunteers: rosterBag.volunteers, participants }, ProgramRosterAge: ages, ProgramReservationSetup: setup };
+    return { Program: { ...run, volunteers: rosterBag.volunteers, participants }, ProgramRosterAge: ages, ProgramReservationSetup: setup, ProgramStaffCheck: [] };
 });
 
+// Whether each of the run's volunteers and administrators lacks a current background check on `today`.
+async function staffCheckEntries(programId: number, volunteers: readonly { personId: number }[], today: Date): Promise<StaffCheck[]> {
+    const administrators = await prisma.programAdministrator.findMany({ where: { programId }, select: { personId: true } });
+    const staff = [...new Set([...volunteers, ...administrators].map(s => s.personId))];
+    const lapsed = await peopleLackingCurrentCheck(prisma, staff, today);
+    return staff.map(personId => ({ personId, programId, bgCheckLapsed: lapsed.has(personId) }));
+}
 
 // The lead mentor, a sysadmin or a board member edits the program; lib/programs/update.ts gates each field.
 export const PATCH = handler<{ id: string }>('PATCH /api/programs/[id]', async ({ req, auth, params }) => {

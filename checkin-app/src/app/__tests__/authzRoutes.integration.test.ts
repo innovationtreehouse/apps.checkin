@@ -15,6 +15,7 @@ import { GET as CertsGet } from '@/app/api/kioskdisplay/certifications/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -42,7 +43,7 @@ describe('Sensitive route authorization', () => {
 
     beforeAll(async () => {
         const plain = await fixtureClient.person.create({
-            data: { name: 'Authz Plain', email: `plain-${TAG}@example.com`, household: { create: { name: "Test HH" } } },
+            data: { name: 'Authz Plain', email: `plain-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         plainId = plain.id;
         householdIds.push(plain.householdId);
@@ -54,6 +55,7 @@ describe('Sensitive route authorization', () => {
                 dateOfBirth: new Date('1990-05-05'),
                 // line1 (internal) exists on the fixture so the ops-strip assertions
                 // below pin the projection instead of passing vacuously on an unset column.
+                isHouseholdLead: true,
                 household: {
                     create: {
                         name: "Test HH", line1: '1 Test St',
@@ -66,7 +68,7 @@ describe('Sensitive route authorization', () => {
         householdIds.push(target.householdId);
 
         const persona = await fixtureClient.person.create({
-            data: { name: 'Persona One', email: `persona-${TAG}@example.com`, isSysadmin: true, household: { create: { name: "Test HH" } } },
+            data: { name: 'Persona One', email: `persona-${TAG}@example.com`, isSysadmin: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         personaId = persona.id;
         householdIds.push(persona.householdId);
@@ -79,20 +81,20 @@ describe('Sensitive route authorization', () => {
             return d;
         };
         const adult = await fixtureClient.person.create({
-            data: { name: `ZZAdult ${TAG}`, email: `adult-${TAG}@example.com`, dateOfBirth: yearsAgo(40), household: { create: { name: "Test HH" } } },
+            data: { name: `ZZAdult ${TAG}`, email: `adult-${TAG}@example.com`, dateOfBirth: yearsAgo(40), isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         adultId = adult.id;
         householdIds.push(adult.householdId);
 
         // 20 years old — an adult (18+) but below the leader floor (23).
         const youngAdult = await fixtureClient.person.create({
-            data: { name: `ZZYoungAdult ${TAG}`, email: `youngadult-${TAG}@example.com`, dateOfBirth: yearsAgo(20), household: { create: { name: "Test HH" } } },
+            data: { name: `ZZYoungAdult ${TAG}`, email: `youngadult-${TAG}@example.com`, dateOfBirth: yearsAgo(20), householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         youngAdultId = youngAdult.id;
         householdIds.push(youngAdult.householdId);
 
         const minor = await fixtureClient.person.create({
-            data: { name: `ZZMinor ${TAG}`, email: `minor-${TAG}@example.com`, dateOfBirth: yearsAgo(10), household: { create: { name: "Test HH" } } },
+            data: { name: `ZZMinor ${TAG}`, email: `minor-${TAG}@example.com`, dateOfBirth: yearsAgo(10), householdId: await householdWithLead(fixtureClient, { name: "Test HH" }) },
         });
         minorId = minor.id;
         householdIds.push(minor.householdId);
@@ -100,7 +102,7 @@ describe('Sensitive route authorization', () => {
         // No DoB, but a lead marked them 25+ — must survive the filter, or every
         // null-DoB adult mentor vanishes from the picker.
         const declared = await fixtureClient.person.create({
-            data: { name: `ZZDeclared ${TAG}`, email: `declared-${TAG}@example.com`, dateOfBirth: null, isDeclaredAdult: true, household: { create: { name: "Test HH" } } },
+            data: { name: `ZZDeclared ${TAG}`, email: `declared-${TAG}@example.com`, dateOfBirth: null, isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         declaredAdultId = declared.id;
         householdIds.push(declared.householdId);
@@ -113,7 +115,7 @@ describe('Sensitive route authorization', () => {
 
     afterAll(async () => {
         process.env.CHECKIN_ENV = ENV_BEFORE;
-        await prisma.person.deleteMany({ where: { id: { in: [plainId, searchTargetId, personaId, adultId, youngAdultId, minorId, declaredAdultId] } } });
+        await prisma.person.deleteMany({ where: { household: { householdMembers: { some: { id: { in: [plainId, searchTargetId, personaId, adultId, youngAdultId, minorId, declaredAdultId] } } } } } });
         // The target's orgMembership row must go before its household (RESTRICT FK).
         await deleteMembershipsWithDependents(fixtureClient, { householdId: { in: householdIds } });
         await prisma.household.deleteMany({ where: { id: { in: householdIds } } });
@@ -208,7 +210,7 @@ describe('Sensitive route authorization', () => {
             // and [Lead] marker. The merge page's own tests mock the response, so this is the
             // only place that pins the contract; dropping it from the select must fail here.
             // Present for ops too (opsOnly strips only orgMembership on the household).
-            expect(hit.household.householdMembers[0]).toHaveProperty('isHouseholdLead', false);
+            expect(hit.household.householdMembers[0]).toHaveProperty('isHouseholdLead', true);
         });
 
         // ?filter=adults backs both lead-mentor pickers (program-ops/new and

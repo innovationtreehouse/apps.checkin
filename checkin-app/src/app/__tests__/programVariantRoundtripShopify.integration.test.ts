@@ -98,15 +98,15 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
         process.env.CHECKIN_ENV = 'local';
 
         const board = await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, household: { create: { name: `Board HH ${TAG}` } } },
+            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Board HH ${TAG}` } } },
         });
         boardId = board.id;
         const lead = await fixtureClient.person.create({
-            data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, household: { create: { name: `Lead HH ${TAG}` } } },
+            data: { email: `lead-${TAG}@example.com`, name: 'Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: `Lead HH ${TAG}` } } },
         });
         leadId = lead.id;
         const participant = await fixtureClient.person.create({
-            data: { email: `participant-${TAG}@example.com`, name: 'Participant', household: { create: { name: `Participant HH ${TAG}` } } },
+            data: { email: `participant-${TAG}@example.com`, name: 'Participant', isHouseholdLead: true, household: { create: { name: `Participant HH ${TAG}` } } },
         });
         participantId = participant.id;
     });
@@ -136,6 +136,7 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
             leadMentorId: leadId,
             startAt: '2026-01-01',
             endAt: '2026-06-30',
+            free: false,
             orgMemberPrice: '25.00',
             nonOrgMemberPrice: '35.00',
             maxParticipants: 50,
@@ -192,6 +193,7 @@ describe('Shopify variant round-trip: create -> persist -> webhook match', () =>
                 leadMentorId: leadId,
                 startAt: '2026-01-01',
                 endAt: '2026-06-30',
+                free: false,
                 orgMemberPrice: '25.00',
                 nonOrgMemberPrice: '35.00',
                 maxParticipants: 50,

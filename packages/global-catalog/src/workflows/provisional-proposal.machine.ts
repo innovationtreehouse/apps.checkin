@@ -3,7 +3,7 @@ import type { ProvisionalItemStatus } from "../db/schema";
 import type { ProvisionalProposalEvent, ProvisionalProposalEventType } from "./provisional-proposal.events";
 import { makeWorkflowInvariants } from '@checkin/workflows';
 
-// States mirror provisionalItemProposalStatusEnum from db/schema.
+// States mirror the ProvisionalItemStatus enum.
 
 export type ProvisionalProposalContext = {
   hasCategoryResolved: boolean;

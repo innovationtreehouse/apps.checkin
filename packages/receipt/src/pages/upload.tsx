@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { showError, useViewer } from "@checkin/component-ui";
+import { SAME_NAME_CODE } from "@checkin/component-kit/sameName";
+import { HttpError, SameNameWarning, showError, useViewer } from "@checkin/component-ui";
 import {
   ActionIcon,
   Button,
@@ -64,7 +65,8 @@ const SELF_LABEL = "Me";
  * /receipts/upload — a photo, PDF or text file, with the details typed or read automatically.
  * Asking for a reimbursement is offered to adults only; the service enforces the same rule. The
  * uploader names who is reimbursed, themselves unless they pick someone else. Finance, operations
- * or the board may instead add someone who is not on file, as a non-member adult.
+ * or the board may instead add someone who is not on file, as a non-member adult. When someone on
+ * file has that name, nothing is stored until they pick them or add the new person anyway.
  */
 export default function UploadPage() {
   const router = useRouter();
@@ -80,6 +82,8 @@ export default function UploadPage() {
   const [total, setTotal] = useState<number | "">("");
   const [tax, setTax] = useState<number | "">("");
   const [shipping, setShipping] = useState<number | "">("");
+  const [tip, setTip] = useState<number | "">("");
+  const [fee, setFee] = useState<number | "">("");
   const [discount, setDiscount] = useState<number | "">("");
   const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [needsReimbursement, setNeedsReimbursement] = useState(false);
@@ -89,6 +93,8 @@ export default function UploadPage() {
   const pickedLabel = reimbursee ? reimbursee.name : SELF_LABEL;
   const found = useReimburseeSearch(reimburseeSearch === pickedLabel ? "" : reimburseeSearch);
   const [newPerson, setNewPerson] = useState<{ name: string; isAdult: boolean } | null>(null);
+  // The name just refused, with the server's words and the matches that can be picked; typing another name hides the warning.
+  const [sameName, setSameName] = useState<{ name: string; message: string; people: Person[] } | null>(null);
   const [donation, setDonation] = useState(NO_DONATION);
   const [busy, setBusy] = useState(false);
 
@@ -101,7 +107,7 @@ export default function UploadPage() {
 
   const setLine = (i: number, patch: Partial<Line>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
-  async function submit() {
+  async function submit(acknowledgeSameName = false) {
     if (!file || currencyError) return;
     const missing = mode === "manual" ? missingDetails({ retailer, receiptDate, receiptTotalCents: total === "" ? null : total }) : [];
     if (missing.length > 0) {
@@ -110,7 +116,7 @@ export default function UploadPage() {
     }
     const data = {
       needsReimbursement: !isInKind && needsReimbursement,
-      ...(reimbursing && newPerson ? { newReimbursee: { name: newPerson.name.trim(), isAdult: true } } : {}),
+      ...(reimbursing && newPerson ? { newReimbursee: { name: newPerson.name.trim(), isAdult: true, ...(acknowledgeSameName ? { acknowledgeSameName } : {}) } } : {}),
       ...(reimbursing && !newPerson && reimbursee ? { reimburseePersonId: reimbursee.id } : {}),
       isInKind,
       ...(donor ? { donor } : {}),
@@ -123,6 +129,8 @@ export default function UploadPage() {
               receiptTotal: String(total || 0),
               tax: String(tax || 0),
               shipping: String(shipping || 0),
+              tip: String(tip || 0),
+              fee: String(fee || 0),
               discount: String(discount || 0),
               lineItems: lines.map((l) => ({
                 description: l.description,
@@ -141,13 +149,25 @@ export default function UploadPage() {
     form.append("data", JSON.stringify(data));
     setBusy(true);
     try {
-      const receipt = await upload<{ id: string }>(form);
-      router.push(`/receipts/${receipt.id}`);
+      const receipt = await upload<{ id: string }>(form).catch(async (err: unknown) => {
+        if (!(err instanceof HttpError && err.code === SAME_NAME_CODE && newPerson)) throw err;
+        const name = newPerson.name.trim();
+        setSameName({ name, message: err.message, people: await api<Person[]>(`/reimbursee-options?sameName=${encodeURIComponent(name)}`) });
+        return null;
+      });
+      if (receipt) router.push(`/receipts/${receipt.id}`);
     } catch (err) {
       showError(errorMessage(err), { title: "Upload failed" });
     } finally {
       setBusy(false);
     }
+  }
+
+  function pickSameName(person: Person) {
+    const self = person.id === user?.id;
+    setNewPerson(null);
+    setReimbursee(self ? null : person);
+    setReimburseeSearch(self ? SELF_LABEL : person.name);
   }
 
   return (
@@ -172,6 +192,8 @@ export default function UploadPage() {
                 <NumberInput label="Total" prefix="$" decimalScale={2} min={0} value={total} onChange={(v) => setTotal(typeof v === "number" ? v : "")} required />
                 <NumberInput label="Tax" prefix="$" decimalScale={2} min={0} value={tax} onChange={(v) => setTax(typeof v === "number" ? v : "")} />
                 <NumberInput label="Shipping" prefix="$" decimalScale={2} min={0} value={shipping} onChange={(v) => setShipping(typeof v === "number" ? v : "")} />
+                <NumberInput label="Tip" prefix="$" decimalScale={2} min={0} value={tip} onChange={(v) => setTip(typeof v === "number" ? v : "")} />
+                <NumberInput label="Fee" description="Card surcharge, convenience or service fee" prefix="$" decimalScale={2} min={0} value={fee} onChange={(v) => setFee(typeof v === "number" ? v : "")} />
                 <NumberInput label="Discount" prefix="$" decimalScale={2} min={0} value={discount} onChange={(v) => setDiscount(typeof v === "number" ? v : "")} />
               </Group>
               <Text fw={500} size="sm">Items</Text>
@@ -236,6 +258,9 @@ export default function UploadPage() {
                 required
               />
               <Checkbox label="They are an adult (18 or over)" checked={newPerson.isAdult} onChange={(e) => setNewPerson({ ...newPerson, isAdult: e.currentTarget.checked })} />
+              {!newPersonIncomplete && sameName?.name === newPerson.name.trim() && (
+                <SameNameWarning message={sameName.message} people={sameName.people} onPick={pickSameName} onAddAnyway={() => void submit(true)} busy={busy} />
+              )}
             </>
           )}
           <Button onClick={() => void submit()} loading={busy} disabled={!file || !!currencyError || newPersonIncomplete || (isInKind && !donor)}>Upload</Button>

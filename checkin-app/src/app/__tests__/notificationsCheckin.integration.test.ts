@@ -40,6 +40,7 @@ describe("sendCheckinNotifications()", () => {
             data: {
                 email: "lead-notify-test@example.com",
                 name: "Test Lead",
+                isHouseholdLead: true,
                 householdId,
                 notificationSettings: {
                     emailDependentCheckins: true,
@@ -48,11 +49,6 @@ describe("sendCheckinNotifications()", () => {
             }
         });
         leadId = lead.id;
-
-        await prisma.person.update({
-            where: { id: leadId },
-            data: { isHouseholdLead: true }
-        });
 
         // Create Dependent
         const dependent = await fixtureClient.person.create({

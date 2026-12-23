@@ -91,7 +91,7 @@ export async function recordPaymentException(db: DbClient, kind: PaymentExceptio
             // Conditional, so of two concurrent raises only one reopens and notifies.
             const { count } = await db.paymentException.updateMany({
                 where: { id: existing.id, status: "RESOLVED", evidence: existing.evidence },
-                data: { status: "OPEN", severity, evidence, reason, resolvedAt: null, resolvedById: null, resolutionNote: null, detectedAt: new Date() },
+                data: { status: "OPEN", severity, evidence, reason, claimedById: null, claimedAt: null, resolvedAt: null, resolvedById: null, resolutionNote: null, detectedAt: new Date() },
             });
             return count > 0 ? { kind, severity, exceptionId: existing.id } : null;
         }

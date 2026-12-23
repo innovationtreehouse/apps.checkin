@@ -61,6 +61,14 @@ describe("ExpenseActionList", () => {
     expect(pills()).toEqual(["3 to act on", "2 in this queue", "1 to act on"]);
   });
 
+  it("keeps the selected view's green pill in the same look as an unselected one", () => {
+    mockedUseTodoCounts.mockReturnValue(withExpenseCounts({ "actionable:owner_approval": 3, "actionable:qb_pending": 1 }));
+    mockTotals = { owner_approval: 4, qb_pending: 1 };
+    render(<MantineProvider><ExpenseActionList detailBase="/expense/expenses" defaultView="owner_approval" /></MantineProvider>);
+    const style = (label: string) => screen.getByLabelText(label).getAttribute("style");
+    expect(style("3 to act on")).toBe(style("1 to act on"));
+  });
+
   it("shows a submitter a gray pill on Owner approval for their own expense, and no tab pill", () => {
     mockUser = { id: 7 };
     mockTotals = { owner_approval: 1 };

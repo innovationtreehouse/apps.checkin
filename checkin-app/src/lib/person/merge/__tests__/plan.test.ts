@@ -1,6 +1,8 @@
+import type { Person } from "@/generated/prisma/client";
 import {
     hasIdentity,
     parseFieldChoices,
+    personPreImage,
     planKeeperUpdate,
     resolveKeeperUpdate,
     roleMirrors,
@@ -13,6 +15,8 @@ function fields(overrides: Partial<MergeFields> = {}): MergeFields {
         name: "Sam Rivera",
         phone: null,
         dateOfBirth: null,
+        isDeclaredAdult: false,
+        ageToCome: null,
         image: null,
         email: null,
         googleId: null,
@@ -88,6 +92,35 @@ describe("resolveKeeperUpdate", () => {
             .toEqual({ lastBackgroundCheck: newer });
         expect(resolveKeeperUpdate(fields({ lastWaiverSign: newer }), fields({ lastWaiverSign: older }), {}))
             .toEqual({});
+    });
+});
+
+describe("the age a merge leaves on the keeper", () => {
+    const dateOfBirth = new Date("2015-05-01");
+    const over25 = fields({ isDeclaredAdult: true });
+    const dated = fields({ dateOfBirth });
+    const adultOwed = fields({ ageToCome: "ADULT" });
+    const childOwed = fields({ ageToCome: "CHILD" });
+
+    it.each<[string, MergeFields, MergeFields, ReturnType<typeof resolveKeeperUpdate>]>([
+        ["over 25 only on the merged-away record", fields(), over25, { isDeclaredAdult: true }],
+        ["over 25 only on the keeper", over25, fields(), {}],
+        ["over 25 on both", over25, over25, {}],
+        ["a date on the keeper, over 25 on the merged-away record", dated, over25, {}],
+        ["over 25 on the keeper, a date on the merged-away record", over25, dated, { dateOfBirth, isDeclaredAdult: false }],
+        ["a keeper already holding both", fields({ dateOfBirth, isDeclaredAdult: true }), fields(), { isDeclaredAdult: false }],
+        ["no age on either", fields(), fields(), {}],
+        ["an age to come only on the merged-away record", fields(), childOwed, { ageToCome: "CHILD" }],
+        ["the same age to come on both", childOwed, childOwed, {}],
+        ["an age to come on the keeper, a date on the merged-away record", childOwed, dated, { dateOfBirth, ageToCome: null }],
+        ["an age to come on the keeper, over 25 on the merged-away record", adultOwed, over25, { isDeclaredAdult: true, ageToCome: null }],
+        ["a date on the keeper, an age to come on the merged-away record", dated, childOwed, {}],
+    ])("%s", (_case, keep, merge, expected) => {
+        expect(resolveKeeperUpdate(keep, merge, {})).toEqual(expected);
+    });
+
+    it("keeps the over-25 mark in the audit pre-image", () => {
+        expect(personPreImage(over25 as Person)).toMatchObject({ isDeclaredAdult: true });
     });
 });
 

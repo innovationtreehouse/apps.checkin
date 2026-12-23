@@ -47,7 +47,7 @@ describe('enrollment — exhaustive state space', () => {
     const reachable = new Set(bfsStates(ENROLLMENT_TRANSITIONS, ['∅']));
     const realized = new Set<string>();
 
-    test('every (status × held × req × den) tuple is on-diagram-clean or off-diagram-flagged', () => {
+    test('every (status × held × ask) tuple is on-diagram-clean or off-diagram-flagged', () => {
         for (const row of enumerateEnrollmentRows()) {
             const name = classifyEnrollment(row);
             if (name !== null) {
@@ -150,9 +150,9 @@ describe('household status — owner rulings hold in the table', () => {
         expect(exits.map((t) => [t.to, t.actor])).toEqual([['NONE', 'board']]);
     });
 
-    test('ACTIVE can only become ACTIVE via NONE, REVOKED (convergence)', () => {
-        const into = edges.filter((t) => t.to === 'ACTIVE').map((t) => t.from).sort();
-        expect(into).toEqual(['NONE', 'REVOKED']);
+    test('a household becomes ACTIVE only by convergence from NONE or REVOKED, or the board reactivating a REVOKED one', () => {
+        const into = edges.filter((t) => t.to === 'ACTIVE').map((t) => `${t.from} ${t.event} ${t.actor}`).sort();
+        expect(into).toEqual(['NONE converge system', 'REVOKED converge system', 'REVOKED reactivate board']);
     });
 
     test('nothing returns ACTIVE or REVOKED to NONE', () => {

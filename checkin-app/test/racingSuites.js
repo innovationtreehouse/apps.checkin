@@ -13,6 +13,7 @@ const RACING_SUITES = [
     'membershipPaymentPlanRace',
     'selfGrantRefusalAudit',
     'people/merge/__tests__/route',
+    'contacts/__tests__/route',
     'adminRolesAPI',
     'checkStarted',
     'closeAsEvent',
@@ -24,6 +25,7 @@ const RACING_SUITES = [
     'membershipReviewUndo',
     'programOrderSeatCap',
     'programPaymentPlansAPI',
+    'programPriceLock',
     'programRefundGate',
     'specTrace',
     'outreach/__tests__/ledger',
@@ -35,6 +37,10 @@ const RACING_SUITES = [
     'programs/__tests__/saleSweep',
     'shopToolNameUnique',
     'activationReversalFacts',
+    'householdKeepsALead',
+    'certifierWarnings',
+    'emailSettingsAPI',
+    'shopToolAuditAtomic',
 ]
 
 const RACING_SUITE = new RegExp(`(Concurrency|${RACING_SUITES.join('|')})\\.integration\\.test\\.[jt]sx?$`)

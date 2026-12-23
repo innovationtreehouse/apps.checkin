@@ -32,6 +32,7 @@ import { householdOf } from "@/lib/components/ports";
 import { householdWithMembership, IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 import { parsePersonName } from "@/lib/person/name";
 import { peopleWithoutAccount } from "@/lib/person/filters";
+import { sameAddress } from "@/lib/prismaEmailNormalize";
 import { config } from "@/lib/config";
 import { receiptFileStore } from "@/lib/receipt/fileStore";
 import { gmailAccessToken } from "@/lib/receipt/gmailToken";
@@ -61,15 +62,16 @@ async function purchaseOutcomes(receiptIds: string[]): Promise<Map<string, Purch
 async function getPrincipal(): Promise<ReceiptPrincipal | null> {
   const user = await sessionUser();
   if (!user) return null;
-  const [{ default: prisma }, { isKnownAdult }, { orgToday }, { isSignInVerified }] = await Promise.all([
+  const [{ default: prisma }, { isKnownAdult }, { orgToday }, { isSignInVerified }, { canSubmitReceipts }] = await Promise.all([
     import("@/lib/prisma"),
     import("@/lib/programAge"),
     import("@/lib/appSettings"),
     import("@/lib/person/filters"),
+    import("@/lib/volunteer"),
   ]);
   const person = await prisma.person.findFirst({
     where: { id: user.id },
-    select: { name: true, dateOfBirth: true, isDeclaredAdult: true, email: true, _count: { select: { accounts: true } } },
+    select: { name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true, email: true, _count: { select: { accounts: true } } },
   });
   if (!person) return null;
   return {
@@ -77,6 +79,7 @@ async function getPrincipal(): Promise<ReceiptPrincipal | null> {
     email: isSignInVerified(person) ? person.email : null,
     isBoardMember: user.isBoardMember === true,
     addsPeople: user.isFinance === true || user.isOperations === true || user.isBoardMember === true,
+    cannotSubmit: !canSubmitReceipts(user),
   };
 }
 
@@ -123,7 +126,7 @@ async function submitterByEmail(rawAddress: string): Promise<ReceiptPrincipal | 
   const matches = await prisma.person.findMany({
     where: {
       ...SIGN_IN_VERIFIED_PERSON,
-      OR: [{ email: { equals: address, mode: "insensitive" } }, { mailAliases: { some: { address, approvedAt: { not: null } } } }],
+      OR: [{ email: sameAddress(address) }, { mailAliases: { some: { address, approvedAt: { not: null } } } }],
     },
     include: {
       mailAliases: { where: { address, approvedAt: { not: null } }, select: { id: true } },
@@ -151,7 +154,7 @@ async function submitterByEmail(rawAddress: string): Promise<ReceiptPrincipal | 
 }
 
 /** Live people whose name contains the query, by name. */
-const AGE_FIELDS = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true } as const;
+const AGE_FIELDS = { id: true, name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } as const;
 /** The most name matches read before the adult filter. */
 const REIMBURSEE_SCAN_CAP = 500;
 
@@ -181,6 +184,11 @@ async function reimburseeById(personId: number): Promise<(ReimburseeOption & { i
   ]);
   const person = await prisma.person.findFirst({ where: { id: personId }, select: AGE_FIELDS });
   return person && { id: person.id, name: person.name, isAdult: isKnownAdult(person, await orgToday()) };
+}
+
+async function reimburseesNamed(name: string): Promise<(ReimburseeOption & { isAdult: boolean })[]> {
+  const [{ default: prisma }, { possibleAdultsNamed }] = await Promise.all([import("@/lib/prisma"), import("@/lib/person/sameName")]);
+  return possibleAdultsNamed(prisma, name);
 }
 
 async function addNonMemberReimbursee(name: string, actorId: number): Promise<ReimburseeOption> {
@@ -236,7 +244,7 @@ const replies: ReceiptReplies = {
   contactOf,
   async post(ack, idempotencyKey) {
     const { postMailReply } = await import("@/lib/receipt/mailReply");
-    return postMailReply(ack, process.env.RECEIPT_MAILBOX_ADDRESS, idempotencyKey);
+    return postMailReply(ack, process.env.RECEIPT_MAILBOX_ADDRESS?.trim(), idempotencyKey);
   },
 };
 
@@ -260,10 +268,24 @@ async function rememberMailAlias<T>(input: { actorId: number; personId: number; 
   return aliases.rememberMailAlias(input, assign);
 }
 
+async function mailClaimant(address: string): Promise<{ personId: number; email: string } | null> {
+  const aliases = await import("@/lib/receipt/mailAliases");
+  return aliases.mailClaimant(address);
+}
+
+async function dropMailClaim<T>(input: { actorId: number; address: string; mailItemId: number }, discard: () => Promise<T>): Promise<T> {
+  const aliases = await import("@/lib/receipt/mailAliases");
+  return aliases.dropMailClaim(input, discard);
+}
+
 /** The day `at` falls on in the org's display time zone, as the app writes a date. */
 async function orgDay(at: Date): Promise<string> {
   const [{ formatDate }, { resolveDisplayTimezone }] = await Promise.all([import("@/lib/time"), import("@/lib/appSettings")]);
   return formatDate(at, { timeZone: await resolveDisplayTimezone(), dateStyle: "medium" });
+}
+
+async function orgTimeZone(): Promise<string> {
+  return (await import("@/lib/appSettings")).resolveDisplayTimezone();
 }
 
 /** Today in the org's display time zone, as YYYY-MM-DD. */
@@ -278,11 +300,11 @@ export function configureRuntime(): void {
     org: getOrg,
     households: { householdOf },
     personIds: { liveIds, storedIdsOf },
-    people: { submitterByEmail, rememberMailAlias },
+    people: { submitterByEmail, rememberMailAlias, mailClaimant, dropMailClaim },
     personNames: { namesOf: personNames },
     problemDismissals: { withoutDismissed },
-    orgDates: { day: orgDay, today: orgTodayIso },
-    reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: peopleWithoutAccount, addNonMemberAdult: addNonMemberReimbursee },
+    orgDates: { day: orgDay, today: orgTodayIso, timeZone: orgTimeZone },
+    reimbursees: { search: searchReimbursees, byId: reimburseeById, withoutAccount: peopleWithoutAccount, named: reimburseesNamed, addNonMemberAdult: addNonMemberReimbursee },
     alerts,
     mailbox: receiptMailbox(),
     // Matches the mail-raw/ lifecycle rule on each environment's receipt bucket: 90 days in prod, 30 in dev and staging.

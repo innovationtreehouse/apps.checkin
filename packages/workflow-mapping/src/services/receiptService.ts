@@ -1,4 +1,5 @@
 import { httpError } from "@checkin/component-kit";
+import { apply as applyMove } from "@checkin/lifecycle";
 import { DEFAULT_CURRENCY } from "@checkin/receipt-types";
 import { db } from "../db";
 import { receivedReceiptStateEnum, type ReceivedReceiptState } from "../db/schema";
@@ -7,11 +8,7 @@ import { insertAuditEvent, parseAuditDetails } from "../lib/audit";
 import { LEG_LABEL, receiptLegs, type CloseOutBody } from "../lib/legs";
 import { parseStoredReceipt } from "../lib/parse-receipt";
 import { getOrgId, ports, requireActor } from "../runtime";
-import {
-  areAllLinesResolved,
-  assertWorkflowMappingTransition,
-  isWorkflowMappingTransitionLegal,
-} from "../workflows/workflow-mapping.machine";
+import { areAllLinesResolved, canMove, receivedReceiptMachine, type MoveAudit } from "../workflows/received-receipt.machine";
 import { loadReceipt } from "./receiptLookup";
 
 function asState(raw: string): ReceivedReceiptState {
@@ -124,7 +121,7 @@ export const receiptService = {
     const actor = await requireActor();
     const received = await loadReceipt(receiptId);
 
-    if (!isWorkflowMappingTransitionLegal(received.state as ReceivedReceiptState, "PROCEED")) {
+    if (!canMove(received.state, "proceed")) {
       throw httpError(409, `Cannot proceed receipt in state "${received.state}"`);
     }
 
@@ -134,28 +131,15 @@ export const receiptService = {
       throw httpError(400, `${unresolved} line item(s) still unrecognized`);
     }
 
-    const nextState = assertWorkflowMappingTransition(received.state as ReceivedReceiptState, "PROCEED");
-
-    await db.$transaction(async (tx) => {
-      // Compare-and-set: a concurrent proceed (manual or auto) that already moved it wins.
-      const { count } = await tx.receivedReceipt.updateMany({
-        where: { id: receiptId, state: received.state },
-        data: { state: nextState, matchingPendingSince: null },
-      });
-      if (count !== 1) throw httpError(409, "Receipt was already proceeded");
-
-      await insertAuditEvent(tx, {
-        orgId: received.orgId,
-        actorUserId: actor.id,
-        actorUsername: actor.name,
-        eventType: "receipt_proceeded",
-        receivedReceiptId: receiptId,
-        fromState: received.state,
-        toState: nextState,
-      });
+    // Compare-and-set: a concurrent proceed (manual or auto) that already moved it wins.
+    const moved = await applyMove(db, receivedReceiptMachine, { id: receiptId, orgId: received.orgId }, "proceed", {
+      actor: { actorUserId: actor.id, actorUsername: actor.name },
+      with: { matchingPendingSince: null },
+      record: (): MoveAudit => ({ orgId: received.orgId, eventType: "receipt_proceeded" }),
     });
+    if (!moved.applied || !moved.moved) throw httpError(409, "Receipt was already proceeded");
 
-    return { state: nextState };
+    return { state: moved.to };
   },
 
   /** Push an `applying` receipt and settle it. */
@@ -163,7 +147,7 @@ export const receiptService = {
     const actor = await requireActor();
     const received = await loadReceipt(receiptId);
 
-    if (!isWorkflowMappingTransitionLegal(received.state as ReceivedReceiptState, "PUSH_SUCCEEDED")) {
+    if (!canMove(received.state, "pushSucceeded")) {
       throw httpError(409, `Cannot apply receipt in state "${received.state}"`);
     }
     const parsed = parseStoredReceipt(received.receiptJson);
@@ -174,35 +158,39 @@ export const receiptService = {
     return result;
   },
 
+  /** Sends a failed receipt back to apply, or restarts one left `applying`, which stays where it is. */
   async retryApply(receiptId: number): Promise<{ state: ReceivedReceiptState }> {
     const actor = await requireActor();
     const received = await loadReceipt(receiptId);
+    const restart = received.state === "applying";
 
-    if (!isWorkflowMappingTransitionLegal(received.state as ReceivedReceiptState, "RETRY")) {
+    if (!restart && !canMove(received.state, "retry")) {
       throw httpError(409, `Cannot retry receipt in state "${received.state}"`);
     }
-    const nextState = assertWorkflowMappingTransition(received.state as ReceivedReceiptState, "RETRY");
 
-    await db.$transaction(async (tx) => {
-      // Compare-and-set from apply_failed or a stuck applying; an apply racing an in-flight push gets 409 from its claim, and any re-send is a replay.
-      const { count } = await tx.receivedReceipt.updateMany({
-        where: { id: receiptId, state: received.state, updatedAt: received.updatedAt },
-        data: { state: nextState },
+    // Compare-and-set on the row as loaded; an apply racing an in-flight push gets 409 from its claim, and any re-send is a replay.
+    const asLoaded = { updatedAt: received.updatedAt };
+    const by = { actorUserId: actor.id, actorUsername: actor.name };
+    const row = { orgId: received.orgId, eventType: "receipt_retry_started" } as const;
+    if (restart) {
+      await db.$transaction(async (tx) => {
+        const { count } = await tx.receivedReceipt.updateMany({
+          where: { id: receiptId, state: "applying", ...asLoaded },
+          data: { updatedAt: new Date() },
+        });
+        if (count !== 1) throw httpError(409, "Receipt was already retried");
+        await insertAuditEvent(tx, { ...row, ...by, receivedReceiptId: receiptId, fromState: "applying", toState: "applying" });
       });
-      if (count !== 1) throw httpError(409, "Receipt was already retried");
+      return { state: "applying" };
+    }
 
-      await insertAuditEvent(tx, {
-        orgId: received.orgId,
-        actorUserId: actor.id,
-        actorUsername: actor.name,
-        eventType: "receipt_retry_started",
-        receivedReceiptId: receiptId,
-        fromState: received.state,
-        toState: nextState,
-      });
+    const moved = await applyMove(db, receivedReceiptMachine, { id: receiptId, orgId: received.orgId }, "retry", {
+      actor: by,
+      where: asLoaded,
+      record: () => row,
     });
-
-    return { state: nextState };
+    if (!moved.applied || !moved.moved) throw httpError(409, "Receipt was already retried");
+    return { state: moved.to };
   },
 
   /**
@@ -213,7 +201,7 @@ export const receiptService = {
     const actor = await requireActor();
     const received = await loadReceipt(receiptId);
 
-    if (!isWorkflowMappingTransitionLegal(received.state as ReceivedReceiptState, "CLOSE_OUT")) {
+    if (!canMove(received.state, "closeOut")) {
       throw httpError(409, `Cannot close out receipt in state "${received.state}"`);
     }
     const parsed = parseStoredReceipt(received.receiptJson);
@@ -227,32 +215,21 @@ export const receiptService = {
     const extra = Object.keys(body.legs).filter((leg) => !unapplied.some((u) => u === leg));
     if (extra.length) throw httpError(400, `Not a part left to settle on this receipt: ${extra.join(", ")}`);
 
-    const nextState = assertWorkflowMappingTransition(received.state as ReceivedReceiptState, "CLOSE_OUT");
     const details = {
       note: body.note,
       legs: Object.fromEntries(legs.map(({ leg, applied }) => [leg, applied ? "applied" : body.legs[leg]])),
     };
 
-    await db.$transaction(async (tx) => {
-      // Compare-and-set: a retry or another close-out that moved it first wins.
-      const { count } = await tx.receivedReceipt.updateMany({
-        where: { id: receiptId, state: received.state, updatedAt: received.updatedAt },
-        data: { state: nextState, validationNotes: null, applyFirstFailedAt: null },
-      });
-      if (count !== 1) throw httpError(409, "Receipt changed since it was loaded");
-      await insertAuditEvent(tx, {
-        orgId: received.orgId,
-        actorUserId: actor.id,
-        actorUsername: actor.name,
-        eventType: "receipt_closed_by_hand",
-        receivedReceiptId: receiptId,
-        fromState: received.state,
-        toState: nextState,
-        details: JSON.stringify(details),
-      });
+    // Compare-and-set: a retry or another close-out that moved it first wins.
+    const moved = await applyMove(db, receivedReceiptMachine, { id: receiptId, orgId: received.orgId }, "closeOut", {
+      actor: { actorUserId: actor.id, actorUsername: actor.name },
+      where: { updatedAt: received.updatedAt },
+      with: { validationNotes: null, applyFirstFailedAt: null },
+      record: (): MoveAudit => ({ orgId: received.orgId, eventType: "receipt_closed_by_hand", details: JSON.stringify(details) }),
     });
+    if (!moved.applied || !moved.moved) throw httpError(409, "Receipt changed since it was loaded");
 
-    return { state: nextState };
+    return { state: moved.to };
   },
 
   async auditLog(opts: { receiptId?: number | null; limit?: number | null; before?: Date | null } = {}) {

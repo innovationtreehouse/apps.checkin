@@ -90,7 +90,7 @@ _Extraction adds (2026-07-22):_
 2. 🟡 Youth enrollment rules (`P16`, #167 closed) — age gate **enforced** ✅ (`checkProgramAge`, min/max as-of start, declared-adult/no-DOB handled); youth-specific slot-reserve/parent-notify/limit ❌ (not built; no INDEX row)
 3. ✅ Check-in / out
 4. ✅ Insert own past visit — `attendance/manual` forces `personId=self` (never from body), backdate allowed by design, audit-logged CREATE
-5. ✅ Edit an inserted visit (`AT3`, #1254; `AT5`, #1256): **user self-edit ✅** (PATCH/DELETE `attendance/manual/[id]`) · **staff edit ✅** board/sysadmin PATCH/DELETE `facility/visits` (⚠️ UI page gates sysadmin-only but API allows board too — role discrepancy) · **lead/ops add-for-others ✅ scoped** (per-session correction via `PATCH events/[id]` `manualEditAttendance`, or live `scan`) — but **no arbitrary-past-time insert for others** exists
+5. ✅ Edit an inserted visit (`AT3`, #1254; `AT5`, #1256): **user self-edit ✅** (PATCH/DELETE `attendance/manual/[id]`) · **staff edit ✅** board/sysadmin PATCH/DELETE `facility/visits`, refused for their own household and for an archived one (⚠️ UI page gates sysadmin-only but API allows board too — role discrepancy) · **lead/ops add-for-others ✅ scoped** (per-session correction via `PATCH events/[id]` `manualEditAttendance`, or live `scan`) — but **no arbitrary-past-time insert for others** exists
 6. ❌ Waiver-gated enrollment where the program requires one — camps (`P28`)
 7. ❌ Age-out → alumni pipeline (`M21`; the compliance page lists a returning mentor who needs a check)
 
@@ -105,7 +105,7 @@ _Extraction adds (2026-07-22):_
 
 ### A8. Tool certifier  [bucket Tools]  — validated V4
 1. ✅ Certifier status (`ToolStatus.level = MAY_CERTIFY_OTHERS`; cert reads public-by-design)
-2. ✅ Grant/change tool level — a level below certifier is set only by a certifier on that tool, whatever other roles the caller holds; ladder ceiling enforced (a tool-certifier may NOT mint `MAY_CERTIFY_OTHERS`; only board/sysadmin can; only the Board changes a certifier's level); audit row on every upsert
+2. ✅ Grant/change tool level — a level below certifier is set only by a certifier on that tool, whatever other roles the caller holds; ladder ceiling enforced (a tool-certifier may NOT mint `MAY_CERTIFY_OTHERS`; only board/sysadmin can; only the Board changes a certifier's level); audit row on every upsert. Two warnings, neither a refusal: naming a certifier whose background check isn't current (`gatePositionCheck`), and lowering the last certifier who can act on the tool
 3. ✅ Certifier ∈ member-family (`M15`, built) — `POST /api/shop/certifications` refuses unless the **certifier** belongs to an active member family (sysadmin/board exempt), and refuses raising or setting a first level unless the **target** does too; lowering a target's level is allowed whatever their household's standing (`isActiveOrgMember`, `route.ts`). Unit and flow tests cover both refusals and the lowering
 4. ✅ Cert display in shop
 5. 🟡 Oversight: no revoke/expiry review surface — downgrade is just a lower-level POST + audit; certs never expire (**deliberate** — Q72)
@@ -114,7 +114,7 @@ _Extraction adds (2026-07-22):_
 ### A9. Board / admin (oversight)  [bucket M/RB/PL]  — validated V7
 1. ✅ Review applications + reset — board/sysadmin queue (PII field-stripped per role); `review-override` → `boardResetReview()`
 2. ✅ Manage roles (`RB17`, #161/#1150) — `GET/PATCH /api/roles` dual-writes PersonRole + legacy mirror. Not a security hole (PersonRole un-bound, no row-leak)
-3. ✅ Board settings (fees/BG months/membership) — gated at layer + stricter per-page. ⚠️ feeds `RB7`: `/api/admin/localization` is sysadmin-ONLY while `/api/admin/broken-households` is sysadmin|board — same prefix, two "admin" defs
+3. ✅ Board settings (fees/BG months/membership) — gated at layer + stricter per-page. ⚠️ feeds `RB7`: `/api/admin/localization` is sysadmin-ONLY while other `/api/admin/*` routes are sysadmin|board — same prefix, two "admin" defs
 4. ✅ Admin edit household (remediation) — `PATCH households/[id]`, audit row per change
 5. ✅ Board contact directory — keyholders get `keyholders:pii` (name/email/phone), deliberate owner-confirmed grant; dob/googleId never enter
 6. ✅ "Who hasn't paid" — the Board revokes a household for "payment lapsed" at `membership-ops/households`; `M1` (DECISION: lapse is the Board's revoke)
@@ -171,11 +171,11 @@ _**But payment-reconciliation is NOT a gap** — V5 found checkin already ships 
 _Exists as membership/program **payment** reconciliation, not generic income/GL._
 1. ✅ Shopify **order** import ✅ (`shopifyRead/client.ts` read-mirror + `finance-ops/s-read/sync` + cron `reconcile-shopify`); **payout import ✅** (#1283) — `packages/income/src/lib/outbox.ts:353`; `/income/payouts`
 2. ✅ Order matching + **unmatched queue** — `finance/reconcile.ts:530 runReconcile()` (forward+reversal, cursor-driven, idempotent) → `UNMATCHED_ORDER`/`NO_ITEM`/`AMOUNT_MISMATCH` PaymentException; completeness audit `matchAudit.ts` (MATCHED / TRACKED_EXCEPTION / UNCLAIMED_PAID / ACTIVE_WITHOUT_PAYMENT)
-3. ✅ Conflict-resolution **screen exists** (`finance-ops/payments` — OPEN/ACKNOWLEDGED/RESOLVED); **QuickBooks reconciliation ✅** (#1283) — payouts matched to QuickBooks deposits, `packages/income/src/services/reconciliationService.ts:57`; `/income/reconciliation`
+3. ✅ Conflict-resolution **screen exists** (`finance-ops/payments` — OPEN/ACKNOWLEDGED (claimed)/RESOLVED); **QuickBooks reconciliation ✅** (#1283) — payouts matched to QuickBooks deposits, `packages/income/src/services/reconciliationService.ts:57`; `/income/reconciliation`
 
 ### A16. Program-hours finance + orchestration glue  [`GC-PROGRAM-FINANCE` + workflow-mapping-app]
 1. ❌ Volunteer/program hours → QB expense allocation (allocation only, not payroll). Concretized (`FE7`): base per-hour shop fee (+surplus for shop-users) → each program's P&L as **monthly QB inter-class journals**; checkin has the hours, needs rates + rules
-2. ✅ Orchestrator (receipt mapping, `/inventory/receiving`): received-receipt queue + line-status tracking; line→GTIN associate (optimistic), propose-reference, mark-non-inventory; apply/retry-apply/proceed — ported as the workflow-mapping library, which checkin calls in-process; only the transport changed. Correcting an already-applied receipt is a hand fix outside receiving (stock on the org inventory page, money by finance), not a receiving step.
+2. ✅ Orchestrator (receipt mapping, `/inventory/receiving`): received-receipt queue + line-status tracking; line→GTIN associate (optimistic), propose-reference, mark-non-inventory, list a vendor as non-inventory (its receipts arrive with every line non-inventory and skip the queue); apply/retry-apply/proceed — ported as the workflow-mapping library, which checkin calls in-process; only the transport changed. Correcting an already-applied receipt is a hand fix outside receiving (stock on the org inventory page, money by finance), not a receiving step.
 
 ---
 

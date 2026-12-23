@@ -133,7 +133,7 @@ export interface StoredLine extends MathLine {
 }
 
 export interface ReceiptMath {
-  /** Line totals + shipping + tax − discount, minus the receipt total, in cents. */
+  /** Line totals + shipping + tax + tip + fee − discount, minus the receipt total, in cents. */
   differenceCents: number;
   /** Positions of lines whose total no rounding of quantity × unit price explains. */
   disagreeing: number[];
@@ -141,11 +141,21 @@ export interface ReceiptMath {
   balanced: boolean;
 }
 
+/** A receipt's amounts beside its lines. */
+export interface ReceiptCharges {
+  shippingCents: number;
+  taxCents: number;
+  tipCents: number;
+  /** A card surcharge, convenience or service fee. */
+  feeCents: number;
+  discountCents: number;
+}
+
 /** The check that a receipt's lines add up to its total, shared by the receipt pipeline and expense intake. */
-export function receiptMath(lines: StoredLine[], shippingCents: number, taxCents: number, discountCents: number, receiptTotalCents: number): ReceiptMath {
+export function receiptMath(lines: StoredLine[], charges: ReceiptCharges, receiptTotalCents: number): ReceiptMath {
   const disagreeing = lines.flatMap((l, i) => (lineRoundingAgrees(l.totalPriceCents, l.quantity, l.unitPriceCents) ? [] : [i]));
   const lineSum = lines.reduce((sum, l) => sum + l.totalPriceCents, 0);
-  const differenceCents = lineSum + shippingCents + taxCents - discountCents - receiptTotalCents;
+  const differenceCents = lineSum + charges.shippingCents + charges.taxCents + charges.tipCents + charges.feeCents - charges.discountCents - receiptTotalCents;
   return { differenceCents, disagreeing, balanced: disagreeing.length === 0 && differenceCents === 0 };
 }
 
@@ -165,6 +175,3 @@ export function formatCents(cents: number | null | undefined, currency = "USD"):
     // Adding 0 turns -0 into 0, which Intl would print as "-$0.00".
   }).format(cents / 100 + 0);
 }
-
-/** @deprecated Use `formatCents`. Retained as an identical alias for existing call sites. */
-export const formatUSD = formatCents;

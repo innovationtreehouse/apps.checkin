@@ -7,10 +7,10 @@ import { findHouseholdsMissingValidContact } from "@/lib/emergencyContacts/servi
 export const dynamic = "force-dynamic";
 
 /**
- * Active / in-intake households with no valid emergency contact, hydrated with
- * their leads so the Membership Audit view can show who to chase. The "missing
- * contact" predicate is owned by the emergency-contacts service — this route
- * only hydrates the ids it returns.
+ * Households with no valid emergency contact, hydrated with their leads and why
+ * each contact on file isn't valid, so the Membership Audit view can show who to
+ * chase and what for. The "missing contact" predicate is owned by the
+ * emergency-contacts service — this route only hydrates the ids it returns.
  */
 export const GET = handler("GET /api/membership-audit/households-missing-contact", async () => {
     try {
@@ -34,9 +34,17 @@ async function missingContactHouseholds() {
                 where: leadMembersWhere(),
                 select: { id: true, name: true, phone: true, email: true },
             },
+            emergencyContacts: {
+                select: { id: true, name: true, phone: true, conflictParticipantId: true },
+                orderBy: [{ priority: "asc" }, { id: "asc" }],
+            },
         },
         orderBy: { name: "asc" },
     });
+
+    const matchedIds = households.flatMap((h) => h.emergencyContacts.flatMap((c) => c.conflictParticipantId ?? []));
+    const matched = await prisma.person.findMany({ where: { id: { in: matchedIds } }, select: { id: true, name: true } });
+    const nameById = new Map(matched.map((p) => [p.id, p.name]));
 
     return households.map((h) => ({
         id: h.id,
@@ -46,6 +54,14 @@ async function missingContactHouseholds() {
             name: p.name,
             phone: p.phone,
             email: p.email,
+        })),
+        contacts: h.emergencyContacts.map((c) => ({
+            id: c.id,
+            name: c.name,
+            isPhoneMissing: c.phone === "",
+            memberName: c.conflictParticipantId === null
+                ? null
+                : nameById.get(c.conflictParticipantId) || c.name || `Person #${c.conflictParticipantId}`,
         })),
     }));
 }

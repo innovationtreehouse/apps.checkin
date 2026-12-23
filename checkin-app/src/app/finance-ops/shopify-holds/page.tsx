@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Alert, Button, Group, Modal, Stack, Text } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { errorMessage, HttpError, LoadError, showError, showSuccess } from '@checkin/component-ui';
+import { errorMessage, HttpError, showError, showSuccess } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { DataTable, type DataTableColumn } from '@/components/admin/DataTable';
 import { useRequireRole } from '@/hooks/useRequireRole';
@@ -14,7 +14,7 @@ import { sharesHousehold } from '@/lib/conflictOfInterest';
 import { PageLoader } from "@/components/ui/PageLoader";
 
 // The Shopify reconciliation queue: PENDING_HOLD_FAILED rows only (the apply-time
-// Shopify -1 failed, so isPaymentPlanRequested=true but no seat was ever removed —
+// Shopify -1 failed, so the request is open but no seat was ever removed —
 // inventoryHeldAt is null). Disjoint from the scholarship queue by construction
 // (same endpoint, ?queue=holds). The safe resolution is "Confirm manual hold":
 // the board member removes the seat in Shopify BY HAND, then confirms here, which
@@ -155,10 +155,11 @@ export default function ShopifyHoldsPage() {
         <Text size="sm" c="dimmed">Finance decides whether to approve or deny a request.</Text>
       )}
 
-      {loadError ? <LoadError what="the reconciliation queue" message={loadError} onRetry={reload} /> : !data ? <PageLoader /> : (
+      {!data && !loadError ? <PageLoader /> : (
         <DataTable
           columns={columns}
-          rows={data.ProgramParticipant ?? []}
+          rows={data?.ProgramParticipant ?? []}
+          error={loadError ? { what: 'the reconciliation queue', message: loadError, onRetry: reload } : null}
           getRowKey={(r) => `${r.programId}-${r.personId}`}
           emptyMessage="No failed seat holds to reconcile."
         />

@@ -12,6 +12,8 @@ import prisma from "@/lib/prisma";
 import { PATCH as householdPATCH } from "@/app/api/household/route";
 import { PATCH as memberPATCH } from "@/app/api/household/member/route";
 import { ArchivedHouseholdError, lockLiveHouseholds } from "@/lib/household/archiveGuard";
+import { logBackendError } from "@/lib/logger";
+import { PHONE_ERROR } from "@/lib/phone";
 
 // The archived-household guard has its own tests; here every household is live.
 jest.mock("@/lib/household/archiveGuard", () => ({
@@ -22,7 +24,7 @@ jest.mock("@/lib/household/archiveGuard", () => ({
 
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
-jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() } }));
+jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() }, logBackendError: jest.fn() }));
 jest.mock("@/lib/person/mailAliases", () => ({ removeAliasesForSignInEmail: jest.fn() }));
 jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
 jest.mock("@/lib/emergencyContacts/service", () => ({ reconcileAndWarn: jest.fn().mockResolvedValue(null) }));
@@ -131,6 +133,34 @@ describe("PATCH /api/household — an invalid email", () => {
         expect(res.status).toBe(400);
         expect((await res.json()).error).toBe("Invalid email format");
         expect(tx.person.create).not.toHaveBeenCalled();
+    });
+});
+
+describe("PATCH /api/household — an unexpected failure", () => {
+    it("is logged and answered without its details, not blamed on the email", async () => {
+        const quiet = jest.spyOn(console, "error").mockImplementation(() => {});
+        const failure = new Error("database went away");
+        tx.person.create.mockRejectedValueOnce(failure);
+
+        const res = await call(householdPATCH, "/api/household", { memberName: "New Person", memberOver25: true, memberEmail: "new@example.com" });
+
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: "Internal Server Error" });
+        expect(logBackendError).toHaveBeenCalledWith(failure, "PATCH /api/household");
+        quiet.mockRestore();
+    });
+});
+
+describe("PATCH /api/household/member — an invalid field", () => {
+    it.each([
+        ["phone number", { phone: "555-0123" }, PHONE_ERROR],
+        ["nickname", { nickname: 42 }, "Invalid nickname"],
+    ])("refuses the whole edit for an invalid %s and saves nothing", async (_label, field, message) => {
+        findPerson.mockResolvedValue({ id: KID, householdId: 10, email: "kid@example.com", household: { orgMembership: null }, _count: { accounts: 0 }, ...NOT_TRUSTED });
+        const res = await call(memberPATCH, "/api/household/member", { personId: KID, name: "Renamed", ...field });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe(message);
+        expect(tx.person.update).not.toHaveBeenCalled();
     });
 });
 

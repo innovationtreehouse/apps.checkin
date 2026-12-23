@@ -46,7 +46,7 @@ describe('Enroll into a priced-but-unsellable program is rejected', () => {
         });
         userId = user.id;
         const admin = await fixtureClient.person.create({
-            data: { email: `admin-${TAG}@example.com`, name: 'Board Admin', isDeclaredAdult: true, isBoardMember: true, household: { create: { name: `Admin HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } } },
+            data: { email: `admin-${TAG}@example.com`, name: 'Board Admin', isDeclaredAdult: true, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `Admin HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } } },
         });
         adminId = admin.id;
         const broken = await prisma.program.create({

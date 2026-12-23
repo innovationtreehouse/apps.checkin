@@ -35,6 +35,12 @@ the endpoint behind it answers anyone who asks.
 A domain choice is invisible in review. A plausible-looking name is registrable
 by anyone, and the mistake is only visible to whoever owns it.
 
+- **No environment target value is committed** — no real address, org or store
+  domain, realm or client id, in code, seeds, migrations, tests or workflows.
+  It comes from a setting; tests and seeds use `example.com`/`example.org`. A
+  committed value changes only with a code change and leaks the org's real
+  accounts. `scripts/check-env-literals.mjs` enforces it.
+
 ---
 
 ## An invariant everyone must remember is not an invariant
@@ -165,6 +171,10 @@ are already gone.
   program's start and end, a membership's start, a background-check day, the
   membership-year boundary. Days are stored as a database `date`, so the
   classification survives a writer who has never read this file.
+
+- **The name says which, too.** The `At` suffix is for a moment (`arrivedAt`); a
+  day never takes it (`startDate`, `dateOfBirth`). `Program.startAt`, `endAt` and
+  `offSaleAt` are days that break this; don't copy them.
 
 - **A day is read, rendered and aged without a zone.** Putting a wall-clock zone
   on one yields the day before for every reader west of it, and an age taken from
@@ -312,7 +322,7 @@ can hold in their head, and the bugs live in the transitions nobody traced.
   A `ServiceError` may also carry a `code`, for a UI that branches on it; the host
   sends it as `{ error, code }`. `ReviewError`, `PaymentError`, `ExternalError`,
   `RenewalError` and `TrustedAdultError` extend `ServiceError` and read their
-  status from `lib/domainErrorResponse.ts`.
+  status from the `*ErrorStatus.ts` file beside their service.
 
 - **A library's runtime fails closed.** Each library
   builds its runtime with the kit's `defineRuntime`. Until the host configures

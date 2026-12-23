@@ -41,6 +41,7 @@ const reimbursees: ReceiptReimbursees = {
     return name ? { id, name, isAdult: true } : null;
   },
   withoutAccount: async (ids) => ids.filter((id) => id === NO_ACCOUNT.id),
+  named: async () => [],
   addNonMemberAdult: async (name) => ({ id: 301, name, isAdult: true }),
 };
 
@@ -215,6 +216,17 @@ describeDb("the person reimbursed confirms, not the uploader", () => {
     expect(await receiptService.listConfirmations()).toEqual([]);
     await expect(receiptService.confirmAsReimbursee(id)).rejects.toMatchObject({ status: 403 });
     expect(await stateOf(id)).toBe("submitter_review");
+  });
+
+  it("an uploader reimbursing themself who can no longer submit receipts sees, counts and confirms it as the person reimbursed", async () => {
+    const id = await uploadFor(ALICE.id);
+    expect(await receiptService.listConfirmations()).toEqual([]);
+    actAs({ ...ALICE, cannotSubmit: true });
+    expect(await receiptService.listConfirmations()).toEqual([expect.objectContaining({ id, reimburseePersonId: ALICE.id, onBehalf: false })]);
+    expect(await receiptService.countToConfirm(ALICE.id, false, true)).toBe(1);
+    await receiptService.confirmAsReimbursee(id);
+    expect(ports.calls.pushes[0].submitterConfirmation).toMatchObject({ confirmedByPersonId: ALICE.id, onBehalfByPersonId: undefined });
+    expect(await receiptService.countToConfirm(ALICE.id, false, true)).toBe(0);
   });
 
   it("an uploader reimbursing themself confirms in their own review, as before", async () => {

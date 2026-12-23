@@ -17,6 +17,7 @@ stateDiagram-v2
     NONE --> ACTIVE: converge
     NONE --> DENIED: deny
     REVOKED --> ACTIVE: converge
+    REVOKED --> ACTIVE: reactivate
     REVOKED --> DENIED: deny
     [*] --> NONE: create
     ACTIVE --> [*]
@@ -29,13 +30,13 @@ stateDiagram-v2
 
 A blank (`—`) cell is a **deliberate** absent edge — a decision to ratify, not an oversight.
 
-| state ╲ event | converge | create | deny | restore | revoke |
-| --- | --- | --- | --- | --- | --- |
-| ∅ | — | NONE | — | — | — |
-| NONE | ACTIVE | — | DENIED | — | — |
-| ACTIVE | — | — | DENIED | — | REVOKED |
-| REVOKED | ACTIVE | — | DENIED | — | — |
-| DENIED | — | — | — | NONE | — |
+| state ╲ event | converge | create | deny | reactivate | restore | revoke |
+| --- | --- | --- | --- | --- | --- | --- |
+| ∅ | — | NONE | — | — | — | — |
+| NONE | ACTIVE | — | DENIED | — | — | — |
+| ACTIVE | — | — | DENIED | — | — | REVOKED |
+| REVOKED | ACTIVE | — | DENIED | ACTIVE | — | — |
+| DENIED | — | — | — | — | NONE | — |
 
 ## Reachability
 

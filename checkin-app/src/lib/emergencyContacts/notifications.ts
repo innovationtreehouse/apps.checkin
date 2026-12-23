@@ -2,7 +2,7 @@ import { countHouseholdsMissingValidContact } from "./service";
 
 export interface EmergencyContactNotifications {
     /**
-     * Member / in-intake households with no valid emergency contact — the
+     * Households that need a valid emergency contact and have none — the
      * "a member was added over the contact and nobody added a replacement" alarm.
      */
     householdsMissingValidContact: number;

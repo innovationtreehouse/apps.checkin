@@ -1,5 +1,6 @@
 import { apply } from "@checkin/lifecycle";
 import type { Client, Db } from "../db";
+import type { ExpenseState } from "../db/schema";
 import { expenseMachine, type ExpenseMove } from "../workflows/expense.machine";
 import { ServiceError } from "@checkin/component-kit";
 import { oweOutcomeNotice, owesOutcome, sendOutcomeNotices } from "./outcome-notices";
@@ -35,12 +36,14 @@ export interface TransitionOptions {
   expenseId: string;
   orgId: string;
   /** The state the expense was read in; the move is refused unless it leaves from it, and lost if the expense moved since. */
-  currentState: string;
+  currentState: ExpenseState;
   event: ExpenseMove;
   actor: Actor;
   action: string;
   auditLineItemId?: number | null;
   auditNotes?: string | null;
+  /** Finance settled the expense as not to be booked, so its completion owes no email. */
+  notToBook?: boolean;
 }
 
 export interface AdvanceWorkflowOptions extends TransitionOptions {
@@ -54,14 +57,14 @@ export interface AdvanceWorkflowOptions extends TransitionOptions {
  * outcome email records it in the same transaction; the caller sends it after commit.
  */
 export async function advanceWorkflowInTx(tx: Db, opts: TransitionOptions): Promise<string> {
-  const { expenseId, orgId, currentState, event, actor, action, auditLineItemId = null, auditNotes = null } = opts;
+  const { expenseId, orgId, currentState, event, actor, action, auditLineItemId = null, auditNotes = null, notToBook = false } = opts;
   const spec = expenseMachine.events[event];
   if (!spec.from.some((state) => state === currentState)) throw new ExpenseMoveRefusedError(currentState, event);
 
   const record = { action, valueBefore: currentState, valueAfter: spec.to, lineItemId: auditLineItemId, notes: auditNotes };
-  const moved = await apply(tx, expenseMachine, { id: expenseId, orgId }, event, { actor, where: { state: currentState }, record: () => record });
+  const moved = await apply(tx, expenseMachine, { id: expenseId, orgId }, event, { actor, where: { stage: currentState }, record: () => record });
   if (!moved.applied || !moved.moved) throw new StaleStateError(expenseId, currentState);
-  await oweOutcomeNotice(tx, expenseId, spec.to);
+  await oweOutcomeNotice(tx, expenseId, spec.to, notToBook);
   return spec.to;
 }
 

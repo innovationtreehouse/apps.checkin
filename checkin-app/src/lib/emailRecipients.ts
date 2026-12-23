@@ -5,7 +5,7 @@ import { runPaced } from "@/lib/email";
 import { sendTemplated } from "@/lib/email-templates/send";
 import type { TemplateCtx, TemplateKey } from "@/lib/email-templates/registry";
 import { logBackendError, logger } from "@/lib/logger";
-import { normalizeEmail } from "@/lib/prismaEmailNormalize";
+import { normalizeEmail, sameAddress } from "@/lib/prismaEmailNormalize";
 
 /**
  * Email fan-out helpers. Kept dependency-light (prisma + email + templates + logger only) so
@@ -115,7 +115,7 @@ export async function markListBounced(address: string, now = new Date()): Promis
     const target = normalizeEmail(address);
     if (!target) return;
     for (const { field, bounced } of Object.values(LIST_FIELDS)) {
-        await prisma.boardSettings.updateMany({ where: { id: 1, [field]: { equals: target, mode: "insensitive" } }, data: { [bounced]: now } });
+        await prisma.boardSettings.updateMany({ where: { id: 1, [field]: sameAddress(target) }, data: { [bounced]: now } });
     }
 }
 

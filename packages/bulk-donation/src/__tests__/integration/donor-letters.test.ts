@@ -11,7 +11,9 @@ import { configureBulkDonation } from "../../runtime";
 import { ingestInKind, recordInKindDonor, recordInKindWithoutReceipt } from "../../inKind";
 import { inKindAcceptService, type InKindDecisionInput } from "../../services/inKindAcceptService";
 import type { DonorLetter, DonorLetterMail, InKindDirectory, InKindDonor } from "../../contract";
-import { TEST_ORG_ID } from "../helpers/factories";
+import { parseBenevityCsv } from "../../lib/csv-parser";
+import { uploadedFileService } from "../../services/uploadedFileService";
+import { makeAccountMapRule, TEST_ORG_ID } from "../helpers/factories";
 import { letterKey, setDonorEmail, sweepDonorLetters } from "../../lib/donor-letters";
 import { retryStuckItem, stuckItems } from "../../stuckItems";
 
@@ -70,6 +72,7 @@ function receipt(): CompletedReceipt {
     currency: "USD",
     taxCents: 0,
     shippingCents: 0,
+    tipCents: 0, feeCents: 0,
     discountCents: 0,
     receiptTotalCents: 2500,
     receiptDate: "2026-09-01",
@@ -175,6 +178,31 @@ describeDb("owing the letter", () => {
     await receiptGift({ ...DONOR, email: null, noEmail: true });
     await recordInKindDonor(orgId, R1, DONOR, 1);
     expect(await db.inKindDonation.findUniqueOrThrow({ where: { orgId_receiptId: { orgId, receiptId: R1 } } })).toMatchObject({ donorEmail: null, donorNoEmail: true });
+  });
+});
+
+describeDb("a gift of money through the giving platform's file", () => {
+  beforeEach(async () => {
+    await db.disbursementEvent.deleteMany({});
+    await db.disbursementHold.deleteMany({});
+    await db.disbursementSnapshot.deleteMany({});
+    await db.transaction.deleteMany({});
+    await db.uploadedFile.deleteMany({});
+    await db.accountMap.deleteMany({});
+  });
+
+  it("owes and sends no letter once its disbursement finishes", async () => {
+    await makeAccountMapRule(orgId);
+    const csv = Buffer.from(
+      "Disbursement ID,Disbursement Date,Company Name,Transaction ID,Donation Amount,Match Amount,Cause Support Fee,Donation Method,Donation Type,Donor First Name,Donor Last Name,Donor Comment,Merchant Fee,Check Fee\n" +
+        "D-1,2026-09-01,Acme Corp,T-1,100.00,50.00,0,check,standard,Jane,Doe,,0,0",
+    );
+    await uploadedFileService.processUpload(orgId, FINANCE, "finn", "gifts.csv", csv, parseBenevityCsv(csv), "corr-letters");
+    expect(await db.disbursementEvent.count({ where: { orgId, disbursementId: "D-1" } })).toBe(1);
+
+    expect(await sweepDonorLetters()).toEqual({ handedOver: 0, held: 0, failed: 0 });
+    expect(await letters()).toEqual([]);
+    expect(posts).toEqual([]);
   });
 });
 

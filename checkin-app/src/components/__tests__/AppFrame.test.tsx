@@ -141,6 +141,16 @@ describe("AppFrame", () => {
     expect(programsLink).not.toHaveAttribute("data-active");
   });
 
+  it("names the mobile menu button and reports whether it is open", () => {
+    setSession({ id: 1 });
+    renderFrame();
+
+    const menu = screen.getByRole("button", { name: "Toggle navigation" });
+    expect(menu).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(menu);
+    expect(menu).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("renders full-screen with no chrome in kiosk mode", () => {
     setSession({ id: 1 });
     setSearchParams("mode=kiosk");

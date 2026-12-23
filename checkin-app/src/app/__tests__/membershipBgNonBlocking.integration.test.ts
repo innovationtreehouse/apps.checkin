@@ -11,6 +11,8 @@
  * requirement; a reject after payment blocks (and would need a manual refund).
  */
 
+import { DELETE as DELETE_DESIGNATION } from '@/app/api/settings/membership/volunteer-designations/route';
+import { getServerSession } from 'next-auth/next';
 import { markContractSigned } from '@/lib/membership/external';
 import { markCheckStarted } from '@/lib/membership/checkStarted';
 import { markLeadCheckStarted } from '@/test-helpers/checkStarted';
@@ -32,6 +34,7 @@ import { testMembershipYear } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
 
+jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({
     sendEmail: jest.fn().mockResolvedValue(true),
     runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())),
@@ -59,6 +62,7 @@ async function makeReviewer(label: string): Promise<number> {
             name: label,
             isBackgroundCheckReviewer: true,
             roles: roleRows({ isBackgroundCheckReviewer: true }),
+            isHouseholdLead: true,
             household: { create: { name: `${label} HH ${TAG}` } },
         },
     });
@@ -68,7 +72,7 @@ async function makeReviewer(label: string): Promise<number> {
 /** A board member (notifyBoardPaidReject's recipient) in their own household. */
 async function makeBoardMember(): Promise<number> {
     const r = await fixtureClient.person.create({
-        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), household: { create: { name: `Board HH ${TAG}` } } },
+        data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, roles: roleRows({ isBoardMember: true }), isHouseholdLead: true, household: { create: { name: `Board HH ${TAG}` } } },
     });
     return r.id;
 }
@@ -77,9 +81,8 @@ async function makeBoardMember(): Promise<number> {
 async function makeFreshRenewal() {
     const hh = await prisma.household.create({ data: { name: `Renewal ${TAG} ${Math.random()}` } });
     const lead = await fixtureClient.person.create({
-        data: { email: `rlead-${Math.random()}-${TAG}@example.com`, name: 'R Lead', householdId: hh.id, lastBackgroundCheck: new Date() },
+        data: { email: `rlead-${Math.random()}-${TAG}@example.com`, name: 'R Lead', isHouseholdLead: true, householdId: hh.id, lastBackgroundCheck: new Date() },
     });
-    await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'ACTIVE' } });
     const proc = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'RENEWAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('RENEWAL', 'PENDING_RENEWAL') } });
     return { orgMembershipId: m.id, processId: proc.id, leadId: lead.id, leadEmail: lead.email! };
@@ -89,9 +92,8 @@ async function makeFreshRenewal() {
 async function makeApplicant(status: 'PENDING_EXTERNAL_ACTION', extra: { lastBackgroundCheck?: Date } = {}) {
     const hh = await prisma.household.create({ data: { name: `Applicant ${TAG} ${Math.random()}` } });
     const lead = await fixtureClient.person.create({
-        data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, householdId: hh.id, lastBackgroundCheck: extra.lastBackgroundCheck ?? null },
+        data: { email: `lead-${Math.random()}-${TAG}@example.com`, name: 'Lead Parent', isDeclaredAdult: true, isHouseholdLead: true, householdId: hh.id, lastBackgroundCheck: extra.lastBackgroundCheck ?? null },
     });
-    await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
     const m = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'NONE' } });
     const proc = await fixtureClient.orgMembershipProcess.create({ data: { orgMembershipId: m.id, kind: 'INITIAL', membershipYear: FIXTURE_YEAR, ...applicationTracks('INITIAL', status) } });
     return { householdId: hh.id, orgMembershipId: m.id, processId: proc.id, leadId: lead.id };
@@ -383,6 +385,50 @@ describe('background check is non-blocking', () => {
         expect(await isVolunteerOf(orgMembershipId)).toBe(false);
     });
 
+    describe('the Board removes a designated address', () => {
+        /** An applicant with a sign-in-verified lead; `designate` lists the lead's address. */
+        async function designatableApplicant() {
+            const applicant = await makeApplicant('PENDING_EXTERNAL_ACTION');
+            const lead = await prisma.person.findUniqueOrThrow({ where: { id: applicant.leadId } });
+            await linkSignIn(applicant.leadId);
+            const designate = () => prisma.volunteerDesignation.create({ data: { email: lead.email! } });
+            return { ...applicant, designate };
+        }
+
+        async function boardRemoves(designationId: number) {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: board, isBoardMember: true } });
+            const res = await DELETE_DESIGNATION(new Request(`http://localhost:4000/api/settings/membership/volunteer-designations?id=${designationId}`, { method: 'DELETE' }) as unknown as import('next/server').NextRequest);
+            expect(res.status).toBe(200);
+        }
+
+        it('a household that reaches payment afterwards is not marked Volunteer Family', async () => {
+            const { processId, orgMembershipId, designate } = await designatableApplicant();
+            await boardRemoves((await designate()).id);
+
+            await markContractSigned(processId);
+            await markLeadCheckStarted(processId);
+
+            expect(await statusOf(processId)).toBe('PENDING_PAYMENT');
+            expect(await isVolunteerOf(orgMembershipId)).toBe(false);
+        });
+
+        it('a household already marked stays marked', async () => {
+            const { processId, orgMembershipId, householdId, designate } = await designatableApplicant();
+            await designate();
+            await markContractSigned(processId);
+            await markLeadCheckStarted(processId);
+            expect(await isVolunteerOf(orgMembershipId)).toBe(true);
+
+            // Marking used the designation up, so the address is listed again for the Board to remove.
+            await boardRemoves((await designate()).id);
+            expect(await isVolunteerOf(orgMembershipId)).toBe(true);
+
+            // The pass every later move to payment runs.
+            await prisma.$transaction((tx) => applyVolunteerFamilyStatus(tx, orgMembershipId, householdId, systemActor('system:membership-external-advance')));
+            expect(await isVolunteerOf(orgMembershipId)).toBe(true);
+        });
+    });
+
     it('the advance opens payment while the review runs in parallel', async () => {
         const { processId } = await makeApplicant('PENDING_EXTERNAL_ACTION');
 
@@ -482,7 +528,7 @@ describe('background check is non-blocking', () => {
         await markLeadCheckStarted(processId);
         const moved = await makeReviewer('RevMoved');
         await attest(moved, await reviewOf(processId), { result: 'APPROVE', subjectPersonIds: [leadId] });
-        await fixtureClient.person.update({ where: { id: moved }, data: { householdId } });
+        await fixtureClient.person.update({ where: { id: moved }, data: { householdId, isHouseholdLead: false } });
 
         await expect(attest(revB, await reviewOf(processId), { result: 'APPROVE', subjectPersonIds: [leadId] })).rejects.toMatchObject({ code: 'same_household_reviewer' });
         const proc = await prisma.orgMembershipProcess.findUnique({ where: { id: processId } });
@@ -673,6 +719,9 @@ describe('background check is non-blocking', () => {
         expect(await statusOf(processId)).toBe('PENDING_PAYMENT');
         await activate(processId, { via: 'payment', shopifyOrderId: 'renew-pay' });
         expect(await statusOf(processId)).toBe('ACTIVE');
+        const paid = await prisma.orgMembershipProcess.findUnique({ where: { id: processId }, select: { appliesToYear: true, membershipYear: true } });
+        expect(paid?.appliesToYear).toBe(paid?.membershipYear);
+        expect(paid?.appliesToYear).not.toBeNull();
         expect(await membershipStatusOf(orgMembershipId)).toBe('ACTIVE');
     });
 

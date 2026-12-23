@@ -55,7 +55,8 @@ export function queueBadge(queue: string, counts: QueueCounts | null, isFinance:
 
 /**
  * A queue tab's count pill, in the host CountBadge's action and info looks. On a selected (green)
- * tab the action pill turns gray with green text so it stands out from the button.
+ * tab the action pill turns gray with green text so it stands out from the button. The pill never
+ * shrinks, so a narrow tab cuts its label short rather than the count.
  */
 export function QueueCount({ badge, selected = false }: { badge: QueueBadge | null; selected?: boolean }) {
   if (!badge) return null;
@@ -66,7 +67,7 @@ export function QueueCount({ badge, selected = false }: { badge: QueueBadge | nu
         ? { color: "gray.2", c: "treehouseGreen.9" }
         : { color: "treehouseGreen", c: "black" };
   return (
-    <Badge size="sm" variant="filled" {...look} aria-label={`${badge.count} ${badge.intent === "action" ? "to act on" : "in this queue"}`}>
+    <Badge size="sm" variant="filled" {...look} style={{ flexShrink: 0 }} aria-label={`${badge.count} ${badge.intent === "action" ? "to act on" : "in this queue"}`}>
       {badge.count > 99 ? "99+" : badge.count}
     </Badge>
   );

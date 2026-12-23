@@ -6,8 +6,8 @@
  */
 import type { Program } from '@/generated/prisma/client';
 import prisma from '@/lib/prisma';
-import { confirmReservation, declineReservation, movePlace, releaseAtDeadline, reservePlaces, unreservePlace } from '@/lib/programs/reservations';
-import { REMINDERS_FIRST } from '@/lib/programs/reservationRules';
+import { carryOverCandidates, confirmReservation, declineReservation, movePlace, releaseAtDeadline, reservePlaces, unreservePlace } from '@/lib/programs/reservations';
+import { NO_FUTURE_DEADLINE, REMINDERS_FIRST, RESERVATIONS_OFF } from '@/lib/programs/reservationRules';
 import { deleteAndReleaseHold, ProgramCapacityError } from '@/lib/program/capacity';
 import { isMembershipFeeSettledThrough } from '@/lib/orgMembership';
 import { householdMayEnrol } from '@/lib/emergencyContacts/service';
@@ -31,6 +31,17 @@ jest.mock('@/lib/program/capacity', () => {
     const actual = jest.requireActual('@/lib/program/capacity');
     return { ...actual, lockProgramForClaim: jest.fn().mockResolvedValue(undefined), deleteAndReleaseHold: jest.fn().mockResolvedValue({ released: false, shopifyOk: true }) };
 });
+
+jest.mock('@/lib/shopify/stock', () => ({
+    ...jest.requireActual('@/lib/shopify/stock'),
+    changeProgramStockWith: jest.fn(async (_program: unknown, _reason: string, change: (t: unknown) => Promise<{ result: unknown; delta: number }>) => {
+        const { result, delta } = await change(mockTx());
+        mockStockDeltas.push(delta);
+        return { result, landed: true };
+    }),
+}));
+const mockStockDeltas: number[] = [];
+const mockTx = () => tx;
 
 const run = {
     id: 5, name: 'Robotics', phase: 'PLANNING', startAt: new Date('2099-10-01T00:00:00Z'), endAt: new Date('2099-12-01T00:00:00Z'),
@@ -72,6 +83,7 @@ const db = prisma as unknown as {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockStockDeltas.length = 0;
     db.program.findUnique.mockResolvedValue(run);
     db.person.findUnique.mockResolvedValue(KID);
     db.person.findFirst.mockResolvedValue(LEAD);
@@ -81,7 +93,7 @@ beforeEach(() => {
     tx.program.findUniqueOrThrow.mockResolvedValue(run);
     tx.programParticipant.create.mockImplementation(async ({ data }: { data: object }) => data);
     tx.programParticipant.updateMany.mockResolvedValue({ count: 1 });
-    tx.programParticipant.findFirst.mockResolvedValue({ programId: run.id, personId: KID.id, status: 'RESERVED', inventoryHeldAt: null, isPaymentPlanRequested: false, paymentPlanDeniedAt: null });
+    tx.programParticipant.findFirst.mockResolvedValue({ programId: run.id, personId: KID.id, status: 'RESERVED', inventoryHeldAt: null, feeHelpRequest: 'NONE' });
     tx.programParticipant.findUniqueOrThrow.mockResolvedValue({ programId: run.id, personId: KID.id, status: 'ACTIVE' });
 });
 
@@ -101,6 +113,15 @@ describe('confirming', () => {
         await expect(confirmReservation(run.id, KID.id, { id: LEAD.id })).rejects.toMatchObject({ status: 403 });
     });
 
+    it('asks someone of unknown age, for themself or as a lead, for a date of birth', async () => {
+        const unknown = { householdId: 4, dateOfBirth: null, isDeclaredAdult: false };
+        db.person.findUnique.mockResolvedValueOnce({ id: KID.id, ...unknown });
+        await expect(confirmReservation(run.id, KID.id, { id: KID.id })).rejects.toMatchObject({ status: 403, message: expect.stringContaining('Add your date of birth') });
+        db.person.findFirst.mockResolvedValue(unknown);
+        await expect(confirmReservation(run.id, KID.id, { id: LEAD.id })).rejects.toMatchObject({ status: 403, message: expect.stringContaining('Add your date of birth') });
+        expect(tx.programParticipant.updateMany).not.toHaveBeenCalled();
+    });
+
     it('lets a known-adult lead confirm a free run straight to ACTIVE', async () => {
         await confirmReservation(run.id, KID.id, { id: LEAD.id });
         expect(tx.programParticipant.updateMany.mock.calls[0][0]).toMatchObject({ where: { programId: run.id, personId: KID.id, AND: [{ status: 'RESERVED' }, {}] }, data: { status: 'ACTIVE' } });
@@ -112,6 +133,33 @@ describe('confirming', () => {
         const { data } = tx.programParticipant.updateMany.mock.calls[0][0];
         expect(data.status).toBe('PENDING');
         expect(data.pendingSince).toBeInstanceOf(Date);
+    });
+
+    describe('on a run with a $0 member price beside a full price', () => {
+        const freeToMembers = { ...run, orgMemberPriceCents: 0, nonOrgMemberPriceCents: 6000, shopifyVariantId: '1', claimantShopifyVariantId: '2' };
+        const written = () => tx.programParticipant.updateMany.mock.calls[0][0].data;
+
+        it('seats a covered member at once and takes the seat off sale', async () => {
+            db.program.findUnique.mockResolvedValue(freeToMembers);
+            await confirmReservation(run.id, KID.id, { id: LEAD.id });
+            expect(written()).toMatchObject({ status: 'ACTIVE', pendingSince: null, enrollmentBasis: 'COMP', seatTakenWithoutSaleAt: expect.any(Date) });
+            expect(mockStockDeltas).toEqual([-1]);
+        });
+
+        it('leaves a household whose membership does not cover the year to pay', async () => {
+            db.program.findUnique.mockResolvedValue(freeToMembers);
+            (isMembershipFeeSettledThrough as jest.Mock).mockResolvedValueOnce(false);
+            await confirmReservation(run.id, KID.id, { id: LEAD.id });
+            expect(written()).toMatchObject({ status: 'PENDING' });
+            expect(written()).not.toHaveProperty('enrollmentBasis');
+            expect(mockStockDeltas).toEqual([0]);
+        });
+
+        it('does not read a blank member price as $0', async () => {
+            db.program.findUnique.mockResolvedValue({ ...freeToMembers, orgMemberPriceCents: null });
+            await confirmReservation(run.id, KID.id, { id: LEAD.id });
+            expect(written().status).toBe('PENDING');
+        });
     });
 
     it('runs the emergency-contact check', async () => {
@@ -128,6 +176,12 @@ describe('confirming', () => {
     it('refuses after the deadline', async () => {
         db.program.findUnique.mockResolvedValue({ ...run, confirmationDeadline: new Date(TODAY.getTime() - 86_400_000) });
         await expect(confirmReservation(run.id, KID.id, { id: LEAD.id })).rejects.toMatchObject({ status: 409 });
+    });
+
+    it('refuses a priced run with no payment link, telling the family to ask the leader', async () => {
+        db.program.findUnique.mockResolvedValue({ ...run, orgMemberPriceCents: 5000, nonOrgMemberPriceCents: 6000 });
+        await expect(confirmReservation(run.id, KID.id, { id: LEAD.id })).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no payment link yet.*Ask the program's leader to tell the Board/) });
+        expect(tx.programParticipant.updateMany).not.toHaveBeenCalled();
     });
 
     it('refuses a place that is no longer reserved', async () => {
@@ -166,10 +220,78 @@ describe('reserving', () => {
         await expect(reservePlaces(run.id, [KID.id], LEAD.id)).rejects.toMatchObject({ status: 409 });
     });
 
+    it("reserves on a members-only run someone whose membership does not cover the run's year", async () => {
+        db.program.findUnique.mockResolvedValue({ ...run, orgMemberOnly: true });
+        (isMembershipFeeSettledThrough as jest.Mock).mockResolvedValueOnce(false);
+        expect(await reservePlaces(run.id, [KID.id], LEAD.id)).toMatchObject({ reserved: 1 });
+        expect(tx.programParticipant.create.mock.calls[0][0].data).toMatchObject({ personId: KID.id, status: 'RESERVED' });
+    });
+
+    it.each([
+        ['free', {}],
+        ['priced', { orgMemberPriceCents: 5000, nonOrgMemberPriceCents: 6000, shopifyVariantId: '1' }],
+    ])('writes the same RESERVED place on a %s run', async (_kind, prices) => {
+        db.program.findUnique.mockResolvedValue({ ...run, ...prices });
+        await reservePlaces(run.id, [KID.id], LEAD.id);
+        expect(tx.programParticipant.create.mock.calls[0][0].data).toEqual({
+            programId: run.id, personId: KID.id, status: 'RESERVED', pendingSince: null, reservedById: LEAD.id, reservedAt: expect.any(Date),
+        });
+    });
+
+    it('reserves someone in the household of the leader reserving them', async () => {
+        db.person.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) => ({ [KID.id]: KID, [LEAD.id]: { ...LEAD, householdId: KID.householdId } })[where.id] ?? null);
+        db.person.findMany.mockResolvedValue([{ ...KID, name: 'Kid', household: { archivedAt: null } }]);
+        expect(await reservePlaces(run.id, [KID.id], LEAD.id)).toMatchObject({ reserved: 1 });
+        expect(tx.programParticipant.create.mock.calls[0][0].data).toMatchObject({ personId: KID.id, status: 'RESERVED', reservedById: LEAD.id });
+    });
+
+    it.each([
+        ['the switch is off', { reservationsEnabled: false }, RESERVATIONS_OFF],
+        ['the deadline is today', { confirmationDeadline: TODAY }, NO_FUTURE_DEADLINE],
+    ])('refuses when the locked row says %s, whatever the first read said', async (_change, locked, message) => {
+        tx.program.findUniqueOrThrow.mockResolvedValue({ ...run, ...locked });
+        await expect(reservePlaces(run.id, [KID.id], LEAD.id)).rejects.toMatchObject({ status: 409, message });
+        expect(tx.programParticipant.create).not.toHaveBeenCalled();
+    });
+
     it('names the places left when the run is full', async () => {
         const { lockProgramForClaim } = jest.requireMock('@/lib/program/capacity');
         lockProgramForClaim.mockRejectedValueOnce(new ProgramCapacityError(0));
         await expect(reservePlaces(run.id, [KID.id], LEAD.id)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('Only 0 places are left') });
+    });
+});
+
+describe('carrying over the previous run', () => {
+    it('has nobody to offer on a run that follows no other', async () => {
+        db.program.findUnique.mockResolvedValue({ ...run, previousRunId: null });
+        expect(await carryOverCandidates(run.id)).toEqual([]);
+        expect(db.programParticipant.findMany).not.toHaveBeenCalled();
+    });
+
+    it('gives each person a verdict, with paid and unpaid places ticked and withdrawn ones not', async () => {
+        const PREVIOUS = 4;
+        const roster = [
+            { personId: 21, status: 'ACTIVE', name: 'Paid' },
+            { personId: 22, status: 'PENDING', name: 'Unpaid' },
+            { personId: 23, status: 'WITHDRAWN', name: 'Left' },
+            { personId: 24, status: 'ACTIVE', name: 'Grown' },
+            { personId: 25, status: 'ACTIVE', name: 'Here' },
+        ];
+        db.program.findUnique.mockResolvedValue({ ...run, previousRunId: PREVIOUS });
+        db.programParticipant.findMany.mockImplementation(async ({ where }: { where: { programId: number } }) => where.programId === PREVIOUS
+            ? roster.map(({ personId, status, name }) => ({ personId, status, person: { name } }))
+            : [{ personId: 25, status: 'RESERVED' }]);
+        db.person.findMany.mockResolvedValue(roster.map(({ personId, name }) => ({
+            id: personId, name, dateOfBirth: name === 'Grown' ? new Date('2070-01-01T00:00:00Z') : KID.dateOfBirth, isDeclaredAdult: false, household: { archivedAt: null },
+        })));
+
+        expect(await carryOverCandidates(run.id)).toEqual([
+            { personId: 21, name: 'Paid', previousStatus: 'ACTIVE', ticked: true, verdict: 'eligible' },
+            { personId: 22, name: 'Unpaid', previousStatus: 'PENDING', ticked: true, verdict: 'eligible' },
+            { personId: 23, name: 'Left', previousStatus: 'WITHDRAWN', ticked: false, verdict: 'eligible' },
+            { personId: 24, name: 'Grown', previousStatus: 'ACTIVE', ticked: false, verdict: 'too old' },
+            { personId: 25, name: 'Here', previousStatus: 'ACTIVE', ticked: false, verdict: 'already on run' },
+        ]);
     });
 });
 

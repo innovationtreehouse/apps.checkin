@@ -6,7 +6,7 @@ import { FLAG_TO_KIND, type RoleFlag } from "@/lib/roles";
 
 /**
  * The emails telling a person of a change to what they hold: a role, a program's lead, a core
- * volunteer place. Each is written in the change's transaction under a key naming the change; the
+ * volunteer place, a tool's certifier level. Each is written in the change's transaction under a key naming the change; the
  * caller sends the rows with `deliverOutbox` after commit.
  */
 
@@ -88,4 +88,18 @@ export async function enqueueCoreVolunteerChange(db: DbClient, program: ProgramR
             change: `no longer core volunteer of ${program.name}`,
             idempotencyKey: `core-volunteer-removed:${program.id}:${personId}:${changeId}`,
         });
+}
+
+/**
+ * Writes, through `db`, the email telling a person they are now a certifier on a tool, or are no
+ * longer one. `changeId` is the audit row of the level change.
+ */
+export async function enqueueCertifierChange(db: DbClient, toolName: string, personId: number, isCertifier: boolean, changeId: number): Promise<number> {
+    return enqueueToPerson(db, {
+        personId,
+        key: isCertifier ? "tool.certifierAdded" : "tool.certifierRemoved",
+        ctx: (name) => ({ name, toolName }),
+        change: `${isCertifier ? "made" : "no longer"} certifier on ${toolName}`,
+        idempotencyKey: `certifier-change:${changeId}`,
+    });
 }

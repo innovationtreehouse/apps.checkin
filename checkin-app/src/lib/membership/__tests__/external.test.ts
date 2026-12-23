@@ -12,7 +12,7 @@
  *     reads the household's check started from its people's reviews; a paid row
  *     goes to PENDING_BG_CLEARANCE and is handed to the household settle.
  */
-import { setZohoEnvelope, findProcessByEnvelope, getOrCreateContractSigningUrl, advanceExternalIfComplete, markContractSigned, pickUpMissedSignature, raiseDeniedClosedSignature, resetSigning, ExternalError } from '@/lib/membership/external';
+import { setZohoEnvelope, findProcessByEnvelope, getOrCreateContractSigningUrl, advanceExternalIfComplete, closeEndedPersonAgreement, markContractSigned, pickUpMissedSignature, raiseDeniedClosedSignature, resetSigning, ExternalError } from '@/lib/membership/external';
 import { createHash } from 'node:crypto';
 import { SIGN_FIELDS } from '@/lib/membership/contract/signFields';
 import { agreementBaselineVersion, agreementMinimum, currentAgreementVersion as currentAgreementVersionFn } from '@/lib/membership/agreementVersions';
@@ -762,6 +762,18 @@ describe('getOrCreateContractSigningUrl', () => {
         expect(zohoSign.createRequest).not.toHaveBeenCalled();
     });
 
+    it('own concurrent click already created the request → opens that one, no second Zoho request', async () => {
+        prisma.person.findUnique.mockResolvedValue(leadUser);
+        zohoSign.getAccessToken.mockResolvedValue('token-1');
+        zohoSign.getEmbeddedSignUrl.mockResolvedValue('https://sign.example/embed-first-click');
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 0 });
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ ...pendingProcess, zohoSignerPersonId: 1, zohoEnvelopeId: 'req-first', zohoActionId: 'act-first' });
+
+        await expect(getOrCreateContractSigningUrl(1)).resolves.toBe('https://sign.example/embed-first-click');
+        expect(zohoSign.getEmbeddedSignUrl).toHaveBeenCalledWith(expect.objectContaining({ requestId: 'req-first', actionId: 'act-first' }));
+        expect(zohoSign.createRequest).not.toHaveBeenCalled();
+    });
+
     it('a failed Zoho create releases the claim so the next click can retry', async () => {
         prisma.person.findUnique.mockResolvedValue(leadUser);
         zohoSign.getAccessToken.mockResolvedValue('token-1');
@@ -894,6 +906,21 @@ describe('markContractSigned', () => {
             data: { status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', stageEnteredAt: expect.any(Date), archivedAt: expect.any(Date) },
         });
         expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ affectedEntityId: 57, newData: expect.objectContaining({ status: 'ARCHIVED' }) }) });
+    });
+
+    it("recalls the Zoho request of a re-sign it closed, and not of one signed meanwhile", async () => {
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: 20, kind: 'RENEWAL', status: 'PENDING_EXTERNAL_ACTION', orgMembershipId: 4 });
+        prisma.$queryRaw.mockResolvedValue([{ householdId: 3, status: 'ACTIVE' }]);
+        prisma.orgMembershipProcess.findMany.mockResolvedValueOnce([{ id: 57, zohoEnvelopeId: 'req-57' }, { id: 58, zohoEnvelopeId: 'req-58' }]);
+        prisma.orgMembershipProcess.updateMany
+            .mockResolvedValueOnce({ count: 1 }) // the application's signature
+            .mockResolvedValueOnce({ count: 1 }) // re-sign 57 closed
+            .mockResolvedValueOnce({ count: 0 }); // re-sign 58 already signed
+        zohoSign.getAccessToken.mockResolvedValue('token-1');
+
+        await markContractSigned(20, 9);
+
+        expect(zohoSign.recallRequest.mock.calls).toEqual([['token-1', 'req-57']]);
     });
 
     it("a household application's signature below the minimum leaves the open re-sign", async () => {
@@ -1064,5 +1091,61 @@ describe('pickUpMissedSignature', () => {
         await pickUpMissedSignature(closedWhileSigned);
         expect(zohoSign.getRequestStatus).toHaveBeenCalledWith('token', 'req-7');
         expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+});
+
+describe('closeEndedPersonAgreement', () => {
+    const ended = { id: 55, zohoEnvelopeId: 'req-55', membershipYear: 2025 };
+    const archivedIt = expect.objectContaining({ data: expect.objectContaining({ status: 'ARCHIVED' }) });
+
+    beforeEach(() => {
+        config.zohoMockActive.mockReturnValue(false);
+        zohoSign.getAccessToken.mockResolvedValue('token');
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 1 });
+    });
+
+    it('recalls a live request before closing, so nobody can sign it afterwards', async () => {
+        zohoSign.getRequestStatus.mockResolvedValue('in_progress');
+        await expect(closeEndedPersonAgreement(ended)).resolves.toBe('closed');
+        expect(zohoSign.recallRequest).toHaveBeenCalledWith('token', 'req-55');
+        expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith(archivedIt);
+        expect(zohoSign.recallRequest.mock.invocationCallOrder[0]).toBeLessThan(prisma.orgMembershipProcess.updateMany.mock.invocationCallOrder[0]);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            affectedEntityId: 55,
+            newData: { status: 'ARCHIVED', membershipYear: 2025, reason: 'closed unsigned at the end of 2025-2026' },
+        }) });
+    });
+
+    it('records a signature Zoho already holds instead of closing over it', async () => {
+        zohoSign.getRequestStatus.mockResolvedValue('completed');
+        prisma.orgMembershipProcess.findUnique.mockResolvedValue({ id: 55, kind: 'PERSON_AGREEMENT', status: 'PENDING_EXTERNAL_ACTION' });
+        await expect(closeEndedPersonAgreement(ended)).resolves.toBe('signed');
+        expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledTimes(1);
+        expect(prisma.orgMembershipProcess.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: 'ACTIVE', contractSignedAt: expect.any(Date) }),
+        }));
+        expect(zohoSign.recallRequest).not.toHaveBeenCalled();
+    });
+
+    it('closes without a recall when Zoho already considers the request dead', async () => {
+        zohoSign.getRequestStatus.mockResolvedValue('terminal');
+        await expect(closeEndedPersonAgreement(ended)).resolves.toBe('closed');
+        expect(zohoSign.recallRequest).not.toHaveBeenCalled();
+    });
+
+    it('leaves the agreement open when Zoho cannot answer or the recall fails', async () => {
+        zohoSign.getRequestStatus.mockRejectedValueOnce(new Error('Zoho is down'));
+        await expect(closeEndedPersonAgreement(ended)).rejects.toThrow('Zoho is down');
+        zohoSign.getRequestStatus.mockResolvedValue('in_progress');
+        zohoSign.recallRequest.mockRejectedValue(new Error('recall refused'));
+        await expect(closeEndedPersonAgreement(ended)).rejects.toThrow('recall refused');
+        expect(prisma.orgMembershipProcess.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('writes no audit row when the agreement was signed or changed meanwhile', async () => {
+        zohoSign.getRequestStatus.mockResolvedValue('terminal');
+        prisma.orgMembershipProcess.updateMany.mockResolvedValue({ count: 0 });
+        await expect(closeEndedPersonAgreement(ended)).resolves.toBe('unchanged');
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
     });
 });

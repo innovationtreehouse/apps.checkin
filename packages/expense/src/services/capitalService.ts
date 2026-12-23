@@ -1,4 +1,5 @@
 // Capital review, depreciation cycle and the ITFA capital register (FE4). FINANCE only.
+import { CapitalAssetStatus } from "../generated/prisma/enums";
 import { z } from "zod";
 import type { ExpenseLineItem } from "../generated/prisma/client";
 import { db, type Tx } from "../db";
@@ -37,7 +38,7 @@ export const CapitalSeedSchema = z.array(z.object({
 async function loadExpense(expenseId: string, stateName: "capital_review" | "set_depreciation_cycle") {
   const expense = await expenseRepo.findExpenseById(expenseId, await getOrgId());
   if (!expense) throw new ServiceError(404, "Expense not found");
-  if (expense.state !== stateName) throw new ServiceError(400, `Expense is not in ${stateName} state`);
+  if (expense.stage !== stateName) throw new ServiceError(400, `Expense is not in ${stateName} state`);
   if (reimburseeUnknown(expense)) throw new ServiceError(409, "The reimbursee is unknown; FINANCE sets it before capital review");
   return expense;
 }
@@ -181,7 +182,7 @@ export async function seedCapitalAssets(
           assetNumber,
           ...columns,
           fullyDepreciatedDate: fullyDepreciatedDate(r.acquisitionDate, r.depreciationYears),
-          status: "tracked",
+          status: CapitalAssetStatus.tracked,
           seeded: true,
         },
       });

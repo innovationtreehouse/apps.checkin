@@ -12,6 +12,7 @@
 import type { NextRequest } from 'next/server';
 import { GET } from '../route';
 import type { DiagStep } from '../route';
+import { logger } from '@/lib/logger';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -39,8 +40,11 @@ const req = () => new Request('http://localhost/api/finance-ops/s-read/diagnose'
 const asBoard = () => mockSession.mockResolvedValue({ user: { id: 5, isBoardMember: true } });
 
 async function stepsOf(res: Response): Promise<Map<string, DiagStep>> {
-    const { steps } = await res.json();
-    return new Map((steps as DiagStep[]).map((s) => [s.id, s]));
+    const { steps } = (await res.json()) as { steps: DiagStep[] };
+    const byId = new Map(steps.map((s) => [s.id, s]));
+    // The page keys its list on the id, and a Map would hide a repeat.
+    expect(steps).toHaveLength(byId.size);
+    return byId;
 }
 
 const pgError = (code: string) => Object.assign(new Error(`probe failed (${code})`), { code });
@@ -116,6 +120,18 @@ describe('env step', () => {
     });
 });
 
+describe('env step without a database URL', () => {
+    it('names DATABASE_URL, not SHOPIFY_READ_DB, as the missing setting', async () => {
+        delete process.env.DATABASE_URL;
+        asBoard();
+        const steps = await stepsOf(await GET(req()));
+        expect(steps.get('env')!.ok).toBe(false);
+        expect(steps.get('env')!.detail).toMatch(/DATABASE_URL itself is unset/);
+        expect(steps.get('mirror-read')!.ok).toBeNull();
+        expect(countSyncRunsMock).not.toHaveBeenCalled();
+    });
+});
+
 describe('mirror-read step — the code→verdict table', () => {
     // Each row: [pg code, fragment the verdict must contain]. This pins the layer
     // diagnosis: get one wrong and the operator is sent to fix the wrong thing.
@@ -147,6 +163,17 @@ describe('mirror-read step — the code→verdict table', () => {
         const steps = await stepsOf(await GET(req()));
         expect(steps.get('mirror-read')!.ok).toBe(false);
         expect(steps.get('mirror-read')!.detail).toMatch(/timed out connecting/i);
+    });
+
+    it('an unknown code → "unrecognised", with the code but never the raw message', async () => {
+        countSyncRunsMock.mockRejectedValue(pgError('XX000'));
+        asBoard();
+        const steps = await stepsOf(await GET(req()));
+        const probe = steps.get('mirror-read')!;
+        expect(probe.ok).toBe(false);
+        expect(probe.code).toBe('XX000');
+        expect(probe.detail).toMatch(/unrecognised reason/i);
+        expect(probe.detail).not.toContain('probe failed');
     });
 
     it('readable but zero runs → "s-read has never started a run", not a grant/network claim', async () => {
@@ -227,6 +254,37 @@ describe('latest-run + clock steps', () => {
         expect(steps.get('clock')!.detail).toMatch(/future/i);
         expect(steps.get('clock')!.detail).toMatch(/timezone/i);
     });
+
+    it('a failed status read fails latest-run, skips clock and is logged', async () => {
+        const logged = jest.spyOn(logger, 'error').mockImplementation(() => {});
+        const failure = new Error('connection to db.example.internal lost');
+        syncStatusMock.mockRejectedValue(failure);
+        asBoard();
+        const steps = await stepsOf(await GET(req()));
+        expect(steps.get('latest-run')!.ok).toBe(false);
+        expect(steps.get('latest-run')!.detail).toMatch(/reading the latest failed/i);
+        expect(steps.get('latest-run')!.detail).not.toContain('db.example.internal');
+        expect(steps.get('clock')!.ok).toBeNull();
+        expect(steps.get('trigger-invoke')!.ok).toBe(true);
+        expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
+        logged.mockRestore();
+    });
+
+    it('a failed latest-run read fails only the clock step and is logged', async () => {
+        const logged = jest.spyOn(logger, 'error').mockImplementation(() => {});
+        const failure = new Error('connection to db.example.internal lost');
+        latestSyncRunMock.mockRejectedValue(failure);
+        asBoard();
+        const steps = await stepsOf(await GET(req()));
+        expect(steps.get('latest-run')!.ok).toBe(true);
+        expect(steps.get('latest-run')!.detail).toContain('INCREMENTAL COMPLETED');
+        expect(steps.get('clock')!.ok).toBe(false);
+        expect(steps.get('clock')!.detail).toMatch(/start time failed/i);
+        expect(steps.get('clock')!.detail).not.toContain('db.example.internal');
+        expect(steps.get('trigger-invoke')!.ok).toBe(true);
+        expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
+        logged.mockRestore();
+    });
 });
 
 describe('trigger steps', () => {
@@ -257,6 +315,17 @@ describe('trigger steps', () => {
         const invoke = steps.get('trigger-invoke')!;
         expect(invoke.ok).toBe(false);
         expect(invoke.detail).toMatch(/misspelled|another environment/i);
+    });
+
+    it('any other AWS error → "unrecognised", with the error name but never the raw message', async () => {
+        sendMock.mockRejectedValue(Object.assign(new Error('rate exceeded for role'), { name: 'TooManyRequestsException' }));
+        asBoard();
+        const steps = await stepsOf(await GET(req()));
+        const invoke = steps.get('trigger-invoke')!;
+        expect(invoke.ok).toBe(false);
+        expect(invoke.code).toBe('TooManyRequestsException');
+        expect(invoke.detail).toMatch(/unrecognised reason/i);
+        expect(invoke.detail).not.toContain('rate exceeded');
     });
 
     it('unset S_READ_TRIGGER_FUNCTION → trigger-env fails, invoke skipped, mirror still probed', async () => {

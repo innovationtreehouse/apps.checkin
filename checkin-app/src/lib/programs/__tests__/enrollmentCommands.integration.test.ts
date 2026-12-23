@@ -31,10 +31,10 @@ describe('enroll and re-enroll commands', () => {
 
     beforeAll(async () => {
         const person = await fixtureClient.person.create({
-            data: { name: 'Command Kid', email: `${TAG}-kid@example.com`, household: { create: { name: TAG } } },
+            data: { name: 'Command Kid', email: `${TAG}-kid@example.com`, isHouseholdLead: true, household: { create: { name: TAG } } },
         });
         const actor = await fixtureClient.person.create({
-            data: { name: 'Command Board', email: `${TAG}-board@example.com`, isBoardMember: true, household: { create: { name: `${TAG} board` } } },
+            data: { name: 'Command Board', email: `${TAG}-board@example.com`, isBoardMember: true, isHouseholdLead: true, household: { create: { name: `${TAG} board` } } },
         });
         personId = person.id;
         actorId = actor.id;

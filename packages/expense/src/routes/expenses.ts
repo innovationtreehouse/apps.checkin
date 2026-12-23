@@ -3,6 +3,7 @@
  * per-expense actions. Approver reads are filtered here to the caller's buckets (viewerScope);
  * an expense outside that scope answers 404.
  */
+import { LineItemOwnerApprovalStatus } from "../generated/prisma/enums";
 import { httpError, mapServiceErrors, pageArgs, parseBody, parseId, query } from "@checkin/component-kit";
 import { z } from "zod";
 import type { Prisma } from "../generated/prisma/client";
@@ -12,7 +13,6 @@ import { getExpenseRuntime, getOrgId } from "../runtime";
 import { callerId } from "../lib/caller";
 import { stuckNoticeReason } from "../lib/outcome-notices";
 import { expectedEntryOf } from "../lib/expense-qb-drift";
-import { withLiveParties, withLiveParty } from "../lib/livePeople";
 import { APPROVABLE_STATUSES, CLOSED_STATES, SEATS, type FilledSeat } from "../lib/signoff";
 import {
   approveLine,
@@ -25,14 +25,14 @@ import {
 import { setDepreciationCycle, submitCapitalReview } from "../services/capitalService";
 import { CapitalReviewSchema, SetDepreciationCycleSchema } from "../services/capitalReview";
 import { linkReimburseeVendor, reimburseeVendorFor, vendorOptions } from "../services/reimburseeVendorService";
-import { recordBoardAuthorization, reimburseeOptions, setReimbursee, signLine, signLines, signoffStatusFor } from "../services/signoffService";
+import { recordBoardAuthorization, reimburseeOptions, reimburseesNamed, setReimbursee, signLine, signLines, signoffStatusFor } from "../services/signoffService";
 import { setTestData } from "../services/testDataService";
 import { allExpensesAwaitingMyApproval } from "../services/badgeCounts";
 import { EXPENSE_LIST_VIEWS, expenseViewsFor, type ExpenseListView, type ExpenseViewer } from "../nav";
 import { OPEN_REVIEWS_WHERE, expenseReasons } from "../services/reasonService";
 import { approveTax } from "../services/taxApprovalService";
 import { waitingOnLabels } from "../services/waitingOnService";
-import { scopedApprovals, scopedExpenses, scopedLines, viewerScope, type ViewerScope } from "./_shared";
+import { scopedApprovals, scopedExpenses, scopedLines, sentExpense, sentExpenses, viewerScope, type ViewerScope } from "./_shared";
 
 const SUMMARY = {
   id: true,
@@ -45,7 +45,7 @@ const SUMMARY = {
   discountCents: true,
   receiptTotalCents: true,
   receiptDate: true,
-  state: true,
+  stage: true,
   submittedAt: true,
   needsReimbursement: true,
   backfill: true,
@@ -62,15 +62,15 @@ function viewWhere(view: StateView, scope: ViewerScope): Prisma.ExpenseWhereInpu
     case "all":
       return {};
     case "assign_ownership":
-      return { state: "assign_ownership", approvals: { some: { budgetOwnerId: null } } };
+      return { stage: "assign_ownership", approvals: { some: { budgetOwnerId: null } } };
     case "owner_approval":
       return scope.all
-        ? { state: "owner_approval", approvals: { none: { status: "exception_raised" } } }
-        : { state: "owner_approval", approvals: { some: { status: { in: [...APPROVABLE_STATUSES] }, ...scopedApprovals(scope) } } };
+        ? { stage: "owner_approval", approvals: { none: { status: LineItemOwnerApprovalStatus.exception_raised } } }
+        : { stage: "owner_approval", approvals: { some: { status: { in: [...APPROVABLE_STATUSES] }, ...scopedApprovals(scope) } } };
     case "owner_exception":
-      return { approvals: { some: { status: "exception_raised" } } };
+      return { approvals: { some: { status: LineItemOwnerApprovalStatus.exception_raised } } };
     default:
-      return { state: view };
+      return { stage: view };
   }
 }
 
@@ -98,7 +98,7 @@ async function listWhere(principal: ExpensePrincipal, view: QueueView, activeOnl
       ? { id: { in: (await allExpensesAwaitingMyApproval(principal)).map((e) => e.expenseId) } }
       : viewWhere(view, scope);
   const where = [scopedExpenses(await getOrgId(), scope), viewFilter];
-  if (activeOnly) where.push({ state: { notIn: [...CLOSED_STATES] } });
+  if (activeOnly) where.push({ stage: { notIn: [...CLOSED_STATES] } });
   return { AND: where };
 }
 
@@ -116,7 +116,7 @@ async function visibleExpense(principal: ExpensePrincipal, id: string) {
 export const list: ExpenseRouteHandler = async ({ req, principal }) => {
   const sp = query(req);
   const where = await listWhere(principal, await parseView(principal, sp.get("view"), "all"), activeOnly(sp));
-  const rows = await withLiveParties(await db.expense.findMany({ where, select: SUMMARY, orderBy: { submittedAt: "desc" }, ...pageArgs(sp) }));
+  const rows = await sentExpenses(await db.expense.findMany({ where, select: SUMMARY, orderBy: { submittedAt: "desc" }, ...pageArgs(sp) }));
   return { Expense: rows, ExpenseWaitingOn: await waitingOnLabels(rows) };
 };
 
@@ -129,7 +129,7 @@ export const count: ExpenseRouteHandler = async ({ req, principal }) => {
 export const queue: ExpenseRouteHandler = async ({ req, principal }) => {
   const sp = query(req);
   const where = await listWhere(principal, await parseView(principal, sp.get("view")));
-  const rows = await withLiveParties(await db.expense.findMany({ where, select: SUMMARY, orderBy: [{ submittedAt: "asc" }, { id: "asc" }], ...pageArgs(sp) }));
+  const rows = await sentExpenses(await db.expense.findMany({ where, select: SUMMARY, orderBy: [{ submittedAt: "asc" }, { id: "asc" }], ...pageArgs(sp) }));
   return { Expense: rows, ExpenseWaitingOn: await waitingOnLabels(rows) };
 };
 
@@ -161,10 +161,11 @@ export const detail: ExpenseRouteHandler = async ({ params, principal }) => {
         : {}),
     },
   });
+  const sent = await sentExpense(stored);
   return {
-    Expense: await withLiveParty(stored),
+    Expense: sent,
     ExpenseQueueReason: scope.all ? await expenseReasons(principal, params.id) : [],
-    ExpenseWaitingOn: stored ? await waitingOnLabels([stored]) : [],
+    ExpenseWaitingOn: sent ? await waitingOnLabels([sent]) : [],
     ExpenseOutcomeNoticeView: scope.all ? await stuckNoticeReason(params.id) : null,
     // `internal` tier: the stripper keeps it for a bucket approver, so only scope.all is sent it.
     ExpenseExpectedQbEntry: scope.all && stored ? expectedEntryOf(stored, stored.lineItems) : null,
@@ -279,7 +280,7 @@ export const boardAuthorization: ExpenseRouteHandler = async ({ req, params, pri
 };
 
 async function expenseWithLines(id: string) {
-  return withLiveParty(await db.expense.findFirst({ where: { id }, include: { lineItems: { orderBy: { lineNumber: "asc" } } } }));
+  return sentExpense(await db.expense.findFirst({ where: { id }, include: { lineItems: { orderBy: { lineNumber: "asc" } } } }));
 }
 
 export const capitalReview: ExpenseRouteHandler = async ({ req, params, principal }) => {
@@ -297,19 +298,22 @@ export const depreciationCycle: ExpenseRouteHandler = async ({ req, params, prin
 // A new person is added only with the adder's word that they are an adult.
 const reimburseeChoiceSchema = z.union([
   z.object({ personId: z.number().int().positive() }).strict(),
-  z.object({ newPerson: z.object({ name: z.string().trim().min(1).max(200), isAdult: z.literal(true) }).strict() }).strict(),
+  z.object({ newPerson: z.object({ name: z.string().trim().min(1).max(200), isAdult: z.literal(true), acknowledgeSameName: z.boolean().optional() }).strict() }).strict(),
 ]);
 
 export const reimbursee: ExpenseRouteHandler = async ({ req, params, principal }) => {
   const choice = await parseBody(req, reimburseeChoiceSchema);
   const orgId = await getOrgId();
   await mapServiceErrors(() => setReimbursee(orgId, params.id, choice, principal));
-  return { Expense: await withLiveParty(await db.expense.findFirst({ where: { id: params.id, orgId } })) };
+  return { Expense: await sentExpense(await db.expense.findFirst({ where: { id: params.id, orgId } })) };
 };
 
+/** Adults matching `?q=`, or whose whole name is `?sameName=`, for FINANCE to name as reimbursee. */
 export const reimburseePeople: ExpenseRouteHandler = async ({ req, params, principal }) => {
   const orgId = await getOrgId();
   const people = await mapServiceErrors(async () => {
+    const sameName = query(req).get("sameName");
+    if (sameName) return reimburseesNamed(orgId, params.id, sameName, principal);
     const text = z.string().max(100).parse(query(req).get("q") ?? "");
     return reimburseeOptions(orgId, params.id, text, principal);
   });
@@ -345,11 +349,11 @@ export const linkVendor: ExpenseRouteHandler = async ({ req, params, principal }
 export const testData: ExpenseRouteHandler = async ({ req, params, principal }) => {
   const { isTestData } = await parseBody(req, z.object({ isTestData: z.boolean() }));
   await mapServiceErrors(() => setTestData(principal, params.id, isTestData));
-  return { Expense: await withLiveParty(await db.expense.findFirst({ where: { id: params.id, orgId: await getOrgId() } })) };
+  return { Expense: await sentExpense(await db.expense.findFirst({ where: { id: params.id, orgId: await getOrgId() } })) };
 };
 
 export const taxApproval: ExpenseRouteHandler = async ({ req, params, principal }) => {
   const { note } = await parseBody(req, z.object({ note: z.string().nullish() }));
   await mapServiceErrors(() => approveTax(principal, params.id, note?.trim() || null));
-  return { Expense: await withLiveParty(await db.expense.findFirst({ where: { id: params.id, orgId: await getOrgId() } })) };
+  return { Expense: await sentExpense(await db.expense.findFirst({ where: { id: params.id, orgId: await getOrgId() } })) };
 };

@@ -50,6 +50,8 @@ export const workflowAuditEventTypeEnum = [
   "receipt_applied_after_settle",
   "line_associated",
   "line_marked_non_inventory",
+  "vendor_marked_non_inventory",
+  "vendor_unmarked_non_inventory",
   "line_proposed",
   "line_remapped",
   // Nothing writes it now; earlier rows still carry it.
@@ -75,6 +77,8 @@ export const AUDIT_EVENT_LABEL: Record<WorkflowAuditEventType, string> = {
   receipt_applied_after_settle: "Applied after the receipt was settled",
   line_associated: "Line associated with catalog item",
   line_marked_non_inventory: "Line marked non-inventory",
+  vendor_marked_non_inventory: "Vendor listed as non-inventory",
+  vendor_unmarked_non_inventory: "Vendor removed from the non-inventory list",
   line_proposed: "New catalog item proposed for line",
   line_remapped: "Line moved to approved catalog item",
   line_edited_late: "Line edited after apply",

@@ -1,7 +1,7 @@
 import prisma from "@/lib/prisma";
 import { sendTemplated } from "@/lib/email-templates/send";
 import { logBackendError } from "@/lib/logger";
-import { clearedBounces, emailList, isListAddressField, markListBounced, type EmailList } from "@/lib/emailRecipients";
+import { clearedBounces, emailList, isListAddressField, listAddress, markListBounced, type EmailList } from "@/lib/emailRecipients";
 
 jest.mock("@/lib/prisma", () => ({ __esModule: true, default: { person: { findMany: jest.fn() }, boardSettings: { findUnique: jest.fn(), updateMany: jest.fn() } } }));
 jest.mock("@/lib/email-templates/send", () => ({ sendTemplated: jest.fn() }));
@@ -20,6 +20,17 @@ const ALL_LISTS = {
 };
 
 beforeEach(() => jest.clearAllMocks());
+
+describe("listAddress", () => {
+    it.each([
+        ["the trimmed address", { ...ALL_LISTS, boardEmailAddress: " board@example.com " }, "board@example.com"],
+        ["null for a blank address", { ...ALL_LISTS, boardEmailAddress: "  " }, null],
+        ["null with no settings row", null, null],
+    ])("answers %s", async (_what, settings, address) => {
+        findSettings.mockResolvedValue(settings);
+        await expect(listAddress("board")).resolves.toBe(address);
+    });
+});
 
 describe("emailList", () => {
     it.each<[EmailList, string]>([

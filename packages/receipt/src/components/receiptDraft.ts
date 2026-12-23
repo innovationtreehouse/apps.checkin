@@ -25,6 +25,9 @@ export interface ServerReceipt {
   receiptTotalCents: number | null;
   taxCents: number | null;
   shippingCents: number | null;
+  tipCents: number | null;
+  /** Absent until the receipt views carry it. */
+  feeCents?: number | null;
   discountCents: number | null;
   lineItems: ServerLine[];
 }
@@ -45,6 +48,8 @@ export interface Header {
   receiptDate: string;
   shipping: string;
   tax: string;
+  tip: string;
+  fee: string;
   discount: string;
   receiptTotal: string;
 }
@@ -105,6 +110,8 @@ export function headerFromServer(r: ServerReceipt): Header {
     receiptDate: (r.receiptDate ?? "").trim(),
     shipping: toDollars(r.shippingCents),
     tax: toDollars(r.taxCents),
+    tip: toDollars(r.tipCents),
+    fee: toDollars(r.feeCents),
     discount: toDollars(r.discountCents),
     // A total OCR could not read stays blank, so the submitter types it rather than keeping $0.00.
     receiptTotal: r.receiptTotalCents === null ? "" : toDollars(r.receiptTotalCents),
@@ -146,7 +153,7 @@ export interface Balance {
   /** Each line's total as the server would store it, kept lines then added ones. */
   lineTotalsCents: (number | null)[];
   subtotalCents: number | null;
-  /** Lines + shipping + tax − discount. */
+  /** Lines + shipping + tax + tip + fee − discount. */
   calculatedCents: number | null;
   /** Calculated minus the receipt total. */
   differenceCents: number | null;
@@ -163,13 +170,13 @@ export function draftBalance(r: ServerReceipt, draft: Draft): Balance {
   const kept = r.lineItems.filter((l) => !draft.removed.includes(l.id)).map((l) => storedLine({ ...lineFromServer(l), ...draft.lines[l.id] }, totalTyped(draft.lines[l.id]?.total), l));
   const lines = [...kept, ...draft.added.map((a) => storedLine(a, totalTyped(a.total)))];
   const header = draftHeader(r, draft);
-  const [shipping, tax, discount, total] = [header.shipping, header.tax, header.discount, header.receiptTotal].map(parseCents);
+  const [shipping, tax, tip, fee, discount, total] = [header.shipping, header.tax, header.tip, header.fee, header.discount, header.receiptTotal].map(parseCents);
   const lineTotalsCents = lines.map((l) => l?.totalPriceCents ?? null);
   const subtotalCents = sumOrNull(lineTotalsCents);
-  const calculatedCents = subtotalCents === null || shipping === null || tax === null || discount === null ? null : subtotalCents + shipping + tax - discount;
+  const calculatedCents = subtotalCents === null || shipping === null || tax === null || tip === null || fee === null || discount === null ? null : subtotalCents + shipping + tax + tip + fee - discount;
   const differenceCents = calculatedCents === null || total === null ? null : calculatedCents - total;
   const readable = differenceCents === null ? null : (lines as StoredLine[]);
-  const math = readable && total !== null ? receiptMath(readable, shipping ?? 0, tax ?? 0, discount ?? 0, total) : null;
+  const math = readable && total !== null ? receiptMath(readable, { shippingCents: shipping ?? 0, taxCents: tax ?? 0, tipCents: tip ?? 0, feeCents: fee ?? 0, discountCents: discount ?? 0 }, total) : null;
   const disagreements = readable && math ? math.disagreeing.map((i) => disagreementText(readable[i], i)) : [];
   return { lineTotalsCents, subtotalCents, calculatedCents, differenceCents, math, disagreements };
 }
@@ -193,8 +200,8 @@ export function draftProblem(r: ServerReceipt, draft: Draft): string | null {
   const lines = draftLines(r, draft);
   if (!header.retailer.trim()) return "The retailer is required.";
   if (!header.receiptDate.trim()) return "The date is required.";
-  if ([header.shipping, header.tax, header.discount, header.receiptTotal].some((v) => parseCents(v) === null)) {
-    return "Shipping, tax, discount and total must be dollar amounts.";
+  if ([header.shipping, header.tax, header.tip, header.fee, header.discount, header.receiptTotal].some((v) => parseCents(v) === null)) {
+    return "Shipping, tax, tip, fee, discount and total must be dollar amounts.";
   }
   if (lines.length === 0) return "A receipt keeps at least one line.";
   if (r.lineItems.length + draft.added.length > MAX_LINE_ITEMS) return `A receipt holds at most ${MAX_LINE_ITEMS} lines; save the removals first.`;
@@ -234,7 +241,7 @@ function lineBody(line: Partial<DraftLine>, fields: (keyof DraftLine)[]): Record
 
 /** Whether a receipt OCR could not read holds details: a failed reading saves nothing, so a person typed them. */
 export function hasTypedDetails(r: ServerReceipt): boolean {
-  return Boolean(r.retailer || r.receiptDate || r.taxCents || r.shippingCents || r.discountCents) || r.receiptTotalCents !== null || r.lineItems.length > 0;
+  return Boolean(r.retailer || r.receiptDate || r.taxCents || r.shippingCents || r.tipCents || r.feeCents || r.discountCents) || r.receiptTotalCents !== null || r.lineItems.length > 0;
 }
 
 export function isDirty(r: ServerReceipt, draft: Draft): boolean {

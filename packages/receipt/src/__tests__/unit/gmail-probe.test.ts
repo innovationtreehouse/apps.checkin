@@ -29,6 +29,18 @@ describe("createGmailProbe", () => {
     expect(new URL(call()[0]).pathname).toBe("/gmail/v1/users/receipts%40example.org/labels");
   });
 
+  it.each([
+    [{ messages: [{ id: "m1" }] }, true],
+    [{}, false],
+  ])("asks for one message older than the given days (%j answers %s)", async (body, expected) => {
+    const call = stub(() => new Response(JSON.stringify(body)));
+    expect(await probe().hasMailOlderThan(30)).toBe(expected);
+    const url = new URL(call()[0]);
+    expect(url.pathname).toBe("/gmail/v1/users/receipts%40example.org/messages");
+    expect(url.searchParams.get("q")).toBe("older_than:30d");
+    expect(url.searchParams.get("maxResults")).toBe("1");
+  });
+
   it("sends a label change naming no label and reports only the status", async () => {
     const call = stub(() => new Response("{}", { status: 403 }));
     expect(await probe().labelChangeStatus("m/1")).toBe(403);

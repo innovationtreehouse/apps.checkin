@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { MAX_CREATES_PER_DAY, MAX_CREATES_PER_RUN, MAX_CREATES_PER_RUN_CEILING, qbGate, runDrain } from "../drain";
+import { describe, expect, it, vi } from "vitest";
+import { QuickBooksClient } from "../client";
+import { MAX_CREATES_PER_DAY, MAX_CREATES_PER_RUN, MAX_CREATES_PER_RUN_CEILING, qbGate, readCloseDate, runDrain, todaysSlice } from "../drain";
 
 type Outcome = "posted" | "failed" | "skipped";
 
@@ -95,15 +96,22 @@ describe("runDrain", () => {
 });
 
 describe("qbGate", () => {
-  const onAt = new Date("2026-09-01T00:00:00Z");
+  const on = { at: new Date("2026-09-01T12:00:00Z"), day: "2026-09-01" };
   const after = new Date("2026-09-02T00:00:00Z");
 
   it("creates nothing on a failed closing-date read", () => {
-    expect(qbGate("2026-09-10", { ok: false, error: "x" }, onAt, after, true)).toEqual({ closedThrough: "2026-09-09", mayCreate: false });
+    expect(qbGate("2026-09-10", { ok: false, error: "x" }, on, after, true)).toEqual({ closedThrough: "2026-09-09", mayCreate: false });
   });
 
   it("falls back to the day before switch-on with no closing date", () => {
-    expect(qbGate("2026-09-10", { ok: true, date: null }, onAt, after, false)).toEqual({ closedThrough: "2026-08-31", mayCreate: true });
+    expect(qbGate("2026-09-10", { ok: true, date: null }, on, after, false)).toEqual({ closedThrough: "2026-08-31", mayCreate: true });
+  });
+
+  it("creates a record dated the org's day of an evening switch-on, and nothing dated the day before", () => {
+    // 19:30 on 22 December in Chicago, already 23 December in UTC.
+    const evening = { at: new Date("2026-12-23T01:30:00Z"), day: "2026-12-22" };
+    const gate = qbGate("2026-12-22", { ok: true, date: null }, evening, new Date("2026-12-23T02:00:00Z"), false);
+    expect(gate).toEqual({ closedThrough: "2026-12-21", mayCreate: true });
   });
 
   it("creates nothing with neither date", () => {
@@ -112,8 +120,8 @@ describe("qbGate", () => {
 
   it("lets only a record after switch-on, or finance's book-it, create", () => {
     const close = { ok: true as const, date: "2026-08-15" };
-    expect(qbGate("2026-09-10", close, onAt, onAt, false).mayCreate).toBe(false);
-    expect(qbGate("2026-09-10", close, onAt, onAt, true).mayCreate).toBe(true);
+    expect(qbGate("2026-09-10", close, on, on.at, false).mayCreate).toBe(false);
+    expect(qbGate("2026-09-10", close, on, on.at, true).mayCreate).toBe(true);
     expect(qbGate("2026-09-10", close, null, after, false).mayCreate).toBe(false);
   });
 });
@@ -133,5 +141,39 @@ describe("runDrain limits passed by the lane", () => {
   });
   it("stops at the lane's per-day limit", async () => {
     expect(await runDrain<number, "posted">([1], { counts: fresh(), createdToday: 3, maxCreatesPerDay: 3, post: async () => "posted" })).toEqual({ by: "day", remaining: 1 });
+  });
+});
+
+describe("todaysSlice", () => {
+  it.each([26, 60, 101])("checks every one of %i entries within ceil(n / cap) days, never more than the cap a day", (n) => {
+    const first = Date.parse("2026-12-30T12:00:00Z");
+    const seen = new Set<number>();
+    for (let day = 0; day < Math.ceil(n / 25); day++) {
+      const slice = todaysSlice(rows(n), 25, new Date(first + day * 86_400_000));
+      expect(slice).toHaveLength(25);
+      slice.forEach((id) => seen.add(id));
+    }
+    expect(seen.size).toBe(n);
+  });
+
+  it("checks every entry each day when they fit the cap", () => {
+    expect(todaysSlice(rows(25), 25)).toEqual(rows(25));
+  });
+});
+
+describe("readCloseDate", () => {
+  const reading = (bookCloseDate: () => Promise<string | null>) => {
+    const client = new QuickBooksClient({ current: async () => "tok" }, { env: "sandbox", realmId: "123" });
+    vi.spyOn(client, "bookCloseDate").mockImplementation(bookCloseDate);
+    return readCloseDate(client);
+  };
+
+  it("tells no closing date apart from one that could not be read, so a failed read never opens the books", async () => {
+    expect(await reading(async () => "2026-05-31")).toEqual({ ok: true, date: "2026-05-31" });
+    expect(await reading(async () => null)).toEqual({ ok: true, date: null });
+    const failed = await reading(() => Promise.reject(new Error("QuickBooks is down")));
+    expect(failed.ok).toBe(false);
+    const on = { at: new Date("2026-06-01T00:00:00Z"), day: "2026-06-01" };
+    expect(qbGate("2026-06-10", failed, on, new Date("2026-06-09T00:00:00Z"), true).mayCreate).toBe(false);
   });
 });

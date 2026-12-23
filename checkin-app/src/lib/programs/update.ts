@@ -3,7 +3,6 @@ import prisma from "@/lib/prisma";
 import { maybeAnnounceOnOpen } from "@/lib/programAnnounce";
 import { enqueueLeaderChange } from "@/lib/changeNotices";
 import { adjustProgramInventory, setProgramInventory, STOCK_BOOKKEEPING_RESET, syncProgramPrice } from "@/lib/shopify/stock";
-import { dollarsToCentsOrNull } from "@checkin/money";
 import { ENROLLED_PARTICIPANT } from "@/lib/person/filters";
 import { validateProgramAgeBounds, isLeaderAgeEligible, checkProgramAge } from "@/lib/programAge";
 import { recordSelfGrantRefusal } from "@/lib/membership/selfGrantGuard";
@@ -15,6 +14,10 @@ import { parseDateOnly } from "@/lib/time";
 import { orgToday } from "@/lib/appSettings";
 import { leaderEmailRefusal, programLeaderIneligibility } from "@/lib/programs/leaderEligibility";
 import { classify, isSaleEnded, saleStockDelta } from "@/lib/programs/saleState";
+import { heldPlacesLock, judgePriceEdit, priceLockedMessage } from "@/lib/programs/priceEdit";
+import { hideBothProducts } from "@/lib/programs/saleSweep";
+import { syncClaimHeld, SYNC_RUNNING } from "@/lib/programs/syncClaim";
+import { fullPriceToSave } from "@/lib/programCheckout";
 import { countStockTakenSeats } from "@/lib/program/capacity";
 import { membershipYearLabel, programYearsTouched } from "@/lib/programYear";
 import { ProgramPhase, EnrollmentStatus, type Program } from "@/generated/prisma/client";
@@ -24,7 +27,7 @@ import { isProgramNameTaken, PROGRAM_NAME_TAKEN, programNameFields } from "@/lib
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
 import { deadlineMoveWarnings, parseReminderDays, passedReminderDays, REMINDERS_FIRST } from "@/lib/programs/reservationRules";
-import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
+import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/roleChecks";
 
 export interface ProgramEditor {
     id: number;
@@ -164,7 +167,7 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     const isSysAdminOrBoard = hasAnyRole(actor, SYSADMIN_OR_BOARD);
     const today = await orgToday();
 
-    const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, orgMemberPrice, nonOrgMemberPrice, shopifyProductId, shopifyVariantId } = patch;
+    const { name, startAt, endAt, orgMemberOnly, publiclyVisible, announceOnOpen, phase, enrollmentStatus, minAge, maxAge, maxParticipants, leadMentorNotificationSettings, shopifyProductId, shopifyVariantId } = patch;
     const reservation = parseReservationPatch(patch, currentProgram, isSysAdminOrBoard, today);
     if (!reservation.ok) return reservation;
     let leadMentorId: number | undefined;
@@ -358,29 +361,20 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
     // program, and nulling both prices out from under an existing variant.
     // One check on the effective state covers both — guarding only one
     // direction is a false sense of safety.
-    const newOrgMemberPriceCents = orgMemberPrice !== undefined
-        ? dollarsToCentsOrNull(orgMemberPrice != null ? String(orgMemberPrice) : undefined)
-        : undefined;
-    const newNonOrgMemberPriceCents = nonOrgMemberPrice !== undefined
-        ? dollarsToCentsOrNull(nonOrgMemberPrice != null ? String(nonOrgMemberPrice) : undefined)
-        : undefined;
-    // Prices are sysadmin/board-only. The edit page echoes the current prices on
-    // every save, so only a value that differs from the stored one is rejected.
-    if (!isSysAdminOrBoard && (
-        (newOrgMemberPriceCents !== undefined && newOrgMemberPriceCents !== currentProgram.orgMemberPriceCents) ||
-        (newNonOrgMemberPriceCents !== undefined && newNonOrgMemberPriceCents !== currentProgram.nonOrgMemberPriceCents)
-    )) {
-        return refuse("forbidden", "Forbidden: Only administrators can change program prices");
-    }
+    // A program made free drops its variants instead: nothing sells it.
+    const judged = judgePriceEdit(currentProgram, patch, isSysAdminOrBoard);
+    if (!judged.ok) return judged;
+    const priceEdit = judged.edit;
+    const priceChanged = priceEdit.memberPriceChanged || priceEdit.fullPriceChanged;
     // Shopify identifiers are sysadmin/board-only, so a non-privileged caller's
     // effective variant is always the current one regardless of what's in body.
     const newShopifyVariantId = (isSysAdminOrBoard && shopifyVariantId !== undefined)
         ? (shopifyVariantId || null)
         : undefined;
-    const effOrgMemberPriceCents = newOrgMemberPriceCents !== undefined ? newOrgMemberPriceCents : currentProgram.orgMemberPriceCents;
-    const effNonOrgMemberPriceCents = newNonOrgMemberPriceCents !== undefined ? newNonOrgMemberPriceCents : currentProgram.nonOrgMemberPriceCents;
-    const effShopifyVariantId = newShopifyVariantId !== undefined ? newShopifyVariantId : currentProgram.shopifyVariantId;
-    if (effShopifyVariantId && effOrgMemberPriceCents == null && effNonOrgMemberPriceCents == null) {
+    const effShopifyVariantId = newShopifyVariantId !== undefined ? newShopifyVariantId
+        : priceEdit.becomesFree ? null
+        : currentProgram.shopifyVariantId;
+    if (effShopifyVariantId && priceEdit.orgMemberPriceCents == null && priceEdit.nonOrgMemberPriceCents == null) {
         return refuse("invalid", "A program cannot have a Shopify variant without a price on at least one tier");
     }
 
@@ -430,8 +424,8 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         ...(maxAge !== undefined && { maxAge }),
         ...(maxParticipants !== undefined && { maxParticipants }),
         ...(leadMentorNotificationSettings !== undefined && { leadMentorNotificationSettings }),
-        ...(newOrgMemberPriceCents !== undefined && { orgMemberPriceCents: newOrgMemberPriceCents }),
-        ...(newNonOrgMemberPriceCents !== undefined && { nonOrgMemberPriceCents: newNonOrgMemberPriceCents }),
+        ...(priceEdit.memberPriceChanged && { orgMemberPriceCents: priceEdit.orgMemberPriceCents }),
+        ...(priceEdit.fullPriceChanged && { nonOrgMemberPriceCents: priceEdit.nonOrgMemberPriceCents }),
         // Shopify identifiers are sysadmin/board-only — a lead mentor's PATCH can't
         // touch them (they can break checkout, so they stay off the lead surface).
         // Empty string clears the field. This is the manual repair path when there's
@@ -440,6 +434,8 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
         ...(newShopifyVariantId !== undefined && { shopifyVariantId: newShopifyVariantId }),
         // What was owed or in flight belongs to the old variant's stock, not the new one's.
         ...(newShopifyVariantId !== undefined && newShopifyVariantId !== currentProgram.shopifyVariantId && STOCK_BOOKKEEPING_RESET),
+        // The product ids stay, so the products can still be taken off sale.
+        ...(priceEdit.becomesFree && { shopifyVariantId: null, claimantShopifyVariantId: null, ...STOCK_BOOKKEEPING_RESET }),
         ...reservation.data,
     };
 
@@ -487,6 +483,33 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
             if (newCap !== null) {
                 const enrolled = await tx.programParticipant.count({ where: { programId, ...ENROLLED_PARTICIPANT } });
                 if (newCap < enrolled) throw new ServiceError(400, `maxParticipants cannot be set below the current enrollment of ${enrolled}`);
+            }
+            if (priceChanged) {
+                // A running sync creates store items at the price it read.
+                if (syncClaimHeld(before?.shopifySyncStartedAt, new Date())) throw new ServiceError(409, SYNC_RUNNING);
+                const held = await tx.programParticipant.count({ where: { programId, ...ENROLLED_PARTICIPANT } });
+                if (held > 0 && heldPlacesLock(priceEdit)) throw new ServiceError(409, priceLockedMessage(held));
+                if (held > 0 && priceEdit.opensToEveryone) {
+                    const claimedFullPriceCents = fullPriceToSave(before ?? currentProgram);
+                    const keeping = await tx.programParticipant.findMany({
+                        where: { programId, ...ENROLLED_PARTICIPANT, claimedFullPriceCents: null },
+                        select: { personId: true },
+                    });
+                    await tx.programParticipant.updateMany({
+                        where: { programId, personId: { in: keeping.map((p) => p.personId) } },
+                        data: { claimedFullPriceCents },
+                    });
+                    for (const { personId } of keeping) {
+                        await recordAudit(tx, personActor(actor.id), {
+                            action: 'EDIT',
+                            tableName: 'ProgramParticipant',
+                            affectedEntityId: personId,
+                            secondaryAffectedEntity: programId,
+                            oldData: { claimedFullPriceCents: null },
+                            newData: { claimedFullPriceCents },
+                        });
+                    }
+                }
             }
             const after = await tx.program.update({ where: { id: programId }, data: updateData });
             const audit = await recordAudit(tx, personActor(actor.id), {
@@ -562,6 +585,12 @@ export async function updateProgram(currentProgram: Program, patch: ProgramPatch
             const priceWarning = "Program saved, but the Shopify price is out of date — the sysadmin list has been emailed. Set the price by hand in Shopify on both the public and reserved-seat products.";
             warning = warning ? `${warning} ${priceWarning}` : priceWarning;
         }
+    }
+
+    // The daily sweep retries a hide that fails here.
+    if (priceEdit.becomesFree && !(await hideBothProducts(updatedProgram, new Date())).confirmed) {
+        const hideWarning = "Program saved as free, but the store may still be selling it — the sysadmin list has been emailed. The app tries again on its next daily run.";
+        warning = warning ? `${warning} ${hideWarning}` : hideWarning;
     }
 
     // The sweep hid the public product; reopening never re-lists it (automatic changes only reduce visibility).
@@ -656,6 +685,9 @@ function decisionInputsDrifted(read: Program, locked: Program): boolean {
     return read.phase !== locked.phase
         || read.enrollmentStatus !== locked.enrollmentStatus
         || read.shopifyVariantId !== locked.shopifyVariantId
+        || read.orgMemberOnly !== locked.orgMemberOnly
+        || read.orgMemberPriceCents !== locked.orgMemberPriceCents
+        || read.nonOrgMemberPriceCents !== locked.nonOrgMemberPriceCents
         || read.reservationsEnabled !== locked.reservationsEnabled
         || time(read.confirmationRemindersSetAt) !== time(locked.confirmationRemindersSetAt)
         || time(read.confirmationDeadline) !== time(locked.confirmationDeadline)
@@ -676,7 +708,7 @@ async function flagEnrollmentsNoLongerFitting(tx: TxClient, before: Program, aft
     const rule = (p: Program) => ({ minAge: p.minAge, maxAge: p.maxAge, asOf: p.startAt });
     const enrolled = await tx.programParticipant.findMany({
         where: { programId: after.id, ...ENROLLED_PARTICIPANT },
-        select: { status: true, person: { select: { name: true, dateOfBirth: true, isDeclaredAdult: true } } },
+        select: { status: true, person: { select: { name: true, dateOfBirth: true, isDeclaredAdult: true, ageToCome: true } } },
     });
     const misfits = enrolled.flatMap(({ status, person }) => {
         const now = checkProgramAge(person, rule(after));
