@@ -215,7 +215,9 @@ missed a row stored at a different time of day.
   `LoadError` in place of the content; a failed write shows through
   `showError(errorMessage(e))`. ESLint's `no-restricted-globals` and
   `no-restricted-properties` rules in the root `eslint.config.mjs` ban `fetch`
-  in `src/app`, `src/components` and `src/hooks`, outside API routes and tests.
+  in `src/app`, `src/components` and `src/hooks`, outside API routes and tests,
+  in each package's `src/pages`, `src/components` and `src/hooks`, and in
+  `packages/component-ui/src`.
   A file that needs `fetch` goes on that config's `rawFetchExemptions` list with
   a one-line reason.
 
