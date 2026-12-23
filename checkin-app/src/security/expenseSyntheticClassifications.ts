@@ -8,7 +8,8 @@
  * wherever it appears: a candidate's `vendorRef` (on a Bill the vendor is the
  * reimbursee), a QuickBooks Vendor's name, and the reimbursee's id and name.
  * Stored error text (a queue reason's detail, a failed intake's reason) is
- * `personal`. Everything else is `internal`. No shape names a signer, and
+ * `personal`, and so is the count of a person's earlier notes in lieu of a receipt.
+ * Everything else is `internal`. No shape names a signer, and
  * what a caller may do on a line describes that caller only.
  *
  * Hand-authored, not generated: it describes API responses, not tables. This is a
@@ -126,6 +127,12 @@ export const classifications = {
   // approver (`everyones:internal` only) does not.
   ExpenseOutcomeNoticeView: {
     failureReason: "personal",
+  },
+  // GET /api/expense/expenses/[id], on an expense with a signed note in lieu of a receipt: how
+  // many notes the same person had approved in the last 12 months. It describes a person's
+  // history, so `personal`: finance and the Board see it, a bucket approver does not.
+  ExpenseEarlierNotes: {
+    count: "personal",
   },
   // GET /api/expense/expenses/[id]: the QuickBooks entry the drift check expects for the
   // expense, for finance and the Board. `internal`, like the flag's `observed` it is compared with.
