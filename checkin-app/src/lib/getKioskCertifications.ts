@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { invalidatableCache } from "@/lib/invalidatableCache";
+import { onRosterChanged } from "@/lib/rosterChanged";
 import { getKioskDisplayNames } from "@/lib/kiosk-names";
 import { IN_LIVE_HOUSEHOLD } from "@/lib/household/archived";
 
@@ -32,6 +33,8 @@ export function invalidateKioskCertificationsCache(): void {
     presentCache.invalidate();
     allCache.invalidate();
 }
+// Registered here too: this module can load without getFullAttendance.
+onRosterChanged(invalidateKioskCertificationsCache);
 
 export async function getKioskCertifications(opts: { limitToPresent?: boolean } = {}): Promise<CertsPayload> {
     return (opts.limitToPresent !== false ? presentCache : allCache).get();

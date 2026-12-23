@@ -12,6 +12,7 @@ import { receiveCompletedReceipt, replayReceivedPayloads, retryFailedPayload } f
 import { updateExpenseSettings } from "../../services/settingsService";
 import { storedTaxNeedsFinance } from "../../services/flagService";
 import { financeQueueRows } from "../../services/financeQueueService";
+import { lineKind } from "../../lib/signoff";
 import { ServiceError, type FailureReport } from "@checkin/component-kit";
 
 type Receipt = { receiptId: string; orgId: string; taxCents: number; lineItems: Array<{ gtin13?: string | null; isProvisional?: boolean }> };
@@ -77,6 +78,21 @@ describeDb("S2 intake — all-recognized-gtin fixture", () => {
     expect(s.payloads.map((p) => p.status)).toEqual(["applied"]);
     const expense = await db.expense.findFirst({ where: { id: allRecognized.receiptId } });
     expect(expense!.state).toBe("assign_ownership");
+  });
+
+  it("a payload with a note's reason builds a flagged expense; one without builds an unflagged one", async () => {
+    await receiveCompletedReceipt({ ...allRecognized, noteInLieuReason: "lost" });
+    expect(await db.expense.findFirst({ where: { id: allRecognized.receiptId } })).toMatchObject({ noteInLieuOfReceipt: true, noteInLieuReason: "lost" });
+
+    await receiveCompletedReceipt(hasProvisional);
+    expect(await db.expense.findFirst({ where: { id: hasProvisional.receiptId } })).toMatchObject({ noteInLieuOfReceipt: false, noteInLieuReason: null });
+  });
+
+  it("the database refuses a note flag with no reason, and a reason with no flag", async () => {
+    await receiveCompletedReceipt(allRecognized);
+    const id = allRecognized.receiptId;
+    await expect(db.$executeRaw`UPDATE expenses SET note_in_lieu_of_receipt = true WHERE id = ${id}`).rejects.toThrow(/expenses_note_in_lieu_check|check constraint/);
+    await expect(db.$executeRaw`UPDATE expenses SET note_in_lieu_reason = 'lost' WHERE id = ${id}`).rejects.toThrow(/expenses_note_in_lieu_check|check constraint/);
   });
 
   it("carries reimburseePersonId onto the expense; absent, the expense has no reimbursee", async () => {
@@ -395,5 +411,22 @@ describeDb("S2 intake — expense owns a payload once it is stored", () => {
 
     await expect(receiveCompletedReceipt({ ...allRecognized, taxCents: allRecognized.taxCents + 1, receiptTotalCents: 3001 })).rejects.toMatchObject({ status: 409 });
     expect(JSON.parse((await snapshot(allRecognized.receiptId)).payloads[0].payloadJson).taxCents).toBe(allRecognized.taxCents);
+  });
+});
+
+describeDb("S2 intake — what kind of expense a receipt makes", () => {
+  it.each([
+    ["a reimbursement receipt makes a reimbursement", { needsReimbursement: true, reimburseePersonId: 9 }, "reimbursement"],
+    ["a receipt nobody is reimbursed for makes a Treehouse Card charge", { needsReimbursement: false }, "card_charge"],
+    ["a receipt that names a person but is not a reimbursement makes a Treehouse Card charge", { needsReimbursement: false, reimbursementFor: "Pat Example", reimburseePersonId: 9 }, "card_charge"],
+  ])("%s, and no payment method is recorded", async (_name, over, kind) => {
+    bindPorts({ signoff: directory({}) });
+    await receiveCompletedReceipt({ ...allRecognized, ...over, paymentMethod: "personal Visa" });
+
+    const expense = await db.expense.findUniqueOrThrow({ where: { id: allRecognized.receiptId } });
+    expect(lineKind(expense)).toBe(kind);
+    expect(Object.keys(expense).filter((column) => /payment/i.test(column))).toEqual([]);
+    const { payloadJson } = await db.receivedExpensePayload.findUniqueOrThrow({ where: { receiptId: allRecognized.receiptId } });
+    expect(payloadJson).not.toMatch(/payment|Visa/i);
   });
 });

@@ -36,6 +36,8 @@ import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { deleteMembershipsWithDependents, deletePeopleWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
 import { createFixtureLeader, deleteFixtureLeader } from '@/test-helpers/programLeader';
+import { signedIn } from '@/test-helpers/signedIn';
+import { householdWithLead } from '@/test-helpers/householdLead';
 import { applicationTracks } from '@/test-helpers/applicationTracks'
 
 jest.mock('@/lib/email', () => ({ runPaced: (tasks: Array<() => Promise<unknown>>) => Promise.all(tasks.map((t) => t())), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -63,7 +65,7 @@ let IN_THIS_YEAR: Span;
 let TWO_YEARS_AGO: Span;
 
 async function makeMemberHousehold(slug: string, membershipStatus: 'ACTIVE' | 'NONE' = 'ACTIVE') {
-    const hh = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
+    const hh = { id: await householdWithLead(fixtureClient, { name: `${TAG} ${slug}` }) };
     const membership = await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: membershipStatus } });
     if (membershipStatus === 'ACTIVE') await payFor(membership.id, PAID_YEAR);
     return hh;
@@ -281,7 +283,7 @@ describe('PERSON_AGREEMENT triggers', () => {
         });
 
         it('opens nothing for a member household that has paid for no year', async () => {
-            const hh = await prisma.household.create({ data: { name: `${TAG} unpaid` } });
+            const hh = { id: await householdWithLead(fixtureClient, { name: `${TAG} unpaid` }) };
             await fixtureClient.orgMembership.create({ data: { memberSince: new Date("2026-01-01"), householdId: hh.id, status: 'ACTIVE' } });
             const person = await makePerson('unpaid-child', hh.id, CHILD);
             await attachToProgram('unpaid', person.id);
@@ -461,7 +463,7 @@ describe('PERSON_AGREEMENT triggers', () => {
             // A new leader needs a current check, and none is current while no recheck interval is set.
             await prisma.boardSettings.update({ where: { id: 1 }, data: { bgRecheckMonths: 29 } });
             const adultId = await memberAdult('route-leader');
-            await fixtureClient.person.update({ where: { id: adultId }, data: { lastBackgroundCheck: NOW } });
+            await fixtureClient.person.update({ where: { id: adultId }, data: { ...signedIn(), lastBackgroundCheck: NOW } });
             const programId = await openProgram('route-leader');
 
             const res = await PROGRAM_PATCH(send('PATCH', { leadMentorId: adultId }), params(programId));

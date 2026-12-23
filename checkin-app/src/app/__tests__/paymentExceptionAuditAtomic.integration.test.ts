@@ -56,7 +56,7 @@ describe('PATCH /api/finance-ops/payments/[id] — exception and audit commit to
         const household = await prisma.household.create({ data: { name: `Board ${TAG}` } });
         householdId = household.id;
         boardId = (await fixtureClient.person.create({
-            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, householdId },
+            data: { email: `board-${TAG}@example.com`, name: 'Board', isBoardMember: true, isHouseholdLead: true, householdId },
         })).id;
         (getServerSession as jest.Mock).mockResolvedValue({ user: { id: boardId, isBoardMember: true, isSysadmin: false } });
     });

@@ -243,7 +243,7 @@ describeDb("a gift without a receipt, on to its journal entry", () => {
   });
 
   it("cannot be resolved when it does not exist", async () => {
-    await expect(resolve(999_999, { action: "skip", reason: "none" })).rejects.toMatchObject({ status: 404 });
+    await expect(resolve(999_999, { action: "skip", basis: "not_to_book", reason: "none" })).rejects.toMatchObject({ status: 404 });
   });
 });
 

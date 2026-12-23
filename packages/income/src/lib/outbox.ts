@@ -785,8 +785,8 @@ export type SweepResult = { status: "unbound" } | { status: "ran"; read: number;
  * The daily orphan sweep: one read of every deposit QuickBooks created since the oldest
  * attempt in the last SWEEP_DAYS, and a queue note on each payout whose key an entry carries
  * but which does not hold that entry. A capped read alerts finance that some entries went
- * unseen. Reads QuickBooks only; finance voids or links what it reports. Unconfigured or
- * unbound, it reads nothing.
+ * unseen. Reads QuickBooks only; finance voids or links what it reports, or on a skipped payout,
+ * which takes no link, voids it or clears the note. Unconfigured or unbound, it reads nothing.
  */
 export async function runIncomeOrphanSweep(orgId: string, now: Date = new Date()): Promise<SweepResult> {
   const { posting, alerts } = incomeRuntime.configured() ?? {};
@@ -803,7 +803,11 @@ export async function runIncomeOrphanSweep(orgId: string, now: Date = new Date()
   const rows = await db.payoutReconciliation.findMany({ where: { orgId }, select: { id: true, orgId: true, source: true, payoutGid: true } });
   const byKey = new Map(rows.map((r) => [rowKey(r), r.id] as const));
   let flagged = 0;
-  const note = (e: { Id: string }) => `app entry ${e.Id} is not linked; void or link it`;
+  const stray = (e: { Id: string }) => `app entry ${e.Id} is not linked`;
+  const noteOn = (row: { resolution: string | null }, e: { Id: string }) =>
+    row.resolution === RECON_RESOLUTION.DISMISSED
+      ? `${stray(e)} and was found after this payout was skipped; void it in QuickBooks, or clear this note to leave it there`
+      : `${stray(e)}; void or link it`;
   for (const e of entries) {
     // A voided entry keeps its memo at a zero total.
     if (e.TotalAmt === 0) continue;
@@ -814,10 +818,11 @@ export async function runIncomeOrphanSweep(orgId: string, now: Date = new Date()
       const noted = await db.$transaction(async (tx) => {
         await lockReconciliation(tx, orgId, true);
         const row = await tx.payoutReconciliation.findUniqueOrThrow({ where: { id } });
-        if (row.depositId === e.Id || isClaimed(row, now.getTime()) || row.qbNote?.includes(note(e))) return false;
+        if (row.depositId === e.Id || isClaimed(row, now.getTime()) || row.qbNote?.includes(stray(e))) return false;
         if (await financeAnswered(tx, orgId, id, e.Id)) return false;
-        const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbNote: nextNote(row.qbNote, null, note(e)) } });
-        await audit(tx, orgId, "reconciliation.orphan_entry", row, saved, { userId: null, reason: note(e) });
+        const note = noteOn(row, e);
+        const saved = await tx.payoutReconciliation.update({ where: { id }, data: { qbNote: nextNote(row.qbNote, null, note) } });
+        await audit(tx, orgId, "reconciliation.orphan_entry", row, saved, { userId: null, reason: note });
         return true;
       });
       if (noted) flagged++;

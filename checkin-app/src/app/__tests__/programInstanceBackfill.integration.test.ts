@@ -55,7 +55,7 @@ describe('ProgramInstance backfill', () => {
         const household = await prisma.household.create({ data: { name: 'Backfill Test HH' } });
         householdId = household.id;
         const lead = await fixtureClient.person.create({
-            data: { name: 'Backfill Lead', email: `backfill.lead.${Date.now()}@example.com`, householdId },
+            data: { name: 'Backfill Lead', email: `backfill.lead.${Date.now()}@example.com`, isHouseholdLead: true, householdId },
         });
         leadId = lead.id;
 

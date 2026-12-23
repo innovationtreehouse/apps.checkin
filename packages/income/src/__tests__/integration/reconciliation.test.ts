@@ -241,7 +241,7 @@ describeDb("runReconcile — drift", () => {
   async function dismissed() {
     payout("P1", "2026-06-01", 97);
     await runReconcile(ORG_A, NOW);
-    await reconciliationService.dismiss(ORG_A, (await rowFor("P1")).id, "booked as a transfer", { userId: 1 });
+    await reconciliationService.dismiss(ORG_A, (await rowFor("P1")).id, { basis: "booked_by_hand", reason: "booked as a transfer" }, { userId: 1 });
   }
 
   it("reopens as DRIFT when the matched deposit disappears", async () => {
@@ -393,20 +393,20 @@ describeDb("reconciliationService — finance actions", () => {
 
   it("dismiss requires a reason, then resolves", async () => {
     const row = await openRow();
-    await expect(reconciliationService.dismiss(ORG_A, row.id, "  ", { userId: 1 })).rejects.toMatchObject({
+    await expect(reconciliationService.dismiss(ORG_A, row.id, { basis: "not_to_book", reason: "  " }, { userId: 1 })).rejects.toMatchObject({
       status: 400,
     });
-    const saved = await reconciliationService.dismiss(ORG_A, row.id, "booked as a transfer", { userId: 1 });
+    const saved = await reconciliationService.dismiss(ORG_A, row.id, { basis: "booked_by_hand", reason: "booked as a transfer" }, { userId: 1 });
     expect(saved).toMatchObject({ status: "RESOLVED", resolution: "DISMISSED", reason: "booked as a transfer" });
   });
 
   it("resolving a settled row is a 409; another org's row is a 404", async () => {
     const row = await openRow();
-    await reconciliationService.dismiss(ORG_A, row.id, "x", { userId: 1 });
-    await expect(reconciliationService.dismiss(ORG_A, row.id, "y", { userId: 1 })).rejects.toMatchObject({
+    await reconciliationService.dismiss(ORG_A, row.id, { basis: "not_to_book", reason: "x" }, { userId: 1 });
+    await expect(reconciliationService.dismiss(ORG_A, row.id, { basis: "not_to_book", reason: "y" }, { userId: 1 })).rejects.toMatchObject({
       status: 409,
     });
-    await expect(reconciliationService.dismiss(ORG_B, row.id, "y", { userId: 1 })).rejects.toMatchObject({
+    await expect(reconciliationService.dismiss(ORG_B, row.id, { basis: "not_to_book", reason: "y" }, { userId: 1 })).rejects.toMatchObject({
       status: 404,
     });
   });

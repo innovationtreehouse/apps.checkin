@@ -44,8 +44,7 @@ interface YearSlot {
   productUrl: string;
 }
 
-// A task on the previous release returns the settings row directly.
-type SettingsBody = { BoardSettings: Settings; MembershipYearVariant: YearVariant[] } | Settings;
+type SettingsBody = { BoardSettings: Settings; MembershipYearVariant: YearVariant[] };
 
 /** The stored boundary's next occurrence after `today`, an org calendar day, as a label. */
 const upcomingBoundaryLabel = (iso: string, today: Date) =>
@@ -93,8 +92,7 @@ export default function MembershipSettingsPage() {
   const today = orgToday();
 
   const { data, error, reload } = useLoad<{ settings: SettingsBody }>("/api/settings/membership");
-  const body = data?.settings;
-  const settingsRow = body && "BoardSettings" in body ? body.BoardSettings : body;
+  const settingsRow = data?.settings.BoardSettings;
   const releasedLibraries = settingsRow?.releasedLibraries ?? [];
 
   const current = { standardFee, volunteerFee, bgRecheckMonths, boundary, discountCode, signingTarget, slots: JSON.stringify(slots) };
@@ -173,8 +171,7 @@ export default function MembershipSettingsPage() {
   const isDirty = !!initial && !shallowEqual(initial, current);
   useUnsavedGuard(isDirty);
   useSeedForm(data, isDirty, ({ settings: answer }) => {
-    const settings = "BoardSettings" in answer ? answer.BoardSettings : answer;
-    const rows = "BoardSettings" in answer ? answer.MembershipYearVariant : [];
+    const { BoardSettings: settings, MembershipYearVariant: rows } = answer;
     const loadedSlots: YearSlot[] = settings.orgMembershipYearBoundary
       ? variantSlotYears(new Date(settings.orgMembershipYearBoundary), today).map((year) => {
           const row = rows.find((r) => r.membershipYear === year);

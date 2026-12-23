@@ -35,7 +35,7 @@ beforeEach(() => {
   mockSend.mockResolvedValue(true);
 });
 
-const wrap = () => render(<MantineProvider><ConfirmReceiptsPage /></MantineProvider>);
+const wrap = (canOpenReceipts = true) => render(<MantineProvider><ConfirmReceiptsPage canOpenReceipts={canOpenReceipts} /></MantineProvider>);
 
 describe("Receipts to confirm", () => {
   it("says so when nothing waits", () => {
@@ -86,6 +86,13 @@ describe("Reimbursements others uploaded for you", () => {
     mockReimbursed = [reimbursed({ state: "rejected", rejectionReason: "Duplicate of a card charge" })];
     wrap();
     expect(within(rowOf("Glue Depot")).getByText("Rejected: Duplicate of a card charge")).toBeInTheDocument();
+  });
+
+  it.each([[true, "/receipts/g"], [false, null]])("links the row to its receipt only for someone the receipt page admits: %s", (canOpen, href) => {
+    mockConfirmations = [];
+    mockReimbursed = [reimbursed()];
+    wrap(canOpen);
+    expect(within(rowOf("Glue Depot")).queryByRole("link", { name: "2026-10-02" })?.getAttribute("href") ?? null).toBe(href);
   });
 
   it("says when nobody else has uploaded a reimbursement for the caller", () => {

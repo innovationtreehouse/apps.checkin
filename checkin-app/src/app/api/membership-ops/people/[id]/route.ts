@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { withAuth } from "@/lib/auth";
 import { isValidPhone, formatPhone, PHONE_ERROR } from "@/lib/phone";
 import { nameWrite, nicknameWrite, isNicknameWrite } from "@/lib/person/name";
 import { apiError } from "@/lib/api-response";
 import { AGE_REQUIRED_REFUSAL, changesAge, leavesAgeUnknown } from "@/lib/person/adultDob";
-import { invalidateAttendanceCache } from "@/lib/getFullAttendance";
+import { rosterChanged } from "@/lib/rosterChanged";
 import { OWN_HOUSEHOLD_EMAIL_CHANGE_REFUSAL, refuseSelfGrant } from "@/lib/membership/selfGrantGuard";
 import { normalizeEmail } from "@/lib/prismaEmailNormalize";
 import { EMAIL_CHANGE_IN_USE_REFUSAL, isBadEmailChange, isEmailInUseError } from "@/lib/household/emailInUse";
@@ -32,7 +32,8 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
             return apiError("Invalid participant ID", 400);
         }
 
-        const body = await request.json();
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== "object") return apiError("Invalid JSON", 400);
         requestedEmail = body.email;
 
         const updateData: Record<string, NonNullable<unknown> | null | string | number | boolean | Date> = {};
@@ -173,7 +174,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
             return updated;
         });
         // Name, DOB/adult and keyholder fields all feed the live roster.
-        invalidateAttendanceCache();
+        rosterChanged();
 
         const formatted = {
             id: updatedParticipant.id,
@@ -196,6 +197,7 @@ export const PUT = withAuth<{ params: Promise<{ id: string }> }>(
             return apiError(EMAIL_CHANGE_IN_USE_REFUSAL, 400);
         }
         logger.error("Failed to update participant:", error);
+        await logBackendError(error, "PUT /api/membership-ops/people/[id]");
         return apiError("Failed to update participant", 500);
     }
 });

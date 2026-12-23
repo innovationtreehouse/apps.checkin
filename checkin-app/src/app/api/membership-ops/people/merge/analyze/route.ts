@@ -1,8 +1,9 @@
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import prisma from "@/lib/prisma";
 import { handler, ApiResponseError, badRequest, notFound } from "@/security/handler";
 import { anyMergedAway } from "@/lib/person/archivedPeople";
 import { bgSubjectKey, householdMembershipStatus, bringsOthersIntoKeeperHousehold, membershipMergeBlock, TREEHOUSE_MERGE_REFUSAL, TREEHOUSE_SIGN_IN_MERGE_REFUSAL } from "@/lib/person/merge/guard";
+import { positionMergeBlock } from "@/lib/person/merge/positionBlock";
 import { isTreehouseHousehold, refusesTreehouseSignIn } from "@/lib/household/treehouseAccount";
 import { AGE_GROUP_COLLISION, ageGroupsCollide, carriedComplianceDate, hasIdentity } from "@/lib/person/merge/plan";
 
@@ -109,8 +110,9 @@ export const GET = handler(
             const signInBlock = async (keep: typeof pA, merge: typeof pA) =>
                 keep.household && !hasIdentity(keep) && await refusesTreehouseSignIn(prisma, { id: keep.id, householdId: keep.household.id }, merge.email)
                     ? TREEHOUSE_SIGN_IN_MERGE_REFUSAL : null;
-            const [aTreehouse, bTreehouse, aSignIn, bSignIn] = await Promise.all([
+            const [aTreehouse, bTreehouse, aSignIn, bSignIn, aPosition, bPosition] = await Promise.all([
                 treehouseBlock(pA, b), treehouseBlock(pB, a), signInBlock(pA, pB), signInBlock(pB, pA),
+                positionMergeBlock(prisma, aId, bId), positionMergeBlock(prisma, bId, aId),
             ]);
 
             // Collision detection — direction-independent (collisions block either way).
@@ -217,8 +219,8 @@ export const GET = handler(
             return { MergeAnalysis: {
                 participants: [pA, pB],
                 membershipBlock: {
-                    aAsKeeper: membershipMergeBlock(a, b) ?? aTreehouse ?? aSignIn,
-                    bAsKeeper: membershipMergeBlock(b, a) ?? bTreehouse ?? bSignIn,
+                    aAsKeeper: membershipMergeBlock(a, b) ?? aTreehouse ?? aSignIn ?? aPosition,
+                    bAsKeeper: membershipMergeBlock(b, a) ?? bTreehouse ?? bSignIn ?? bPosition,
                 },
                 bgNotice: { aAsKeeper: bgNotice(bgA, bgB), bAsKeeper: bgNotice(bgB, bgA) },
                 collisions,
@@ -226,6 +228,7 @@ export const GET = handler(
         } catch (error) {
             if (error instanceof ApiResponseError) throw error;
             logger.error("Failed to analyze participants:", error);
+            await logBackendError(error, "GET /api/membership-ops/people/merge/analyze");
             throw new ApiResponseError(500, "Server error");
         }
     }

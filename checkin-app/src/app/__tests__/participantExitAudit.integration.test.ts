@@ -125,6 +125,8 @@ describe('participant exit and its audit commit together', () => {
             const res = await remove(mode);
             expect(res.status).toBe(500);
             expect(consoleError).toHaveBeenCalledWith('Enrollment deletion error:', expect.objectContaining({ message: 'audit write failed' }));
+            const { count } = await prisma.errorLog.deleteMany({ where: { route: 'DELETE /api/programs/[id]/participants', message: 'audit write failed' } });
+            expect(count).toBe(1);
 
             expect((await enrollment())?.status).toBe('PENDING');
             expect(await audits()).toBe(0);

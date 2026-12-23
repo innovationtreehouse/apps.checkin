@@ -17,6 +17,7 @@ import { emailAfterAssignment } from '@/lib/membership/positionCheck';
 import { openPersonAgreementOnEngage } from '@/lib/membership/personAgreementTriggers';
 import { deliverOutbox } from '@/lib/emailOutbox';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
+import { signedIn } from '@/test-helpers/signedIn';
 import prisma from '@/lib/prisma';
 import type { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth/next';
@@ -50,9 +51,11 @@ async function person(fields: { householdId?: number; checked?: boolean } = {}) 
     const householdId = fields.householdId ?? (await prisma.household.create({ data: { name: `${TAG} HH ${seq}` } })).id;
     return fixtureClient.person.create({
         data: {
+            ...signedIn(),
             email: `p${seq}-${TAG}@example.com`,
             name: `Person ${seq}`,
             householdId,
+            isHouseholdLead: fields.householdId === undefined,
             dateOfBirth: new Date('1985-04-01'),
             lastBackgroundCheck: fields.checked === false ? null : new Date(),
         },

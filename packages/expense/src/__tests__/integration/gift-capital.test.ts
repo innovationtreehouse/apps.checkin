@@ -2,7 +2,7 @@
 import { it, expect } from "vitest";
 import { describeDb } from "../helpers/db";
 import { db } from "../../db";
-import { ORG } from "../helpers/seed";
+import { ORG, seedOrgSettings } from "../helpers/seed";
 import { giftCapitalReviewNeeded, registerGiftLineAssets } from "../../services/giftCapitalService";
 
 async function thresholds() {
@@ -21,6 +21,19 @@ describeDb("gift capital", () => {
     await thresholds();
     expect(await giftCapitalReviewNeeded(ORG, { totalCents: 113_000, lines: [{ costCents: 113_000, quantity: 1 }] })).toBe(true);
     expect(await giftCapitalReviewNeeded(ORG, { totalCents: 113_000, lines: [{ costCents: 113_000, quantity: 2 }] })).toBe(false);
+  });
+
+  it.each([
+    ["total", { capitalTotalThresholdCents: null, capitalLineItemThresholdCents: 100_000 }],
+    ["line item", { capitalTotalThresholdCents: 250_000, capitalLineItemThresholdCents: null }],
+  ])("a gift under every threshold still goes to review while review is on and the %s threshold is unset", async (_label, unset) => {
+    await seedOrgSettings({ capitalReviewEnabled: true, ...unset });
+    expect(await giftCapitalReviewNeeded(ORG, { totalCents: 100, lines: [{ costCents: 100, quantity: 1 }] })).toBe(true);
+  });
+
+  it("a gift over both thresholds goes to no review while review is off", async () => {
+    await seedOrgSettings({ capitalReviewEnabled: false, capitalTotalThresholdCents: 250_000, capitalLineItemThresholdCents: 100_000 });
+    expect(await giftCapitalReviewNeeded(ORG, { totalCents: 900_000, lines: [{ costCents: 900_000, quantity: 1 }] })).toBe(false);
   });
 
   it("registers one asset per unit, linked to the gift line, and a repeat returns the same numbers", async () => {

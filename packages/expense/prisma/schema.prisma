@@ -189,6 +189,9 @@ model Expense {
   // A signed note stands in for the receipt; it changes who fills the program-approver seat.
   /// @sensitivity:internal
   noteInLieuOfReceipt Boolean  @default(false) @map("note_in_lieu_of_receipt")
+  // The note's reason for having no receipt (CompletedReceipt.noteInLieuReason). A CHECK keeps it set exactly when noteInLieuOfReceipt is true.
+  /// @sensitivity:personal
+  noteInLieuReason    String?  @map("note_in_lieu_reason")
   // QuickBooks match state of the whole expense (one QB entry per expense):
   // UNMATCHED | POSTING | MATCHED | CREATED | AMBIGUOUS | UNBOOKED | POST_FAILED, or not sent:
   // SKIPPED (finance, with a reason, for good) | NOT_TEST_DATA (outside prod) | TEST_DATA_REFUSED (prod) |

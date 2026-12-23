@@ -26,6 +26,7 @@ import { enrollmentClosedBy } from "@/lib/programs/saleState";
 import { orgToday } from "@/lib/appSettings";
 import { isLiveHousehold } from "@/lib/household/archived";
 import { ARCHIVED_HOUSEHOLD_REFUSAL, lockLiveHouseholdsOf } from "@/lib/household/archiveGuard";
+import { assertMayTakePosition } from "@/lib/person/positionEligibility";
 import { ServiceError } from "@checkin/component-kit";
 import { personActor, recordAudit } from "@/lib/auditActor";
 import { openPersonAgreementOnEngage } from "@/lib/membership/personAgreementTriggers";
@@ -118,14 +119,15 @@ async function catalogRows(req: NextRequest, user: AuthenticatedUser | undefined
 
     // ANONYMOUS-ONLY cache (lib/staleCache): a signed-out caller's where-clause
     // varies only by `active` and the day, so each `active` value has its own
-    // entry. The day is not in the key: the first request after midnight still
-    // gets the last-good list, then the entry refreshes. A session (draft/mentor
+    // entry. The day is not in the key: a request just after midnight can get
+    // the previous day's list until the entry expires. A session (draft/mentor
     // visibility varies the payload) never touches the cache, so it cannot leak.
     //
     // ONLY the static rows are cached — never enrollment figures. The counts
     // come from a separate LIVE query raced against a short timeout: merged in
     // when the database answers, omitted entirely when it doesn't.
-    // Stale program names are fine; stale "spots taken" numbers are not.
+    // Old static rows are served only when the database is slow or down; stale
+    // "spots taken" numbers are never served.
     if (!user) {
         const { value: staticRows } = await staleWhileRevalidate(
             `programs:public:static:${activeOnly ? "active" : "all"}`,
@@ -175,11 +177,6 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
 
     try {
         const body = await req.json();
-        // A create page from an older build sends bare memberPrice/nonMemberPrice; reading
-        // neither would save a paid program as free, so ask that page to reload.
-        if ('memberPrice' in body || 'nonMemberPrice' in body) {
-            return apiError(STALE_PRICE_PAGE_MESSAGE, 400);
-        }
         const { leadMentorId, startAt, endAt, appliesToYear, orgMemberOnly, publiclyVisible, minAge, maxAge, orgMemberPrice, nonOrgMemberPrice, maxParticipants } = body;
 
         const parsedName = parseProgramName(body.name ?? "");
@@ -292,6 +289,7 @@ export const POST = withAuth({ roles: ['isBoardMember'] }, async (req, auth) => 
         // The row commits before any store product exists, so a create refused as a duplicate name leaves nothing in Shopify.
         const { created: createdProgram, ackIds: copyAckIds, emails } = await prisma.$transaction(async (tx) => {
             await lockLiveHouseholdsOf(tx, [mentorId, ...copiedVolunteers.map((v) => v.personId)]);
+            await assertMayTakePosition(tx, mentorId);
             const created = await tx.program.create({
                 data: {
                     ...programNameFields(name),

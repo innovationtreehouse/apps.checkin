@@ -55,8 +55,7 @@ describe('Per-adult background-check subjects', () => {
     async function twoLeadHousehold(label: string) {
         const hh = await prisma.household.create({ data: { name: `${label} ${TAG}` } });
         const mkLead = async (name: string) => {
-            const p = await fixtureClient.person.create({ data: { name: `${name} ${label}`, email: `${name}-${label}-${TAG}@example.com`, householdId: hh.id, isDeclaredAdult: true } });
-            await prisma.person.update({ where: { id: p.id }, data: { isHouseholdLead: true } });
+            const p = await fixtureClient.person.create({ data: { name: `${name} ${label}`, email: `${name}-${label}-${TAG}@example.com`, isHouseholdLead: true, householdId: hh.id, isDeclaredAdult: true } });
             return p.id;
         };
         const alex = await mkLead('Alex');

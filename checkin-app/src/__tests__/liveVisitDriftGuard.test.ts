@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { countProblems, type Allowlist } from '../../test-support/exactCounts';
 
 /**
  * LIVE_VISIT drift guard (lib/visit/filters.ts): a source scanner over every
@@ -16,7 +17,8 @@ import { join, relative, sep } from 'node:path';
  *
  * Unlike merge tombstones (which hold real resources a sweep must release),
  * a deleted visit holds nothing — so sweeps and reconcilers filter too, and
- * this ALLOWLIST is expected to stay near-empty. `findUnique`/`findUniqueOrThrow`
+ * this ALLOWLIST is expected to stay near-empty. Its counts are exact: a new
+ * unfiltered site fails, and so does a removed one. `findUnique`/`findUniqueOrThrow`
  * are excluded for the same boundary reason as the Person guard: a one-row
  * fetch by unique key can't leak a tombstone into a list or a count — but the
  * caller owns rejecting a tombstoned row where it matters (the route
@@ -25,14 +27,14 @@ import { join, relative, sep } from 'node:path';
 
 const SRC = join(__dirname, '..');
 
-const ALLOWLIST: Record<string, string> = {
-    'app/api/facility/visits/route.ts': 'Visit History: `where` comes from visitLog.ts, which spreads LIVE_VISIT into every view but `withRemoved`, the one that lists removed visits so they can be restored.',
-    'app/api/facility/visits/count/route.ts': 'Counts the rows Visit History lists, under the same visitLog.ts `where`.',
-    'app/api/facility/trends/route.ts': 'Scanner is textually blind to the variable-held where: the findMany passes `whereClause`, which is built a few lines up WITH `deletedAt: null`.',
-    'lib/attendance/boardMonthlyReport.ts': 'The Board\'s monthly report names the visit behind each event it lists by id; an event that happened stays reported after its visit is removed.',
-    'app/api/membership-ops/people/merge/analyze/route.ts': 'Merge PREVIEW: `_count.visits` counts the rows the merge will move, and a merge moves tombstoned visits with the person (provenance travels). Filtering would understate the preview against the actual move.',
-    'lib/person/merge/execute.ts': 'The merge itself: tombstoned visits travel with the person, same rule the PREVIEW counts by — filtering would strand them on the merged-away tombstone.',
-    'lib/programs/events.ts': 'Event cancel nulls `associatedEventId` on every visit pointing at the doomed event, tombstoned included — the FK must clear or the event delete fails, and the tombstone keeps its own times either way.',
+const ALLOWLIST: Allowlist = {
+    'app/api/facility/visits/route.ts': [1, 'Visit History: `where` comes from visitLog.ts, which spreads LIVE_VISIT into every view but `withRemoved`, the one that lists removed visits so they can be restored.'],
+    'app/api/facility/visits/count/route.ts': [1, 'Counts the rows Visit History lists, under the same visitLog.ts `where`.'],
+    'app/api/facility/trends/route.ts': [1, 'Scanner is textually blind to the variable-held where: the findMany passes `whereClause`, which is built a few lines up WITH `deletedAt: null`.'],
+    'lib/attendance/boardMonthlyReport.ts': [1, 'The Board\'s monthly report names the visit behind each event it lists by id; an event that happened stays reported after its visit is removed.'],
+    'app/api/membership-ops/people/merge/analyze/route.ts': [1, 'Merge PREVIEW: `_count.visits` counts the rows the merge will move, and a merge moves tombstoned visits with the person (provenance travels). Filtering would understate the preview against the actual move.'],
+    'lib/person/merge/execute.ts': [1, 'The merge itself: tombstoned visits travel with the person, same rule the PREVIEW counts by — filtering would strand them on the merged-away tombstone.'],
+    'lib/programs/events.ts': [2, 'Event cancel nulls `associatedEventId` on every visit pointing at the doomed event, tombstoned included — the FK must clear or the event delete fails, and the tombstone keeps its own times either way.'],
 };
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -99,11 +101,13 @@ const VISITS_RELATION_RE = /\bvisits\s*:\s*(true|\{)/g;
 // KEYHOLDER_IN_BUILDING (lib/visit/filters.ts) spreads LIVE_VISIT.
 const FILTERED_RE = /LIVE_VISIT|deletedAt|KEYHOLDER_IN_BUILDING/;
 
-function scan(): Set<string> {
-    const hits = new Set<string>();
+function scan(): Map<string, number[]> {
+    const hits = new Map<string, number[]>();
     for (const file of walk(SRC)) {
         const src = readFileSync(file, 'utf8');
         const rel = relative(SRC, file).split(sep).join('/');
+        const lines: number[] = [];
+        const hit = (index: number) => lines.push(src.slice(0, index).split('\n').length);
 
         VISIT_CALL_RE.lastIndex = 0;
         let m: RegExpExecArray | null;
@@ -111,37 +115,27 @@ function scan(): Set<string> {
             const parenIndex = m.index + m[0].length - 1; // the call's own '('
             const args = captureObject(src, parenIndex);
             const scopeText = args ? args.text : src.slice(m.index, m.index + 200);
-            if (!FILTERED_RE.test(scopeText)) hits.add(rel);
+            if (!FILTERED_RE.test(scopeText)) hit(m.index);
         }
 
         VISITS_RELATION_RE.lastIndex = 0;
         while ((m = VISITS_RELATION_RE.exec(src))) {
-            if (m[1] === 'true') { hits.add(rel); continue; }
+            if (m[1] === 'true') { hit(m.index); continue; }
             const obj = captureObject(src, m.index);
             if (!obj) continue;
             // Query-shaped configs only — a `visits: { id: number }[]` TYPE
             // literal carries none of these keys and is not a data pull.
             if (!/\b(?:where|select|include|orderBy|take)\s*:/.test(obj.text)) continue;
-            if (!FILTERED_RE.test(obj.text)) hits.add(rel);
+            if (!FILTERED_RE.test(obj.text)) hit(m.index);
         }
+        if (lines.length) hits.set(rel, lines.sort((a, b) => a - b));
     }
     return hits;
 }
 
 describe('LIVE_VISIT drift guard', () => {
-    const flagged = [...scan()];
-    const known = new Set(Object.keys(ALLOWLIST));
-
-    it('no unfiltered Visit-query site outside the ALLOWLIST', () => {
-        const unexpected = flagged.filter((f) => !known.has(f)).sort();
-        // A new one of these must either spread LIVE_VISIT into its where, or be
-        // added to ALLOWLIST above with a reviewed justification.
-        expect(unexpected).toEqual([]);
-    });
-
-    it('has no stale allowlist entry (a listed file no longer has an unfiltered site)', () => {
-        const live = new Set(flagged);
-        const stale = [...known].filter((f) => !live.has(f)).sort();
-        expect(stale).toEqual([]);
+    it('unfiltered Visit-query sites appear only where ALLOWLIST says, at its exact counts', () => {
+        expect(countProblems(scan(), ALLOWLIST,
+            'Spread LIVE_VISIT into its where, or raise the ALLOWLIST count with a reviewed justification.')).toEqual([]);
     });
 });

@@ -115,6 +115,7 @@ jest.mock("@/lib/email", () => ({ sendEmail: jest.fn() }));
 jest.mock("@/lib/emailOutbox", () => ({ ...jest.requireActual("@/lib/emailOutbox"), deliverOutbox: jest.fn() }));
 jest.mock("@/lib/logger", () => ({
     logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+    logBackendError: jest.fn(),
     logIntegrationError: jest.fn(),
 }));
 // No store credentials: the push records what it owes and stops, so the carry stays inspectable.

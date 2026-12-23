@@ -171,6 +171,33 @@ describe('receipt push failure fields under the submitter view', () => {
     });
 });
 
+describe('a note in lieu of a receipt: its reason and payment type', () => {
+    const note = { id: 'r-1', uploadedByUserId: 7, reimburseePersonId: 9, noteReason: 'paid cash at a yard sale', notePaymentType: 'cash' };
+    const READS = ['GET /api/receipts/mine', 'GET /api/receipts/[id]'];
+    const read = (endpoint: string, role: Role, selfId: number) => {
+        const tokens = getRoute(endpoint)?.orderedView.find(([r]) => r === role)?.[1] ?? [];
+        return stripValue('ReceiptView', note, tokens, { ...ctx(), selfId });
+    };
+
+    it.each(READS)('%s shows both to the uploader and to the person reimbursed', (endpoint) => {
+        expect(read(endpoint, 'authenticated', 7)).toEqual(note);
+        expect(read(endpoint, 'authenticated', 9)).toEqual(note);
+    });
+
+    it.each(READS)("%s strips both from someone else's note", (endpoint) => {
+        expect(read(endpoint, 'authenticated', 8)).toEqual({ id: 'r-1' });
+    });
+
+    it.each(['isFinance', 'isBoardMember'] as const)('%s reads both on any note', (role) => {
+        expect(read('GET /api/receipts/[id]', role, 8)).toEqual(note);
+    });
+
+    it('an internal-only view keeps the payment type and strips the reason', () => {
+        const { noteReason: _reason, ...rest } = note;
+        expect(stripValue('ReceiptView', note, INTERNAL_ONLY, ctx())).toEqual(rest);
+    });
+});
+
 describe('receipt audit change values', () => {
     const AUDIT_LOGS = 'GET /api/receipts/[id]/audit-logs';
     const PERSONAL_ONLY: readonly Token[] = ['everyones:personal', 'everyones:internal', 'public'];
@@ -203,7 +230,8 @@ describe('ReceiptView tiering', () => {
         // Who confirmed a receipt and the Board's reason stay off the view; the reimbursee's confirmation view covers confirming.
         // The rejection acknowledgement reaches the view as the `rejectionUnacknowledged` flag.
         const detail = omit(receiptGenerated.classifications.ReceiptDetail, 'id', 'orgId', 'reviewedByUserId', 'reviewedOnBehalfReason', 'rejectionAcknowledgedAt', 'ocrQueuedAt', 'stage');
-        const view = omit(receiptSynthetic.classifications.ReceiptView, 'copyOfId', 'copyOfLabel', 'financialReviewReasons', 'complete', 'reimbursement', 'lastPushFailedAt', 'purchaseOutcome', 'rejectionUnacknowledged');
+        // ReceiptDetail has no noteReason or notePaymentType column to compare.
+        const view = omit(receiptSynthetic.classifications.ReceiptView, 'noteReason', 'notePaymentType', 'copyOfId', 'copyOfLabel', 'financialReviewReasons', 'complete', 'reimbursement', 'lastPushFailedAt', 'purchaseOutcome', 'rejectionUnacknowledged');
         // The view's `state` is the `stage` column.
         expect(view).toEqual({ ...receipt, ...detail, state: receiptGenerated.classifications.ReceiptDetail.stage });
     });

@@ -13,6 +13,7 @@ import {
     agreementBaselineVersion,
     agreementMinimum,
     currentAgreementVersion,
+    lockAgreementMinimum,
     requestBelowWhere,
     SIGNING_KINDS,
 } from "@/lib/membership/agreementVersions";
@@ -143,7 +144,7 @@ function checkedNote(note: string | null | undefined): string | null {
  * Board decided against.
  */
 async function lockMinimum(tx: TxClient, document: AgreementDocument, expected: number, expectedVersion?: number) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`agreement-minimum:${document}`}))`;
+    await lockAgreementMinimum(tx, document);
     const minimum = await agreementMinimum(tx, document);
     if (minimum !== expected) {
         throw new AgreementAdoptionError("minimum_changed", `The ${AGREEMENT_LABEL[document]}'s minimum changed to ${minimum} meanwhile. Reload and decide again.`);

@@ -99,6 +99,8 @@ function baseProgram(overrides: Record<string, unknown> = {}) {
     };
 }
 
+const askLead = "Ask a household lead to add your date of birth.";
+
 describe("ProgramEnrollmentPage", () => {
     it("free program: a lead enrolls a household member", async () => {
         setSession({ id: 100, ageBand: 'adult' });
@@ -138,17 +140,77 @@ describe("ProgramEnrollmentPage", () => {
         expect(screen.queryByRole("button", { name: "Enroll" })).not.toBeInTheDocument();
     });
 
-    it("asks a viewer with no age on file for theirs, even with no adult lead", async () => {
-        setSession({ id: 101 });
+    it("asks a viewer with no age on file for theirs when the household has no lead", async () => {
+        setSession({ id: 101, ageBand: 'unknown' });
         mockFetchJson({
-            "/api/household/intake": intakeWithContact, "/api/household": household,
+            "/api/household/intake": intakeWithContact,
+            "/api/household": { household: { householdMembers: [{ id: 101, name: "New Adult", dateOfBirth: null }] } },
             "/api/programs/10": baseProgram({ viewerHasAdultLead: false }),
         });
         renderPage();
 
-        await screen.findByText("Robotics Club");
-        expect(screen.getByRole("button", { name: "Add your date of birth to continue" })).toBeInTheDocument();
+        const cta = await screen.findByRole("button", { name: "Add your date of birth to continue" });
+        await waitFor(() => expect(cta).toBeEnabled());
+        expect(screen.queryByText(askLead)).not.toBeInTheDocument();
         expect(screen.queryByText("A parent or other adult needs to sign up and add you before your household can apply.")).not.toBeInTheDocument();
+        fireEvent.click(cta);
+        expect(await screen.findByText("Finish setting up your household")).toBeInTheDocument();
+    });
+
+    describe("a viewer with no age on file who doesn't lead their household", () => {
+        const withLead = { household: { householdMembers: [
+            { id: 100, name: "Jamie Guardian", isHouseholdLead: true },
+            { id: 101, name: "New Adult", dateOfBirth: null, isHouseholdLead: false },
+        ] } };
+
+        beforeEach(() => setSession({ id: 101, ageBand: 'unknown', householdLead: false }));
+
+        // The lead's own age decides viewerHasAdultLead, not who may add the viewer's.
+        it.each([true, false])("is told to ask a household lead and is offered no form (known adult lead: %s)", async (viewerHasAdultLead) => {
+            mockFetchJson({
+                "/api/household/intake": intakeWithContact, "/api/household": withLead,
+                "/api/programs/10": baseProgram({ viewerHasAdultLead }),
+            });
+            renderPage();
+
+            expect(await screen.findByText(askLead)).toBeInTheDocument();
+            expect(screen.queryByRole("button", { name: "Add your date of birth to continue" })).not.toBeInTheDocument();
+            expect(screen.queryByText("Finish setting up your household")).not.toBeInTheDocument();
+        });
+
+        it("can't open the form while the household is still loading", async () => {
+            global.fetch = jest.fn((input: RequestInfo | URL) => String(input).includes("/api/programs/10")
+                ? Promise.resolve(res(baseProgram()))
+                : new Promise<Response>(() => {}));
+            renderPage();
+
+            await screen.findByText("Robotics Club");
+            expect(screen.getByRole("button", { name: "Add your date of birth to continue" })).toBeDisabled();
+        });
+
+        it("sees the same request on their own picker row once a failed household load is retried", async () => {
+            let failing = true;
+            global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                if (url.includes("/api/household/intake")) return res(intakeWithContact);
+                if (url.includes("/api/household")) return failing ? res({ error: "Household unavailable" }, 400) : res(withLead);
+                return res(baseProgram());
+            });
+            renderPage();
+
+            const cta = await screen.findByRole("button", { name: "Add your date of birth to continue" });
+            await waitFor(() => expect(cta).toBeEnabled());
+            fireEvent.click(cta);
+            await screen.findByText("Couldn't load your household");
+            expect(screen.queryByText("Finish setting up your household")).not.toBeInTheDocument();
+
+            failing = false;
+            fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+            expect(await screen.findByText("(Ask a household lead to add your date of birth)")).toBeInTheDocument();
+            expect(screen.getByLabelText("New Adult")).toBeDisabled();
+            expect(screen.queryByText("(DOB missing)")).not.toBeInTheDocument();
+            expect(screen.queryByRole("button", { name: "Finish setting up your household to enroll" })).not.toBeInTheDocument();
+        });
     });
 
     // A youth is shown no payment obligation, action, or status — their own or
@@ -199,7 +261,7 @@ describe("ProgramEnrollmentPage", () => {
     // no payment status, no resume, no pay or scholarship action, and never a
     // lead they may not have.
     it("asks a viewer of unknown age for a date of birth instead of showing payment", async () => {
-        setSession({ id: 300, ageBand: 'unknown', householdId: 7 });
+        setSession({ id: 300, ageBand: 'unknown', householdId: 7, householdLead: true });
         mockFetchJson({
             "/api/household/intake": intakeWithContact,
             "/api/household": { household: { householdMembers: [{ id: 300, name: "New Adult", dateOfBirth: null, isHouseholdLead: true }, { id: 101, name: "Kid One", dateOfBirth: "2015-01-01" }] } },
@@ -224,7 +286,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("first-time user finishes household setup, then enrolls a child (auth-first)", async () => {
-        setSession({ id: 500, ageBand: 'unknown' });
+        setSession({ id: 500, ageBand: 'unknown', householdLead: true });
         let childAdded = false;
         const adult = { id: 500, name: "New Parent", dateOfBirth: null, isHouseholdLead: true };
         const child = { id: 501, name: "New Kid", dateOfBirth: "2015-01-01" };
@@ -286,7 +348,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("keeps the setup panel open on its contact fields when the save flags the only emergency contact", async () => {
-        setSession({ id: 500, ageBand: 'unknown' });
+        setSession({ id: 500, ageBand: 'unknown', householdLead: true });
         const message = "Your emergency contact is now a household member, so your household has no valid emergency contact. Please add one.";
         const intakeState = {
             hasEmergencyContact: true,
@@ -1484,7 +1546,7 @@ describe("ProgramEnrollmentPage", () => {
     });
 
     it("highlights the emergency contact the intake save refused and keeps the form filled in", async () => {
-        setSession({ id: 300, ageBand: 'unknown' });
+        setSession({ id: 300, ageBand: 'unknown', householdLead: true });
         const intakeState = {
             household: { emergencyContactName: null, emergencyContactPhone: null, emergencyContactEmail: null },
             primaryParent: { id: 300, name: "New Adult", email: null, dob: null, over25: false, allergies: null },

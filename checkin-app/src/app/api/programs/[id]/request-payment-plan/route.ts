@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { orgToday } from "@/lib/appSettings";
-import { logger } from "@/lib/logger";
+import { logger, logBackendError } from "@/lib/logger";
 import { withAuth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { apiError } from "@/lib/api-response";
@@ -95,12 +95,16 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
         // A scholarship request IS a payment situation, so it is not a youth's to
         // make about themselves — a household lead does it. Same known-adult rule
         // as the enroll route.
-        if (isSelf && !isKnownAdult({
+        const selfBand = isSelf ? ageBand({
             dateOfBirth: participant.person?.dateOfBirth ?? null,
             isDeclaredAdult: participant.person?.isDeclaredAdult,
             ageToCome: participant.person?.ageToCome,
-        }, today)) {
+        }, today) : null;
+        if (selfBand === "youth") {
             return apiError("A household lead must request a payment plan for a participant under 18.", 403);
+        }
+        if (selfBand === "unknown") {
+            return apiError("A household lead must add your date of birth before you can request a payment plan.", 403);
         }
 
         if (participant.status !== 'PENDING') {
@@ -213,6 +217,7 @@ export const POST = withAuth({}, async (req, auth, { params }: { params: Promise
             return apiError(error.message, error.status);
         }
         logger.error("Payment plan request error:", error);
+        await logBackendError(error, "POST /api/programs/[id]/request-payment-plan");
         return apiError("Failed to request payment plan", 500);
     }
 });

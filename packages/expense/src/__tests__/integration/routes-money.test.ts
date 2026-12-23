@@ -80,17 +80,24 @@ describeDb("QuickBooks matching routes", () => {
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "MATCHED", qbTxnId: "43", qbTxnEntity: "Purchase" });
   });
 
-  it("finance skips an unbooked expense with a reason, and only with one", async () => {
+  it("finance skips an unbooked expense with a basis and a reason, and only with both", async () => {
     const id = await matchable("UNBOOKED");
-    for (const body of [{ action: "skip", reason: "  " }, { action: "skip" }, { action: "book", reason: "please" }, { action: "skip", reason: "ok", force: true }]) {
+    for (const body of [
+      { action: "skip", basis: "not_to_book", reason: "  " },
+      { action: "skip", basis: "not_to_book" },
+      { action: "skip", reason: "ok" },
+      { action: "skip", basis: "other", reason: "ok" },
+      { action: "book", basis: "not_to_book", reason: "please" },
+      { action: "skip", basis: "not_to_book", reason: "ok", force: true },
+    ]) {
       await expect(call(finance.qbResolve, FINANCE, { id }, body)).rejects.toMatchObject(refused(400));
     }
-    await expect(call(finance.qbResolve, BOARD, { id }, { action: "skip", reason: "paid in cash" })).rejects.toMatchObject(refused(403));
+    await expect(call(finance.qbResolve, BOARD, { id }, { action: "skip", basis: "not_to_book", reason: "paid in cash" })).rejects.toMatchObject(refused(403));
     expect((await expenseRow(id)).qbMatchState).toBe("UNBOOKED");
 
-    await call(finance.qbResolve, FINANCE, { id }, { action: "skip", reason: " paid in cash " });
+    await call(finance.qbResolve, FINANCE, { id }, { action: "skip", basis: "not_to_book", reason: " paid in cash " });
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "SKIPPED", qbTxnId: null });
-    expect(await db.expenseAuditLog.findFirst({ where: { expenseId: id, action: "qb_skipped" } })).toMatchObject({ userId: 3, valueBefore: "UNBOOKED", notes: "paid in cash" });
+    expect(await db.expenseAuditLog.findFirst({ where: { expenseId: id, action: "qb_skipped" } })).toMatchObject({ userId: 3, valueBefore: "UNBOOKED", valueAfter: "SKIPPED:not_to_book", notes: "paid in cash" });
   });
 });
 

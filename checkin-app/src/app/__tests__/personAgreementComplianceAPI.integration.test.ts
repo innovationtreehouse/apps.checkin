@@ -19,6 +19,7 @@ import { getServerSession } from 'next-auth/next';
 import { TEST_MEMBERSHIP_YEAR } from '@/test-helpers/membershipYear';
 import { deleteMembershipsWithDependents, deleteProcessesWithDependents } from '@/test-helpers/membershipCleanup';
 import { applicationTracks } from '@/test-helpers/applicationTracks';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 
@@ -82,13 +83,13 @@ describe('GET /api/membership-audit/compliance — free-time check-ins with no a
         });
 
         const hh = await fixtureClient.household.create({ data: { name: `${TAG} family`, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } });
-        const archived = await fixtureClient.household.create({ data: { name: `${TAG} archived`, archivedAt: NOW, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } } });
-        const nonMember = await prisma.household.create({ data: { name: `${TAG} non-member` } });
+        const archivedHouseholdId = await householdWithLead(fixtureClient, { name: `${TAG} archived`, archivedAt: NOW, orgMembership: { create: { memberSince: new Date("2026-01-01"), status: 'ACTIVE' } } });
+        const nonMemberHouseholdId = await householdWithLead(fixtureClient, { name: `${TAG} non-member` });
+        id.lead = (await makePerson('lead', hh.id, { dateOfBirth: ADULT_DOB, isHouseholdLead: true })).id;
         const board = await makePerson('board', hh.id, { dateOfBirth: ADULT_DOB });
         await prisma.person.update({ where: { id: board.id }, data: { isBoardMember: true } });
         id.board = board.id;
 
-        id.lead = (await makePerson('lead', hh.id, { dateOfBirth: ADULT_DOB, isHouseholdLead: true })).id;
         id.declared = (await makePerson('declared', hh.id, { isDeclaredAdult: true })).id;
         id.secondLead = (await makePerson('second-lead', hh.id, { dateOfBirth: ADULT_DOB, isHouseholdLead: true })).id;
         id.child = (await makePerson('child', hh.id, { dateOfBirth: ADULT_DOB })).id;
@@ -98,8 +99,8 @@ describe('GET /api/membership-audit/compliance — free-time check-ins with no a
         id.atProgram = (await makePerson('at-program', hh.id, { dateOfBirth: ADULT_DOB })).id;
         id.minor = (await makePerson('minor', hh.id, { dateOfBirth: MINOR_DOB })).id;
         id.unknownAge = (await makePerson('unknown-age', hh.id)).id;
-        id.archived = (await makePerson('archived', archived.id, { isDeclaredAdult: true })).id;
-        id.nonMember = (await makePerson('non-member', nonMember.id, { isDeclaredAdult: true })).id;
+        id.archived = (await makePerson('archived', archivedHouseholdId, { isDeclaredAdult: true })).id;
+        id.nonMember = (await makePerson('non-member', nonMemberHouseholdId, { isDeclaredAdult: true })).id;
 
         for (const who of ['lead', 'secondLead', 'declared', 'child', 'signed', 'awaiting', 'minor', 'unknownAge', 'archived', 'nonMember']) await freeTimeVisit(id[who]);
         const thisYear = membershipYearAt(BOUNDARY_SEED, await orgToday(NOW));

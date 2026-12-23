@@ -30,6 +30,7 @@ describe("a finalized receipt's purchase outcome in words", () => {
   it("reads an in-kind gift's decision", () => {
     expect(latestOutcome({ receiving: "received", money: null, gift: "accepted" })).toMatchObject({ label: "Gift accepted", tone: "done" });
     expect(latestOutcome({ receiving: "received", money: null, gift: "refused" })).toMatchObject({ label: "Gift refused", tone: "refused" });
+    expect(latestOutcome({ receiving: "received", money: null, gift: "returned" })).toMatchObject({ label: "Gift returned", tone: "refused" });
   });
 
   it("reads received with lines on backorder as waiting, and as done once none are open", () => {

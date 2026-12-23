@@ -34,7 +34,7 @@ jest.mock("@/lib/household/archived", () => {
 jest.mock("next-auth/next", () => ({ getServerSession: jest.fn() }));
 jest.mock("@/lib/auth-options", () => ({ authOptions: {} }));
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() }, logBackendError: jest.fn() }));
-jest.mock("@/lib/getFullAttendance", () => ({ invalidateAttendanceCache: jest.fn() }));
+jest.mock("@/lib/rosterChanged", () => ({ rosterChanged: jest.fn() }));
 jest.mock("@/lib/membership/checkGate", () => ({ refreshCheckGates: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("@/lib/membership/selfGrantGuard", () => ({ refuseSelfGrant: jest.fn().mockResolvedValue(false), findSelfGrantRefusal: jest.fn().mockResolvedValue(null), recordSelfGrantRefusal: jest.fn(), SELF_GRANT_REFUSAL_MESSAGE: "refused" }));
 jest.mock("@/lib/roles", () => ({ ...jest.requireActual("@/lib/roles"), lockBoardRoles: jest.fn() }));
@@ -589,6 +589,7 @@ describe("PATCH /api/membership-ops/households/[id] — member since", () => {
 
     it.each([
         ["a date that doesn't exist", "2024-13-01", "Invalid Treehouse Member since date"],
+        ["a day its month lacks", "2024-02-31", "Invalid Treehouse Member since date"],
         ["a date before the organization began", "2023-10-31", "Treehouse Member since cannot be before Nov 1, 2023"],
     ])("refuses %s and changes nothing", async (_case, memberSince, error) => {
         const res = await patch(memberSince);

@@ -42,6 +42,8 @@ export interface TransitionOptions {
   action: string;
   auditLineItemId?: number | null;
   auditNotes?: string | null;
+  /** Finance settled the expense as not to be booked, so its completion owes no email. */
+  notToBook?: boolean;
 }
 
 export interface AdvanceWorkflowOptions extends TransitionOptions {
@@ -55,14 +57,14 @@ export interface AdvanceWorkflowOptions extends TransitionOptions {
  * outcome email records it in the same transaction; the caller sends it after commit.
  */
 export async function advanceWorkflowInTx(tx: Db, opts: TransitionOptions): Promise<string> {
-  const { expenseId, orgId, currentState, event, actor, action, auditLineItemId = null, auditNotes = null } = opts;
+  const { expenseId, orgId, currentState, event, actor, action, auditLineItemId = null, auditNotes = null, notToBook = false } = opts;
   const spec = expenseMachine.events[event];
   if (!spec.from.some((state) => state === currentState)) throw new ExpenseMoveRefusedError(currentState, event);
 
   const record = { action, valueBefore: currentState, valueAfter: spec.to, lineItemId: auditLineItemId, notes: auditNotes };
   const moved = await apply(tx, expenseMachine, { id: expenseId, orgId }, event, { actor, where: { stage: currentState }, record: () => record });
   if (!moved.applied || !moved.moved) throw new StaleStateError(expenseId, currentState);
-  await oweOutcomeNotice(tx, expenseId, spec.to);
+  await oweOutcomeNotice(tx, expenseId, spec.to, notToBook);
   return spec.to;
 }
 

@@ -1,10 +1,11 @@
 // Finance's QuickBooks actions on an in-kind gift the drain handed over:
 // book it, skip it with a reason, or match it by id to entries finance booked by hand. Skip and
-// match look first for the app's own entry when a create may have landed. Clear answers a note.
+// match look first for the app's own entry when a create may have landed; when that look can't
+// tell, a skip goes ahead once finance confirms they checked QuickBooks. Clear answers a note.
 // Set-account names a held line's account by hand, which the next book uses over every rule.
-import { ServiceError } from "@checkin/component-kit";
+import { ServiceError, isServiceError } from "@checkin/component-kit";
 import { dollarsToCents } from "@checkin/money";
-import { LINE_ACCOUNT_TYPES, QUICKBOOKS_LIST_STALE, THROTTLED_MESSAGE, staleListRefusal, appKeyOf, roleAccountIds, readCloseDate } from "@checkin/quickbooks";
+import { LINE_ACCOUNT_TYPES, QUICKBOOKS_LIST_STALE, QUICKBOOKS_UNSURE, THROTTLED_MESSAGE, staleListRefusal, appKeyOf, roleAccountIds, readCloseDate } from "@checkin/quickbooks";
 import { z } from "zod";
 import { db, isUniqueConstraintError } from "../db";
 import { readDonationSettings } from "../services/settingsService";
@@ -24,7 +25,13 @@ const RESOLVABLE_STATES: readonly string[] = [...IN_KIND_HELD_STATES, QB_MATCH_S
 
 export const InKindQbResolveInputSchema = z.union([
   z.object({ action: z.literal("book") }).strict(),
-  z.object({ action: z.literal("skip"), reason: z.string().trim().min(1, "A reason is required to skip").max(500) }).strict(),
+  z.object({
+    action: z.literal("skip"),
+    basis: z.enum(["booked_by_hand", "not_to_book"]),
+    reason: z.string().trim().min(1, "A reason is required to skip").max(500),
+    /** Finance checked QuickBooks themselves: skip even when the app can't tell whether it booked the gift. */
+    checkedQuickBooks: z.boolean().optional(),
+  }).strict(),
   z.object({ action: z.literal("match"), journalEntryId: qbId }).strict(),
   z.object({ action: z.literal("match"), depositId: qbId, purchaseId: qbId }).strict(),
   z.object({ action: z.literal("clear"), reason: z.string().trim().min(1, "A reason is required to clear a note").max(500) }).strict(),
@@ -103,18 +110,19 @@ async function settleByFinance(orgId: string, gift: GiftRef, read: HeldPosting, 
 
 /**
  * Before finance skips or matches a gift whose create may have landed, look for the app's own
- * JournalEntry. Found: the gift is linked to it as CREATED in place of the action. Unsure: refused.
+ * JournalEntry. Found: the gift is linked to it as CREATED in place of the action. Unsure: refused
+ * with QUICKBOOKS_UNSURE.
  * A drifted gift already settled its create, so finance's pick stands.
  */
 async function linkOwnFirst(orgId: string, gift: GiftRef, read: HeldPosting, actor: Actor): Promise<boolean> {
   if (!read.qbCreateAttemptedAt || read.matchState === QB_MATCH_STATE.DRIFT) return false;
   const client = await getInKindQbPosting()?.client();
-  if (!client) throw new ServiceError(503, "QuickBooks is not connected");
+  if (!client) throw new ServiceError(503, "QuickBooks is not connected", QUICKBOOKS_UNSURE);
   const own = await lookupOwnJournal({ orgId, client }, gift, read.qbCreateAttemptedAt);
   if (!own) return false;
-  if (own.throttled) throw new ServiceError(503, THROTTLED_MESSAGE);
-  if (own.failure) throw new ServiceError(503, "The QuickBooks check for the app's own entry failed; try again shortly");
-  if (own.state !== QB_MATCH_STATE.CREATED) throw new ServiceError(409, own.note ?? "The app may already have booked this gift");
+  if (own.throttled) throw new ServiceError(503, THROTTLED_MESSAGE, QUICKBOOKS_UNSURE);
+  if (own.failure) throw new ServiceError(503, "The QuickBooks check for the app's own entry failed; try again shortly", QUICKBOOKS_UNSURE);
+  if (own.state !== QB_MATCH_STATE.CREATED) throw new ServiceError(409, own.note ?? "The app may already have booked this gift", QUICKBOOKS_UNSURE);
   await settleByFinance(orgId, gift, read, own, actor, { note: "the app had already booked this gift" });
   return true;
 }
@@ -181,13 +189,23 @@ async function match(orgId: string, source: InKindSource, id: number, input: Ext
   await settleByFinance(orgId, ref, posting, await readMatch(run, gift, input), actor, {});
 }
 
-async function skip(orgId: string, source: InKindSource, id: number, reason: string, actor: Actor): Promise<void> {
-  const why = reason.trim();
+/**
+ * Skips the gift, which is then never posted. Finance's confirmation that they checked QuickBooks
+ * stands in only for a look that couldn't tell: an entry the look finds is still linked.
+ */
+async function skip(orgId: string, source: InKindSource, id: number, input: Extract<InKindQbResolveInput, { action: "skip" }>, actor: Actor): Promise<void> {
+  const why = input.reason.trim();
   if (!why) throw new ServiceError(400, "A reason is required to skip");
   const ref = await giftRef(orgId, source, id);
   const posting = await heldPosting(orgId, source, id);
-  if (await linkOwnFirst(orgId, ref, posting, actor)) return;
-  await settleByFinance(orgId, ref, posting, { state: QB_MATCH_STATE.DISMISSED, note: null, entries: [] }, actor, { reason: why }, true);
+  let confirmed = {};
+  try {
+    if (await linkOwnFirst(orgId, ref, posting, actor)) return;
+  } catch (err) {
+    if (!input.checkedQuickBooks || !isServiceError(err) || err.code !== QUICKBOOKS_UNSURE) throw err;
+    confirmed = { checkedQuickBooks: true, unsureWhy: err.message };
+  }
+  await settleByFinance(orgId, ref, posting, { state: QB_MATCH_STATE.DISMISSED, note: null, entries: [] }, actor, { basis: input.basis, reason: why, ...confirmed }, true);
 }
 
 /**
@@ -291,7 +309,7 @@ export async function resolveInKindQb(orgId: string, source: InKindSource, id: n
       await book(orgId, source, id, actor);
       break;
     case "skip":
-      await skip(orgId, source, id, input.reason, actor);
+      await skip(orgId, source, id, input, actor);
       break;
     case "match":
       await match(orgId, source, id, input, actor);

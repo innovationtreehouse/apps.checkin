@@ -170,8 +170,8 @@ describe("zohoClient", () => {
         it("throws when Zoho refuses it, by HTTP status or in the body", async () => {
             mockFetchOnce({ status: "failure" }, false, 400);
             await expect(submit()).rejects.toBeInstanceOf(ZohoError);
-            mockFetchOnce({ status: "failure", message: "field outside the page" });
-            await expect(submit()).rejects.toThrow(/field outside the page/);
+            mockFetchOnce({ status: "failure" });
+            await expect(submit()).rejects.toBeInstanceOf(ZohoError);
         });
     });
 

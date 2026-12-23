@@ -33,7 +33,7 @@ const RULES = [
   [/^lib\/(person\/|household\/|emergencyContacts\/|intake\/|(conflictOfInterest|peopleSearch|address|roles|roleChecks|orgAccount)\.ts$)/, 'people'],
 
   [/^generated\/prisma\//, 'core'],
-  [/^lib\/(lifecycle\/|visit\/filters\.ts$|prisma|db-client|auroraResume|auditActor|auditPayload|lockOrder|appSettings|logger|config\.ts$|time\.ts$|timePeriods|programYear|programAge|phone|lifecycleDriftClasses|invalidatableCache|staleCache|specTrace|signatureCompare|searchId|corrections|healthCheck|api-response)/, 'core'],
+  [/^lib\/(lifecycle\/|visit\/filters\.ts$|prisma|db-client|auroraResume|auditActor|auditPayload|lockOrder|appSettings|logger|config\.ts$|time\.ts$|timePeriods|programYear|programAge|phone|lifecycleDriftClasses|invalidatableCache|rosterChanged|staleCache|specTrace|signatureCompare|searchId|corrections|healthCheck|api-response)/, 'core'],
 ];
 
 const SRC = 'checkin-app/src/';

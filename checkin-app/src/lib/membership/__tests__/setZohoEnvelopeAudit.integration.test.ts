@@ -31,7 +31,7 @@ describe('setZohoEnvelope and its audit row', () => {
 
     beforeAll(async () => {
         householdId = (await prisma.household.create({ data: { name: `HH actors ${TAG}` } })).id;
-        refusedActorId = (await fixtureClient.person.create({ data: { email: `refused-${TAG}@example.com`, name: 'Refused Actor', householdId } })).id;
+        refusedActorId = (await fixtureClient.person.create({ data: { email: `refused-${TAG}@example.com`, name: 'Refused Actor', isHouseholdLead: true, householdId } })).id;
         actorId = (await fixtureClient.person.create({ data: { email: `actor-${TAG}@example.com`, name: 'Board Actor', householdId } })).id;
 
         await prisma.$executeRawUnsafe(`

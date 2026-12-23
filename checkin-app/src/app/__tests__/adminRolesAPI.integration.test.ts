@@ -19,6 +19,7 @@
 import { GET, PATCH } from '@/app/api/roles/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { ROLE_FLAGS } from '@/lib/roles';
 import { seedSignedKeyVolunteer } from '@/lib/dev/seed-helpers';
 import { markContractSigned } from '@/lib/membership/external';
@@ -91,7 +92,7 @@ describe('Admin Roles API Integration Tests', () => {
         testUserId = user.id;
 
         const targetUser = await fixtureClient.person.create({
-            data: { email: `target-${TAG}@example.com`, name: 'Target Roles Test', dateOfBirth: new Date('1990-01-01'), isHouseholdLead: true, household: { create: { name: "Test HH" } } },
+            data: { ...signedIn(), email: `target-${TAG}@example.com`, name: 'Target Roles Test', dateOfBirth: new Date('1990-01-01'), isHouseholdLead: true, household: { create: { name: "Test HH" } } },
         });
         testTargetUserId = targetUser.id;
 
@@ -349,7 +350,7 @@ describe('Admin Roles API Integration Tests', () => {
 
         beforeAll(async () => {
             const plain = await fixtureClient.person.create({
-                data: { email: `sysadmin-target-${TAG}@example.com`, name: 'Sysadmin Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
+                data: { ...signedIn(), email: `sysadmin-target-${TAG}@example.com`, name: 'Sysadmin Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             plainTargetId = plain.id;
             await seedSignedKeyVolunteer(fixtureClient, plainTargetId);
@@ -394,7 +395,7 @@ describe('Admin Roles API Integration Tests', () => {
 
         beforeAll(async () => {
             const person = await fixtureClient.person.create({
-                data: { email: `denied-target-${TAG}@example.com`, name: 'Denied Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
+                data: { ...signedIn(), email: `denied-target-${TAG}@example.com`, name: 'Denied Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             deniedPersonId = person.id;
             deniedHouseholdId = person.householdId;
@@ -459,7 +460,7 @@ describe('Admin Roles API Integration Tests', () => {
             });
             kvBoardId = board.id;
             const target = await fixtureClient.person.create({
-                data: { email: `kv-target-${TAG}@example.com`, name: 'KV Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
+                data: { ...signedIn(), email: `kv-target-${TAG}@example.com`, name: 'KV Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             kvTargetId = target.id;
         });
@@ -566,7 +567,7 @@ describe('Admin Roles API Integration Tests', () => {
 
         beforeAll(async () => {
             const target = await fixtureClient.person.create({
-                data: { email: `staging-target-${TAG}@example.com`, name: 'Staging Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
+                data: { ...signedIn(), email: `staging-target-${TAG}@example.com`, name: 'Staging Target', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             });
             stagingTargetId = target.id;
             // A board member who is NOT a sysadmin — the case the board-symmetric matrix
@@ -684,7 +685,7 @@ describe('Admin Roles API Integration Tests', () => {
         let outsiderId: number;
 
         beforeAll(async () => {
-            householdId = (await prisma.household.create({ data: { name: "Own HH" } })).id;
+            householdId = await householdWithLead(fixtureClient, { name: "Own HH" });
             boardSelfId = (await fixtureClient.person.create({
                 data: {
                     email: `own-board-${TAG}@example.com`, name: 'Own Board', isBoardMember: true,
@@ -704,7 +705,7 @@ describe('Admin Roles API Integration Tests', () => {
                 },
             })).id;
             outsiderId = (await fixtureClient.person.create({
-                data: { email: `own-outsider-${TAG}@example.com`, name: 'Outsider', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
+                data: { ...signedIn(), email: `own-outsider-${TAG}@example.com`, name: 'Outsider', isHouseholdLead: true, household: { create: { name: "Test HH" } } },
             })).id;
         });
 

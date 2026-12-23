@@ -48,10 +48,10 @@ describe('Key Volunteer grandfathering migration', () => {
     beforeAll(async () => {
         const household = await prisma.household.create({ data: { name: `${TAG} household` } });
         householdId = household.id;
-        const person = (name: string) =>
-            fixtureClient.person.create({ data: { name, email: `${name}-${TAG}@example.com`, householdId } });
+        const person = (name: string, isHouseholdLead = false) =>
+            fixtureClient.person.create({ data: { name, email: `${name}-${TAG}@example.com`, householdId, isHouseholdLead } });
 
-        boardId = (await person('board')).id;
+        boardId = (await person('board', true)).id;
         alreadyKvId = (await person('already-kv')).id;
         opsOnlyId = (await person('ops-only')).id;
         keyholderId = (await person('keyholder')).id;

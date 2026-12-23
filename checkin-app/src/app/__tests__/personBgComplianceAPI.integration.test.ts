@@ -22,6 +22,7 @@ import { complianceReport } from '@/lib/membership/compliance/report';
 import { getServerSession } from 'next-auth/next';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
 import { fixtureProgramName } from '@/test-helpers/programName';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 jest.mock('next-auth/next', () => ({
     getServerSession: jest.fn(),
@@ -49,12 +50,12 @@ async function makePerson(slug: string, data: {
     isDeclaredAdult?: boolean;
     lastBackgroundCheck?: Date | null;
 }) {
-    const household = await prisma.household.create({ data: { name: `${TAG} ${slug}` } });
+    const householdId = await householdWithLead(fixtureClient, { name: `${TAG} ${slug}` });
     return fixtureClient.person.create({
         data: {
             email: `${slug}-${TAG}@example.com`,
             name: `${slug} person`,
-            householdId: household.id,
+            householdId,
             dateOfBirth: data.dateOfBirth ?? null,
             isDeclaredAdult: data.isDeclaredAdult ?? false,
             lastBackgroundCheck: data.lastBackgroundCheck ?? null,

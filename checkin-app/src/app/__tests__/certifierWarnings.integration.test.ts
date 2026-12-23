@@ -16,6 +16,7 @@ import { CHECK_ACKNOWLEDGEMENT_CODE } from '@/lib/membership/positionCheckCode';
 import { LAST_CERTIFIER_CODE } from '@/lib/shop/lastCertifierCode';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { toolNameFields } from '@/lib/shop/toolName';
 import { snapshotBoardSettings } from '@/test-helpers/boardSettings';
 import { deleteMembershipsWithDependents } from '@/test-helpers/membershipCleanup';
@@ -39,8 +40,9 @@ async function person({ level, status = 'ACTIVE', role, lastBackgroundCheck = ne
     seq += 1;
     return fixtureClient.person.create({
         data: {
+            ...signedIn(),
             email: `p${seq}-${TAG}@example.com`, name: `Person ${seq}`, dateOfBirth, lastBackgroundCheck,
-            household: { create: { name: `${TAG} HH ${seq}`, orgMembership: { create: { memberSince: new Date('2026-01-01'), status } } } },
+            isHouseholdLead: true, household: { create: { name: `${TAG} HH ${seq}`, orgMembership: { create: { memberSince: new Date('2026-01-01'), status } } } },
             ...(level && { toolStatuses: { create: { toolId, level } } }),
             ...(role && { roles: { create: { role } } }),
         },

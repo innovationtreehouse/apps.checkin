@@ -84,11 +84,10 @@ describe('Trusted Adults — mutation + audit are atomic', () => {
         await wipe();
         const hh = await prisma.household.create({ data: { name: `Family HH ${TAG}` } });
         householdId = hh.id;
-        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, householdId: hh.id } });
+        const lead = await fixtureClient.person.create({ data: { name: 'Lead', email: `lead-${TAG}@ex.com`, isHouseholdLead: true, householdId: hh.id } });
         leadId = lead.id;
-        await prisma.person.update({ where: { id: lead.id }, data: { isHouseholdLead: true } });
         const boardHh = await prisma.household.create({ data: { name: `Board HH ${TAG}` } });
-        boardId = (await fixtureClient.person.create({ data: { name: 'Boardie', isBoardMember: true, householdId: boardHh.id } })).id;
+        boardId = (await fixtureClient.person.create({ data: { name: 'Boardie', isBoardMember: true, isHouseholdLead: true, householdId: boardHh.id } })).id;
     });
 
     afterAll(async () => {

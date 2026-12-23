@@ -156,7 +156,12 @@ export function calendarDayIn(instant: Date | string | number, timeZone: string)
 
 /** The instant a calendar day (UTC midnight, the `@db.Date` shape) begins in `timeZone`: its local midnight. */
 export function dayStartIn(day: Date, timeZone: string): Date {
-    return fromZonedTime(`${day.toISOString().slice(0, 10)}T00:00:00`, timeZone);
+    return fromZonedTime(`${isoDay(day)}T00:00:00`, timeZone);
+}
+
+/** A calendar day (UTC midnight, the `@db.Date` shape) as "yyyy-mm-dd". For a moment, take its day with calendarDayIn first. */
+export function isoDay(day: Date): string {
+    return day.toISOString().slice(0, 10);
 }
 
 /**

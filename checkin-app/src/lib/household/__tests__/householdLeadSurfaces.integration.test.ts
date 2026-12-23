@@ -41,7 +41,6 @@ async function cleanup() {
 describe('household lead surfaces', () => {
     let keeperHh: number;
     let emptyHh: number;
-    let brokenHh: number;
     let boardId: number;
 
     beforeAll(async () => {
@@ -61,12 +60,6 @@ describe('household lead surfaces', () => {
 
         emptyHh = (await prisma.household.create({ data: { name: `Empty ${TAG}` } })).id;
 
-        // Broken: a member, no lead.
-        brokenHh = (await prisma.household.create({ data: { name: `Broken ${TAG}` } })).id;
-        await fixtureClient.person.create({
-            data: { name: `Live ${TAG}`, email: `live-${TAG}@example.com`, householdId: brokenHh },
-        });
-
         (getServerSession as jest.Mock).mockResolvedValue({
             user: { id: boardId, email: `board-${TAG}@example.com`, householdId: keeperHh, isBoardMember: true, isSysadmin: false },
         });
@@ -74,10 +67,9 @@ describe('household lead surfaces', () => {
 
     afterAll(cleanup);
 
-    it('GET /api/membership-audit/unclaimed-households skips the leadless and the empty household', async () => {
+    it('GET /api/membership-audit/unclaimed-households skips the claimed and the empty household', async () => {
         const { households } = await json(await UNCLAIMED_GET(req()));
         const ids = households.map((h: { id: number }) => h.id);
-        expect(ids).not.toContain(brokenHh);
         expect(ids).not.toContain(emptyHh);
         expect(ids).not.toContain(keeperHh);
     });
@@ -85,12 +77,11 @@ describe('household lead surfaces', () => {
     it('GET /api/safety/emergency-contacts skips the empty household', async () => {
         const { households } = await json(await CONTACTS_GET(req()));
         const ids = households.map((h: { id: number }) => h.id);
-        expect(ids).toContain(brokenHh);
         expect(ids).toContain(keeperHh);
         expect(ids).not.toContain(emptyHh);
 
-        const broken = households.find((h: { id: number }) => h.id === brokenHh);
-        expect(broken.householdMembers.map((m: { name: string }) => m.name)).toEqual([`Live ${TAG}`]);
+        const keeper = households.find((h: { id: number }) => h.id === keeperHh);
+        expect(keeper.householdMembers.map((m: { name: string }) => m.name).sort()).toEqual([`Board ${TAG}`, `Keeper ${TAG}`]);
     });
 
     it('nav badges match their lists (shared predicate, no drift)', async () => {

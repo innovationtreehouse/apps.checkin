@@ -17,7 +17,7 @@ import { setBucketOwner, setBucketTreasurer } from "@/lib/finance/budgetOwners";
 import { createTrustedAdult, decideReview, revokeReview, renewTrustedAdult } from "@/lib/trusted-adult/service";
 import { DEV_SEED_BUCKET_CLASSES, DEV_SEED_ORG_LEVEL_BUCKETS } from "@/lib/dev/linkNames";
 import type { ScholarshipRequestKind } from "@/generated/prisma/client";
-import { seedToday, type SeedProgram } from "@/lib/dev/seed-helpers";
+import { seedSignIn, seedToday, type SeedProgram } from "@/lib/dev/seed-helpers";
 
 // The dev scenario on top of seedBaseline: households in each membership state, program staff,
 // buckets for every Class the seed links, enrollments with payment-plan requests, and attendance.
@@ -266,7 +266,9 @@ async function seedBuckets(prisma: Db, boardId: number, leadId: number, people: 
         await setBucketOwner(boardId, bucket.id, leadId);
     }
     const frc = await prisma.budgetOwner.findFirstOrThrow({ where: { name: "FRC Team" } });
-    await setBucketTreasurer(boardId, frc.id, people.get("Maja Lindqvist")!.id, true);
+    const treasurerId = people.get("Maja Lindqvist")!.id;
+    await seedSignIn(prisma, treasurerId);
+    await setBucketTreasurer(boardId, frc.id, treasurerId, true);
 }
 
 async function seedProgramStaff(prisma: Db, people: Map<string, Person>): Promise<void> {

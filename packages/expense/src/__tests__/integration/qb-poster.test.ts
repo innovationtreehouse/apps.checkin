@@ -4,23 +4,24 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { ServiceError, type FailureReport } from "@checkin/component-kit";
-import { MAX_CREATES_PER_DAY, Pacer, QuickBooksClient, STALE_CLAIM_MS, qbKey, type QboBill, type QboPurchase } from "@checkin/quickbooks";
+import { MAX_CREATES_PER_DAY, Pacer, QUICKBOOKS_UNSURE, QuickBooksClient, STALE_CLAIM_MS, qbKey, type QboBill, type QboPurchase } from "@checkin/quickbooks";
 import { describeDb, placeIn } from "../helpers/db";
-import { inertOutbound, type Outbound } from "../../contract";
+import { inertOutbound, inertQbReader, type Outbound, type OutcomeMail } from "../../contract";
 import type { Expense } from "../../db/schema";
 import { db } from "../../db";
 import { TEST_BUCKETS, bindPorts, catalogResolving, directory, principal, seedApproval, seedExpense, seedHold, seedLineItem, signAllLines, ORG } from "../helpers/seed";
 import { updateExpenseSettings } from "../../services/settingsService";
 import { checkAndProcessExpense, retryQbPost } from "../../lib/expense-qb-processor";
+import { sweepOutcomeNotices } from "../../lib/outcome-notices";
 import { expenseReasons } from "../../services/reasonService";
 import {
   drainExpenseOutbox, expenseWaitingToPost, postExpenseToQb, sweepExpenseQbStrays,
 } from "../../lib/expense-qb-poster";
-import { matchExpenseToQb, skipExpenseQb } from "../../services/qbMatchService";
+import { SKIP_BASES, matchExpenseToQb, skipExpenseQb, type SkipInput } from "../../services/qbMatchService";
 import { POSTED_CHECK_OFF, SKIPPED_CHECK_OFF, raiseStray } from "../../services/flagService";
 import { resubmitHeldExpense, setHeldLineAccount } from "../../services/holdService";
 import { runExpenseQbPosting } from "../../services/sweeps";
-import { retryStuckItem } from "../../stuckItems";
+import { retryStuckItem, stuckItems } from "../../stuckItems";
 
 const PAYMENT_ACCOUNT = "41";
 const VENDOR = "77";
@@ -172,6 +173,10 @@ const expenseRow = (id: string) => db.expense.findUniqueOrThrow({ where: { id } 
 
 /** The person pressing Retry on the Problems list or the expense. */
 const RETRIER = { userId: 500 };
+
+const WHY: SkipInput = { basis: "booked_by_hand", reason: "why" };
+/** The same skip once finance confirmed they checked QuickBooks. */
+const CHECKED: SkipInput = { ...WHY, checkedQuickBooks: true };
 
 beforeEach(async () => {
   qbo = new FakeQbo();
@@ -1711,11 +1716,11 @@ describeDb("QB closed books — a create that may have landed", () => {
     it.each(["UNBOOKED", "AMBIGUOUS", "NEEDS_FINANCE"])("skips a %s expense, audited with who and why, and the drain never takes it", async (state) => {
       const id = await unbooked(state);
 
-      await skipExpenseQb(finance, id, "  booked by hand in 2025  ");
+      await skipExpenseQb(finance, id, { basis: "booked_by_hand", reason: "  booked by hand in 2025  " });
 
       expect((await expenseRow(id)).qbMatchState).toBe("SKIPPED");
       expect(await db.expenseAuditLog.findFirst({ where: { expenseId: id, action: "qb_skipped" } })).toMatchObject({
-        userId: 500, valueBefore: state, valueAfter: "SKIPPED", notes: "booked by hand in 2025",
+        userId: 500, valueBefore: state, valueAfter: "SKIPPED:booked_by_hand", notes: "booked by hand in 2025",
       });
       await drainExpenseOutbox();
       expect(qbo.posts).toHaveLength(0);
@@ -1723,31 +1728,38 @@ describeDb("QB closed books — a create that may have landed", () => {
       await expect(matchExpenseToQb(finance, id, "hand-1")).rejects.toMatchObject({ status: 409 });
     });
 
+    it.each(SKIP_BASES)("records the basis %s", async (basis) => {
+      const id = await unbooked();
+      await skipExpenseQb(finance, id, { basis, reason: "why" });
+      expect((await expenseRow(id)).qbMatchState).toBe("SKIPPED");
+      expect(await db.expenseAuditLog.findFirst({ where: { expenseId: id, action: "qb_skipped" } })).toMatchObject({ valueAfter: `SKIPPED:${basis}`, notes: "why" });
+    });
+
     it("needs finance and a reason", async () => {
       const id = await unbooked();
-      await expect(skipExpenseQb(principal(500), id, "why")).rejects.toMatchObject({ status: 403 });
-      await expect(skipExpenseQb(finance, id, "   ")).rejects.toMatchObject({ status: 400 });
+      await expect(skipExpenseQb(principal(500), id, WHY)).rejects.toMatchObject({ status: 403 });
+      await expect(skipExpenseQb(finance, id, { ...WHY, reason: "   " })).rejects.toMatchObject({ status: 400 });
       expect((await expenseRow(id)).qbMatchState).toBe("UNBOOKED");
     });
 
     it("refuses a conflicted party", async () => {
       const id = await unbooked();
       const { submitterId } = await expenseRow(id);
-      await expect(skipExpenseQb(principal(submitterId, { isFinance: true }), id, "why")).rejects.toMatchObject({ status: 403 });
+      for (const input of [WHY, CHECKED]) await expect(skipExpenseQb(principal(submitterId, { isFinance: true }), id, input)).rejects.toMatchObject({ status: 403 });
       expect((await expenseRow(id)).qbMatchState).toBe("UNBOOKED");
     });
 
     it.each(["UNMATCHED", "POST_FAILED", "POSTING", "CREATED", "MATCHED", "SKIPPED"])("refuses a %s expense", async (state) => {
       const id = await unbooked(state);
-      await expect(skipExpenseQb(finance, id, "why")).rejects.toMatchObject({ status: 409 });
+      await expect(skipExpenseQb(finance, id, WHY)).rejects.toMatchObject({ status: 409 });
       expect((await expenseRow(id)).qbMatchState).toBe(state);
     });
 
-    it("links the app's own entry instead of skipping, and says so", async () => {
+    it.each([["", WHY], [", even once finance confirmed they checked", CHECKED]] as const)("links the app's own entry instead of skipping, and says so%s", async (_when, input) => {
       const id = await attempted();
       const own = qbo.purchases[0].Id;
 
-      await expect(skipExpenseQb(finance, id, "why")).rejects.toMatchObject({ status: 409, message: expect.stringContaining(own) });
+      await expect(skipExpenseQb(finance, id, input)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(own) });
 
       expect(await expenseRow(id)).toMatchObject({ qbMatchState: "CREATED", qbTxnId: own });
       expect(await db.expenseAuditLog.count({ where: { expenseId: id, action: "qb_skipped" } })).toBe(0);
@@ -1756,22 +1768,42 @@ describeDb("QB closed books — a create that may have landed", () => {
     it("skips an attempted expense when no entry of its own is found", async () => {
       const id = await attempted();
       qbo.purchases = [];
-      await skipExpenseQb(finance, id, "why");
+      await skipExpenseQb(finance, id, WHY);
       expect((await expenseRow(id)).qbMatchState).toBe("SKIPPED");
     });
 
-    it("answers 503 and changes nothing when the lookup fails", async () => {
+    /** Each way the app can't tell whether it booked the expense, and the status it answers. */
+    const CANNOT_TELL: [string, number, () => void][] = [
+      ["the lookup fails", 503, () => { qbo.mode = "down"; }],
+      ["QuickBooks is not connected", 503, () => bindPorts({ quickbooks: { posting: async () => null } })],
+      ["the QuickBooks login was revoked", 503, () => bindPorts({ quickbooks: { posting: async () => { throw new Error("invalid_grant"); } } })],
+      ["two entries carry its key", 409, () => {
+        const second = { ...qbo.purchases[0], Id: "7777" };
+        qbo.purchases.push(second);
+        qbo.createdAt.set(second.Id, new Date());
+      }],
+    ];
+
+    it.each(CANNOT_TELL)("when %s, refuses with the unsure code, then skips once finance confirms they checked", async (_case, status, breakIt) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
       const id = await attempted();
-      qbo.mode = "down";
-      await expect(skipExpenseQb(finance, id, "why")).rejects.toMatchObject({ status: 503 });
+      breakIt();
+      const refusal = await skipExpenseQb(finance, id, WHY).then(() => null, (err: unknown) => err);
+      expect(refusal).toMatchObject({ status, code: QUICKBOOKS_UNSURE });
       expect((await expenseRow(id)).qbMatchState).toBe("UNBOOKED");
+
+      await skipExpenseQb(finance, id, CHECKED);
+
+      expect(await expenseRow(id)).toMatchObject({ qbMatchState: "SKIPPED", qbTxnId: null });
+      const audit = await db.expenseAuditLog.findFirstOrThrow({ where: { expenseId: id, action: "qb_skipped" } });
+      expect(audit).toMatchObject({ valueAfter: "SKIPPED:booked_by_hand", notes: `why; checkedQuickBooks: ${refusal instanceof Error ? refusal.message : ""}` });
     });
 
     it("refuses when the app's own entry is held by another expense", async () => {
       const id = await attempted();
       const holder = await seedExpense({ state: "qb_complete", backfill: true });
       await db.expense.update({ where: { id: holder }, data: { qbTxnEntity: "Purchase", qbTxnId: qbo.purchases[0].Id } });
-      await expect(skipExpenseQb(finance, id, "why")).rejects.toMatchObject({ status: 409 });
+      await expect(skipExpenseQb(finance, id, WHY)).rejects.toMatchObject({ status: 409, code: QUICKBOOKS_UNSURE });
       expect((await expenseRow(id)).qbMatchState).toBe("UNBOOKED");
     });
 
@@ -1785,7 +1817,7 @@ describeDb("QB closed books — a create that may have landed", () => {
       await db.expense.update({ where: { id }, data: { qbMatchState: "UNBOOKED" } });
       await db.expenseTaxApproval.delete({ where: { expenseId: id } });
 
-      await expect(skipExpenseQb(finance, id, "why")).rejects.toMatchObject({ status: 409, message: "The expense's tax waits on finance; approve the tax first" });
+      await expect(skipExpenseQb(finance, id, CHECKED)).rejects.toMatchObject({ status: 409, message: "The expense's tax waits on finance; approve the tax first" });
       expect(await expenseRow(id)).toMatchObject({ qbMatchState: "UNBOOKED", qbTxnId: null });
       expect(await db.expenseAuditLog.count({ where: { expenseId: id, action: "qb_skipped" } })).toBe(0);
     });
@@ -1797,7 +1829,7 @@ describeDb("QB closed books — a create that may have landed", () => {
       qbo.gate = new Promise((resolve) => { release = resolve; });
       // The attempt above already called fetch; only a call after this clear is the skip's lookup.
       vi.mocked(fetch).mockClear();
-      const skipping = skipExpenseQb(finance, id, "why");
+      const skipping = skipExpenseQb(finance, id, CHECKED);
       await untilFetched();
 
       // A failed post meanwhile writes its audit row and leaves the state as it was.
@@ -1812,10 +1844,113 @@ describeDb("QB closed books — a create that may have landed", () => {
       const id = await unbooked();
       await db.expenseFlag.create({ data: { orgId: ORG, expenseId: id, kind: "QB_POST_HELD", audience: "FINANCE", detail: "dated in closed books" } });
 
-      await skipExpenseQb(finance, id, "why");
+      await skipExpenseQb(finance, id, WHY);
 
       expect((await db.expenseFlag.findFirstOrThrow({ where: { expenseId: id, kind: "QB_POST_HELD" } })).notes).toBe(SKIPPED_CHECK_OFF);
       expect(await expenseReasons(finance, id)).toEqual([]);
+    });
+  });
+
+  describe("finance settles an expense that could not be prepared", () => {
+    const finance = principal(500, { isFinance: true });
+    const REIMBURSEE = 42;
+    const mail = vi.fn<OutcomeMail["post"]>();
+    beforeEach(() => mail.mockReset().mockResolvedValue(undefined));
+
+    /** A signed $5 expense stuck in qb_error with an open account hold; the ports it needs are bound. */
+    async function unprepared(needsReimbursement = false) {
+      const bill = { id: "hand-1", txnDate: "2026-09-10", totalCents: 500, accountRef: PAYMENT_ACCOUNT, vendorRef: VENDOR };
+      bindPorts({
+        outcomeMail: { post: mail },
+        quickbooks: {
+          posting: async () => posting(),
+          reader: { ...inertQbReader, purchasesBetween: async () => [bill], billsBetween: async () => [bill] },
+          refs: { paymentAccountId: async () => PAYMENT_ACCOUNT, vendorIdFor: async () => VENDOR },
+        },
+      });
+      const id = await seedExpense({ state: "qb_error", receiptTotalCents: 500, needsReimbursement, reimburseePersonId: needsReimbursement ? REIMBURSEE : undefined });
+      await db.expense.update({ where: { id }, data: { receiptDate: "2026-09-10", isTestData: true, vendorName: "TEST-Acme", qbFirstFailedAt: new Date(), qbLastError: "catalog down" } });
+      const line = await seedLineItem(id, { manualQbAccount: "60", totalPriceCents: 500 });
+      await seedApproval(id, line, { budgetOwnerId: 7, status: "approved" });
+      await seedHold(id, line);
+      await signAllLines(id);
+      expect(await stuckItems()).toHaveLength(1);
+      return id;
+    }
+
+    /** Settled: off the Problems list and finance's queue, and no retry, resubmit or drain books it. */
+    async function expectSettled(id: string, qbMatchState: string) {
+      const settled = { state: "qb_complete", stage: "qb_complete", qbMatchState, qbFirstFailedAt: null, qbLastError: null, qbFaultText: null };
+      expect(await expenseRow(id)).toMatchObject(settled);
+      expect(await stuckItems()).toEqual([]);
+      expect(await expenseReasons(finance, id)).toEqual([]);
+      expect(await db.expenseHold.count({ where: { expenseId: id, status: "PENDING" } })).toBe(0);
+
+      await checkAndProcessExpense(ORG, id, RETRIER);
+      await resubmitHeldExpense(finance, id);
+      await expect(retryStuckItem({ id, step: "QuickBooks processing" }, RETRIER)).rejects.toMatchObject({ status: 404 });
+      expect(await retryQbPost(ORG, id, RETRIER)).toBe(false);
+      await drainExpenseOutbox();
+      expect(qbo.posts).toHaveLength(0);
+      expect(await expenseRow(id)).toMatchObject(settled);
+    }
+
+    it("by a match", async () => {
+      const id = await unprepared();
+      await matchExpenseToQb(finance, id, "hand-1");
+      expect((await expenseRow(id)).qbTxnId).toBe("hand-1");
+      await expectSettled(id, "MATCHED");
+    });
+
+    it.each(SKIP_BASES)("by a skip as %s, with no look at QuickBooks when nothing was sent", async (basis) => {
+      const id = await unprepared();
+      await skipExpenseQb(finance, id, { basis, reason: "why" });
+      expect(fetch).not.toHaveBeenCalled();
+      await expectSettled(id, "SKIPPED");
+    });
+
+    it.each(["match", "skip"] as const)("by linking the app's own entry in place of a %s, when a create may have landed", async (action) => {
+      const id = await unprepared();
+      await db.expense.update({ where: { id }, data: { qbCreateAttemptedAt: new Date(Date.now() - 60_000) } });
+      qbo.purchases.push({ Id: "5000", TxnDate: "2026-09-10", TotalAmt: 5, PrivateNote: `[checkin:${qbKey("expense", id)}]` });
+      qbo.createdAt.set("5000", new Date());
+
+      if (action === "match") await matchExpenseToQb(finance, id, "hand-1");
+      else await expect(skipExpenseQb(finance, id, CHECKED)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("5000") });
+
+      expect((await expenseRow(id)).qbTxnId).toBe("5000");
+      await expectSettled(id, "CREATED");
+    });
+
+    it("refuses a conflicted party and an expense a retry moved, changing nothing", async () => {
+      const id = await unprepared();
+      const { submitterId } = await expenseRow(id);
+      await expect(skipExpenseQb(principal(submitterId, { isFinance: true }), id, CHECKED)).rejects.toMatchObject({ status: 403 });
+      expect((await expenseRow(id)).stage).toBe("qb_error");
+
+      await db.expense.update({ where: { id }, data: { qbCreateAttemptedAt: new Date() } });
+      let release = () => {};
+      qbo.gate = new Promise((resolve) => { release = resolve; });
+      vi.mocked(fetch).mockClear();
+      const skipping = skipExpenseQb(finance, id, WHY);
+      await untilFetched();
+      await placeIn(id, "qb_pending");
+      release();
+      await expect(skipping).rejects.toMatchObject({ status: 409 });
+      expect(await expenseRow(id)).toMatchObject({ stage: "qb_pending", qbMatchState: "UNMATCHED" });
+    });
+
+    it.each([
+      ["a match", 2, (id: string) => matchExpenseToQb(finance, id, "hand-1")],
+      ["a skip as booked by hand", 2, (id: string) => skipExpenseQb(finance, id, WHY)],
+      ["a skip as not to be booked", 0, (id: string) => skipExpenseQb(finance, id, { basis: "not_to_book", reason: "why" })],
+    ] as const)("%s of a reimbursement sends %i outcome emails and leaves none owed", async (_how, sent, settle) => {
+      const id = await unprepared(true);
+      await settle(id);
+      expect(mail.mock.calls.map(([notice, to]) => [notice.outcome, to])).toEqual((["uploader", "reimbursee"] as const).slice(0, sent).map((to) => ["reimbursement_complete", to]));
+      expect(await sweepOutcomeNotices()).toEqual({ handedOver: 0, failed: 0 });
+      expect(mail).toHaveBeenCalledTimes(sent);
+      expect(await stuckItems()).toEqual([]);
     });
   });
 
@@ -1848,6 +1983,18 @@ describeDb("QB closed books — daily orphan sweep", () => {
     expect(await sweepExpenseQbStrays(ORG, posting())).toEqual({ entries: 1, flagged: 0, full: false });
     const flag = await db.expenseFlag.findFirstOrThrow({ where: { expenseId: id, kind: "QB_DUPLICATE_TO_VOID" } });
     expect(flag.detail).toBe(`QuickBooks Purchase ${qbo.purchases[0].Id} carries this expense's key but is not linked to it; void it or link it`);
+  });
+
+  it("does not ask finance to link an entry of a skipped expense", async () => {
+    const { id } = await outboxed("2026-09-10");
+    qbo.mode = "accept-then-drop";
+    await postExpenseToQb(ORG, id);
+    qbo.mode = "ok";
+    await db.expense.update({ where: { id }, data: { qbMatchState: "SKIPPED" } });
+
+    expect(await sweepExpenseQbStrays(ORG, posting())).toMatchObject({ flagged: 1 });
+    const flag = await db.expenseFlag.findFirstOrThrow({ where: { expenseId: id, kind: "QB_DUPLICATE_TO_VOID" } });
+    expect(flag.detail).toMatch(/not linked to it; void it, or leave it if it is the real entry$/);
   });
 
   /** Checks off the expense's duplicate-to-void review as finance would. */
@@ -1999,7 +2146,7 @@ describeDb("QB posting — an entry finance voided", () => {
     await db.expense.update({ where: { id }, data: { qbMatchState: "NEEDS_FINANCE" } });
     voidEntry(first);
 
-    await skipExpenseQb(finance, id, "booked by hand");
+    await skipExpenseQb(finance, id, WHY);
 
     expect(await expenseRow(id)).toMatchObject({ qbMatchState: "SKIPPED", qbTxnId: null });
   });

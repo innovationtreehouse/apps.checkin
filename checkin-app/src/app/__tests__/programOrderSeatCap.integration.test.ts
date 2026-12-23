@@ -7,7 +7,7 @@
  */
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import { reenrollPlace } from '@/lib/programs/enrollmentCommands';
-import { orderEntitlesEnrollment } from '@/lib/finance/reconcile/program';
+import { orderEntitlesEnrollment } from '@/lib/programs/orderEntitlement';
 import { withdrawParticipant } from '@/lib/program/capacity';
 import { personActor } from '@/lib/auditActor';
 import prisma from '@/lib/prisma';
@@ -40,7 +40,7 @@ describe('an order seat activates one person', () => {
 
     beforeAll(async () => {
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
-        leaderId = (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, householdId } })).id;
+        leaderId = (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, isHouseholdLead: true, householdId } })).id;
         programId = (await prisma.program.create({
             data: { leadMentorId: leaderId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT, maxParticipants: 10 },
         })).id;

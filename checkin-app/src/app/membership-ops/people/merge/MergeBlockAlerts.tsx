@@ -9,7 +9,7 @@ export function MergeBlockAlerts({ membershipBlockReason, swapClearsMembershipBl
   return (
     <>
       {membershipBlockReason && (
-        <Alert color="red" variant="light" fw={700} title="Household membership blocks this merge">
+        <Alert color="red" variant="light" fw={700} title="This merge is blocked">
           {membershipBlockReason}
           {swapClearsMembershipBlock && " Swapping which record is kept clears this."}
         </Alert>

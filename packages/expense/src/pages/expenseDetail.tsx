@@ -1,10 +1,11 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import {
-  Alert, Anchor, Badge, Button, Checkbox, Group, Mark, Menu, Modal, NumberInput, Paper, Select, Stack, Switch, Table, Text, TextInput, Textarea, Title,
+  Alert, Anchor, Badge, Button, Checkbox, Group, Mark, Menu, Modal, NumberInput, Paper, Radio, Select, Stack, Switch, Table, Text, TextInput, Textarea, Title,
 } from "@mantine/core";
 import { formatGtinDisplay } from "@checkin/gtin";
 import { formatCents } from "@checkin/money";
+import { QUICKBOOKS_UNSURE } from "@checkin/quickbooks/accountTypes";
 import { NOT_SENT, QB_OFF, STATE_COLORS, STATE_LABELS } from "../lib/expense-constants";
 import type { ExpenseWaitingOn } from "../lib/waiting-on";
 import { postedValues, reviewKindOf, type ReviewKind } from "../lib/flags";
@@ -382,30 +383,60 @@ interface Candidate {
 }
 
 /** The QuickBooks reasons finance answers with a skip. */
-const QB_SKIP_REASONS = new Set<ReasonCode>(["QB_UNBOOKED", "QB_AWAITING_MATCH", "QB_VENDOR_MISSING", "QB_POST_FAILED"]);
+const QB_SKIP_REASONS = new Set<ReasonCode>(["QB_UNBOOKED", "QB_AWAITING_MATCH", "QB_VENDOR_MISSING", "QB_POST_FAILED", "QB_PROCESSING_FAILED"]);
 
-/** Skips the expense for good, with the required reason. A refusal may have changed it, so the page rereads either way. */
+/**
+ * Skips the expense for good, with the required basis and reason. When the app can't tell whether it
+ * booked the expense, the dialog stays open and finance may confirm they checked and skip anyway. Any
+ * other refusal may have changed the expense, so the page rereads.
+ */
 function SkipButton({ base, onDecided, onRefused }: { base: string; onDecided: () => void; onRefused: () => void }) {
   const [asking, setAsking] = useState(false);
+  const [basis, setBasis] = useState<string | null>(null);
   const [why, setWhy] = useState("");
+  const [unsureWhy, setUnsureWhy] = useState<string | null>(null);
+  const [checkedQuickBooks, setCheckedQuickBooks] = useState(false);
+  const ask = () => {
+    setBasis(null);
+    setWhy("");
+    setUnsureWhy(null);
+    setCheckedQuickBooks(false);
+    setAsking(true);
+  };
+  const skip = async () => {
+    let unsure = false;
+    const skipped = await send(
+      `${base}/qb-resolve`,
+      "POST",
+      { action: "skip", basis, reason: why.trim(), ...(checkedQuickBooks && { checkedQuickBooks }) },
+      "Skipped in QuickBooks",
+      { [QUICKBOOKS_UNSURE]: (message) => { unsure = true; setUnsureWhy(message); } },
+    );
+    if (unsure) return;
+    setAsking(false);
+    if (skipped) onDecided();
+    else onRefused();
+  };
   return (
     <>
-      <Button size="xs" variant="default" onClick={() => { setWhy(""); setAsking(true); }}>Skip</Button>
+      <Button size="xs" variant="default" onClick={ask}>Skip</Button>
       <Modal opened={asking} onClose={() => setAsking(false)} title="Skip this expense in QuickBooks">
         <Stack>
           <Text size="sm">The app will never book or match this expense again. This cannot be undone.</Text>
-          <Textarea label="Why it is skipped" required value={why} onChange={(ev) => setWhy(ev.currentTarget.value)} />
-          <Button
-            disabled={!why.trim()}
-            onClick={async () => {
-              const skipped = await send(`${base}/qb-resolve`, "POST", { action: "skip", reason: why.trim() }, "Skipped in QuickBooks");
-              setAsking(false);
-              if (skipped) onDecided();
-              else onRefused();
-            }}
-          >
-            Skip this expense
-          </Button>
+          <Radio.Group label="Why skip it" required value={basis} onChange={setBasis}>
+            <Group mt={4}>
+              <Radio value="booked_by_hand" label="Booked by hand in QuickBooks" />
+              <Radio value="not_to_book" label="Shouldn't be booked" />
+            </Group>
+          </Radio.Group>
+          <Textarea label="Reason" required value={why} onChange={(ev) => setWhy(ev.currentTarget.value)} />
+          {unsureWhy !== null && (
+            <>
+              <Alert color="red">Not skipped: {unsureWhy}</Alert>
+              <Checkbox label="I checked QuickBooks; skip anyway" checked={checkedQuickBooks} onChange={(ev) => setCheckedQuickBooks(ev.currentTarget.checked)} />
+            </>
+          )}
+          <Button disabled={!basis || !why.trim()} onClick={() => void skip()}>Skip this expense</Button>
         </Stack>
       </Modal>
     </>
@@ -586,12 +617,16 @@ export default function ExpenseDetailPage({ id, listHref = "/expense/expenses", 
         <Paper withBorder p="sm">
           <Text fw={600} mb="xs">QuickBooks</Text>
           {open("QB_PROCESSING_FAILED") && (
-            <Button
-              size="xs"
-              onClick={async () => { if (await send(`/expense-holds/${encodeURIComponent(e.id)}/resubmit`, "POST", {}, "Retried")) await decided(); else reloadAll(); }}
-            >
-              Retry
-            </Button>
+            <Stack gap="xs">
+              <Text size="sm">Retry once the cause is fixed, or pick the entry finance already booked.</Text>
+              <Button
+                size="xs"
+                onClick={async () => { if (await send(`/expense-holds/${encodeURIComponent(e.id)}/resubmit`, "POST", {}, "Retried")) await decided(); else reloadAll(); }}
+              >
+                Retry
+              </Button>
+              <MatchPicker base={base} currency={e.currency} entity={e.needsReimbursement ? "Bill" : "Purchase"} onDecided={() => void decided()} />
+            </Stack>
           )}
           {e.qbMatchState === "NEEDS_FINANCE" && (
             <Stack gap="xs">

@@ -11,6 +11,7 @@ import { GET as getMine } from '@/app/api/programs/mine/route';
 import { enqueueToList } from '@/lib/emailOutbox';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { signedIn } from '@/test-helpers/signedIn';
 import { snapshotBoardSettings, setMembershipYearBoundary } from '@/test-helpers/boardSettings';
 import { getServerSession } from 'next-auth/next';
 import { ORG_DOMAIN } from '@/lib/config';
@@ -869,7 +870,7 @@ describe('Individual Program API Integration Tests', () => {
 
         beforeAll(async () => {
             const newLead = await fixtureClient.person.create({
-                data: { email: 'newlead-prog-id-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
+                data: { ...signedIn(), email: 'newlead-prog-id-api-test@example.com', name: 'New Lead', isDeclaredAdult: true, isHouseholdLead: true, household: { create: { name: "Test HH" } } }
             });
             newLeadId = newLead.id;
 
@@ -1821,7 +1822,7 @@ describe('Individual Program API Integration Tests', () => {
         let programId: number;
 
         beforeAll(async () => {
-            hhId = (await prisma.household.create({ data: { name: 'Roster Age HH' } })).id;
+            hhId = await householdWithLead(fixtureClient, { name: 'Roster Age HH' });
             // Turns 12 the day after the 2026-03-01 start.
             kidId = (await fixtureClient.person.create({ data: { email: 'rosterage-kid-prog-id-api-test@example.com', name: 'Age Kid', householdId: hhId, dateOfBirth: new Date(Date.UTC(2014, 2, 2)) } })).id;
             unknownId = (await fixtureClient.person.create({ data: { email: 'rosterage-unknown-prog-id-api-test@example.com', name: 'Unknown Age Kid', householdId: hhId } })).id;
@@ -1839,7 +1840,7 @@ describe('Individual Program API Integration Tests', () => {
         afterAll(async () => {
             await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.program.deleteMany({ where: { id: programId } });
-            await prisma.person.deleteMany({ where: { id: { in: [kidId, unknownId] } } });
+            await prisma.person.deleteMany({ where: { householdId: hhId } });
             await prisma.household.deleteMany({ where: { id: hhId } });
         });
 
@@ -1874,8 +1875,8 @@ describe('Individual Program API Integration Tests', () => {
 
         beforeAll(async () => {
             hhId = (await prisma.household.create({ data: { name: 'Roster Contact HH' } })).id;
-            kidId = (await fixtureClient.person.create({ data: { email: 'rostercontact-kid-prog-id-api-test@example.com', name: 'Contact Kid', householdId: hhId, dateOfBirth: new Date(Date.UTC(2015, 0, 1)) } })).id;
             parentInHhId = (await fixtureClient.person.create({ data: { email: 'rostercontact-parent-prog-id-api-test@example.com', name: FLAGGED_NAME, householdId: hhId, isHouseholdLead: true, isDeclaredAdult: true } })).id;
+            kidId = (await fixtureClient.person.create({ data: { email: 'rostercontact-kid-prog-id-api-test@example.com', name: 'Contact Kid', householdId: hhId, dateOfBirth: new Date(Date.UTC(2015, 0, 1)) } })).id;
             validContactId = (await prisma.emergencyContact.create({
                 data: { householdId: hhId, name: 'Valid Contact', phone: '555-0301', phoneDigits: '5550301', priority: 1 },
             })).id;
@@ -1926,7 +1927,7 @@ describe('Individual Program API Integration Tests', () => {
         const flaggedHtml = () => emailSpy.mock.calls.map(c => String(c[3].people)).join('\n');
 
         beforeAll(async () => {
-            hhId = (await prisma.household.create({ data: { name: 'Age HH' } })).id;
+            hhId = await householdWithLead(fixtureClient, { name: 'Age HH' });
             // Ages at the 2026-06-15 start: 10 and 15.
             kid10Id = (await fixtureClient.person.create({ data: { email: 'age10-prog-id-api-test@example.com', name: 'Ten Year Canary', householdId: hhId, dateOfBirth: new Date(Date.UTC(2016, 0, 1)) } })).id;
             kid15Id = (await fixtureClient.person.create({ data: { email: 'age15-prog-id-api-test@example.com', name: 'Fifteen Year Canary', householdId: hhId, dateOfBirth: new Date(Date.UTC(2011, 0, 1)) } })).id;
@@ -1946,7 +1947,7 @@ describe('Individual Program API Integration Tests', () => {
         afterAll(async () => {
             await fixtureClient.programParticipant.deleteMany({ where: { programId } });
             await prisma.program.deleteMany({ where: { id: programId } });
-            await prisma.person.deleteMany({ where: { id: { in: [kid10Id, kid15Id] } } });
+            await prisma.person.deleteMany({ where: { householdId: hhId } });
             await prisma.household.deleteMany({ where: { id: hhId } });
         });
 

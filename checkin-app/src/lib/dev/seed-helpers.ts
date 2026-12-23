@@ -39,11 +39,25 @@ function yearsBefore(today: Date, years: number): Date {
     return d;
 }
 
+/**
+ * Links a sign-in to a person, with a made-up provider and no tokens. A position of trust needs
+ * one (`assertMayTakePosition`), and persona-mint sign-in links none. Idempotent.
+ */
+export async function seedSignIn(prisma: Db, personId: number): Promise<void> {
+    const key = { provider: "dev-seed", providerAccountId: `person-${personId}` };
+    await prisma.account.upsert({
+        where: { provider_providerAccountId: key },
+        update: { userId: personId },
+        create: { ...key, userId: personId, type: "oauth" },
+    });
+}
+
 // System bypass: dev seed fixtures are the trusted source of their own grants — there is
 // no requesting user's authority to check, so this always passes a system actor (the
 // last-board-member guard still applies inside setRoleFlag; only the matrix is skipped).
 // A role only a Key Volunteer can hold makes the person a signed Key Volunteer first.
 async function seedRole(prisma: Db, personId: number, flag: RoleFlag): Promise<void> {
+    await seedSignIn(prisma, personId);
     if (KEY_VOLUNTEER_GATED_FLAGS.includes(flag)) await seedSignedKeyVolunteer(prisma, personId);
     await setRoleFlag(prisma, personId, flag, true, { system: "system:dev-seed" });
 }
@@ -142,7 +156,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
     await seedRole(prisma, isBoardMember.id, "isBoardMember");
     await seedEmergencyContact(prisma, isBoardMember.householdId);
 
-    await seedLead(prisma, (tx) => tx.person.upsert({
+    const parentFamily = await seedLead(prisma, (tx) => tx.person.upsert({
             where: { email: "parent.family@example.com" },
             update: { name: "Parent Family", phone: "555-555-0002", isDeclaredAdult: true },
             create: {
@@ -153,6 +167,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
                 householdId: household1.id,
             },
     }));
+    await seedSignIn(prisma, parentFamily.id);
 
     await prisma.person.upsert({
         where: { email: "parent2.family@example.com" },
@@ -177,7 +192,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
         },
     });
 
-    await seedLead(prisma, (tx) => tx.person.upsert({
+    const parentFamily2 = await seedLead(prisma, (tx) => tx.person.upsert({
             where: { email: "parent.family2@example.com" },
             update: { name: "Parent Family2", phone: "555-555-0004", isDeclaredAdult: true },
             create: {
@@ -188,6 +203,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
                 householdId: household2.id,
             },
     }));
+    await seedSignIn(prisma, parentFamily2.id);
 
     await seedLead(prisma, (tx) => tx.person.upsert({
             where: { email: "parent.family3@example.com" },
@@ -381,6 +397,7 @@ export async function seedBaseline(prisma: Db): Promise<void> {
         update: { level: "CERTIFIED" },
         create: { personId: certifiedAdult.id, toolId: drillPress.id, level: "CERTIFIED" },
     });
+    await seedSignIn(prisma, toolCertifier.id);
     await prisma.toolStatus.upsert({
         where: { personId_toolId: { personId: toolCertifier.id, toolId: tableSaw.id } },
         update: { level: "MAY_CERTIFY_OTHERS" },
@@ -501,8 +518,7 @@ export const RECEIPT_MAIL_SUBMITTER = "receipt.mail.submitter@example.com";
 
 /**
  * A receipt submitter with a linked sign-in, for the local seed only. Finance can assign mail only
- * to a person whose sign-in is verified (an Account row), and persona-mint sign-in links none, so
- * this persona carries one with a made-up provider and no tokens. Idempotent.
+ * to a person whose sign-in is verified (an Account row), which seedRole links. Idempotent.
  */
 export async function seedReceiptMailSubmitter(prisma: Db): Promise<void> {
     const person = await seedLead(prisma, (tx) => tx.person.upsert({
@@ -517,11 +533,6 @@ export async function seedReceiptMailSubmitter(prisma: Db): Promise<void> {
     }));
     await seedRole(prisma, person.id, "isInventoryManager");
     await seedEmergencyContact(prisma, person.householdId);
-    await prisma.account.upsert({
-        where: { provider_providerAccountId: { provider: "dev-seed", providerAccountId: "seed-receipt-mail-submitter" } },
-        update: { userId: person.id },
-        create: { userId: person.id, type: "oauth", provider: "dev-seed", providerAccountId: "seed-receipt-mail-submitter" },
-    });
 }
 
 /** Days from `today` to two weeks into the membership year after the one `today` is in. */
@@ -617,6 +628,7 @@ async function seedProgramPeople(prisma: Db): Promise<{ leadId: number; youthIds
         },
     }));
     await seedEmergencyContact(prisma, lead.householdId);
+    await seedSignIn(prisma, lead.id);
 
     const parent = await seedLead(prisma, (tx) => tx.person.upsert({
         where: { email: "program.family@example.com" },

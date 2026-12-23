@@ -10,7 +10,8 @@ import { DELETE, POST } from '@/app/api/programs/[id]/participants/route';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { getServerSession } from 'next-auth/next';
-import { orderEntitlesEnrollment, reconcileForwardProgram, type EntitlementOrder } from '@/lib/finance/reconcile/program';
+import { reconcileForwardProgram } from '@/lib/finance/reconcile/program';
+import { orderEntitlesEnrollment, type EntitlementOrder } from '@/lib/programs/orderEntitlement';
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import { signCheckout } from '@/lib/programs/checkoutSignature';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
@@ -80,7 +81,7 @@ describe('enroll by hand', () => {
         return fixtureClient.person.create({
             data: {
                 name: `Child ${TAG}`, email: `child-${n++}-${TAG}@example.com`, dateOfBirth: new Date('2015-01-01'),
-                ...(householdId ? { householdId } : { household: { create: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } } }),
+                ...(householdId ? { householdId } : { householdId: await householdWithLead(fixtureClient, { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT }) }),
             },
             select: { id: true, householdId: true },
         });
@@ -95,7 +96,7 @@ describe('enroll by hand', () => {
     }
 
     beforeAll(async () => {
-        financeHouseholdId = (await prisma.household.create({ data: { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT } })).id;
+        financeHouseholdId = await householdWithLead(fixtureClient, { name: `HH ${TAG}`, ...WITH_EMERGENCY_CONTACT });
         financeId = (await fixtureClient.person.create({ data: { name: `Finance ${TAG}`, email: `finance-${TAG}@example.com`, householdId: financeHouseholdId } })).id;
         sysadminId = (await fixtureClient.person.create({ data: { name: `Sysadmin ${TAG}`, email: `sysadmin-${TAG}@example.com`, householdId: await householdWithLead(fixtureClient, { name: `HH ${TAG}` }), isSysadmin: true } })).id;
         boardId = (await fixtureClient.person.create({ data: { name: `Board ${TAG}`, email: `board-${TAG}@example.com`, isHouseholdLead: true, household: { create: { name: `HH ${TAG}` } }, isBoardMember: true } })).id;
@@ -357,6 +358,14 @@ describe('enroll by hand', () => {
         } finally {
             await prisma.program.update({ where: { id: programId }, data: { orgMemberPriceCents: 1000, nonOrgMemberPriceCents: 1000 } });
         }
+    });
+
+    it.each(['OUTSIDE_PAYMENT', 'COMP'] as const)('the Board enrolls by hand as %s while a scholarship request is open: the place is confirmed and the request closes', async (basis) => {
+        const c = await child();
+        await claim(c.id, true);
+        as(boardId, { isBoardMember: true });
+        expect((await post({ personId: c.id, basis })).status).toBe(200);
+        expect(await rowOf(c.id)).toMatchObject({ status: 'ACTIVE', enrollmentBasis: basis, feeHelpRequest: 'NONE', isPaymentPlanRequested: false });
     });
 
     describe.each([

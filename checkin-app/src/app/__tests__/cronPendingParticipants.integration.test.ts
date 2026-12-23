@@ -277,7 +277,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             const householdC = await prisma.household.create({ data: { name: 'Email Test HH C' } });
             householdOverdueId = householdC.id;
             const overdue = await fixtureClient.person.create({
-                data: { email: 'overdue-pending-cron-email-test@example.com', name: 'Overdue Person', householdId: householdOverdueId }
+                data: { email: 'overdue-pending-cron-email-test@example.com', name: 'Overdue Person', isHouseholdLead: true, householdId: householdOverdueId }
             });
             eids.overdue = overdue.id;
 
@@ -285,7 +285,7 @@ describe('Cron Pending-Participants API Integration Tests', () => {
             const boardHousehold = await prisma.household.create({ data: { name: 'Email Test HH Board' } });
             householdBoardId = boardHousehold.id;
             const board = await fixtureClient.person.create({
-                data: { email: 'board-member-pending-cron-email-test@example.com', name: 'Board Member', householdId: householdBoardId, isBoardMember: true }
+                data: { email: 'board-member-pending-cron-email-test@example.com', name: 'Board Member', isHouseholdLead: true, householdId: householdBoardId, isBoardMember: true }
             });
             eids.board = board.id;
 

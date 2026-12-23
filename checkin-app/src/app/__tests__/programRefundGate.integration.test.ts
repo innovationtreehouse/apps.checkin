@@ -65,7 +65,7 @@ describe('a refunded order never activates a program place', () => {
         await prisma.boardSettings.upsert({ where: { id: 1 }, update: { boardEmailAddress: `board-${TAG}@example.com` }, create: { id: 1, boardEmailAddress: `board-${TAG}@example.com` } });
         householdId = (await prisma.household.create({ data: { name: `HH ${TAG}` } })).id;
         programId = (await prisma.program.create({
-            data: { leadMentorId: (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, householdId } })).id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT, claimantShopifyVariantId: CLAIMANT, maxParticipants: 2 },
+            data: { leadMentorId: (await fixtureClient.person.create({ data: { name: `Leader ${TAG}`, isHouseholdLead: true, householdId } })).id, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: VARIANT, claimantShopifyVariantId: CLAIMANT, maxParticipants: 2 },
         })).id;
     });
 

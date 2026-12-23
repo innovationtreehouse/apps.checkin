@@ -42,7 +42,7 @@ beforeEach(() => {
     mockPersonFindUnique.mockResolvedValue({ householdId: 7 });
 });
 
-type Route = (req: Request) => Promise<unknown>;
+type Route = (req: Request) => Promise<Response>;
 const profile = profileVisitsGET as unknown as Route;
 const household = householdVisitsGET as unknown as Route;
 
@@ -84,6 +84,13 @@ describe("visit windows", () => {
                 gte: "2026-10-25T05:00:00.000Z",
                 lt: "2026-11-09T06:00:00.000Z",
             });
+        });
+
+        it.each(["not-a-date", "2026-02-31"])("refuses %s with a 400 and reads no visits", async (date) => {
+            const res = await route(new Request(`http://localhost/api/visits?date=${date}`));
+            expect(res.status).toBe(400);
+            expect(await res.json()).toEqual({ error: "Invalid date" });
+            expect(mockFindMany).not.toHaveBeenCalled();
         });
     });
 

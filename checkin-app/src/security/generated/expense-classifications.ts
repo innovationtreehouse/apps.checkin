@@ -61,6 +61,7 @@ export const classifications = {
         stage: 'internal',
         backfill: 'internal',
         noteInLieuOfReceipt: 'internal',
+        noteInLieuReason: 'personal',
         qbMatchState: 'internal',
         qbTxnId: 'internal',
         qbTxnEntity: 'internal',

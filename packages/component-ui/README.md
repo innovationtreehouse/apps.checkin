@@ -3,10 +3,10 @@
 The client kit library pages and app pages load and write through: `useLoad`,
 `api()`, `HttpError`, `LoadError`, `Pager`, the viewer context, the
 organization's time zone (`useOrgTimeZone`), and `showSuccess` / `showError` /
-`showWarning`. App code uses it except the files on `rawFetchExemptions` in the
-root `eslint.config.mjs`, which call `fetch` directly. The rules for using it
-are in `docs/conventions.md` ("A library's pages share one client kit"). This
-file describes how the kit behaves.
+`showWarning`. App and package client code uses it except the files on
+`rawFetchExemptions` in the root `eslint.config.mjs`, which call `fetch`
+directly. The rules for using it are in `docs/conventions.md` ("A library's
+pages share one client kit"). This file describes how the kit behaves.
 
 ## Binding
 

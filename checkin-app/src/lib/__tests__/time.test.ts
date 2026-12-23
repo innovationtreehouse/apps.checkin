@@ -1,4 +1,4 @@
-import { formatDate, formatTime, formatDateTime, formatVisitRange, APP_TIMEZONE, toDatetimeLocal, fromDatetimeLocal, formatDateOnly, parseDateOnly, isYouth, calculateAge, calendarDayIn, dayStartIn, dayFilterBound } from '../time';
+import { formatDate, formatTime, formatDateTime, formatVisitRange, APP_TIMEZONE, toDatetimeLocal, fromDatetimeLocal, formatDateOnly, parseDateOnly, isYouth, calculateAge, calendarDayIn, dayStartIn, isoDay, dayFilterBound } from '../time';
 
 /** The instant formatters take the zone explicitly; these suites pass the org default. */
 const TZ = { timeZone: APP_TIMEZONE };
@@ -22,7 +22,7 @@ describe('calendar-date helpers', () => {
   it('round-trips picked date → stored value → display and input value', () => {
     for (const picked of ['2026-01-15', '2026-03-08', '2026-09-01', '2026-11-01']) {
       const stored = parseDateOnly(picked)!;
-      expect(stored.toISOString().split('T')[0]).toBe(picked);
+      expect(isoDay(stored)).toBe(picked);
       const [y, m, d] = picked.split('-').map(Number);
       expect(formatDateOnly(stored)).toBe(`${m}/${d}/${y}`);
     }

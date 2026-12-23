@@ -2,6 +2,7 @@ import prisma from '@/lib/prisma';
 import type { Role } from '@/security/core';
 import type { AuthenticatedUser } from '@/types/auth';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
+import { householdWithLead } from '@/test-helpers/householdLead';
 
 export interface Persona {
     role: Role;
@@ -29,7 +30,8 @@ async function ensure(
                 email,
                 name: mutate.name ?? emailSuffix,
                 ...mutate,
-                household: { create: { name: `${mutate.name ?? emailSuffix} Household` } },
+                // No persona is a lead: leading a household widens what a route shows.
+                householdId: await householdWithLead(fixtureClient, { name: `${mutate.name ?? emailSuffix} Household` }),
             },
         });
     } else {

@@ -6,6 +6,7 @@ import { useDisclosure } from '@mantine/hooks';
 import { errorMessage, HttpError, invalidateLoads, showError, showSuccess } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
 import { type AgeFacts, checkProgramAge } from '@/lib/programAge';
+import { ASK_LEAD_FOR_OWN_AGE, mayDeclareAges } from '@/lib/person/adultDob';
 import { notifyNavRefresh } from '@/lib/nav-refresh';
 import { aggregateEnrollOutcomes, buildShopifyCheckoutUrl, findRepeatPayments, type EnrollOutcome, type RepeatPayment } from './enroll';
 import { checkoutVariantId } from '@/lib/programs/variants';
@@ -99,10 +100,15 @@ export function useProgramEnrollment(id: string) {
   const [showEnrollmentSelection, setShowEnrollmentSelection] = useState(false);
   const [selectedParticipantIds, setSelectedParticipantIds] = useState<number[]>([]);
   const [showIntake, setShowIntake] = useState(false);
-  // An unknown age sees no payment surface; the intake panel asks for a DOB (or "over 25") first.
+  // An unknown age sees no payment surface; it is given first, in the intake panel or by a household lead.
   const ageUnknown = !!session && session.user.ageBand !== 'adult' && session.user.ageBand !== 'youth';
 
-  const householdLoad = useLoad<HouseholdAnswer>(showEnrollmentSelection ? '/api/household' : null);
+  // Whether an unknown age is the viewer's own to give depends on who leads the household.
+  const checksAgeSetter = ageUnknown && !session.user.householdLead;
+  const householdLoad = useLoad<HouseholdAnswer>(showEnrollmentSelection || checksAgeSetter ? '/api/household' : null);
+  const checkingAgeSetter = checksAgeSetter && !householdLoad.data && !householdLoad.error;
+  const leadMustAddAge = ageUnknown && !!householdLoad.data
+    && !mayDeclareAges(session.user.id, (householdLoad.data.household?.householdMembers ?? []).filter((m) => m.isHouseholdLead).map((m) => m.id));
   // Emergency contact isn't in /api/household; the process-free intake state has it.
   const intakeLoad = useLoad<IntakeAnswer>(showEnrollmentSelection ? '/api/household/intake' : null);
 
@@ -130,6 +136,7 @@ export function useProgramEnrollment(id: string) {
     // Only a lead enrolls another member, and only a lead receives that member's age.
     const viewerIsLead = householdLoad.data?.household?.householdMembers?.some((m) => m.id === viewer?.id && m.isHouseholdLead) ?? false;
     if (member.id !== viewer?.id && !viewerIsLead) return { reason: 'lead', label: 'A household lead must enroll them' };
+    if (member.id === viewer?.id && leadMustAddAge) return { reason: 'lead', label: ASK_LEAD_FOR_OWN_AGE };
     // Same eligibility rule as the enroll route: a declared over-25 adult clears
     // a youth minimum like "16 and up" without a DOB on file.
     const check = checkProgramAge({ ...member, ageToCome: member.ageToCome }, { minAge: program.minAge, maxAge: program.maxAge, asOf: program.startAt ?? today() });
@@ -158,7 +165,8 @@ export function useProgramEnrollment(id: string) {
   const hasValidEmergencyContact = intakeLoad.data?.hasEmergencyContact === true;
   const hasEnrollable = householdMembers.some((m) => { const r = enrollBlock(m).reason; return r === null || r === 'pending'; });
   // A freshly-signed-in user with no enrollable participant or no emergency contact is offered setup instead of a dead end.
-  const needsSetup = ageUnknown || (!!householdLoad.data && (!hasEnrollable || !hasValidEmergencyContact));
+  // Only a lead can save the setup form, so it is never offered to someone whose age a lead must add.
+  const needsSetup = !leadMustAddAge && (ageUnknown || (!!householdLoad.data && (!hasEnrollable || !hasValidEmergencyContact)));
 
   const startEnrollmentProcess = () => {
     if (!session) {
@@ -170,7 +178,8 @@ export function useProgramEnrollment(id: string) {
     // the account holder, the easiest person to enroll by accident.
     setSelectedParticipantIds([]);
     setShowEnrollmentSelection(true);
-    if (ageUnknown) setShowIntake(true);
+    // With the household unread, the picker shows the failure and its retry instead of the form.
+    if (ageUnknown && !householdLoad.error) setShowIntake(true);
   };
 
   // Back from the first-time intake panel: re-read the household so the new
@@ -441,7 +450,7 @@ export function useProgramEnrollment(id: string) {
   };
 
   return {
-    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown,
+    session, status, program, memberPlaceFree, programLoad, successMessage, startEnrollmentProcess, signInToProgram, showEnrollmentSelection, ageUnknown, checkingAgeSetter, leadMustAddAge,
     picker: {
       showIntake, setShowIntake, handleIntakeSaved, loadingHousehold, householdError, householdErrorWhat, reloadHousehold, householdMembers, enrollBlock, needsSetup,
       selectedParticipantIds, setSelectedParticipantIds, enrolling, handleEnroll, repeatPayments, setRepeatPayments,

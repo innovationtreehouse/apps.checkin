@@ -39,7 +39,7 @@ describe("runDevDataCheck (integration)", () => {
         const household = await prisma.household.create({ data: { name: `${TAG} household` } });
         householdId = household.id;
         const adult = await fixtureClient.person.create({
-            data: { name: `${TAG} adult`, email: `${TAG}@other.invalid`, householdId },
+            data: { name: `${TAG} adult`, email: `${TAG}@other.invalid`, isHouseholdLead: true, householdId },
         });
         const child = await fixtureClient.person.create({ data: { name: `${TAG} child`, householdId } });
         personIds = [adult.id, child.id];

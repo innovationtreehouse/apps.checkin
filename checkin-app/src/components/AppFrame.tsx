@@ -49,7 +49,7 @@ import Link from 'next/link';
 import { brand } from '@/brand';
 import { useIsDevInstance } from '@/components/EnvProvider';
 import { BuildInfoFooter } from '@/components/BuildInfoFooter';
-import { useTodoCounts } from '@/hooks/useTodoCounts';
+import { useTodoCounts, useTodoCountsRefresh } from '@/hooks/useTodoCounts';
 import { useConfirmNav } from '@/components/UnsavedChangesProvider';
 import { badgeText, sectionBadges } from '@/components/navBadges';
 import { CountBadge, badgeIntentFor } from '@/components/ui/CountBadge';
@@ -145,6 +145,7 @@ function AppFrameInner({ children }: { children: React.ReactNode }) {
   const [mobileOpened, { toggle: toggleMobile, close: closeMobile }] = useDisclosure(false);
   // Fetch before any early return so the hook order stays stable (rules of hooks).
   const todoCounts = useTodoCounts(!!session);
+  useTodoCountsRefresh(!!session);
 
   // Kiosk mode (mode=kiosk param or valid cert signature present): render full-screen,
   // no app chrome, cursor hidden — preserves the unattended Raspberry-Pi board behavior.

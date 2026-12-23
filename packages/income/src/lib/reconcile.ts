@@ -491,6 +491,8 @@ export function audit(
   actor: { userId: number | null; username?: string; reason?: string | null; correlationId?: string } = {
     userId: null,
   },
+  /** Facts about the action the row does not hold, logged beside its new state. */
+  details: Record<string, string | boolean> = {},
 ): Promise<void> {
   // A finance action that drops a stray-entry warning records the entry, so the orphan sweep never raises it again.
   const kept = strayEntriesOf(after.qbNote);
@@ -503,7 +505,7 @@ export function audit(
     entityType: "payout_reconciliation",
     entityId: after.id,
     before: before ? withoutFaultText(before) : undefined,
-    after: answered.length ? { ...withoutFaultText(after), answeredEntries: answered.map(answeredEntryRef) } : withoutFaultText(after),
+    after: { ...withoutFaultText(after), ...details, ...(answered.length && { answeredEntries: answered.map(answeredEntryRef) }) },
     reason: actor.reason,
     correlationId: actor.correlationId,
   });

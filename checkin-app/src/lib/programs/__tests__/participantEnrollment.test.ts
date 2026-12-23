@@ -283,6 +283,20 @@ describe('enrollParticipant: limits and the override', () => {
         expect(await enroll(board, { override: true })).toEqual({ refused: { status: 400, error: ENROLLMENT_CLOSED, requiresOverride: true } });
     });
 
+    it('refuses a finance holder overriding a closed program, though Finance may waive the fee', async () => {
+        mockDb.program.findUnique.mockResolvedValue(program({ enrollmentStatus: 'CLOSED' }));
+        expect(await enroll(finance, { basis: 'COMP', override: true })).toEqual({ refused: { status: 400, error: ENROLLMENT_CLOSED, requiresOverride: true } });
+        expect(enrollByHandIn).not.toHaveBeenCalled();
+    });
+
+    it('refuses a finance holder overriding a full program, though Finance may waive the fee', async () => {
+        jest.mocked(lockProgramForClaim).mockImplementationOnce(async (_tx, _programId, _seats, enforceLimits) => {
+            if (enforceLimits) throw new ProgramCapacityError(0);
+        });
+        await expect(enroll(finance, { basis: 'COMP', override: true })).rejects.toBeInstanceOf(ProgramCapacityError);
+        expect(enrollByHandIn).not.toHaveBeenCalled();
+    });
+
     it('enforces capacity under the lock unless the Board overrides', async () => {
         await enroll(parent, { override: true });
         expect(lockProgramForClaim).toHaveBeenLastCalledWith(mockTx, PROGRAM_ID, 1, true, mockToday);
@@ -397,6 +411,31 @@ describe('enrollParticipant: a $0 member price beside a full price', () => {
         await enroll(board, { basis: 'OUTSIDE_PAYMENT' });
         expect(enrollPlace).toHaveBeenCalledWith(mockTx, KEY, false, BOARD, {});
         expect(enrollByHandIn).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('enrollParticipant: the confirmation when someone is added by hand', () => {
+    it.each([
+        ['with the payment still owed', null],
+        ['on a payment made outside the store', 'OUTSIDE_PAYMENT'],
+        ['as a comp', 'COMP'],
+    ] as const)('sends one enrollment confirmation for the person added %s', async (_label, basis) => {
+        expect(await enroll(board, { basis })).toMatchObject({ enrollment: expect.anything() });
+        expect(sendNotification).toHaveBeenCalledTimes(1);
+        expect(sendNotification).toHaveBeenCalledWith(KID, 'PROGRAM_ENROLLMENT', { programName: 'Robotics' });
+        expect(sendHandEnrollmentConfirmation).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing when the enrollment is refused', async () => {
+        jest.mocked(hasHouseholdConflict).mockResolvedValueOnce(true);
+        expect(await enroll(board, { basis: 'COMP' })).toHaveProperty('refused');
+        mockDb.program.findUnique.mockResolvedValue(program({ enrollmentStatus: 'CLOSED' }));
+        expect(await enroll(board)).toHaveProperty('refused');
+        mockDb.program.findUnique.mockResolvedValue(program());
+        jest.mocked(lockProgramForClaim).mockRejectedValueOnce(new ProgramCapacityError(0));
+        await expect(enroll(board, { basis: 'COMP' })).rejects.toThrow(ProgramCapacityError);
+        expect(sendNotification).not.toHaveBeenCalled();
+        expect(sendHandEnrollmentConfirmation).not.toHaveBeenCalled();
     });
 });
 
