@@ -1906,6 +1906,10 @@ describe("running the check again", () => {
             order({ legacyId: programOrder, noteAttributes: await signedAttrs(programId, String(personId)) }),
             order({ legacyId: secondOrder, noteAttributes: attrs({ Membership_Process_ID: String(settled.processId) }) }),
         ];
+        // Each order still carries what it paid for: the program's seat, or the membership.
+        incomeOrderLines.mockImplementation(async (gids: string[]): Promise<IncomeMirrorLineRow[]> => gids.map((orderGid) => ({
+            orderGid, variantId: orderGid === orders[1].orderGid ? variantId : MEMBERSHIP_VARIANT, title: null, sku: null, quantity: 1, currentQuantity: 1, priceCents: 5000, discountCents: 0,
+        })));
         const processIds = [member.processId, settled.processId];
         const emailsBefore = await prisma.emailOutbox.count();
 
