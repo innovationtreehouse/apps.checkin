@@ -13,7 +13,7 @@ const daysAgo = (days: number) => new Date(NOW.getTime() - days * 86_400_000);
 
 function threshold(days: number) {
     jest.mocked(getExpenseSettings).mockResolvedValue({
-        capitalReviewEnabled: true, capitalTotalThresholdCents: null, capitalLineItemThresholdCents: null, boardReviewTotalCents: 200_000,
+        capitalReviewEnabled: true, capitalTotalThresholdCents: null, capitalLineItemThresholdCents: null, boardReviewTotalCents: 200_000, noteInLieuLimitCents: 5_000,
         everydayTotalLimitCents: 50_000, everydayItemLimitCents: 25_000, qbMatchWindowDays: 7, qbMaxCreatesPerRun: 25, qbMaxCreatesPerDay: 50,
         qbWaitWarningDays: days,
     });

@@ -11,7 +11,7 @@ import { actorOf } from "../lib/caller";
 import { writeAudit } from "../lib/audit";
 import { checkApprovalAutoTransition, deriveSystemApprovals, drainExpense } from "../lib/financial-flow";
 import { SYSTEM_ACTOR } from "../lib/system-actor";
-import { boardApprovalNeeded, clearFrom, householdAtSigning, isConflicted, filledSeatsByLine, lineHolds, lockBucketLines, lockExpense, signoffFactsByLine, signoffFactsForExpenses, unsignedLines } from "../lib/signoff-facts";
+import { clearFrom, householdAtSigning, isConflicted, filledSeatsByLine, lineHolds, lockBucketLines, lockExpense, signoffFactsByLine, signoffFactsForExpense, signoffFactsForExpenses, unsignedLines } from "../lib/signoff-facts";
 import { APPROVABLE_STATUSES, CLOSED_STATES, approvesAsStandIn, blockedSeats, boardAuthorizationRefusal, missingSeats, reimburseeUnknown, signoffRefusal, type FilledSeat, type Seat, type SignoffFacts } from "../lib/signoff";
 import { approvalWaitsOnBoard, lineActions, mayRecordBoardAuthorization, signatureTab, type LineActionsInput } from "../lib/line-actions";
 import { lookupCatalogInfo, saveCatalogSnapshots } from "../lib/expense-qb-processor";
@@ -315,7 +315,7 @@ async function openExpense(tx: Tx, expenseId: string) {
 /**
  * Records what the Board authorized: its own decision, or the approved program-budget line that
  * covers the purchase. It stands in for the Board seat on a card charge's org-level lines and
- * clears the hold on a purchase at or over the Board-review total; an expense needing neither
+ * clears the hold of an expense that needs the Board's approval (needsBoardApproval); an expense needing neither
  * takes none. It is not an approval. The text is required, a conflicted caller is refused (a
  * FINANCE holder records it, else a Board member), and once recorded it is not changed. It closes
  * THRESHOLD_CROSSED, which asks the same question.
@@ -327,9 +327,10 @@ export async function recordBoardAuthorization(principal: ExpensePrincipal, expe
   const state = await db.$transaction(async (tx) => {
     const expense = await openExpense(tx, expenseId);
     if (expense.boardAuthorization !== null) throw new ServiceError(409, "The Board authorization is already recorded");
-    const facts = [...(await signoffFactsByLine(tx, expense)).values()];
-    if (!facts.some((f) => f.boardSeat) && !(await boardApprovalNeeded(tx, expense))) {
-      throw new ServiceError(400, "This expense takes no Board authorization: no line takes the Board seat and it is under the Board-review total");
+    const { byLine, boardApprovalNeeded } = await signoffFactsForExpense(tx, expense);
+    const facts = [...byLine.values()];
+    if (!facts.some((f) => f.boardSeat) && !boardApprovalNeeded) {
+      throw new ServiceError(400, "This expense takes no Board authorization: no line takes the Board seat and the expense doesn't need the Board's approval");
     }
     if (reimburseeUnknown(expense)) throw new ServiceError(409, "The reimbursee is unknown; FINANCE sets it before the Board authorization is recorded");
     const refusal = boardAuthorizationRefusal(facts, actor.userId);
@@ -354,8 +355,8 @@ export async function recordBoardAuthorization(principal: ExpensePrincipal, expe
 export async function signoffStatus(expenseId: string) {
   const expense = await db.expense.findFirst({ where: { id: expenseId, orgId: await getOrgId() } });
   if (!expense) throw new ServiceError(404, "Expense not found");
-  const [facts, filled, approval] = await Promise.all([signoffFactsByLine(db, expense), filledSeatsByLine(db, expenseId), boardApprovalNeeded(db, expense)]);
-  return [...facts].map(([lineItemId, f]) => {
+  const { byLine, filled, boardApprovalNeeded: approval } = await signoffFactsForExpense(db, expense);
+  return [...byLine].map(([lineItemId, f]) => {
     const seats = filled.get(lineItemId) ?? [];
     return { lineItemId, filled: seats, missing: lineHolds(approval, f, seats), blocked: blockedSeats(f, seats) };
   });

@@ -387,6 +387,8 @@ export interface ExpenseSettings {
   capitalTotalThresholdCents: number | null;
   capitalLineItemThresholdCents: number | null;
   boardReviewTotalCents: number;
+  /** A reimbursement on a signed note at or over this needs the Board's recorded decision. */
+  noteInLieuLimitCents: number;
   everydayTotalLimitCents: number;
   everydayItemLimitCents: number;
   qbMatchWindowDays: number;

@@ -20,6 +20,14 @@ describe("boardOnlyChanges", () => {
     expect(boardOnlyChanges(current, { boardReviewTotalCents: 200_001 })).toEqual(["boardReviewTotalCents"]);
   });
 
+  it("FINANCE lowers the note limit or returns it to $50; only the Board raises it above $50", () => {
+    expect(DEFAULT_EXPENSE_SETTINGS.noteInLieuLimitCents).toBe(5_000);
+    expect(boardOnlyChanges(current, { noteInLieuLimitCents: 2_500 })).toEqual([]);
+    expect(boardOnlyChanges({ ...current, noteInLieuLimitCents: 2_500 }, { noteInLieuLimitCents: 5_000 })).toEqual([]);
+    expect(boardOnlyChanges(current, { noteInLieuLimitCents: 5_001 })).toEqual(["noteInLieuLimitCents"]);
+    expect(financeCeilingCents("noteInLieuLimitCents", 2_500)).toBe(5_000);
+  });
+
   it.each(["capitalTotalThresholdCents", "capitalLineItemThresholdCents"] as const)(
     "%s: raising it is the Board's; lowering it, to 0 included, is FINANCE's",
     (field) => {

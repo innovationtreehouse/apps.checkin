@@ -46,8 +46,15 @@ const OLD_MACHINE: Record<ExpenseState, Partial<Record<OldEvent, Target>>> = {
   rejected: {},
 };
 
-/** Finance's match or skip of an expense that could not be prepared. */
-const NEW_EDGES = ["qb_error -> qb_complete"];
+/** Finance's match or skip of an expense that could not be prepared, and its skip of one that waits for the Board. */
+const NEW_EDGES = [
+  "qb_error -> qb_complete",
+  "assign_ownership -> qb_complete",
+  "owner_approval -> qb_complete",
+  "capital_review -> qb_complete",
+  "set_depreciation_cycle -> qb_complete",
+  "qb_on_hold -> qb_complete",
+];
 
 /** Where the old machine sent an expense; an event it did not handle left the state as it was. */
 function oldNext(state: ExpenseState, event: OldEvent, flags: Flags): ExpenseState {

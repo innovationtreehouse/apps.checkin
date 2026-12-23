@@ -229,7 +229,7 @@ export async function rejectException(
   requireStatus(approval, LineItemOwnerApprovalStatus.exception_raised);
 
   await db.$transaction(async (tx) => {
-    await refuseConflicted(principal, await lockedExpense(tx, expenseId));
+    await refuseConflicted(principal, await lockedInOwnerApproval(tx, expenseId));
     await transition(tx, approval, { status: LineItemOwnerApprovalStatus.rejected, notes, decidedAt: new Date(), decidedByUserId: actor.userId });
     await writeAudit(tx, actor, {
       expenseId,

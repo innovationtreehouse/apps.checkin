@@ -13,7 +13,7 @@ import { advanceWorkflowInTx, type Actor } from "../lib/workflow-engine";
 import { writeAudit, writeOrgAudit } from "../lib/audit";
 import { matchedBaseline } from "../lib/expense-qb-drift";
 import { actorOf, callerId } from "../lib/caller";
-import { isConflicted, lockExpense, storedTaxWaits, unsignedLines } from "../lib/signoff-facts";
+import { isConflicted, lockExpense, storedTaxWaits, unsignedLines, waitsForBoardApproval } from "../lib/signoff-facts";
 import { reimburseeUnknown } from "../lib/signoff";
 import { requireFinance } from "./approvalService";
 import { SKIPPED_CHECK_OFF, checkOffHeldOnPost, checkOffOnLink } from "./flagService";
@@ -190,16 +190,21 @@ function refuseMoved(read: { stage: ExpenseState }, current: { stage: ExpenseSta
   if (current.stage !== read.stage) throw new ServiceError(409, "The expense changed meanwhile; reload and try again");
 }
 
+type ClosingExpense = { id: string; orgId: string; stage: ExpenseState };
+
+/** Closes an expense that could not be prepared, in the transaction that settles it. An expense past preparation is left as it is. */
+async function closeFailedPreparation(tx: Db, expense: ClosingExpense, actor: Actor, notToBook = false): Promise<void> {
+  if (expense.stage === "qb_error") await closeUnposted(tx, expense, "settleByFinance", actor, notToBook);
+}
+
 /**
- * Closes an expense that could not be prepared, in the transaction that settles it: its open account
- * holds are resolved and it moves to qb_complete with no outbox row, so nothing books it later. An
- * expense past preparation is left as it is. Call it under the expense's lock, and hand over the
- * email it owes after commit.
+ * Closes an open expense the app won't post: its open account holds are resolved and it moves to
+ * qb_complete with no outbox row, so nothing books it later. Call it under the expense's lock, and
+ * hand over the email it owes after commit.
  */
-async function closeFailedPreparation(tx: Db, expense: { id: string; orgId: string; stage: ExpenseState }, actor: Actor, notToBook = false): Promise<void> {
-  if (expense.stage !== "qb_error") return;
+async function closeUnposted(tx: Db, expense: ClosingExpense, event: "settleByFinance" | "skipBeforeBoard", actor: Actor, notToBook: boolean): Promise<void> {
   await tx.expenseHold.updateMany({ where: { expenseId: expense.id, status: ExpenseHoldStatus.PENDING }, data: { status: ExpenseHoldStatus.RESOLVED, resolvedAt: new Date() } });
-  await advanceWorkflowInTx(tx, { expenseId: expense.id, orgId: expense.orgId, currentState: expense.stage, event: "settleByFinance", actor, action: "qb_settled_by_finance", notToBook });
+  await advanceWorkflowInTx(tx, { expenseId: expense.id, orgId: expense.orgId, currentState: expense.stage, event, actor, action: "qb_settled_by_finance", notToBook });
 }
 
 /** The posting client; one that is missing or can't be obtained, such as on a revoked login, is unsure. */
@@ -348,8 +353,8 @@ async function refuseConflictedSkip(principal: ExpensePrincipal, expense: { subm
 
 /**
  * Finance skips an expense with a basis and a reason: it leaves the queue for good, and the drain never
- * posts or matches it again. One that could not be prepared moves to qb_complete with the skip, owing no
- * outcome email when it is not to be booked. An expense whose create may have landed looks for the app's own entry first;
+ * posts or matches it again. One that could not be prepared, or that waits for the Board's approval,
+ * moves to qb_complete with the skip, owing no outcome email when it is not to be booked. An expense whose create may have landed looks for the app's own entry first;
  * found, it is linked in place of the skip and the refusal names the entry, unless the expense's tax
  * waits on finance, when the skip is refused with nothing linked. Finance's confirmation that they
  * checked QuickBooks stands in only for a look that couldn't tell. Every post writes an
@@ -364,7 +369,8 @@ export async function skipExpenseQb(principal: ExpensePrincipal, expenseId: stri
   const auditBefore = await latestAuditId(db, expenseId);
   if (expense.qbTxnId) throw new ServiceError(409, "Expense is already linked to QuickBooks");
   const unprepared = expense.stage === "qb_error";
-  const skippable = unprepared ? expense.qbMatchState !== "POSTING" : SKIPPABLE_STATES.includes(expense.qbMatchState);
+  const beforeBoard = !unprepared && (await waitsForBoardApproval(db, expense));
+  const skippable = unprepared || beforeBoard ? expense.qbMatchState !== "POSTING" : SKIPPABLE_STATES.includes(expense.qbMatchState);
   if (!skippable || expense.stage === "rejected" || expense.backfill) {
     throw new ServiceError(409, "Expense is not in a state that can be skipped");
   }
@@ -392,6 +398,9 @@ export async function skipExpenseQb(principal: ExpensePrincipal, expenseId: stri
     ) {
       throw new ServiceError(409, "The app may have tried to book this expense meanwhile; reload and try again");
     }
+    if (beforeBoard && !(await waitsForBoardApproval(tx, current))) {
+      throw new ServiceError(409, "The expense no longer waits for the Board's approval; reload and try again");
+    }
     await tx.expense.update({ where: { id: expenseId }, data: { qbMatchState: "SKIPPED", qbFirstFailedAt: null, qbLastError: null, qbFaultText: null, qbTransientFailures: 0 } });
     await checkOffHeldOnPost(tx, expenseId, SKIPPED_CHECK_OFF);
     await writeAudit(tx, actorOf(principal), {
@@ -402,7 +411,9 @@ export async function skipExpenseQb(principal: ExpensePrincipal, expenseId: stri
       valueAfter: `SKIPPED:${input.basis}`,
       notes: unsureWhy === null ? why : `${why}; checkedQuickBooks: ${unsureWhy}`,
     });
-    await closeFailedPreparation(tx, current, actorOf(principal), input.basis === "not_to_book");
+    const notToBook = input.basis === "not_to_book";
+    if (beforeBoard) await closeUnposted(tx, current, "skipBeforeBoard", actorOf(principal), notToBook);
+    else await closeFailedPreparation(tx, current, actorOf(principal), notToBook);
   });
-  if (unprepared) await sendOutcomeNotices([expenseId]);
+  if (unprepared || beforeBoard) await sendOutcomeNotices([expenseId]);
 }
