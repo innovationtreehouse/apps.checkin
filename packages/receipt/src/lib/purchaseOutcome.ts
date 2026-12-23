@@ -24,6 +24,7 @@ const MONEY: Record<NonNullable<PurchaseOutcome["money"]>["status"], Omit<Outcom
   with_finance: { label: "With finance", tone: "waiting" },
   line_rejected: { label: "Line rejected", tone: "refused" },
   complete: { label: "Complete", tone: "done" },
+  not_posted: { label: "Closed by finance, not posted", tone: "waiting" },
   backfill: { label: "Complete (booked earlier)", tone: "done" },
 };
 
