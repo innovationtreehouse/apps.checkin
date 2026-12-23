@@ -416,6 +416,7 @@ export const classifications = {
         seatTakenWithoutSaleAt: 'hardship',
         enrollmentBasis: 'hardship',
         claimedAtZeroPrice: 'hardship',
+        claimedFullPriceCents: 'internal',
         endedAt: 'personal',
         reservedById: 'personal',
         reservedAt: 'personal',

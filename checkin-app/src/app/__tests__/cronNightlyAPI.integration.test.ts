@@ -461,6 +461,21 @@ describe('Cron Nightly API Integration Tests', () => {
             expect(await prisma.auditLog.count({ where: { tableName: 'Person', affectedEntityId: agedOut.id } })).toBe(0);
         });
 
+        it('deletes system metrics over 30 days old and keeps newer ones', async () => {
+            await closeAllOpenVisits();
+            mockBadVisitIds.clear();
+            const day = 24 * 60 * 60 * 1000;
+            const [old, kept] = await Promise.all([31, 29].map((days) =>
+                prisma.systemMetricLog.create({ data: { metric: 'nightly-test', value: 1, timestamp: new Date(Date.now() - days * day) } })
+            ));
+
+            expect((await GET(cronReq())).status).toBe(200);
+
+            const left = await prisma.systemMetricLog.findMany({ where: { id: { in: [old.id, kept.id] } }, select: { id: true } });
+            await prisma.systemMetricLog.deleteMany({ where: { metric: 'nightly-test' } });
+            expect(left).toEqual([{ id: kept.id }]);
+        });
+
         it('audits the DoB purge per person, attributed to cron:nightly, without recording the date', async () => {
             await closeAllOpenVisits();
             await prisma.auditLog.deleteMany();

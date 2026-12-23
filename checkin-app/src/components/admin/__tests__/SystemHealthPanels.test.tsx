@@ -12,34 +12,10 @@ beforeEach(() => resetRtl());
 afterEach(() => act(() => notifications.clean()));
 
 describe("SystemVersionBox", () => {
-  it("shows up to date when the running version matches the latest commit", async () => {
-    mockFetchJson({
-      "/api/system-status/kiosk-version": { version: "abc1234" },
-      "commits/main": { sha: "abc1234" },
-    });
+  it("shows the running version's short SHA", async () => {
+    mockFetchJson({ "/api/system-status/kiosk-version": { version: "abc1234def5678" } });
     renderWithProviders(<SystemVersionBox />);
-    expect(await screen.findByText(/System is up to date/)).toBeInTheDocument();
-  });
-
-  it("shows an update banner + commit list when behind main", async () => {
-    mockFetchJson({
-      "/api/system-status/kiosk-version": { version: "aaa1111" },
-      "commits/main": { sha: "bbb2222" },
-      "compare/": { commits: [{ sha: "ccc3333", html_url: "https://x/ccc3333", commit: { message: "Fix the thing\nmore detail" } }] },
-    });
-    renderWithProviders(<SystemVersionBox />);
-    expect(await screen.findByText(/Update Available!/)).toBeInTheDocument();
-    expect(screen.getByText(/Fix the thing/)).toBeInTheDocument();
-  });
-
-  it("does not compare a build with no SHA against GitHub", async () => {
-    mockFetchJson({
-      "/api/system-status/kiosk-version": { version: "dev" },
-      "commits/main": { sha: "bbb2222" },
-    });
-    renderWithProviders(<SystemVersionBox />);
-    expect(await screen.findByText("dev")).toBeInTheDocument();
-    expect(screen.queryByText(/Update Available!/)).not.toBeInTheDocument();
+    expect(await screen.findByText("abc1234")).toBeInTheDocument();
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 });

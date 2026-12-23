@@ -8,7 +8,7 @@ Two more incidents that same week (#791/#792, below) shared the root cause: nobo
 
 ## The deploy sequence
 
-Both `deploy-dev.yml` and `deploy-prod.yml` run the identical shape (dev triggers on merge to `main`; prod on a published GitHub release — see each file's header comment):
+Both `deploy-dev.yml` and `deploy-prod.yml` run the identical shape (dev ships `main` on a [30-minute cadence](dev-instance.md#deploys), so one deploy can carry several merges' migrations; prod on a published GitHub release — see each file's header comment):
 
 1. Merge/release triggers CI, then the deploy workflow builds and pushes an image.
 2. **A one-off ECS task runs `prisma migrate deploy` to completion** — ALL pending migrations, in filename order — before anything else touches the service ([`deploy-dev.yml`](../../.github/workflows/deploy-dev.yml), [`deploy-prod.yml`](../../.github/workflows/deploy-prod.yml)). The database is VPC-only, so this task (and any other one-off DB access) has to run inside ECS on the service's own network config — there's no reaching it from a laptop or a GitHub-hosted runner directly.
@@ -63,7 +63,7 @@ npx prisma migrate resolve --applied <migration_name>       # ONLY after manuall
 
 Run this via the same one-off ECS task pattern used for deploys (register a migrate task-def revision, `run-task` with a command override, since the DB is VPC-only and unreachable from outside it). This is exactly the unblock PR #791 needed after merging.
 
-- **Dev:** fix what made the migration fail, run the **Resolve a failed dev migration** workflow (`.github/workflows/db-resolve-rolled-back-dev.yml`) with the migration's name, then re-run the failed Deploy dev job. It only marks the migration rolled back, so use it only for a migration that rolled back whole (one wrapped in `BEGIN`/`COMMIT`).
+- **Dev:** fix what made the migration fail, run the **Resolve a failed dev migration** workflow (`.github/workflows/db-resolve-rolled-back-dev.yml`) with the migration's name, then run **Deploy dev** by hand, or wait for its next scheduled run. It only marks the migration rolled back, so use it only for a migration that rolled back whole (one wrapped in `BEGIN`/`COMMIT`).
 - **Staging:** Deploy staging's `resolve_rolled_back` input does the same before its migrate step.
 
 The same P3009 class shows up after a **squash**: PR #792 replaced 49 migration files with one baseline (`20260703130000_squashed_init`). Any database that had already applied the old chain has to have its ledger reconciled by hand before its next deploy —

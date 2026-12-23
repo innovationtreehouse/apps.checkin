@@ -517,6 +517,25 @@ describeDb("checkAndProcessExpense — failure path", () => {
     expect(await stuckItems()).toEqual([{ id, step: "QuickBooks processing", href: `/expense/expenses/${id}`, failedAt: qbFirstFailedAt }]);
   });
 
+  it("finance's resubmit answers an error and keeps the first failure time when it fails again, then moves on once the catalog reads", async () => {
+    const id = await seedExpense({ state: "qb_pending" });
+    const li = await seedLineItem(id, { partNumber: "PN-1", totalPriceCents: 100 });
+    await seedAccountMapping({ qbAccount: "4000" });
+    await signAllLines(id);
+    catalogResolvesAll({ [li]: "0000000000017" });
+    inv.lookupItems.mockRejectedValueOnce(catalogDown()).mockRejectedValueOnce(catalogDown());
+    await checkAndProcessExpense(ORG, id);
+    const { qbFirstFailedAt } = await db.expense.findUniqueOrThrow({ where: { id } });
+    const finance = principal(500, { isFinance: true });
+
+    await new Promise((r) => setTimeout(r, 5));
+    await expect(resubmitHeldExpense(finance, id)).rejects.toMatchObject({ status: 409, message: "Retried, and it failed again; the item's page shows why" });
+    expect(await db.expense.findUniqueOrThrow({ where: { id } })).toMatchObject({ state: "qb_error", qbFirstFailedAt });
+
+    await resubmitHeldExpense(finance, id);
+    expect(await db.expense.findUniqueOrThrow({ where: { id } })).toMatchObject({ state: "qb_complete", qbFirstFailedAt: null, qbLastError: null });
+  });
+
   it("ignores an expense that is not in a QB-processable state", async () => {
     const id = await seedExpense({ state: "owner_approval" });
 

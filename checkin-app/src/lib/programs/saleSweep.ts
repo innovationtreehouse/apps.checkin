@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import type { Prisma, Program } from "@/generated/prisma/client";
 import { config } from "@/lib/config";
 import { logger } from "@/lib/logger";
 import { deliverOutbox, enqueueToList } from "@/lib/emailOutbox";
@@ -70,33 +71,60 @@ export async function hideEndedProducts(now: Date): Promise<number> {
     return hidden;
 }
 
+/** A program made free: no price and no variant, though it may still name the products it once sold. */
+export const MADE_FREE: Prisma.ProgramWhereInput = {
+    shopifyVariantId: null,
+    claimantShopifyVariantId: null,
+    AND: [
+        { OR: [{ orgMemberPriceCents: null }, { orgMemberPriceCents: 0 }] },
+        { OR: [{ nonOrgMemberPriceCents: null }, { nonOrgMemberPriceCents: 0 }] },
+    ],
+};
+
+type StoreProducts = Pick<Program, "id" | "shopifyProductId" | "productHiddenAt" | "claimantShopifyProductId" | "claimantProductHiddenAt">;
+
+/**
+ * Takes a program's store products off sale, those not hidden yet. Each
+ * product's stamp is set only after Shopify confirms; `confirmed` is false when
+ * one was not.
+ */
+export async function hideBothProducts(program: StoreProducts, now: Date): Promise<{ hidden: number; confirmed: boolean }> {
+    let hidden = 0;
+    let confirmed = true;
+    if (program.shopifyProductId && !program.productHiddenAt) {
+        if (await setProgramProductOffSale(program)) {
+            hidden += (await prisma.program.updateMany({ where: { id: program.id, productHiddenAt: null }, data: { productHiddenAt: now } })).count;
+        } else confirmed = false;
+    }
+    if (program.claimantShopifyProductId && !program.claimantProductHiddenAt) {
+        if (await setProgramProductOffSale({ shopifyProductId: program.claimantShopifyProductId })) {
+            hidden += (await prisma.program.updateMany({ where: { id: program.id, claimantProductHiddenAt: null }, data: { claimantProductHiddenAt: now } })).count;
+        } else confirmed = false;
+    }
+    return { hidden, confirmed };
+}
+
 /**
  * Takes both store products of every ended (FINISHED) program off sale, so an
  * ended program can't be paid for; the Board settles its unpaid claims by hand.
- * Each product's stamp is set only after Shopify confirms, so a failed hide
- * (already alerted) is retried on the next run. Nothing re-lists either product.
+ * The same for a program made free. A failed hide (already alerted) is retried
+ * on the next run. Nothing here re-lists either product.
  */
-async function hideFinishedProducts(now: Date): Promise<number> {
+async function hideUnsellableProducts(now: Date): Promise<number> {
     const owed = await prisma.program.findMany({
         where: {
-            phase: "FINISHED",
-            OR: [
-                { productHiddenAt: null, shopifyProductId: { not: null } },
-                { claimantProductHiddenAt: null, claimantShopifyProductId: { not: null } },
+            AND: [
+                { OR: [{ phase: "FINISHED" }, MADE_FREE] },
+                { OR: [
+                    { productHiddenAt: null, shopifyProductId: { not: null } },
+                    { claimantProductHiddenAt: null, claimantShopifyProductId: { not: null } },
+                ] },
             ],
         },
         select: { id: true, shopifyProductId: true, productHiddenAt: true, claimantShopifyProductId: true, claimantProductHiddenAt: true },
     });
     let hidden = 0;
-    for (const program of owed) {
-        if (program.shopifyProductId && !program.productHiddenAt && await setProgramProductOffSale(program)) {
-            hidden += (await prisma.program.updateMany({ where: { id: program.id, productHiddenAt: null }, data: { productHiddenAt: now } })).count;
-        }
-        if (program.claimantShopifyProductId && !program.claimantProductHiddenAt
-            && await setProgramProductOffSale({ shopifyProductId: program.claimantShopifyProductId })) {
-            hidden += (await prisma.program.updateMany({ where: { id: program.id, claimantProductHiddenAt: null }, data: { claimantProductHiddenAt: now } })).count;
-        }
-    }
+    for (const program of owed) hidden += (await hideBothProducts(program, now)).hidden;
     return hidden;
 }
 
@@ -146,7 +174,7 @@ async function notifyUnpaidClaims(now: Date): Promise<number> {
 export async function runSaleSweep(now: Date = new Date()): Promise<{ salesEnded: number; productsHidden: number; unpaidNotified: number } | { error: string }> {
     try {
         const salesEnded = await endDueSales(now, await orgToday(now));
-        const productsHidden = await hideEndedProducts(now) + await hideFinishedProducts(now);
+        const productsHidden = await hideEndedProducts(now) + await hideUnsellableProducts(now);
         return { salesEnded, productsHidden, unpaidNotified: await notifyUnpaidClaims(now) };
     } catch (e) {
         logger.error("[sale-sweep] failed:", e);

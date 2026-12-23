@@ -1,5 +1,5 @@
 /** A vendor listed as non-inventory: listing from a receipt, its waiting receipts, intake, removal, org scope. */
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { db } from "../../db";
 import { ingestReceipt } from "../../services/receiptIntakeService";
 import { nonInventoryVendorService } from "../../services/nonInventoryVendorService";
@@ -65,6 +65,38 @@ describeDb("listing a vendor from a receipt", () => {
     await nonInventoryVendorService.markFromReceipt(second.id);
     expect(await db.nonInventoryVendor.findMany()).toEqual([expect.objectContaining({ vendorName: "Duke Energy", addedByUserId: MANAGER.id })]);
     expect(await statuses(second.id)).toEqual(["non_inventory", "non_inventory"]);
+  });
+
+  it("stopping partway keeps the vendor listed and the marks made, and listing it again marks the rest", async () => {
+    const receipts = [await waiting("Duke Energy"), await waiting("Duke Energy"), await waiting("Duke Energy")];
+    const all = () => Promise.all(receipts.map(async ({ id }) => ({ id, statuses: await statuses(id) })));
+    const marked = ["non_inventory", "non_inventory"];
+
+    // The second receipt the listing reaches, whichever it is, fails.
+    const findMany = db.receivedReceiptLineStatus.findMany.bind(db.receivedReceiptLineStatus);
+    const reached = new Set<unknown>();
+    const spy = vi.spyOn(db.receivedReceiptLineStatus, "findMany").mockImplementation((async (args: Parameters<typeof findMany>[0]) => {
+      reached.add(args?.where?.receivedReceiptId);
+      if (reached.size > 1) throw new Error("db blip");
+      return findMany(args);
+    }) as never);
+    try {
+      await expect(nonInventoryVendorService.markFromReceipt(receipts[0].id)).rejects.toThrow("db blip");
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(await db.nonInventoryVendor.findMany()).toEqual([expect.objectContaining({ vendorName: "Duke Energy" })]);
+    const partway = await all();
+    expect(partway.filter((r) => reached.has(r.id) && r.statuses.every((s) => s === "non_inventory"))).toHaveLength(1);
+    const unmarked = partway.filter((r) => r.statuses.includes("unrecognized"));
+    expect(unmarked.map((r) => r.statuses)).toEqual([["unrecognized", "recognized"], ["unrecognized", "recognized"]]);
+    for (const { id } of unmarked) expect((await db.receivedReceipt.findUniqueOrThrow({ where: { id } })).state).toBe("pending_review");
+
+    await nonInventoryVendorService.markFromReceipt(unmarked[0].id);
+
+    expect((await all()).map((r) => r.statuses)).toEqual([marked, marked, marked]);
+    expect(await db.nonInventoryVendor.count()).toBe(1);
   });
 
   it("refuses a receipt with no vendor name (422) and one no longer editable (409)", async () => {

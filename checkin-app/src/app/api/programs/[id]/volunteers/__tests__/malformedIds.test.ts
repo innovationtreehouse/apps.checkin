@@ -95,3 +95,10 @@ describe.each(["POST", "DELETE", "PATCH"] as const)("%s /api/programs/[id]/volun
         expect(prisma.program.findUnique).not.toHaveBeenCalled();
     });
 });
+
+it.each(["POST", "DELETE", "PATCH"] as const)("%s /api/programs/[id]/volunteers is a 404 for a program that does not exist", async (method) => {
+    jest.mocked(prisma.program.findUnique).mockResolvedValueOnce(null);
+    const res = await call(method, "1", { personId: 5, isCore: true });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual(expect.objectContaining({ error: "Program not found" }));
+});

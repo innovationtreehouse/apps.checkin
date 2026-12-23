@@ -15,7 +15,7 @@ import { explain, type Cause, type SeatFacts } from "./reasons";
 
 /** The order facts a program entitlement is judged on — built from the webhook
  *  payload or the mirror, so both paths judge the same thing. */
-export interface EntitlementOrder extends Pick<MirrorOrder, "financialStatus" | "cancelledAt" | "totalRefundedCents" | "legacyId"> {
+export interface EntitlementOrder extends Pick<MirrorOrder, "financialStatus" | "cancelledAt" | "totalRefundedCents" | "discountCents" | "legacyId"> {
     /** `quantity` is the original count; `currentQuantity` excludes units an edit or refund took off. */
     lines: { variantId: string; quantity: number; currentQuantity: number; unitPriceCents?: number | null }[];
     /** The order's CheckMeIn_Checkout_Sig cart attribute (lib/programs/checkoutSignature). */

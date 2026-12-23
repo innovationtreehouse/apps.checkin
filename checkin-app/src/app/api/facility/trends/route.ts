@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { getAppSettings } from "@/lib/appSettings";
 import { handler, ApiResponseError, badRequest } from "@/security/handler";
 import { toZonedTime } from "date-fns-tz";
+import { calendarDayIn } from "@/lib/time";
 import { getPeriodStart, type PeriodType } from "@/lib/timePeriods";
 
 function getHoursBetween(arrived: Date, departed: Date | null): number {
@@ -26,14 +27,8 @@ function formatPeriodLabel(date: Date, period: PeriodType, locale: string, timeZ
     }
 }
 
-function getLookbackMonths(period: PeriodType): number {
-    switch (period) {
-        case "week": return 3;
-        case "month": return 12;
-        case "quarter": return 24;
-        case "year": return 60;
-    }
-}
+/** Complete periods shown before the current one. */
+const PAST_PERIODS: Record<PeriodType, number> = { week: 13, month: 12, quarter: 8, year: 5 };
 
 export interface TrendBucket {
     label: string;
@@ -65,8 +60,7 @@ export const GET = handler(
 
             const { locale, timezone } = await getAppSettings();
 
-            const lookbackMs = getLookbackMonths(period) * 30 * 24 * 60 * 60 * 1000;
-            const since = new Date(Date.now() - lookbackMs);
+            const since = getPeriodStart(new Date(), period, timezone, PAST_PERIODS[period]);
 
             const whereClause: Record<string, unknown> = {
                 arrivedAt: { gte: since },
@@ -87,15 +81,30 @@ export const GET = handler(
                 orderBy: { arrivedAt: "asc" },
             });
 
-            // "Participant hours" = hours logged by people ENROLLED in a program
-            // (ProgramParticipant), not an age proxy. Per-program view counts enrollment in
-            // that program; aggregate view counts enrollment in any program. Only ACTIVE
-            // enrollments count — PENDING is applied-but-not-yet-approved, not an enrollee.
-            const enrollments = await prisma.programParticipant.findMany({
-                where: { status: "ACTIVE", ...(programId ? { programId } : {}) },
-                select: { personId: true },
+            // "Participant" means enrolled in a program when the visit began, not an age
+            // proxy: in the picked program, or in any program for the aggregate view.
+            const places = await prisma.programParticipant.findMany({
+                where: {
+                    ...(programId ? { programId } : {}),
+                    OR: [{ status: "ACTIVE" }, { status: "WITHDRAWN", endedAt: { gt: since } }],
+                },
+                select: { personId: true, endedAt: true, program: { select: { startAt: true, endAt: true } } },
             });
-            const enrolledParticipantIds = new Set(enrollments.map(e => e.personId));
+            const placesByPerson = new Map<number, typeof places>();
+            for (const place of places) {
+                placesByPerson.set(place.personId, [...(placesByPerson.get(place.personId) ?? []), place]);
+            }
+            // No join date is recorded, so a place counts from its program's first day.
+            // endedAt is null on an active place.
+            const wasEnrolledAt = (personId: number, arrivedAt: Date): boolean => {
+                const day = calendarDayIn(arrivedAt, timezone);
+                return (placesByPerson.get(personId) ?? []).some(({ endedAt, program }) =>
+                    program.startAt <= day && day <= program.endAt && (endedAt === null || endedAt > arrivedAt));
+            };
+
+            // Over the whole range; a person can be on both sides, for different visits.
+            const allNotEnrolledIds = new Set<number>();
+            const allParticipantIds = new Set<number>();
 
             const bucketMap = new Map<string, {
                 label: string;
@@ -129,13 +138,14 @@ export const GET = handler(
 
                 const bucket = bucketMap.get(key)!;
                 const hours = getHoursBetween(visit.arrivedAt, visit.departedAt);
-                const isParticipant = enrolledParticipantIds.has(visit.personId);
 
-                if (isParticipant) {
+                if (wasEnrolledAt(visit.personId, visit.arrivedAt)) {
                     bucket.participantIds.add(visit.personId);
+                    allParticipantIds.add(visit.personId);
                     bucket.participantHours += hours;
                 } else {
                     bucket.notEnrolledIds.add(visit.personId);
+                    allNotEnrolledIds.add(visit.personId);
                     bucket.notEnrolledHours += hours;
                 }
 
@@ -181,8 +191,8 @@ export const GET = handler(
             const totals: TrendBucket = {
                 label: "Total",
                 periodStart: "",
-                uniqueNotEnrolled: new Set(visits.filter(v => !enrolledParticipantIds.has(v.personId)).map(v => v.personId)).size,
-                uniqueParticipants: new Set(visits.filter(v => enrolledParticipantIds.has(v.personId)).map(v => v.personId)).size,
+                uniqueNotEnrolled: allNotEnrolledIds.size,
+                uniqueParticipants: allParticipantIds.size,
                 totalNotEnrolledHours: Math.round(buckets.reduce((s, b) => s + b.totalNotEnrolledHours, 0) * 10) / 10,
                 totalParticipantHours: Math.round(buckets.reduce((s, b) => s + b.totalParticipantHours, 0) * 10) / 10,
                 structuredHours: Math.round(buckets.reduce((s, b) => s + b.structuredHours, 0) * 10) / 10,

@@ -88,6 +88,22 @@ describe('Email sender-identity settings API', () => {
         expect(saved.emailReplyToAddress).toBe('board@example.org');
     });
 
+    it('reads every setting as unset without creating the row, and the first save creates it', async () => {
+        asBoard(boardId);
+        const saved = await prisma.boardSettings.findUnique({ where: { id: 1 } });
+        await prisma.boardSettings.deleteMany({ where: { id: 1 } });
+
+        const get = await EMAIL_GET(jsonReq('GET'));
+        expect(get.status).toBe(200);
+        expect((await get.json()).settings).toMatchObject({ emailFromAddress: null, boardEmailAddress: null });
+        expect(await prisma.boardSettings.count()).toBe(0);
+
+        expect((await EMAIL_PUT(jsonReq('PUT', { boardEmailAddress: 'board@example.org' }))).status).toBe(200);
+        expect((await prisma.boardSettings.findUnique({ where: { id: 1 } }))?.boardEmailAddress).toBe('board@example.org');
+
+        if (saved) await prisma.boardSettings.update({ where: { id: 1 }, data: saved });
+    });
+
     it('rejects a malformed From and keeps the previous value', async () => {
         asBoard(boardId);
         await EMAIL_PUT(jsonReq('PUT', { emailFromAddress: 'Good <ok@example.org>' }));

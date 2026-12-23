@@ -111,6 +111,7 @@ const EXPENSE: Decided<expense.ExpenseConfig> = {
   outbound: "port",
   outcomeMail: "port",
   orgDay: "port",
+  orgDayStart: "port",
 };
 const EXPENSE_QUICKBOOKS: Decided<expense.QuickBooksPorts> = { reader: "port", refs: "port", vendors: "port", accounts: "port", posting: "port" };
 const WORKFLOW_MAPPING: Decided<workflowMapping.WorkflowRuntimeConfig> = {

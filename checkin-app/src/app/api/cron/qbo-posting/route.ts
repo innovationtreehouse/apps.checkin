@@ -11,11 +11,14 @@ import { currentPostingWarnings } from "@/lib/finance/postingRuns";
 /** The run ledger's name for this job: the route's last path segment. */
 const JOB = "qbo-posting";
 
-/** The counts of a drain that ran: whether its duplicate check could read QuickBooks. No drain stops on failures. */
-type DrainRun = { sweep: { full: boolean } | { failed: true } };
+/** The counts of a drain that ran: whether its closing-date read and duplicate check could read QuickBooks. No drain stops on failures. */
+type DrainRun = { closeDateRead: boolean; sweep: { full: boolean } | { failed: true } };
 
 function drainProblems(label: string, drain: DrainRun): string[] {
-    return "failed" in drain.sweep ? [`${label} duplicate check`] : [];
+    const problems: string[] = [];
+    if (!drain.closeDateRead) problems.push(`${label} closing date`);
+    if ("failed" in drain.sweep) problems.push(`${label} duplicate check`);
+    return problems;
 }
 
 /** Runs `lane` under the posting slot to its end; null when another run holds the slot (the lane is queued or already running). */
@@ -33,7 +36,7 @@ async function inSlot<L extends PostingLane>(lane: L) {
  * The expense, in-kind and income steps each take the posting slot, so a finance catch-up queued meanwhile runs between them. Answers only to QBO_POSTING_CRON_SECRET (registry `cronSecret`).
  *
  * Each step is isolated, so one failing never stops the other; a failed step is recorded on the
- * run as its error. So is a duplicate check, in-kind drift check or income closing date that could not be read from QuickBooks, a
+ * run as its error. So is a books closing date, duplicate check or in-kind drift check that could not be read from QuickBooks, a
  * disbursement whose deposit income would not take, and an in-kind lane missing a books-map role while gifts wait. The run ends in finishRun, which records it
  * with the lanes' failures by kind. Counts go to the log only; the
  * response body is `{}`.

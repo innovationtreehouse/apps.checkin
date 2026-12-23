@@ -10,8 +10,8 @@
  * surface, writes a CREATE audit row), the owner-named 409 (the dup check MUST normalize before the lookup or a
  * case-variant slips past to a 500 on the @unique constraint), the deliberate
  * sysadmin exclusion (403 — NOT a bug), operations admission (ops clears
- * this same endpoint), and the standard
- * anon/plain negative-authz pair.
+ * this same endpoint), the standard
+ * anon/plain negative-authz pair, and two adds of one address at the same moment.
  */
 import { POST } from '@/app/api/membership-ops/contacts/route';
 import prisma from '@/lib/prisma';
@@ -21,6 +21,7 @@ import { expectAuditRow } from '@/test-helpers/expectAuditRow';
 import { UNCLAIMED_HOUSEHOLD_WHERE } from '@/lib/household/filters';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import { sendEmail } from '@/lib/email';
+import { Client } from 'pg';
 
 jest.mock('next-auth/next', () => ({ getServerSession: jest.fn() }));
 jest.mock('@/lib/email', () => ({ ...jest.requireActual('@/lib/email'), sendEmail: jest.fn().mockResolvedValue(true) }));
@@ -68,6 +69,33 @@ function nreq(url: string, method = 'POST', body?: unknown) {
         method,
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     }) as never;
+}
+
+/** Runs `act` while Person takes no writes, and lets them through once two backends wait to write. */
+async function withTwoWritersWaiting<T>(act: () => Promise<T>): Promise<T> {
+    const holder = new Client({ connectionString: process.env.DATABASE_URL });
+    await holder.connect();
+    try {
+        await holder.query('BEGIN');
+        await holder.query('LOCK TABLE "Person" IN SHARE MODE');
+        const result = act();
+        result.catch(() => {});
+        for (let i = 0; ; i++) {
+            // Postgres caches pg_stat_activity for the transaction unless the snapshot is cleared.
+            await holder.query('SELECT pg_stat_clear_snapshot()');
+            const { rows } = await holder.query<{ blocked: number }>(
+                `SELECT count(*)::int AS blocked FROM pg_stat_activity
+                 WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`,
+            );
+            if (rows[0].blocked >= 2) break;
+            if (i === 60) throw new Error('Never saw two backends waiting on a lock.');
+            await new Promise((r) => setTimeout(r, 50));
+        }
+        await holder.query('COMMIT');
+        return await result;
+    } finally {
+        await holder.end();
+    }
 }
 
 describe('POST /api/membership-ops/contacts', () => {
@@ -223,6 +251,20 @@ describe('POST /api/membership-ops/contacts', () => {
         expect(await prisma.person.findUnique({ where: { email } })).toMatchObject({ name: 'Quiet Contact' });
         expect(sendEmail).not.toHaveBeenCalled();
         expect(await prisma.emailOutbox.count()).toBe(queued);
+    });
+
+    it('makes one person of two adds of one address at the same moment, and refuses the other', async () => {
+        asSession({ id: boardId, isBoardMember: true });
+        const email = `twice-${CREATED_TAG}@example.com`;
+        const add = (name: string) => POST(nreq('http://localhost/api/membership-ops/contacts', 'POST', { over25: true, name, email }));
+
+        // Both adds are past the duplicate check before either can write.
+        const results = await withTwoWritersWaiting(() => Promise.all([add('First'), add('Second')]));
+
+        expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+        const refused = await results.find((r) => r.status === 409)!.json();
+        expect(refused).toEqual({ error: 'This email already belongs to an existing account', fields: ['email'] });
+        expect(await prisma.person.count({ where: { email } })).toBe(1);
     });
 
     it('stores a whitespace-padded email trimmed', async () => {

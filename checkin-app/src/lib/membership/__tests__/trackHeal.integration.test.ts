@@ -207,6 +207,23 @@ describe('the track heal', () => {
         expect((await healOnce(id, 'track-archived-reason')).archivedReason).toBe('DENIAL');
     });
 
+    it('track-archived-reason: reads any other close of an application as the Board\'s', async () => {
+        const id = await seed({ ...waiting(await family()), status: 'ARCHIVED', archivedFromStatus: 'PENDING_EXTERNAL_ACTION', archivedAt: T });
+        await audit(id, { status: 'PENDING_EXTERNAL_ACTION' }, { status: 'ARCHIVED' }, T);
+        expect((await healOnce(id, 'track-archived-reason')).archivedReason).toBe('BOARD');
+    });
+
+    it.each([
+        ['opened for the wrong person', { action: 'closed: opened for the wrong person' }, 'WRONG_PERSON'],
+        ['a duplicate a person merge closed', { reason: 'duplicate PERSON_BG resolved by participant merge' }, 'MERGE'],
+        ['closed with no reason recorded', {}, 'REVIEW_CLOSED'],
+    ])('track-archived-reason: a check review %s', async (_label, close, reason) => {
+        const f = await family();
+        const id = await seed({ kind: 'PERSON_BG', status: 'ARCHIVED', archivedFromStatus: 'PENDING_BG_REVIEW', archivedAt: T, stageEnteredAt: T, subjectPersonId: f.adultId });
+        await audit(id, { status: 'PENDING_BG_REVIEW' }, { status: 'ARCHIVED', ...close }, T);
+        expect((await healOnce(id, 'track-archived-reason')).archivedReason).toBe(reason);
+    });
+
     it('track-activated-at: fills an active application\'s activation time', async () => {
         const id = await seed({ ...held(await family()), status: 'ACTIVE', checkGate: 'CLEARED' });
         await audit(id, { status: 'PENDING_BG_CLEARANCE' }, { status: 'ACTIVE' }, T2);

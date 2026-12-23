@@ -245,6 +245,7 @@ export async function reenrollPlace(tx: TxClient, key: EnrollmentKey, isFree: bo
             shopifyOrderId: null,
             seatTakenWithoutSaleAt: null,
             enrollmentBasis: null,
+            claimedFullPriceCents: null,
             ...NOT_ZERO_PRICE,
             ...columns,
         },

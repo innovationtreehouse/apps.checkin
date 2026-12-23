@@ -1,7 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import type { DbClient } from "@/lib/db-client";
 import { personRecordIsActiveOrgMember } from "@/lib/orgMembership";
-import { bgValidUntilBoundary } from "@/lib/membership/renewal";
+import { bgCheckCountsOn } from "@/lib/membership/renewal";
 import { isYouthPerson } from "@/lib/programAge";
 
 /**
@@ -15,8 +15,9 @@ import { isYouthPerson } from "@/lib/programAge";
  *     youth),
  *   - with a still-valid background clearance — the household's org membership is
  *     ACTIVE (ACTIVE is what encodes "background check cleared", see
- *     lib/orgMembership) AND their own `lastBackgroundCheck` has not expired under
- *     the board's recheck policy,
+ *     lib/orgMembership) AND their own `lastBackgroundCheck` counts today under
+ *     membership's rule ({@link bgCheckCountsOn}); a missing check, recheck policy
+ *     or membership-year boundary fails closed,
  *   - who holds no ACTIVE participant seat on a program with a meeting under way
  *     now. A cleared 18+ participant is being supervised during their program's
  *     meeting, and counts like any volunteer outside it.
@@ -34,21 +35,6 @@ export const MIN_SUPERVISING_ADULTS = 2;
 /** A meeting of this program is under way now. Between meetings its participants supervise like anyone else. */
 function programMeetingUnderWay(now: Date): Prisma.ProgramWhereInput {
     return { events: { some: { startAt: { lte: now }, endAt: { gte: now } } } };
-}
-
-/**
- * Is this person's background clearance still valid today? Reuses the renewal
- * rule ({@link bgValidUntilBoundary}). No check on file, no recheck policy, or no
- * membership-year boundary is never valid: missing data fails closed, same as an
- * unknown date of birth.
- */
-function clearanceIsValid(
-    lastBackgroundCheck: Date | null,
-    settings: ClearanceSettings,
-    today: Date,
-): boolean {
-    const validUntil = bgValidUntilBoundary(lastBackgroundCheck, settings);
-    return validUntil !== null && validUntil.getTime() >= today.getTime();
 }
 
 /** What the two-deep test reads of a person, apart from their program meetings. */
@@ -77,7 +63,7 @@ export function isSupervisingAdult(p: SupervisionPerson, settings: ClearanceSett
     const isAdult = p.isDeclaredAdult || !isYouthPerson(p, today, { unknownIs: "youth" });
     return isAdult
         && personRecordIsActiveOrgMember(p)
-        && clearanceIsValid(p.lastBackgroundCheck, settings, today)
+        && bgCheckCountsOn(p.lastBackgroundCheck, settings, today)
         && !inMeeting();
 }
 

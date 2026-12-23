@@ -82,8 +82,8 @@ export default function ItemReferenceProposalsClient() {
                   <Table.Td>{new Date(p.proposedAt).toLocaleDateString()}</Table.Td>
                   <Table.Td>
                     <Group gap={4}>
-                      <Tooltip label="Approve"><ActionIcon variant="subtle" color="green" size="sm" loading={approving === p.id} onClick={() => handleApprove(p.id)}><IconCheck size={14} /></ActionIcon></Tooltip>
-                      <Tooltip label="Reject"><ActionIcon variant="subtle" color="red" size="sm" onClick={() => { setRejectTarget(p); setRejectReason(""); openReject(); }}><IconX size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Approve"><ActionIcon aria-label="Approve" variant="subtle" color="green" size="sm" loading={approving === p.id} onClick={() => handleApprove(p.id)}><IconCheck size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Reject"><ActionIcon aria-label="Reject" variant="subtle" color="red" size="sm" onClick={() => { setRejectTarget(p); setRejectReason(""); openReject(); }}><IconX size={14} /></ActionIcon></Tooltip>
                     </Group>
                   </Table.Td>
                 </Table.Tr>

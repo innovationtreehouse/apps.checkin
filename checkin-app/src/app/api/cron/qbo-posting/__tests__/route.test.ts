@@ -186,6 +186,49 @@ describe('GET /api/cron/qbo-posting', () => {
         expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: in-kind drift check' });
     });
 
+    it('records an expense run that could not read the books closing date as one failure', async () => {
+        jest.mocked(runExpenseQbPosting).mockImplementation(async () => {
+            reportTo('expense')({ lane: 'posting', kind: 'system', detail: 'books closing date' });
+            return expensePosting({ ...EXPENSE_DRAIN, closeDateRead: false });
+        });
+
+        await GET(req());
+
+        expect(runInKindQbPosting).toHaveBeenCalledTimes(1);
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: expense closing date' });
+        expect(create.mock.calls[0][0].data.failuresByKind).toEqual({ system: 1 });
+    });
+
+    it('records an in-kind run that could not read the books closing date as one failure', async () => {
+        jest.mocked(runInKindQbPosting).mockImplementation(async () => {
+            reportTo('bulk-donation')({ lane: 'in-kind-posting', kind: 'system', detail: 'books closing date' });
+            return { ...IN_KIND_DRAIN, closeDateRead: false };
+        });
+
+        await GET(req());
+
+        expect(drainIncomeOutbox).toHaveBeenCalledTimes(1);
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: 'failed: in-kind closing date' });
+        expect(create.mock.calls[0][0].data.failuresByKind).toEqual({ system: 1 });
+    });
+
+    it('records no failure when the expense and in-kind drains read the closing date', async () => {
+        jest.mocked(runExpenseQbPosting).mockResolvedValue(expensePosting(EXPENSE_DRAIN));
+        jest.mocked(runInKindQbPosting).mockResolvedValue(IN_KIND_DRAIN);
+
+        await GET(req());
+
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: null });
+    });
+
+    it('records no failure when expense lost the posting slot before its drain', async () => {
+        jest.mocked(runExpenseQbPosting).mockResolvedValue(expensePosting('slot_lost'));
+
+        await GET(req());
+
+        expect(create.mock.calls[0][0].data).toMatchObject({ success: true, error: null });
+    });
+
     it('records an income run that could not read the books closing date as one failure', async () => {
         jest.mocked(drainIncomeOutbox).mockImplementation(async () => {
             reportTo('income')({ lane: 'deposit-build', kind: 'system', detail: 'books closing date' });

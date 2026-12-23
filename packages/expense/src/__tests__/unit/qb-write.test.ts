@@ -1,6 +1,6 @@
 /** The QuickBooks entry composed from gateway-stripped rows — no database. */
 import { describe, it, expect } from "vitest";
-import { composeWrite } from "../../qb-write";
+import { composeWrite, paymentTypeOf } from "../../qb-write";
 
 const POSTING = { paymentType: "CreditCard" as const, paymentAccountId: "41", tipAccountId: null, feeAccountId: null };
 
@@ -118,5 +118,11 @@ describe("composeWrite", () => {
   it("a field the write does not read never reaches it", () => {
     const built = composeWrite(bag({ reimbursementFor: "Pat Example" }), POSTING);
     expect(JSON.stringify("write" in built ? built.write : built)).not.toContain("Pat Example");
+  });
+});
+
+describe("how the payment account pays", () => {
+  it.each([["Credit Card", "CreditCard"], ["Bank", "Cash"], ["Accounts Payable", null], [undefined, null]])("an account of type %s pays by %s", (accountType, paymentType) => {
+    expect(paymentTypeOf(accountType)).toBe(paymentType);
   });
 });

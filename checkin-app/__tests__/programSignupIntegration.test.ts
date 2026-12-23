@@ -72,6 +72,8 @@ jest.mock('@/lib/prisma', () => {
     program: {
       create: jest.fn(),
       findUnique: jest.fn(),
+      // The claim re-reads the prices under the program's lock.
+      findUniqueOrThrow: jest.fn((args: unknown): unknown => mock.program.findUnique(args)),
       // The program edit's admission reads the caller's led and core-volunteer programs.
       findMany: jest.fn().mockResolvedValue([]),
       update: jest.fn(),
@@ -115,7 +117,7 @@ jest.mock('@/lib/prisma', () => {
     },
     appSettings: {
       // Event creation reads the org timezone via getAppSettings().
-      upsert: jest.fn().mockResolvedValue({ id: 1, timezone: 'America/Chicago', locale: 'en-US' }),
+      findUnique: jest.fn().mockResolvedValue({ id: 1, timezone: 'America/Chicago', locale: 'en-US' }),
     },
     // Enroll route wraps the insert in $transaction + a FOR UPDATE
     // capacity check; run the callback against this same mock as the tx client.

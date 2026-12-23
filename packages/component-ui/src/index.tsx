@@ -49,6 +49,17 @@ export function useViewer(): Viewer | null {
   return viewer;
 }
 
+const OrgTimeZoneContext = createContext("UTC");
+
+/** The host's one source of the organization's display time zone for package UIs. */
+export function OrgTimeZoneProvider({ value, children }: { value: string; children: ReactNode }) {
+  return <OrgTimeZoneContext.Provider value={value}>{children}</OrgTimeZoneContext.Provider>;
+}
+
+/** The time zone to show a moment in; UTC where no host provides one. */
+export function useOrgTimeZone(): string {
+  return useContext(OrgTimeZoneContext);
+}
 
 export interface Loaded<T> {
   data: T | null;

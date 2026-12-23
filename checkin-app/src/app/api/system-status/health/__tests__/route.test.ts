@@ -13,8 +13,8 @@ jest.mock('@/lib/prisma', () => ({
     __esModule: true,
     default: {
         $queryRaw: jest.fn(),
-        systemMetricLog: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-        appSettings: { upsert: jest.fn().mockResolvedValue({ timezone: 'America/Chicago', locale: 'en-US' }) },
+        systemMetricLog: { deleteMany: jest.fn() },
+        appSettings: { findUnique: jest.fn().mockResolvedValue({ timezone: 'America/Chicago', locale: 'en-US' }) },
     },
 }));
 
@@ -57,5 +57,12 @@ describe('GET /api/system-status/health day buckets', () => {
         expect(days[0].date).toBe('2026-02-18');
         expect(days[29].date).toBe('2026-03-19');
         expect(new Set(days.map((d) => d.date)).size).toBe(30);
+    });
+
+    it('asks for the last 30 days only and deletes nothing', async () => {
+        await daysAt('2026-07-24T00:30:00.000Z', '2026-07-23');
+
+        expect((prisma.$queryRaw as jest.Mock).mock.lastCall).toContain('2026-06-24T00:30:00.000Z');
+        expect(prisma.systemMetricLog.deleteMany).not.toHaveBeenCalled();
     });
 });

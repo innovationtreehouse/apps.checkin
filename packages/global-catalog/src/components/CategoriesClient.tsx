@@ -28,9 +28,9 @@ function ListItem({ label, isArchived, isSelected, canEdit, onSelect, onEdit, on
         : <Box px="sm" py={6}>{name}</Box>}
       {canEdit && (
         <Group gap={2} pr="sm">
-          <Tooltip label="Rename"><ActionIcon variant="subtle" size="sm" onClick={onEdit}><IconEdit size={14} /></ActionIcon></Tooltip>
-          {onUnarchive && isArchived && <Tooltip label="Unarchive"><ActionIcon variant="subtle" color="green" size="sm" onClick={onUnarchive}><IconArchiveOff size={14} /></ActionIcon></Tooltip>}
-          {onArchive && !isArchived && <Tooltip label="Archive"><ActionIcon variant="subtle" color="orange" size="sm" onClick={onArchive}><IconArchive size={14} /></ActionIcon></Tooltip>}
+          <Tooltip label="Rename"><ActionIcon aria-label="Rename" variant="subtle" size="sm" onClick={onEdit}><IconEdit size={14} /></ActionIcon></Tooltip>
+          {onUnarchive && isArchived && <Tooltip label="Unarchive"><ActionIcon aria-label="Unarchive" variant="subtle" color="green" size="sm" onClick={onUnarchive}><IconArchiveOff size={14} /></ActionIcon></Tooltip>}
+          {onArchive && !isArchived && <Tooltip label="Archive"><ActionIcon aria-label="Archive" variant="subtle" color="orange" size="sm" onClick={onArchive}><IconArchive size={14} /></ActionIcon></Tooltip>}
         </Group>
       )}
     </Group>

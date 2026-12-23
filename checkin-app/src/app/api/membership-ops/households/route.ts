@@ -88,7 +88,7 @@ export const GET = handler(
                 if (!household) return { OpsHouseholdsPage: { household: null } };
                 const householdLeads = household.householdMembers.filter(p => p.isHouseholdLead).map(p => ({ personId: p.id }));
 
-                // ONE settings read serves the derived valid-until and the BG "valid until" calc below.
+                // ONE settings read serves the derived valid-until and the BG check lapse date below.
                 const settings = await prisma.boardSettings.findUnique({
                     where: { id: 1 }, select: { orgMembershipYearBoundary: true, bgRecheckMonths: true },
                 });
@@ -197,8 +197,8 @@ export const GET = handler(
                 select: {
                     id: true, name: true, archivedAt: true,
                     householdMembers: {
-                        // isHouseholdLead + lastBackgroundCheck drive the household-level "BG valid
-                        // until" below. Board-only endpoint; lastBackgroundCheck rides along in the
+                        // isHouseholdLead + lastBackgroundCheck drive the household-level BG check
+                        // lapse date below. Board-only endpoint; lastBackgroundCheck rides along in the
                         // JSON at the same trust level as the rest of the row.
                         select: { id: true, name: true, email: true, isBoardMember: true, emailUndeliverableAt: true, isHouseholdLead: true, lastBackgroundCheck: true }
                     },
@@ -264,7 +264,7 @@ export const GET = handler(
                 const awaiting = processes.find((p) => p.status === "PENDING_PAYMENT");
                 const awaitingPayment = !!awaiting;
                 const settledForComingYear = processes.some((p) => p.status !== "PENDING_PAYMENT");
-                // Household-level BG "valid until" — later lastBackgroundCheck among leads
+                // Household-level BG check lapse date — later lastBackgroundCheck among leads
                 // who passed; no per-member values in the list response.
                 const latestLeadBg = h.householdMembers
                     .filter((m) => m.isHouseholdLead && m.lastBackgroundCheck)

@@ -39,7 +39,7 @@ export default function ConflictsPage() {
   function confirmDelete(visitId: number) {
     modals.openConfirmModal({
       title: "Delete duplicate visit?",
-      children: <Text size="sm">This permanently deletes visit #{visitId}. This cannot be undone.</Text>,
+      children: <Text size="sm">This removes visit #{visitId}. The Board can restore it on Visit History.</Text>,
       labels: { confirm: "Delete", cancel: "Cancel" },
       confirmProps: { color: "red" },
       onConfirm: () => resolve(visitId),

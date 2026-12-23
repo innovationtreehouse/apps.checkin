@@ -185,6 +185,24 @@ describe("the QuickBooks panel for a post waiting on finance", () => {
     await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/expenses/e1/qb-match", "POST", { qbTxnId: "77" }, "Matched to the QuickBooks entry"));
   });
 
+  it("offers a failed post Retry, Match and Skip", async () => {
+    load(expense({ qbMatchState: "NEEDS_FINANCE" }), [reason("QB_POST_FAILED", { tab: "qb" })], { "/expenses/e1/qb-candidates": candidates });
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.getByRole("button", { name: "Retry QuickBooks post" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skip" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Pick" }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/expenses/e1/qb-match", "POST", { qbTxnId: "77" }, "Matched to the QuickBooks entry"));
+  });
+
+  it("offers an expense that could not be prepared Retry alone", async () => {
+    load(expense({ state: "qb_error" }), [reason("QB_PROCESSING_FAILED", { tab: "qb" })], { "/expenses/e1/qb-candidates": candidates });
+    wrap(<ExpenseDetailPage id="e1" />);
+    expect(screen.queryByRole("button", { name: "Pick" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Skip" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(mockSend).toHaveBeenCalledWith("/expense-holds/e1/resubmit", "POST", {}, "Retried"));
+  });
+
   it("excludes an entry only with a reason", async () => {
     load(expense({ qbMatchState: "AMBIGUOUS" }), [reason("QB_AWAITING_MATCH", { tab: "qb" })], { "/expenses/e1/qb-candidates": candidates });
     wrap(<ExpenseDetailPage id="e1" />);
@@ -283,6 +301,7 @@ describe("a refused QuickBooks action", () => {
   const line = { id: 1, lineNumber: 1, description: "Bolts", partNumber: null, quantity: 1, unitPriceCents: 1000, totalPriceCents: 1000, isCapital: false, depreciationYears: null, capitalBudgetOwnerId: null, manualQbAccount: "6110" };
   const cases: [string, () => void][] = [
     ["Retry QuickBooks post", () => load(expense({ qbMatchState: "NEEDS_FINANCE" }), [reason("QB_POST_FAILED", { tab: "qb", count: 5 })])],
+    ["Retry", () => load(expense({ state: "qb_error" }), [reason("QB_PROCESSING_FAILED", { tab: "qb" })])],
     ["Book it", () => load(expense({ qbMatchState: "UNBOOKED" }), [reason("QB_UNBOOKED", { tab: "qb" })], { "/expenses/e1/qb-candidates": [] })],
     ["Resubmit", () => load(
       expense({ lineItems: [line], holds: [{ id: 3, lineItemId: 1, reason: "NO_PART_NUMBER", matchedRows: "[]", status: "PENDING" }] }),

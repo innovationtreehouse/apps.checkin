@@ -485,6 +485,23 @@ describe('Admin Participants API Integration Tests', () => {
             expect(dbCheck?.name).toBe('Keep This Name');
         });
 
+        it.each([
+            ['a phone number that is not one', { phone: '12345' }],
+            ['a nickname that is not text', { nickname: ['Al'] }],
+        ])('refuses %s whole, saving nothing sent with it', async (_case, bad) => {
+            (getServerSession as jest.Mock).mockResolvedValue({ user: { id: testAdminId, isSysadmin: true, isBoardMember: false } });
+            const person = await fixtureClient.person.create({
+                data: { email: 'edit-test-user-refused@example.com', name: 'Before Edit', nickname: 'Bee', phone: '555-123-4567', isHouseholdLead: true, household: { create: { name: "Test HH" } } }
+            });
+
+            const req = new Request(`http://localhost:4000/api/membership-ops/people/${person.id}`, { method: 'PUT', body: JSON.stringify({ name: 'After Edit', ...bad }) });
+            const res = await PUT(req as unknown as Parameters<typeof PUT>[0], { params: Promise.resolve({ id: String(person.id) }) });
+            expect(res.status).toBe(400);
+
+            expect(await prisma.person.findUnique({ where: { id: person.id }, select: { name: true, nickname: true, phone: true } }))
+                .toEqual({ name: 'Before Edit', nickname: 'Bee', phone: '555-123-4567' });
+        });
+
         it('sets the over-25 declaration on a person with no date of birth', async () => {
             (getServerSession as jest.Mock).mockResolvedValue({
                 user: { id: testAdminId, isSysadmin: true, isBoardMember: false }

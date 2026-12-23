@@ -50,18 +50,21 @@ export async function logBackendError(error: unknown, route?: string, context?: 
 export const EMAIL_FAILURE_SOURCES = ["email", "post-event-email"] as const;
 
 /**
- * Deletes Link Status rows older than 90 days, except a failed email no person has marked
- * resolved: that stays until someone deals with it.
+ * The Link Status rows past their retention: older than 90 days, except a failed email no
+ * person has marked resolved, which stays until someone deals with it.
  */
-export async function purgeOldIntegrationErrors(now = new Date()): Promise<void> {
+export function expiredIntegrationErrors(now = new Date()) {
     const ninetyDaysAgo = new Date(now);
     ninetyDaysAgo.setUTCDate(ninetyDaysAgo.getUTCDate() - 90);
-    await prisma.integrationErrorLog.deleteMany({
-        where: {
-            timestamp: { lt: ninetyDaysAgo },
-            NOT: { source: { in: [...EMAIL_FAILURE_SOURCES] }, resolvedAt: null },
-        },
-    });
+    return {
+        timestamp: { lt: ninetyDaysAgo },
+        NOT: { source: { in: [...EMAIL_FAILURE_SOURCES] }, resolvedAt: null },
+    };
+}
+
+/** Deletes the expired Link Status rows. Runs nightly and after each new row. */
+export async function purgeOldIntegrationErrors(now = new Date()): Promise<void> {
+    await prisma.integrationErrorLog.deleteMany({ where: expiredIntegrationErrors(now) });
 }
 
 /**
@@ -84,7 +87,7 @@ export async function logIntegrationError(source: string, error: unknown, contex
             },
         });
 
-        // ponytail: cheap to run on each (rare) write; no cron needed.
+        // ponytail: cheap to run on each (rare) write.
         await purgeOldIntegrationErrors();
     } catch (loggingError) {
         console.error("Failed to log integration error to database:", loggingError);

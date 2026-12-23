@@ -186,7 +186,7 @@ export const PAGES: PageEntry[] = [
   // Program Ops — board
   { href: '/program-ops', label: 'Program Ops', section: 'Program Ops', visible: PROGRAM_OPS.visible },
   { href: '/program-ops/programs', label: 'All Programs', section: 'Program Ops', visible: PROGRAM_OPS.visible },
-  { href: '/program-ops/events', label: 'Events', section: 'Program Ops', visible: PROGRAM_OPS.visible },
+  { href: '/program-ops/events', label: 'One Time Events', section: 'Program Ops', visible: PROGRAM_OPS.visible },
   { href: '/program-ops/new', label: 'New Program', section: 'Program Ops', visible: anyRole(NEW_PROGRAM_ROLES) },
   { href: '/program-ops/sessions', label: 'New One Time Event', section: 'Program Ops', visible: PROGRAM_OPS.visible },
   { href: '/program-ops/sessions/new', label: 'New Session', section: 'Program Ops', visible: PROGRAM_OPS.visible },

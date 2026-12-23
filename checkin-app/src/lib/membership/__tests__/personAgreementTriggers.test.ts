@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import type { TxClient } from "@/lib/db-client";
+import { closeEndedPersonAgreement } from "@/lib/membership/external";
 import { agreementHandledForYearWhere, closePersonAgreementOnLead, membershipYearAt, openPersonAgreement, openPersonAgreementOnEngage, previousMembershipYear, runPersonAgreementSweep } from "@/lib/membership/personAgreementTriggers";
 
 let mockOrgZone = "America/Chicago";
@@ -7,6 +8,7 @@ jest.mock("@/lib/appSettings", () => ({
     orgToday: async (now: Date) => jest.requireActual<typeof import("@/lib/time")>("@/lib/time").calendarDayIn(now, mockOrgZone),
 }));
 
+jest.mock("@/lib/membership/external", () => ({ closeEndedPersonAgreement: jest.fn() }));
 jest.mock("@/lib/prisma", () => ({
     __esModule: true,
     default: {
@@ -67,6 +69,22 @@ describe("runPersonAgreementSweep — the yearly pass, one person's failure", ()
 
         expect(result).toMatchObject({ opened: 1, failed: 1 });
         expect(errors).toHaveBeenCalledWith(expect.stringContaining("person 1"), expect.any(Error));
+        errors.mockRestore();
+    });
+});
+
+describe("runPersonAgreementSweep — closing agreements at their year's end", () => {
+    it("closes the rest when one close fails, and leaves one whose year still runs", async () => {
+        jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue({ orgMembershipYearBoundary: BOUNDARY } as never);
+        jest.mocked(prisma.person.findMany).mockResolvedValue([]);
+        const agreement = (id: number, membershipYear: number) => ({ id, membershipYear, zohoEnvelopeId: `req-${id}` });
+        jest.mocked(prisma.orgMembershipProcess.findMany).mockResolvedValueOnce([agreement(31, 2024), agreement(32, 2024), agreement(33, 2025)] as never);
+        const close = jest.mocked(closeEndedPersonAgreement).mockRejectedValueOnce(new Error("Zoho is down")).mockResolvedValueOnce("closed");
+        const errors = jest.spyOn(console, "error").mockImplementation(() => {});
+
+        await expect(runPersonAgreementSweep(NOW)).resolves.toMatchObject({ closedAtYearEnd: 1, closeFailed: 1 });
+
+        expect(close.mock.calls.map(([p]) => p.id)).toEqual([31, 32]);
         errors.mockRestore();
     });
 });

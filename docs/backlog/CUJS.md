@@ -90,7 +90,7 @@ _Extraction adds (2026-07-22):_
 2. 🟡 Youth enrollment rules (`P16`, #167 closed) — age gate **enforced** ✅ (`checkProgramAge`, min/max as-of start, declared-adult/no-DOB handled); youth-specific slot-reserve/parent-notify/limit ❌ (not built; no INDEX row)
 3. ✅ Check-in / out
 4. ✅ Insert own past visit — `attendance/manual` forces `personId=self` (never from body), backdate allowed by design, audit-logged CREATE
-5. ✅ Edit an inserted visit (`AT3`, #1254; `AT5`, #1256): **user self-edit ✅** (PATCH/DELETE `attendance/manual/[id]`) · **staff edit ✅** board/sysadmin PATCH/DELETE `facility/visits` (⚠️ UI page gates sysadmin-only but API allows board too — role discrepancy) · **lead/ops add-for-others ✅ scoped** (per-session correction via `PATCH events/[id]` `manualEditAttendance`, or live `scan`) — but **no arbitrary-past-time insert for others** exists
+5. ✅ Edit an inserted visit (`AT3`, #1254; `AT5`, #1256): **user self-edit ✅** (PATCH/DELETE `attendance/manual/[id]`) · **staff edit ✅** board/sysadmin PATCH/DELETE `facility/visits`, refused for their own household and for an archived one (⚠️ UI page gates sysadmin-only but API allows board too — role discrepancy) · **lead/ops add-for-others ✅ scoped** (per-session correction via `PATCH events/[id]` `manualEditAttendance`, or live `scan`) — but **no arbitrary-past-time insert for others** exists
 6. ❌ Waiver-gated enrollment where the program requires one — camps (`P28`)
 7. ❌ Age-out → alumni pipeline (`M21`; the compliance page lists a returning mentor who needs a check)
 

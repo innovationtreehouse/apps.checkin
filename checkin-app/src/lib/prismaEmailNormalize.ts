@@ -35,6 +35,13 @@ export const normalizeEmail = (email: string): string => email.trim().toLowerCas
  * it is blank, so blank addresses never collide on the unique index. */
 export const storedEmail = (email: string): string | null => normalizeEmail(email) || null
 
+/**
+ * The filter for a stored address that is exactly `email`, ignoring case.
+ * Prisma compiles an insensitive `equals` to ILIKE and leaves the wildcards `_` and `%` live, so they are escaped here.
+ */
+export const sameAddress = (email: string) =>
+    ({ equals: normalizeEmail(email).replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' }) as const
+
 /** Run `data.email` through `storedEmail`, handling the plain (`email: "X"`)
  * and wrapped (`email: { set: "X" }`) forms. Null/undefined/non-string emails
  * are left untouched. Idempotent. Mutates `data` in place. */

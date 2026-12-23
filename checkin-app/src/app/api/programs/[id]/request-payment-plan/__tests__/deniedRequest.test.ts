@@ -34,13 +34,30 @@ const deniedRow = {
     program: { id: 10, name: "Robotics" },
 };
 
-const post = () => (POST as unknown as (req: NextRequest, ctx: unknown) => Promise<Response>)(
+const post = (personId = 3) => (POST as unknown as (req: NextRequest, ctx: unknown) => Promise<Response>)(
     new Request("http://localhost/api/programs/10/request-payment-plan", {
         method: "POST",
-        body: JSON.stringify({ personId: 3, kind: "SCHOLARSHIP" }),
+        body: JSON.stringify({ personId, kind: "SCHOLARSHIP" }),
     }) as unknown as NextRequest,
     { params: Promise.resolve({ id: "10" }) },
 );
+
+it("refuses someone under 18 asking for their own place, writing nothing", async () => {
+    const tenYearsAgo = new Date();
+    tenYearsAgo.setUTCFullYear(tenYearsAgo.getUTCFullYear() - 10);
+    jest.mocked(prisma.boardSettings.findUnique).mockResolvedValue(null as never);
+    jest.mocked(prisma.programParticipant.findUnique).mockResolvedValue({
+        ...deniedRow, personId: 2, inventoryHeldAt: null, feeHelpRequest: "NONE",
+        person: { ...deniedRow.person, id: 2, dateOfBirth: tenYearsAgo },
+    } as never);
+
+    const res = await post(2);
+
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/household lead must request/);
+    expect(changeProgramStockWith).not.toHaveBeenCalled();
+    expect(prisma.programParticipant.updateMany).not.toHaveBeenCalled();
+});
 
 describe("request-payment-plan on a denied place", () => {
     beforeEach(() => {

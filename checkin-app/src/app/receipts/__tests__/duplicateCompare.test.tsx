@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import ReceiptDetailPage from "@checkin/receipt/pages/detail";
+import { TimezoneProvider } from "@/components/TimezoneProvider";
 
 const mockPush = jest.fn();
 const mockReload = jest.fn();
@@ -315,6 +316,16 @@ describe("the badge and the submitter's message", () => {
     expect(screen.getByRole("link", { name: "3 Oct" })).toHaveAttribute("href", "/receipts/r0");
     expect(screen.queryByText("Finance will check this for a possible duplicate.")).toBeNull();
     expect(screen.getByRole("button", { name: "Discard" })).toBeInTheDocument();
+  });
+
+  it("dates the submitter's earlier copy, sent in the evening, by the organization's day", async () => {
+    mockRoles = { isFinance: false, isBoard: false };
+    mockUserId = 1;
+    mockLoads["/r1"] = { ...flagged, duplicateNotice: { matchId: "r0", uploadedAt: "2026-12-23T01:30:00Z" } };
+    await act(async () => {
+      render(<TimezoneProvider value="America/Chicago">{page()}</TimezoneProvider>);
+    });
+    expect(screen.getByRole("link", { name: "22 Dec" })).toHaveAttribute("href", "/receipts/r0");
   });
 
   it("says nothing to a submitter whose open receipt is not held and has no copy of their own", async () => {

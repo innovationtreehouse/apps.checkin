@@ -29,6 +29,20 @@ export function isAuthorizedApproval(review: { status: string; reviewBy: Date | 
     return review.status === "APPROVED" && review.reviewBy !== null && new Date(review.reviewBy) >= earliestLiveReviewBy(now, timeZone);
 }
 
+/** Calendar days before an approval's last day that its renewal opens and its family is warned. */
+export const RENEWAL_LEAD_DAYS = 30;
+
+/**
+ * Renewal is open at `now` for an approval whose reviewBy is before this instant. The window
+ * opens at the start of the organisation's day RENEWAL_LEAD_DAYS before the approval's last
+ * day, so this is the start of the day after the furthest last day in reach.
+ */
+export function renewalOpenBefore(now: Date, timeZone: string): Date {
+    const day = calendarDayIn(now, timeZone);
+    day.setUTCDate(day.getUTCDate() + RENEWAL_LEAD_DAYS + 1);
+    return dayStartIn(day, timeZone);
+}
+
 /** The one relevant fact about an APPROVED review for the expiry question. */
 export type ApprovalExpiry = { trustedAdultId: number; reviewBy: Date | null };
 
@@ -37,7 +51,7 @@ export type ApprovalExpiry = { trustedAdultId: number; reviewBy: Date | null };
  * review. Renewal never retires the prior approval, so an adult routinely carries
  * several APPROVED rows; the current authorization is the one with the LATEST
  * reviewBy. Collapse each adult's approvals to that row and keep only the ones
- * still in force whose reviewBy is no later than warnThreshold. An adult who
+ * still in force whose renewal is open (renewalOpenBefore). An adult who
  * renewed early — a newer approval outliving the old row — drops out, because the
  * old row is no longer their current authorization.
  *
@@ -48,13 +62,14 @@ export type ApprovalExpiry = { trustedAdultId: number; reviewBy: Date | null };
  * On a reviewBy tie the first row in `approvals` wins (kept), so pass them id-asc
  * for a deterministic winner — matters only to which row the sweep stamps.
  */
-export function expiringApprovals<T extends ApprovalExpiry>(approvals: T[], now: Date, warnThreshold: Date, timeZone: string): T[] {
+export function expiringApprovals<T extends ApprovalExpiry>(approvals: T[], now: Date, timeZone: string): T[] {
     const earliest = earliestLiveReviewBy(now, timeZone);
+    const openBefore = renewalOpenBefore(now, timeZone);
     const currentByAdult = new Map<number, T>();
     for (const r of approvals) {
         if (!r.reviewBy) continue;
         const cur = currentByAdult.get(r.trustedAdultId);
         if (!cur || r.reviewBy > cur.reviewBy!) currentByAdult.set(r.trustedAdultId, r);
     }
-    return [...currentByAdult.values()].filter((r) => r.reviewBy! >= earliest && r.reviewBy! <= warnThreshold);
+    return [...currentByAdult.values()].filter((r) => r.reviewBy! >= earliest && r.reviewBy! < openBefore);
 }

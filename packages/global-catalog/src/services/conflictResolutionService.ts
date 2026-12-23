@@ -65,6 +65,7 @@ export async function resolveConflict(
   userId: number,
   resolution: ConflictResolution,
   shownExistingGtin13: string,
+  username?: string,
 ): Promise<void> {
   const conflict = await itemRefRepo.findConflictById(conflictId);
   if (!conflict) throw new ServiceError(404, "Conflict not found");
@@ -103,7 +104,7 @@ export async function resolveConflict(
       }
       await tx.itemReference.update({
         where: { id: conflict.itemReferenceId },
-        data: { gtin13: conflict.proposedGtin13 },
+        data: { gtin13: conflict.proposedGtin13, updatedByUserId: userId, updatedByUsername: username ?? null },
       });
     }
 

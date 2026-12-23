@@ -89,14 +89,14 @@ describe("visit windows", () => {
 
     it("loads the last two weeks on My Visits when no date is chosen", async () => {
         expect(await windowFor(profile)).toEqual({
-            gte: "2026-12-08T18:00:00.000Z",
+            gte: "2026-12-08T06:00:00.000Z",
             lte: "2026-12-22T18:00:00.000Z",
         });
     });
 
     it("loads the past 7 days on the household page when no date is chosen", async () => {
         expect(await windowFor(household)).toEqual({
-            gte: "2026-12-15T18:00:00.000Z",
+            gte: "2026-12-15T06:00:00.000Z",
             lte: "2026-12-22T18:00:00.000Z",
         });
     });
