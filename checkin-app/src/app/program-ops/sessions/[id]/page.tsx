@@ -8,7 +8,6 @@ import { useDisclosure } from '@mantine/hooks';
 import { errorMessage, HttpError, LoadError, showError, showSuccess } from '@checkin/component-ui';
 import { useSeedForm } from '@/hooks/useSeedForm';
 import { api, useLoad } from '@/lib/api';
-import { toDatetimeLocal, fromDatetimeLocal } from '@/lib/time';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { departureError } from '@/lib/visitTimes';
 import { PAST_EVENT_CODE } from '@/lib/programs/eventRefusalCodes';
@@ -23,7 +22,7 @@ import type { EventData, RosterMember, Visit } from './eventDetail';
 import { SYSADMIN_OR_BOARD, hasAnyRole } from "@/lib/nav/gates";
 
 export default function EventAdminPage({ params }: { params: Promise<{ id: string }> }) {
-  const { formatDateTime } = useOrgTime();
+  const { formatDateTime, toDatetimeLocal, fromDatetimeLocal } = useOrgTime();
   const { id } = use(params);
   const { user: sessionUser, loading: authLoading, ready } = useRequireRole([]);
   const router = useRouter();
@@ -97,10 +96,12 @@ export default function EventAdminPage({ params }: { params: Promise<{ id: strin
 
   const handleSaveManualAttendance = async () => {
     if (!editingAttendance) return;
+    const arrivedAt = fromDatetimeLocal(manualArrived);
+    const departedAt = fromDatetimeLocal(manualDeparted);
     // Instant feedback only — server remains the trust boundary.
     const departedError = manualStatus !== 'Present' ? undefined
       : !manualDeparted ? "Departure time is required for Present status"
-      : departureError(manualArrived, manualDeparted);
+      : departureError(arrivedAt, departedAt);
     setManualDepartedError(departedError);
     if (departedError) {
       manualDepartedRef.current?.focus();
@@ -114,8 +115,8 @@ export default function EventAdminPage({ params }: { params: Promise<{ id: strin
           action: 'manualEditAttendance',
           personId: editingAttendance.personId,
           status: manualStatus,
-          arrivedAt: manualStatus === 'Present' ? fromDatetimeLocal(manualArrived) : null,
-          departedAt: manualStatus === 'Present' && manualDeparted ? fromDatetimeLocal(manualDeparted) : null
+          arrivedAt: manualStatus === 'Present' ? arrivedAt : null,
+          departedAt: manualStatus === 'Present' && manualDeparted ? departedAt : null
         })
       });
       // Success closes the modal; the refreshed roster row shows the change.

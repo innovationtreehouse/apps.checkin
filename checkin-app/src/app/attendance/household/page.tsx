@@ -9,7 +9,7 @@ import { PageContainer } from "@/components/ui/PageContainer";
 import { useRequireRole } from "@/hooks/useRequireRole";
 import { api, useLoad } from "@/lib/api";
 import { notifyNavRefresh } from "@/lib/nav-refresh";
-import { formatDateOnly, toDatetimeLocal } from "@/lib/time";
+import { formatDateOnly } from "@/lib/time";
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { AttendanceTabs } from "../AttendanceTabs";
 
@@ -20,7 +20,7 @@ type Visit = { id: number; person?: { name: string }; event?: { name: string }; 
 // A household lead corrects their household members' visits on the same
 // trust-first terms as their own — the server flags significant changes to the board.
 export default function HouseholdCheckins() {
-  const { formatVisitRange, formatDate, formatDateTime, today } = useOrgTime();
+  const { formatVisitRange, formatDate, formatDateTime, toDatetimeLocal, fromDatetimeLocal, today } = useOrgTime();
   const { ready, loading: authLoading, user } = useRequireRole([]);
   const [filterDate, setFilterDate] = useState("");
   // Keeps the rows on screen while another date loads; each row acts on its own id.
@@ -60,10 +60,9 @@ export default function HouseholdCheckins() {
   const saveEdit = (id: number) =>
     submit(id, {
       method: "PATCH",
-      // datetime-local is naive — send a real instant (same rule as manual entry).
       body: JSON.stringify({
-        arrivedAt: arrivedAt ? new Date(arrivedAt).toISOString() : "",
-        departedAt: departedAt ? new Date(departedAt).toISOString() : "",
+        arrivedAt: fromDatetimeLocal(arrivedAt),
+        departedAt: fromDatetimeLocal(departedAt),
       }),
     }, "Visit updated.");
 

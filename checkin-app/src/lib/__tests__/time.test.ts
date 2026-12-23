@@ -1,4 +1,5 @@
 import { formatDate, formatTime, formatDateTime, formatVisitRange, APP_TIMEZONE, toDatetimeLocal, fromDatetimeLocal, formatDateOnly, parseDateOnly, isYouth, calculateAge, calendarDayIn, dayStartIn, isoDay, dayFilterBound } from '../time';
+import { pinTimezone } from '@/test-helpers/tz';
 
 /** The instant formatters take the zone explicitly; these suites pass the org default. */
 const TZ = { timeZone: APP_TIMEZONE };
@@ -170,22 +171,37 @@ describe('isYouth', () => {
   });
 });
 
-describe('datetime-local helpers', () => {
-  it('round-trips a datetime-local value', () => {
-    const local = '2024-03-07T12:30';
-    expect(toDatetimeLocal(fromDatetimeLocal(local))).toBe(local);
+// Neither process zone changes its clocks when the organization's does, so a helper reading
+// process-local fields fails in at least one.
+describe.each(['Europe/Berlin', 'Asia/Tokyo'])('datetime-local helpers in a %s process', (processZone) => {
+  pinTimezone(processZone);
+  const zone = 'America/Chicago';
+
+  it.each([
+    ['at midnight', '2026-01-15T00:00', '2026-01-15T06:00:00.000Z'],
+    ['before clocks go forward', '2026-03-08T01:30', '2026-03-08T07:30:00.000Z'],
+    ['after clocks go forward', '2026-03-08T03:30', '2026-03-08T08:30:00.000Z'],
+    ["in the hour the process's zone skips", '2026-03-29T02:30', '2026-03-29T07:30:00.000Z'],
+    ['before clocks go back', '2026-11-01T00:30', '2026-11-01T05:30:00.000Z'],
+    ['after clocks go back', '2026-11-01T02:30', '2026-11-01T08:30:00.000Z'],
+  ])('converts both ways in the given zone %s', (_when, typed, instant) => {
+    expect(fromDatetimeLocal(typed, zone)).toBe(instant);
+    expect(toDatetimeLocal(instant, zone)).toBe(typed);
+  });
+
+  it('moves a time the clocks skip forward, and takes the first of a time that occurs twice', () => {
+    expect(fromDatetimeLocal('2026-03-08T02:30', zone)).toBe('2026-03-08T08:30:00.000Z');
+    expect(fromDatetimeLocal('2026-11-01T01:30', zone)).toBe('2026-11-01T06:30:00.000Z');
   });
 
   it('returns empty string for empty/invalid input', () => {
-    expect(toDatetimeLocal(null)).toBe('');
-    expect(toDatetimeLocal('')).toBe('');
-    expect(toDatetimeLocal('not-a-date')).toBe('');
-    expect(fromDatetimeLocal('')).toBe('');
-    expect(fromDatetimeLocal(undefined)).toBe('');
-  });
-
-  it('fromDatetimeLocal yields a UTC ISO string', () => {
-    expect(fromDatetimeLocal('2024-03-07T12:30')).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(toDatetimeLocal(null, zone)).toBe('');
+    expect(toDatetimeLocal('', zone)).toBe('');
+    expect(toDatetimeLocal('not-a-date', zone)).toBe('');
+    expect(fromDatetimeLocal('', zone)).toBe('');
+    expect(fromDatetimeLocal(undefined, zone)).toBe('');
+    expect(fromDatetimeLocal('2026-03-', zone)).toBe('');
+    expect(fromDatetimeLocal('not-a-date', zone)).toBe('');
   });
 });
 

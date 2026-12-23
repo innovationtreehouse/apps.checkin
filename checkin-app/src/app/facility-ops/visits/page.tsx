@@ -7,7 +7,6 @@ import { useRequireRole } from '@/hooks/useRequireRole';
 import { FACILITY_RECORD_ROLES } from '@/lib/nav/sections/facilityOps';
 import { errorMessage, lastPage, LoadError, PAGE_SIZE, showError, showSuccess, useSetUrlFilters, useUrlChoice, useUrlFilter, useUrlPage } from '@checkin/component-ui';
 import { api, useLoad } from '@/lib/api';
-import { toDatetimeLocal, fromDatetimeLocal } from '@/lib/time';
 import { useOrgTime } from '@/components/TimezoneProvider';
 import { AddVisitModal } from './AddVisitModal';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
@@ -20,7 +19,7 @@ import { SORT_DIRS, SORT_KEYS, type AddErrors, type SortKey, type Visit, type Vi
 import { PageLoader } from "@/components/ui/PageLoader";
 
 export default function AdminVisitsPage() {
-  const { formatDateTime } = useOrgTime();
+  const { formatDateTime, toDatetimeLocal, fromDatetimeLocal } = useOrgTime();
   const { ready, loading: authLoading } = useRequireRole(FACILITY_RECORD_ROLES);
 
 
@@ -111,11 +110,13 @@ export default function AdminVisitsPage() {
   };
 
   const handleAdd = async () => {
+    const arrivedAt = fromDatetimeLocal(addForm.arrivedAt);
+    const departedAt = fromDatetimeLocal(addForm.departedAt);
     // Instant feedback only — server remains the trust boundary.
     const errors: AddErrors = {
       personId: addForm.personId ? undefined : 'Choose a person.',
       arrivedAt: addForm.arrivedAt ? undefined : 'Arrival time is required.',
-      departedAt: addForm.departedAt ? departureError(addForm.arrivedAt, addForm.departedAt) : 'Departure time is required.',
+      departedAt: addForm.departedAt ? departureError(arrivedAt, departedAt) : 'Departure time is required.',
     };
     setAddErrors(errors);
     const firstBroken = errors.personId ? addPersonRef : errors.arrivedAt ? addArrivedRef : errors.departedAt ? addDepartedRef : null;
@@ -129,8 +130,8 @@ export default function AdminVisitsPage() {
         method: 'POST',
         body: JSON.stringify({
           personId: Number(addForm.personId),
-          arrivedAt: fromDatetimeLocal(addForm.arrivedAt),
-          departedAt: fromDatetimeLocal(addForm.departedAt),
+          arrivedAt,
+          departedAt,
         }),
       });
       showSuccess('Visit added.');
@@ -160,9 +161,11 @@ export default function AdminVisitsPage() {
   };
 
   const handleSaveEdit = async (id: number) => {
+    const arrivedAt = fromDatetimeLocal(editForm.arrivedAt);
+    const departedAt = fromDatetimeLocal(editForm.departedAt);
     // Instant feedback only — server remains the trust boundary.
     const departedError = editForm.departedAt
-      ? departureError(editForm.arrivedAt, editForm.departedAt)
+      ? departureError(arrivedAt, departedAt)
       : "Departure time is required to close this visit.";
     setEditDepartedError(departedError);
     if (departedError) {
@@ -174,8 +177,8 @@ export default function AdminVisitsPage() {
         method: 'PATCH',
         body: JSON.stringify({
           visitId: id,
-          arrivedAt: editForm.arrivedAt ? fromDatetimeLocal(editForm.arrivedAt) : undefined,
-          departedAt: editForm.departedAt ? fromDatetimeLocal(editForm.departedAt) : undefined
+          arrivedAt: editForm.arrivedAt ? arrivedAt : undefined,
+          departedAt: editForm.departedAt ? departedAt : undefined
         })
       });
       showSuccess("Visit updated successfully.");
