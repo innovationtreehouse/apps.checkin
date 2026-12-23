@@ -169,8 +169,8 @@ describe('Program payment-plan routes', () => {
             where: { programId_personId: { programId, personId: participantId } },
             // scholarshipRequestKind resets too: the row is reused across cases, and a
             // kind left over from a previous one would read as this request's own.
-            update: { status: 'PENDING', isPaymentPlanRequested: opts.requested, pendingSince: new Date(), inventoryHeldAt: held, paymentPlanDeniedAt: null, feeHelpRequest: opts.requested ? 'OPEN' : 'NONE', scholarshipRequestKind: null },
-            create: { programId, personId: participantId, status: 'PENDING', isPaymentPlanRequested: opts.requested, feeHelpRequest: opts.requested ? 'OPEN' : 'NONE', pendingSince: new Date(), inventoryHeldAt: held },
+            update: { status: 'PENDING', pendingSince: new Date(), inventoryHeldAt: held, feeHelpRequest: opts.requested ? 'OPEN' : 'NONE', scholarshipRequestKind: null },
+            create: { programId, personId: participantId, status: 'PENDING', feeHelpRequest: opts.requested ? 'OPEN' : 'NONE', pendingSince: new Date(), inventoryHeldAt: held },
         });
     }
 
@@ -272,7 +272,7 @@ describe('Program payment-plan routes', () => {
                 where: { programId_personId: { programId, personId: selfId } },
             });
             expect(row?.status).toBe('ACTIVE');
-            expect(row?.isPaymentPlanRequested).toBe(false);
+            expect(row?.feeHelpRequest).toBe('NONE');
             expect(row?.pendingSince).toBeNull();
 
             // No Shopify variant on this program — capacity propagation never engages.
@@ -307,8 +307,8 @@ describe('Program payment-plan routes', () => {
             try {
                 await fixtureClient.programParticipant.upsert({
                     where: { programId_personId: { programId: shopifyProgram.id, personId: selfId } },
-                    update: { status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt },
-                    create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt },
+                    update: { status: 'PENDING', feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt },
+                    create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt },
                 });
                 mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
@@ -458,7 +458,7 @@ describe('Program payment-plan routes', () => {
             const row = await prisma.programParticipant.findUnique({
                 where: { programId_personId: { programId, personId: selfId } },
             });
-            expect(row?.isPaymentPlanRequested).toBe(false);
+            expect(row?.feeHelpRequest).toBe('NONE');
         });
 
         it('200 when the participant requests their own payment plan', async () => {
@@ -470,7 +470,7 @@ describe('Program payment-plan routes', () => {
             const row = await prisma.programParticipant.findUnique({
                 where: { programId_personId: { programId, personId: selfId } },
             });
-            expect(row?.isPaymentPlanRequested).toBe(true);
+            expect(row?.feeHelpRequest).toBe('OPEN');
         });
 
         describe('acting for the participant as a household lead', () => {
@@ -508,7 +508,7 @@ describe('Program payment-plan routes', () => {
                 const row = await prisma.programParticipant.findUnique({
                     where: { programId_personId: { programId, personId: selfId } },
                 });
-                return { status: res.status, requested: row?.isPaymentPlanRequested };
+                return { status: res.status, requested: row?.feeHelpRequest === 'OPEN' };
             };
 
             it("200 when a lead of the participant's household requests", async () => {
@@ -545,7 +545,7 @@ describe('Program payment-plan routes', () => {
             const row = await prisma.programParticipant.findUnique({
                 where: { programId_personId: { programId, personId: selfId } },
             });
-            expect(row?.isPaymentPlanRequested).toBe(false);
+            expect(row?.feeHelpRequest).toBe('NONE');
         });
 
         it('a kind-less request still records (drain-window client), leaving the kind null', async () => {
@@ -557,7 +557,7 @@ describe('Program payment-plan routes', () => {
             const row = await prisma.programParticipant.findUnique({
                 where: { programId_personId: { programId, personId: selfId } },
             });
-            expect(row?.isPaymentPlanRequested).toBe(true);
+            expect(row?.feeHelpRequest).toBe('OPEN');
             expect(row?.scholarshipRequestKind).toBeNull();
         });
 
@@ -577,8 +577,8 @@ describe('Program payment-plan routes', () => {
         it('409 when the enrollment is not awaiting payment (already ACTIVE)', async () => {
             await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId, personId: selfId } },
-                update: { status: 'ACTIVE', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', inventoryHeldAt: null },
-                create: { programId, personId: selfId, status: 'ACTIVE', isPaymentPlanRequested: false, feeHelpRequest: 'NONE' },
+                update: { status: 'ACTIVE', feeHelpRequest: 'NONE', inventoryHeldAt: null },
+                create: { programId, personId: selfId, status: 'ACTIVE', feeHelpRequest: 'NONE' },
             });
             mockSession.mockResolvedValue({ user: { id: selfId } });
             const res = await RequestPost(requestReq({ personId: selfId }), params(programId));
@@ -587,7 +587,7 @@ describe('Program payment-plan routes', () => {
             const row = await prisma.programParticipant.findUnique({
                 where: { programId_personId: { programId, personId: selfId } },
             });
-            expect(row?.isPaymentPlanRequested).toBe(false);
+            expect(row?.feeHelpRequest).toBe('NONE');
         });
 
         // Scholarship lifecycle drives inventory (product decision 2026-07-06):
@@ -614,8 +614,8 @@ describe('Program payment-plan routes', () => {
                 try {
                     await fixtureClient.programParticipant.upsert({
                         where: { programId_personId: { programId: shopifyProgramId, personId: selfId } },
-                        update: { status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', inventoryHeldAt: null, pendingSince: new Date() },
-                        create: { programId: shopifyProgramId, personId: selfId, status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', pendingSince: new Date() },
+                        update: { status: 'PENDING', feeHelpRequest: 'NONE', inventoryHeldAt: null, pendingSince: new Date() },
+                        create: { programId: shopifyProgramId, personId: selfId, status: 'PENDING', feeHelpRequest: 'NONE', pendingSince: new Date() },
                     });
                     mockSession.mockResolvedValue({ user: { id: selfId } });
 
@@ -648,7 +648,7 @@ describe('Program payment-plan routes', () => {
                 try {
                     await fixtureClient.programParticipant.update({
                         where: { programId_personId: { programId: shopifyProgramId, personId: selfId } },
-                        data: { isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' },
+                        data: { feeHelpRequest: 'OPEN' },
                     });
                     mockSession.mockResolvedValue({ user: { id: selfId } });
 
@@ -706,10 +706,10 @@ describe('Program payment-plan routes', () => {
             const row = await prisma.programParticipant.findUnique({
                 where: { programId_personId: { programId, personId: boardKinId } },
             });
-            expect(row?.isPaymentPlanRequested).toBe(true); // unchanged
+            expect(row?.feeHelpRequest).toBe('OPEN'); // unchanged
         });
 
-        it('denies a pending request: no Shopify op, hold persists, denial stamped', async () => {
+        it('denies a pending request: no Shopify op, hold persists, denial recorded', async () => {
             const fetchSpy = jest.spyOn(global, 'fetch');
             const shopifyProgram = await prisma.program.create({
                 data: { leadMentorId: mentorId, appliesToYear: 2026, startAt: new Date('2026-01-01'), endAt: new Date('2026-12-31'), ...fixtureProgramName(`PP Refuse Shopify Program ${TAG}`), enrollmentStatus: 'OPEN', offSaleAt: new Date('2999-01-01'), shopifyVariantId: 'dev-mock-variant-refuse-pp' },
@@ -718,8 +718,8 @@ describe('Program payment-plan routes', () => {
                 // inventoryHeldAt set, as APPLICATION would have stamped it.
                 await fixtureClient.programParticipant.upsert({
                     where: { programId_personId: { programId: shopifyProgram.id, personId: selfId } },
-                    update: { status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
-                    create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
+                    update: { status: 'PENDING', feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
+                    create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
                 });
                 mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
@@ -730,10 +730,9 @@ describe('Program payment-plan routes', () => {
                 const row = await prisma.programParticipant.findUnique({
                     where: { programId_personId: { programId: shopifyProgram.id, personId: selfId } },
                 });
-                expect(row?.isPaymentPlanRequested).toBe(false);
+                expect(row?.feeHelpRequest).toBe('DENIED');
                 expect(row?.status).toBe('PENDING'); // still holds the enrollment
                 expect(row?.inventoryHeldAt).not.toBeNull(); // hold persists — no +1
-                expect(row?.paymentPlanDeniedAt).not.toBeNull(); // denial stamped
 
                 const audit = await prisma.auditLog.findFirst({
                     where: { actorId: boardId, tableName: 'ProgramParticipant', affectedEntityId: selfId, secondaryAffectedEntity: shopifyProgram.id, action: 'EDIT' },
@@ -765,11 +764,11 @@ describe('Program payment-plan routes', () => {
             try {
                 await fixtureClient.programParticipant.upsert({
                     where: { programId_personId: { programId: shopifyProgram.id, personId: selfId } },
-                    update: { status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
-                    create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
+                    update: { status: 'PENDING', feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
+                    create: { programId: shopifyProgram.id, personId: selfId, status: 'PENDING', feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
                 });
 
-                // Deny -> no Shopify op, hold persists, deniedAt stamped.
+                // Deny -> no Shopify op, hold persists, denial recorded.
                 mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
                 const refuseRes = await RefusePost(refuseReq({ programId: shopifyProgram.id, personId: selfId }));
                 expect(refuseRes.status).toBe(200);
@@ -779,7 +778,7 @@ describe('Program payment-plan routes', () => {
                     where: { programId_personId: { programId: shopifyProgram.id, personId: selfId } },
                 });
                 expect(row?.inventoryHeldAt).not.toBeNull();
-                expect(row?.paymentPlanDeniedAt).not.toBeNull();
+                expect(row?.feeHelpRequest).toBe('DENIED');
 
                 // A re-request after the denial is refused; the family follows up with finance.
                 logSpy.mockClear();
@@ -798,8 +797,7 @@ describe('Program payment-plan routes', () => {
                 row = await prisma.programParticipant.findUnique({
                     where: { programId_personId: { programId: shopifyProgram.id, personId: selfId } },
                 });
-                expect(row?.isPaymentPlanRequested).toBe(false);
-                expect(row?.paymentPlanDeniedAt).not.toBeNull(); // denial kept
+                expect(row?.feeHelpRequest).toBe('DENIED');
                 expect(row?.inventoryHeldAt).not.toBeNull(); // still held throughout
             } finally {
                 logSpy.mockRestore();
@@ -938,12 +936,12 @@ describe('Program payment-plan routes', () => {
                 expect((await prisma.programParticipant.findUnique({ where: key }))?.status).toBe(mode && 'WITHDRAWN');
                 expect((await enrollSelf()).status).toBe(200);
                 expect(await prisma.programParticipant.findUniqueOrThrow({ where: key })).toMatchObject({
-                    status: 'PENDING', feeHelpRequest: 'NONE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null,
+                    status: 'PENDING', feeHelpRequest: 'NONE', inventoryHeldAt: null,
                 });
 
                 expect((await ask()).status).toBe(200);
                 expect(await prisma.programParticipant.findUniqueOrThrow({ where: key })).toMatchObject({
-                    status: 'PENDING', feeHelpRequest: 'OPEN', paymentPlanDeniedAt: null, inventoryHeldAt: expect.any(Date),
+                    status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: expect.any(Date),
                 });
             } finally {
                 process.env.CHECKIN_ENV = prevCheckinEnv;
@@ -955,7 +953,7 @@ describe('Program payment-plan routes', () => {
 
     // Scholarship state is board/finance-confidential: a program's volunteer lead
     // mentor must neither initiate a request nor read the hardship fields
-    // (paymentPlanDeniedAt / inventoryHeldAt) off any response; and a failed
+    // (feeHelpRequest / inventoryHeldAt) off any response; and a failed
     // Shopify -1 must not leave a phantom hold behind.
     describe('confidentiality + failed-hold rollback', () => {
         const params = (id: string | number) => ({ params: Promise.resolve({ id: String(id) }) });
@@ -998,7 +996,7 @@ describe('Program payment-plan routes', () => {
             });
             try {
                 await fixtureClient.programParticipant.create({
-                    data: { programId: p.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', pendingSince: new Date() },
+                    data: { programId: p.id, personId: selfId, status: 'PENDING', feeHelpRequest: 'NONE', pendingSince: new Date() },
                 });
                 mockSession.mockResolvedValue({ user: { id: selfId } });
 
@@ -1018,7 +1016,7 @@ describe('Program payment-plan routes', () => {
                 });
                 expect(row.status).toBe('PENDING');
                 expect(row.inventoryHeldAt).not.toBeNull();
-                expect(row.isPaymentPlanRequested).toBe(true);
+                expect(row.feeHelpRequest).toBe('OPEN');
                 const program = await prisma.program.findUniqueOrThrow({ where: { id: p.id } });
                 expect(program.shopifyStockCarry).toBe(-1);
                 expect(program.shopifyStockPushNeededAt).not.toBeNull();
@@ -1069,7 +1067,7 @@ describe('Program payment-plan routes', () => {
                     where: { programId_personId: { programId, personId: selfId } },
                 });
                 expect(row.inventoryHeldAt).not.toBeNull(); // now PENDING_HELD
-                expect(row.isPaymentPlanRequested).toBe(true);
+                expect(row.feeHelpRequest).toBe('OPEN');
                 expect(row.status).toBe('PENDING');
 
                 // The row now appears in the scholarship queue and no longer in the reconciliation queue.
@@ -1115,7 +1113,7 @@ describe('Program payment-plan routes', () => {
                 where: { programId_personId: { programId, personId: selfId } },
             });
             expect(row.status).toBe('ACTIVE');
-            expect(row.isPaymentPlanRequested).toBe(false);
+            expect(row.feeHelpRequest).toBe('NONE');
         });
 
         it('denying a hold-failed row records the denial on the place and in the audit log', async () => {
@@ -1131,7 +1129,6 @@ describe('Program payment-plan routes', () => {
                 where: { programId_personId: { programId, personId: selfId } },
             });
             expect(row.status).toBe('PENDING');
-            expect(row.isPaymentPlanRequested).toBe(false);
             expect(row.inventoryHeldAt).toBeNull();
             expect(row.feeHelpRequest).toBe('DENIED');
 
@@ -1154,7 +1151,7 @@ describe('Program payment-plan routes', () => {
                 await holder.query('BEGIN');
                 await holder.query(
                     `UPDATE "ProgramParticipant" SET "inventoryHeldAt" = now()
-                     WHERE "programId" = $1 AND "personId" = $2 AND status = 'PENDING' AND "inventoryHeldAt" IS NULL AND "isPaymentPlanRequested"`,
+                     WHERE "programId" = $1 AND "personId" = $2 AND status = 'PENDING' AND "inventoryHeldAt" IS NULL AND "feeHelpRequest" = 'OPEN'`,
                     [programId, selfId],
                 );
                 mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
@@ -1185,9 +1182,8 @@ describe('Program payment-plan routes', () => {
                 where: { programId_personId: { programId, personId: selfId } },
             });
             expect(row.status).toBe('PENDING');
-            expect(row.isPaymentPlanRequested).toBe(true);
+            expect(row.feeHelpRequest).toBe('OPEN');
             expect(row.inventoryHeldAt).not.toBeNull();
-            expect(row.paymentPlanDeniedAt).toBeNull();
             expect(await prisma.auditLog.count({ where: { tableName: 'ProgramParticipant', affectedEntityId: selfId, secondaryAffectedEntity: programId } })).toBe(auditsBefore);
         });
     });
@@ -1252,7 +1248,7 @@ describe('Program payment-plan routes', () => {
             const householdId = await makeHousehold('fresh');
             const participant = await makePerson('fresh-participant', householdId);
             await fixtureClient.programParticipant.create({
-                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', pendingSince: new Date() },
+                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', feeHelpRequest: 'NONE', pendingSince: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
 
@@ -1270,7 +1266,7 @@ describe('Program payment-plan routes', () => {
             const householdId = await makeHousehold('double');
             const participant = await makePerson('double-participant', householdId);
             await fixtureClient.programParticipant.create({
-                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', pendingSince: new Date() },
+                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', feeHelpRequest: 'NONE', pendingSince: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
 
@@ -1291,7 +1287,7 @@ describe('Program payment-plan routes', () => {
             const householdId = await makeHousehold('noop');
             const participant = await makePerson('noop-participant', householdId);
             await fixtureClient.programParticipant.create({
-                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
+                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
 
@@ -1306,8 +1302,8 @@ describe('Program payment-plan routes', () => {
             await fixtureClient.programParticipant.create({
                 data: {
                     programId: emailProgramId, personId: participant.id, status: 'PENDING',
-                    isPaymentPlanRequested: false, feeHelpRequest: 'DENIED', pendingSince: new Date(),
-                    inventoryHeldAt: new Date(), paymentPlanDeniedAt: new Date(),
+                    feeHelpRequest: 'DENIED', pendingSince: new Date(),
+                    inventoryHeldAt: new Date(),
                 },
             });
             mockSession.mockResolvedValue({ user: { id: participant.id } });
@@ -1326,7 +1322,7 @@ describe('Program payment-plan routes', () => {
             await makePerson('approve-lead', householdId, { isHouseholdLead: true });
             const participant = await makePerson('approve-participant', householdId);
             await fixtureClient.programParticipant.create({
-                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
+                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
@@ -1345,7 +1341,7 @@ describe('Program payment-plan routes', () => {
             await makePerson('deny-lead', householdId, { isHouseholdLead: true });
             const participant = await makePerson('deny-participant', householdId);
             await fixtureClient.programParticipant.create({
-                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
+                data: { programId: emailProgramId, personId: participant.id, status: 'PENDING', feeHelpRequest: 'OPEN', pendingSince: new Date(), inventoryHeldAt: new Date() },
             });
             mockSession.mockResolvedValue({ user: { id: boardId, isBoardMember: true, isFinance: true } });
 
@@ -1407,7 +1403,7 @@ describe('Program payment-plan routes', () => {
             jest.mocked(shopify.changeProgramStockWith).mockRejectedValueOnce(new shopify.StockNotRecordedError('stock carry could not be written'));
             try {
                 await fixtureClient.programParticipant.create({
-                    data: { programId: p.id, personId: selfId, status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', pendingSince: new Date() },
+                    data: { programId: p.id, personId: selfId, status: 'PENDING', feeHelpRequest: 'NONE', pendingSince: new Date() },
                 });
                 mockSession.mockResolvedValue({ user: { id: selfId } });
 

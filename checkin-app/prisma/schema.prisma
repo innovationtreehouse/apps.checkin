@@ -1695,15 +1695,9 @@ model ProgramParticipant {
   personId             Int
   /// @sensitivity:public
   status               ProgramParticipantStatus @default(PENDING)
-  /// How a family pays is finance's and the Board's alone: a program's leader
-  /// and volunteers, sysadmins and other roles see whether a place is paid, never
-  /// how.
-  /// @sensitivity:hardship
-  /// @financeMark
-  isPaymentPlanRequested Boolean                  @default(false)
-  /// Which of the two asks isPaymentPlanRequested stands for. Null means the
+  /// Which of the two asks feeHelpRequest stands for. Null means the
   /// request predates this column; never backfilled, because what a family asked
-  /// for is not a value to infer on their behalf. Same tier as the flag.
+  /// for is not a value to infer on their behalf. Same tier as feeHelpRequest.
   /// @sensitivity:hardship
   /// @financeMark
   scholarshipRequestKind ScholarshipRequestKind?
@@ -1727,16 +1721,10 @@ model ProgramParticipant {
   /// @sensitivity:hardship
   /// @financeMark
   inventoryHeldAt      DateTime?
-  /// Hold-ledger state: stamped when a board member denies a pending
-  /// scholarship/payment-plan request (the seat stays held — see
-  /// inventoryHeldAt — so the applicant may still pay normally). Cleared on
-  /// re-application. A refusal says a request existed,
-  /// so it carries the request's tier.
-  /// @sensitivity:hardship
-  /// @financeMark
-  paymentPlanDeniedAt  DateTime?
   /// Where the family's scholarship or payment-plan ask stands. NONE on every
-  /// place not awaiting payment. Same tier as the flags it replaces.
+  /// place not awaiting payment. How a family pays is finance's and the Board's
+  /// alone: a program's leader and volunteers, sysadmins and other roles see
+  /// whether a place is paid, never how.
   /// @sensitivity:hardship
   /// @financeMark
   feeHelpRequest       FeeHelpRequest @default(NONE)

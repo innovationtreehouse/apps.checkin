@@ -1,5 +1,5 @@
 /**
- * ProgramParticipant enrollment, declared once: its named states, its invariants,
+ * ProgramParticipant enrollment, declared once: its named states
  * and the ENROLLMENT machine. The engine (`@/lib/lifecycle/machine`) runs the
  * machine's steps; the sealed client refuses a write of its columns, or a delete of
  * its rows, anywhere else.
@@ -13,8 +13,6 @@ import {
     defineStateSet,
     fromStatusWhere,
     assertNever,
-    defineValidator,
-    type Invariant,
     type Expect,
     type Equal,
 } from '@/lib/lifecycle';
@@ -181,22 +179,6 @@ export function classify(row: EnrollmentRow): EnrollmentStateName | null {
     }
 }
 
-// ---- validate (invariants) -----------------------------------------------
-
-const INVARIANTS: readonly Invariant<EnrollmentRow>[] = [
-    // I1 — ACTIVE ⟹ held = null. The money invariant (a −1 that never comes back).
-    { name: 'I1', holds: (r) => r.status !== 'ACTIVE' || !r.inventoryHeldAt },
-    // I2 — held ≠ null ⟹ status = PENDING. Corollary of I1.
-    { name: 'I2', holds: (r) => !r.inventoryHeldAt || r.status === 'PENDING' },
-    // I3 — held ⟹ an ask, open or denied, took the hold.
-    { name: 'I3', holds: (r) => !r.inventoryHeldAt || r.feeHelpRequest !== 'NONE' },
-    // An ask exists only on a place awaiting payment.
-    { name: 'ask-is-pending', holds: (r) => r.feeHelpRequest === 'NONE' || r.status === 'PENDING' },
-];
-
-/** Return `{ invariant }` for the first violated invariant, or null when clean. */
-export const validate = defineValidator(INVARIANTS);
-
 // ---- ENROLLMENT (the machine) ---------------------------------------------
 
 const PENDING_STATES = ['PENDING_UNPAID', 'PENDING_HOLD_FAILED', 'PENDING_DENIED', 'PENDING_HELD', 'PENDING_HELD_DENIED'] as const;
@@ -211,7 +193,7 @@ export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
     key: ['programId', 'personId'],
     entity: 'personId',
     secondary: 'programId',
-    columns: ['status', 'inventoryHeldAt', 'isPaymentPlanRequested', 'paymentPlanDeniedAt', 'feeHelpRequest'],
+    columns: ['status', 'inventoryHeldAt', 'feeHelpRequest'],
     statuses: ['PENDING', 'ACTIVE', 'WITHDRAWN', 'RESERVED'],
     states: [...PENDING_STATES, 'ACTIVE', 'WITHDRAWN', 'RESERVED'],
     classify: (row) => classify(toRow(row)),
@@ -220,26 +202,24 @@ export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
         enrollComp: { to: 'ACTIVE', actor: 'user/admin', data: () => ({ status: 'ACTIVE' }) },
         reserve: { to: 'RESERVED', actor: 'leader/administrator/board', data: () => ({ status: 'RESERVED' }) },
     },
-    // Every filter reads feeHelpRequest; every write also sets the two flags it replaces,
-    // which the previous release still reads while a deploy drains.
     steps: {
         // A denied request, held or not, is never re-flagged: the family follows up with finance instead.
         requestFlag: {
             where: { status: 'PENDING', feeHelpRequest: 'NONE' },
-            data: () => ({ isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' }),
+            data: () => ({ feeHelpRequest: 'OPEN' }),
         },
         // A refused place, held or not, never takes a fresh hold.
         takeHold: {
             where: { status: 'PENDING', inventoryHeldAt: null, feeHelpRequest: { in: ['NONE', 'OPEN'] } },
-            data: (now) => ({ isPaymentPlanRequested: true, inventoryHeldAt: now, paymentPlanDeniedAt: null, feeHelpRequest: 'OPEN' }),
+            data: (now) => ({ inventoryHeldAt: now, feeHelpRequest: 'OPEN' }),
         },
         requestWithoutHold: {
             where: { status: 'PENDING', inventoryHeldAt: null, feeHelpRequest: 'NONE' },
-            data: () => ({ isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' }),
+            data: () => ({ feeHelpRequest: 'OPEN' }),
         },
         retryWithoutHold: {
             where: { status: 'PENDING', inventoryHeldAt: null, feeHelpRequest: 'OPEN' },
-            data: () => ({ isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' }),
+            data: () => ({ feeHelpRequest: 'OPEN' }),
         },
         manualHold: {
             where: { status: 'PENDING', inventoryHeldAt: null, feeHelpRequest: 'OPEN' },
@@ -255,28 +235,27 @@ export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
         },
         approveHeld: {
             where: { status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: { not: null } },
-            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
+            data: () => ({ status: 'ACTIVE', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         approveUnheld: {
             where: { status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: null },
-            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
+            data: () => ({ status: 'ACTIVE', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         enrollByHandHeld: {
             where: { status: 'PENDING', inventoryHeldAt: { not: null } },
-            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
+            data: () => ({ status: 'ACTIVE', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         enrollByHandUnheld: {
             where: { status: 'PENDING', inventoryHeldAt: null },
-            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
+            data: () => ({ status: 'ACTIVE', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         denyHeld: {
             where: { status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: { not: null } },
-            data: (now) => ({ isPaymentPlanRequested: false, paymentPlanDeniedAt: now, feeHelpRequest: 'DENIED' }),
+            data: () => ({ feeHelpRequest: 'DENIED' }),
         },
-        // Stamps no paymentPlanDeniedAt: the old flags read as an ordinary unpaid claim.
         denyUnheld: {
             where: { status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: null },
-            data: () => ({ isPaymentPlanRequested: false, feeHelpRequest: 'DENIED' }),
+            data: () => ({ feeHelpRequest: 'DENIED' }),
         },
         // A reservation is removed outright, never withdrawn. One statement, so the row never rests withdrawn and held.
         withdraw: {
@@ -285,22 +264,20 @@ export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
         },
         reenrollPaid: {
             where: { status: 'WITHDRAWN' },
-            data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
+            data: () => ({ status: 'PENDING', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         reenrollComp: {
             where: { status: 'WITHDRAWN' },
-            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
+            data: () => ({ status: 'ACTIVE', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         confirmPaid: {
             where: { status: 'RESERVED' },
-            data: () => ({ status: 'PENDING', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
+            data: () => ({ status: 'PENDING', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
         confirmComp: {
             where: { status: 'RESERVED' },
-            data: () => ({ status: 'ACTIVE', isPaymentPlanRequested: false, paymentPlanDeniedAt: null, inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
+            data: () => ({ status: 'ACTIVE', inventoryHeldAt: null, feeHelpRequest: 'NONE' }),
         },
-        // An ACTIVE row with a hold is off-diagram (I1); only the reconciler's heal takes it.
-        releaseStrandedHold: { where: { status: 'ACTIVE', inventoryHeldAt: { not: null } }, data: () => ({ inventoryHeldAt: null }) },
     },
     events: {
         apply: { steps: ['requestFlag', 'takeHold'], from: ['PENDING_UNPAID', 'PENDING_HOLD_FAILED'], to: 'PENDING_HELD', actor: 'user' },
@@ -320,7 +297,6 @@ export const ENROLLMENT = defineStepMachine('ProgramParticipant')({
         reenrollComp: { steps: ['reenrollComp'], from: ['WITHDRAWN'], to: 'ACTIVE', actor: 'user/admin' },
         confirmPaid: { steps: ['confirmPaid'], from: ['RESERVED'], to: 'PENDING_UNPAID', actor: 'user' },
         confirmComp: { steps: ['confirmComp'], from: ['RESERVED'], to: 'ACTIVE', actor: 'user' },
-        healStrandedHold: { steps: ['releaseStrandedHold'], from: [], to: 'ACTIVE', actor: 'cron' },
     },
     removals: {
         /** A place nobody really took up. */

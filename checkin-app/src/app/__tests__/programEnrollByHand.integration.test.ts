@@ -90,7 +90,7 @@ describe('enroll by hand', () => {
         await fixtureClient.programParticipant.create({
             data: {
                 programId, personId, status: 'PENDING', pendingSince: new Date(),
-                ...(held && { isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() }),
+                ...(held && { feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() }),
             },
         });
     }
@@ -365,7 +365,7 @@ describe('enroll by hand', () => {
         await claim(c.id, true);
         as(boardId, { isBoardMember: true });
         expect((await post({ personId: c.id, basis })).status).toBe(200);
-        expect(await rowOf(c.id)).toMatchObject({ status: 'ACTIVE', enrollmentBasis: basis, feeHelpRequest: 'NONE', isPaymentPlanRequested: false });
+        expect(await rowOf(c.id)).toMatchObject({ status: 'ACTIVE', enrollmentBasis: basis, feeHelpRequest: 'NONE' });
     });
 
     describe.each([

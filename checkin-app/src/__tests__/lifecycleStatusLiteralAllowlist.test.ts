@@ -76,9 +76,8 @@ const ALL_LITERALS = [...new Set<string>([...PP_LITERALS, ...OMP_LITERALS])];
 // transition regardless of which flag it pairs with.
 const LIFECYCLE_FLAGS = [
     'inventoryHeldAt',
-    'paymentPlanDeniedAt',
-    'isPaymentPlanRequested',
     'feeHelpRequest', // ProgramParticipant
+    'isPaymentPlanRequested',
     'contractSignedAt',
     'bgConsentAt',
     'bgClearedAt',
@@ -118,10 +117,6 @@ const ALLOWLIST: Allowlist = {
     // status literal and are not listed — the guard↔table parity test
     // (guardFromStateParity.test.ts) keeps them honest. (renewal's beginRenewalForUser read
     // is a LONE single-status literal, which the scanner does not flag, so it isn't listed either.)
-
-    // ── invariant-driven reconciler ──
-    'lib/lifecycleDrift.ts':
-        [1, 'I1 heal query: where status=ACTIVE,inventoryHeldAt not null — the off-diagram violation set itself (has no StateSet; it is precisely what validate() rejects).'],
 
     // ── multi-status read / query filters (not on a StateSet.where) ──
     'lib/nav/todoCounts.ts':

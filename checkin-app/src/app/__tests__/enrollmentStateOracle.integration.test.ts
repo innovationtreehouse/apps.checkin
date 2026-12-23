@@ -6,8 +6,7 @@
  *
  * Drives each real transition (T3, T3f, T3m, T4, T5, T6, T7/T9) against a real
  * DB through its OWNING code — the route handler / shared mutator that carries the
- * guard — then asserts the resulting row `classify`es to the expected state and
- * `validate`s clean. An activation that kept its hold must be refused by the database.
+ * guard — then asserts the resulting row `classify`es to the expected state. An activation that kept its hold must be refused by the database.
  *
  * The definition is non-behavioral: this proves the guards land rows exactly on
  * the named states, never off-diagram.
@@ -19,8 +18,6 @@ import { POST as RefusePost } from '@/app/api/finance-ops/payment-plans/refuse/r
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import { deleteAndReleaseHold, withdrawParticipant } from '@/lib/program/capacity';
 import { POST as EnrollPost } from '@/app/api/programs/[id]/participants/route';
-import fs from 'fs';
-import path from 'path';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
 import * as shopify from '@/lib/shopify/stock';
@@ -31,7 +28,7 @@ jest.mock('@/lib/shopify/stock', () => {
     const actual = jest.requireActual('@/lib/shopify/stock');
     return { ...actual, changeProgramStockWith: jest.fn(actual.changeProgramStockWith) };
 });
-import { classify, validate, toRow, type EnrollmentStateName } from '@/lib/programs/enrollmentState';
+import { classify, toRow, type EnrollmentStateName } from '@/lib/programs/enrollmentState';
 import type { FeeHelpRequest } from '@/generated/prisma/client';
 import { WITH_EMERGENCY_CONTACT } from '@/test-helpers/emergencyContact';
 import { fixtureProgramName } from '@/test-helpers/programName';
@@ -44,19 +41,11 @@ const mockSession = require('next-auth/next').getServerSession;
 
 const TAG = 'enroll-oracle-test';
 
-const FEE_HELP_MIGRATION = path.join(__dirname, '../../../prisma/migrations/20261222100000_fee_help_request_checks/migration.sql');
-
-/** The migration's backfill statement. */
-function backfillSql(): string {
-    return fs.readFileSync(FEE_HELP_MIGRATION, 'utf8').split('-- >>> BACKFILL START')[1].split('-- >>> BACKFILL END')[0].trim();
-}
-
-/** What the backfill's CASE gives a row, read off the design. */
-function feeHelpFromFlags(row: { status: string; req: boolean; den: boolean }, current: FeeHelpRequest): FeeHelpRequest {
+/** The ask a seeded row carries: none off PENDING, an open request before a refusal. */
+function feeHelp(row: { status: string; req: boolean; den: boolean }): FeeHelpRequest {
     if (row.status !== 'PENDING') return 'NONE';
     if (row.req) return 'OPEN';
-    if (current === 'DENIED' || row.den) return 'DENIED';
-    return 'NONE';
+    return row.den ? 'DENIED' : 'NONE';
 }
 
 describe('enrollment state — validator oracle over real transitions', () => {
@@ -106,10 +95,8 @@ describe('enrollment state — validator oracle over real transitions', () => {
             where: { programId_personId: { programId, personId: selfId } },
             update: {
                 status: fields.status ?? 'PENDING',
-                isPaymentPlanRequested: fields.req,
                 inventoryHeldAt: fields.held ? now : null,
-                paymentPlanDeniedAt: fields.den ? now : null,
-                feeHelpRequest: feeHelpFromFlags({ status: fields.status ?? 'PENDING', req: fields.req, den: fields.den }, 'NONE'),
+                feeHelpRequest: feeHelp({ status: fields.status ?? 'PENDING', req: fields.req, den: fields.den }),
                 pendingSince: fields.pendingSince ?? now,
                 shopifyOrderId: null,
                 seatTakenWithoutSaleAt: null,
@@ -118,10 +105,8 @@ describe('enrollment state — validator oracle over real transitions', () => {
             create: {
                 programId, personId: selfId,
                 status: fields.status ?? 'PENDING',
-                isPaymentPlanRequested: fields.req,
                 inventoryHeldAt: fields.held ? now : null,
-                paymentPlanDeniedAt: fields.den ? now : null,
-                feeHelpRequest: feeHelpFromFlags({ status: fields.status ?? 'PENDING', req: fields.req, den: fields.den }, 'NONE'),
+                feeHelpRequest: feeHelp({ status: fields.status ?? 'PENDING', req: fields.req, den: fields.den }),
                 pendingSince: fields.pendingSince ?? now,
             },
         });
@@ -133,7 +118,6 @@ describe('enrollment state — validator oracle over real transitions', () => {
         });
         const r = toRow(dbRow);
         expect(classify(r)).toBe(expected);
-        expect(validate(r)).toBeNull();
     }
 
     async function assertGone() {
@@ -408,7 +392,7 @@ describe('enrollment state — validator oracle over real transitions', () => {
         expect(res.status).toBe(200);
         await assertState('ACTIVE');
         const row = await prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId: selfId } } });
-        expect(row).toMatchObject({ endedAt: null, shopifyOrderId: null, wasOrgMemberAtApproval: null, isPaymentPlanRequested: false, paymentPlanDeniedAt: null });
+        expect(row).toMatchObject({ endedAt: null, shopifyOrderId: null, wasOrgMemberAtApproval: null, feeHelpRequest: 'NONE' });
     });
 
     it('an activation that leaves its hold behind is refused by the database', async () => {
@@ -418,28 +402,5 @@ describe('enrollment state — validator oracle over real transitions', () => {
             data: { status: 'ACTIVE', feeHelpRequest: 'NONE', pendingSince: null, shopifyOrderId: 'order-crash' },
         })).rejects.toThrow(/participant_hold_needs_fee_help/);
         await assertState('PENDING_HELD');
-    });
-
-    it('the feeHelpRequest backfill maps every old-flag shape as its CASE says, from any prior value', async () => {
-        const bools = [false, true];
-        const shapes = (['PENDING', 'ACTIVE', 'WITHDRAWN', 'RESERVED'] as const).flatMap((status) =>
-            bools.flatMap((held) => bools.flatMap((req) => bools.flatMap((den) =>
-                (['NONE', 'OPEN', 'DENIED'] as const).map((prior) => ({ status, held, req, den, prior }))))));
-        // A temporary table of the same name, without the constraints, holds the shapes they refuse.
-        const got = await fixtureClient.$transaction(async (tx) => {
-            await tx.$executeRawUnsafe('CREATE TEMP TABLE "ProgramParticipant" (LIKE "ProgramParticipant" INCLUDING DEFAULTS) ON COMMIT DROP');
-            for (const [n, { status, held, req, den, prior }] of shapes.entries()) {
-                await tx.$executeRawUnsafe(
-                    `INSERT INTO "ProgramParticipant" ("programId", "personId", "status", "isPaymentPlanRequested", "inventoryHeldAt", "paymentPlanDeniedAt", "feeHelpRequest")
-                     VALUES ($1, 1, $2::text::"ProgramParticipantStatus", $3, CASE WHEN $4 THEN now() END, CASE WHEN $5 THEN now() END, $6::text::"FeeHelpRequest")`,
-                    n, status, req, held, den, prior,
-                );
-            }
-            await tx.$executeRawUnsafe(backfillSql());
-            return tx.$queryRawUnsafe<{ feeHelpRequest: FeeHelpRequest }[]>('SELECT "feeHelpRequest"::text AS "feeHelpRequest" FROM "ProgramParticipant" ORDER BY "programId"');
-        });
-        expect(got).toHaveLength(96);
-        expect(got.map((r, n) => ({ ...shapes[n], after: r.feeHelpRequest })))
-            .toEqual(shapes.map((shape) => ({ ...shape, after: feeHelpFromFlags(shape, shape.prior) })));
     });
 });

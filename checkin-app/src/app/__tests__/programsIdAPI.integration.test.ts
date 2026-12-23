@@ -1468,7 +1468,7 @@ describe('Individual Program API Integration Tests', () => {
             await fixtureClient.programParticipant.createMany({
                 data: [
                     { programId: ended.id, personId: people[0].id, status: 'ACTIVE' },
-                    { programId: ended.id, personId: people[1].id, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() },
+                    { programId: ended.id, personId: people[1].id, status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: new Date() },
                     { programId: ended.id, personId: people[2].id, status: 'PENDING' },
                 ],
             });

@@ -40,9 +40,7 @@ const PAYMENT_PLANS = 'GET /api/finance-ops/payment-plans';
 // Every column that says a family asked for, holds, or was refused a payment
 // plan or scholarship.
 const PAYMENT_METHOD_FIELDS = [
-    'isPaymentPlanRequested',
     'scholarshipRequestKind',
-    'paymentPlanDeniedAt',
     'feeHelpRequest',
     'inventoryHeldAt',
     'seatTakenWithoutSaleAt',
@@ -55,9 +53,7 @@ const deniedRow = {
     personId: 501,
     status: 'PENDING',
     pendingSince: '2026-01-06T00:00:00.000Z',
-    isPaymentPlanRequested: false,
     scholarshipRequestKind: 'SCHOLARSHIP',
-    paymentPlanDeniedAt: '2026-01-08T00:00:00.000Z',
     feeHelpRequest: 'DENIED',
     inventoryHeldAt: '2026-01-06T00:00:00.000Z',
     seatTakenWithoutSaleAt: null,
@@ -68,9 +64,7 @@ const approvedRow = {
     personId: 502,
     status: 'ACTIVE',
     pendingSince: null,
-    isPaymentPlanRequested: true,
     scholarshipRequestKind: 'PAYMENT_PLAN',
-    paymentPlanDeniedAt: null,
     feeHelpRequest: 'NONE',
     inventoryHeldAt: null,
     seatTakenWithoutSaleAt: '2026-01-09T00:00:00.000Z',
@@ -121,14 +115,12 @@ describe('ProgramParticipant payment method: finance and the Board see it on the
         [PAYMENT_PLANS, 'isBoardMember'],
     ])('%s as %s', (endpoint, role) => {
         const denied = strip(endpoint, role, deniedRow, ctx());
-        expect(denied.isPaymentPlanRequested).toBe(false);
         expect(denied.scholarshipRequestKind).toBe('SCHOLARSHIP');
-        expect(denied.paymentPlanDeniedAt).toBe('2026-01-08T00:00:00.000Z');
         expect(denied.inventoryHeldAt).toBe('2026-01-06T00:00:00.000Z');
         expect(denied.feeHelpRequest).toBe('DENIED');
 
         const approved = strip(endpoint, role, approvedRow, ctx());
-        expect(approved.isPaymentPlanRequested).toBe(true);
+        expect(approved.feeHelpRequest).toBe('NONE');
         expect(approved.seatTakenWithoutSaleAt).toBe('2026-01-09T00:00:00.000Z');
         expect(approved.wasOrgMemberAtApproval).toBe(true);
     });

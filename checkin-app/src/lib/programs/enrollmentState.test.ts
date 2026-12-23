@@ -7,7 +7,6 @@ import { FeeHelpRequest, ProgramParticipantStatus } from '@/generated/prisma/cli
 import {
     STATES,
     classify,
-    validate,
     toRow,
     TRANSITIONS,
     ENROLLMENT,
@@ -52,25 +51,6 @@ describe('classify', () => {
         expect(enumerateEnrollmentRows()).toHaveLength(24);
         expect(named).toHaveLength(LEGAL.length);
         expect(named).toEqual(expect.arrayContaining(LEGAL));
-    });
-});
-
-// ---- validate ---------------------------------------------------------------
-
-describe('validate', () => {
-    test.each([
-        ['I1', row('ACTIVE', true, 'NONE')],
-        ['I2', row('WITHDRAWN', true, 'NONE')],
-        ['I2', row('RESERVED', true, 'OPEN')],
-        ['I3', row('PENDING', true, 'NONE')],
-        ['ask-is-pending', row('ACTIVE', false, 'OPEN')],
-        ['ask-is-pending', row('WITHDRAWN', false, 'DENIED')],
-    ])('%s names %o', (invariant, r) => {
-        expect(validate(r)).toEqual({ invariant });
-    });
-
-    test('a shape has a name exactly when it breaks no invariant', () => {
-        for (const r of enumerateEnrollmentRows()) expect(classify(r) !== null).toBe(validate(r) === null);
     });
 });
 
@@ -147,12 +127,8 @@ describe('TRANSITIONS (as data)', () => {
 
 // ---- the machine -------------------------------------------------------------
 
-/** Every row shape as the database holds it, with the old flags a write leaves beside it. */
-const DB_ROWS = enumerateEnrollmentRows().map((r) => ({
-    ...dbShape(r),
-    isPaymentPlanRequested: r.feeHelpRequest === 'OPEN',
-    paymentPlanDeniedAt: r.feeHelpRequest === 'DENIED' && r.inventoryHeldAt ? D : null,
-}));
+/** Every row shape as the machine reads it. */
+const DB_ROWS = enumerateEnrollmentRows().map(dbShape);
 
 describe('ENROLLMENT', () => {
     test('each admitting filter takes exactly its event\'s from-states, and each removal its own', () => {
@@ -162,19 +138,6 @@ describe('ENROLLMENT', () => {
     test('every filter uses only the operators the in-memory check reads', () => {
         const filters = [...Object.values(ENROLLMENT.steps).map((s) => s.where), ...Object.values(ENROLLMENT.removals).map((r) => r.where)];
         for (const where of filters) for (const row of DB_ROWS) expect(() => matchesWhere(row, where)).not.toThrow();
-    });
-
-    test('no filter reads the flags feeHelpRequest replaces', () => {
-        const filters = [...Object.values(ENROLLMENT.steps), ...Object.values(ENROLLMENT.removals)].map((s) => JSON.stringify(s.where));
-        for (const where of filters) expect(where).not.toMatch(/isPaymentPlanRequested|paymentPlanDeniedAt/);
-    });
-
-    test('every step that writes the ask keeps the old flags in step with it', () => {
-        for (const { data } of Object.values(ENROLLMENT.steps)) {
-            const written = data(D);
-            if (written.feeHelpRequest === 'OPEN') expect(written.isPaymentPlanRequested).toBe(true);
-            if (written.feeHelpRequest === 'DENIED') expect(written.isPaymentPlanRequested).toBe(false);
-        }
     });
 
     test('names the same state as classify for every row shape', () => {

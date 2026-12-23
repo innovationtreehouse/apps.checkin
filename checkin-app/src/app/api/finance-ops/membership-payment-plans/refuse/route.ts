@@ -17,9 +17,8 @@ import { closePlanRequest } from "@/lib/membership/paymentRows";
 // Team communicates the outcome manually. Denial is purely clearing
 // isPaymentPlanRequested back to false: the process stays PENDING_PAYMENT and
 // the household returns to normal "pay your membership fee to activate". Membership holds
-// no Shopify seat, so there
-// is no seat to release and no paymentPlanDeniedAt to stamp — OrgMembershipProcess
-// has no such column and needs none; the cleared flag is the whole of denial state.
+// no Shopify seat, so there is no seat to release; the cleared flag is the whole of
+// denial state.
 // Finance decides a family's request; the route still refuses the decider's own household.
 export const POST = withAuth(
     { roles: ['isFinance'] },

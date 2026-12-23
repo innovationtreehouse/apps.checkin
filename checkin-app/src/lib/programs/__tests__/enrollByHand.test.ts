@@ -25,7 +25,7 @@ describe("readMatchedOrder", () => {
 
 describe("enrollByHandIn", () => {
     const PROGRAM = { id: 7, maxParticipants: 10, shopifyVariantId: "v1", claimantShopifyVariantId: null, startAt: new Date("2027-03-01"), offSaleAt: null, saleEndedAt: null };
-    const paid = { programId: 7, personId: 3, status: "ACTIVE", inventoryHeldAt: null, feeHelpRequest: "NONE", isPaymentPlanRequested: false, shopifyOrderId: "55" };
+    const paid = { programId: 7, personId: 3, status: "ACTIVE", inventoryHeldAt: null, feeHelpRequest: "NONE", shopifyOrderId: "55" };
 
     type Place = { status: string; inventoryHeldAt: Date | null };
     type PlaceFilter = { status?: string; inventoryHeldAt?: null | { not: null } };

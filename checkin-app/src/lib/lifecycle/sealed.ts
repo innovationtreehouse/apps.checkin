@@ -24,7 +24,7 @@ export type Registry = lifecycle.Registry<TM>;
  */
 export type Governed = {
     OrgMembership: "status";
-    ProgramParticipant: "status" | "inventoryHeldAt" | "isPaymentPlanRequested" | "paymentPlanDeniedAt" | "feeHelpRequest";
+    ProgramParticipant: "status" | "inventoryHeldAt" | "feeHelpRequest";
     Person: "householdId" | "household" | "lastBackgroundCheck";
     Household: "householdMembers";
 };

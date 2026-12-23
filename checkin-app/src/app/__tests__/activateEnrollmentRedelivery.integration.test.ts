@@ -19,7 +19,7 @@
 import { activateProgramEnrollment } from '@/lib/programs/activateEnrollment';
 import prisma from '@/lib/prisma';
 import { fixtureClient } from '@/lib/dev/fixtureClient';
-import { toRow, classify, validate } from '@/lib/programs/enrollmentState';
+import { toRow, classify } from '@/lib/programs/enrollmentState';
 import { adjustProgramInventory } from '@/lib/shopify/stock';
 import { fixtureProgramName } from '@/test-helpers/programName';
 
@@ -57,12 +57,12 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
 
     beforeEach(() => jest.clearAllMocks());
 
-    it('activates a held PENDING row → ACTIVE + held null (clean, no I1), +1 fired once; redelivery is a no-op', async () => {
+    it('activates a held PENDING row → ACTIVE + held null, +1 fired once; redelivery is a no-op', async () => {
         // Seed PENDING_HELD (a seat held): the −1 landed at apply time.
         await fixtureClient.programParticipant.upsert({
             where: { programId_personId: { programId, personId } },
-            update: { status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date(), paymentPlanDeniedAt: null, pendingSince: new Date() },
-            create: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date(), pendingSince: new Date() },
+            update: { status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: new Date(), pendingSince: new Date() },
+            create: { programId, personId, status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: new Date(), pendingSince: new Date() },
         });
 
         // First activation (the paid webhook).
@@ -77,7 +77,6 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
         expect(db.inventoryHeldAt).toBeNull(); // raw column cleared in the atomic flip
         const row = toRow(db);
         expect(classify(row)).toBe('ACTIVE');
-        expect(validate(row)).toBeNull(); // no I1
 
         // Exactly one compensating +1 for the one released hold.
         expect(mockAdjust).toHaveBeenCalledTimes(1);
@@ -96,7 +95,6 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
         const db2 = await prisma.programParticipant.findUniqueOrThrow({ where: { programId_personId: { programId, personId } } });
         expect(db2.status).toBe('ACTIVE');
         expect(db2.inventoryHeldAt).toBeNull();
-        expect(validate(toRow(db2))).toBeNull();
     });
 
     it('releases the hold without a +1 once the sale has ended', async () => {
@@ -104,8 +102,8 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
         try {
             await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId, personId } },
-                update: { status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date(), paymentPlanDeniedAt: null, pendingSince: new Date() },
-                create: { programId, personId, status: 'PENDING', isPaymentPlanRequested: true, feeHelpRequest: 'OPEN', inventoryHeldAt: new Date(), pendingSince: new Date() },
+                update: { status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: new Date(), pendingSince: new Date() },
+                create: { programId, personId, status: 'PENDING', feeHelpRequest: 'OPEN', inventoryHeldAt: new Date(), pendingSince: new Date() },
             });
 
             const result = await activateProgramEnrollment({ programId, personIds: [personId], shopifyOrderId: 'order-redeliv-ended' });
@@ -124,7 +122,7 @@ describe('activateProgramEnrollment — atomic collapse + redelivery no-op', () 
         try {
             await fixtureClient.programParticipant.upsert({
                 where: { programId_personId: { programId, personId } },
-                update: { status: 'PENDING', isPaymentPlanRequested: false, feeHelpRequest: 'NONE', inventoryHeldAt: null, paymentPlanDeniedAt: null, pendingSince: new Date() },
+                update: { status: 'PENDING', feeHelpRequest: 'NONE', inventoryHeldAt: null, pendingSince: new Date() },
                 create: { programId, personId, status: 'PENDING', pendingSince: new Date() },
             });
 

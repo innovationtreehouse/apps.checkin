@@ -135,7 +135,7 @@ describe('Program Lifecycle Integration Tests', () => {
         expect(dbRecord).toBeDefined();
         expect(dbRecord?.status).toBe('PENDING');
         expect(dbRecord?.pendingSince).toBeInstanceOf(Date);
-        expect(dbRecord?.isPaymentPlanRequested).toBe(false);
+        expect(dbRecord?.feeHelpRequest).toBe('NONE');
     });
 
     it('Should block Lead Mentors from manually adding participants', async () => {
@@ -243,8 +243,8 @@ describe('Program Lifecycle Integration Tests', () => {
 
         await fixtureClient.programParticipant.upsert({
              where: { programId_personId: { programId: testProgramId, personId: testParticipantId } },
-             update: { status: 'PENDING', pendingSince: eightDaysAgo, isPaymentPlanRequested: false, feeHelpRequest: 'NONE' },
-             create: { programId: testProgramId, personId: testParticipantId, status: 'PENDING', pendingSince: eightDaysAgo, isPaymentPlanRequested: false, feeHelpRequest: 'NONE' }
+             update: { status: 'PENDING', pendingSince: eightDaysAgo, feeHelpRequest: 'NONE' },
+             create: { programId: testProgramId, personId: testParticipantId, status: 'PENDING', pendingSince: eightDaysAgo, feeHelpRequest: 'NONE' }
         });
 
         let req = new Request(`http://localhost/api/cron/pending-participants`, {
@@ -272,7 +272,7 @@ describe('Program Lifecycle Integration Tests', () => {
         // flow's business, not the non-payment sweep's).
         await fixtureClient.programParticipant.update({
             where: { programId_personId: { programId: testProgramId, personId: testParticipantId } },
-            data: { isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' }
+            data: { feeHelpRequest: 'OPEN' }
         });
 
          req = new Request(`http://localhost/api/cron/pending-participants`, {

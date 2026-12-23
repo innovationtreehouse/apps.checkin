@@ -47,11 +47,9 @@ function tokensFor(endpoint: string, role: Role): readonly Token[] {
 const HARDSHIP_FIELDS = {
     OrgMembershipProcess: ['isPaymentPlanRequested', 'scholarshipRequestKind', 'paymentPlanYear'],
     ProgramParticipant: [
-        'isPaymentPlanRequested',
         'scholarshipRequestKind',
         'wasOrgMemberAtApproval',
         'inventoryHeldAt',
-        'paymentPlanDeniedAt',
         'feeHelpRequest',
         'seatTakenWithoutSaleAt',
         'enrollmentBasis',
@@ -82,11 +80,9 @@ const participantRow = {
     personId: 501,
     status: 'PENDING',
     pendingSince: '2026-01-06T00:00:00.000Z',
-    isPaymentPlanRequested: true,
     scholarshipRequestKind: 'SCHOLARSHIP',
     wasOrgMemberAtApproval: true,
     inventoryHeldAt: '2026-01-06T00:00:00.000Z',
-    paymentPlanDeniedAt: '2026-01-08T00:00:00.000Z',
     feeHelpRequest: 'OPEN',
     seatTakenWithoutSaleAt: '2026-01-09T00:00:00.000Z',
     enrollmentBasis: 'OUTSIDE_PAYMENT',
@@ -354,9 +350,9 @@ describe('hardship tier: the family keeps its own view', () => {
     it('a their_own:hardship grant reaches the person themself and no one else', () => {
         const tokens: readonly Token[] = ['their_own:hardship', 'public'];
         const self = stripValue('ProgramParticipant', participantRow, tokens, ctx({ selfId: 501 })) as Record<string, unknown>;
-        expect(self.isPaymentPlanRequested).toBe(true);
+        expect(self.feeHelpRequest).toBe('OPEN');
         expect(scopesHeld('ProgramParticipant', participantRow, ctx({ selfId: 502 })).has('their_own')).toBe(false);
         const other = stripValue('ProgramParticipant', participantRow, tokens, ctx({ selfId: 502 })) as Record<string, unknown>;
-        expect(other).not.toHaveProperty('isPaymentPlanRequested');
+        expect(other).not.toHaveProperty('feeHelpRequest');
     });
 });

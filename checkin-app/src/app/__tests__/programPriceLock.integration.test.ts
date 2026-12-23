@@ -107,7 +107,7 @@ describe('a program price is locked once someone holds a place', () => {
         ['an unpaid claim', { status: 'PENDING' as const }],
         ['an active place', { status: 'ACTIVE' as const }],
         ['a comped place', { status: 'ACTIVE' as const, enrollmentBasis: 'COMP' as const }],
-        ['a payment plan', { status: 'PENDING' as const, isPaymentPlanRequested: true, feeHelpRequest: 'OPEN' as const, inventoryHeldAt: new Date() }],
+        ['a payment plan', { status: 'PENDING' as const, feeHelpRequest: 'OPEN' as const, inventoryHeldAt: new Date() }],
         ['a reserved place', { status: 'RESERVED' as const, pendingSince: null, reservedAt: new Date() }],
     ] as const;
 

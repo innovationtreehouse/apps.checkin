@@ -11,7 +11,8 @@ type Decision = { id: string; outcome: PaymentPlanOutcome; decidedAt: Date | nul
  * Outcome a program decision's audit row records, or null for any other ProgramParticipant
  * edit. A decision writes only the fields it changed; a withdrawal or refund writes the
  * whole row, ids included, so a row carrying `personId` is never a decision. A decision
- * closes the request in isPaymentPlanRequested, in feeHelpRequest, or in both.
+ * closes the request in feeHelpRequest, or in isPaymentPlanRequested with a refusal dated
+ * in paymentPlanDeniedAt: audit rows are never rewritten, so both shapes stay readable.
  */
 export function programAuditOutcome(newData: Prisma.JsonValue | null): PaymentPlanOutcome | null {
     const feeHelpRequest = jsonField(newData, "feeHelpRequest");
@@ -81,8 +82,8 @@ export async function programPaymentPlanHistory(page: number, showArchived: bool
             select: { id: true, timestamp: true, actorId: true, affectedEntityId: true, secondaryAffectedEntity: true, newData: true },
         }),
         prisma.programParticipant.findMany({
-            where: { OR: [{ wasOrgMemberAtApproval: { not: null } }, { paymentPlanDeniedAt: { not: null } }] },
-            select: { programId: true, personId: true, wasOrgMemberAtApproval: true, paymentPlanDeniedAt: true, seatTakenWithoutSaleAt: true },
+            where: { wasOrgMemberAtApproval: { not: null } },
+            select: { programId: true, personId: true, seatTakenWithoutSaleAt: true },
         }),
     ]);
 
@@ -95,14 +96,14 @@ export async function programPaymentPlanHistory(page: number, showArchived: bool
         decisions.push({ id: `audit:${a.id}`, outcome, decidedAt: a.timestamp, decidedById: a.actorId, programId: a.secondaryAffectedEntity, personId: a.affectedEntityId });
     }
     // A record with any audited decision is told by its audit rows; its stamps hold only the latest state.
+    // Only an approval leaves a stamp; a refusal is told by its audit row alone.
     for (const p of stamped) {
         const key = `${p.programId}:${p.personId}`;
         if (audited.has(key)) continue;
-        const approved = p.wasOrgMemberAtApproval !== null;
         decisions.push({
             id: `stamp:${key}`,
-            outcome: approved ? "APPROVED" : "REFUSED",
-            decidedAt: approved ? p.seatTakenWithoutSaleAt : p.paymentPlanDeniedAt,
+            outcome: "APPROVED",
+            decidedAt: p.seatTakenWithoutSaleAt,
             decidedById: null,
             programId: p.programId,
             personId: p.personId,
